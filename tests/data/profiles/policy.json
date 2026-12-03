@@ -1,0 +1,11 @@
+{
+  "schema_version": 4,
+  "profile_name": "Policy Rules Test",
+  "format_rules_from": "Balanced",
+  "format_rules": [
+    { "pattern": "*.json", "action": "codec:zstd" },
+    { "pattern": "type:json", "action": "store", "priority": 10 },
+    { "pattern": "dir:data", "action": "exclude" },
+    { "pattern": "path:*/keep*", "action": "include", "priority": 5 }
+  ]
+}

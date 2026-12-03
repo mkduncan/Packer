@@ -1,0 +1,10 @@
+packer_fetch(googletest)
+set(GT "${googletest_SOURCE_DIR}")
+add_library(packer_gtest STATIC "${GT}/googletest/src/gtest-all.cc" "${GT}/googlemock/src/gmock-all.cc")
+target_include_directories(packer_gtest SYSTEM PUBLIC
+  "${GT}/googletest/include" "${GT}/googlemock/include")
+target_include_directories(packer_gtest PRIVATE "${GT}/googletest" "${GT}/googlemock")
+packer_third_party_target(packer_gtest)
+add_library(packer_gtest_main STATIC "${GT}/googletest/src/gtest_main.cc")
+target_link_libraries(packer_gtest_main PUBLIC packer_gtest)
+packer_third_party_target(packer_gtest_main)

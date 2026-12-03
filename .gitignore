@@ -1,0 +1,22 @@
+# Build outputs and dependency caches (never committed; see docs/build.md)
+/build/
+/out/
+/.deps/
+/dist/
+/.vs/
+/.vscode/
+CMakeUserPresets.json
+*.user
+# Fuzzing and benchmark run outputs
+/fuzz-artifacts/
+/bench-results/raw/
+crash-*
+leak-*
+timeout-*
+oom-*
+# Third-party corpora are fetched by scripts, never committed
+/corpora/downloads/
+/corpora/generated/
+/build-*.log
+/fuzz-run.log
+__pycache__/

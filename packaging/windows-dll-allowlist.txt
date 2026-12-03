@@ -1,0 +1,35 @@
+# Windows import allowlist for release artifacts (Section 4.3, 4.8).
+#
+# Only operating-system DLLs that ship with every supported Windows 10/11 x64
+# installation may appear in the import table of a release executable. Any
+# import not listed here fails scripts/verify-static.ps1. Names are compared
+# case-insensitively. The MSVC runtime (vcruntime*, msvcp*, ucrtbase,
+# api-ms-win-crt-*) is deliberately absent: release builds use the static CRT.
+#
+# Platform-system exceptions loaded at run time by the statically linked SDL3
+# (LoadLibrary of d3d11.dll, d3d12.dll, dxgi.dll, opengl32.dll, xinput*.dll and
+# similar OS components) do not appear in import tables; they are documented in
+# docs/linkage-contract.md.
+kernel32.dll
+user32.dll
+gdi32.dll
+advapi32.dll
+shell32.dll
+ole32.dll
+oleaut32.dll
+comdlg32.dll
+imm32.dll
+version.dll
+winmm.dll
+setupapi.dll
+cfgmgr32.dll
+shlwapi.dll
+bcrypt.dll
+dwmapi.dll
+uxtheme.dll
+# OS API sets (virtual DLLs resolved by the loader to kernelbase.dll; part of
+# every Windows 8+ installation). Listed individually: the UCRT API sets
+# (api-ms-win-crt-*) indicate a dynamic CRT and must stay rejected.
+# - synch-l1-2-0: WaitOnAddress/WakeByAddress*, imported by the static MSVC STL
+#   for std::atomic::wait, std::jthread and std::stop_token (D-0017).
+api-ms-win-core-synch-l1-2-0.dll

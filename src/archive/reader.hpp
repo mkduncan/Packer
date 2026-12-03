@@ -1,0 +1,142 @@
+// Archive reader and reconstruction model (Sections 9, 17, 19). Every size,
+// offset, reference, and dependency in the index is validated before use.
+// Streams are reconstructed by decoding the blocks that hold their chunks
+// (stored streams) or by inverting a stream transform over earlier streams
+// (derived streams); derived outputs are checked against their recorded
+// BLAKE3 digest before any byte is released.
+#pragma once
+
+#include "archive/crypto.hpp"
+#include "archive/format.hpp"
+#include "archive/graph.hpp"
+#include "core/error.hpp"
+#include "filesystem/file.hpp"
+
+#include <filesystem>
+#include <functional>
+#include <list>
+#include <memory>
+#include <span>
+#include <stop_token>
+#include <unordered_map>
+
+namespace packer::archive {
+
+struct ReadLimits {
+    std::uint64_t max_index_raw = 1ull << 30;        // decoded index size
+    std::uint64_t max_block_memory = 4ull << 30;     // per-block decode memory
+    std::uint64_t max_whole_stream = 2ull << 30;     // bytes held at once to reconstruct a derived stream
+    std::uint64_t max_reconstruction_bytes = 8ull << 30; // bytes inverse transforms produce for one stream
+    std::uint64_t block_cache_bytes = 256ull << 20;  // decoded-block cache
+    std::uint64_t max_chunk_references = 1ull << 28; // chunk references the index implies (D-0064)
+    std::uint64_t max_kdf_memory = 1ull << 30;       // Argon2id memory an encrypted archive may ask for
+};
+
+// Supplies the password of an encrypted archive; called once, when such an
+// archive is opened.
+using PasswordSource = std::function<Result<SecretBytes>()>;
+
+using ByteSink = std::function<Status(ByteSpan)>;
+
+class BlockPrefetcher; // decodes planned blocks ahead of use (reader.cpp)
+
+// Earliest (block, offset) in `x` that each stream reads (through derived
+// inputs when needed); {0, 0} for empty streams (D-0084).
+[[nodiscard]] std::vector<std::pair<std::uint64_t, std::uint64_t>> stream_positions(const Index& x);
+
+class ArchiveReader {
+public:
+    // An encrypted archive needs `password`; a wrong password fails with
+    // ErrorCode::authentication_failed.
+    static Result<ArchiveReader> open(const std::filesystem::path& path, const ReadLimits& limits = {},
+                                      const PasswordSource& password = {});
+
+    ArchiveReader(ArchiveReader&&) noexcept;
+    ArchiveReader& operator=(ArchiveReader&&) noexcept;
+    ~ArchiveReader();
+
+    [[nodiscard]] const Header& header() const noexcept { return header_; }
+    [[nodiscard]] const Trailer& trailer() const noexcept { return trailer_; }
+    [[nodiscard]] const Index& index() const noexcept { return index_; }
+    [[nodiscard]] const StreamGraph& graph() const noexcept { return graph_; }
+    [[nodiscard]] std::uint64_t archive_size() const noexcept { return trailer_.archive_size; }
+    [[nodiscard]] bool encrypted() const noexcept { return keys_ != nullptr; }
+    // Key record and authentication tags of an encrypted archive; 0 otherwise.
+    [[nodiscard]] std::uint64_t encryption_overhead() const noexcept { return encryption_overhead_; }
+    // Set when the primary index was unusable and the secondary copy was used.
+    [[nodiscard]] const std::string& index_warning() const noexcept { return index_warning_; }
+    [[nodiscard]] const std::filesystem::path& path() const noexcept { return file_.path(); }
+
+    // Reads one block, checks its header and payload checksum, and decodes it.
+    Result<std::shared_ptr<const Bytes>> block(std::uint64_t id, std::stop_token stop = {});
+    // Checks a block's header against the index.
+    Status check_block(std::uint64_t id);
+    // Checks the header and the payload checksum without decoding.
+    Status check_block_payload(std::uint64_t id);
+    // For verification: fails when the secondary index record is not a
+    // byte-identical copy of the primary one (format Section 12), so lost
+    // redundancy is reported. Ok without a copy, or when the copy is in use.
+    Status check_index_copy() const;
+
+    // Delivers the reconstructed bytes of a stream to `sink` in order.
+    Status read_stream(std::uint64_t id, const ByteSink& sink, std::stop_token stop = {});
+    // Reconstructs a whole stream in memory. Refused before any work when the
+    // graph's accounting exceeds max_whole_stream (peak memory) or
+    // max_reconstruction_bytes (inverse output).
+    Result<Bytes> stream_bytes(std::uint64_t id, std::stop_token stop = {});
+    // That accounting check alone.
+    [[nodiscard]] Status check_reconstruction(std::uint64_t id) const;
+
+    // Methods required by the archive that this build cannot decode.
+    [[nodiscard]] std::vector<MethodRef> missing_methods() const;
+
+    // The blocks that reading these streams in order decodes, each at its
+    // first use. A block that reads streams as dependencies follows the
+    // blocks those streams come from and is itself left out: it is decoded
+    // on demand.
+    [[nodiscard]] std::vector<std::uint64_t> read_order(std::span<const std::uint64_t> streams) const;
+    // Decodes `blocks` (as read_order lists them) ahead of use on `threads`
+    // worker threads while the decode memory of the blocks decoded ahead
+    // and not yet used stays within `budget` bytes (one block at a time when
+    // a block alone needs more). block() then takes a block decoded ahead
+    // instead of decoding it; a block not decoded ahead, or passed over by a
+    // later one, is decoded on the caller's thread. Checks, results, and
+    // errors are the same either way (D-0046).
+    void decode_ahead(std::vector<std::uint64_t> blocks, unsigned threads, std::uint64_t budget,
+                      std::stop_token stop = {});
+    // Records the planned sequence of stream reads so cache eviction drops
+    // blocks that no remaining stream needs before still-live blocks (D-0084).
+    void plan_streams(std::span<const std::uint64_t> streams);
+    void set_stream_step(std::size_t step) noexcept { cur_step_ = step; }
+
+    // Blocks decoded since open() (cache misses served by decode_ahead or load_block).
+    [[nodiscard]] std::uint64_t blocks_decoded() const noexcept { return blocks_decoded_; }
+
+private:
+    ArchiveReader() = default;
+    Result<std::shared_ptr<const Bytes>> load_block(std::uint64_t id, std::stop_token stop);
+    void cache_put(std::uint64_t id, std::shared_ptr<const Bytes> data);
+    Result<Bytes> rebuild(std::uint64_t id, std::stop_token stop);
+
+    fs::InputFile file_;
+    Header header_;
+    Trailer trailer_;
+    Index index_;
+    StreamGraph graph_;
+    ReadLimits limits_;
+    std::string index_warning_;
+    std::uint64_t seed_ = 0;
+    std::shared_ptr<const ArchiveKeys> keys_; // encrypted archives
+    std::uint64_t encryption_overhead_ = 0;
+
+    std::list<std::uint64_t> lru_; // most recent first
+    std::unordered_map<std::uint64_t, std::pair<std::shared_ptr<const Bytes>, std::list<std::uint64_t>::iterator>> cache_;
+    std::uint64_t cache_used_ = 0;
+    std::uint64_t blocks_decoded_ = 0;
+    std::vector<std::size_t> last_step_; // per block: 1 + last planned stream step reading it (0 = never)
+    std::size_t cur_step_ = 0;
+    std::optional<std::uint64_t> active_chunk_block_; // block still needed later in the current stored stream
+    std::unique_ptr<BlockPrefetcher> ahead_;
+};
+
+} // namespace packer::archive

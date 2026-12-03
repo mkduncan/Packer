@@ -1,0 +1,649 @@
+// packer-gui entry point: SDL3 window + renderer, Dear ImGui frame loop.
+// The loop sleeps in SDL_WaitEventTimeout while nothing changes; engine
+// threads wake it through a user event when they post results.
+#include "archive/reader.hpp"
+#include "config/layout.hpp"
+#include "config/settings.hpp"
+#include "core/build_info.hpp"
+#include "core/unicode.hpp"
+#include "gui/i18n.hpp"
+#include "gui/model.hpp"
+#include "gui/platform.hpp"
+#include "gui/views.hpp"
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <imgui.h>
+#include <imgui_impl_sdl3.h>
+#include <imgui_impl_sdlrenderer3.h>
+#include <implot.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
+namespace {
+
+namespace stdfs = std::filesystem;
+using packer::gui::Model;
+using packer::gui::JobState;
+using packer::gui::JobKind;
+
+struct Options {
+    bool software = false;
+    bool smoke = false;
+    stdfs::path smoke_dir;
+    stdfs::path config_dir;
+    std::vector<stdfs::path> paths;
+    std::string error;
+};
+
+Options parse_args(int argc, char** argv) {
+    Options o;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--software-renderer") o.software = true;
+        else if (a == "--smoke-test" && i + 1 < argc) {
+            o.smoke = true;
+            o.smoke_dir = packer::gui::path_from_utf8(argv[++i]);
+        } else if (a == "--config-dir" && i + 1 < argc) o.config_dir = packer::gui::path_from_utf8(argv[++i]);
+        else if (a.starts_with("--")) o.error = "unknown option " + a;
+        else o.paths.push_back(packer::gui::path_from_utf8(argv[i]));
+    }
+    return o;
+}
+
+stdfs::path executable_dir() {
+    const char* base = SDL_GetBasePath();
+    return base ? packer::gui::path_from_utf8(base) : stdfs::path();
+}
+
+void report(const std::string& text, bool error) {
+#if defined(_WIN32)
+    // A GUI-subsystem process started from a console has no standard handles
+    // unless they were redirected; attach to the parent's console then.
+    static const bool attached = [] {
+        const HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
+        if (h != nullptr && h != INVALID_HANDLE_VALUE) return false;
+        if (!AttachConsole(ATTACH_PARENT_PROCESS)) return false;
+        FILE* f = nullptr;
+        freopen_s(&f, "CONOUT$", "w", stdout);
+        freopen_s(&f, "CONOUT$", "w", stderr);
+        return true;
+    }();
+    (void)attached;
+#endif
+    std::fputs((text + "\n").c_str(), error ? stderr : stdout);
+    std::fflush(error ? stderr : stdout);
+}
+
+// The SDL user event that wakes the frame loop.
+Uint32 g_wake_event = 0;
+
+void load_fonts(float scale) {
+    ImGuiIO& io = ImGui::GetIO();
+    ImFontConfig cfg;
+    cfg.OversampleH = 2;
+    ImFont* font = nullptr;
+#if defined(_WIN32)
+    wchar_t windir[MAX_PATH];
+    const UINT n = GetWindowsDirectoryW(windir, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        const stdfs::path fonts = stdfs::path(windir) / "Fonts";
+        std::error_code ec;
+        const auto ui = fonts / "segoeui.ttf";
+        if (stdfs::exists(ui, ec))
+            font = io.Fonts->AddFontFromFileTTF(packer::unicode::wide_to_wtf8(ui.native()).c_str(), 17.0f * scale, &cfg);
+        // Merge CJK glyphs so archive entry names in those scripts render.
+        for (const char* cjk : {"msyh.ttc", "YuGothM.ttc", "malgun.ttf"}) {
+            const auto f = fonts / cjk;
+            if (font && stdfs::exists(f, ec)) {
+                ImFontConfig merge;
+                merge.MergeMode = true;
+                io.Fonts->AddFontFromFileTTF(packer::unicode::wide_to_wtf8(f.native()).c_str(), 17.0f * scale, &merge);
+            }
+        }
+    }
+#endif
+    if (!font) {
+        ImFontConfig def;
+        def.SizePixels = 13.0f * scale;
+        io.Fonts->AddFontDefault(&def);
+    }
+}
+
+// --smoke-test: drives a complete create -> open -> verify -> extract cycle,
+// an analysis comparing two profiles, and the self-test through the Model
+// while rendering real frames, then exits 0 on success.
+class SmokeTest {
+public:
+    explicit SmokeTest(stdfs::path dir) : dir_(std::move(dir)) {}
+
+    // Returns false while still running; sets `ok` when finished.
+    bool step(Model& m, packer::gui::UiState& ui, int frame) {
+        if (m.busy()) return false;
+        switch (stage_) {
+        case 0: {
+            std::error_code ec;
+            stdfs::remove_all(dir_, ec);
+            stdfs::create_directories(dir_ / "input" / "sub", ec);
+            for (int i = 0; i < 40; ++i) {
+                const auto p = (i % 2 != 0 ? dir_ / "input" / "sub" : dir_ / "input") / ("file" + std::to_string(i) + ".txt");
+                std::ofstream f(p, std::ios::binary);
+                for (int k = 0; k < 2000 + i * 37; ++k) f << "line " << k << " of file " << i << '\n';
+            }
+            m.add_inputs({dir_ / "input"});
+            m.output = dir_ / "smoke.pkra";
+            m.select_codec("zstd");
+            set_notify_after(m, packer::config::Settings{}.gui.notify_after_seconds); // in case a failed run left 0
+            ++stage_;
+            return false;
+        }
+        case 1:
+            if (!m.totals().ready) return false;
+            if (std::none_of(m.messages().begin(), m.messages().end(), [](const auto& msg) {
+                    return msg.text.find("saved window layout was not used because it was saved by another version") !=
+                           std::string::npos;
+                }))
+                return fail("the earlier build's window layout was not replaced by the default layout");
+            if (!m.create_readiness().ready()) return fail("create not ready: " + join(m.create_readiness().problems));
+            if (!m.start_create(true)) return fail("start_create refused");
+            ++stage_;
+            return false;
+        case 2:
+            if (!m.last_create()) return fail("creation failed (see messages)");
+            if (!m.last_create()->post_write_verified) return fail("post-write verification did not run");
+            m.open_archive(dir_ / "smoke.pkra");
+            ++stage_;
+            return false;
+        case 3:
+            if (!m.summary()) return fail("archive did not open");
+            if (m.entries().size() != 42) return fail("expected 42 entries, got " + std::to_string(m.entries().size()));
+            if (!m.start_verify(false)) return fail("start_verify refused");
+            ++stage_;
+            return false;
+        case 4:
+            if (!m.last_verify() || !m.last_verify()->ok()) return fail("verification failed");
+            m.extract_options.destination = dir_ / "output";
+            if (!m.start_extract(false)) return fail("start_extract refused");
+            ++stage_;
+            return false;
+        case 5:
+            if (!m.last_extract() || !m.last_extract()->ok()) return fail("extraction failed");
+            if (m.last_extract()->files != 40) return fail("expected 40 restored files");
+            m.compare_profiles = {"Quick"};
+            if (!m.start_analyze()) return fail("start_analyze refused");
+            ++stage_;
+            return false;
+        case 6:
+            if (!m.last_analysis()) return fail("analysis failed (see messages)");
+            if (m.last_analysis()->estimates.size() != 2) return fail("expected estimates for two profiles");
+            if (m.last_analysis()->files != 40) return fail("analysis did not see 40 files");
+            if (m.analysis_stale()) return fail("analysis is stale right after it ran");
+            if (!m.start_selftest()) return fail("start_selftest refused");
+            ++stage_;
+            return false;
+        case 7:
+            if (!m.last_selftest() || !m.last_selftest()->ok()) return fail("self-test failed (see messages)");
+            // Four jobs queued at once, run through the queue (Section 15.9);
+            // the creation last, so the monitor shows its statistics.
+            history_before_ = m.history().size();
+            m.pause_queue(true);
+            m.extract_options.destination = dir_ / "output2";
+            m.output = dir_ / "smoke-queued.pkra";
+            if (!m.start_verify(false) || !m.start_verify(true) || !m.start_extract(false) || !m.start_create(false))
+                return fail("queueing refused");
+            if (m.jobs().size() != 4) return fail("expected four queued jobs");
+            m.pause_queue(false);
+            ++stage_;
+            return false;
+        case 8: {
+            const auto& h = m.history();
+            if (h.size() != std::min<std::size_t>(history_before_ + 4, Model::kHistoryLimit))
+                return fail("the four queued jobs are not in the history");
+            for (std::size_t i = h.size() - 4; i < h.size(); ++i)
+                if (h[i].state != JobState::done) return fail("queued job failed: " + h[i].summary);
+            if (auto r = m.export_report(h.back().id, dir_ / "job-report.json"); !r)
+                return fail("report export failed: " + r.error().message);
+            ui.job_selected = h.back().id;
+            // The monitor sampled the jobs and kept the last one's statistics.
+            if (m.monitor().empty()) return fail("the monitor took no samples");
+            const auto st = m.job_statistics();
+            if (!st || st->id != h.back().id || st->kind != JobKind::create || st->stats.blocks_done == 0 ||
+                st->stats.stage_seconds.empty())
+                return fail("the monitor has no statistics of the queued creation");
+            std::error_code ec;
+            if (stdfs::file_size(m.log_file(), ec) == 0 || ec) return fail("the diagnostic log was not written");
+            frames_at_end_ = frame;
+            ++stage_;
+            return false;
+        }
+        case 9:
+            // Keep rendering with the result panels visible, then with each
+            // tool panel in front (see capture_name).
+            switch (frame - frames_at_end_) {
+            case 1: ui.focus_create = true; break; // the creation's result
+            case 4:
+                ui.focus_algorithms = true;
+                ui.codec_selected = "lzma2";
+                break;
+            case 9: ui.focus_planner = true; break;
+            case 14: ui.focus_resources = true; break;
+            case 19:
+                ui.focus_profiles = true;
+                ui.profile_selected = "Balanced";
+                ui.compare_with = "Quick";
+                break;
+            case 24: ui.show_selftest = true; break;
+            case 29:
+                ui.show_selftest = false;
+                ui.focus_transforms = true;
+                break;
+            case 34: ui.focus_jobs = true; break;
+            case 39: ui.focus_monitor = true; break;
+            case 44: // the log viewer: every severity, filtered by a search
+                ui.log_show[0] = true;
+                std::snprintf(ui.log_search, sizeof(ui.log_search), "%s", "job");
+                break;
+            case 49: // format policies: rules of each aspect, an override, and the tester
+                ui.focus_policies = true;
+                m.tuning.format_rules = {{"*.tmp", "exclude"},
+                                         {"dir:sub", "solid:sub-files"},
+                                         {"path:input/sub/file1*", "store", 5},
+                                         {"type:text", "codec:zstd"}};
+                std::snprintf(ui.rule_test, sizeof(ui.rule_test), "%s", "input/sub/file1.txt");
+                std::snprintf(ui.rule_files, sizeof(ui.rule_files), "%s", "file3.txt");
+                break;
+            case 54: ui.show_about = true; break; // version, formats, capabilities, notices
+            case 59: // settings: ceilings, temporary storage, notifications, log
+                ui.show_about = false;
+                ui.show_settings = true;
+                break;
+            case 64: ui.show_settings = false; break;
+            default: break;
+            }
+            if (frame - frames_at_end_ < 65) return false;
+            {
+                const auto lines = m.explain_rules("input/sub/file1.txt", false);
+                if (std::find(lines.begin(), lines.end(), "solid group: 'sub-files'") == lines.end())
+                    return fail("the rule tester does not apply the directory rule");
+            }
+            {
+                // The explorer (Section 15.10) on a damaged copy: one byte
+                // in the middle of a block's payload.
+                const auto damaged = dir_ / "smoke-damaged.pkra";
+                std::error_code ec;
+                stdfs::copy_file(dir_ / "smoke.pkra", damaged, stdfs::copy_options::overwrite_existing, ec);
+                if (ec) return fail("cannot copy the archive: " + ec.message());
+                std::uint64_t at = 0;
+                {
+                    auto r = packer::archive::ArchiveReader::open(damaged);
+                    if (!r || r->index().blocks.empty()) return fail("cannot read the archive's blocks");
+                    const auto& b = r->index().blocks.front();
+                    if (b.stored_size < 1024) return fail("the first block is too small to damage safely");
+                    at = b.offset + b.stored_size / 2; // past the block header
+                }
+                std::fstream f(damaged, std::ios::in | std::ios::out | std::ios::binary);
+                f.seekg(static_cast<std::streamoff>(at));
+                const char c = static_cast<char>(f.get());
+                f.seekp(static_cast<std::streamoff>(at));
+                f.put(static_cast<char>(c ^ 0x5a));
+                if (!f) return fail("cannot damage the copy");
+            }
+            m.open_archive(dir_ / "smoke-damaged.pkra");
+            ++stage_;
+            return false;
+        case 10:
+            if (m.archive_path() != dir_ / "smoke-damaged.pkra") return fail("the damaged copy did not open");
+            if (!m.start_verify(true)) return fail("start_verify refused");
+            ++stage_;
+            return false;
+        case 11: {
+            if (!m.last_verify() || m.last_verify()->ok()) return fail("the structure check found no damage");
+            if (m.problem_entries() == 0) return fail("no entries are marked as damaged");
+            const auto& es = m.entries();
+            std::size_t shown = es.size();
+            for (std::size_t i = 0; i < es.size() && shown == es.size(); ++i)
+                if (!es[i].problem.empty() && es[i].parent != 0) shown = i; // one in a folder
+            if (shown == es.size()) return fail("no damaged entry inside a folder");
+            packer::gui::explorer_show(m, ui, shown);
+            if (!ui.explorer_details || ui.explorer_details->blocks.empty())
+                return fail("the explorer has no details of the damaged entry");
+            explorer_frame_ = frame;
+            ++stage_;
+            return false;
+        }
+        case 12:
+            if (frame - explorer_frame_ < 6) return false;
+            // The comparison interface (Section 15.11): three codecs and an
+            // ablation pair on the "sub" folder, two runs each.
+            m.bench.inputs = {dir_ / "input" / "sub"};
+            m.bench.codecs = {"store", "zstd:level=3", "lzma2"};
+            m.bench.ablate = {"deduplication"};
+            m.bench.repetitions = 2;
+            ui.focus_bench = true;
+            if (!m.start_bench()) return fail("start_bench refused");
+            ++stage_;
+            return false;
+        case 13: {
+            if (!m.last_bench()) return fail("the benchmark failed (see messages)");
+            const auto& r = *m.last_bench();
+            if (r.results.size() != 5) return fail("expected five benchmark candidates");
+            for (const auto& x : r.results)
+                if (!x.ok()) return fail("benchmark candidate failed: " + x.label + ": " + x.error + x.round_trip_note);
+            if (r.files != 20) return fail("the benchmark did not see the 20 files of 'sub'");
+            ui.focus_bench = true;
+            bench_frame_ = frame;
+            ++stage_;
+            return false;
+        }
+        case 14:
+            if (frame - bench_frame_ < 6) return false;
+            // A completion notice (Section 15.14): every job is announced
+            // while the threshold is 0.
+            set_notify_after(m, 0);
+            m.output = dir_ / "smoke-notify.pkra";
+            if (!m.start_create(true)) return fail("start_create refused");
+            ++stage_;
+            return false;
+        case 15:
+            set_notify_after(m, packer::config::Settings{}.gui.notify_after_seconds);
+            if (std::none_of(ui.toasts.begin(), ui.toasts.end(), [](const auto& t) {
+                    return t.notice.kind == JobKind::create && t.notice.state == JobState::done;
+                }))
+                return fail("the finished creation was not announced");
+            // The dashboard (Section 15.2) with the creation's figures.
+            if (const auto d = m.dashboard(); !d.have_sizes || d.live || d.output_bytes == 0 || d.budgets.empty())
+                return fail("the dashboard shows no figures of the last creation");
+            ui.focus_dashboard = true;
+            dashboard_frame_ = frame;
+            ++stage_;
+            return false;
+        case 16: {
+            if (frame - dashboard_frame_ < 6) return false;
+            // Per-item results (Section 15.13): the damaged copy extracted past
+            // failures into a folder that already holds one of its files.
+            std::error_code ec;
+            stdfs::create_directories(dir_ / "output-damaged" / "input", ec);
+            std::ofstream(dir_ / "output-damaged" / "input" / "file0.txt", std::ios::binary) << "kept";
+            m.extract_options.destination = dir_ / "output-damaged";
+            m.extract_options.existing = packer::engine::ExistingPolicy::skip;
+            m.extract_options.continue_on_error = true;
+            if (!m.start_extract(false)) return fail("start_extract refused");
+            ++stage_;
+            return false;
+        }
+        case 17: {
+            using packer::engine::ItemOutcome;
+            const auto& x = m.last_extract();
+            if (!x || x->ok()) return fail("the damaged copy extracted without failures");
+            if (x->count(ItemOutcome::skipped) != 1 || x->count(ItemOutcome::failed) == 0 ||
+                x->count(ItemOutcome::restored) == 0 || x->items.size() != 42)
+                return fail("the extraction does not report restored, skipped, and failed items");
+            ui.focus_archive = true;
+            ui.extract_reveal = m.extract_generation();
+            extract_frame_ = frame;
+            ++stage_;
+            return false;
+        }
+        default:
+            if (frame - extract_frame_ < 6) return false;
+            ok = true;
+            return true;
+        }
+    }
+
+    // File name for a frame to save as evidence of what was rendered, or null.
+    [[nodiscard]] const char* capture_name(int frame) const noexcept {
+        if (stage_ <= 8) return nullptr;
+        if (stage_ >= 18) return frame - extract_frame_ == 4 ? "smoke-extract-items.bmp" : nullptr;
+        if (stage_ >= 16) return frame - dashboard_frame_ == 4 ? "smoke-dashboard.bmp" : nullptr;
+        if (stage_ >= 14) return frame - bench_frame_ == 4 ? "smoke-bench.bmp" : nullptr;
+        if (stage_ >= 12) return stage_ == 12 && frame - explorer_frame_ == 4 ? "smoke-explorer.bmp" : nullptr;
+        if (stage_ >= 10) return nullptr;
+        switch (frame - frames_at_end_) {
+        case 3: return "smoke-frame.bmp";
+        case 8: return "smoke-algorithms.bmp";
+        case 13: return "smoke-planner.bmp";
+        case 18: return "smoke-resources.bmp";
+        case 23: return "smoke-profiles.bmp";
+        case 28: return "smoke-selftest.bmp";
+        case 33: return "smoke-transforms.bmp";
+        case 38: return "smoke-jobs.bmp";
+        case 43: return "smoke-monitor.bmp";
+        case 48: return "smoke-log.bmp";
+        case 53: return "smoke-policies.bmp";
+        case 58: return "smoke-about.bmp";
+        case 63: return "smoke-settings.bmp";
+        default: return nullptr;
+        }
+    }
+
+    bool ok = false;
+    std::string error;
+
+private:
+    bool fail(std::string why) {
+        error = std::move(why);
+        return true;
+    }
+    static std::string join(const std::vector<std::string>& v) {
+        std::string s;
+        for (const auto& x : v) s += (s.empty() ? "" : "; ") + x;
+        return s;
+    }
+    static void set_notify_after(Model& m, std::uint32_t seconds) {
+        if (m.settings().gui.notify_after_seconds == seconds) return;
+        auto s = m.settings();
+        s.gui.notify_after_seconds = seconds;
+        m.update_settings(s);
+    }
+    stdfs::path dir_;
+    int stage_ = 0;
+    int frames_at_end_ = 0;
+    int explorer_frame_ = 0;
+    int bench_frame_ = 0;
+    int dashboard_frame_ = 0;
+    int extract_frame_ = 0;
+    std::size_t history_before_ = 0;
+};
+
+} // namespace
+
+int main(int argc, char** argv) {
+    Options opt = parse_args(argc, argv);
+    if (!opt.error.empty()) {
+        report(opt.error + "\nusage: " + std::string(packer::build_info::gui_name) +
+                   " [--software-renderer] [--config-dir DIR] [--smoke-test DIR] [archive.pkra | paths to add...]",
+               true);
+        return 2;
+    }
+    if (opt.smoke) {
+        // Headless: the offscreen video driver and the software renderer need
+        // no display or GPU.
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+        opt.software = true;
+    }
+    SDL_SetHint(SDL_HINT_APP_NAME, packer::build_info::product_name);
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        report(std::string("cannot initialize the display: ") + SDL_GetError(), true);
+        return 1;
+    }
+    g_wake_event = SDL_RegisterEvents(1);
+
+    const float scale = opt.smoke ? 1.0f : std::max(1.0f, SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay()));
+    SDL_Window* window = SDL_CreateWindow(packer::build_info::product_name, static_cast<int>(1280 * scale),
+                                          static_cast<int>(820 * scale),
+                                          SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
+    if (!window) {
+        report(std::string("cannot create the window: ") + SDL_GetError(), true);
+        SDL_Quit();
+        return 1;
+    }
+    SDL_Renderer* renderer = opt.software ? nullptr : SDL_CreateRenderer(window, nullptr);
+    if (!renderer) renderer = SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER); // fallback (Section 15.1)
+    if (!renderer) {
+        report(std::string("cannot create a renderer: ") + SDL_GetError(), true);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+    SDL_SetRenderVSync(renderer, 1);
+    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    if (!opt.smoke) SDL_ShowWindow(window);
+
+    std::error_code ec;
+    const stdfs::path cfg = opt.config_dir.empty() ? packer::config::config_location(executable_dir()).dir : opt.config_dir;
+    stdfs::create_directories(cfg, ec);
+    packer::gui::load_catalog(cfg / "language.json");
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImPlot::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
+    io.IniFilename = nullptr; // loaded and saved with a version line (gui/layout.hpp)
+    ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+    ImGui_ImplSDLRenderer3_Init(renderer);
+
+    int status = 0;
+    {
+        Model model(cfg, [] {
+            SDL_Event e{};
+            e.type = g_wake_event;
+            SDL_PushEvent(&e);
+        });
+        packer::gui::apply_theme(model.settings().gui.theme);
+        ImGui::GetStyle().ScaleAllSizes(scale);
+        load_fonts(scale);
+        model.message(packer::gui::Level::info, std::string(packer::build_info::product_name) + " " +
+                                                    packer::build_info::version + " - " + SDL_GetCurrentVideoDriver() +
+                                                    ", renderer " + SDL_GetRendererName(renderer));
+
+        packer::gui::Platform platform(window);
+        packer::gui::UiState ui;
+        // The smoke test starts from a layout of an earlier build (no version
+        // line), which must be set aside for the default layout; it saves none.
+        const stdfs::path layout_file = opt.smoke ? opt.smoke_dir / "gui-layout.ini" : cfg / "gui-layout.ini";
+        if (opt.smoke) {
+            stdfs::create_directories(opt.smoke_dir, ec);
+            std::ofstream(layout_file, std::ios::binary) << "[Window][Archive]\nPos=8,8\nSize=300,200\n\n[Docking][Data]\n";
+        }
+        {
+            const auto layout = packer::config::load_layout(layout_file);
+            if (!layout.notice.empty()) model.message(packer::gui::Level::warning, layout.notice);
+            if (!layout.ini.empty()) ImGui::LoadIniSettingsFromMemory(layout.ini.data(), layout.ini.size());
+            ui.build_default_layout = layout.ini.empty();
+        }
+        bool layout_save_failed = false;
+        auto save_layout = [&] {
+            if (opt.smoke) return;
+            std::size_t n = 0;
+            const char* text = ImGui::SaveIniSettingsToMemory(&n);
+            if (auto s = packer::config::save_layout(layout_file, {text, n}); !s && !layout_save_failed) {
+                layout_save_failed = true;
+                model.message(packer::gui::Level::warning, "The window layout could not be saved: " + s.error().message);
+            }
+            io.WantSaveIniSettings = false;
+        };
+        auto open_paths = [&](const std::vector<stdfs::path>& paths) {
+            std::vector<stdfs::path> inputs;
+            for (const auto& p : paths) {
+                if (p.extension() == ".pkra" && stdfs::is_regular_file(p, ec)) {
+                    model.open_archive(p);
+                    ui.focus_archive = true;
+                } else inputs.push_back(p);
+            }
+            if (!inputs.empty()) {
+                model.add_inputs(inputs);
+                ui.focus_create = true;
+            }
+        };
+        if (!opt.paths.empty()) open_paths(opt.paths);
+
+        SmokeTest smoke(opt.smoke_dir);
+        std::vector<stdfs::path> dropped;
+        bool running = true;
+        int frame = 0;
+        auto last_activity = std::chrono::steady_clock::now();
+        while (running) {
+            // Idle: block until input or a wake event; while a job runs,
+            // redraw a few times per second for progress.
+            const bool animate = model.busy() || opt.smoke ||
+                                 std::chrono::steady_clock::now() - last_activity < std::chrono::milliseconds(300);
+            SDL_Event e;
+            bool got = animate ? SDL_WaitEventTimeout(&e, model.busy() ? 100 : 16) : SDL_WaitEventTimeout(&e, 1000);
+            while (got) {
+                last_activity = std::chrono::steady_clock::now();
+                ImGui_ImplSDL3_ProcessEvent(&e);
+                if (e.type == SDL_EVENT_QUIT) running = false;
+                if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window))
+                    running = false;
+                if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) dropped.push_back(packer::gui::path_from_utf8(e.drop.data));
+                if (e.type == SDL_EVENT_DROP_COMPLETE && !dropped.empty()) {
+                    if (!model.busy()) open_paths(dropped);
+                    else model.message(packer::gui::Level::warning, "A job is running; dropped items were ignored.");
+                    dropped.clear();
+                }
+                got = SDL_PollEvent(&e);
+            }
+            if (model.poll()) last_activity = std::chrono::steady_clock::now();
+            if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED && !opt.smoke) continue;
+
+            ImGui_ImplSDLRenderer3_NewFrame();
+            ImGui_ImplSDL3_NewFrame();
+            ImGui::NewFrame();
+            packer::gui::draw(model, ui, platform);
+            ImGui::Render();
+            SDL_SetRenderScale(renderer, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
+            SDL_SetRenderDrawColor(renderer, 30, 30, 34, 255);
+            SDL_RenderClear(renderer);
+            ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+            if (const char* name = opt.smoke ? smoke.capture_name(frame) : nullptr) {
+                if (SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr)) {
+                    SDL_SaveBMP(shot, packer::gui::utf8_from_path(opt.smoke_dir / name).c_str());
+                    SDL_DestroySurface(shot);
+                }
+            }
+            SDL_RenderPresent(renderer);
+            ++frame;
+            if (io.WantSaveIniSettings) save_layout();
+
+            if (ui.request_quit) running = false;
+            if (opt.smoke && smoke.step(model, ui, frame)) {
+                running = false;
+                if (smoke.ok) report("smoke test passed: " + std::to_string(frame) + " frames rendered", false);
+                else {
+                    for (const auto& msg : model.messages()) report("  " + msg.text, true);
+                    report("smoke test FAILED: " + smoke.error, true);
+                    status = 1;
+                }
+            }
+            if (opt.smoke && frame > 20000) {
+                report("smoke test FAILED: timed out", true);
+                status = 1;
+                running = false;
+            }
+        }
+        save_layout();
+        model.cancel();
+        model.wait_idle();
+    }
+
+    ImGui_ImplSDLRenderer3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImPlot::DestroyContext();
+    ImGui::DestroyContext();
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return status;
+}

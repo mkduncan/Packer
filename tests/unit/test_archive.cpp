@@ -1,0 +1,474 @@
+#include "archive/codec.hpp"
+#include "archive/pipeline.hpp"
+#include "archive/reader.hpp"
+#include "archive/writer.hpp"
+#include "codecs/codecs.hpp"
+#include "filesystem/file.hpp"
+#include "registry/method_ids.hpp"
+
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <random>
+
+using namespace packer;
+using namespace packer::archive;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+class TempDir {
+public:
+    TempDir() {
+        std::random_device rd;
+        path_ = stdfs::temp_directory_path() / ("packer-test-" + std::to_string(rd()) + std::to_string(rd()));
+        stdfs::create_directories(path_);
+    }
+    ~TempDir() {
+        std::error_code ec;
+        stdfs::remove_all(path_, ec);
+    }
+    const stdfs::path& path() const { return path_; }
+
+private:
+    stdfs::path path_;
+};
+
+Bytes pattern(std::size_t n, std::uint32_t seed) {
+    Bytes b(n);
+    std::mt19937 g(seed);
+    for (auto& x : b) x = static_cast<std::uint8_t>(g());
+    return b;
+}
+
+std::array<std::uint8_t, 16> fixed_uuid() {
+    std::array<std::uint8_t, 16> u{};
+    for (int i = 0; i < 16; ++i) u[i] = static_cast<std::uint8_t>(0xA0 + i);
+    return u;
+}
+
+// Writes an archive holding `files` with the store codec, packing all file
+// contents into blocks of at most `block_size` bytes, each file one stream.
+Result<std::uint64_t> write_archive(const stdfs::path& path, const std::vector<Bytes>& files, std::size_t block_size,
+                                    WriterOptions opts = {}) {
+    if (!opts.uuid) opts.uuid = fixed_uuid();
+    PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(path, opts));
+    Bytes block;
+    std::vector<ChunkDesc> pending;
+    auto flush = [&]() -> Status {
+        if (block.empty()) return {};
+        const StageSpec spec{&codecs::store(), {}};
+        PACKER_TRY_ASSIGN(EncodedBlock eb, encode_block(block, std::span(&spec, 1), {}));
+        PACKER_TRY_ASSIGN(const std::uint64_t id, w.add_block(eb));
+        for (auto& c : pending) {
+            c.block = id;
+            w.index().chunks.push_back(c);
+        }
+        pending.clear();
+        block.clear();
+        return {};
+    };
+    for (std::size_t f = 0; f < files.size(); ++f) {
+        StreamDesc s;
+        s.size = files[f].size();
+        const std::uint64_t first_chunk = w.index().chunks.size() + pending.size();
+        std::size_t off = 0;
+        std::uint64_t count = 0;
+        while (off < files[f].size()) {
+            const std::size_t take = std::min(block_size - block.size(), files[f].size() - off);
+            ChunkDesc c;
+            c.offset = block.size();
+            c.length = take;
+            c.digest = Blake3::hash(ByteSpan(files[f]).subspan(off, take));
+            block.insert(block.end(), files[f].begin() + static_cast<std::ptrdiff_t>(off),
+                         files[f].begin() + static_cast<std::ptrdiff_t>(off + take));
+            pending.push_back(c);
+            ++count;
+            off += take;
+            if (block.size() == block_size) PACKER_TRY_STATUS(flush());
+        }
+        if (count) s.chunks.push_back({first_chunk, count});
+        w.index().streams.push_back(s);
+        Entry e;
+        e.name = "file" + std::to_string(f);
+        e.size = files[f].size();
+        e.stream = f;
+        e.digest = Blake3::hash(files[f]);
+        e.meta.mtime_ns = 1700000000000000000 + static_cast<std::int64_t>(f);
+        w.index().entries.push_back(std::move(e));
+    }
+    PACKER_TRY_STATUS(flush());
+    return w.finish();
+}
+
+std::vector<Bytes> sample_files() {
+    return {pattern(0, 1), pattern(1, 2), pattern(1000, 3), pattern(70000, 4), pattern(5, 5), pattern(200000, 6)};
+}
+
+void expect_restores(ArchiveReader& r, const std::vector<Bytes>& files) {
+    ASSERT_EQ(r.index().entries.size(), files.size());
+    for (std::size_t f = 0; f < files.size(); ++f) {
+        const auto& e = r.index().entries[f];
+        auto data = r.stream_bytes(e.stream);
+        ASSERT_TRUE(data.has_value()) << data.error().message;
+        EXPECT_EQ(*data, files[f]) << "file " << f;
+        EXPECT_EQ(Blake3::hash(*data), e.digest);
+    }
+}
+
+Bytes read_all(const stdfs::path& p) {
+    Bytes b;
+    EXPECT_TRUE(fs::read_whole_file(p, b, 1ull << 30).has_value());
+    return b;
+}
+
+// Replacing a file fails while a reader holds it open (Windows), so tests
+// close readers before rewriting an archive.
+void write_all(const stdfs::path& p, const Bytes& b) {
+    auto s = fs::write_file_atomic(p, b, true);
+    EXPECT_TRUE(s.has_value()) << s.error().message;
+}
+
+} // namespace
+
+TEST(Archive, RoundTripStoreCodec) {
+    TempDir dir;
+    const auto files = sample_files();
+    const auto path = dir.path() / "a.pkra";
+    auto size = write_archive(path, files, 64 * 1024);
+    ASSERT_TRUE(size.has_value()) << size.error().message;
+    EXPECT_EQ(*size, stdfs::file_size(path));
+    auto r = ArchiveReader::open(path);
+    ASSERT_TRUE(r.has_value()) << r.error().message;
+    EXPECT_TRUE(r->index_warning().empty());
+    EXPECT_TRUE(r->missing_methods().empty());
+    EXPECT_GT(r->index().blocks.size(), 3u);
+    expect_restores(*r, files);
+    // No temporary files are left behind.
+    for (const auto& de : stdfs::directory_iterator(dir.path()))
+        EXPECT_EQ(de.path().string().find(std::string(fs::kTempMarker)), std::string::npos) << de.path();
+}
+
+TEST(Archive, ArchivesUseTheCompactIndexOfFormat11) {
+    TempDir dir;
+    const auto files = sample_files();
+    ASSERT_TRUE(write_archive(dir.path() / "a.pkra", files, 64 * 1024).has_value());
+    auto r = ArchiveReader::open(dir.path() / "a.pkra");
+    ASSERT_TRUE(r.has_value()) << r.error().message;
+    EXPECT_NE(r->header().mandatory_features & mandatory::compact_index, 0u);
+    EXPECT_EQ(r->header().format_minor, 1);
+    EXPECT_EQ(r->header().min_reader_minor, 1);
+    expect_restores(*r, files);
+}
+
+TEST(Archive, IndexesImplyingTooManyChunkReferencesAreRefused) {
+    // Each derived stream reads the one before it twice: 2^30 chunk
+    // references behind one file of one byte (D-0064).
+    TempDir dir;
+    const auto path = dir.path() / "refs.pkra";
+    {
+        WriterOptions opts;
+        opts.uuid = fixed_uuid();
+        auto w = ArchiveWriter::create(path, opts);
+        ASSERT_TRUE(w.has_value()) << w.error().message;
+        const Bytes data = {'x'};
+        const StageSpec spec{&codecs::store(), {}};
+        auto eb = encode_block(data, std::span(&spec, 1), {});
+        ASSERT_TRUE(eb.has_value());
+        auto id = w->add_block(*eb);
+        ASSERT_TRUE(id.has_value());
+        w->index().chunks.push_back({*id, 0, 1, Blake3::hash(data)});
+        StreamDesc s;
+        s.size = 1;
+        s.chunks = {{0, 1}};
+        w->index().streams.push_back(s);
+        for (std::uint64_t k = 1; k <= 30; ++k) {
+            StreamDesc d;
+            d.kind = StreamKind::derived;
+            d.size = 1;
+            d.method = {method_id::deflate_rebuild, 1};
+            d.inputs = {k - 1, k - 1};
+            d.digest = Blake3::hash(data);
+            w->index().streams.push_back(d);
+        }
+        Entry e;
+        e.name = "f";
+        e.size = 1;
+        e.stream = 30;
+        e.digest = Blake3::hash(data);
+        w->index().entries.push_back(e);
+        auto done = w->finish();
+        ASSERT_TRUE(done.has_value()) << done.error().message;
+    }
+    auto r = ArchiveReader::open(path);
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().code, ErrorCode::limit_exceeded);
+    EXPECT_NE(r.error().message.find("1073741825 chunk references"), std::string::npos) << r.error().message;
+    ReadLimits wide;
+    wide.max_chunk_references = 1ull << 31;
+    EXPECT_TRUE(ArchiveReader::open(path, wide).has_value());
+}
+
+TEST(Archive, IdenticalInputsAndIdentifierProduceIdenticalArchives) {
+    TempDir dir;
+    const auto files = sample_files();
+    WriterOptions o;
+    o.deterministic = true;
+    o.uuid = fixed_uuid();
+    ASSERT_TRUE(write_archive(dir.path() / "1.pkra", files, 32768, o).has_value());
+    ASSERT_TRUE(write_archive(dir.path() / "2.pkra", files, 32768, o).has_value());
+    EXPECT_EQ(read_all(dir.path() / "1.pkra"), read_all(dir.path() / "2.pkra"));
+}
+
+TEST(Archive, DeterministicModeRequiresAnIdentifier) {
+    TempDir dir;
+    WriterOptions o;
+    o.deterministic = true;
+    EXPECT_FALSE(ArchiveWriter::create(dir.path() / "x.pkra", o).has_value());
+}
+
+TEST(Archive, RefusesToOverwriteWithoutConsent) {
+    TempDir dir;
+    const auto path = dir.path() / "a.pkra";
+    write_all(path, Bytes{1, 2, 3});
+    auto r = write_archive(path, sample_files(), 65536);
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().code, ErrorCode::already_exists);
+    EXPECT_EQ(read_all(path), (Bytes{1, 2, 3})) << "existing file must be untouched";
+    WriterOptions o;
+    o.overwrite = true;
+    ASSERT_TRUE(write_archive(path, sample_files(), 65536, o).has_value());
+    EXPECT_TRUE(ArchiveReader::open(path).has_value());
+}
+
+TEST(Archive, AbandonedWriterLeavesNothing) {
+    TempDir dir;
+    {
+        auto w = ArchiveWriter::create(dir.path() / "a.pkra", {.uuid = fixed_uuid()});
+        ASSERT_TRUE(w.has_value());
+        w->abandon();
+    }
+    {
+        auto w = ArchiveWriter::create(dir.path() / "b.pkra", {.uuid = fixed_uuid()});
+        ASSERT_TRUE(w.has_value());
+        // Destroyed without finish(): treated as abandoned.
+    }
+    EXPECT_TRUE(stdfs::is_empty(dir.path()));
+}
+
+// Section 31.7 (crash recovery): a killed run's temporary file is removed; one
+// a running writer holds, and files that are not temporaries of the named
+// outputs, are left alone.
+TEST(Archive, LeftoverTemporariesAreRemovedUnlessInUseOrUnrelated) {
+    TempDir dir;
+    const auto touch = [&](const std::string& name) {
+        ASSERT_TRUE(fs::write_file_atomic(dir.path() / name, as_bytes(std::string_view("x")), false).has_value());
+    };
+    touch("a.pkra.0123456789ab.packer-tmp");    // left by a killed run
+    touch("other.pkra.0123456789ab.packer-tmp"); // another output's
+    touch("a.pkra.0123.packer-tmp");             // not a temporary name
+    touch("a.pkra.ABCDEF012345.packer-tmp");     // not a temporary name (upper case)
+    auto open = fs::OutputFile::create_temp_for(dir.path() / "a.pkra"); // a running writer's
+    ASSERT_TRUE(open.has_value());
+
+    const auto found = fs::remove_leftover_temporaries(dir.path(), {stdfs::path("a.pkra")});
+    ASSERT_EQ(found.size(), 2u);
+    for (const auto& l : found) {
+        if (l.path.filename() == "a.pkra.0123456789ab.packer-tmp") {
+            EXPECT_TRUE(l.removed);
+        } else {
+            EXPECT_EQ(l.path.filename(), open->temp_path().filename());
+            EXPECT_FALSE(l.removed);
+            EXPECT_EQ(l.reason, "in use by another process");
+        }
+    }
+    EXPECT_FALSE(stdfs::exists(dir.path() / "a.pkra.0123456789ab.packer-tmp"));
+    EXPECT_TRUE(stdfs::exists(open->temp_path()));
+    EXPECT_TRUE(stdfs::exists(dir.path() / "other.pkra.0123456789ab.packer-tmp"));
+    EXPECT_TRUE(stdfs::exists(dir.path() / "a.pkra.0123.packer-tmp"));
+    EXPECT_TRUE(stdfs::exists(dir.path() / "a.pkra.ABCDEF012345.packer-tmp"));
+    open->discard();
+    EXPECT_TRUE(fs::remove_leftover_temporaries(dir.path(), {stdfs::path("a.pkra")}).empty());
+}
+
+TEST(Archive, FallsBackToSecondaryIndexWhenPrimaryIsDamaged) {
+    TempDir dir;
+    const auto files = sample_files();
+    const auto path = dir.path() / "a.pkra";
+    ASSERT_TRUE(write_archive(path, files, 65536).has_value());
+    Bytes bytes = read_all(path);
+    const auto t = decode_trailer(ByteSpan(bytes).last(kTrailerSize));
+    ASSERT_TRUE(t.has_value());
+    ASSERT_NE(t->secondary_index_offset, 0u);
+    bytes[static_cast<std::size_t>(t->primary_index_offset + kIndexHeaderSize + 3)] ^= 0x55;
+    write_all(path, bytes);
+    {
+        auto r = ArchiveReader::open(path);
+        ASSERT_TRUE(r.has_value()) << r.error().message;
+        EXPECT_FALSE(r->index_warning().empty());
+        expect_restores(*r, files);
+    }
+    // Damage both copies: the archive is reported corrupt, not misread.
+    bytes[static_cast<std::size_t>(t->secondary_index_offset + kIndexHeaderSize + 3)] ^= 0x55;
+    write_all(path, bytes);
+    auto r2 = ArchiveReader::open(path);
+    ASSERT_FALSE(r2.has_value());
+    EXPECT_EQ(r2.error().code, ErrorCode::corrupt);
+}
+
+TEST(Archive, DetectsTruncationAndAppendedData) {
+    TempDir dir;
+    const auto path = dir.path() / "a.pkra";
+    ASSERT_TRUE(write_archive(path, sample_files(), 65536).has_value());
+    const Bytes bytes = read_all(path);
+    for (std::size_t cut : {std::size_t{1}, std::size_t{63}, std::size_t{64}, std::size_t{1000}, bytes.size() / 2}) {
+        write_all(path, Bytes(bytes.begin(), bytes.end() - static_cast<std::ptrdiff_t>(cut)));
+        EXPECT_FALSE(ArchiveReader::open(path).has_value()) << "truncated by " << cut;
+    }
+    Bytes extended = bytes;
+    extended.push_back(0);
+    write_all(path, extended);
+    EXPECT_FALSE(ArchiveReader::open(path).has_value());
+}
+
+TEST(Archive, DetectsPayloadCorruptionPerBlock) {
+    TempDir dir;
+    const auto files = sample_files();
+    const auto path = dir.path() / "a.pkra";
+    ASSERT_TRUE(write_archive(path, files, 65536).has_value());
+    Bytes bytes = read_all(path);
+    BlockDesc b1;
+    {
+        auto clean = ArchiveReader::open(path);
+        ASSERT_TRUE(clean.has_value());
+        b1 = clean->index().blocks[1];
+    }
+    bytes[static_cast<std::size_t>(b1.offset + kBlockHeaderSize + 17)] ^= 0x01;
+    write_all(path, bytes);
+    {
+        auto r = ArchiveReader::open(path); // the index is intact
+        ASSERT_TRUE(r.has_value());
+        auto blk = r->block(1);
+        ASSERT_FALSE(blk.has_value());
+        EXPECT_EQ(blk.error().code, ErrorCode::corrupt);
+        EXPECT_TRUE(r->block(0).has_value()) << "undamaged blocks remain readable";
+    }
+    // Damage a block header instead.
+    bytes[static_cast<std::size_t>(b1.offset + kBlockHeaderSize + 17)] ^= 0x01;
+    bytes[static_cast<std::size_t>(b1.offset + 9)] ^= 0x01;
+    write_all(path, bytes);
+    auto r2 = ArchiveReader::open(path);
+    ASSERT_TRUE(r2.has_value());
+    EXPECT_FALSE(r2->check_block(1).has_value());
+}
+
+TEST(Archive, BlockCacheRespectsBudgetAndStillRestores) {
+    TempDir dir;
+    const auto files = sample_files();
+    const auto path = dir.path() / "a.pkra";
+    ASSERT_TRUE(write_archive(path, files, 4096).has_value());
+    ReadLimits lim;
+    lim.block_cache_bytes = 8192; // two blocks
+    auto r = ArchiveReader::open(path, lim);
+    ASSERT_TRUE(r.has_value());
+    expect_restores(*r, files);
+    expect_restores(*r, files);
+}
+
+TEST(Archive, MemoryLimitIsEnforcedBeforeDecoding) {
+    TempDir dir;
+    const auto path = dir.path() / "a.pkra";
+    ASSERT_TRUE(write_archive(path, {pattern(100000, 9)}, 1 << 20).has_value());
+    ReadLimits lim;
+    lim.max_block_memory = 1000;
+    auto r = ArchiveReader::open(path, lim);
+    ASSERT_TRUE(r.has_value());
+    auto b = r->block(0);
+    ASSERT_FALSE(b.has_value());
+    EXPECT_EQ(b.error().code, ErrorCode::limit_exceeded);
+}
+
+TEST(Pipeline, RejectsMalformedPipelines) {
+    const Bytes data = pattern(100, 1);
+    EXPECT_FALSE(encode_block(data, {}, {}).has_value());
+    const StageSpec bad{&codecs::store(), {5}}; // store has no parameters
+    EXPECT_FALSE(encode_block(data, std::span(&bad, 1), {}).has_value());
+    const StageSpec good{&codecs::store(), {}};
+    auto eb = encode_block(data, std::span(&good, 1), {});
+    ASSERT_TRUE(eb.has_value());
+    BlockDesc d;
+    d.raw_size = 100;
+    d.stages = eb->stages;
+    Bytes out(100);
+    ASSERT_TRUE(decode_block(eb->payload, d, out, {}).has_value());
+    EXPECT_EQ(out, data);
+    d.stages[0].method.id = method_id::bzip3_reserved;
+    auto unsupported = decode_block(eb->payload, d, out, {});
+    ASSERT_FALSE(unsupported.has_value());
+    EXPECT_EQ(unsupported.error().code, ErrorCode::unsupported);
+    EXPECT_NE(unsupported.error().message.find("bzip3"), std::string::npos);
+}
+
+// D-0046: blocks decoded ahead on worker threads give the same bytes and the
+// same errors as decoding on demand, whatever order the caller reads in, and
+// with a budget below one block.
+TEST(Archive, DecodingAheadGivesTheSameBytesAndErrorsInAnyOrder) {
+    TempDir dir;
+    const auto files = sample_files();
+    const auto path = dir.path() / "a.pkra";
+    ASSERT_TRUE(write_archive(path, files, 4096).has_value());
+    Bytes bytes = read_all(path);
+    std::uint64_t blocks = 0;
+    {
+        auto clean = ArchiveReader::open(path);
+        ASSERT_TRUE(clean.has_value());
+        blocks = clean->index().blocks.size();
+        ASSERT_GT(blocks, 20u);
+        const BlockDesc b = clean->index().blocks[7];
+        bytes[static_cast<std::size_t>(b.offset + kBlockHeaderSize + 3)] ^= 0x40;
+    }
+    write_all(path, bytes);
+    std::vector<std::uint64_t> streams;
+    {
+        auto r = ArchiveReader::open(path);
+        ASSERT_TRUE(r.has_value());
+        for (const auto& e : r->index().entries) streams.push_back(e.stream);
+        std::vector<std::uint64_t> expect(blocks);
+        for (std::uint64_t i = 0; i < blocks; ++i) expect[i] = i;
+        EXPECT_EQ(r->read_order(streams), expect) << "first use, in reading order";
+    }
+    auto outcome = [](Result<Bytes> b) { return b ? std::string(b->begin(), b->end()) : "error: " + b.error().message; };
+    std::vector<std::string> on_demand;
+    {
+        auto r = ArchiveReader::open(path);
+        ASSERT_TRUE(r.has_value());
+        for (const auto s : streams) on_demand.push_back(outcome(r->stream_bytes(s)));
+    }
+    ASSERT_TRUE(on_demand[3].starts_with("error: block 7: payload checksum mismatch")) << on_demand[3].substr(0, 80);
+    for (const std::uint64_t budget : {std::uint64_t{1}, std::uint64_t{20000}, std::uint64_t{1} << 30}) {
+        for (const bool reverse : {false, true}) {
+            auto r = ArchiveReader::open(path);
+            ASSERT_TRUE(r.has_value());
+            r->decode_ahead(r->read_order(streams), 4, budget);
+            std::vector<std::string> got(streams.size());
+            for (std::size_t k = 0; k < streams.size(); ++k) {
+                const std::size_t i = reverse ? streams.size() - 1 - k : k;
+                got[i] = outcome(r->stream_bytes(streams[i]));
+            }
+            EXPECT_EQ(got, on_demand) << "budget " << budget << (reverse ? ", reverse order" : "");
+        }
+    }
+    // Blocks taken out of order: earlier ones are passed over and decoded on demand.
+    auto r = ArchiveReader::open(path);
+    ASSERT_TRUE(r.has_value());
+    r->decode_ahead(r->read_order(streams), 3, 1 << 20);
+    for (const std::uint64_t b : {std::uint64_t{30}, std::uint64_t{2}, std::uint64_t{7}, std::uint64_t{31}, std::uint64_t{0}}) {
+        auto plain = ArchiveReader::open(path);
+        ASSERT_TRUE(plain.has_value());
+        const auto want = plain->block(b);
+        const auto have = r->block(b);
+        ASSERT_EQ(want.has_value(), have.has_value()) << "block " << b;
+        if (want) EXPECT_EQ(**want, **have) << "block " << b;
+        else EXPECT_EQ(want.error().message, have.error().message);
+    }
+}

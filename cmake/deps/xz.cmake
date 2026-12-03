@@ -1,0 +1,22 @@
+packer_fetch(xz)
+# liblzma is built with upstream CMake, restricted to the static library.
+set(XZ_NLS OFF CACHE BOOL "" FORCE)
+set(XZ_DOC OFF CACHE BOOL "" FORCE)
+set(XZ_DOXYGEN OFF CACHE BOOL "" FORCE)
+set(XZ_LZIP_DECODER OFF CACHE BOOL "" FORCE)
+set(XZ_MICROLZMA_ENCODER OFF CACHE BOOL "" FORCE)
+set(XZ_MICROLZMA_DECODER OFF CACHE BOOL "" FORCE)
+set(XZ_SANDBOX no CACHE STRING "" FORCE)
+foreach(t XZ XZDEC LZMADEC LZMAINFO SYMLINKS SCRIPTS)
+  set(XZ_TOOL_${t} OFF CACHE BOOL "" FORCE)
+endforeach()
+set(BUILD_SHARED_LIBS OFF)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+add_subdirectory("${xz_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/_deps/xz-build" EXCLUDE_FROM_ALL SYSTEM)
+packer_third_party_target(liblzma)
+# Wrapper target: liblzma is exported by upstream, so consumer settings are
+# attached here rather than to the exported target.
+add_library(packer_lzma INTERFACE)
+target_link_libraries(packer_lzma INTERFACE liblzma)
+target_include_directories(packer_lzma SYSTEM INTERFACE "${xz_SOURCE_DIR}/src/liblzma/api")
+target_compile_definitions(packer_lzma INTERFACE LZMA_API_STATIC)

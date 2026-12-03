@@ -1,0 +1,101 @@
+# Release procedure
+
+How a Packer release is prepared, checked, packaged, and (once signing
+credentials are supplied) signed. Packer is distributed under the MIT License
+(`LICENSE`), and releases are published from the GitHub repository once the
+checklist below passes.
+
+## Versioning
+
+Packer uses semantic versioning: `project(... VERSION x.y.z)` in
+CMakeLists.txt is the single source, shown by `packer version` and the About
+view and used in the package name. The archive format is versioned
+separately (docs/format/compatibility.md): a format change never depends on
+the application version. At a release, the `[Unreleased]` section of
+CHANGELOG.md becomes `[x.y.z] - <date>`.
+
+## Release checklist (Tier 1, Windows x64)
+
+1. **Dependencies.** Review docs/dependency-vulnerabilities.md: no relevant
+   advisory may be open against a shipped library.
+2. **Clean checkout.** `pwsh -NoProfile -File scripts/clean-checkout-verify.ps1`
+   clones the revision into a new directory and runs configure, build, the
+   full tier, and static-link verification there.
+3. **Sanitizers and fuzzing.** `ctest --preset win-asan-full`,
+   `ctest --preset win-clangcl-ubsan-full`, and
+   `pwsh -NoProfile -File scripts/fuzz.ps1 -SecondsPerTarget 300`
+   (docs/build.md, "Other verification builds").
+4. **Optional C++26 check.** `cmake --preset win-release-cxx26`, build, and
+   `ctest --preset win-release-cxx26-full`.
+5. **Package.** `pwsh scripts/build.ps1 -Preset win-release -Tier full -Verify -Package`
+   (add `-Sign` once signing is enabled, below). The result is
+   `dist/packer-<version>-windows-x64.zip` and its `.sha256` file; contents
+   in docs/build.md, "Packaging", and D-0053.
+6. **Record.** Update `CHANGELOG.md`, `docs/decision-log.md` for any
+   release-time decision, and `docs/reports/`; tag the commit (`vX.Y.Z`).
+
+Linux and macOS packages are not produced: those builds are designed for but
+unverified (L-001, L-002), and Section 34 accepts the release on Tier 1.
+
+## Reproducibility
+
+Release builds avoid embedded absolute paths and timestamps:
+`/pathmap` (MSVC) or `-ffile-prefix-map` (Clang) replaces the source and build
+directories, `/Brepro` replaces time stamps with content hashes, and the
+package's file times, time zone, SBOM revision, and SBOM creation time are
+fixed (the creation time is the commit time). Two packages of one build are
+identical (`full.Package.PortablePackageIsCompleteAndReproducible`).
+
+Checking two builds of one revision:
+
+```powershell
+python scripts/compare-builds.py build/win-release <other-clone>/build/win-release
+```
+
+compares every object (code and data; debug records, which hold each
+object's own path, are ignored; ThinLTO bitcode objects as whole files),
+then the executables, and reports any build or source path found in them.
+Build both trees from the same checkout path: the clang-cl build embeds a
+hash of each source file's absolute path in the names of types in
+anonymous namespaces (L-031). Results for b538404 (D-0075): two clean
+`win-release` builds in one directory, 779 of 779 shipped objects and 68
+of 68 test objects identical, and both executables identical; two clones
+in different directories differ in every bitcode object and in 2,119
+bytes of each executable, all in those type names, the debug directory,
+and the checksum. The MSVC build (`win-msvc-release`) does not depend on
+the path but differs in a few objects by a register move MSVC 19.51.36263
+chooses at random (D-0054). Neither executable contains a build path.
+These are the documented remaining differences that Section 27 allows.
+
+## Code signing (prepared, disabled)
+
+`scripts/sign.ps1` signs `packer.exe` and `packer-gui.exe` with Authenticode
+(SHA-256 digest, RFC 3161 time stamp) and verifies each signature with
+`signtool verify /pa`. It runs only with `-Enable` and credentials from the
+environment, never from the repository:
+
+| Variable | Meaning |
+|---|---|
+| `PACKER_SIGN_CERT_SHA1` | thumbprint of a code-signing certificate in a Windows certificate store (for example on a hardware token), or |
+| `PACKER_SIGN_PFX`, `PACKER_SIGN_PFX_PASSWORD` | a PFX file and its password |
+| `PACKER_SIGN_TIMESTAMP_URL` | the time-stamping service the certificate's issuer specifies |
+
+Without `-Enable` the script reports that signing is disabled and exits 0;
+with `-Enable` and missing credentials it exits 1; `-DryRun` prints the
+signtool commands with the password hidden. `scripts/build.ps1 -Sign` runs
+it after the build and before packaging, so the package holds the signed
+executables.
+
+In CI (.github/workflows/ci.yml) the signing steps run only when the
+repository variable `PACKER_SIGNING_ENABLED` is `true`; the PFX comes from the
+secret `PACKER_SIGN_PFX_BASE64` (base64), its password from
+`PACKER_SIGN_PFX_PASSWORD`, and the time-stamping service from the variable
+`PACKER_SIGN_TIMESTAMP_URL`. None of these is set, so CI builds are unsigned.
+
+A signature contains a time stamp, so signed executables of two builds always
+differ; reproducibility is checked on the unsigned build outputs.
+
+**macOS (Tier 3, unverified):** a macOS release would need a Developer ID
+certificate, the hardened runtime (`codesign --options runtime`), and
+notarization (`notarytool`), all with operator-supplied credentials. No
+macOS build has been verified (L-002), so these steps are planned only.

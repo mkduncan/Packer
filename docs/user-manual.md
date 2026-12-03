@@ -1,0 +1,236 @@
+# Packer user manual
+
+Packer is a lossless archiver and repacker for Windows. It inspects what you
+give it, undoes compression layers it can rebuild bit for bit (DEFLATE in ZIP,
+PNG, and gzip; Zstandard, LZ4, XZ, and bzip2 streams and embedded asset
+containers; JPEG images via Brunsli; PCM WAVE audio via FLAC; TAR and `.deb`
+packages), removes duplicated content across files and inside containers, and
+picks the codec and filter pipeline that makes each solid block smallest
+within your time and memory limits. Every archive it writes is read back and
+checked before it is kept, and every file it extracts is checked against the
+digest stored for it.
+
+This manual covers Packer version 0.1.0 (MIT License).
+
+## Contents
+
+1. Getting started
+2. Concepts
+3. The desktop application
+4. The command line
+5. Profiles
+6. Extracting safely
+7. Limits, resources, and long jobs
+8. When something goes wrong
+9. Further reading
+
+## 1. Getting started
+
+Packer is portable: unpack the release zip anywhere and run it. Nothing is
+installed, and nothing else is needed: every compression library is built
+into the two executables, which load only libraries that are part of
+Windows.
+
+| File | What it is |
+|---|---|
+| `packer-gui.exe` | the desktop application |
+| `packer.exe` | the command-line program |
+| `USER-MANUAL.md` | this manual |
+| `LICENSE` | MIT license for Packer |
+| `THIRD_PARTY_NOTICES.txt` | licenses of the libraries Packer contains |
+| `sbom.spdx.json` | software bill of materials (SPDX 2.3): each library's version, source archive, and checksum |
+| `portable.txt` | keeps settings and profiles in a folder beside the executables |
+| `README.md`, `CHANGELOG.md` | overview and release history |
+
+Check the download against the published checksum before use, for example
+in PowerShell: `Get-FileHash packer-0.1.0-windows-x64.zip -Algorithm SHA256`,
+and compare it with the `.sha256` file published next to the zip.
+
+Requirements: Windows 10 or 11, 64-bit (x64). Packer uses every logical
+processor by default and as much memory as its profile allows.
+
+**Where settings live.** With `portable.txt` beside the executables,
+settings, profiles, the window layout, and the job history are kept in a
+folder next to them. Delete `portable.txt` to keep them in your user
+profile instead. `--config-dir <folder>` (both programs) chooses any folder.
+Packer never opens network connections.
+
+## 2. Concepts
+
+- **Archive** (`.pkra`): one file holding your files, folders, links, and
+  their metadata. It can be read by any later Packer version that knows its
+  format version (docs/format/compatibility.md).
+- **Profile**: every setting of a job in one named set (section 5). The
+  built-in profiles cover the common cases; you can save your own.
+- **Verification**: `verify` decodes everything and compares it with the
+  stored digests (BLAKE3-256 for each file, XXH3 for each block). Creation
+  verifies the new archive the same way unless you turn it off.
+- **Integrity is not authenticity.** The digests catch damage such as a
+  failing disk or a truncated download. They are not a signature: someone
+  who changes an archive on purpose can recompute them. To trust an archive
+  from someone else, compare its checksum with one you obtained from that
+  person another way.
+- **Encryption** (`--encrypt`, or Encrypt on the Create panel): contents,
+  names, and metadata are sealed under a password, which is asked for
+  again to open the archive. Choose a long password: it is the only thing
+  protecting the archive, and a lost password cannot be recovered. An
+  encrypted archive is never deterministic.
+- **Deterministic mode** (`--deterministic`, or the Create panel option):
+  the same inputs, settings, and Packer version always give the same
+  archive, byte for byte, whatever the number of threads. Without it, time
+  limits may lead to different (equally correct) choices on different runs.
+- **Exact restoration**: by default (`optimization.fidelity = "bytes"`),
+  extraction gives back the exact same bytes, names, times, attributes,
+  alternate data streams, sparse regions, and links that were archived.
+  Opt-in content fidelity (`--set optimization.fidelity=content`) allows
+  non-standard PNG, single-member `.gz`, and single-frame `.zst` files to be
+  re-encoded into smaller equivalent files with identical decoded content,
+  recording the original size and digest on each re-encoded entry. Security
+  descriptors are restored only when you ask.
+
+## 3. The desktop application
+
+Start `packer-gui.exe`, or drop files, folders, or an archive onto it.
+`packer-gui.exe archive.pkra` opens an archive; `packer-gui.exe <paths>`
+starts a new archive with those paths.
+
+The window is made of panels you can dock, tab, or float (View menu). The
+layout is saved when you close the window.
+
+| Panel | Use it to |
+|---|---|
+| Dashboard | see the current job, recent results, and shortcuts |
+| Create archive | choose inputs, output, and profile; estimate the result; start the job |
+| Archive | browse an opened archive: entries, metadata, methods, blocks, shared content; extract all or a selection; verify |
+| Profiles | use, save, duplicate, rename, delete, import, export, and compare profiles |
+| Algorithms | choose codecs and their parameters for the working profile |
+| Transformations | switch reversible transformations (JPEG repacking, DEFLATE rebuilding, container splitting, filters) and see why one does not apply |
+| Format policies | per-format rules (by extension, path, or detected type) that choose methods or exclude files; a tester shows which rule applies to a path |
+| Resources | time, processor, memory, and temporary-storage limits; deduplication, similarity, and nesting limits |
+| Strategy planner | the optimizer's goal (size, speed, extraction speed) and how hard it searches |
+| Monitor | live throughput, progress, and resource use of the running job |
+| Jobs | the job queue and history; pause or resume the queue or a job, cancel a job; export reports; background priority |
+| Benchmark | compare codecs, profiles, or features on your own files (section 4, `bench`) |
+| Messages | warnings and errors of all jobs, with the affected files |
+| Settings (File > Settings...) | theme, text size, default profile, resource ceilings for every job, work folder, diagnostic log, notifications, whether exported reports include names |
+
+Opening an encrypted archive asks for its password; the Create panel's
+Encrypt option asks for the new archive's password twice and forgets it
+once the job is queued.
+
+Help > Self-test runs the same known-answer checks as `packer selftest`;
+Help > About shows the version, the build, and the license notices.
+
+Jobs run in the background and the window stays responsive. Closing the
+window cancels running jobs; jobs still queued are kept as records you can
+queue again in the next session. A cancelled job leaves no partial archive
+and no incomplete extracted file.
+
+## 4. The command line
+
+`packer <command> [options]`. `packer help` lists every command and option;
+docs/cli.md describes them in full. Paths may contain any Unicode
+characters. Results go to standard output, problems to standard error, and
+`--json` prints a machine-readable report.
+
+Common tasks:
+
+| Task | Command |
+|---|---|
+| Archive a folder | `packer create photos.pkra D:\Photos` |
+| Smaller, slower | `packer create photos.pkra D:\Photos --profile Maximum` |
+| Reproducible archive | `packer create out.pkra src --deterministic` |
+| Encrypted archive | `packer create private.pkra D:\Private --encrypt` (asks for the password twice) |
+| See what is inside | `packer list photos.pkra` |
+| Structure and methods | `packer inspect photos.pkra` |
+| Check an archive | `packer verify photos.pkra` |
+| Extract everything | `packer extract photos.pkra --output D:\Restore` |
+| Extract some entries | `packer extract photos.pkra Photos/2024 --output D:\Restore` |
+| Continue an interrupted extraction | `packer extract photos.pkra --output D:\Restore --existing resume` |
+| Estimate before archiving | `packer analyze D:\Photos --profile Quick --profile Maximum` |
+| Benchmark on your files | `packer bench D:\Sample --compare-profile Balanced --compare-profile Maximum` |
+| Check this computer | `packer selftest` |
+
+Exit codes are stable: 0 success, 1 success with warnings, 2 usage error,
+3 input or archive error, 4 verification failure, 5 resource limit or
+cancelled, 6 internal error. Ctrl+C cancels cleanly (exit 5).
+
+`--background` runs any command at low priority. `--no-names` with `--json`
+removes file and folder names from a report you want to share.
+
+## 5. Profiles
+
+| Profile | Choose it when |
+|---|---|
+| Quick | speed matters most: light analysis, fast codecs |
+| Balanced (default) | everyday use: adaptive choices, deduplication, efficient codecs |
+| Maximum | size matters more than time: transformations, dictionaries, high levels |
+| Extreme | smallest size within generous time and memory budgets |
+| Archive Preservation | long-term storage: only stable, publicly specified formats with independent decoders |
+| Fast Extraction | archives read often: fast decoding, short dependency chains |
+| Custom | a starting point where every feature can be configured |
+
+Change any setting for one job with `--set key=value` (CLI) or in the
+Algorithms, Transformations, Resources, and Strategy planner panels (GUI),
+then save it as your own profile. `packer profiles show Balanced` prints a
+profile; `packer profiles diff Balanced Maximum` shows how two differ.
+docs/profiles.md lists every setting.
+
+## 6. Extracting safely
+
+Archives from other people are untrusted input. Packer:
+
+- never writes outside the destination folder: absolute paths, `..`, and
+  links that point elsewhere are refused;
+- refuses names Windows cannot represent safely, or maps them with
+  `--names map`; reports names that differ only in letter case
+  (`--collisions rename` renames them);
+- skips links and special files unless you pass `--links restore`;
+- never replaces an existing file unless you choose `--existing overwrite`
+  (or `skip`, or `resume`);
+- writes each file under a temporary name and renames it only when it is
+  complete and its digest matches, so a final name never holds a damaged or
+  partial file;
+- checks declared sizes and memory needs before decoding, within
+  `--memory-limit`;
+- refuses, before writing anything, an archive that would write more than
+  the destination has free (a small archive can declare any size by
+  repeating references to the same data), or more than `--max-output`
+  (GUI: "Check free space first").
+
+`--dry-run` checks everything (decoders, memory, names, conflicts, free
+space) without writing, and prints how many bytes the extraction would
+write. Extract into a folder other users cannot write to.
+
+## 7. Limits, resources, and long jobs
+
+Profiles set time, memory, processor, and temporary-storage budgets
+(Resources panel, or `--set` keys in docs/profiles.md); `--threads`
+overrides the thread count. When a limit is reached, Packer chooses a
+cheaper method or stops with exit 5; it never stores data it has not
+verified. `packer analyze` estimates size and time before you commit to a
+long job.
+
+## 8. When something goes wrong
+
+| Symptom | What it means and what to do |
+|---|---|
+| "primary index unusable ...; using the secondary copy" | the archive's index was damaged and its copy was used; extract or re-create the archive soon |
+| "the index copy differs from the index" | one of the archive's two index copies is damaged (reported by `verify`); the archive still restores; make a new copy |
+| Exit 3 | a file could not be read or written, or the archive is damaged or not a Packer archive; the message names the file |
+| Exit 4 | content does not match its digest: the archive is damaged; files that do match are still extracted with `--continue-on-error` |
+| Exit 5 | cancelled, out of memory, or a limit was reached; raise the limit or use a lighter profile |
+| A `*.packer-tmp` file is left | a Packer process was killed; the next `create` of that archive or `extract` into that folder removes it |
+| "... is not available in this build" | the archive was made by a build with more codecs (extended or experimental distribution); open it with such a build |
+
+`packer selftest` (or Help > Self-test) checks that this copy of Packer
+decodes known data correctly on this computer.
+
+## 9. Further reading
+
+- docs/cli.md: every command and option
+- docs/profiles.md: every profile setting
+- docs/threat-model.md: what Packer protects against, and what it does not
+- docs/known-limitations.md: features not implemented or not verified
+- docs/format/format-v1.md: the archive format
+- docs/benchmarks.md: measured results against other archivers

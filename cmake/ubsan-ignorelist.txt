@@ -1,0 +1,37 @@
+# UndefinedBehaviorSanitizer exclusions (D-0052, L-030). Each section names one
+# check; each entry, third-party source files where that check's report is a
+# deliberate design choice of the library. First-party code has none.
+
+[alignment]
+# LZMA SDK 25.01 branch converters (Bra86.c, Bra.c, and the BCJ2 decoder and
+# encoder Bcj2.c, Bcj2Enc.c, D-0056): GetUi32 and SetUi32 read and write
+# 32-bit words at any address on processors CpuArch.h marks
+# MY_CPU_LE_UNALIGN (x86, x64, ARM64), which support unaligned scalar access;
+# the SDK has no switch to avoid it.
+src:*lzmasdk-src*Bra86.c
+src:*lzmasdk-src*Bra.c
+src:*lzmasdk-src*Bcj2.c
+src:*lzmasdk-src*Bcj2Enc.c
+# Zopfli 1.0.3 (lz77.c, GetMatch): compares 8 bytes at a time through
+# size_t loads at any address, for 64-bit processors, which support
+# unaligned scalar access (D-0059).
+src:*zopfli-src*lz77.c
+
+[pointer-overflow]
+# Brotli 1.2.1 encoder (block_splitter_inc.h): `histograms + num_histograms`
+# is computed before the allocation is checked; only when the allocation
+# fails is the pointer null, and it is not used then.
+src:*brotli-src*block_splitter*
+# lzfse 1.0 decoders: a match copies from `dst[i - D]` with unsigned i and D,
+# an index that wraps around to the byte D before dst[i]; D was checked
+# against the bytes already written (lzfse_decode_base.c, lzvn_decode_base.c),
+# and the library is built with -fno-strict-overflow, which defines the
+# wrapping (cmake/deps/lzfse.cmake, D-0059).
+src:*lzfse-src*lzfse_decode_base.c
+src:*lzfse-src*lzvn_decode_base.c
+
+[shift-exponent]
+# lzfse 1.0 encoder (fse_init_encoder_table): for a symbol that has every
+# state (k = 0) it computes `nstates >> (k - 1)` into delta1, which the
+# encoder uses only for states below s0 = 0, that is never (D-0059).
+src:*lzfse-src*lzfse_fse.c

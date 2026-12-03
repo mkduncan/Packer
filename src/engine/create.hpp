@@ -1,0 +1,99 @@
+// Archive creation job (Sections 2, 12, 19, 20): scan inputs, read file
+// contents with change detection, pack them into solid blocks, encode each
+// block, verify it through the complete inverse pipeline before it is
+// written (Section 2.6), write the index, commit atomically, and optionally
+// re-read and verify the finished archive.
+#pragma once
+
+#include "archive/writer.hpp"
+#include "config/profile.hpp"
+#include "engine/optimizer.hpp"
+#include "engine/progress.hpp"
+#include "filesystem/file.hpp"
+#include "filesystem/scan.hpp"
+
+#include <filesystem>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <vector>
+
+namespace packer::engine {
+
+enum class UnreadablePolicy : std::uint8_t { skip, abort };
+
+struct CreateOptions {
+    std::vector<std::filesystem::path> inputs;
+    std::filesystem::path output;
+    config::Profile profile;
+    fs::ScanOptions scan;
+    bool overwrite = false;
+    bool deterministic = false;
+    // Encrypts the archive (D-0067); excludes `deterministic`. The password
+    // is read when the archive is created and verified, never stored.
+    std::optional<archive::EncryptOptions> encryption;
+    UnreadablePolicy unreadable = UnreadablePolicy::skip;
+    unsigned threads = 0; // 0 = profile setting, then all logical processors
+};
+
+struct ItemIssue {
+    std::string path;
+    std::string message;
+    bool skipped = true;
+    std::uint64_t entry = 0; // extraction: the archive entry's index + 1; 0 otherwise
+};
+
+struct CreateReport {
+    std::filesystem::path archive;
+    std::uint64_t files = 0, directories = 0, links = 0, hardlinks = 0, specials = 0;
+    std::uint64_t input_bytes = 0;
+    std::uint64_t reencoded_files = 0; // stored as re-encodings (fidelity "content", D-0069)
+    std::uint64_t archive_bytes = 0;
+    std::uint64_t encryption_overhead_bytes = 0; // key record and authentication tags, part of archive_bytes
+    std::uint64_t blocks = 0;
+    std::uint64_t stored_blocks = 0; // incompressible blocks kept raw
+    double seconds = 0;
+    bool post_write_verified = false;
+    std::vector<ItemIssue> issues;
+    // Items exclusion rules and --exclude patterns left out (Section 15.5); a
+    // directory is listed once, with nothing below it read.
+    std::vector<fs::ScanExclusion> excluded;
+    std::vector<std::string> methods; // "zstd(level=9) x12"
+    std::vector<BlockDecision> decisions; // why each block got its representation (archive order)
+    std::vector<TransformRecord> transforms; // streams a stream transform was tried on
+    std::string objective;                // objective name and its cost model
+    std::optional<double> target_ratio;   // optimization.target_archive_ratio
+    bool target_met = true;
+    std::vector<std::string> notes;       // optimizer and budget notes
+    std::vector<fs::Leftover> leftovers;  // temporary files a killed earlier run left for this archive
+    // Deduplication (D-0034): chunk references resolved to chunks already in
+    // the archive, and streams stored once for several entries or parts.
+    struct Dedup {
+        std::string strategy; // e.g. "fastcdc, 64 KiB average, archive scope"; empty when off
+        std::uint64_t duplicate_chunks = 0, duplicate_chunk_bytes = 0;
+        std::uint64_t shared_streams = 0, shared_stream_bytes = 0;
+        bool index_full = false; // the digest index reached its memory share
+    } dedup;
+    // Shared dictionaries (D-0035): lanes a dictionary was trained for, the
+    // dictionaries stored (count and raw bytes), blocks that read one, and
+    // per lane why it was or was not stored.
+    struct Dictionaries {
+        std::uint64_t trained = 0, stored = 0, stored_bytes = 0, blocks_using = 0;
+        std::vector<std::string> notes;
+    } dictionaries;
+    // Similarity detection and delta coding (D-0036): streams that found a
+    // similar earlier stream, those delta-coded (each in a block of its own)
+    // and their bytes, delta blocks whose chosen codec reads the base, and
+    // why the other similar streams were not delta-coded.
+    struct Deltas {
+        std::uint64_t similar = 0, stored = 0, stored_bytes = 0, blocks_using = 0;
+        std::vector<std::string> notes;
+    } deltas;
+};
+
+Result<CreateReport> create_archive(const CreateOptions& options, Progress& progress, std::stop_token stop = {});
+
+// Effective worker count for a profile (resources.max_threads, 0 = hardware).
+unsigned effective_threads(const config::Profile& p, unsigned requested) noexcept;
+
+} // namespace packer::engine

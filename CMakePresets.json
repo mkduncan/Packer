@@ -1,0 +1,187 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 28, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "PACKER_CXX_STANDARD": "23",
+        "PACKER_DISTRIBUTION": "permissive",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "windows-base",
+      "hidden": true,
+      "inherits": "base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": { "CMAKE_C_COMPILER": "cl", "CMAKE_CXX_COMPILER": "cl" }
+    },
+    {
+      "name": "windows-clangcl-base",
+      "hidden": true,
+      "inherits": "base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": { "CMAKE_C_COMPILER": "clang-cl", "CMAKE_CXX_COMPILER": "clang-cl" }
+    },
+    {
+      "name": "win-release",
+      "displayName": "Windows x64 clang-cl + lld-link static Release, ThinLTO (C++23, permissive)",
+      "inherits": "windows-clangcl-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "PACKER_LTO": "ON" }
+    },
+    {
+      "name": "win-msvc-release",
+      "displayName": "Windows x64 MSVC static Release (C++23, permissive)",
+      "inherits": "windows-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "win-debug",
+      "displayName": "Windows x64 MSVC static Debug (C++23)",
+      "inherits": "windows-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "win-release-cxx26",
+      "displayName": "Windows x64 MSVC static Release (C++26 experimental)",
+      "inherits": "win-msvc-release",
+      "cacheVariables": { "PACKER_CXX_STANDARD": "26" }
+    },
+    {
+      "name": "win-release-extended",
+      "displayName": "Windows x64 clang-cl static Release, ThinLTO (extended distribution)",
+      "inherits": "win-release",
+      "cacheVariables": { "PACKER_DISTRIBUTION": "extended" }
+    },
+    {
+      "name": "win-release-experimental",
+      "displayName": "Windows x64 clang-cl static Release, ThinLTO (experimental distribution)",
+      "inherits": "win-release",
+      "cacheVariables": { "PACKER_DISTRIBUTION": "experimental" }
+    },
+    {
+      "name": "win-core",
+      "displayName": "Windows x64 clang-cl static Release, ThinLTO, CLI and engine only",
+      "inherits": "win-release",
+      "cacheVariables": { "PACKER_BUILD_GUI": "OFF" }
+    },
+    {
+      "name": "win-asan",
+      "displayName": "Windows x64 MSVC AddressSanitizer",
+      "inherits": "windows-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "PACKER_SANITIZER": "address", "PACKER_BUILD_GUI": "OFF" }
+    },
+    {
+      "name": "win-clangcl-ubsan",
+      "displayName": "Windows x64 clang-cl UndefinedBehaviorSanitizer",
+      "inherits": "windows-clangcl-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "PACKER_SANITIZER": "undefined", "PACKER_BUILD_GUI": "OFF" }
+    },
+    {
+      "name": "win-fuzz",
+      "displayName": "Windows x64 MSVC libFuzzer + ASan",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "PACKER_SANITIZER": "fuzzer",
+        "PACKER_BUILD_FUZZERS": "ON",
+        "PACKER_BUILD_GUI": "OFF",
+        "PACKER_BUILD_TESTS": "OFF"
+      }
+    },
+    {
+      "name": "win-analyze",
+      "displayName": "Windows x64 MSVC code analysis (/analyze) of first-party code",
+      "inherits": "windows-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "PACKER_ANALYZE": "ON", "PACKER_BUILD_TESTS": "OFF" }
+    },
+    {
+      "name": "win-coverage",
+      "displayName": "Windows x64 clang-cl source-based coverage",
+      "inherits": "windows-clangcl-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "PACKER_COVERAGE": "ON", "PACKER_BUILD_GUI": "ON" }
+    },
+    {
+      "name": "linux-base",
+      "hidden": true,
+      "inherits": "base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    {
+      "name": "linux-static-core",
+      "displayName": "Linux x86-64 fully static CLI (GCC)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "gcc",
+        "CMAKE_CXX_COMPILER": "g++",
+        "PACKER_BUILD_GUI": "OFF",
+        "CMAKE_EXE_LINKER_FLAGS": "-static"
+      }
+    },
+    {
+      "name": "linux-gui",
+      "displayName": "Linux x86-64 GUI, static third-party, libstdc++ and libgcc (GCC)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "gcc",
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_EXE_LINKER_FLAGS": "-static-libstdc++ -static-libgcc"
+      }
+    },
+    {
+      "name": "linux-clang",
+      "displayName": "Linux x86-64 Clang Release",
+      "inherits": "linux-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++" }
+    },
+    {
+      "name": "macos-release",
+      "displayName": "macOS static third-party Release (Apple Clang)",
+      "inherits": "base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_OSX_DEPLOYMENT_TARGET": "12.0" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "win-release", "configurePreset": "win-release" },
+    { "name": "win-msvc-release", "configurePreset": "win-msvc-release" },
+    { "name": "win-debug", "configurePreset": "win-debug" },
+    { "name": "win-release-cxx26", "configurePreset": "win-release-cxx26" },
+    { "name": "win-core", "configurePreset": "win-core" },
+    { "name": "win-asan", "configurePreset": "win-asan" },
+    { "name": "win-clangcl-ubsan", "configurePreset": "win-clangcl-ubsan" },
+    { "name": "win-fuzz", "configurePreset": "win-fuzz" },
+    { "name": "win-analyze", "configurePreset": "win-analyze" },
+    { "name": "win-coverage", "configurePreset": "win-coverage" },
+    { "name": "linux-static-core", "configurePreset": "linux-static-core" },
+    { "name": "linux-gui", "configurePreset": "linux-gui" },
+    { "name": "macos-release", "configurePreset": "macos-release" }
+  ],
+  "testPresets": [
+    {
+      "name": "test-base",
+      "hidden": true,
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error", "jobs": 4 }
+    },
+    { "name": "win-release-fast", "inherits": "test-base", "configurePreset": "win-release", "filter": { "include": { "label": "^fast$" } } },
+    { "name": "win-release-full", "inherits": "test-base", "configurePreset": "win-release", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "win-release-extended", "inherits": "test-base", "configurePreset": "win-release", "filter": { "include": { "label": "^extended$" } } },
+    { "name": "win-msvc-release-fast", "inherits": "test-base", "configurePreset": "win-msvc-release", "filter": { "include": { "label": "^fast$" } } },
+    { "name": "win-msvc-release-full", "inherits": "test-base", "configurePreset": "win-msvc-release", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "win-release-cxx26-full", "inherits": "test-base", "configurePreset": "win-release-cxx26", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "win-debug-full", "inherits": "test-base", "configurePreset": "win-debug", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "win-core-full", "inherits": "test-base", "configurePreset": "win-core", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "win-asan-full", "inherits": "test-base", "configurePreset": "win-asan", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "win-clangcl-ubsan-full", "inherits": "test-base", "configurePreset": "win-clangcl-ubsan", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "win-coverage-full", "inherits": "test-base", "configurePreset": "win-coverage", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "linux-static-core-full", "inherits": "test-base", "configurePreset": "linux-static-core", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "linux-gui-full", "inherits": "test-base", "configurePreset": "linux-gui", "filter": { "include": { "label": "^(fast|full)$" } } }
+  ]
+}

@@ -1,0 +1,285 @@
+# Command-line interface
+
+The CLI (`packer`, `packer.exe`) uses the same engine library as the GUI.
+Results go to standard output, diagnostics to standard error. The CLI never
+prompts and never emits color or progress animation when its output is not a
+terminal. Arguments and paths are handled as Unicode on every platform; on
+Windows the UTF-16 command line is converted losslessly (names containing
+unpaired surrogates survive).
+
+`--background`, accepted by every command, lowers the process's processor,
+I/O, and memory priority before any work (Windows background processing
+mode; elsewhere nice 10), so a long job leaves the machine usable; if the
+system refuses, a warning is printed and the command runs at normal
+priority. The GUI's equivalent is "Background priority" in the Jobs panel
+(`queue.background_priority`), which lowers its jobs' threads while the
+window keeps normal priority.
+
+`--no-names` with `--json` (`create`, `analyze`, `extract`, `verify`,
+`bench`) prints the report without the job's file and folder names, for
+sharing it: each name becomes `<name 1>`, `<name 2>`, ... (the same name
+keeps its number wherever it appears, messages included), each other
+single-quoted name in a message becomes `'<name>'`, and each other absolute
+path `<path>`. Sizes, counts, methods, and times are kept. The GUI's
+equivalent is "Include file and folder names" under Settings > Exported
+reports (`reports.include_file_names`), which applies to reports exported
+from the Jobs, Extract, and Benchmark panels. Neither the CLI nor the GUI
+opens network connections; reports and logs leave the computer only when
+you copy them (docs/threat-model.md).
+
+**Integrity is not authenticity.** The digests in an archive (BLAKE3-256
+per file, XXH3 per block and structure) are not keyed: they detect
+accidental damage, such as a bad disk or an incomplete copy, but anyone who
+modifies an archive on purpose can recompute them. `verify` passing means
+the archive is intact as written, not that it came from whom you think.
+Check an archive received from someone else against a signature or a digest
+obtained from that person through another channel. An encrypted archive
+(`--encrypt`) is authenticated: without the password it can be neither
+read nor changed undetected, though anyone who has the password can write
+a different archive under it.
+
+## Exit codes
+
+These values are stable across releases.
+
+| Code | Meaning |
+|---:|---|
+| 0 | success |
+| 1 | success with warnings (for example a damaged primary index recovered from its copy, an archive that needs methods this build lacks, profile warnings) |
+| 2 | usage error: invalid command line, invalid/unknown/newer-versioned profile or configuration |
+| 3 | input or archive error: missing file, I/O failure, corrupt or unsupported archive |
+| 4 | verification failure: decoded data or digest mismatch |
+| 5 | resource limit reached, or operation cancelled |
+| 6 | internal error |
+
+Ctrl+C, Ctrl+Break, closing the console window, and (on Linux and macOS)
+SIGINT or SIGTERM cancel the running command: it stops at its next safe
+point, removes its temporary files, and exits 5. An interrupted `create`
+leaves no archive and keeps an existing archive at the output path; an
+interrupted `extract` keeps the files it had finished and removes the one in
+progress. When the console is closed, the system ends the process about 5 s
+later whether or not the command has finished cleaning up.
+
+A process that is killed (Task Manager, `taskkill /f`, SIGKILL, power loss)
+runs no cleanup, but a final name still only ever holds a complete file. Its
+temporary files (`<name>.<12 hex digits>.packer-tmp`) stay next to their
+outputs until the next `create` of the same archive, or the next `extract`
+into the same folders, removes them; each is reported (`note: removed the
+temporary file ...`; JSON `leftovers` with `removed: true`). One that a
+running Packer process is still writing is kept and reported as a warning
+(exit 1).
+
+## Commands
+
+| Command | Status | Description |
+|---|---|---|
+| `inspect <archive> [--json] [--tree] [--entry PATH]` | available | structure, methods, required capabilities, compatibility, and the deepest chain of derived streams; decodes no content. `--entry PATH` (an archive path as `list` prints it) reports one entry instead: its content's BLAKE3-256, its streams and transforms, each block it reads (stages, its bytes there, and the block's archive bytes attributed to it: a block's stored size divided among its chunks by length and a chunk's share divided among the references to it), shared chunks, entries stored as the same stream or sharing chunks (at most 20 listed), and its metadata; exit 3 when no entry has that path. `--tree` lists, for every file stored through stream transforms, its decomposition: each stream with its part path (`2/1` = first part of the second part), transform or `stored`, and size (`decompositions` in `--json`; at most 4,096 streams per file). A `Deduplication:` line counts references beyond the first to each chunk and stream with the bytes not stored again (`deduplication` in `--json`); a `Dependencies:` line counts the streams blocks depend on (shared dictionaries and delta bases), their bytes, and the blocks reading them (`dependencies` in `--json`: `blocks`, `streams`, `stream_bytes`); the `Content:` line gives the content as a multiple of the archive's size (`expansion` in `--json`; D-0062) |
+| `codecs [--json]` | available | block codecs and filters with parameter names, ranges, defaults |
+| `transforms [--json]` | available | stream transformations (precompression), including unavailable ones and why |
+| `formats [--json]` | available | every file format identification can report (D-0073): key, category, how it is recognized (`detector`: hand-written detector with structural checks; `signature`: content signature from the signature database; `refinement`: a signature that names a container or text format found by a detector more exactly; `text by extension`: text, JSON, or XML content whose extension names the format), description, and extensions; the listing is docs/formats.md |
+| `capabilities` | available | complete capability registry as JSON |
+| `profiles [list] [--json]` | available | built-in and user profiles |
+| `profiles show <name\|file>` | available | profile as JSON |
+| `profiles validate <name\|file> [--json]` | available | validation against this build's registry |
+| `profiles export <name\|file> <file> [--overwrite]` | available | write a profile file |
+| `profiles import <file> [--overwrite]` | available | add to the user profile directory |
+| `profiles diff <a> <b> [--json]` | available | settings that differ between two profiles, by key path (`absent` when a key exists on one side only) |
+| `profiles rename <name> <new name>` | available | rename a user profile and its file; built-in names are refused |
+| `profiles delete <name>` | available | delete a user profile's file; built-in profiles cannot be deleted |
+| `version [--json]` | available | version and build information |
+| `notices` | available | the license text of every library the executables link (D-0043): the same text as THIRD_PARTY_NOTICES.txt beside the executables and the GUI About view |
+| `help` | available | usage |
+| `create <archive> <input>...` | available | build an archive; options below |
+| `extract <archive> [entry...]` | available | restore everything or the named entries (and their contents); options below |
+| `list <archive> [--json]` | available | entries with type, size, times; JSON adds BLAKE3 digests, link targets, alternate streams, sparse ranges |
+| `verify <archive> [--structure] [--threads <n>] [--json]` | available | full: decode every block and check every digest (`--threads`: decoding ahead as for `extract`); `--structure`: index, block headers, and payload checksums without decoding, and for each damaged block the entries whose content it holds or that read it through a dependent block (one problem per entry, at most 1,000; `affected_entries` in `--json` counts all). Both modes also compare the index copy with the index and warn (exit 1) when they differ |
+| `analyze <input>...` | available | classify inputs and estimate archives for one or more profiles without writing one; options below |
+| `rules <path>... [--profile <p>] [--set ...] [--json]` | available | the format-rule tester (Section 15.5): for each path, taken as its path in the archive (as typed when relative, else its file name), every matching rule in evaluation order with whether it applies or which rule overrides it, then the outcome: archived or excluded, the method, nested processing, the solid group, and the lane. Existing files are read (first 64 KiB) to detect their type for `type:` and `mime:` rules; directories and paths that do not exist are tested with name, path, and directory rules. Inherited rules (`format_rules_from`) name their profile. `--json`: `items[]` with `matches[]` (`rule`, `pattern`, `action`, `priority`, `aspect`, `applies`, `overridden_by`, `inherited_from`), `excluded`, `method`, `depth_limit`, `solid_group`, `lane`, `detected` |
+| `bench <input>... [--codec <key[:param=value]...>]... [--compare-profile <p>]... [--ablate <features>\|all] [--repeat <n>] [--sort ...] [--csv <file>] [--work-dir <dir>] [--deterministic] [--json [--settings]]` | available | integrated benchmark (Sections 15.11, 23; D-0042): each candidate archives the same inputs through the complete creation pipeline (post-write verification off), the archive is extracted with every digest verified, and the first run's extraction is compared with the inputs byte for byte; `--repeat` runs (default 3, at most 20) give mean, minimum, maximum, and standard deviation of the times. Candidates: `--codec` (one codec alone on the base profile's block layout, with filters, stream transforms, deduplication, dictionaries, delta coding, and format rules choosing a method off; parameters by name, e.g. `zstd:level=19`; default: every available codec), `--compare-profile` (a complete profile), `--ablate` (the base profile as reference and once without each of deduplication, dictionaries, deltas, filters, transforms, solid; features the base has off are noted). Columns: archive size, ratio, overhead (archive minus block payloads), compression and extraction time and MiB/s, peak memory (process resident-set growth sampled every 2 ms), round trip. Records the processor, logical processors, memory, OS, build, and every library version; `--json` adds per-run values, CPU use, temporary storage, chosen methods (`--settings`: each candidate's complete profile). Exit 4 when a round trip fails, 1 when a candidate could not run |
+| `selftest [--json]` | available | known-answer and round-trip checks on this machine: BLAKE3 and XXH3 published digests; every compiled codec decodes its embedded known-answer vector (src/engine/selftest_vectors.inc, never regenerated, so later builds prove they still decode old payloads); every available stream transform decodes its known-answer vectors (src/engine/selftest_transform_vectors.inc: stored parameters and parts rebuild the original exactly, older method versions included, and the forward transform derives the current version's vector again); every codec and filter round-trips six inputs at default parameters and the extremes of its first parameter; every available transformation is reversed; a small archive is created, verified, and extracted. Unavailable methods are listed as skipped with the reason. Exit 0 when every check passes, 4 otherwise |
+
+### create
+
+| Option | Meaning |
+|---|---|
+| `--profile <name\|file>` | profile (default `Balanced`) |
+| `--codec <key> [--level <n>]` | use only this codec, without block filters, for general data (`store` for none, which also turns stream transforms off: their parts would be stored expanded; keys from `packer codecs`); `--level` sets its first parameter, the others keep the profile's values |
+| `--set <key>=<value>` | override a profile key by its JSON path (repeatable), e.g. `--set codecs.zstd.window_log=27`, `--set codecs.ppmd.enabled=true`, `--set solid.block_mib=64`; a key the profile does not have is a usage error |
+| `--threads <n>` | worker threads (default: profile, then all logical processors) |
+| `--exclude <glob>` | skip items whose name matches (repeatable); each is listed with the profile's `exclude` rules under "excluded" in the report (`excluded` in `--json`: `path`, `rule`, `directory`); an excluded directory is listed once and nothing below it is read |
+| `--deterministic` | byte-identical output for identical inputs and settings, independent of thread count |
+| `--on-unreadable skip\|abort` | unreadable inputs are skipped and reported (default) or abort the job |
+| `--no-security`, `--no-alt-streams`, `--atime` | metadata capture switches |
+| `--no-verify` | skip the post-write verification pass (blocks are always verified before they are written) |
+| `--explain` | print each block's decision record: content, entropy, every candidate with its stage, sample and stored sizes, and the reason for the choice, after one line per stream transform attempt (`transform <method> on <item>[ part <path>] (depth <n>): <note>`) (always included in `--json`) |
+| `--overwrite` | replace an existing archive (otherwise refused before any work, exit 3) |
+| `--progress`, `--quiet` | line-mode progress once per second / no progress |
+
+The summary includes `deduplication (<strategy>): N repeated chunks (B bytes),
+M shared streams (B bytes)` when deduplication is on (`deduplication` in
+`--json`: `strategy`, `duplicate_chunks`, `duplicate_chunk_bytes`,
+`shared_streams`, `shared_stream_bytes`, `index_full`). The strategy names
+the chunking, the average chunk size, the scope, and, when every enabled
+codec matches far back, the distance within a block below which repeats
+are left to the codec (docs/optimizer.md "Deduplication").
+
+The summary includes `dictionaries: N trained, M stored (B bytes), read by K
+blocks` when a lane trained a shared dictionary (`dictionaries` in `--json`:
+`trained`, `stored`, `stored_bytes`, `blocks_using`, and `notes`, one per
+lane: stored or not, with the estimated savings, the dictionary's cost, and
+the training time; docs/optimizer.md "Shared dictionaries"). Turn them off
+with `--set dictionaries.enabled=false`; `dictionaries.size_kib` and
+`dictionaries.training_effort` tune them.
+
+With `deduplication.similarity_detection` on, the summary includes `deltas:
+N similar streams, M delta-coded (B bytes), K read their base` (`deltas` in
+`--json`: `similar`, `stored`, `stored_bytes`, `blocks_using`, and `notes`:
+the threshold and depth, the quick test's estimated savings, streams left to
+the codec or stored as usual, blocks sealed early, bases dropped;
+docs/optimizer.md "Similarity detection and delta coding"). Tune it with
+`deduplication.similarity_threshold` and `deduplication.max_delta_depth`.
+
+The summary includes `transforms: <method> applied to N of M streams` when a
+stream transform was tried (docs/optimizer.md "Stream transforms"); `--json`
+lists every attempt under `transforms` with `item`, `part`, `depth`,
+`method`, `applied`, and `note` (D-0033: parts are decomposed again, so one
+file can have attempts at several depths). Turn a transform off with
+`--set transforms.<key>=false`; limit the descent with
+`--set resources.max_nesting_depth=<n>`. When opt-in
+`optimization.fidelity=content` re-encodes a PNG, single-member gzip, or
+single-frame Zstandard file (D-0069, D-0085), the summary prints `re-encoded:
+N files (content fidelity)` (`reencoded_files` in `--json`), and `inspect
+--entry` displays the `re-encoded` provenance record (original size and
+BLAKE3-256 digest).
+
+Each solid block's representation is chosen by the adaptive optimizer
+(docs/optimizer.md) among the codecs the profile enables, under the
+profile's objective and resource limits; `--codec` restricts the choice to
+one codec. Blocks that do not shrink are stored raw. A missed best-effort
+target ratio is a warning (exit 1); a required one fails the job before the
+archive is written (exit 5).
+
+### analyze
+
+`analyze <input>...` scans the inputs, classifies every file from bounded
+reads (at most 128 KiB per file), and estimates the archive for each
+`--profile` given, so that configurations can be compared before an
+expensive job. It writes nothing.
+
+| Option | Meaning |
+|---|---|
+| `--profile <name\|file>` | profile to estimate; repeat to compare several (default `Balanced`) |
+| `--sample-mib <n>` | bytes the optimizer compresses per profile to measure (default 32; `0` uses format heuristics only) |
+| `--files` | list every file's classification (format, category, confidence, entropy, evidence in `--json`) |
+| `--explain` | print the optimizer's decision record for each sample block |
+| `--codec`, `--level`, `--set`, `--threads`, `--exclude`, `--no-security`, `--no-alt-streams`, `--atime` | as for `create`, applied to every profile |
+| `--json`, `--progress`, `--quiet` | common options |
+
+The report lists formats by bytes (entropy, compressibility, recommended
+transformations with their availability), the file-size distribution,
+potential duplicate groups (identical content for files up to 128 KiB,
+otherwise identical size, first and last 64 KiB), and per profile:
+
+- archive size: expected value and range, with a confidence (`high`,
+  `medium`, `low`) and the basis of the figure. Each content lane gets a
+  share of the sample budget; a lane that fits is compressed block by block
+  exactly as `create` would (the range is then exact apart from the
+  compressed index, which is modeled from the same entries); otherwise
+  evenly spaced sample blocks are compressed by the real optimizer and the
+  range is the ratio +/- 2 standard errors (finite-population corrected, at
+  least 2%), widened 10% downward when sample blocks are smaller than the
+  profile's solid blocks. Lanes without samples use format heuristics
+  (+/-50%, confidence `low`);
+- compression time: measured on the samples on this machine, scaled to full
+  blocks by the static throughput model of the optimizer's stages, run on as
+  many blocks at once as `create` would, and at least the slowest block or
+  the input reading time (per-file cost and read speed measured during the
+  analysis), plus post-write verification when enabled;
+- extraction time: modeled from the chosen methods' decode speed
+  (single-threaded; storage write speed not included);
+- peak memory (modeled as `create` allocates), temporary storage (the
+  upper size estimate), the largest decoder memory per block;
+- feasibility of `optimization.target_archive_ratio`: likely, uncertain, or
+  unlikely by current evidence.
+
+Estimates are never guarantees (`"guarantee": false` in JSON). Unreadable
+inputs are reported as warnings (exit 1), as `create` would skip them.
+
+### extract
+
+| Option | Meaning |
+|---|---|
+| `--output <dir>` | destination (default: current directory) |
+| `--existing fail\|skip\|overwrite\|resume`, `--overwrite` | existing destination files (default `fail`: the item fails, exit 3; `skip` reports a warning, exit 1; `resume` continues an interrupted extraction: a regular file whose size and BLAKE3 digest match the entry is kept and still gets its metadata and alternate streams, anything else is replaced; files are renamed into place only once complete, so a kept file is never a partial one) |
+| `--names reject\|map` | names the destination cannot hold safely (`..`, device names, reserved characters, trailing dot/space); `map` renames and reports each change |
+| `--collisions reject\|rename` | entries whose names are equal on this file system |
+| `--links skip\|restore` | symbolic links, junctions, hard links, special files |
+| `--restore-security`, `--restore-special-bits` | opt-in privileged metadata |
+| `--no-timestamps`, `--no-attributes`, `--no-alt-streams` | metadata restore switches |
+| `--continue-on-error` | continue past per-item failures (default: stop at the first) |
+| `--dry-run` | check decoders, memory, names, conflicts, and the free space and output limit; write nothing; prints the bytes the extraction would write |
+| `--sync` | flush each file to the device before renaming it into place (D-0018) |
+| `--memory-limit <MiB>` | per-block decode memory limit; checked for every block before anything is written (exit 5) |
+| `--max-output <MiB>` | refuse, before anything is written (exit 5), an extraction that would write more than this: the declared sizes of the selected files and their alternate streams, and of hard links written as copies, without the files `--existing skip` or `resume` keeps (D-0062) |
+| `--no-space-check` | do not refuse an extraction whose declared sizes exceed the destination volume's free space (checked by default, exit 5; D-0062), for example on a compressed or deduplicating volume |
+| `--threads <n>` | threads decoding blocks ahead of the files being written (D-0046; default: one per logical processor, at most 256 are started; `1`: decode on the writing thread); blocks decoded ahead and not yet written hold at most 512 MiB of decode memory, one block at a time when a block needs more. Results, messages, and exit codes do not depend on it |
+| `--items` | list every selected item with its outcome (Section 15.13): `restored`, `restored with differences` (written, with a reported difference: metadata or an alternate stream not restored, a renamed or escaped name, a hard link written as a copy, sparse layout not restored), `skipped` (left out by the existing-file, link, or special-file policy), `failed`, `not reached` (the extraction stopped first) |
+
+The summary counts the selected items by outcome (and prints `re-encoded: N
+files` when content-fidelity entries are restored). `--json` prints the
+archive, destination, counts (`files`, of which `resumed` were kept by
+`resume` and `reencoded` carry content-origin provenance; `directories`,
+`links`, `hardlinks`, `alt_streams`, `bytes_written`, `planned_bytes` (what
+the run declared it would write), `blocks_decoded`, `skipped`), `failures`
+and `warnings` (path, message, skipped), `outcomes` (items per outcome: `restored`,
+`restored_with_differences`, `skipped`, `failed`, `not_reached`), and
+`items` (`entry`, `path`, `type`, `outcome`, and the `notes` from the
+failures and warnings about it): the items not restored exactly as
+recorded, or every selected item with `--items` (`items_complete`). The
+GUI saves the same report for every job (as it does `create`, `verify`,
+`analyze`, and `selftest` reports); its extraction report export lists
+every item.
+
+Exit codes for `extract`: 0 all restored; 1 restored with warnings (skips,
+renamed names, metadata that could not be applied); 3 at least one item
+failed; 4 a digest mismatch; 5 memory limit, or an item failed for lack of
+memory. For `verify`: 3 when a required
+method is missing, 4 for any integrity problem. These are exercised by
+`full.RoundTrip.CliContract`.
+
+Common options: `--json`, `--config-dir <dir>` (overrides the per-user
+configuration directory or portable mode), `--overwrite`.
+
+Profiles are resolved in this order: built-in profile name (case-insensitive,
+spaces or hyphens), file path, user profile name in
+`<config-dir>/profiles/`. The GUI stores profiles in the same directory, so
+profiles created in the GUI are usable from the CLI.
+
+Passwords are never accepted as command-line arguments or read from
+configuration files.
+
+### Encrypted archives
+
+`create --encrypt` seals the contents, names, metadata, and index of the
+new archive with XChaCha20-Poly1305 under a key derived from a password
+with Argon2id (3 passes, 256 MiB; format-v1.md section 4.3, D-0067). The
+password is typed twice on the console without echo. Scripts give it on
+the first line of standard input with `--password-stdin` (UTF-8, at most
+1024 bytes, a trailing CR LF or LF removed), typed once:
+
+```
+packer create private.pkra D:\Private --encrypt
+Get-Content key.txt | packer create private.pkra D:\Private --encrypt --password-stdin
+```
+
+`extract`, `list`, `verify`, and `inspect` ask for the password when the
+archive is encrypted, or read it from standard input with
+`--password-stdin`. A wrong password exits 3 and writes nothing. A missing
+password (standard input is not a console and `--password-stdin` is not
+given), an empty one, two entries that differ, `--encrypt` with
+`--deterministic` (an encrypted archive's key and salt are random), and
+`--password-stdin` on `create` without `--encrypt` exit 2. The creation
+report gives the bytes encryption adds (the 128-byte key record and 16
+bytes per started MiB of each block and index copy), already part of the
+archive size; `inspect` shows the same. There is no way to recover a lost
+password.

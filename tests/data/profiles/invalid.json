@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "profile_name": "Invalid On Purpose",
+  "optimization": { "objective": "minimize_archive_size", "hard_time_limit": true, "time_budget_seconds": 0 },
+  "codecs": { "no-such-codec": { "enabled": true }, "store": { "level": 3 } },
+  "transforms": { "preflate": true }
+}

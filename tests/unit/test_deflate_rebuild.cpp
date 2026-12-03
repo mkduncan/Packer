@@ -1,0 +1,562 @@
+// DEFLATE reconstruction (Sections 2.8, 7, 31.2; D-0027): the pinned encoder
+// matches independently computed zlib 1.3.1 output, every container kind is
+// found and rebuilt bit-exactly, foreign encoders and damaged streams are
+// left alone, and the inverse rejects malformed parameters. Archives store
+// transformed files as derived streams that extract and verify bit-exactly,
+// under the control of profiles and format rules, deterministically.
+#include "archive/reader.hpp"
+#include "archive_builders.hpp"
+#include "config/profile.hpp"
+#include "engine/create.hpp"
+#include "engine/extract.hpp"
+#include "engine/inspect.hpp"
+#include "engine/optimizer.hpp"
+#include "engine/verify.hpp"
+#include "registry/method_ids.hpp"
+#include "registry/registry.hpp"
+#include "transforms/transforms.hpp"
+
+#include <gtest/gtest.h>
+#include <zlib.h>
+
+#include <array>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <random>
+#include <set>
+#include <string>
+
+using namespace packer;
+using namespace packer::testdata;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+const StreamTransform& tf() { return transforms::deflate_rebuild(); }
+
+// Same generator as the Python script that produced the reference values.
+Bytes kat_input() {
+    static const char* words[] = {"alpha ", "beta ", "gamma ", "delta ", "epsilon ", "zeta ", "eta ", "theta "};
+    Bytes out;
+    std::uint32_t s = 12345;
+    for (int i = 0; i < 40000; ++i) {
+        s = (s * 1103515245u + 12345u) & 0x7fffffffu;
+        const std::string_view w = words[(s >> 16) & 7];
+        out.insert(out.end(), w.begin(), w.end());
+        if (((s >> 8) & 15) == 0) out.push_back('\n');
+    }
+    return out;
+}
+
+void chunk(Bytes& png, const char* type, const Bytes& data) {
+    be32(png, static_cast<std::uint32_t>(data.size()));
+    Bytes td(type, type + 4);
+    td.insert(td.end(), data.begin(), data.end());
+    png.insert(png.end(), td.begin(), td.end());
+    be32(png, crc(td));
+}
+
+// A filtered RGB image whose zlib stream is split over IDAT chunks of `split` bytes.
+Bytes png_file(std::size_t split, int level = 6, int strategy = 1) {
+    const std::uint32_t w = 200, h = 150;
+    Bytes raw;
+    for (std::uint32_t y = 0; y < h; ++y) {
+        raw.push_back(1); // Sub filter
+        for (std::uint32_t x = 0; x < w * 3; ++x) raw.push_back(static_cast<std::uint8_t>((x * 7 + y * 3) % 251 < 9 ? 5 : 1));
+    }
+    Bytes png{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    Bytes ihdr;
+    be32(ihdr, w);
+    be32(ihdr, h);
+    ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0});
+    chunk(png, "IHDR", ihdr);
+    Bytes text{'C', 'o', 'm', 'm', 'e', 'n', 't', 0, 0};
+    const Bytes comment = zlib_stream(kat_input(), 9);
+    text.insert(text.end(), comment.begin(), comment.end());
+    chunk(png, "zTXt", text);
+    const Bytes z = zlib_stream(raw, level, 15, 8, strategy);
+    for (std::size_t i = 0; i < z.size(); i += split)
+        chunk(png, "IDAT", Bytes(z.begin() + static_cast<std::ptrdiff_t>(i),
+                                 z.begin() + static_cast<std::ptrdiff_t>(std::min(z.size(), i + split))));
+    chunk(png, "IEND", {});
+    return png;
+}
+
+struct Applied {
+    TransformOutput out;
+    Bytes back;
+};
+
+// forward, then inverse; the inverse must reproduce the input exactly.
+std::optional<Applied> round_trip(const Bytes& in, std::uint64_t max_expansion = 0) {
+    TransformContext ctx;
+    ctx.max_expansion = max_expansion;
+    auto f = tf().forward(in, ctx);
+    EXPECT_TRUE(f) << f.error().message;
+    if (!f || !*f) return std::nullopt;
+    const std::vector<ByteSpan> parts((*f)->parts.begin(), (*f)->parts.end());
+    auto back = tf().inverse(parts, (*f)->params, in.size(), ctx);
+    EXPECT_TRUE(back) << back.error().message;
+    if (!back) return std::nullopt;
+    EXPECT_EQ(*back, in);
+    return Applied{std::move(**f), std::move(*back)};
+}
+
+std::size_t rebuilt(const TransformOutput& o) { return static_cast<std::size_t>(std::stoul(o.note)); }
+
+} // namespace
+
+TEST(DeflateRebuild, IsRegisteredAsAPinnedTransform) {
+    const MethodEntry* e = Registry::instance().find("deflate-rebuild");
+    ASSERT_NE(e, nullptr);
+    EXPECT_EQ(e->availability, Availability::available);
+    EXPECT_EQ(e->transform, &tf());
+    EXPECT_EQ(e->info.id, method_id::deflate_rebuild);
+    EXPECT_EQ(e->info.version, 1); // version 1 is zlib 1.3.1 (Section 2.8)
+    EXPECT_EQ(e->info.library_version, "1.3.1");
+    EXPECT_TRUE(e->info.pinned_encoder && e->info.safe_for_untrusted && e->info.whole_buffer);
+    EXPECT_EQ(std::string(zlibVersion()), "1.3.1");
+}
+
+// Reference values computed with Python 3.12's zlib 1.3.1 (an independent
+// build of the same library): compressobj(level, DEFLATED, -wbits, mem,
+// strategy) over kat_input(). Any encoder change breaks reconstruction of
+// existing archives and must get a new method version instead.
+TEST(DeflateRebuild, PinnedEncoderMatchesReferenceZlib) {
+    const Bytes in = kat_input();
+    ASSERT_EQ(in.size(), 232539u);
+    ASSERT_EQ(crc(in), 0xcb856ce3u);
+    struct Kat {
+        int level, mem, wbits, strategy;
+        std::size_t size;
+        std::uint32_t crc;
+    } kats[] = {{1, 8, 15, 0, 44388, 0x29ad826bu},  {6, 8, 15, 0, 29758, 0x3729b674u},
+                {9, 8, 15, 0, 26944, 0x270ad922u},  {9, 9, 15, 0, 26944, 0x270ad922u},
+                {6, 8, 15, 1, 29773, 0x1ffc04b9u},  {4, 8, 15, 1, 34805, 0xa734c7c0u},
+                {6, 8, 10, 0, 32777, 0x08e86bf8u},  {3, 9, 12, 0, 35981, 0x807808c8u},
+                {9, 9, 15, 2, 104177, 0x8f6227c5u}, {6, 8, 15, 3, 104330, 0xc7553b15u},
+                {6, 8, 15, 4, 38432, 0xd2b15439u}};
+    for (const auto& k : kats) {
+        SCOPED_TRACE(std::format("level {} mem {} wbits {} strategy {}", k.level, k.mem, k.wbits, k.strategy));
+        const Bytes z = body(in, k.level, k.mem, k.wbits, k.strategy);
+        EXPECT_EQ(z.size(), k.size);
+        EXPECT_EQ(crc(z), k.crc);
+    }
+    EXPECT_FALSE(transforms::pinned_deflate(in, 0, 8, 15, 0));
+    EXPECT_FALSE(transforms::pinned_deflate(in, 6, 8, 8, 0));
+}
+
+TEST(DeflateRebuild, EverySearchedSettingIsFoundInZlibStreams) {
+    const Bytes all = kat_input();
+    const Bytes in(all.begin(), all.begin() + 60000);
+    for (int level = 1; level <= 9; ++level)
+        for (int mem : {8, 9})
+            for (int strategy : {0, 1})
+                for (int wbits : {15, 11}) {
+                    SCOPED_TRACE(std::format("level {} mem {} strategy {} wbits {}", level, mem, strategy, wbits));
+                    Bytes file{'h', 'd', 'r'};
+                    const Bytes z = zlib_stream(in, level, wbits, mem, strategy);
+                    file.insert(file.end(), z.begin(), z.end());
+                    file.insert(file.end(), {'t', 'a', 'i', 'l'});
+                    auto r = round_trip(file);
+                    ASSERT_TRUE(r);
+                    EXPECT_EQ(rebuilt(r->out), 1u) << r->out.note;
+                    ASSERT_EQ(r->out.parts.size(), 2u);
+                    EXPECT_EQ(r->out.parts[1], in);               // the inflated data
+                    EXPECT_EQ(r->out.parts[0].size(), 3 + 2 + 4 + 4u); // prefix, zlib header, adler, tail
+                }
+}
+
+TEST(DeflateRebuild, SearchingOnSeveralThreadsChoosesTheSameSettings) {
+    // Streams whose settings come late in the search order, each followed by
+    // a short one that several settings reproduce (the first in the order
+    // is the one recorded).
+    const Bytes all = kat_input();
+    Bytes file{'h', 'd', 'r'};
+    for (const auto& [level, mem, strategy] :
+         {std::array{4, 9, 1}, std::array{2, 9, 0}, std::array{8, 8, 1}, std::array{6, 8, 0}}) {
+        for (const std::size_t n : {50000u, 600u}) {
+            const Bytes z = zlib_stream(Bytes(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(n)), level, 15, mem,
+                                        strategy);
+            file.insert(file.end(), z.begin(), z.end());
+            file.insert(file.end(), {'-', '-'});
+        }
+    }
+    TransformContext one, eight;
+    one.threads = 1;
+    eight.threads = 8;
+    auto a = tf().forward(file, one);
+    auto b = tf().forward(file, eight);
+    ASSERT_TRUE(a && *a && b && *b);
+    EXPECT_EQ(rebuilt(**a), 8u) << (*a)->note;
+    EXPECT_EQ((*a)->params, (*b)->params);
+    EXPECT_EQ((*a)->parts, (*b)->parts);
+    EXPECT_EQ((*a)->note, (*b)->note);
+}
+
+TEST(DeflateRebuild, GzipMembersAreRebuilt) {
+    const Bytes a = kat_input();
+    const Bytes b(a.begin() + 1000, a.begin() + 90000);
+    Bytes file = gzip_member(a, 9);
+    const Bytes second = gzip_member(b, 1, "");
+    file.insert(file.end(), second.begin(), second.end());
+    auto r = round_trip(file);
+    ASSERT_TRUE(r);
+    EXPECT_EQ(rebuilt(r->out), 2u) << r->out.note;
+    Bytes both = a;
+    both.insert(both.end(), b.begin(), b.end());
+    EXPECT_EQ(r->out.parts[1], both);
+}
+
+TEST(DeflateRebuild, ZipDeflateEntriesAreRebuiltAndOthersKept) {
+    const Bytes a = kat_input();
+    const Bytes file = zip_file({{"a.txt", a, true, 6},
+                                 {"b.bin", Bytes(a.rbegin(), a.rend()), true, 9},
+                                 {"c.txt", Bytes(a.begin(), a.begin() + 5000), false},
+                                 {"tiny", {'x'}, true}});
+    auto r = round_trip(file);
+    ASSERT_TRUE(r);
+    EXPECT_EQ(rebuilt(r->out), 2u) << r->out.note; // the stored and the tiny entry stay in the residual
+}
+
+TEST(DeflateRebuild, PngImageDataSplitAcrossChunksIsRebuilt) {
+    for (std::size_t split : {std::size_t{1} << 20, std::size_t{8192}, std::size_t{1000}, std::size_t{3}}) {
+        SCOPED_TRACE(split);
+        auto r = round_trip(png_file(split));
+        ASSERT_TRUE(r);
+        EXPECT_EQ(rebuilt(r->out), 2u) << r->out.note; // IDAT and the zTXt comment
+    }
+}
+
+TEST(DeflateRebuild, StreamsFromOtherEncodersAreLeftAlone) {
+    // libdeflate's DEFLATE is valid but not what zlib emits (Section 2.8).
+    const Bytes in = kat_input();
+    const BlockMethod& d = *Registry::instance().find("deflate")->block; // zlib.h macros rename deflate()
+    auto foreign = d.encode(in, default_params(d.info()), {});
+    ASSERT_TRUE(foreign);
+    Bytes g{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3};
+    g.insert(g.end(), foreign->begin(), foreign->end());
+    le32(g, crc(in));
+    le32(g, static_cast<std::uint32_t>(in.size()));
+    auto f = tf().forward(g, {});
+    ASSERT_TRUE(f);
+    EXPECT_FALSE(*f);
+
+    // Mixed: the zlib member is rebuilt; the note counts the other one.
+    const Bytes ok = gzip_member(in);
+    g.insert(g.end(), ok.begin(), ok.end());
+    auto r = round_trip(g);
+    ASSERT_TRUE(r);
+    EXPECT_EQ(rebuilt(r->out), 1u);
+    EXPECT_NE(r->out.note.find("1 stream not reproducible"), std::string::npos) << r->out.note;
+}
+
+TEST(DeflateRebuild, DamagedTinyAndIncompressibleStreamsAreNotApplied) {
+    const Bytes in = kat_input();
+    Bytes cut = gzip_member(in);
+    cut.resize(cut.size() / 2); // truncated stream
+    auto f = tf().forward(cut, {});
+    ASSERT_TRUE(f);
+    EXPECT_FALSE(*f);
+
+    auto t = tf().forward(gzip_member(Bytes{'a', 'b', 'c'}), {}); // body below the minimum
+    ASSERT_TRUE(t);
+    EXPECT_FALSE(*t);
+
+    std::mt19937 g(1);
+    Bytes noise(300000);
+    for (auto& x : noise) x = static_cast<std::uint8_t>(g());
+    auto n = tf().forward(noise, {}); // stray zlib-like headers in random data
+    ASSERT_TRUE(n);
+    EXPECT_FALSE(*n);
+    auto ns = tf().forward(gzip_member(noise), {}); // zlib stores incompressible data: nothing to gain
+    ASSERT_TRUE(ns);
+    EXPECT_FALSE(*ns);
+}
+
+TEST(DeflateRebuild, ExpansionBudgetIsRespected) {
+    const Bytes zeros(8u << 20, 0);
+    const Bytes file = gzip_member(zeros); // about 8 KiB of DEFLATE for 8 MiB
+    auto f = tf().forward(file, TransformContext{{}, 4u << 20});
+    ASSERT_TRUE(f);
+    EXPECT_FALSE(*f);
+    auto r = round_trip(file, 16u << 20);
+    ASSERT_TRUE(r);
+    EXPECT_EQ(rebuilt(r->out), 1u);
+}
+
+TEST(DeflateRebuild, InverseRejectsMalformedInput) {
+    const Bytes file = zip_file({{"a", kat_input(), true, 6}, {"b", kat_input(), true, 1}});
+    auto f = tf().forward(file, {});
+    ASSERT_TRUE(f && *f);
+    const TransformOutput& o = **f;
+    const std::vector<ByteSpan> parts(o.parts.begin(), o.parts.end());
+    auto inv = [&](std::span<const ByteSpan> p, ByteSpan params, std::uint64_t size) {
+        return tf().inverse(p, params, size, {});
+    };
+    EXPECT_TRUE(inv(parts, o.params, file.size()));
+    EXPECT_FALSE(inv(parts, o.params, file.size() + 1));
+    EXPECT_FALSE(inv(parts, o.params, file.size() - 1));
+    EXPECT_FALSE(inv(std::span(parts).first(1), o.params, file.size()));
+    const ByteSpan short_inflated = parts[1].first(parts[1].size() - 1);
+    const ByteSpan swapped[] = {parts[0], short_inflated};
+    EXPECT_FALSE(inv(swapped, o.params, file.size()));
+    Bytes extra = o.params;
+    extra.push_back(0);
+    EXPECT_FALSE(inv(parts, extra, file.size()));
+    Bytes bad_level = o.params;
+    bad_level[1] = 0; // first stream's level
+    EXPECT_FALSE(inv(parts, bad_level, file.size()));
+    Bytes other_level = o.params;
+    other_level[1] = other_level[1] == 6 ? 9 : 6; // valid, but a different stream comes out
+    auto wrong = inv(parts, other_level, file.size());
+    if (wrong) EXPECT_NE(*wrong, file);
+    // Every truncation and many random mutations fail cleanly.
+    for (std::size_t n = 0; n < o.params.size(); ++n) EXPECT_FALSE(inv(parts, ByteSpan(o.params).first(n), file.size()));
+    std::mt19937 g(7);
+    for (int i = 0; i < 300; ++i) { // the transform fuzz target covers this in depth
+        Bytes p = o.params;
+        p[g() % p.size()] ^= static_cast<std::uint8_t>(1u << (g() % 8));
+        (void)inv(parts, p, file.size());
+    }
+}
+
+namespace {
+
+class TempDir {
+public:
+    TempDir() {
+        std::random_device rd;
+        path_ = stdfs::temp_directory_path() / ("packer-tf-" + std::to_string(rd()) + std::to_string(rd()));
+        stdfs::create_directories(path_);
+    }
+    ~TempDir() {
+        std::error_code ec;
+        stdfs::remove_all(path_, ec);
+    }
+    stdfs::path operator/(const char* s) const { return path_ / s; }
+
+private:
+    stdfs::path path_;
+};
+
+void put(const stdfs::path& p, const Bytes& b) {
+    stdfs::create_directories(p.parent_path());
+    std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+}
+
+Bytes read_file(const stdfs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    return Bytes(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+
+// These tests check how decomposition works, on inputs too small for the
+// transforms to pay; the guard (D-0061, test_transform_guard.cpp) would keep
+// them as they are, so it is turned off.
+config::Profile builtin(std::string_view name) {
+    config::Profile p = *config::find_builtin(name);
+    p.optimization.transform_guard = false;
+    return p;
+}
+
+// gzip, PNG, and ZIP files, plus one file without DEFLATE data.
+void deflate_corpus(const stdfs::path& dir) {
+    const Bytes text = kat_input();
+    Bytes gz = gzip_member(text, 9);
+    const Bytes second = gzip_member(Bytes(text.begin(), text.begin() + 100000), 1, "");
+    gz.insert(gz.end(), second.begin(), second.end());
+    put(dir / "data.gz", gz);
+    put(dir / "image.png", png_file(3000));
+    put(dir / "docs.zip", zip_file({{"a.txt", text, true, 6}, {"b.txt", Bytes(text.begin(), text.begin() + 5000), false}}));
+    put(dir / "plain.txt", Bytes(text.begin(), text.begin() + 60000));
+}
+
+Result<engine::CreateReport> create(const config::Profile& p, const stdfs::path& in, const stdfs::path& out,
+                                    unsigned threads = 0) {
+    engine::CreateOptions o;
+    o.inputs = {in};
+    o.output = out;
+    o.profile = p;
+    o.threads = threads;
+    o.deterministic = true;
+    engine::Progress pr;
+    return engine::create_archive(o, pr);
+}
+
+std::set<std::string> applied(const engine::CreateReport& r) {
+    std::set<std::string> s;
+    for (const auto& t : r.transforms)
+        if (t.applied) s.insert(stdfs::path(t.item).filename().string());
+    return s;
+}
+
+std::uint64_t derived_streams(const stdfs::path& archive) {
+    auto r = archive::ArchiveReader::open(archive);
+    return r ? engine::summarize(*r).derived_streams : ~0ull;
+}
+
+} // namespace
+
+TEST(DeflateRebuildArchive, TransformedFilesExtractAndVerifyBitExactly) {
+    TempDir t;
+    deflate_corpus(t / "in");
+    auto c = create(builtin("Balanced"), t / "in", t / "x.pkra");
+    ASSERT_TRUE(c) << c.error().message;
+    EXPECT_EQ(applied(*c), (std::set<std::string>{"data.gz", "image.png", "docs.zip"}));
+    for (const auto& r : c->transforms) {
+        EXPECT_FALSE(r.note.empty());
+        // docs.zip is offered to container-split first; its one stored entry
+        // has nothing to transform, so the split is not applied. image.png's
+        // image data is offered to png-unfilter, which does not apply: its
+        // Sub-filtered rows are smaller than the unfiltered pixels, so the
+        // image data is not separated from the text chunk's stream either.
+        const bool image = stdfs::path(r.item).filename() == "image.png";
+        EXPECT_EQ(r.method, r.applied ? "deflate-rebuild" : image ? "png-unfilter" : "container-split")
+            << r.item << ": " << r.note;
+    }
+    EXPECT_EQ(derived_streams(t / "x.pkra"), 3u);
+
+    // With codecs that find the repeats across the inflated copies, the
+    // transformed files cost far less than their DEFLATE originals. (Under
+    // Balanced, zstd level 9 misses those distant repeats in this low-entropy
+    // text and the transform is not smaller: docs/known-limitations.md L-014.)
+    config::Profile max = builtin("Maximum");
+    auto with = create(max, t / "in", t / "max.pkra");
+    max.transforms["deflate-rebuild"] = false;
+    auto without = create(max, t / "in", t / "plain.pkra");
+    ASSERT_TRUE(with) << with.error().message;
+    ASSERT_TRUE(without) << without.error().message;
+    EXPECT_EQ(applied(*with).size(), 3u);
+    EXPECT_TRUE(applied(*without).empty());
+    EXPECT_EQ(derived_streams(t / "plain.pkra"), 0u);
+    EXPECT_LT(with->archive_bytes * 2, without->archive_bytes);
+
+    engine::Progress pr;
+    auto v = engine::verify_archive(t / "x.pkra", {}, pr);
+    ASSERT_TRUE(v) << v.error().message;
+    EXPECT_TRUE(v->problems.empty());
+    EXPECT_TRUE(v->missing_methods.empty());
+    engine::ExtractOptions eo;
+    eo.archive = t / "x.pkra";
+    eo.destination = t / "out";
+    auto x = engine::extract_archive(eo, pr);
+    ASSERT_TRUE(x) << x.error().message;
+    for (const char* f : {"data.gz", "image.png", "docs.zip", "plain.txt"})
+        EXPECT_EQ(read_file(t / "out/in" / f), read_file(t / "in" / f)) << f;
+}
+
+TEST(DeflateRebuildArchive, ReconstructionIsRefusedBeforeExceedingReaderLimits) {
+    TempDir t;
+    put(t / "in/data.gz", gzip_member(kat_input(), 9));
+    auto c = create(builtin("Balanced"), t / "in", t / "x.pkra");
+    ASSERT_TRUE(c) << c.error().message;
+    ASSERT_EQ(applied(*c).size(), 1u);
+    auto find_derived = [](const archive::ArchiveReader& r) {
+        for (std::uint64_t i = 0; i < r.index().streams.size(); ++i)
+            if (r.index().streams[i].kind == archive::StreamKind::derived) return i;
+        return ~0ull;
+    };
+    auto r = archive::ArchiveReader::open(t / "x.pkra");
+    ASSERT_TRUE(r) << r.error().message;
+    const std::uint64_t id = find_derived(*r);
+    ASSERT_NE(id, ~0ull);
+    const auto peak = r->graph().peak_memory(id);
+    const auto produced = r->graph().expanded_bytes(id);
+    EXPECT_EQ(produced, r->index().streams[id].size);
+    EXPECT_GT(peak, produced);
+    auto whole = r->stream_bytes(id);
+    ASSERT_TRUE(whole) << whole.error().message;
+    EXPECT_EQ(*whole, read_file(t / "in/data.gz"));
+
+    archive::ReadLimits tight;
+    tight.max_whole_stream = peak - 1;
+    auto small = archive::ArchiveReader::open(t / "x.pkra", tight);
+    ASSERT_TRUE(small) << small.error().message;
+    auto refused = small->stream_bytes(id);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().code, ErrorCode::limit_exceeded);
+    EXPECT_NE(refused.error().message.find("in memory"), std::string::npos) << refused.error().message;
+
+    archive::ReadLimits no_output;
+    no_output.max_reconstruction_bytes = produced - 1;
+    auto capped = archive::ArchiveReader::open(t / "x.pkra", no_output);
+    ASSERT_TRUE(capped) << capped.error().message;
+    auto refused2 = capped->read_stream(id, [](ByteSpan) -> Status { return {}; });
+    ASSERT_FALSE(refused2);
+    EXPECT_EQ(refused2.error().code, ErrorCode::limit_exceeded);
+    EXPECT_NE(refused2.error().message.find("produces"), std::string::npos) << refused2.error().message;
+}
+
+TEST(DeflateRebuildArchive, DecompositionLimitsBoundTheTransform) {
+    TempDir t;
+    put(t / "in/data.gz", gzip_member(kat_input(), 9));
+    const std::uint64_t size = read_file(t / "in/data.gz").size();
+    config::Profile p = builtin("Balanced");
+    auto with = create(p, t / "in", t / "a.pkra");
+    ASSERT_TRUE(with) << with.error().message;
+    EXPECT_EQ(applied(*with).size(), 1u);
+    // Depth 0: no stream transform is tried at all.
+    p.resources.max_nesting_depth = 0;
+    auto none = create(p, t / "in", t / "b.pkra");
+    ASSERT_TRUE(none) << none.error().message;
+    EXPECT_TRUE(none->transforms.empty());
+    EXPECT_EQ(derived_streams(t / "b.pkra"), 0u);
+    // Parts may not exceed the item's size: the inflated data does not fit.
+    p.resources.max_nesting_depth = 8;
+    p.resources.max_expansion_ratio = 1;
+    auto tight = create(p, t / "in", t / "c.pkra");
+    ASSERT_TRUE(tight) << tight.error().message;
+    ASSERT_EQ(tight->transforms.size(), 1u);
+    EXPECT_FALSE(tight->transforms[0].applied);
+    EXPECT_EQ(derived_streams(t / "c.pkra"), 0u);
+    EXPECT_EQ(engine::decomposition_budget(p, size), size);
+    // The absolute cap counts the item itself.
+    p.resources.max_expansion_ratio = 64;
+    p.resources.max_expanded_mib = 16;
+    EXPECT_EQ(engine::decomposition_budget(p, size), std::min<std::uint64_t>(64 * size, (16u << 20) - size));
+}
+
+TEST(DeflateRebuildArchive, ProfilesAndFormatRulesControlTheTransform) {
+    TempDir t;
+    deflate_corpus(t / "in");
+    // Profiles with transforms off never try one.
+    for (const char* name : {"Quick", "Archive Preservation", "Fast Extraction"}) {
+        auto c = create(builtin(name), t / "in", t / (std::string(name) + ".pkra").c_str());
+        ASSERT_TRUE(c) << name << ": " << c.error().message;
+        EXPECT_TRUE(c->transforms.empty()) << name;
+    }
+    // Without a codec (--codec store) their parts would be stored expanded.
+    config::Profile none = builtin("Maximum");
+    ASSERT_TRUE(config::select_single_codec(none, "store"));
+    auto stored = create(none, t / "in", t / "store.pkra");
+    ASSERT_TRUE(stored) << stored.error().message;
+    EXPECT_TRUE(stored->transforms.empty());
+    // no_transforms and store rules exclude the files they match.
+    config::Profile p = builtin("Maximum");
+    p.format_rules.insert(p.format_rules.begin(), {{"*.gz", "no_transforms"}, {"*.png", "store"}});
+    auto c = create(p, t / "in", t / "rules.pkra");
+    ASSERT_TRUE(c) << c.error().message;
+    EXPECT_EQ(applied(*c), (std::set<std::string>{"docs.zip"}));
+    for (const auto& r : c->transforms) EXPECT_EQ(stdfs::path(r.item).filename(), "docs.zip");
+    EXPECT_EQ(derived_streams(t / "rules.pkra"), 1u);
+    engine::ExtractOptions eo;
+    eo.archive = t / "rules.pkra";
+    eo.destination = t / "out";
+    engine::Progress pr;
+    auto x = engine::extract_archive(eo, pr);
+    ASSERT_TRUE(x) << x.error().message;
+    for (const char* f : {"data.gz", "image.png", "docs.zip"})
+        EXPECT_EQ(read_file(t / "out/in" / f), read_file(t / "in" / f)) << f;
+}
+
+TEST(DeflateRebuildArchive, TransformedArchivesAreDeterministic) {
+    TempDir t;
+    deflate_corpus(t / "in");
+    auto one = create(builtin("Balanced"), t / "in", t / "one.pkra", 1);
+    auto many = create(builtin("Balanced"), t / "in", t / "many.pkra", 4);
+    ASSERT_TRUE(one) << one.error().message;
+    ASSERT_TRUE(many) << many.error().message;
+    EXPECT_EQ(applied(*one).size(), 3u);
+    EXPECT_EQ(read_file(t / "one.pkra"), read_file(t / "many.pkra"));
+}

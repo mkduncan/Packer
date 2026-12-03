@@ -1,0 +1,65 @@
+# Encrypted archives from the command line (D-0067): the password comes from
+# standard input (--password-stdin) or the console, never from an argument;
+# a wrong password exits 3, a missing or empty one 2.
+# -DPACKER=<packer> -DTOOL=<packer_testtool> -DWORK=<scratch directory>
+execute_process(COMMAND "${TOOL}" remove "${WORK}")
+file(MAKE_DIRECTORY "${WORK}/in/sub")
+file(WRITE "${WORK}/in/secret-name.txt" "the contents of a private file\n")
+file(WRITE "${WORK}/in/sub/notes.txt" "more private contents\n")
+file(WRITE "${WORK}/right.txt" "correct horse battery staple\n")
+file(WRITE "${WORK}/wrong.txt" "correct horse battery\n")
+file(WRITE "${WORK}/empty.txt" "")
+
+# run(<expected exit> <stdin file> <regex or ""> <args>...)
+function(run code input regex)
+  execute_process(COMMAND "${PACKER}" ${ARGN} INPUT_FILE "${input}"
+                  RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+  message("$ packer ${ARGN} < ${input}\nexit ${rc}\n${out}${err}")
+  if(NOT rc EQUAL code)
+    message(FATAL_ERROR "expected exit ${code}, got ${rc}")
+  endif()
+  if(regex AND NOT "${out}${err}" MATCHES "${regex}")
+    message(FATAL_ERROR "output does not match: ${regex}")
+  endif()
+endfunction()
+
+set(A "${WORK}/enc.pkra")
+run(0 "${WORK}/right.txt" "" create "${A}" "${WORK}/in" --encrypt --password-stdin)
+run(0 "${WORK}/right.txt" "secret-name\\.txt" list "${A}" --password-stdin)
+run(0 "${WORK}/right.txt" "encryption" inspect "${A}" --password-stdin)
+run(0 "${WORK}/right.txt" "full verification passed" verify "${A}" --password-stdin)
+run(0 "${WORK}/right.txt" "" extract "${A}" --output "${WORK}/out" --password-stdin)
+file(READ "${WORK}/out/in/sub/notes.txt" restored)
+if(NOT restored STREQUAL "more private contents\n")
+  message(FATAL_ERROR "the restored file differs")
+endif()
+
+run(3 "${WORK}/wrong.txt" "password is wrong" list "${A}" --password-stdin)
+run(3 "${WORK}/wrong.txt" "password is wrong" extract "${A}" --output "${WORK}/out2" --password-stdin)
+if(EXISTS "${WORK}/out2/in")
+  message(FATAL_ERROR "a wrong password wrote files")
+endif()
+run(2 "${WORK}/empty.txt" "password is empty" verify "${A}" --password-stdin)
+# Standard input that is not a console cannot be asked for a password.
+run(2 "${WORK}/right.txt" "not a console" list "${A}")
+# A password is never an argument.
+run(2 "${WORK}/right.txt" "unknown option --password" list "${A}" --password "correct horse battery staple")
+run(2 "${WORK}/right.txt" "exclude each other" create "${WORK}/d.pkra" "${WORK}/in" --encrypt --deterministic --password-stdin)
+run(2 "${WORK}/right.txt" "needs --encrypt" create "${WORK}/p.pkra" "${WORK}/in" --password-stdin)
+run(2 "${WORK}/empty.txt" "password is empty" create "${WORK}/e.pkra" "${WORK}/in" --encrypt --password-stdin)
+foreach(f d.pkra p.pkra e.pkra)
+  if(EXISTS "${WORK}/${f}")
+    message(FATAL_ERROR "${f} was written")
+  endif()
+endforeach()
+
+# Names and contents are not in the file.
+file(READ "${A}" bytes HEX)
+foreach(plain "secret-name" "private contents")
+  string(HEX "${plain}" hex)
+  string(FIND "${bytes}" "${hex}" at)
+  if(NOT at EQUAL -1)
+    message(FATAL_ERROR "the archive holds '${plain}' in the clear")
+  endif()
+endforeach()
+execute_process(COMMAND "${TOOL}" remove "${WORK}")

@@ -1,0 +1,419 @@
+include(GoogleTest)
+
+# Tier labels (Section 31.8): fast = every change, full = before phase
+# completion, extended = fuzzing/stress/large corpora.
+function(packer_add_test_executable name tier)
+  add_executable(${name} ${ARGN})
+  target_link_libraries(${name} PRIVATE packer_engine packer_gtest_main)
+  target_compile_definitions(${name} PRIVATE PACKER_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  gtest_discover_tests(${name}
+    DISCOVERY_MODE PRE_TEST
+    PROPERTIES LABELS "${tier}"
+    TEST_PREFIX "${tier}.")
+endfunction()
+
+packer_add_test_executable(packer_unit_tests fast
+  unit/test_analysis.cpp
+  unit/test_signatures.cpp
+  unit/test_archive.cpp
+  unit/test_codecs.cpp
+  unit/test_config.cpp
+  unit/test_crypto.cpp
+  unit/test_encrypted_archive.cpp
+  unit/test_engine.cpp
+  unit/test_faults.cpp
+  unit/test_filters.cpp
+  unit/test_decomposition.cpp
+  unit/test_dedup.cpp
+  unit/test_dictionary.cpp
+  unit/test_delta.cpp
+  unit/test_deflate_rebuild.cpp
+  unit/test_deflate64.cpp
+  unit/test_zopfli_lzfse.cpp
+  unit/test_kanzi.cpp
+  unit/test_jpeg_brunsli.cpp
+  unit/test_bcj2.cpp
+  unit/test_png_unfilter.cpp
+  unit/test_png_reencode.cpp
+  unit/test_content_fidelity.cpp
+  unit/test_bzip2_rebuild.cpp
+  unit/test_stream_rebuilders.cpp
+  unit/test_wav_flac.cpp
+  unit/test_transform_guard.cpp
+  unit/test_bombs.cpp
+  unit/test_core.cpp
+  unit/test_format.cpp
+  unit/test_graph.cpp
+  unit/test_optimizer.cpp
+  unit/test_analyze.cpp
+  unit/test_bench.cpp
+  unit/test_selftest.cpp
+  unit/test_registry.cpp
+  unit/test_version.cpp
+)
+# Format samples shared with the identification fuzz seeds.
+target_include_directories(packer_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/fuzz")
+# test_filters: xz's independent BCJ converters, and a real x64 executable.
+target_link_libraries(packer_unit_tests PRIVATE packer_lzma)
+# test_deflate_rebuild: zlib's checksums to build realistic gzip/ZIP/PNG files.
+target_link_libraries(packer_unit_tests PRIVATE packer_zlib)
+# test_deflate64: zlib's contributed Deflate64 decoder (infback9, test only) as an
+# independent reader of the native codec's output.
+add_library(packer_test_infback9 STATIC "${zlib_SOURCE_DIR}/contrib/infback9/infback9.c"
+  "${zlib_SOURCE_DIR}/contrib/infback9/inftree9.c")
+target_include_directories(packer_test_infback9 PRIVATE "${zlib_SOURCE_DIR}")
+packer_expose_headers(packer_test_infback9 "${zlib_SOURCE_DIR}/contrib/infback9" "" infback9.h)
+target_link_libraries(packer_test_infback9 PUBLIC packer_zlib)
+packer_third_party_target(packer_test_infback9)
+target_link_libraries(packer_unit_tests PRIVATE packer_test_infback9)
+# test_bzip2_rebuild: a flushed stream libbzip2 does not write on its own.
+target_link_libraries(packer_unit_tests PRIVATE packer_bzip2)
+# test_png_unfilter: JPEG-LS streams written through CharLS's own interface,
+# independently of the transform.
+target_link_libraries(packer_unit_tests PRIVATE packer_charls)
+# test_bombs: DEFLATE streams from libdeflate, which zlib does not reproduce.
+target_link_libraries(packer_unit_tests PRIVATE packer_libdeflate)
+# test_stream_rebuilders: custom-window Zstandard frames for content-fidelity tests.
+target_link_libraries(packer_unit_tests PRIVATE packer_zstd)
+# test_wav_flac: libFLAC decodes the stored stream independently of the transform.
+target_link_libraries(packer_unit_tests PRIVATE packer_flac)
+# test_codecs: Brotli's encoder with a failing allocator.
+target_link_libraries(packer_unit_tests PRIVATE packer_brotli)
+# test_bench: parses the JSON report.
+target_link_libraries(packer_unit_tests PRIVATE packer_json)
+target_compile_definitions(packer_unit_tests PRIVATE PACKER_TEST_EXE="$<TARGET_FILE:packer_cli>")
+add_dependencies(packer_unit_tests packer_cli)
+
+# ---- Dependency static-link feasibility probe (Phase 1 evidence) ------------
+add_executable(packer_dep_link_probe tools/dep_link_probe.cpp)
+target_link_libraries(packer_dep_link_probe PRIVATE packer::options packer_zstd packer_lz4 packer_brotli
+  packer_lzma packer_libdeflate packer_zlib packer_snappy packer_libbsc packer_bzip2 packer_ppmd packer_zpaq
+  packer_blake3 packer_xxhash packer_json packer_brunsli packer_zopfli packer_lzfse packer_kanzi packer_flac
+  packer_libsodium packer_charls)
+add_test(NAME full.Deps.StaticLinkProbe COMMAND packer_dep_link_probe)
+set_tests_properties(full.Deps.StaticLinkProbe PROPERTIES LABELS full)
+
+# ---- Static-link verification (Section 31.6) ---------------------------------
+if(WIN32 AND MSVC)
+  find_program(PACKER_PWSH NAMES pwsh powershell REQUIRED)
+  # The verifier must reject an artifact that imports the DLL CRT.
+  add_executable(packer_dynamic_crt_probe tools/dynamic_crt_probe.cpp)
+  set_target_properties(packer_dynamic_crt_probe PROPERTIES
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+  add_test(NAME full.StaticLink.VerifierRejectsDynamicCrt
+    COMMAND ${PACKER_PWSH} -NoProfile -File "${PROJECT_SOURCE_DIR}/scripts/verify-static.ps1"
+            -BuildDir "${CMAKE_BINARY_DIR}" -Artifacts "$<TARGET_FILE:packer_dynamic_crt_probe>"
+            -Report "${CMAKE_BINARY_DIR}/static-link-negative-report.txt")
+  set_tests_properties(full.StaticLink.VerifierRejectsDynamicCrt PROPERTIES LABELS full WILL_FAIL TRUE)
+  # Every shipped executable must pass.
+  set(_artifacts "$<TARGET_FILE:packer_cli>" "$<TARGET_FILE:packer_dep_link_probe>")
+  if(TARGET packer_gui)
+    list(APPEND _artifacts "$<TARGET_FILE:packer_gui>")
+  endif()
+  # MSVC's AddressSanitizer runtime exists only as a DLL; a sanitizer build
+  # names it, and every other import is still checked.
+  set(_sanitizer_runtime)
+  if(PACKER_SANITIZER STREQUAL "address")
+    set(_sanitizer_runtime -SanitizerRuntime "clang_rt.asan_dynamic-x86_64.dll")
+  endif()
+  add_test(NAME full.StaticLink.ReleaseArtifactsPassAllowlist
+    COMMAND ${PACKER_PWSH} -NoProfile -File "${PROJECT_SOURCE_DIR}/scripts/verify-static.ps1"
+            -BuildDir "${CMAKE_BINARY_DIR}" -Artifacts "${_artifacts}" ${_sanitizer_runtime})
+  set_tests_properties(full.StaticLink.ReleaseArtifactsPassAllowlist PROPERTIES LABELS full)
+  # Exploit mitigations and no networking imports (Section 24.1, 24.2).
+  set(_shipped "$<TARGET_FILE:packer_cli>")
+  if(TARGET packer_gui)
+    list(APPEND _shipped "$<TARGET_FILE:packer_gui>")
+  endif()
+  add_test(NAME full.Security.ReleaseArtifactsAreHardenedAndOffline
+    COMMAND ${PACKER_PWSH} -NoProfile -File "${PROJECT_SOURCE_DIR}/scripts/verify-hardening.ps1"
+            -Artifacts "${_shipped}" -Report "${CMAKE_BINARY_DIR}/hardening-report.txt")
+  set_tests_properties(full.Security.ReleaseArtifactsAreHardenedAndOffline PROPERTIES LABELS full)
+  # The portable release package (Section 27): complete, reproducible, with
+  # the SPDX SBOM. Release builds without instrumentation only.
+  if(TARGET packer_gui AND CMAKE_BUILD_TYPE STREQUAL "Release" AND PACKER_SANITIZER STREQUAL "none" AND NOT PACKER_COVERAGE)
+    add_test(NAME full.Package.PortablePackageIsCompleteAndReproducible
+      COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=${CMAKE_BINARY_DIR} -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+              -DWORK=${CMAKE_BINARY_DIR}/package-test -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/package.cmake")
+    set_tests_properties(full.Package.PortablePackageIsCompleteAndReproducible PROPERTIES LABELS full)
+  endif()
+  # The verifier must report an executable linked without the project's
+  # options (no Control Flow Guard) and one that imports a networking library.
+  add_test(NAME full.Security.VerifierRejectsUnhardenedExecutable
+    COMMAND ${PACKER_PWSH} -NoProfile -File "${PROJECT_SOURCE_DIR}/scripts/verify-hardening.ps1"
+            -Artifacts "$<TARGET_FILE:packer_dynamic_crt_probe>")
+  set_tests_properties(full.Security.VerifierRejectsUnhardenedExecutable PROPERTIES LABELS full
+    PASS_REGULAR_EXPRESSION "Control Flow Guard +MISSING")
+  add_executable(packer_network_probe tools/network_probe.cpp)
+  target_link_libraries(packer_network_probe PRIVATE packer::options ws2_32)
+  add_test(NAME full.Security.VerifierRejectsNetworkingImports
+    COMMAND ${PACKER_PWSH} -NoProfile -File "${PROJECT_SOURCE_DIR}/scripts/verify-hardening.ps1"
+            -Artifacts "$<TARGET_FILE:packer_network_probe>")
+  set_tests_properties(full.Security.VerifierRejectsNetworkingImports PROPERTIES LABELS full
+    PASS_REGULAR_EXPRESSION "networking imports +ws2_32.dll")
+endif()
+
+# ---- Single-copy dependency check (Section 4.9) -----------------------------
+if(WIN32 AND MSVC)
+  find_program(PACKER_LLVM_NM NAMES llvm-nm HINTS "$ENV{VCINSTALLDIR}/Tools/Llvm/x64/bin")
+  if(PACKER_LLVM_NM)
+    set(_libs packer_engine packer_zstd packer_lz4 packer_brotli liblzma packer_libdeflate packer_zlib
+              packer_snappy packer_libbsc packer_bzip2 packer_ppmd packer_lzma_filters packer_lzma_enc packer_zpaq
+              packer_blake3 packer_brunsli packer_zopfli packer_lzfse packer_kanzi packer_flac packer_libsodium packer_charls)
+    if(TARGET packer_imgui)
+      list(APPEND _libs packer_imgui SDL3-static)
+    endif()
+    set(_files "")
+    foreach(l ${_libs})
+      list(APPEND _files "$<TARGET_FILE:${l}>")
+    endforeach()
+    add_test(NAME full.StaticLink.NoDuplicateSymbols
+      COMMAND ${PACKER_PWSH} -NoProfile -File "${PROJECT_SOURCE_DIR}/scripts/check-duplicate-symbols.ps1"
+              -Libraries "${_files}" -Nm "${PACKER_LLVM_NM}")
+    set_tests_properties(full.StaticLink.NoDuplicateSymbols PROPERTIES LABELS full)
+    add_library(packer_dupsym_a STATIC tools/dupsym_a.c)
+    add_library(packer_dupsym_b STATIC tools/dupsym_b.c)
+    add_test(NAME full.StaticLink.DuplicateCheckDetectsCollision
+      COMMAND ${PACKER_PWSH} -NoProfile -File "${PROJECT_SOURCE_DIR}/scripts/check-duplicate-symbols.ps1"
+              -Libraries "$<TARGET_FILE:packer_dupsym_a>;$<TARGET_FILE:packer_dupsym_b>" -Nm "${PACKER_LLVM_NM}")
+    set_tests_properties(full.StaticLink.DuplicateCheckDetectsCollision PROPERTIES LABELS full WILL_FAIL TRUE)
+  else()
+    message(WARNING "llvm-nm not found: duplicate-symbol checks are not registered")
+  endif()
+endif()
+
+# ---- CLI behavior: commands, JSON output, stable exit codes (Section 30) ----
+function(packer_cli_test name code)
+  cmake_parse_arguments(T "" "REGEX;REJECT;FIXTURE" "ARGS" ${ARGN})
+  set(defs -DEXPECT_CODE=${code})
+  if(T_REGEX)
+    list(APPEND defs "-DEXPECT_REGEX=${T_REGEX}")
+  endif()
+  if(T_REJECT)
+    list(APPEND defs "-DREJECT_REGEX=${T_REJECT}")
+  endif()
+  string(REPLACE ";" "@@" cmd "$<TARGET_FILE:packer_cli>;${T_ARGS}")
+  add_test(NAME full.Cli.${name}
+    COMMAND ${CMAKE_COMMAND} "-DCMD=${cmd}" ${defs} -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/run_expect.cmake")
+  set_tests_properties(full.Cli.${name} PROPERTIES LABELS full)
+  if(T_FIXTURE)
+    set_tests_properties(full.Cli.${name} PROPERTIES FIXTURES_REQUIRED ${T_FIXTURE})
+  endif()
+endfunction()
+
+set(_cfg "${CMAKE_CURRENT_BINARY_DIR}/cli-config")
+packer_cli_test(Version 0 ARGS version REGEX "Packer 0\.1\.0")
+packer_cli_test(VersionShortFlag 0 ARGS -V REGEX "Packer 0\.1\.0")
+packer_cli_test(NoticesListLicenses 0 ARGS notices
+  REGEX "==== zstd 1.6.0 .BSD-3-Clause. ====.*Redistribution and use.*==== libbsc .*Apache License.*==== lzmasdk .*public domain"
+  REJECT "googletest")
+packer_cli_test(VersionJson 0 ARGS version --json REGEX "\"license\": \"MIT\".*\"cxx_standard\"|\"cxx_standard\".*\"license\": \"MIT\"")
+packer_cli_test(SubcommandHelp 0 ARGS create --help REGEX "usage: packer create.*--deterministic.*Common options:" REJECT "extract <archive>")
+packer_cli_test(HelpTopic 0 ARGS help extract REGEX "usage: packer extract.*--existing.*Common options:" REJECT "create <archive>")
+packer_cli_test(HelpWithoutCommandIsUsage 2 REGEX "Exit codes")
+packer_cli_test(UnknownCommand 2 ARGS frobnicate REGEX "unknown command")
+packer_cli_test(UnknownOption 2 ARGS codecs --nope REGEX "unknown option")
+packer_cli_test(CapabilitiesJson 0 ARGS capabilities REGEX "\"archive_writer\".*\"store\"")
+packer_cli_test(CodecsListsStore 0 ARGS codecs REGEX "store")
+packer_cli_test(TransformsReportUnavailable 0 ARGS transforms --json REGEX "not_compiled")
+packer_cli_test(ProfilesList 0 ARGS profiles list --config-dir ${_cfg} REGEX "Archive Preservation")
+packer_cli_test(ProfilesValidateBuiltin 0 ARGS profiles validate balanced --config-dir ${_cfg} REGEX "valid")
+packer_cli_test(ProfilesValidateInvalid 2
+  ARGS profiles validate "${CMAKE_CURRENT_SOURCE_DIR}/data/profiles/invalid.json" --json
+  REGEX "no-such-codec.*hard_time_limit|hard_time_limit.*no-such-codec")
+packer_cli_test(ProfilesRejectNewerSchema 2
+  ARGS profiles validate "${CMAKE_CURRENT_SOURCE_DIR}/data/profiles/newer.json" REGEX "newer")
+packer_cli_test(ProfilesDiffBuiltins 0 ARGS profiles diff quick maximum --config-dir ${_cfg}
+  REGEX "optimization\\.objective.*[0-9]+ differences")
+add_test(NAME full.Cli.ProfilesManageCycle
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/profile-cycle"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/profile_cycle.cmake")
+set_tests_properties(full.Cli.ProfilesManageCycle PROPERTIES LABELS full)
+add_test(NAME fast.Cli.JsonReportsCanLeaveOutNames
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/no-names" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/no_names.cmake")
+set_tests_properties(fast.Cli.JsonReportsCanLeaveOutNames PROPERTIES LABELS fast)
+add_test(NAME full.Cli.EncryptedArchivesTakeThePasswordFromStdinOrTheConsole
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/encryption" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/encryption.cmake")
+set_tests_properties(full.Cli.EncryptedArchivesTakeThePasswordFromStdinOrTheConsole PROPERTIES LABELS full)
+add_test(NAME full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/interrupt" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/interrupt.cmake")
+set_tests_properties(full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles PROPERTIES LABELS full)
+add_test(NAME full.Cli.MemoryCapEndsWithADocumentedExitCode
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/memory-cap" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/memory_cap.cmake")
+set_tests_properties(full.Cli.MemoryCapEndsWithADocumentedExitCode PROPERTIES LABELS full)
+if(PACKER_SANITIZER STREQUAL "address")
+  # AddressSanitizer's shadow memory and quarantine do not fit the caps, and
+  # its own out-of-memory exit (1) cannot be told from Packer's; the test runs
+  # in every other configuration.
+  set_tests_properties(full.Cli.MemoryCapEndsWithADocumentedExitCode PROPERTIES DISABLED TRUE)
+endif()
+add_test(NAME fast.Compat.ReferenceArchivesRestoreBitExactly
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DREF=${PROJECT_SOURCE_DIR}/tests/reference-archives" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/reference-archives"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/reference_archives.cmake")
+set_tests_properties(fast.Compat.ReferenceArchivesRestoreBitExactly PROPERTIES LABELS fast)
+add_test(NAME full.Cli.KilledRunsLeaveNoIncompleteOutput
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/crash-recovery" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/crash_recovery.cmake")
+set_tests_properties(full.Cli.KilledRunsLeaveNoIncompleteOutput PROPERTIES LABELS full)
+packer_cli_test(InspectArchive 0 ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --json
+  REGEX "\"decodable\": true" FIXTURE fuzz_seeds)
+packer_cli_test(VerifyAtBackgroundPriority 0
+  ARGS verify "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --background
+  REGEX "full verification passed" REJECT "warning" FIXTURE fuzz_seeds)
+packer_cli_test(CapabilitiesListProcessorFeatures 0 ARGS capabilities REGEX "\"features\": \\[\n *\"(SSE2|NEON)\"")
+packer_cli_test(InspectTree 0 ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/derived-nested.pkra" --tree
+  REGEX "nested 3 levels deep.*bundle\\.tar\\.gz.*deflate-rebuild.*2: container-split.*2/2: jpeg-brunsli.*2/2/1: stored"
+  FIXTURE fuzz_seeds)
+packer_cli_test(InspectEntry 0
+  ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/derived-nested.pkra" --entry bundle.tar.gz
+  REGEX "content BLAKE3-256: [0-9a-f]+.*part 2/2 jpeg-brunsli.*transforms: container-split, deflate-rebuild, jpeg-brunsli.*block 0 .*archive bytes attributed: [1-9]"
+  FIXTURE fuzz_seeds)
+packer_cli_test(InspectEntryJson 0
+  ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/derived-nested.pkra" --entry bundle.tar.gz --json
+  REGEX "\"attributed_bytes\": [1-9].*\"blake3\": \"[0-9a-f]+\"" FIXTURE fuzz_seeds)
+packer_cli_test(InspectEntryMissing 3
+  ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/derived-nested.pkra" --entry no/such/entry
+  REGEX "no entry" FIXTURE fuzz_seeds)
+# several.pkra holds a folder, files, a hard link, and a symbolic link: with
+# the default link policy the hard link is a copy (restored with
+# differences) and the symbolic link is skipped (exit 1: warnings).
+packer_cli_test(ExtractItems 1
+  ARGS extract "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --output "${CMAKE_CURRENT_BINARY_DIR}/cli-items"
+       --existing overwrite --items
+  REGEX "restored +folder/f1.*restored with differences hard.*skipped +link.*items: 6 restored, 1 restored with differences, 1 skipped, 0 failed"
+  FIXTURE fuzz_seeds)
+packer_cli_test(ExtractItemsJson 1
+  ARGS extract "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --output "${CMAKE_CURRENT_BINARY_DIR}/cli-items-json"
+       --existing overwrite --items --json
+  REGEX "items.: .*entry.: 6,.*hard link written as an independent copy.*outcome.: .restored_with_differences.*items_complete.: true.*outcomes.: .*failed.: 0,.*not_reached.: 0,.*restored.: 6,.*restored_with_differences.: 1,.*skipped.: 1"
+  FIXTURE fuzz_seeds)
+set(_policy "${CMAKE_CURRENT_SOURCE_DIR}/data/profiles/policy.json")
+packer_cli_test(RulesExplainOverrides 0 ARGS rules "${_policy}" --profile "${_policy}" --config-dir ${_cfg}
+  REGEX "policy\\.json .json, structured data, application/json.*rule 2 .type:json -> store, priority 10.: applies .method.*rule 1 .\\*\\.json -> codec:zstd.: overridden: rule 2.*method: stored without compression.*lane: rule 2 ")
+packer_cli_test(RulesDirectoryAndInclude 0
+  ARGS rules data/x/keep.bin data/other.bin --profile "${_policy}" --config-dir ${_cfg}
+  REGEX "data/x/keep\\.bin .not found.*rule 3 .dir:data -> exclude.: overridden.*inclusion: archived.*data/other\\.bin .not found.*outcome: excluded from the archive")
+packer_cli_test(RulesJson 0 ARGS rules data/x/keep.bin --profile "${_policy}" --config-dir ${_cfg} --json
+  REGEX "\"overridden_by\": 4")
+set(_bench_in "${CMAKE_CURRENT_SOURCE_DIR}/data/profiles")
+packer_cli_test(BenchCodecs 0 ARGS bench "${_bench_in}" --codec zstd:level=3 --codec store --repeat 2 --deterministic
+  --config-dir ${_cfg} --quiet
+  REGEX "2 runs per candidate.*system: .*logical processors.*build: .*candidate +archive +ratio +overhead.*zstd level=3 .* verified.*store .* verified")
+packer_cli_test(BenchAblationJson 0 ARGS bench "${_bench_in}" --ablate deduplication,deltas --repeat 1 --json
+  --config-dir ${_cfg} --quiet
+  REGEX "\"notes\": .[^\"]*\"delta coding: already off in Balanced\".*\"candidate\": \"Balanced .reference.\".*\"round_trip_ok\": true.*\"candidate\": \"Balanced without deduplication\"")
+packer_cli_test(BenchBadCodecParameter 2 ARGS bench "${_bench_in}" --codec zstd:levl=1 --config-dir ${_cfg}
+  REGEX "codec 'zstd' has no parameter 'levl'")
+packer_cli_test(BenchCsvRefusesToReplace 3 ARGS bench "${_bench_in}" --codec store --csv "${_policy}" --config-dir ${_cfg}
+  REGEX "exists .use --overwrite.")
+packer_cli_test(BenchCsvWritten 0 ARGS bench "${_bench_in}" --codec store --repeat 1 --csv "${CMAKE_CURRENT_BINARY_DIR}/bench.csv"
+  --overwrite --config-dir ${_cfg} --quiet REGEX "store .* verified")
+packer_cli_test(InspectMissingFile 3 ARGS inspect "${CMAKE_CURRENT_BINARY_DIR}/does-not-exist.pkra")
+packer_cli_test(InspectNotAnArchive 3 ARGS inspect "${CMAKE_CURRENT_SOURCE_DIR}/data/profiles/newer.json"
+  REGEX "corrupt")
+packer_cli_test(Selftest 0 ARGS selftest --quiet REGEX "self-test: [0-9]+ passed, 0 failed")
+packer_cli_test(SelftestJson 0 ARGS selftest --json --quiet REGEX "\"failed\": 0")
+packer_cli_test(AnalyzeComparesProfiles 0
+  ARGS analyze "${CMAKE_CURRENT_SOURCE_DIR}/data" --profile quick --profile maximum --config-dir ${_cfg} --quiet
+  REGEX "not guarantees.*Quick .*Maximum .*objective")
+packer_cli_test(AnalyzeJson 0
+  ARGS analyze "${CMAKE_CURRENT_SOURCE_DIR}/data" --json --files --config-dir ${_cfg} --quiet
+  REGEX "\"guarantee\": false.*\"records\"")
+packer_cli_test(AnalyzeRejectsBadSampleBudget 2
+  ARGS analyze "${CMAKE_CURRENT_SOURCE_DIR}/data" --sample-mib lots --config-dir ${_cfg} REGEX "sample-mib")
+
+# ---- Whole-archive round trips through the CLI (Sections 31.3, 31.4) --------
+add_executable(packer_testtool tools/testtool.cpp)
+target_link_libraries(packer_testtool PRIVATE packer_engine packer_zstd)
+# The engine-library example of docs/integration-guide.md, compiled and run.
+add_executable(packer_integration_example tools/integration_example.cpp)
+target_link_libraries(packer_integration_example PRIVATE packer_engine)
+add_test(NAME fast.Integration.EngineExampleRoundTrips
+  COMMAND packer_integration_example "${CMAKE_CURRENT_BINARY_DIR}/integration-example")
+set_tests_properties(fast.Integration.EngineExampleRoundTrips PROPERTIES LABELS fast
+  PASS_REGULAR_EXPRESSION "round trip: 1 file\\(s\\) restored bit-exactly")
+function(packer_roundtrip_test tier name mode)
+  add_test(NAME ${tier}.RoundTrip.${name}
+    COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+      "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/rt/${name}" "-DMODE=${mode}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/roundtrip/roundtrip.cmake")
+  set_tests_properties(${tier}.RoundTrip.${name} PROPERTIES LABELS ${tier} ${ARGN})
+endfunction()
+packer_roundtrip_test(fast CorpusFast corpus-fast)
+packer_roundtrip_test(full CorpusFull corpus-full)
+packer_roundtrip_test(full Deterministic deterministic)
+packer_roundtrip_test(full HostileNames hostile)
+packer_roundtrip_test(full CliContract cli-contract)
+foreach(codec zstd lz4 deflate snappy brotli lzma2 bzip2 bsc ppmd zpaq deflate64 zopfli lzfse kanzi)
+  packer_roundtrip_test(full Codec.${codec} codec-${codec})
+endforeach()
+packer_roundtrip_test(extended Over4GiB huge TIMEOUT 3600)
+
+# ---- Full-tier unit tests (Section 31.7): multi-thread stress, corruption sweep.
+packer_add_test_executable(packer_full_unit_tests full unit/test_stress.cpp unit/test_corruption.cpp)
+# Memory-leak detection with the debug CRT heap, which only Debug builds have.
+if(MSVC AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+  packer_add_test_executable(packer_leak_tests full unit/test_leaks.cpp)
+endif()
+
+# ---- Processor paths and a DEFLATE differential test (Section 31.7, D-0052).
+# Test-only copies of BLAKE3 (its dispatcher with a helper that selects each
+# implementation) and libdeflate (with its test switch
+# LIBDEFLATE_DISABLE_CPU_FEATURES), built from the same sources with the same
+# flags as the shipped ones, which stay unchanged. x86 only: the ARM64 paths
+# are not testable on this host (Tier 3).
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^([Aa][Mm][Dd]64|x86_64|[Xx]86|i[3-6]86)$")
+  set(B3 "${blake3_SOURCE_DIR}/c")
+  set(_b3_simd "${B3}/blake3_sse2.c" "${B3}/blake3_sse41.c" "${B3}/blake3_avx2.c" "${B3}/blake3_avx512.c")
+  add_library(packer_blake3_paths STATIC unit/blake3_paths.c "${B3}/blake3.c" "${B3}/blake3_portable.c" ${_b3_simd})
+  target_include_directories(packer_blake3_paths PUBLIC "${B3}")
+  if(MSVC AND NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+    set_source_files_properties("${B3}/blake3_avx2.c" PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    set_source_files_properties("${B3}/blake3_avx512.c" PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
+  else()
+    set_source_files_properties("${B3}/blake3_sse2.c" PROPERTIES COMPILE_OPTIONS "-msse2")
+    set_source_files_properties("${B3}/blake3_sse41.c" PROPERTIES COMPILE_OPTIONS "-msse4.1")
+    set_source_files_properties("${B3}/blake3_avx2.c" PROPERTIES COMPILE_OPTIONS "-mavx2")
+    set_source_files_properties("${B3}/blake3_avx512.c" PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512vl")
+  endif()
+  packer_third_party_target(packer_blake3_paths)
+  file(GLOB _ld_paths_src "${libdeflate_SOURCE_DIR}/lib/*.c" "${libdeflate_SOURCE_DIR}/lib/x86/*.c")
+  add_library(packer_libdeflate_paths STATIC ${_ld_paths_src})
+  target_include_directories(packer_libdeflate_paths PUBLIC "${libdeflate_SOURCE_DIR}")
+  # The test switch's parser calls strtok_r, which Windows names strtok_s.
+  target_compile_definitions(packer_libdeflate_paths PUBLIC LIBDEFLATE_STATIC PRIVATE TEST_SUPPORT__DO_NOT_USE
+    $<$<BOOL:${WIN32}>:strtok_r=strtok_s>)
+  get_target_property(_ld_defs packer_libdeflate COMPILE_DEFINITIONS)
+  if(_ld_defs)
+    target_compile_definitions(packer_libdeflate_paths PRIVATE ${_ld_defs})
+  endif()
+  packer_third_party_target(packer_libdeflate_paths)
+  add_executable(packer_simd_tests unit/test_simd_paths.cpp)
+  target_link_libraries(packer_simd_tests PRIVATE packer::options packer_blake3_paths packer_libdeflate_paths
+    packer_zlib packer_json packer_gtest_main)
+  target_compile_definitions(packer_simd_tests PRIVATE
+    PACKER_BLAKE3_VECTORS="${blake3_SOURCE_DIR}/test_vectors/test_vectors.json")
+  add_test(NAME full.SimdPaths.EveryProcessorPathGivesTheSameResults
+    COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:packer_simd_tests> -P "${CMAKE_CURRENT_SOURCE_DIR}/unit/simd_paths.cmake")
+  set_tests_properties(full.SimdPaths.EveryProcessorPathGivesTheSameResults PROPERTIES LABELS full)
+endif()
+
+# ---- GUI (Section 15): application model without a window, then an offscreen
+# end-to-end run of the real executable with the software renderer.
+if(TARGET packer_gui)
+  packer_add_test_executable(packer_gui_tests fast unit/test_gui_model.cpp)
+  target_link_libraries(packer_gui_tests PRIVATE packer_gui_model packer_json)
+  # archive_builders.hpp: zlib's checksums for the nested-archive fixture.
+  target_link_libraries(packer_gui_tests PRIVATE packer_zlib)
+  add_test(NAME fast.Gui.OffscreenSmoke
+    COMMAND ${CMAKE_COMMAND} -E env --unset=SDL_VIDEO_DRIVER
+      "$<TARGET_FILE:packer_gui>" --config-dir "${CMAKE_CURRENT_BINARY_DIR}/gui-smoke/config"
+      --smoke-test "${CMAKE_CURRENT_BINARY_DIR}/gui-smoke/work")
+  set_tests_properties(fast.Gui.OffscreenSmoke PROPERTIES LABELS fast TIMEOUT 600
+    PASS_REGULAR_EXPRESSION "smoke test passed")
+endif()

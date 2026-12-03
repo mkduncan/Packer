@@ -1,0 +1,1553 @@
+#include "cli/cli.hpp"
+
+#include "analysis/identify.hpp"
+#include "analysis/signatures.hpp"
+#include "archive/reader.hpp"
+#include "cli/password.hpp"
+#include "config/profile.hpp"
+#include "config/settings.hpp"
+#include "core/build_info.hpp"
+#include "core/notices.hpp"
+#include "core/system_info.hpp"
+#include "core/unicode.hpp"
+#include "core/version.hpp"
+#include "engine/analyze.hpp"
+#include "engine/bench.hpp"
+#include "engine/create.hpp"
+#include "engine/extract.hpp"
+#include "engine/content_map.hpp"
+#include "engine/inspect.hpp"
+#include "engine/optimizer.hpp"
+#include "engine/policy.hpp"
+#include "engine/report_json.hpp"
+#include "engine/selftest.hpp"
+#include "engine/verify.hpp"
+#include "registry/registry.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <stop_token>
+#include <system_error>
+#include <thread>
+
+#if defined(_WIN32)
+#include <io.h>
+#include <windows.h>
+#define PACKER_ISATTY(f) _isatty(_fileno(f))
+#else
+#include <atomic>
+#include <csignal>
+#include <unistd.h>
+#define PACKER_ISATTY(f) isatty(fileno(f))
+#endif
+
+namespace packer::cli {
+namespace {
+
+using nlohmann::json;
+namespace stdfs = std::filesystem;
+
+void out(std::string_view s) { std::fwrite(s.data(), 1, s.size(), stdout); }
+void err(std::string_view s) { std::fwrite(s.data(), 1, s.size(), stderr); }
+
+// Ctrl+C, Ctrl+Break, closing the console, and SIGINT/SIGTERM request the
+// engine's cancellation: the job stops at its next safe point, removes its
+// temporary files, and the command exits 5, instead of the process ending
+// in the middle of a write.
+std::stop_source& interrupt_source() {
+    static std::stop_source s;
+    return s;
+}
+
+#if defined(_WIN32)
+std::mutex g_finished_mutex;
+std::condition_variable g_finished_cv;
+bool g_finished = false;
+
+BOOL WINAPI on_console_event(DWORD type) {
+    interrupt_source().request_stop();
+    if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT) return TRUE;
+    // Closing the console, logoff, shutdown: the process ends when this
+    // returns, and the system waits about 5 s, so give the job that long to
+    // clean up.
+    std::unique_lock lock(g_finished_mutex);
+    g_finished_cv.wait_for(lock, std::chrono::milliseconds(4500), [] { return g_finished; });
+    return TRUE;
+}
+
+class InterruptGuard {
+public:
+    InterruptGuard() { SetConsoleCtrlHandler(on_console_event, TRUE); }
+    ~InterruptGuard() {
+        {
+            std::lock_guard lock(g_finished_mutex);
+            g_finished = true;
+        }
+        g_finished_cv.notify_all();
+        SetConsoleCtrlHandler(on_console_event, FALSE);
+    }
+    InterruptGuard(const InterruptGuard&) = delete;
+    InterruptGuard& operator=(const InterruptGuard&) = delete;
+};
+#else
+std::atomic<bool> g_signalled{false};
+extern "C" void on_signal(int) { g_signalled.store(true); }
+
+// A signal handler may only set the flag; a thread turns it into the stop
+// request.
+class InterruptGuard {
+public:
+    InterruptGuard() {
+        std::signal(SIGINT, on_signal);
+        std::signal(SIGTERM, on_signal);
+        watch_ = std::jthread([](std::stop_token st) {
+            while (!st.stop_requested()) {
+                if (g_signalled.load()) {
+                    interrupt_source().request_stop();
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        });
+    }
+    ~InterruptGuard() {
+        watch_.request_stop();
+        watch_.join();
+        std::signal(SIGINT, SIG_DFL);
+        std::signal(SIGTERM, SIG_DFL);
+    }
+    InterruptGuard(const InterruptGuard&) = delete;
+    InterruptGuard& operator=(const InterruptGuard&) = delete;
+
+private:
+    std::jthread watch_;
+};
+#endif
+
+stdfs::path to_path(const std::string& arg) {
+#if defined(_WIN32)
+    return stdfs::path(unicode::wtf8_to_wide(arg));
+#else
+    return stdfs::path(arg);
+#endif
+}
+
+using engine::path_text;
+
+int exit_for(ErrorCode c) {
+    switch (c) {
+    case ErrorCode::ok: return exit_success;
+    case ErrorCode::invalid_argument: return exit_usage;
+    case ErrorCode::verification_failed: return exit_verification;
+    case ErrorCode::limit_exceeded:
+    case ErrorCode::cancelled:
+    case ErrorCode::out_of_memory: return exit_resource;
+    case ErrorCode::internal: return exit_internal;
+    default: return exit_input;
+    }
+}
+
+int fail(const Error& e) {
+    err(std::format("error ({}): {}\n", error_code_name(e.code), e.message));
+    return exit_for(e.code);
+}
+
+// Configuration problems (unknown, invalid, or newer-versioned profiles) are
+// usage errors; failing to read the file is an input error.
+int fail_config(const Error& e) {
+    err(std::format("error ({}): {}\n", error_code_name(e.code), e.message));
+    return e.code == ErrorCode::io || e.code == ErrorCode::access_denied ? exit_input : exit_usage;
+}
+
+int usage_error(std::string_view msg) {
+    err(std::format("error: {}\nRun '{} help' for usage.\n", msg, build_info::cli_name));
+    return exit_usage;
+}
+
+// Minimal option parser: --name [value] options declared per command.
+struct Args {
+    std::vector<std::string> positional;
+    std::map<std::string, std::vector<std::string>> values; // repeatable options keep every value
+    std::set<std::string> flags;
+    bool has(const std::string& f) const { return flags.contains(f); }
+    std::optional<std::string> value(const std::string& k) const {
+        auto it = values.find(k);
+        return it == values.end() ? std::nullopt : std::optional(it->second.back());
+    }
+    std::vector<std::string> all(const std::string& k) const {
+        auto it = values.find(k);
+        return it == values.end() ? std::vector<std::string>{} : it->second;
+    }
+};
+
+// A JSON report, without file and folder names under --no-names (Section 24.1).
+std::string report(const Args& a, std::string json) {
+    return a.has("no-names") ? engine::report_without_names(json).value() : json;
+}
+
+std::optional<Args> parse(const std::vector<std::string>& a, std::size_t first, const std::set<std::string>& flag_names,
+                          const std::set<std::string>& value_names, std::string& error) {
+    Args r;
+    for (std::size_t i = first; i < a.size(); ++i) {
+        const std::string& s = a[i];
+        if (s == "--") {
+            for (++i; i < a.size(); ++i) r.positional.push_back(a[i]);
+            break;
+        }
+        if (s.starts_with("--")) {
+            std::string name = s.substr(2), val;
+            const auto eq = name.find('=');
+            const bool inline_value = eq != std::string::npos;
+            if (inline_value) {
+                val = name.substr(eq + 1);
+                name = name.substr(0, eq);
+            }
+            if (flag_names.contains(name) && !inline_value) {
+                r.flags.insert(name);
+            } else if (value_names.contains(name)) {
+                if (!inline_value) {
+                    if (i + 1 >= a.size()) {
+                        error = "option --" + name + " needs a value";
+                        return std::nullopt;
+                    }
+                    val = a[++i];
+                }
+                r.values[name].push_back(val);
+            } else {
+                error = "unknown option --" + name;
+                return std::nullopt;
+            }
+        } else {
+            r.positional.push_back(s);
+        }
+    }
+    return r;
+}
+
+// The password of an encrypted archive: from standard input with
+// --password-stdin, otherwise typed on the console (twice for a new archive).
+Result<archive::SecretBytes> read_password(const Args& a, bool twice) {
+    const bool piped = a.has("password-stdin");
+    PACKER_TRY_ASSIGN(archive::SecretBytes p, piped ? read_stdin_password() : read_console_password("Password: "));
+    if (p.size() == 0) return make_error(ErrorCode::invalid_argument, "the password is empty");
+    if (twice && !piped) {
+        PACKER_TRY_ASSIGN(const archive::SecretBytes again, read_console_password("Repeat the password: "));
+        if (again.view() != p.view()) return make_error(ErrorCode::invalid_argument, "the two passwords differ");
+    }
+    return p;
+}
+
+archive::PasswordSource password_source(const Args& a) {
+    return [&a] { return read_password(a, false); };
+}
+
+// ------------------------------------------------------------------ commands
+
+int cmd_version(const Args& a) {
+    if (a.has("json")) {
+        json j = {{"product", build_info::product_name},       {"version", build_info::version},
+                  {"license", build_info::license},            {"repository", build_info::repository},
+                  {"compiler", build_info::compiler_id},       {"compiler_version", build_info::compiler_version},
+                  {"cxx_standard", build_info::cxx_standard},  {"distribution", build_info::distribution},
+                  {"system", build_info::system_name},         {"processor", build_info::system_processor}};
+        out(j.dump(2) + "\n");
+    } else {
+        out(build_description() + "\n");
+    }
+    return exit_success;
+}
+
+int cmd_notices() {
+    out(notices::third_party_notices());
+    return exit_success;
+}
+
+json method_json(const MethodEntry& e) {
+    const MethodInfo& i = e.info;
+    json params = json::array();
+    for (const auto& p : i.params) {
+        json pj = {{"key", p.key}, {"label", p.label}, {"min", p.min}, {"max", p.max}, {"default", p.def},
+                   {"stored", p.stored}};
+        if (!p.help.empty()) pj["help"] = p.help;
+        if (!p.choices.empty()) {
+            json c = json::array();
+            for (auto ch : p.choices) c.push_back(ch);
+            pj["choices"] = std::move(c);
+        }
+        params.push_back(std::move(pj));
+    }
+    json j = {{"id", i.id},
+              {"version", i.version},
+              {"key", i.key},
+              {"name", i.display_name},
+              {"kind", method_kind_name(i.kind)},
+              {"availability", availability_name(e.availability)},
+              {"tier", tier_name(i.tier)},
+              {"family", i.family},
+              {"library", i.library},
+              {"library_version", i.library_version},
+              {"license", i.license},
+              {"encoder", i.has_encoder},
+              {"decoder", i.has_decoder},
+              {"stable_public_format", i.stable_public_format},
+              {"pinned_encoder", i.pinned_encoder},
+              {"safe_for_untrusted", i.safe_for_untrusted},
+              {"max_input", i.max_input},
+              {"speed", i.speed_note},
+              {"memory", i.memory_note},
+              {"suitable_for", i.suitable_for},
+              {"parameters", std::move(params)}};
+    if (e.availability != Availability::available) j["reason"] = e.unavailable_reason;
+    return j;
+}
+
+int cmd_methods(const Args& a, bool transforms) {
+    const auto& reg = Registry::instance();
+    json arr = json::array();
+    std::string text;
+    for (const auto& e : reg.methods()) {
+        if ((e.info.kind == MethodKind::transform) != transforms) continue;
+        arr.push_back(method_json(e));
+        text += std::format("{:<14} {:<8} {:<12} {:<13} {}\n", e.info.key, method_kind_name(e.info.kind),
+                            tier_name(e.info.tier), availability_name(e.availability),
+                            e.availability == Availability::available ? std::string(e.info.display_name)
+                                                                      : std::string(e.unavailable_reason));
+        // Codec and filter parameters are profile keys (create --set codecs.<key>.<param>=<value>).
+        const std::string prefix = e.info.kind == MethodKind::transform ? "" : "codecs.";
+        if (e.availability == Availability::available)
+            for (const auto& p : e.info.params)
+                text += std::format("    {}{}.{} {}..{} (default {}){}\n", prefix, e.info.key, p.key, p.min, p.max,
+                                    p.def, p.help.empty() ? "" : "  " + std::string(p.help));
+    }
+    if (!transforms) text += "\nSet parameters with: packer create ... --set codecs.<codec>.<parameter>=<value>\n";
+    if (a.has("json")) out(arr.dump(2) + "\n");
+    else out(text);
+    return exit_success;
+}
+
+int cmd_formats(const Args& a) {
+    json arr = json::array();
+    std::string text;
+    for (const auto& f : analysis::known_formats()) {
+        arr.push_back({{"key", f.key},
+                       {"description", f.description},
+                       {"category", analysis::category_name(f.category)},
+                       {"basis", f.basis},
+                       {"extensions", f.extensions}});
+        text += std::format("{:<22} {:<16} {}{}\n", f.key, analysis::category_name(f.category), f.description,
+                            f.extensions.empty() ? "" : " (" + f.extensions + ")");
+    }
+    text += std::format("\n{} formats\n", arr.size());
+    if (a.has("json")) out(arr.dump(2) + "\n");
+    else out(text);
+    return exit_success;
+}
+
+int cmd_capabilities(const Args& a) {
+    const auto& reg = Registry::instance();
+    json caps = json::array();
+    for (const auto& c : reg.capabilities())
+        caps.push_back({{"kind", capability_kind_name(c.kind)},
+                        {"name", c.name},
+                        {"version", c.version},
+                        {"detail", c.detail},
+                        {"available", c.available}});
+    json methods = json::array();
+    for (const auto& e : reg.methods()) methods.push_back(method_json(e));
+    const auto sys = sysinfo::system_info();
+    json j = {{"product", build_info::product_name},
+              {"version", build_info::version},
+              {"distribution", build_info::distribution},
+              {"archive_format", "1.0"},
+              {"processor", {{"name", sys.processor}, {"features", sys.cpu_features}}},
+              {"capabilities", std::move(caps)},
+              {"methods", std::move(methods)}};
+    (void)a; // machine-readable output is the default and only form
+    out(j.dump(2) + "\n");
+    return exit_success;
+}
+
+stdfs::path config_dir(const Args& a) {
+    if (auto d = a.value("config-dir")) return to_path(*d);
+    std::error_code ec;
+    return config::config_location(stdfs::current_path(ec)).dir;
+}
+
+// Resolves a profile by built-in name, user profile name, or file path.
+Result<config::Profile> resolve_profile(const std::string& ref, const stdfs::path& cfg, std::vector<config::Issue>& issues) {
+    if (auto b = config::find_builtin(ref)) return *b;
+    stdfs::path file = to_path(ref);
+    std::error_code ec;
+    if (!stdfs::exists(file, ec)) file = config::profile_path(cfg, ref);
+    if (!stdfs::exists(file, ec))
+        return make_error(ErrorCode::not_found, "no built-in profile, user profile, or file named '" + ref + "'");
+    PACKER_TRY_ASSIGN(config::ProfileParse p, config::load_profile_file(file));
+    issues = std::move(p.issues);
+    return std::move(p.profile);
+}
+
+// Format rule inheritance (format_rules_from): bases are built-in or user profiles.
+Status inherit_rules(config::Profile& p, const stdfs::path& cfg) {
+    return config::inherit_format_rules(p, [&](std::string_view name) -> std::optional<config::Profile> {
+        if (auto b = config::find_builtin(name)) return b;
+        if (auto f = config::find_user_profile_file(cfg, name))
+            if (auto r = config::load_profile_file(*f)) return std::move(r->profile);
+        return std::nullopt;
+    });
+}
+
+int cmd_profiles(const Args& a) {
+    const std::string sub = a.positional.empty() ? "list" : a.positional[0];
+    const stdfs::path cfg = config_dir(a);
+    if (sub == "list") {
+        std::vector<std::string> notices;
+        auto user = config::load_user_profiles(cfg, notices);
+        for (const auto& n : notices) err("warning: " + n + "\n");
+        json arr = json::array();
+        std::string text;
+        for (const auto& p : config::builtin_profiles()) {
+            arr.push_back({{"name", p.name}, {"builtin", true}, {"description", p.description}});
+            text += std::format("{:<22} built-in  {}\n", p.name, p.description);
+        }
+        for (const auto& p : user) {
+            arr.push_back({{"name", p.name}, {"builtin", false}, {"description", p.description}});
+            text += std::format("{:<22} user      {}\n", p.name, p.description);
+        }
+        if (a.has("json")) out(arr.dump(2) + "\n");
+        else out(text);
+        return notices.empty() ? exit_success : exit_warnings;
+    }
+    if (sub == "show" || sub == "validate") {
+        if (a.positional.size() != 2) return usage_error("profiles " + sub + " needs a profile name or file");
+        std::vector<config::Issue> issues;
+        auto p = resolve_profile(a.positional[1], cfg, issues);
+        if (!p) return fail_config(p.error());
+        auto v = config::validate_profile(*p);
+        issues.insert(issues.end(), v.begin(), v.end());
+        if (sub == "show") out(config::profile_to_json(*p));
+        if (a.has("json") && sub == "validate") {
+            json arr = json::array();
+            for (const auto& i : issues)
+                arr.push_back({{"severity", i.severity == config::Severity::error ? "error" : "warning"},
+                               {"path", i.path},
+                               {"message", i.message}});
+            out(json({{"valid", !config::has_errors(issues)}, {"issues", arr}}).dump(2) + "\n");
+        } else {
+            err(config::format_issues(issues));
+            if (sub == "validate" && issues.empty()) out("profile is valid\n");
+        }
+        if (config::has_errors(issues)) return exit_usage;
+        return issues.empty() ? exit_success : exit_warnings;
+    }
+    if (sub == "export") {
+        if (a.positional.size() != 3) return usage_error("profiles export <name> <file>");
+        std::vector<config::Issue> issues;
+        auto p = resolve_profile(a.positional[1], cfg, issues);
+        if (!p) return fail_config(p.error());
+        if (auto s = config::save_profile_file(to_path(a.positional[2]), *p, a.has("overwrite")); !s) return fail(s.error());
+        out("exported to " + a.positional[2] + "\n");
+        return exit_success;
+    }
+    if (sub == "import") {
+        if (a.positional.size() != 2) return usage_error("profiles import <file>");
+        auto parsed = config::load_profile_file(to_path(a.positional[1]));
+        if (!parsed) return fail_config(parsed.error());
+        err(config::format_issues(parsed->issues));
+        if (config::find_builtin(parsed->profile.name))
+            return usage_error("'" + parsed->profile.name + "' is the name of a built-in profile; rename it first");
+        const auto dest = config::profile_path(cfg, parsed->profile.name);
+        if (auto s = config::save_profile_file(dest, parsed->profile, a.has("overwrite")); !s) return fail(s.error());
+        out("imported '" + parsed->profile.name + "' to " + path_text(dest) + "\n");
+        return parsed->issues.empty() ? exit_success : exit_warnings;
+    }
+    if (sub == "diff") {
+        if (a.positional.size() != 3) return usage_error("profiles diff <a> <b>");
+        std::vector<config::Issue> issues;
+        auto pa = resolve_profile(a.positional[1], cfg, issues);
+        if (!pa) return fail_config(pa.error());
+        auto pb = resolve_profile(a.positional[2], cfg, issues);
+        if (!pb) return fail_config(pb.error());
+        const auto d = config::diff_profiles(*pa, *pb);
+        if (a.has("json")) {
+            json arr = json::array();
+            for (const auto& x : d) arr.push_back({{"path", x.path}, {"a", x.a}, {"b", x.b}});
+            out(arr.dump(2) + "\n");
+        } else {
+            for (const auto& x : d) out(std::format("{:<44} {:<24} {}\n", x.path, x.a, x.b));
+            out(std::format("{} differences\n", d.size()));
+        }
+        return exit_success;
+    }
+    if (sub == "rename") {
+        if (a.positional.size() != 3) return usage_error("profiles rename <name> <new name>");
+        if (auto s = config::rename_user_profile(cfg, a.positional[1], a.positional[2]); !s) return fail(s.error());
+        out("renamed '" + a.positional[1] + "' to '" + a.positional[2] + "'\n");
+        return exit_success;
+    }
+    if (sub == "delete") {
+        if (a.positional.size() != 2) return usage_error("profiles delete <name>");
+        if (config::find_builtin(a.positional[1])) return usage_error("built-in profiles cannot be deleted");
+        if (auto s = config::delete_user_profile(cfg, a.positional[1]); !s) return fail(s.error());
+        out("deleted '" + a.positional[1] + "'\n");
+        return exit_success;
+    }
+    return usage_error("unknown profiles subcommand '" + sub + "' (list, show, validate, export, import, diff, rename, delete)");
+}
+
+int cmd_inspect(const Args& a) {
+    if (a.positional.size() != 1) return usage_error("inspect needs exactly one archive");
+    auto r = archive::ArchiveReader::open(to_path(a.positional[0]), {}, password_source(a));
+    if (!r) return fail(r.error());
+    if (const auto want = a.value("entry")) {
+        const auto& x = r->index();
+        for (std::uint64_t i = 0; i < x.entries.size(); ++i)
+            if (engine::entry_display_path(x, i) == *want) {
+                const engine::ContentMap map(x);
+                const auto d = map.details(i);
+                out(a.has("json") ? engine::entry_details_to_json(d) + "\n" : engine::entry_details_to_text(d));
+                return exit_success;
+            }
+        return fail(Error{ErrorCode::not_found, "no entry '" + *want + "' in the archive"});
+    }
+    const auto s = engine::summarize(*r, a.has("tree"));
+    out(a.has("json") ? engine::summary_to_json(s) + "\n" : engine::summary_to_text(s));
+    if (!s.decodable) return exit_warnings;
+    return s.index_warning.empty() ? exit_success : exit_warnings;
+}
+
+// ------------------------------------------------------------ archive jobs
+
+// Progress on stderr: a refreshing line on a terminal, plain lines once per
+// second with --progress when stderr is not a terminal, nothing otherwise.
+class ProgressPrinter {
+public:
+    ProgressPrinter(const Args& a, const engine::Progress& p) : p_(p) {
+        const bool tty = PACKER_ISATTY(stderr) != 0;
+        if (a.has("quiet") || (!tty && !a.has("progress"))) return;
+        tty_ = tty;
+        thread_ = std::jthread([this](std::stop_token st) { loop(st); });
+    }
+    ~ProgressPrinter() {
+        if (!thread_.joinable()) return;
+        thread_.request_stop();
+        thread_.join();
+        if (tty_) err("\r\x1b[K");
+    }
+
+private:
+    void loop(std::stop_token st) {
+        const auto period = tty_ ? std::chrono::milliseconds(250) : std::chrono::milliseconds(1000);
+        while (!st.stop_requested()) {
+            std::this_thread::sleep_for(period);
+            if (st.stop_requested()) break;
+            const double total = static_cast<double>(p_.total_bytes.load());
+            const double done = static_cast<double>(p_.done_bytes.load());
+            const double pct = total > 0 ? 100.0 * done / total : 0.0;
+            std::string item = p_.item();
+            if (item.size() > 48) item = "..." + item.substr(item.size() - 45);
+            const std::string line =
+                std::format("{:<11} {:5.1f}%  {:.1f}/{:.1f} MiB  {}", engine::job_phase_name(p_.phase.load()), pct,
+                            done / 1048576.0, total / 1048576.0, item);
+            err(tty_ ? "\r\x1b[K" + line : line + "\n");
+        }
+    }
+    const engine::Progress& p_;
+    bool tty_ = false;
+    std::jthread thread_;
+};
+
+using engine::method_list;
+
+template <class T>
+bool parse_number(const std::string& s, T& v) {
+    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    return ec == std::errc() && ptr == s.data() + s.size();
+}
+
+// Command-line profile overrides. "--set a.b.c=value" goes through the
+// profile's JSON form so every key is validated exactly as in a profile file.
+Result<config::Profile> apply_overrides(const config::Profile& base, const Args& a) {
+    config::Profile p = base;
+    if (auto c = a.value("codec")) {
+        std::vector<std::int64_t> params;
+        if (auto l = a.value("level")) {
+            const auto* e = Registry::instance().find(*c);
+            if (!e || e->info.params.empty())
+                return make_error(ErrorCode::invalid_argument, "codec '" + *c + "' has no level parameter");
+            std::int64_t v = 0;
+            if (!parse_number(*l, v)) return make_error(ErrorCode::invalid_argument, "--level needs an integer");
+            // The level is the first parameter; the others keep their profile values.
+            params = config::effective_params(p, *c);
+            if (params.empty()) params.push_back(v);
+            else params[0] = v;
+        }
+        PACKER_TRY_STATUS(config::select_single_codec(p, *c, params));
+    } else if (a.value("level")) {
+        return make_error(ErrorCode::invalid_argument, "--level requires --codec");
+    }
+    if (auto t = a.value("threads")) {
+        std::uint32_t v = 0;
+        if (!parse_number(*t, v)) return make_error(ErrorCode::invalid_argument, "--threads needs a number");
+        p.resources.max_threads = v;
+    }
+    const auto sets = a.all("set");
+    if (sets.empty()) return p;
+    json j = json::parse(config::profile_to_json(p));
+    for (const auto& kv : sets) {
+        if (!unicode::is_valid_utf8(kv))
+            return make_error(ErrorCode::invalid_argument, "--set expects UTF-8 text, got '" + unicode::to_display_utf8(kv) + "'");
+        const auto eq = kv.find('=');
+        if (eq == std::string::npos || eq == 0)
+            return make_error(ErrorCode::invalid_argument, "--set expects key=value, got '" + kv + "'");
+        json* node = &j;
+        const std::string_view key(kv.data(), eq);
+        for (std::size_t pos = 0;;) {
+            const auto dot = key.find('.', pos);
+            const std::string part(key.substr(pos, dot == std::string_view::npos ? std::string_view::npos : dot - pos));
+            if (dot == std::string_view::npos) {
+                const std::string text = kv.substr(eq + 1);
+                json v = json::parse(text, nullptr, false);
+                (*node)[part] = v.is_discarded() ? json(text) : v;
+                break;
+            }
+            node = &(*node)[part];
+            if (!node->is_object() && !node->is_null())
+                return make_error(ErrorCode::invalid_argument, "--set: '" + part + "' is not an object");
+            pos = dot + 1;
+        }
+    }
+    PACKER_TRY_ASSIGN(config::ProfileParse parsed, config::parse_profile(j.dump()));
+    for (const auto& i : parsed.issues)
+        if (i.severity == config::Severity::error)
+            return make_error(ErrorCode::invalid_argument, "--set: " + i.path + ": " + i.message);
+    // A key the profile parser ignored must not pass silently: every --set key
+    // has to be present in the resulting profile.
+    const json result = json::parse(config::profile_to_json(parsed.profile));
+    for (const auto& kv : sets) {
+        const std::string key = kv.substr(0, kv.find('='));
+        const json* node = &result;
+        for (std::size_t pos = 0; node && pos <= key.size();) {
+            const auto dot = key.find('.', pos);
+            const std::string part = key.substr(pos, dot == std::string::npos ? std::string::npos : dot - pos);
+            node = node->is_object() && node->contains(part) ? &(*node)[part] : nullptr;
+            if (dot == std::string::npos) break;
+            pos = dot + 1;
+        }
+        if (!node) return make_error(ErrorCode::invalid_argument, "--set: '" + key + "' is not a profile setting");
+    }
+    parsed.profile.builtin = false;
+    return std::move(parsed.profile);
+}
+
+std::string decision_text(const engine::BlockDecision& d) {
+    std::string s = std::format("  block {}: {} bytes, lane {}, {}; entropy {:.2f}\n    chosen {} -> {} bytes: {}\n",
+                                d.block, d.raw_size, d.lane, d.content.empty() ? "no data" : d.content, d.entropy,
+                                d.chosen, d.stored_cost, d.reason);
+    for (const auto& c : d.candidates) {
+        s += std::format("      {:<10} {}", c.stage, c.method);
+        if (c.sample_in) s += std::format("  sample {} -> {}", c.sample_in, c.sample_out);
+        if (c.stored_cost) s += std::format("  {} {}", c.measured ? "stored" : "est.", c.stored_cost);
+        if (!c.note.empty()) s += "  (" + c.note + ")";
+        s += "\n";
+    }
+    return s;
+}
+
+// Temporary files a killed earlier run left (Section 31.7, crash recovery).
+void leftovers_text(const std::vector<fs::Leftover>& v) {
+    for (const auto& l : v) {
+        if (l.removed)
+            err("note: removed the temporary file '" + path_text(l.path) + "' a killed earlier run left\n");
+        else
+            err("warning: kept the temporary file '" + path_text(l.path) + "' a killed earlier run left: " +
+                l.reason + "\n");
+    }
+}
+
+bool kept_any(const std::vector<fs::Leftover>& v) {
+    return std::ranges::any_of(v, [](const fs::Leftover& l) { return !l.removed; });
+}
+
+// Every item exclusion rules left out (Section 15.5).
+std::string excluded_text(const std::vector<fs::ScanExclusion>& v) {
+    if (v.empty()) return {};
+    std::string t = std::format("  excluded {} item{}:\n", v.size(), v.size() == 1 ? "" : "s");
+    for (const auto& x : v)
+        t += std::format("    {}{}  ({})\n", x.path, x.directory ? "/ and everything below it" : "", x.reason);
+    return t;
+}
+
+int cmd_create(const Args& a) {
+    if (a.positional.size() < 2) return usage_error("create <archive> <input>...");
+    const stdfs::path cfg = config_dir(a);
+    std::vector<config::Issue> issues;
+    auto base = resolve_profile(a.value("profile").value_or("Balanced"), cfg, issues);
+    if (!base) return fail_config(base.error());
+    if (auto s = inherit_rules(*base, cfg); !s) return fail_config(s.error());
+    auto prof = apply_overrides(*base, a);
+    if (!prof) return fail_config(prof.error());
+    auto v = config::validate_profile(*prof);
+    issues.insert(issues.end(), v.begin(), v.end());
+    if (!issues.empty()) err(config::format_issues(issues));
+    if (config::has_errors(issues)) return exit_usage;
+
+    engine::CreateOptions o;
+    o.output = to_path(a.positional[0]);
+    for (std::size_t i = 1; i < a.positional.size(); ++i) o.inputs.push_back(to_path(a.positional[i]));
+    o.profile = std::move(*prof);
+    o.overwrite = a.has("overwrite");
+    o.deterministic = a.has("deterministic");
+    if (a.has("no-verify")) o.profile.verification.post_write_archive_verification = false;
+    if (auto u = a.value("on-unreadable")) {
+        if (*u == "skip") o.unreadable = engine::UnreadablePolicy::skip;
+        else if (*u == "abort") o.unreadable = engine::UnreadablePolicy::abort;
+        else return usage_error("--on-unreadable must be skip or abort");
+    }
+    o.scan.capture_security = !a.has("no-security");
+    o.scan.capture_ownership = !a.has("no-security");
+    o.scan.capture_alt_streams = !a.has("no-alt-streams");
+    o.scan.capture_atime = a.has("atime");
+    o.scan.exclude = a.all("exclude");
+    if (a.has("password-stdin") && !a.has("encrypt")) return usage_error("--password-stdin needs --encrypt");
+    std::optional<archive::SecretBytes> password;
+    if (a.has("encrypt")) {
+        if (o.deterministic)
+            return usage_error("--encrypt and --deterministic exclude each other: an encrypted archive's key and "
+                               "salt are random");
+        auto p = read_password(a, true);
+        if (!p) return fail(p.error());
+        password = std::move(*p);
+        o.encryption = archive::EncryptOptions{password->view()};
+    }
+
+    engine::Progress progress;
+    Result<engine::CreateReport> r = [&] {
+        ProgressPrinter pp(a, progress);
+        return engine::create_archive(o, progress, interrupt_source().get_token());
+    }();
+    if (!r) return fail(r.error());
+    const auto& rep = *r;
+    const double ratio =
+        rep.input_bytes ? static_cast<double>(rep.archive_bytes) / static_cast<double>(rep.input_bytes) : 0.0;
+    if (a.has("json")) {
+        out(report(a, engine::create_report_json(rep, o.profile.name)));
+    } else {
+        leftovers_text(rep.leftovers);
+        for (const auto& i : rep.issues)
+            err(std::format("warning: {}: {}{}\n", i.path, i.message, i.skipped ? " (skipped)" : ""));
+        std::string methods;
+        for (const auto& m : rep.methods) methods += (methods.empty() ? "" : ", ") + m;
+        out(std::format("created {}\n  {} files, {} directories, {} links, {} hard links\n"
+                        "  {} bytes -> {} bytes ({:.2f}%) in {:.2f} s\n  {} blocks ({} stored raw): {}\n"
+                        "  post-write verification: {}\n",
+                        path_text(rep.archive), rep.files, rep.directories, rep.links, rep.hardlinks, rep.input_bytes,
+                        rep.archive_bytes, ratio * 100.0, rep.seconds, rep.blocks, rep.stored_blocks, methods,
+                        rep.post_write_verified ? "passed" : "not run"));
+        if (rep.encryption_overhead_bytes)
+            out(std::format("  encrypted: {} bytes of key record and authentication tags, included in the size\n",
+                            rep.encryption_overhead_bytes));
+        if (rep.reencoded_files)
+            out(std::format("  re-encoded: {} PNG files are stored with their image data deflated again; "
+                            "extraction restores the same image data, not the same bytes (fidelity content)\n",
+                            rep.reencoded_files));
+        out("  objective: " + rep.objective + "\n");
+        out(excluded_text(rep.excluded));
+        if (!rep.dedup.strategy.empty())
+            out(std::format("  deduplication ({}): {} repeated chunks ({} bytes), {} shared streams ({} bytes)\n",
+                            rep.dedup.strategy, rep.dedup.duplicate_chunks, rep.dedup.duplicate_chunk_bytes,
+                            rep.dedup.shared_streams, rep.dedup.shared_stream_bytes));
+        if (rep.dictionaries.trained)
+            out(std::format("  dictionaries: {} trained, {} stored ({} bytes), read by {} blocks\n",
+                            rep.dictionaries.trained, rep.dictionaries.stored, rep.dictionaries.stored_bytes,
+                            rep.dictionaries.blocks_using));
+        if (!rep.deltas.notes.empty())
+            out(std::format("  deltas: {} similar streams, {} delta-coded ({} bytes), {} read their base\n",
+                            rep.deltas.similar, rep.deltas.stored, rep.deltas.stored_bytes, rep.deltas.blocks_using));
+        if (!rep.transforms.empty()) {
+            std::map<std::string, std::pair<std::size_t, std::size_t>> by; // method -> applied, tried
+            for (const auto& t : rep.transforms) {
+                auto& [applied, tried] = by[t.method];
+                applied += t.applied ? 1 : 0;
+                ++tried;
+            }
+            for (const auto& [m, n] : by)
+                out(std::format("  transforms: {} applied to {} of {} streams\n", m, n.first, n.second));
+        }
+        if (rep.target_ratio)
+            out(std::format("  target ratio {:.3f}: {} (achieved {:.3f}; best effort)\n", *rep.target_ratio,
+                            rep.target_met ? "met" : "not met", ratio));
+        for (const auto& n : rep.notes) out("  note: " + n + "\n");
+        if (a.has("explain")) {
+            for (const auto& t : rep.transforms)
+                out(std::format("transform {} on {}{} (depth {}): {}\n", t.method, t.item,
+                                t.part.empty() ? "" : " part " + t.part, t.depth, t.note));
+            out("decisions:\n");
+            for (const auto& d : rep.decisions) out(decision_text(d));
+        }
+    }
+    if (!rep.target_met) err("warning: the target archive ratio was not met\n");
+    return rep.issues.empty() && rep.target_met && !kept_any(rep.leftovers) ? exit_success : exit_warnings;
+}
+
+std::string bytes_text(std::uint64_t b) {
+    if (b >= (1ull << 30)) return std::format("{:.2f} GiB", static_cast<double>(b) / (1ull << 30));
+    if (b >= (1ull << 20)) return std::format("{:.2f} MiB", static_cast<double>(b) / (1ull << 20));
+    if (b >= 1024) return std::format("{:.1f} KiB", static_cast<double>(b) / 1024);
+    return std::format("{} B", b);
+}
+
+int cmd_analyze(const Args& a) {
+    if (a.positional.empty()) return usage_error("analyze <input>... [--profile <p>]...");
+    const stdfs::path cfg = config_dir(a);
+    std::vector<config::Issue> issues;
+    engine::AnalyzeOptions o;
+    std::vector<std::string> refs = a.all("profile");
+    if (refs.empty()) refs.push_back("Balanced");
+    for (const auto& ref : refs) {
+        auto base = resolve_profile(ref, cfg, issues);
+        if (!base) return fail_config(base.error());
+        if (auto s = inherit_rules(*base, cfg); !s) return fail_config(s.error());
+        auto prof = apply_overrides(*base, a);
+        if (!prof) return fail_config(prof.error());
+        auto v = config::validate_profile(*prof);
+        issues.insert(issues.end(), v.begin(), v.end());
+        o.profiles.push_back(std::move(*prof));
+    }
+    if (!issues.empty()) err(config::format_issues(issues));
+    if (config::has_errors(issues)) return exit_usage;
+    for (const auto& in : a.positional) o.inputs.push_back(to_path(in));
+    if (auto m = a.value("sample-mib")) {
+        std::uint64_t v = 0;
+        if (!parse_number(*m, v) || v > (1u << 20)) return usage_error("--sample-mib needs a number of MiB (0 to 1048576)");
+        o.sample_budget = v << 20;
+    }
+    o.scan.capture_security = !a.has("no-security");
+    o.scan.capture_ownership = !a.has("no-security");
+    o.scan.capture_alt_streams = !a.has("no-alt-streams");
+    o.scan.capture_atime = a.has("atime");
+    o.scan.exclude = a.all("exclude");
+
+    engine::Progress progress;
+    Result<engine::AnalysisReport> r = [&] {
+        ProgressPrinter pp(a, progress);
+        return engine::analyze_inputs(o, progress, interrupt_source().get_token());
+    }();
+    if (!r) return fail(r.error());
+    const auto& rep = *r;
+    if (a.has("json")) {
+        out(report(a, engine::analysis_report_json(rep, a.has("files"))));
+    } else {
+        for (const auto& i : rep.issues) err("warning: " + i + "\n");
+        out(std::format("analyzed {} files, {} directories, {} hard links: {} in {:.2f} s\n", rep.files,
+                        rep.directories, rep.hardlinks, bytes_text(rep.bytes), rep.seconds));
+        out(excluded_text(rep.excluded));
+        out("formats (by bytes):\n");
+        for (const auto& f : rep.formats) {
+            out(std::format("  {:<14} {:>7} files {:>11}  entropy {:.2f}  compressibility {:<6}  {}\n", f.format, f.files,
+                            bytes_text(f.bytes), f.entropy, f.compressibility, f.description));
+            for (const auto& t : f.transforms) out("      transform: " + t + "\n");
+        }
+        out("size distribution:\n");
+        for (const auto& b : rep.size_distribution)
+            if (b.files) out(std::format("  {:<18} {:>7} files {:>11}\n", b.range, b.files, bytes_text(b.bytes)));
+        out(std::format("potential duplicates: {} groups, {} would be stored again without deduplication\n",
+                        rep.duplicates.size(), bytes_text(rep.duplicate_bytes)));
+        for (std::size_t i = 0; i < rep.duplicates.size() && i < 10; ++i) {
+            const auto& d = rep.duplicates[i];
+            std::string paths;
+            for (std::size_t k = 0; k < d.paths.size() && k < 4; ++k) paths += (k ? ", " : "") + d.paths[k];
+            if (d.paths.size() > 4) paths += std::format(", {} more", d.paths.size() - 4);
+            out(std::format("  {} x {} ({}): {}\n", d.paths.size(), bytes_text(d.size),
+                            d.exact ? "identical content" : "same size, head, and tail", paths));
+        }
+        if (rep.duplicates.size() > 10) out(std::format("  {} more groups\n", rep.duplicates.size() - 10));
+        out("estimates (not guarantees):\n");
+        out(std::format("  {:<16} {:>11} {:>25} {:>7} {:>10} {:>10} {:>10} {:>11}\n", "profile", "expected", "range",
+                        "ratio", "confidence", "compress", "extract", "peak memory"));
+        for (const auto& e : rep.estimates) {
+            const double ratio =
+                e.input_bytes ? static_cast<double>(e.size_expected) / static_cast<double>(e.input_bytes) : 0.0;
+            out(std::format("  {:<16} {:>11} {:>25} {:>6.1f}% {:>10} {:>9.2f}s {:>9.2f}s {:>11}\n", e.profile,
+                            bytes_text(e.size_expected), bytes_text(e.size_low) + " - " + bytes_text(e.size_high),
+                            ratio * 100.0, e.confidence, e.compress_seconds, e.extract_seconds,
+                            bytes_text(e.peak_memory)));
+        }
+        for (const auto& e : rep.estimates) {
+            out(std::format("{}:\n  objective: {}\n  codecs: ", e.profile, e.objective));
+            for (std::size_t i = 0; i < e.codecs.size(); ++i) out((i ? ", " : "") + e.codecs[i]);
+            out(std::format("\n  size: {}\n  time: {}\n  temporary storage: up to {}; largest decoder memory per block: {}\n",
+                            e.basis, e.time_basis, bytes_text(e.temp_storage), bytes_text(e.max_decode_memory)));
+            for (const auto& l : e.lanes)
+                out(std::format("  lane {}: {} -> ratio {:.3f} ({:.3f}-{:.3f}), {}\n", l.lane, bytes_text(l.bytes),
+                                l.ratio, l.ratio_low, l.ratio_high,
+                                l.exact      ? std::format("every block compressed ({} blocks)", l.samples)
+                                : l.measured ? std::format("{} samples of {} ({})", l.samples, bytes_text(l.sample_block),
+                                                           bytes_text(l.sampled_bytes))
+                                             : std::string("format heuristic")));
+            for (const auto& [m, b] : e.methods) out(std::format("  chosen on samples: {} ({})\n", m, bytes_text(b)));
+            if (e.target) out("  target archive ratio: " + *e.target + "\n");
+            if (a.has("explain")) {
+                out("  sample decisions:\n");
+                for (const auto& d : e.sample_decisions) out(decision_text(d));
+            }
+        }
+        if (a.has("files")) {
+            out("files:\n");
+            for (const auto& f : rep.records) {
+                const auto& c = f.classification;
+                out(std::format("  {}  {}  {} [{}; {}; entropy {:.2f}]{}\n", f.path, bytes_text(f.size), c.format,
+                                analysis::category_name(c.category), analysis::confidence_name(c.confidence), c.entropy,
+                                c.extension_mismatch ? " (extension mismatch)" : ""));
+            }
+        }
+    }
+    return rep.issues.empty() ? exit_success : exit_warnings;
+}
+
+int cmd_selftest(const Args& a) {
+    engine::Progress progress;
+    const engine::SelftestReport rep = [&] {
+        ProgressPrinter pp(a, progress);
+        return engine::run_selftest(progress, interrupt_source().get_token());
+    }();
+    if (a.has("json")) {
+        out(engine::selftest_report_json(rep));
+    } else {
+        for (const auto& c : rep.checks)
+            out(std::format("{:<7} {:<13} {}{}\n", c.skipped ? "SKIP" : c.passed ? "PASS" : "FAIL", c.group, c.name,
+                            c.detail.empty() ? "" : "  (" + c.detail + ")"));
+        out(std::format("self-test: {} passed, {} failed, {} skipped in {:.2f} s\n", rep.passed, rep.failed,
+                        rep.skipped, rep.seconds));
+    }
+    return rep.ok() ? exit_success : exit_verification;
+}
+
+template <class E>
+bool pick(const Args& a, const std::string& opt, std::initializer_list<std::pair<std::string_view, E>> choices,
+          E& value, std::string& error) {
+    auto v = a.value(opt);
+    if (!v) return true;
+    for (const auto& [name, val] : choices)
+        if (*v == name) {
+            value = val;
+            return true;
+        }
+    error = "invalid value '" + *v + "' for --" + opt;
+    return false;
+}
+
+int cmd_extract(const Args& a) {
+    if (a.positional.empty()) return usage_error("extract <archive> [entry...] [--output <dir>]");
+    engine::ExtractOptions o;
+    o.archive = to_path(a.positional[0]);
+    o.select.assign(a.positional.begin() + 1, a.positional.end());
+    std::error_code ec;
+    o.destination = a.value("output") ? to_path(*a.value("output")) : stdfs::current_path(ec);
+    using engine::ExistingPolicy, engine::NamePolicy, engine::CollisionPolicy, engine::LinkPolicy;
+    if (a.has("overwrite")) o.existing = ExistingPolicy::overwrite;
+    std::string error;
+    if (!pick<ExistingPolicy>(a, "existing",
+                              {{"fail", ExistingPolicy::fail},
+                               {"skip", ExistingPolicy::skip},
+                               {"overwrite", ExistingPolicy::overwrite},
+                               {"resume", ExistingPolicy::resume}},
+                              o.existing, error) ||
+        !pick<NamePolicy>(a, "names", {{"reject", NamePolicy::reject}, {"map", NamePolicy::map}}, o.names, error) ||
+        !pick<CollisionPolicy>(a, "collisions",
+                               {{"reject", CollisionPolicy::reject}, {"rename", CollisionPolicy::rename}},
+                               o.collisions, error) ||
+        !pick<LinkPolicy>(a, "links", {{"skip", LinkPolicy::skip}, {"restore", LinkPolicy::restore}}, o.links, error))
+        return usage_error(error);
+    o.metadata.timestamps = !a.has("no-timestamps");
+    o.metadata.attributes = !a.has("no-attributes");
+    o.metadata.security = a.has("restore-security");
+    o.metadata.special_bits = a.has("restore-special-bits");
+    o.alt_streams = !a.has("no-alt-streams");
+    o.continue_on_error = a.has("continue-on-error");
+    o.dry_run = a.has("dry-run");
+    o.durable = a.has("sync");
+    o.check_free_space = !a.has("no-space-check");
+    if (auto m = a.value("max-output")) {
+        std::uint64_t mib = 0;
+        if (!parse_number(*m, mib) || mib == 0 || mib > (1ull << 40)) return usage_error("--max-output needs a size in MiB");
+        o.max_output_bytes = mib << 20;
+    }
+    if (auto m = a.value("memory-limit")) {
+        std::uint64_t mib = 0;
+        if (!parse_number(*m, mib) || mib == 0 || mib > (1ull << 24))
+            return usage_error("--memory-limit needs a size in MiB");
+        o.limits.max_block_memory = mib << 20;
+    }
+    if (auto t = a.value("threads"); t && !parse_number(*t, o.threads)) return usage_error("--threads needs a number");
+    o.password = password_source(a);
+    engine::Progress progress;
+    Result<engine::ExtractReport> r = [&] {
+        ProgressPrinter pp(a, progress);
+        return engine::extract_archive(o, progress, interrupt_source().get_token());
+    }();
+    if (!r) return fail(r.error());
+    const auto& rep = *r;
+    if (a.has("json")) {
+        out(report(a, engine::extract_report_json(rep, o.archive, a.has("items"))));
+    } else {
+        if (!rep.index_warning.empty()) err("warning: " + rep.index_warning + "\n");
+        leftovers_text(rep.leftovers);
+        if (a.has("items"))
+            for (const auto& x : rep.items)
+                out(std::format("{:<25} {}\n", engine::item_outcome_name(x.outcome), x.path));
+        for (const auto& i : rep.warnings) err(std::format("warning: {}: {}\n", i.path, i.message));
+        for (const auto& i : rep.failures) err(std::format("error: {}: {}\n", i.path, i.message));
+        if (rep.stopped_early) err("stopped at the first failure (use --continue-on-error to continue past failures)\n");
+        if (rep.dry_run) out(std::format("{} bytes would be written\n", rep.planned_bytes));
+        using engine::ItemOutcome;
+        const auto not_reached = rep.count(ItemOutcome::not_reached);
+        out(std::format("{} {}\n  {} files, {} directories, {} links, {} hard links, {} alternate streams\n"
+                        "  {} bytes written, {:.2f} s\n  items: {} restored, {} restored with differences, {} skipped, "
+                        "{} failed{}\n{}",
+                        rep.dry_run ? "dry run for" : "extracted to", path_text(rep.destination), rep.files,
+                        rep.directories, rep.links, rep.hardlinks, rep.alt_streams, rep.bytes_written, rep.seconds,
+                        rep.count(ItemOutcome::restored), rep.count(ItemOutcome::differs),
+                        rep.count(ItemOutcome::skipped), rep.count(ItemOutcome::failed),
+                        not_reached ? std::format(", {} not reached", not_reached) : "",
+                        rep.resumed ? std::format("  {} files already in place were kept (resume)\n", rep.resumed) : ""));
+        if (rep.reencoded)
+            out(std::format("  {} files were restored as re-encodings: same image data, other bytes than the "
+                            "originals (fidelity content)\n",
+                            rep.reencoded));
+    }
+    if (!rep.ok()) return rep.digest_failure ? exit_verification : rep.resource_failure ? exit_resource : exit_input;
+    return rep.warnings.empty() && rep.index_warning.empty() && !kept_any(rep.leftovers) ? exit_success
+                                                                                         : exit_warnings;
+}
+
+std::string time_text(const std::optional<std::int64_t>& ns) {
+    if (!ns) return "-";
+    const auto tp = std::chrono::sys_time<std::chrono::seconds>(
+        std::chrono::floor<std::chrono::seconds>(std::chrono::nanoseconds(*ns)));
+    return std::format("{:%Y-%m-%d %H:%M:%S}", tp);
+}
+
+int cmd_list(const Args& a) {
+    if (a.positional.size() != 1) return usage_error("list needs exactly one archive");
+    auto r = archive::ArchiveReader::open(to_path(a.positional[0]), {}, password_source(a));
+    if (!r) return fail(r.error());
+    const auto& x = r->index();
+    static constexpr std::string_view type_names[] = {"file", "dir", "symlink", "hardlink", "special"};
+    json arr = json::array();
+    std::string text;
+    for (std::size_t i = 0; i < x.entries.size(); ++i) {
+        const auto& e = x.entries[i];
+        const std::string path = engine::entry_display_path(x, i);
+        const auto type = type_names[static_cast<std::size_t>(e.type)];
+        if (a.has("json")) {
+            json j = {{"path", path}, {"type", type}, {"size", e.size}};
+            if (e.meta.mtime_ns) j["mtime_ns"] = *e.meta.mtime_ns;
+            if (e.type == archive::EntryType::file) j["blake3"] = to_hex(e.digest);
+            if (!e.meta.sparse_data_ranges.empty()) {
+                json s = json::array();
+                for (const auto& [off, len] : e.meta.sparse_data_ranges) s.push_back({off, len});
+                j["sparse_data_ranges"] = s;
+            }
+            if (const auto& o = e.meta.content_origin)
+                j["content_origin"] = {{"kind", o->kind}, {"size", o->size}, {"blake3", to_hex(o->digest)}};
+            if (e.type == archive::EntryType::symlink) j["target"] = unicode::to_display_utf8(e.link_target);
+            if (e.type == archive::EntryType::hardlink) j["link_to"] = engine::entry_display_path(x, e.hardlink_target);
+            if (!e.meta.alt_streams.empty()) {
+                json s = json::array();
+                for (const auto& as : e.meta.alt_streams)
+                    s.push_back({{"name", unicode::to_display_utf8(as.name)}, {"size", as.size}});
+                j["alt_streams"] = s;
+            }
+            arr.push_back(std::move(j));
+        } else {
+            std::string extra;
+            if (e.type == archive::EntryType::symlink) extra = " -> " + unicode::to_display_utf8(e.link_target);
+            if (e.type == archive::EntryType::hardlink) extra = " => " + engine::entry_display_path(x, e.hardlink_target);
+            if (const auto& o = e.meta.content_origin)
+                extra += std::format("  (re-encoded from {} bytes)", o->size);
+            text += std::format("{:<8} {:>14} {:<19} {}{}{}\n", type, e.size, time_text(e.meta.mtime_ns), path,
+                                e.type == archive::EntryType::directory ? "/" : "", extra);
+        }
+    }
+    out(a.has("json") ? arr.dump(2) + "\n" : text);
+    return r->index_warning().empty() ? exit_success : exit_warnings;
+}
+
+int cmd_verify(const Args& a) {
+    if (a.positional.size() != 1) return usage_error("verify needs exactly one archive");
+    engine::VerifyOptions o;
+    o.structure_only = a.has("structure");
+    if (auto t = a.value("threads"); t && !parse_number(*t, o.threads)) return usage_error("--threads needs a number");
+    o.password = password_source(a);
+    engine::Progress progress;
+    Result<engine::VerifyReport> r = [&] {
+        ProgressPrinter pp(a, progress);
+        return engine::verify_archive(to_path(a.positional[0]), o, progress, interrupt_source().get_token());
+    }();
+    if (!r) return fail(r.error());
+    const auto& rep = *r;
+    if (a.has("json")) {
+        out(report(a, engine::verify_report_json(rep, o.structure_only)));
+    } else {
+        if (!rep.index_warning.empty()) err("warning: " + rep.index_warning + "\n");
+        if (!rep.missing_methods.empty())
+            err("error: this build cannot decode: " + method_list(rep.missing_methods) + "\n");
+        for (const auto& p : rep.problems) err(std::format("error: {}: {}\n", p.path, p.message));
+        out(std::format("{} verification {}: {} entries, {} blocks, {} bytes checked in {:.2f} s\n",
+                        o.structure_only ? "structure" : "full", rep.ok() ? "passed" : "FAILED", rep.entries_checked,
+                        rep.blocks_checked, rep.bytes_checked, rep.seconds));
+    }
+    if (!rep.missing_methods.empty()) return exit_input;
+    if (!rep.problems.empty()) return exit_verification;
+    return rep.index_warning.empty() ? exit_success : exit_warnings;
+}
+
+// Rule tester (Section 15.5): which format rules apply to each path and why.
+int cmd_rules(const Args& a) {
+    if (a.positional.empty()) return usage_error("rules <path>... [--profile <p>]");
+    const stdfs::path cfg = config_dir(a);
+    std::vector<config::Issue> issues;
+    auto base = resolve_profile(a.value("profile").value_or("Balanced"), cfg, issues);
+    if (!base) return fail_config(base.error());
+    if (auto s = inherit_rules(*base, cfg); !s) return fail_config(s.error());
+    auto prof = apply_overrides(*base, a);
+    if (!prof) return fail_config(prof.error());
+    auto v = config::validate_profile(*prof);
+    issues.insert(issues.end(), v.begin(), v.end());
+    if (!issues.empty()) err(config::format_issues(issues));
+    if (config::has_errors(issues)) return exit_usage;
+    const config::Profile& p = *prof;
+    json all = json::array();
+    std::string text;
+    for (const auto& arg : a.positional) {
+        const stdfs::path fp = to_path(arg);
+        // The path in the archive: as typed when relative, else the name.
+        std::string path = engine::path_text(fp.is_absolute() ? fp.filename() : fp.lexically_normal());
+        std::replace(path.begin(), path.end(), '\\', '/');
+        while (path.size() > 1 && path.back() == '/') path.pop_back();
+        std::error_code ec;
+        const auto st = stdfs::status(fp, ec);
+        const bool found = !ec && stdfs::exists(st);
+        const bool dir = found && stdfs::is_directory(st);
+        std::optional<analysis::Classification> c;
+        if (found && stdfs::is_regular_file(st)) {
+            std::ifstream f(fp, std::ios::binary);
+            Bytes head(64u << 10);
+            f.read(reinterpret_cast<char*>(head.data()), static_cast<std::streamsize>(head.size()));
+            head.resize(static_cast<std::size_t>(f.gcount()));
+            c = analysis::classify(head, stdfs::file_size(fp, ec), path);
+        }
+        const engine::PolicySubject subject{path, c ? &*c : nullptr, dir};
+        const engine::Policy pol = engine::resolve_policy(p, subject);
+        json matches = json::array();
+        for (const auto& m : pol.matches) {
+            const auto& r = p.format_rules[m.rule];
+            json o = {{"rule", m.rule + 1}, {"pattern", r.pattern}, {"action", r.action}, {"priority", r.priority},
+                      {"aspect", engine::aspect_name(m.aspect)}, {"applies", !m.shadowed_by}};
+            if (m.shadowed_by) o["overridden_by"] = *m.shadowed_by + 1;
+            if (!r.inherited_from.empty()) o["inherited_from"] = r.inherited_from;
+            matches.push_back(std::move(o));
+        }
+        json e = {{"path", path}, {"found", found}, {"directory", dir}, {"matches", std::move(matches)},
+                  {"excluded", pol.excluded(p)}};
+        std::string kind = dir ? "directory" : !found ? "not found: name, path, and directory rules only" : "";
+        if (c) {
+            e["detected"] = {{"format", c->format}, {"category", analysis::category_name(c->category)},
+                             {"group", analysis::content_group(*c)}, {"mime", c->mime}};
+            kind = c->format + ", " + std::string(analysis::category_name(c->category)) + ", " + c->mime;
+        }
+        if (!pol.excluded(p)) {
+            const std::string m = pol.forced_method(p);
+            e["method"] = m.empty() ? "auto" : m;
+            if (const auto d = pol.depth_limit(p)) e["depth_limit"] = *d;
+            e["solid_group"] = pol.solid_group(p);
+            if (c) e["lane"] = engine::route_for(p, *c, path).lane;
+        }
+        text += std::format("{}{} ({})\n", path, dir ? "/" : "", kind);
+        for (const auto& line : engine::explain_policy(p, subject, pol)) text += "  " + line + "\n";
+        if (c && !pol.excluded(p)) text += "  lane: " + engine::route_for(p, *c, path).lane + "\n";
+        all.push_back(std::move(e));
+    }
+    out(a.has("json") ? json({{"profile", p.name}, {"items", std::move(all)}}).dump(2) + "\n" : text);
+    return exit_success;
+}
+
+std::vector<std::string> split_list(const std::string& s) {
+    std::vector<std::string> v;
+    for (std::size_t pos = 0; pos <= s.size();) {
+        const auto comma = s.find(',', pos);
+        std::string item = s.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        if (!item.empty()) v.push_back(std::move(item));
+        if (comma == std::string::npos) break;
+        pos = comma + 1;
+    }
+    return v;
+}
+
+int cmd_bench(const Args& a) {
+    if (a.positional.empty())
+        return usage_error("bench <input>... [--codec <key[:param=value]...>]... [--compare-profile <p>]... "
+                           "[--ablate <features>|all] [--repeat <n>]");
+    const stdfs::path cfg = config_dir(a);
+    std::vector<config::Issue> issues;
+    auto base = resolve_profile(a.value("profile").value_or("Balanced"), cfg, issues);
+    if (!base) return fail_config(base.error());
+    if (auto st = inherit_rules(*base, cfg); !st) return fail_config(st.error());
+    // Here --codec names candidates; the base profile takes --set and --threads.
+    Args base_args = a;
+    base_args.values.erase("codec");
+    auto prof = apply_overrides(*base, base_args);
+    if (!prof) return fail_config(prof.error());
+    if (auto v = config::validate_profile(*prof); config::has_errors(v)) {
+        err(config::format_issues(v));
+        return exit_usage;
+    }
+
+    engine::BenchOptions o;
+    std::vector<std::string> skipped;
+    for (const auto& spec : a.all("codec")) {
+        auto c = engine::codec_candidate(*prof, spec);
+        if (!c) return usage_error(c.error().message);
+        o.candidates.push_back(std::move(*c));
+    }
+    for (const auto& ref : a.all("compare-profile")) {
+        auto p = resolve_profile(ref, cfg, issues);
+        if (!p) return fail_config(p.error());
+        if (auto st = inherit_rules(*p, cfg); !st) return fail_config(st.error());
+        if (auto v = config::validate_profile(*p); config::has_errors(v)) {
+            err(config::format_issues(v));
+            return exit_usage;
+        }
+        o.candidates.push_back(engine::profile_candidate(*p));
+    }
+    if (auto ab = a.value("ablate")) {
+        std::vector<std::string> features = split_list(*ab);
+        if (features.size() == 1 && features[0] == "all")
+            features.assign(engine::kAblationFeatures.begin(), engine::kAblationFeatures.end());
+        auto v = engine::ablation_candidates(*prof, features, skipped);
+        if (!v) return usage_error(v.error().message);
+        for (auto& c : *v) o.candidates.push_back(std::move(c));
+    }
+    if (o.candidates.empty()) o.candidates = engine::default_codec_candidates(*prof, skipped);
+    if (auto r = a.value("repeat")) {
+        if (!parse_number(*r, o.repetitions) || o.repetitions < 1 || o.repetitions > engine::kMaxBenchRepetitions)
+            return usage_error(std::format("--repeat needs a number from 1 to {}", engine::kMaxBenchRepetitions));
+    }
+    if (auto t = a.value("threads"); t && !parse_number(*t, o.threads)) return usage_error("--threads needs a number");
+    if (auto w = a.value("work-dir")) o.work_dir = to_path(*w);
+    o.deterministic = a.has("deterministic");
+    const std::string sort = a.value("sort").value_or("size");
+    if (sort != "size" && sort != "compress" && sort != "extract" && sort != "memory" && sort != "name" &&
+        sort != "none")
+        return usage_error("--sort needs size, compress, extract, memory, name, or none");
+    std::optional<stdfs::path> csv;
+    if (auto c = a.value("csv")) {
+        csv = to_path(*c);
+        std::error_code ec;
+        if (stdfs::exists(*csv, ec) && !a.has("overwrite"))
+            return fail(Error(ErrorCode::already_exists, "'" + path_text(*csv) + "' exists (use --overwrite)"));
+    }
+    for (const auto& in : a.positional) o.inputs.push_back(to_path(in));
+
+    engine::Progress progress;
+    Result<engine::BenchReport> r = [&] {
+        ProgressPrinter pp(a, progress);
+        return engine::run_benchmark(o, progress, interrupt_source().get_token());
+    }();
+    if (!r) return fail(r.error());
+    auto& rep = *r;
+    rep.notes.insert(rep.notes.begin(), skipped.begin(), skipped.end());
+    auto key = [&](const engine::BenchResult& x) {
+        if (sort == "compress") return x.compress_seconds.mean;
+        if (sort == "extract") return x.extract_seconds.mean;
+        if (sort == "memory") return std::max(x.compress_memory.max, x.extract_memory.max);
+        return x.archive_bytes.mean;
+    };
+    if (sort == "name")
+        std::stable_sort(rep.results.begin(), rep.results.end(),
+                         [](const auto& x, const auto& y) { return x.label < y.label; });
+    else if (sort != "none")
+        std::stable_sort(rep.results.begin(), rep.results.end(), [&](const auto& x, const auto& y) {
+            if (x.error.empty() != y.error.empty()) return x.error.empty();
+            return key(x) < key(y);
+        });
+    if (csv) {
+        std::ofstream f(*csv, std::ios::binary | std::ios::trunc);
+        const std::string text = engine::bench_report_csv(rep);
+        if (!f || !f.write(text.data(), static_cast<std::streamsize>(text.size())))
+            return fail(Error(ErrorCode::io, "cannot write '" + path_text(*csv) + "'"));
+    }
+    bool failed_round_trip = false, failed_candidate = false;
+    for (const auto& x : rep.results) {
+        failed_candidate |= !x.error.empty();
+        failed_round_trip |= x.error.empty() && !x.round_trip_ok;
+    }
+    if (a.has("json")) {
+        out(report(a, engine::bench_report_json(rep, a.has("settings"))));
+    } else {
+        const auto& sys = rep.environment.system;
+        out(std::format("benchmark: {} files, {}, {} run{} per candidate, {:.1f} s\n", rep.files,
+                        bytes_text(rep.input_bytes), rep.repetitions, rep.repetitions == 1 ? "" : "s", rep.seconds));
+        std::string features;
+        for (const auto& f : sys.cpu_features) features += (features.empty() ? "" : " ") + f;
+        out(std::format("system: {}, {} logical processors, {} memory, {}\nprocessor features: {}\nbuild: {}\n",
+                        sys.processor, sys.logical_processors, bytes_text(sys.memory_bytes), sys.os,
+                        features.empty() ? "-" : features, rep.environment.build));
+        std::size_t w = 9;
+        for (const auto& x : rep.results) w = std::max(w, x.label.size());
+        out(std::format("{:<{}} {:>11} {:>7} {:>10} {:>19} {:>10} {:>19} {:>10} {:>11} {}\n", "candidate", w,
+                        "archive", "ratio", "overhead", "compress s (sd)", "MiB/s", "extract s (sd)", "MiB/s",
+                        "peak memory", "round trip"));
+        for (const auto& x : rep.results) {
+            if (!x.error.empty()) {
+                out(std::format("{:<{}} not run: {}\n", x.label, w, x.error));
+                continue;
+            }
+            out(std::format("{:<{}} {:>11} {:>6.2f}% {:>10} {:>19} {:>10.1f} {:>19} {:>10.1f} {:>11} {}\n", x.label,
+                            w, bytes_text(static_cast<std::uint64_t>(x.archive_bytes.mean)), x.ratio * 100.0,
+                            bytes_text(x.overhead_bytes),
+                            std::format("{:.4f} ({:.4f})", x.compress_seconds.mean, x.compress_seconds.stddev),
+                            x.compress_mib_s,
+                            std::format("{:.4f} ({:.4f})", x.extract_seconds.mean, x.extract_seconds.stddev),
+                            x.extract_mib_s,
+                            bytes_text(static_cast<std::uint64_t>(std::max(x.compress_memory.max, x.extract_memory.max))),
+                            !x.round_trip_ok          ? "FAILED: " + x.round_trip_note
+                            : x.compared_reencoded    ? std::format("verified, {} re-encoded", x.compared_reencoded)
+                                                      : std::string("verified")));
+            if (x.archive_bytes.min != x.archive_bytes.max)
+                out(std::format("  archive size varied between runs: {:.0f} - {:.0f} bytes\n", x.archive_bytes.min,
+                                x.archive_bytes.max));
+        }
+        for (const auto& n : rep.notes) out("note: " + n + "\n");
+    }
+    return failed_round_trip ? exit_verification : failed_candidate ? exit_warnings : exit_success;
+}
+
+constexpr std::string_view kHelp = R"(usage: {0} <command> [options]
+
+Commands:
+  create <archive> <input>...  build an archive from files and directories
+      --profile <p>            profile name or file (default: Balanced)
+      --codec <key> [--level <n>]  use one codec ("store" for none)
+      --set <key>=<value>      override any profile key (repeatable),
+                               e.g. --set solid.block_mib=64
+      --threads <n>            worker threads (default: profile, then all)
+      --exclude <glob>         skip matching names or paths (repeatable)
+      --deterministic          reproducible output (derived identifier)
+      --encrypt                encrypt contents, names, and metadata (Argon2id and
+                               XChaCha20-Poly1305); the password is typed twice on the
+                               console without echo, or given with --password-stdin
+      --on-unreadable skip|abort   unreadable inputs (default: skip, reported)
+      --no-security --no-alt-streams --atime   metadata capture switches
+      --no-verify              skip the post-write archive verification pass
+      --explain                print each block's decision record (candidates, costs, reason)
+  extract <archive> [entry...] restore everything, or the named entries
+      --output <dir>           destination (default: current directory)
+      --existing fail|skip|overwrite|resume   existing destination files (default: fail;
+                               resume keeps files whose content matches and replaces the rest)
+      --overwrite              same as --existing overwrite
+      --names reject|map       unsafe or reserved names (default: reject)
+      --collisions reject|rename   names equal on this file system (default: reject)
+      --links skip|restore     links and special files (default: skip)
+      --restore-security --restore-special-bits   opt-in privileged metadata
+      --no-timestamps --no-attributes --no-alt-streams
+      --continue-on-error      continue past per-item failures
+      --dry-run                check decoders, memory, names, and conflicts only
+      --sync                   flush every file to the device before renaming it into place
+      --memory-limit <MiB>     per-block decode memory limit
+      --max-output <MiB>       refuse an extraction that would write more than this
+      --no-space-check         do not refuse an extraction larger than the destination's free space
+      --threads <n>            threads decoding blocks ahead of the files written
+                               (default: one per logical processor; 1: none)
+      --items                  list every selected item with its outcome (restored, restored
+                               with differences, skipped, failed, not reached)
+  list <archive>           list entries
+  verify <archive>         decode everything to a null sink and check digests
+      --structure              check headers, index, and block checksums only
+      --threads <n>            threads decoding blocks ahead (default: one per logical processor)
+  analyze <input>...       classify inputs and estimate archives without writing one
+      --profile <p>            profile to estimate (repeatable: compare several; default: Balanced)
+      --sample-mib <n>         bytes compressed per profile to measure (default: 32; 0 = heuristics only)
+      --files                  list every file's classification
+      --explain                print the optimizer's decision for each sample block
+      --codec --level --set --threads --exclude   as for create (applied to every profile)
+  rules <path>...          explain which format rules apply to each path (taken as its path
+                           in the archive) and which are overridden; files are read to
+                           detect their type
+      --profile <p> --set <key>=<value>   the profile tested (default: Balanced)
+  bench <input>...         archive the same inputs with each candidate, extract, compare
+                           with the inputs, and report sizes, times, memory, overhead
+      --codec <key[:param=value]...>   a codec alone on the base profile's blocks
+                               (repeatable; default: every available codec)
+      --compare-profile <p>    a complete profile (repeatable)
+      --ablate <features>|all  the base profile without each feature: deduplication,
+                               dictionaries, deltas, filters, transforms, solid
+      --profile <p> --set <key>=<value> --threads <n>   the base profile (default: Balanced)
+      --repeat <n>             runs per candidate (default: 3, at most 20)
+      --sort size|compress|extract|memory|name|none   table order (default: size)
+      --csv <file>             also write the results as CSV (--overwrite to replace)
+      --work-dir <dir>         where archives and extractions are written (default: temp)
+      --deterministic          reproducible archives: sizes repeat exactly, time budgets
+                               and candidate deadlines do not apply
+      --settings               with --json: each candidate's complete settings
+  selftest                 known-answer and round-trip checks of every compiled codec,
+                           filter, and transformation, the hashes, and a small archive
+  inspect <archive>        report archive structure, methods, and compatibility
+      --tree                   list how each transformed file decomposes into streams
+      --entry PATH             one entry: streams, blocks, archive bytes attributed,
+                               shared content, BLAKE3-256, metadata
+  codecs                   list block codecs and filters with parameter ranges
+  transforms               list stream transformations
+  formats                  list every file format identification can report
+  capabilities             print the capability registry (JSON)
+  profiles [list]          list built-in and user profiles
+  profiles show <p>        print a profile (name or file) as JSON
+  profiles validate <p>    validate a profile against this build
+  profiles export <p> <f>  write a profile to a file
+  profiles import <f>      add a profile file to the user profiles
+  profiles diff <a> <b>    settings that differ between two profiles
+  profiles rename <p> <n>  rename a user profile
+  profiles delete <p>      delete a user profile
+  version                  print version and build information (also --version, -V)
+  notices                  print the license texts of the libraries this program links
+  help [command]           show general help, or help for one command (also <command> --help)
+
+Common options:
+  --json                   machine-readable output
+  --no-names               with --json (create, analyze, extract, verify, bench): file and folder
+                           names replaced by "<name N>"
+  --config-dir <dir>       configuration directory (default: per-user location)
+  --overwrite              allow replacing existing files
+  --progress               progress lines on stderr even when it is not a terminal
+  --quiet                  no progress output
+  --background             lower this process's processor, I/O, and memory priority
+  --password-stdin         read the password of an encrypted archive from the first line of
+                           standard input (UTF-8) instead of asking on the console; a
+                           password is never an argument
+
+extract, list, verify, and inspect ask for the password when the archive is encrypted.
+
+Exit codes: 0 success, 1 warnings, 2 usage, 3 input/archive error (also a wrong password),
+            4 verification failure, 5 resource limit/cancelled, 6 internal error.
+)";
+
+std::string command_help(const std::string& full, std::string_view cmd) {
+    if (cmd.empty()) return full;
+    std::string matched;
+    std::string footer;
+    bool in_match = false;
+    bool in_footer = false;
+    std::size_t pos = 0;
+    while (pos < full.size()) {
+        const std::size_t nl = full.find('\n', pos);
+        const std::size_t end = nl == std::string::npos ? full.size() : nl + 1;
+        const std::string_view line = std::string_view(full).substr(pos, end - pos);
+        pos = end;
+        if (in_footer) {
+            footer.append(line);
+            continue;
+        }
+        if (line.starts_with("Common options:")) {
+            in_footer = true;
+            in_match = false;
+            footer.append(line);
+            continue;
+        }
+        if (line.size() >= 3 && line[0] == ' ' && line[1] == ' ' && line[2] != ' ') {
+            const std::string_view rest = line.substr(2);
+            in_match = rest.starts_with(cmd) &&
+                       (rest.size() == cmd.size() || rest[cmd.size()] == ' ' || rest[cmd.size()] == '\n');
+        }
+        if (in_match) matched.append(line);
+    }
+    if (matched.empty()) return full;
+    return std::format("usage: {} {} [options]\n\n{}\n{}", build_info::cli_name, cmd, matched, footer);
+}
+
+bool wants_subcommand_help(const std::vector<std::string>& args) {
+    for (std::size_t i = 2; i < args.size(); ++i) {
+        if (args[i] == "--") return false;
+        if (args[i] == "--help" || args[i] == "-h") return true;
+    }
+    return false;
+}
+
+} // namespace
+
+int run(const std::vector<std::string>& args) {
+    try {
+        const auto full_help = [] { return std::vformat(kHelp, std::make_format_args(build_info::cli_name)); };
+        if (args.size() < 2 || args[1] == "help" || args[1] == "--help" || args[1] == "-h") {
+            if (args.size() >= 3 && args[1] == "help" && !args[2].starts_with('-'))
+                out(command_help(full_help(), args[2]));
+            else out(full_help());
+            return args.size() < 2 ? exit_usage : exit_success;
+        }
+        const std::string& cmd = args[1];
+        if (wants_subcommand_help(args)) {
+            out(command_help(full_help(), cmd));
+            return exit_success;
+        }
+        const std::set<std::string> flags = {"json", "overwrite", "progress", "quiet", "deterministic", "no-security",
+                                             "no-alt-streams", "atime", "no-verify", "no-timestamps", "no-attributes",
+                                             "restore-security", "restore-special-bits", "continue-on-error",
+                                             "dry-run", "structure", "sync", "explain", "files", "tree", "settings",
+                                             "items", "background", "no-names", "no-space-check", "encrypt",
+                                             "password-stdin"};
+        const std::set<std::string> values = {"config-dir", "profile", "codec", "level", "set", "threads", "exclude",
+                                              "on-unreadable", "output", "existing", "names", "collisions", "links",
+                                              "memory-limit", "max-output", "sample-mib", "entry", "repeat", "work-dir",
+                                              "ablate", "compare-profile", "csv", "sort"};
+        std::string error;
+        auto a = parse(args, 2, flags, values, error);
+        if (!a) return usage_error(error);
+        if (a->has("background"))
+            if (auto st = sysinfo::set_process_priority(sysinfo::Priority::background); !st)
+                err("warning: " + st.error().message + "; running at normal priority\n");
+        InterruptGuard interrupt;
+        if (cmd == "version" || cmd == "--version" || cmd == "-V") return cmd_version(*a);
+        if (cmd == "notices") return cmd_notices();
+        if (cmd == "codecs") return cmd_methods(*a, false);
+        if (cmd == "transforms") return cmd_methods(*a, true);
+        if (cmd == "formats") return cmd_formats(*a);
+        if (cmd == "capabilities") return cmd_capabilities(*a);
+        if (cmd == "profiles") return cmd_profiles(*a);
+        if (cmd == "inspect") return cmd_inspect(*a);
+        if (cmd == "create") return cmd_create(*a);
+        if (cmd == "analyze") return cmd_analyze(*a);
+        if (cmd == "rules") return cmd_rules(*a);
+        if (cmd == "bench") return cmd_bench(*a);
+        if (cmd == "selftest") return cmd_selftest(*a);
+        if (cmd == "extract") return cmd_extract(*a);
+        if (cmd == "list") return cmd_list(*a);
+        if (cmd == "verify") return cmd_verify(*a);
+        return usage_error("unknown command '" + cmd + "'");
+    } catch (const std::bad_alloc&) {
+        err("error: out of memory\n");
+        return exit_resource;
+    } catch (const std::system_error& e) {
+        if (e.code() == std::errc::resource_unavailable_try_again) { // a thread that cannot start (D-0065)
+            err("error: cannot start a thread (out of memory or a thread limit)\n");
+            return exit_resource;
+        }
+        err(std::string("internal error: ") + e.what() + "\n");
+        return exit_internal;
+    } catch (const std::exception& e) {
+        err(std::string("internal error: ") + e.what() + "\n");
+        return exit_internal;
+    }
+}
+
+} // namespace packer::cli

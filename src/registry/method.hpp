@@ -1,0 +1,171 @@
+// Codec, filter, and stream-transform interfaces (Sections 6, 10, 16).
+//
+// Every method has a permanent 16-bit identifier that is never reused for a
+// different bitstream, plus a version. Parameters are described by a schema
+// (ParamSpec) from which the GUI and the profile validator derive their
+// controls and ranges; parameters marked `stored` are serialized into the
+// archive and are the only encoder settings a decoder may depend on.
+#pragma once
+
+#include "core/bytes.hpp"
+#include "core/error.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace packer {
+
+enum class MethodKind : std::uint8_t {
+    codec,     // block entropy/LZ coder, last stage of a block pipeline
+    filter,    // reversible pre-codec block transform (delta, shuffle, BCJ)
+    transform, // stream transform producing a derived stream (precompression)
+};
+
+enum class Tier : std::uint8_t { core, extended, experimental };
+
+std::string_view method_kind_name(MethodKind k) noexcept;
+std::string_view tier_name(Tier t) noexcept;
+
+struct ParamSpec {
+    std::string_view key;   // stable profile key, e.g. "level"
+    std::string_view label; // GUI label
+    std::string_view help;  // tooltip text
+    std::int64_t min = 0;
+    std::int64_t max = 0;
+    std::int64_t def = 0;
+    bool stored = false; // serialized into the archive (decoder-relevant or diagnostic)
+    std::span<const std::string_view> choices{}; // enum labels; value = index
+};
+
+struct MethodInfo {
+    std::uint16_t id = 0;
+    std::uint16_t version = 1;
+    MethodKind kind = MethodKind::codec;
+    std::string_view key;          // stable machine name, e.g. "zstd"
+    std::string_view display_name; // e.g. "Zstandard"
+    std::string_view family;       // e.g. "LZ77 + FSE/Huffman"
+    std::string_view library;      // implementing library
+    std::string_view library_version;
+    std::string_view license;      // SPDX expression of the linked code
+    Tier tier = Tier::core;
+    std::span<const ParamSpec> params{};
+    std::string_view speed_note;
+    std::string_view memory_note;
+    std::string_view suitable_for;
+    std::string_view decoder_note;
+    bool has_encoder = true;
+    bool has_decoder = true;
+    bool whole_buffer = true;          // requires whole-buffer access (blocks are size-bounded)
+    bool safe_for_untrusted = true;    // decoder hardened against malformed input
+    bool pinned_encoder = false;       // inverse re-runs a pinned encoder (Section 2.8)
+    bool stable_public_format = false; // eligible for the Archive Preservation profile
+    bool raw_dictionary = false;       // codec reads one dependency as raw dictionary content
+    std::uint64_t max_input = 1ull << 32; // largest supported raw block / stream size
+};
+
+using ParamValues = std::vector<std::int64_t>; // index-aligned with MethodInfo::params
+
+ParamValues default_params(const MethodInfo& info);
+// Serializes the `stored` parameters (varint count, then index/zigzag value pairs).
+Bytes serialize_params(const MethodInfo& info, const ParamValues& values);
+// Parses and range-checks stored parameters read from an archive; parameters
+// that are not stored take their defaults.
+Result<ParamValues> parse_params(const MethodInfo& info, ByteSpan stored);
+std::optional<std::size_t> param_index(const MethodInfo& info, std::string_view key);
+
+struct BlockContext {
+    // Contents of the block's dependency streams (dictionaries or delta bases),
+    // in the order recorded in the block descriptor.
+    std::span<const ByteSpan> dependencies{};
+    std::stop_token stop{};
+    int threads = 1;
+};
+
+class BlockMethod {
+public:
+    virtual ~BlockMethod() = default;
+    [[nodiscard]] virtual const MethodInfo& info() const = 0;
+    // Encodes the whole input. May fail (e.g. limit_exceeded); never aborts.
+    virtual Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const = 0;
+    // Decodes into `out`, whose size is the exact expected output size taken
+    // from the archive; any mismatch is reported as corrupt.
+    virtual Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p, const BlockContext& ctx) const = 0;
+    // Memory the decoder needs for this configuration (recorded per block).
+    [[nodiscard]] virtual std::uint64_t decode_memory(const ParamValues& p, std::uint64_t raw_size) const;
+    // Rejects in-range values the codec still cannot use (e.g. gaps in a
+    // range); profile validation reports the message before any job starts.
+    [[nodiscard]] virtual Status check_params(const ParamValues&) const { return {}; }
+    // History (window, dictionary, or model memory) the decoder keeps for
+    // this configuration and input size; 0 for codecs with a small fixed
+    // window. resources.max_dictionary_mib bounds it.
+    [[nodiscard]] virtual std::uint64_t dictionary_size(const ParamValues&, std::uint64_t) const { return 0; }
+    // Parameters adjusted so dictionary_size() <= max_bytes, or std::nullopt
+    // when the codec cannot meet the limit for this input size.
+    [[nodiscard]] virtual std::optional<ParamValues> limit_dictionary(const ParamValues& p, std::uint64_t raw_size,
+                                                                      std::uint64_t max_bytes) const {
+        if (dictionary_size(p, raw_size) <= max_bytes) return p;
+        return std::nullopt;
+    }
+    // Parameters whose match window spans a `dependency_size`-byte raw
+    // dictionary followed by the input (delta coding, D-0036); unchanged
+    // when it already does or the codec has no such parameter.
+    [[nodiscard]] virtual ParamValues reach_dependency(const ParamValues& p, std::uint64_t,
+                                                       std::uint64_t) const {
+        return p;
+    }
+    // Parameters that write the same stream format another way (another
+    // encoder) and may come out smaller; the optimizer tries them on the
+    // sample when it explores parameters (depth >= 2, D-0066).
+    [[nodiscard]] virtual std::vector<ParamValues> alternatives(const ParamValues&) const { return {}; }
+};
+
+// A transform to offer first to a part, or to the sub-stream of a part that
+// begins at `offset` (an entry of the part's boundaries; 0 for a part without
+// any), with what that transform's forward needs to know beyond the bytes
+// themselves (TransformContext::hint), e.g. the PNG image header that
+// deflate-rebuild passes to png-unfilter (D-0058). Hints are not stored.
+struct PartHint {
+    std::size_t part = 0;
+    std::uint64_t offset = 0;
+    std::string transform;
+    Bytes context;
+};
+
+// Output of a forward stream transform: the parts that are stored (or further
+// transformed) and the transform's reconstruction parameters.
+struct TransformOutput {
+    Bytes params;
+    std::vector<Bytes> parts;
+    std::string note; // human-readable explanation for decision records
+    // Optional, empty or one entry per part: offsets (ascending, the first 0)
+    // where independent sub-streams of the part begin, for further
+    // decomposition (Section 11).
+    std::vector<std::vector<std::uint64_t>> part_boundaries;
+    std::vector<PartHint> hints;
+};
+
+struct TransformContext {
+    std::stop_token stop{};
+    std::uint64_t max_expansion = 0; // total bytes the parts may occupy
+    unsigned threads = 1;            // for independent work; the output does not depend on it
+    ByteSpan hint{};                 // the parent's PartHint::context when this transform is the hinted one
+};
+
+class StreamTransform {
+public:
+    virtual ~StreamTransform() = default;
+    [[nodiscard]] virtual const MethodInfo& info() const = 0;
+    // Returns std::nullopt when the transform does not apply to this input.
+    virtual Result<std::optional<TransformOutput>> forward(ByteSpan input, const TransformContext& ctx) const = 0;
+    // Reconstructs the original bytes from the parts; `expected_size` is the
+    // recorded output size.
+    virtual Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
+                                  const TransformContext& ctx) const = 0;
+};
+
+} // namespace packer

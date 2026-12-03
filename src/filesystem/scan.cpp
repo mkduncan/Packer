@@ -1,0 +1,635 @@
+#include "filesystem/scan.hpp"
+
+#include "core/unicode.hpp"
+#include "filesystem/file.hpp"
+#include "filesystem/os.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <optional>
+#include <set>
+
+#if defined(_WIN32)
+#include <windows.h>
+#include <winioctl.h>
+#else
+#include <cerrno>
+#include <dirent.h>
+#include <fcntl.h>
+#include <grp.h>
+#include <pwd.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#if defined(__linux__)
+#include <sys/xattr.h>
+#endif
+#endif
+
+namespace packer::fs {
+
+bool glob_match(std::string_view p, std::string_view s) noexcept {
+    auto lower = [](char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); };
+    std::size_t pi = 0, si = 0, star = std::string_view::npos, mark = 0;
+    while (si < s.size()) {
+        if (pi < p.size() && (p[pi] == '?' || lower(p[pi]) == lower(s[si]))) {
+            ++pi;
+            ++si;
+        } else if (pi < p.size() && p[pi] == '*') {
+            star = pi++;
+            mark = si;
+        } else if (star != std::string_view::npos) {
+            pi = star + 1;
+            si = ++mark;
+        } else {
+            return false;
+        }
+    }
+    while (pi < p.size() && p[pi] == '*') ++pi;
+    return pi == p.size();
+}
+
+namespace {
+
+using archive::Entry;
+using archive::EntryType;
+using archive::NameEncoding;
+
+// The path in the archive of an item named `name` under `parent` (0 = top level).
+std::string archive_path(const std::vector<ScanEntry>& entries, std::uint64_t parent, std::string_view name) {
+    std::string p = unicode::to_display_utf8(name);
+    for (auto cur = parent; cur != 0; cur = entries[static_cast<std::size_t>(cur - 1)].entry.parent)
+        p = unicode::to_display_utf8(entries[static_cast<std::size_t>(cur - 1)].entry.name) + "/" + p;
+    return p;
+}
+
+// Whether an item is left out; recorded in `r.excluded` with its reason.
+bool excluded(const ScanOptions& o, ScanResult& r, std::uint64_t parent, std::string_view name, bool directory) {
+    std::string reason;
+    for (const auto& g : o.exclude)
+        if (glob_match(g, name)) {
+            reason = "excluded by the pattern '" + unicode::to_display_utf8(g) + "'";
+            break;
+        }
+    if (reason.empty() && !o.exclude_rule) return false;
+    std::string path = archive_path(r.entries, parent, name);
+    if (reason.empty()) reason = o.exclude_rule(path, directory);
+    if (reason.empty()) return false;
+    r.excluded.push_back({std::move(path), std::move(reason), directory});
+    return true;
+}
+
+#if defined(_WIN32)
+
+// REPARSE_DATA_BUFFER is declared only in the DDK headers.
+struct ReparseBuffer {
+    ULONG tag;
+    USHORT data_length;
+    USHORT reserved;
+    union {
+        struct {
+            USHORT substitute_offset, substitute_length, print_offset, print_length;
+            ULONG flags;
+            WCHAR path[1];
+        } symlink;
+        struct {
+            USHORT substitute_offset, substitute_length, print_offset, print_length;
+            WCHAR path[1];
+        } mount;
+    };
+};
+
+struct Handle {
+    HANDLE h = INVALID_HANDLE_VALUE;
+    ~Handle() {
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+};
+
+Result<std::string> read_link_target(const std::filesystem::path& p, DWORD tag) {
+    Handle f;
+    f.h = CreateFileW(to_native_long_path(p).c_str(), FILE_READ_ATTRIBUTES,
+                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                      FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (f.h == INVALID_HANDLE_VALUE) return os::last_error("cannot open link", p);
+    alignas(8) std::uint8_t buf[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
+    DWORD got = 0;
+    if (!DeviceIoControl(f.h, FSCTL_GET_REPARSE_POINT, nullptr, 0, buf, sizeof(buf), &got, nullptr))
+        return os::last_error("cannot read link", p);
+    const auto* rb = reinterpret_cast<const ReparseBuffer*>(buf);
+    if (rb->tag != tag) return make_error(ErrorCode::changed_during_read, "link changed while scanning");
+    const WCHAR* base = nullptr;
+    USHORT off = 0, len = 0;
+    if (tag == IO_REPARSE_TAG_SYMLINK) {
+        base = rb->symlink.path;
+        off = rb->symlink.substitute_offset;
+        len = rb->symlink.substitute_length;
+    } else {
+        base = rb->mount.path;
+        off = rb->mount.substitute_offset;
+        len = rb->mount.substitute_length;
+    }
+    const std::size_t header = static_cast<std::size_t>(reinterpret_cast<const std::uint8_t*>(base) - buf);
+    if (header + off + len > got) return make_error(ErrorCode::corrupt, "malformed reparse data");
+    return unicode::wide_to_wtf8(std::wstring_view(base + off / sizeof(WCHAR), len / sizeof(WCHAR)));
+}
+
+std::optional<Bytes> read_security(const std::filesystem::path& p) {
+    const std::wstring n = to_native_long_path(p);
+    const SECURITY_INFORMATION si = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+    DWORD need = 0;
+    GetFileSecurityW(n.c_str(), si, nullptr, 0, &need);
+    if (need == 0) return std::nullopt;
+    Bytes sd(need);
+    if (!GetFileSecurityW(n.c_str(), si, sd.data(), need, &need)) return std::nullopt;
+    sd.resize(GetSecurityDescriptorLength(sd.data()));
+    return sd;
+}
+
+// A listing that fails part way is an error, not a shorter list: the streams
+// not listed would be left out of the archive without a word.
+Result<std::vector<AltStreamSource>> read_alt_streams(const std::filesystem::path& p) {
+    std::vector<AltStreamSource> out;
+    WIN32_FIND_STREAM_DATA d;
+    HANDLE h = FindFirstStreamW(to_native_long_path(p).c_str(), FindStreamInfoStandard, &d, 0);
+    if (h == INVALID_HANDLE_VALUE) {
+        // No named streams, or a file system without them.
+        const DWORD err = GetLastError();
+        if (err == ERROR_HANDLE_EOF || err == ERROR_INVALID_FUNCTION || err == ERROR_INVALID_PARAMETER ||
+            err == ERROR_NOT_SUPPORTED)
+            return out;
+        return os::last_error("cannot list alternate streams", p);
+    }
+    do {
+        std::wstring_view name(d.cStreamName);
+        // "::$DATA" is the unnamed main stream.
+        if (name == L"::$DATA" || !name.starts_with(L":") || !name.ends_with(L":$DATA")) continue;
+        name = name.substr(1, name.size() - 1 - 6);
+        out.push_back({unicode::wide_to_wtf8(name), static_cast<std::uint64_t>(d.StreamSize.QuadPart)});
+    } while (FindNextStreamW(h, &d));
+    if (GetLastError() != ERROR_HANDLE_EOF) {
+        auto e = os::last_error("cannot list alternate streams", p);
+        FindClose(h);
+        return std::unexpected(e.error());
+    }
+    FindClose(h);
+    return out;
+}
+
+// Allocated (non-hole) ranges of a sparse file.
+std::vector<std::pair<std::uint64_t, std::uint64_t>> read_sparse_ranges(const std::filesystem::path& p,
+                                                                         std::uint64_t size) {
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> out;
+    HANDLE h = CreateFileW(to_native_long_path(p).c_str(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    FILE_ALLOCATED_RANGE_BUFFER query{}, ranges[64];
+    query.FileOffset.QuadPart = 0;
+    query.Length.QuadPart = static_cast<LONGLONG>(size);
+    for (;;) {
+        DWORD got = 0;
+        const BOOL ok = DeviceIoControl(h, FSCTL_QUERY_ALLOCATED_RANGES, &query, sizeof(query), ranges,
+                                        sizeof(ranges), &got, nullptr);
+        if (!ok && GetLastError() != ERROR_MORE_DATA) {
+            out.clear();
+            break;
+        }
+        const DWORD n = got / sizeof(FILE_ALLOCATED_RANGE_BUFFER);
+        for (DWORD i = 0; i < n; ++i) {
+            const auto off = static_cast<std::uint64_t>(ranges[i].FileOffset.QuadPart);
+            const auto len = std::min(static_cast<std::uint64_t>(ranges[i].Length.QuadPart), size - std::min(size, off));
+            if (len) out.emplace_back(off, len);
+        }
+        if (ok || n == 0) break;
+        const auto next = ranges[n - 1].FileOffset.QuadPart + ranges[n - 1].Length.QuadPart;
+        query.Length.QuadPart = static_cast<LONGLONG>(size) - next;
+        query.FileOffset.QuadPart = next;
+        if (query.Length.QuadPart <= 0) break;
+    }
+    CloseHandle(h);
+    return out;
+}
+
+std::uint64_t ft64(const FILETIME& f) { return (static_cast<std::uint64_t>(f.dwHighDateTime) << 32) | f.dwLowDateTime; }
+
+class Scanner {
+public:
+    Scanner(const ScanOptions& o, std::stop_token stop, const ScanProgress& progress)
+        : o_(o), stop_(stop), progress_(progress) {}
+
+    Status add(const std::filesystem::path& p, std::uint64_t parent, std::string_view name_override = {}) {
+        WIN32_FILE_ATTRIBUTE_DATA a;
+        if (!GetFileAttributesExW(to_native_long_path(p).c_str(), GetFileExInfoStandard, &a))
+            return os::last_error("cannot read", p);
+        WIN32_FIND_DATAW fd{};
+        fd.dwFileAttributes = a.dwFileAttributes;
+        fd.ftCreationTime = a.ftCreationTime;
+        fd.ftLastAccessTime = a.ftLastAccessTime;
+        fd.ftLastWriteTime = a.ftLastWriteTime;
+        fd.nFileSizeHigh = a.nFileSizeHigh;
+        fd.nFileSizeLow = a.nFileSizeLow;
+        if (excluded(o_, r_, parent,
+                     name_override.empty() ? unicode::wide_to_wtf8(p.filename().native()) : std::string(name_override),
+                     (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(a.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)))
+            return {};
+        if (a.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+            WIN32_FIND_DATAW f2;
+            HANDLE h = FindFirstFileExW(to_native_long_path(p).c_str(), FindExInfoBasic, &f2, FindExSearchNameMatch,
+                                        nullptr, 0);
+            if (h != INVALID_HANDLE_VALUE) {
+                fd.dwReserved0 = f2.dwReserved0;
+                FindClose(h);
+            }
+        }
+        if (const auto self = visit(p, fd, parent, std::string(name_override))) walk(p, *self);
+        return {};
+    }
+
+    ScanResult take() { return std::move(r_); }
+
+private:
+    void issue(const std::filesystem::path& p, std::string msg, bool skipped = true) {
+        r_.issues.push_back({os::display(p), std::move(msg), skipped});
+    }
+
+    // The item is archived without the streams that could not be listed.
+    void alt_streams(const std::filesystem::path& p, ScanEntry& se) {
+        auto s = read_alt_streams(p);
+        if (s) se.alt_streams = std::move(*s);
+        else issue(p, s.error().message + "; archived without its alternate streams", false);
+    }
+
+    // Records one item; returns the parent reference of a directory whose
+    // children are to be listed next.
+    std::optional<std::uint64_t> visit(const std::filesystem::path& p, const WIN32_FIND_DATAW& fd, std::uint64_t parent,
+                                       std::string name) {
+        if (stop_.stop_requested()) return {};
+        ScanEntry se;
+        se.source = p;
+        Entry& e = se.entry;
+        e.parent = parent;
+        if (name.empty()) name = unicode::wide_to_wtf8(p.filename().native());
+        e.name = std::move(name);
+        e.name_encoding = unicode::is_valid_utf8(e.name) ? NameEncoding::utf8 : NameEncoding::wtf8;
+        e.meta.win_attributes = fd.dwFileAttributes;
+        e.meta.mtime_ns = os::filetime_to_unix_ns(ft64(fd.ftLastWriteTime));
+        e.meta.btime_ns = os::filetime_to_unix_ns(ft64(fd.ftCreationTime));
+        if (o_.capture_atime) e.meta.atime_ns = os::filetime_to_unix_ns(ft64(fd.ftLastAccessTime));
+        const bool is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        const bool reparse = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        const DWORD tag = fd.dwReserved0;
+        if (o_.capture_security) e.meta.security_descriptor = read_security(p);
+        if (reparse && (tag == IO_REPARSE_TAG_SYMLINK || tag == IO_REPARSE_TAG_MOUNT_POINT)) {
+            auto target = read_link_target(p, tag);
+            if (!target) {
+                issue(p, target.error().message);
+                return {};
+            }
+            e.type = EntryType::symlink;
+            e.link_kind = tag == IO_REPARSE_TAG_MOUNT_POINT ? archive::LinkKind::junction
+                          : is_dir                         ? archive::LinkKind::symlink_dir
+                                                           : archive::LinkKind::symlink_file;
+            e.link_target = std::move(*target);
+            ++r_.links;
+            push(std::move(se));
+            return {};
+        }
+        if (is_dir) {
+            e.type = EntryType::directory;
+            if (o_.capture_alt_streams) alt_streams(p, se);
+            ++r_.directories;
+            return push(std::move(se));
+        }
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DEVICE) {
+            issue(p, "device file skipped");
+            return {};
+        }
+        e.type = EntryType::file;
+        e.size = (static_cast<std::uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+        if (o_.capture_alt_streams) alt_streams(p, se);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_SPARSE_FILE) {
+            e.meta.sparse_data_ranges = read_sparse_ranges(p, e.size);
+            // An empty list means "all hole"; record one empty range so the
+            // file is still restored as sparse.
+            if (e.meta.sparse_data_ranges.empty()) e.meta.sparse_data_ranges.emplace_back(0, 0);
+        }
+        ++r_.files;
+        r_.total_bytes += e.size;
+        for (const auto& a : se.alt_streams) r_.total_bytes += a.size;
+        push(std::move(se));
+        return {};
+    }
+
+    // Returns the archive parent reference (index + 1) of the new entry.
+    std::uint64_t push(ScanEntry se) {
+        r_.entries.push_back(std::move(se));
+        if (progress_ && (r_.entries.size() & 1023) == 0) progress_(r_.entries.size(), r_.total_bytes);
+        return r_.entries.size();
+    }
+
+    using Children = std::vector<std::pair<std::wstring, WIN32_FIND_DATAW>>;
+
+    // The directory's children, sorted.
+    Children list(const std::filesystem::path& dir) {
+        const std::wstring pattern = to_native_long_path(dir) + L"\\*";
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
+                                    FIND_FIRST_EX_LARGE_FETCH);
+        if (h == INVALID_HANDLE_VALUE) {
+            const DWORD err = GetLastError();
+            if (err != ERROR_FILE_NOT_FOUND) issue(dir, os::last_error("cannot list directory", dir).error().message, false);
+            return {};
+        }
+        Children children;
+        do {
+            const std::wstring_view n(fd.cFileName);
+            if (n == L"." || n == L"..") continue;
+            children.emplace_back(std::wstring(n), fd);
+        } while (FindNextFileW(h, &fd));
+        // Any other end is a failed listing; the entries not listed would be
+        // left out without a word.
+        if (GetLastError() != ERROR_NO_MORE_FILES)
+            issue(dir, os::last_error("cannot list directory", dir).error().message + "; listing incomplete", false);
+        FindClose(h);
+        // Deterministic order: by UTF-16 code units.
+        std::sort(children.begin(), children.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        return children;
+    }
+
+    // Depth first, each directory's children in sorted order. The pending
+    // directories are kept on the heap: a tree a thousand levels deep must
+    // not exhaust the thread's stack.
+    void walk(const std::filesystem::path& root, std::uint64_t root_self) {
+        struct Frame {
+            std::filesystem::path dir;
+            std::uint64_t self;
+            Children children;
+            std::size_t next = 0;
+        };
+        std::vector<Frame> stack;
+        stack.push_back({root, root_self, list(root)});
+        while (!stack.empty()) {
+            if (stop_.stop_requested()) return;
+            Frame& f = stack.back();
+            if (f.next == f.children.size()) {
+                stack.pop_back();
+                continue;
+            }
+            const auto& [n, d] = f.children[f.next++];
+            const std::uint64_t self = f.self;
+            const std::string name = unicode::wide_to_wtf8(n);
+            if (excluded(o_, r_, self, name,
+                         (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)))
+                continue;
+            std::filesystem::path child = f.dir / n;
+            // The listing comes from the parent's directory index, which NTFS
+            // updates lazily (directory times and sizes of files being written
+            // can lag); the file's own record is authoritative.
+            WIN32_FIND_DATAW cur = d;
+            WIN32_FILE_ATTRIBUTE_DATA a;
+            if (GetFileAttributesExW(to_native_long_path(child).c_str(), GetFileExInfoStandard, &a)) {
+                cur.dwFileAttributes = a.dwFileAttributes;
+                cur.ftCreationTime = a.ftCreationTime;
+                cur.ftLastAccessTime = a.ftLastAccessTime;
+                cur.ftLastWriteTime = a.ftLastWriteTime;
+                cur.nFileSizeHigh = a.nFileSizeHigh;
+                cur.nFileSizeLow = a.nFileSizeLow;
+            }
+            if (const auto sub = visit(child, cur, self, name)) {
+                Children grand = list(child);
+                stack.push_back({std::move(child), *sub, std::move(grand)});
+            }
+        }
+    }
+
+    const ScanOptions& o_;
+    std::stop_token stop_;
+    const ScanProgress& progress_;
+    ScanResult r_;
+};
+
+#else // POSIX
+
+class Scanner {
+public:
+    Scanner(const ScanOptions& o, std::stop_token stop, const ScanProgress& progress)
+        : o_(o), stop_(stop), progress_(progress) {}
+
+    Status add(const std::filesystem::path& p, std::uint64_t parent, std::string_view name_override = {}) {
+        struct stat st;
+        if (lstat(p.c_str(), &st) != 0) return os::last_error("cannot read", p);
+        if (excluded(o_, r_, parent, name_override.empty() ? p.filename().native() : std::string(name_override),
+                     S_ISDIR(st.st_mode)))
+            return {};
+        if (const auto dir = visit(p, st, parent, std::string(name_override))) walk(p, *dir);
+        return {};
+    }
+    ScanResult take() { return std::move(r_); }
+
+private:
+    void issue(const std::filesystem::path& p, std::string msg, bool skipped = true) {
+        r_.issues.push_back({os::display(p), std::move(msg), skipped});
+    }
+
+    static std::int64_t ns(const struct timespec& t) {
+        return static_cast<std::int64_t>(t.tv_sec) * 1000000000LL + t.tv_nsec;
+    }
+
+    using DirId = std::pair<std::uint64_t, std::uint64_t>;
+    struct Dir {
+        std::uint64_t self;
+        DirId id;
+    };
+
+    // Records one item; returns a directory whose children are to be listed
+    // next (it stays among the ancestors until they are).
+    std::optional<Dir> visit(const std::filesystem::path& p, const struct stat& st, std::uint64_t parent,
+                             std::string name) {
+        if (stop_.stop_requested()) return {};
+        ScanEntry se;
+        se.source = p;
+        Entry& e = se.entry;
+        e.parent = parent;
+        e.name = name.empty() ? p.filename().native() : std::move(name);
+        e.name_encoding = unicode::is_valid_utf8(e.name) ? NameEncoding::utf8 : NameEncoding::raw_bytes;
+        e.meta.posix_mode = static_cast<std::uint32_t>(st.st_mode & 07777);
+#if defined(__APPLE__)
+        e.meta.mtime_ns = ns(st.st_mtimespec);
+        e.meta.btime_ns = ns(st.st_birthtimespec);
+        if (o_.capture_atime) e.meta.atime_ns = ns(st.st_atimespec);
+#else
+        e.meta.mtime_ns = ns(st.st_mtim);
+        if (o_.capture_atime) e.meta.atime_ns = ns(st.st_atim);
+#endif
+        if (o_.capture_ownership) {
+            e.meta.uid = static_cast<std::uint32_t>(st.st_uid);
+            e.meta.gid = static_cast<std::uint32_t>(st.st_gid);
+            if (const passwd* pw = getpwuid(st.st_uid)) e.meta.owner = pw->pw_name;
+            if (const group* gr = getgrgid(st.st_gid)) e.meta.group = gr->gr_name;
+        }
+#if defined(__linux__)
+        if (o_.capture_xattrs && !S_ISLNK(st.st_mode)) {
+            char names[65536];
+            const ssize_t n = llistxattr(p.c_str(), names, sizeof(names));
+            for (ssize_t i = 0; n > 0 && i < n;) {
+                const std::string key(names + i);
+                i += static_cast<ssize_t>(key.size()) + 1;
+                Bytes v(65536);
+                const ssize_t m = lgetxattr(p.c_str(), key.c_str(), v.data(), v.size());
+                if (m >= 0) {
+                    v.resize(static_cast<std::size_t>(m));
+                    e.meta.xattrs.emplace_back(key, std::move(v));
+                }
+            }
+        }
+#endif
+        if (S_ISLNK(st.st_mode)) {
+            std::string target(4096, '\0');
+            const ssize_t n = readlink(p.c_str(), target.data(), target.size());
+            if (n < 0) {
+                issue(p, os::last_error("cannot read link", p).error().message);
+                return {};
+            }
+            target.resize(static_cast<std::size_t>(n));
+            e.type = EntryType::symlink;
+            e.link_target = std::move(target);
+            ++r_.links;
+            push(std::move(se));
+            return {};
+        }
+        if (S_ISDIR(st.st_mode)) {
+            const DirId id(static_cast<std::uint64_t>(st.st_dev), static_cast<std::uint64_t>(st.st_ino));
+            if (!ancestors_.insert(id).second) {
+                issue(p, "directory cycle detected");
+                return {};
+            }
+            e.type = EntryType::directory;
+            ++r_.directories;
+            return Dir{push(std::move(se)), id};
+        }
+        if (S_ISREG(st.st_mode)) {
+            e.type = EntryType::file;
+            e.size = static_cast<std::uint64_t>(st.st_size);
+            ++r_.files;
+            r_.total_bytes += e.size;
+            push(std::move(se));
+            return {};
+        }
+        e.type = EntryType::special;
+        e.special = S_ISFIFO(st.st_mode)  ? archive::SpecialKind::fifo
+                    : S_ISCHR(st.st_mode) ? archive::SpecialKind::char_device
+                    : S_ISBLK(st.st_mode) ? archive::SpecialKind::block_device
+                                          : archive::SpecialKind::socket;
+        e.device = static_cast<std::uint64_t>(st.st_rdev);
+        ++r_.specials;
+        push(std::move(se));
+        return {};
+    }
+
+    std::uint64_t push(ScanEntry se) {
+        r_.entries.push_back(std::move(se));
+        if (progress_ && (r_.entries.size() & 1023) == 0) progress_(r_.entries.size(), r_.total_bytes);
+        return r_.entries.size();
+    }
+
+    // The directory's child names, sorted.
+    std::vector<std::string> list(const std::filesystem::path& dir) {
+        DIR* d = opendir(dir.c_str());
+        if (!d) {
+            issue(dir, os::last_error("cannot list directory", dir).error().message, false);
+            return {};
+        }
+        std::vector<std::string> names;
+        errno = 0;
+        while (const dirent* de = readdir(d)) {
+            const std::string n = de->d_name;
+            if (n != "." && n != "..") names.push_back(n);
+            errno = 0;
+        }
+        // readdir also returns null on failure, with errno set.
+        if (errno != 0)
+            issue(dir, os::last_error("cannot list directory", dir).error().message + "; listing incomplete", false);
+        closedir(d);
+        std::sort(names.begin(), names.end());
+        return names;
+    }
+
+    // Depth first, each directory's children in sorted order. The pending
+    // directories are kept on the heap: a tree a thousand levels deep must
+    // not exhaust the thread's stack.
+    void walk(const std::filesystem::path& root, const Dir& root_dir) {
+        struct Frame {
+            std::filesystem::path dir;
+            Dir d;
+            std::vector<std::string> names;
+            std::size_t next = 0;
+        };
+        std::vector<Frame> stack;
+        stack.push_back({root, root_dir, list(root)});
+        while (!stack.empty()) {
+            if (stop_.stop_requested()) return;
+            Frame& f = stack.back();
+            if (f.next == f.names.size()) {
+                ancestors_.erase(f.d.id);
+                stack.pop_back();
+                continue;
+            }
+            const std::string n = f.names[f.next++];
+            const std::uint64_t self = f.d.self;
+            std::filesystem::path child = f.dir / n;
+            struct stat st;
+            if (lstat(child.c_str(), &st) != 0) {
+                if (excluded(o_, r_, self, n, false)) continue;
+                issue(child, os::last_error("cannot read", child).error().message);
+                continue;
+            }
+            if (excluded(o_, r_, self, n, S_ISDIR(st.st_mode))) continue;
+            if (const auto sub = visit(child, st, self, n)) {
+                auto grand = list(child);
+                stack.push_back({std::move(child), *sub, std::move(grand)});
+            }
+        }
+    }
+
+    const ScanOptions& o_;
+    std::stop_token stop_;
+    const ScanProgress& progress_;
+    ScanResult r_;
+    std::set<DirId> ancestors_;
+};
+
+#endif
+
+} // namespace
+
+Result<ScanResult> scan(std::span<const std::filesystem::path> roots, const ScanOptions& options, std::stop_token stop,
+                        const ScanProgress& progress) {
+    Scanner s(options, stop, progress);
+    std::set<std::string> top_names;
+    for (const auto& root : roots) {
+        std::error_code ec;
+        std::filesystem::path abs = std::filesystem::absolute(root, ec);
+        if (ec) return make_error(ErrorCode::invalid_argument, "invalid input path '" + os::display(root) + "'");
+        // "dir/" and "dir/." name the directory itself.
+        while (!abs.has_filename() && abs.has_relative_path()) abs = abs.parent_path();
+        if (abs.filename() == ".") abs = abs.parent_path();
+        if (!abs.has_relative_path())
+            return make_error(ErrorCode::invalid_argument, "cannot archive a filesystem root ('" + os::display(abs) +
+                                                               "'); name a directory inside it");
+#if defined(_WIN32)
+        std::string name = unicode::wide_to_wtf8(abs.filename().native());
+        std::string key = name;
+        std::transform(key.begin(), key.end(), key.begin(), [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+#else
+        std::string name = abs.filename().native();
+        std::string key = name;
+#endif
+        if (!top_names.insert(key).second)
+            return make_error(ErrorCode::invalid_argument, "two inputs share the top-level name '" +
+                                                               unicode::to_display_utf8(name) + "'");
+        PACKER_TRY_STATUS(s.add(abs, 0, name));
+    }
+    if (stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+    return s.take();
+}
+
+} // namespace packer::fs

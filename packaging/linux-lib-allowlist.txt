@@ -1,0 +1,12 @@
+# Shared libraries a Linux GUI build may import (system graphics/input stack).
+# The core (CLI) build must be fully static.
+libc.so.6
+libm.so.6
+libdl.so.2
+libpthread.so.0
+libX11.so.6
+libXext.so.6
+libwayland-client.so.0
+libxkbcommon.so.0
+libGL.so.1
+libEGL.so.1

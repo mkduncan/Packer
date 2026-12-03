@@ -1,0 +1,13 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.rc text eol=crlf
+*.manifest text eol=crlf
+*.pkra binary
+*.bin binary
+*.png binary
+*.ttf binary
+*.ico binary
+tests/reference-archives/**/*.pkra binary
+*.jpg binary

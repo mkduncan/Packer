@@ -1,0 +1,488 @@
+# Changelog
+
+All notable changes are recorded here. The project uses semantic versioning;
+the archive format is versioned independently (docs/format/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-03
+
+Initial public release of Packer (MIT License): statically linked C++23 CLI
+(`packer`), desktop GUI (`packer-gui`), and engine (`packer_engine`) for
+lossless content-aware archival, precompression, container repacking,
+deduplication, and adaptive per-block compression.
+
+### Added
+- Public release polish: MIT license (`LICENSE`), SPDX 2.3 SBOM package
+  license/repository metadata, Windows PE version resources (`VS_VERSION_INFO`)
+  for `packer.exe` and `packer-gui.exe`, CLI subcommand help
+  (`<command> --help` / `help <command>`), `-V` version flag, `"license"` and
+  `"repository"` fields in `packer version --json`, Linux LP64/GCC `-Werror`
+  compatibility fixes, and GitHub CI/security/contributing templates.
+- Phase 0: repository skeleton, CMake presets (Windows/Linux/macOS, C++23/26,
+  sanitizers, fuzzing, coverage), pinned FetchContent dependency mechanism,
+  GoogleTest/CTest tiers, static-link verifier with import allowlist, CI
+  definition, build documentation, decision log, progress ledger.
+- Phase 1: dependency audit and pinned manifest (zstd, LZ4, Brotli, liblzma,
+  libdeflate, reference zlib, Snappy, libbsc, bzip2, PPMd, libzpaq, BLAKE3,
+  xxHash, nlohmann/json, SDL3, Dear ImGui, ImPlot), static-link probe, and
+  duplicate-symbol enforcement.
+- Phase 2: archive format v1 (`.pkra`) with byte-level specification
+  (docs/format/format-v1.md); serialization primitives; BLAKE3/XXH3
+  integrity; Unicode/WTF-8 name handling; long-path-safe file I/O with atomic
+  commit; capability registry with permanent method identifiers and parameter
+  schemas; block pipeline (filters + codec) shared by extraction and
+  verification; archive writer (redundant index, deterministic mode) and
+  reader (validation, secondary-index fallback, bounded block cache, derived
+  stream reconstruction with digest checks); versioned profile/settings
+  system with 7 built-in profiles; CLI commands `inspect`, `codecs`,
+  `transforms`, `capabilities`, `profiles`; fuzz targets for the index,
+  archive reader, and profile parser.
+- Phase 3: Zstandard codec (levels -7..22, window and long-distance
+  parameters, decode-memory accounting); engine jobs for creation (scan with
+  metadata capture: timestamps, attributes, security descriptors, alternate
+  streams, sparse ranges, links, hard links), extraction (Section 19.1 safety
+  policies, verified atomic per-file writes, metadata restore, dry run,
+  selective extraction), and verification; CLI `create`, `extract`, `list`,
+  `verify` with progress output and JSON reports; desktop GUI `packer-gui`
+  (SDL3 + Dear ImGui) with input selection and totals, profile/codec/parameter
+  controls, progress with throughput and ETA, archive explorer with
+  compatibility summary, selective extraction with policies, verification,
+  result tables and report export, settings (theme, text size), and an
+  offscreen smoke-test mode; test corpus generator and whole-tree comparison
+  tool; round-trip, determinism, hostile-name, CLI-contract, and >4 GiB tests.
+- Phase 4: block codecs LZ4/LZ4HC, DEFLATE (libdeflate), Snappy, Brotli,
+  LZMA2 (liblzma), bzip2, BSC (libbsc), PPMd var.H (LZMA SDK), and ZPAQ
+  (libzpaq), each with a parameter schema, parameter checks, decode-memory
+  accounting, and stream checks before allocation (D-0021); per-method
+  bitstream specification (docs/format/methods.md); GUI algorithm manager
+  (search, tier/format groups, enable/disable shown, per-codec details and
+  parameters) editing the profile's codec settings; codec conformance matrix
+  (`fast.Codecs/EveryCodec.*`) and per-codec corpus round trips
+  (`full.RoundTrip.Codec.*`).
+
+- Phase 5: content identification of over 80 formats with structural
+  validators, entropy, compressibility, risk, and recommended transforms
+  (src/analysis); adaptive per-block optimizer in the ten stages of Section
+  13.1 with seven objectives, hard resource limits (decoder memory,
+  dictionary, task and total memory, temporary storage, hard time limit,
+  required size target, minimum savings), soft deadlines, content lanes, and
+  format rules (D-0022, docs/optimizer.md); decision records
+  (`create --explain`); profile schema version 2 (docs/profiles.md); `packer
+  analyze` estimation of size, time, memory, and temporary storage with
+  ranges and confidence for several profiles (D-0023); `packer selftest`
+  with known-answer vectors (D-0024); `packer profiles diff|rename|delete`;
+  GUI Resources panel, Strategy planner, Profiles manager, and Self-test
+  window (D-0025).
+- Phase 6: ten reversible block filters (delta, byte/bit shuffle, RLE, BCJ
+  family; D-0026); `deflate-rebuild` stream transform reproducing DEFLATE
+  bodies in gzip, ZIP, PNG, and zlib streams bit-exactly (D-0027); JPEG
+  repacking with Brunsli (`jpeg-brunsli`, D-0028, D-0029); GUI
+  Transformations panel with the Section 15.4 coverage table (D-0031);
+  preflate and libjxl evaluated and not integrated (D-0030, L-016).
+- Phase 7: typed transformation graph with cycle rejection and resource
+  accounting (D-0032); `container-split` for TAR members and stored ZIP
+  entries (D-0033); recursive decomposition under nesting-depth,
+  expansion, size, and time limits (profile schema 3); `inspect --tree`.
+- Phase 8: chunk-level deduplication with FastCDC and BLAKE3-256 content
+  addresses (D-0034); shared dictionaries trained per lane and read as block
+  dependencies (D-0035); similarity detection and delta coding against a
+  similar earlier stream (D-0036); combined measurement in
+  docs/optimizer.md.
+- Phase 9a: GUI job queue with priorities, a concurrency limit, history
+  with saved reports, retry, resume, and report export (D-0037); `extract
+  --existing resume`; CLI and GUI share the JSON reports
+  (src/engine/report_json.*), and the extract report gains `archive` and
+  `resumed`.
+- Phase 9b: engine live statistics and safe pause points; GUI Monitor
+  panel with throughput, CPU, memory, output, and temporary-storage charts
+  and per-stage, codec, deduplication, candidate, and per-format views;
+  pause and resume for running jobs (D-0038); Messages viewer with severity
+  filters and search; rotating diagnostic log files and a logging level in
+  the settings (D-0039).
+- Phase 9c: per-entry content map (attributed archive bytes, blocks,
+  shared content, metadata) with `inspect --entry`; `verify --structure`
+  names the entries of each damaged block; GUI archive explorer with a
+  folder tree, listing, entry details, and damaged entries marked
+  (D-0040).
+- Phase 9c: format policy rules with priorities and four aspects
+  (inclusion, method, nested processing, solid group); `path:`, `dir:`, and
+  `mime:` patterns; `exclude`/`include`, `depth:<n>`, and `solid:<name>`
+  actions; rule inheritance between profiles (`format_rules_from`);
+  excluded items listed in creation and analysis reports; `packer rules`
+  tester; GUI Format policies panel with rule tester (D-0041).
+- Phase 9d: `packer bench`: codecs, parameter settings, profiles, and
+  feature ablation run through real creation and extraction with a
+  byte-for-byte round-trip check, repeated-run statistics, overhead,
+  memory, CPU, and the environment recorded; text, JSON, and CSV
+  (D-0042). GUI Benchmark panel: candidates, runs in the job queue,
+  sortable and filterable results, charts, CSV/JSON export.
+- Phase 9d: third-party notices generated from the fetched dependency
+  sources (THIRD_PARTY_NOTICES.txt beside the executables, `packer
+  notices`, GUI About view with format versions, build configuration, and
+  capabilities) (D-0043).
+- Phase 9d: GUI dashboard (inputs, types, estimated compressibility,
+  profile, resource budgets, output, job status, overall progress, live
+  size, ratio, and savings, memory, CPU) and completion/failure notices for
+  long-running jobs (settings `gui.notifications`,
+  `gui.notify_after_seconds`).
+- Phase 9d: the settings' resource limits are now applied to every GUI job
+  as ceilings (they were stored but unused); settings `temp_dir` for
+  benchmark work files; the window layout is saved with a version line and
+  a damaged or other-version layout is preserved and replaced by the
+  default (D-0044).
+- Phase 9d: per-item extraction outcomes (restored, restored with
+  differences, skipped, failed, not reached) in the engine report, the CLI
+  summary and `extract --items`, the JSON report (`outcomes`, `items`), and
+  the GUI results table with outcome filters (D-0045).
+- Phase 10: extraction and verification decode blocks ahead on worker
+  threads (`extract --threads`, `verify --threads`; default one per logical
+  processor), within 512 MiB of decode memory; create's post-write
+  verification and the GUI use them too (D-0046, L-008).
+- Phase 10: the optimizer no longer samples candidates whose modeled time
+  alone scores above a sampled candidate, which could not be selected;
+  archives are unchanged (D-0046).
+- Phase 10: scripted benchmark corpora (`scripts/bench-corpus.py`) and
+  external baselines (`scripts/bench-baselines.py`: 7-Zip ZIP and 7z, xz,
+  zstd, Brotli, bzip2) with repeated runs, CPU time, peak working set, and
+  bit-exact checks; docs/benchmarks.md.
+- Phase 10: the dictionary test's encodings and DEFLATE reconstruction's
+  settings tries run concurrently (create and analyze thread count); the
+  chosen dictionary and settings, and so the archives, are unchanged
+  (D-0046).
+- Phase 10: `--background` (every CLI command) and the GUI's "Background
+  priority" (`queue.background_priority`) run work below normal priority;
+  processor features in `packer capabilities`, benchmark reports, and the
+  About window; BLAKE3's SIMD files are compiled only for their
+  architecture (D-0048).
+- Phase 11: third-party code is compiled with Control Flow Guard and buffer
+  security checks like first-party code (`-fstack-protector-strong` with
+  GCC and Clang); `scripts/verify-hardening.ps1` and
+  `full.Security.ReleaseArtifactsAreHardenedAndOffline` check the shipped
+  executables for ASLR, high-entropy addresses, DEP, CFG, CET compatibility,
+  and the absence of networking imports.
+- Phase 11: `--no-names` prints JSON reports without file and folder names
+  (`<name N>`, `'<name>'`, `<path>`), and the GUI's "Include file and
+  folder names" setting (`reports.include_file_names`) applies the same to
+  exported reports; docs/threat-model.md (D-0049).
+- Phase 11 (crash recovery, Section 31.7): `create` and `extract` remove the
+  temporary files a killed earlier run left for their outputs and report
+  them (CLI note, JSON `leftovers`, GUI message); one still in use is kept
+  and reported. `packer_testtool kill` and `complete`, and
+  `full.Cli.KilledRunsLeaveNoIncompleteOutput`.
+- Phase 11 (Section 18): reference archives tests/reference-archives/format-1.0
+  (38 archives covering every method, structure variant, and built-in
+  profile) restored bit-exactly by `fast.Compat.ReferenceArchivesRestoreBitExactly`;
+  scripts/make-reference-archives.ps1; docs/format/compatibility.md (version
+  mapping, decoders, compatibility matrix, library upgrade rule, extract-only
+  evaluation, D-0050).
+- Phase 11 (Section 31.7, D-0051): fault-injection tests for a full volume,
+  read errors, and denied permissions during creation, extraction, and
+  verification (`fast.Fault.*`), using a test hook in the file layer; a
+  multi-thread stress test of concurrent jobs on 1 to 64 threads
+  (`full.Stress.ConcurrentJobsOnManyThreadsAgreeWithOneThread`); a
+  corruption sweep that flips every bit position of an archive once.
+- Phase 11 (Section 31.7, D-0051, D-0052): leak detection with the debug CRT
+  heap (`full.Leaks.RepeatedJobsLeaveNoAllocationBehind`); a processor-path
+  and DEFLATE differential test (`full.SimdPaths.EveryProcessorPathGivesTheSameResults`:
+  every BLAKE3 implementation against the upstream vectors, libdeflate's
+  paths against each other and against zlib); scripts/cross-config.ps1
+  (archives of two builds compared), scripts/coverage.ps1 (first-party
+  coverage), the `win-analyze` preset (MSVC `/analyze`), and the UBSan
+  ignorelist cmake/ubsan-ignorelist.txt (L-030).
+- Phase 12 (Sections 24.3, 35, D-0053): the release package contains an SPDX
+  2.3 software bill of materials (`sbom.spdx.json`: every bundled library's
+  version, pinned source archive, SHA-256, license, and package URL,
+  generated from dependencies/manifest.cmake by cmake/PackerSbom.cmake) and
+  the user manual (docs/user-manual.md); `full.Package.PortablePackageIsCompleteAndReproducible`
+  packages a build twice and requires identical zips, the complete file
+  list, and an SBOM that names every library of the notices.
+- Phase 12 (Sections 24.3, 27, 35, D-0054): prepared, disabled code signing
+  (scripts/sign.ps1, `scripts/build.ps1 -Sign`, CI steps gated on a
+  repository variable); docs/release.md (release checklist,
+  reproducibility, signing); scripts/compare-builds.py (two build trees
+  compared object by object, L-031); docs/dependency-vulnerabilities.md
+  (published advisories for every shipped library and the update
+  procedure, L-032); docs/integration-guide.md with an engine example run
+  as `fast.Integration.EngineExampleRoundTrips`;
+  docs/reports/security-assessment.md and docs/reports/static-link.md; the
+  C++26 preset verified (453/453).
+- Stream transform `bcj2-x86` (`0x0087`, D-0056): the BCJ2 converter of the
+  LZMA SDK splits x86 and x86-64 executables into opcode, call-target,
+  jump-target, and range-coder streams, each compressed separately; on in
+  Maximum and Extreme (1.4-2.8% smaller executables than the `bcj-x86`
+  filter), off in Balanced. Transform known-answer vectors can now store
+  more than one part.
+- Codec `deflate64` (`0x000C`, D-0057): Deflate64 (ZIP method 9) with a
+  native encoder and decoder, levels 1-9; its output is read by zlib's
+  independent infback9 decoder in the tests. Selectable with
+  `--codec deflate64` or in a profile; no built-in profile enables it.
+- Stream transform `png-unfilter` (`0x0088`, D-0058): PNG image data that
+  deflate-rebuild inflated is stored unfiltered, as raw samples or median
+  predictor residuals, whichever a quick estimate favors (104 PNG files of installed applications: 1.4% smaller archives
+  under Balanced, 1.7% under Maximum).
+  Transforms can now pass hints to the transforms of their parts (here the
+  PNG image header).
+- Stream transform `bzip2-rebuild` (`0x0089`, D-0058): bzip2 streams that
+  libbzip2 1.0.8 reproduces are stored decompressed and compressed again on
+  extraction (19 bzip2 files: 8.9% smaller under Balanced, 45.1% under Maximum); identification recommends it for bzip2 data.
+- Codecs `zopfli` (`0x000D`, D-0059), raw DEFLATE from Zopfli 1.0.3 that
+  every inflater reads (0.04-0.24% smaller than libdeflate level 12 on text
+  and logs, at 10-27 times its time; 1-15 iterations); `lzfse` (`0x000E`,
+  D-0059), Apple's LZFSE format (lzfse 1.0, within 2.1% of zstd level 3);
+  and `kanzi` (`0x000F`, D-0059), Kanzi 2.6.0's levels 0-9 (LZ, BWT, and
+  context mixing). None is in a built-in profile.
+- Stream transform `wav-flac` (`0x008A`, D-0060): WAVE files with integer
+  PCM samples are stored as the file without its samples and a FLAC stream
+  (libFLAC 1.5.0, level 8) that any FLAC decoder reads; libFLAC is built
+  with portable `cosf` and `log`, so the stream is the same on every
+  platform (70 WAVE files: 38.8% smaller archives under Balanced, 27.0%
+  under Maximum). Identification recommends it for PCM WAVE files.
+- Transform guard (D-0061, profile schema 5, `optimization.transform_guard`,
+  on by default): a file whose transforms inflate it is stored as it is
+  unless its parts, under the profile's deduplication and codecs, are
+  estimated smaller than the file (104 real PNG files: 16,424,444 bytes
+  under Balanced instead of 18,858,822, against 17,083,240 bytes of input).
+- lzma2 encoder choice (D-0066): codec parameter `encoder` writes the LZMA2
+  stream with liblzma or with 7-Zip's encoder from the LZMA SDK (public
+  domain, already linked for PPMd and BCJ2); liblzma decodes both. Maximum
+  and Extreme sample the other encoder (7-Zip's with the extreme preset's
+  settings) wherever lzma2 leads and keep the smaller: binaries benchmark
+  corpus 3,831,954 bytes under Maximum instead of 3,849,574 (7-Zip ultra
+  3,824,179), sources 6,279,137 instead of 6,304,061 (7-Zip ultra
+  6,290,387). Codecs can now offer such alternatives to the optimizer.
+- JPEG-LS for photographic PNG images (D-0068): `png-unfilter` version 2
+  stores the pixels of 8- and 16-bit non-palette, non-interlaced images as
+  a lossless JPEG-LS stream (ISO/IEC 14495-1; CharLS 2.4.5, BSD-3-Clause)
+  when it is smaller than 4/5 of an xz estimate of the other forms, which
+  tells photographs from synthetic images; every stream is decoded again
+  before it is used. Readers accept any lossless JPEG-LS stream of the
+  recorded frame (line interleave for RGB and RGBA, none for gray).
+  104 PNG files under Maximum: 15,316,099 bytes instead of 15,501,899.
+- Archive encryption (D-0067): `create --encrypt` (and Encrypt on the GUI's
+  Create panel) seals contents, names, metadata, and the index with
+  XChaCha20-Poly1305 in 1 MiB authenticated segments under a random data
+  key wrapped with an Argon2id key from the password (libsodium 1.0.22,
+  ISC). Passwords are typed on the console without echo or given with
+  `--password-stdin`, never as arguments; `extract`, `list`, `verify`, and
+  `inspect` ask for them, and the GUI asks when it opens an encrypted
+  archive. A wrong password exits 3. Reports give the encryption overhead
+  (128-byte key record plus 16 bytes per started MiB of each block and
+  index copy). Mandatory feature `encryption` (format 1.1, section 4.3).
+- Archive format 1.1 (D-0063): mandatory feature `compact_index` leaves out
+  what the index implies (chunk offsets, stored-stream and file sizes, file
+  digests equal to their stream's) and stores references as distances; the
+  index is compressed with zstd level 19 (15 above 16 MiB). The sources
+  benchmark corpus (2,239 files) is 6,304,061 bytes under Maximum instead of
+  6,486,805, and 6,186,808 with profile setting
+  `verification.redundant_index=false` (profile schema 6), which leaves out
+  the second index copy; 7-Zip ultra writes 6,290,387. Archives need a 1.1
+  reader; every 1.0 archive still restores.
+- Format identification covers 1,897 formats (D-0073): a signature
+  database (1,577 byte signatures, 453 text formats by extension) extends
+  the hand-written detectors and names formats inside containers and text
+  (`docx`, `epub`, `kml`, `geojson`, `rust`, `msbuild-project`). Formats
+  found in text keep the text content group and codec order. New command
+  `packer formats [--json]`; docs/formats.md lists every format. VHDX
+  images report `vhdx` instead of `vhd`.
+- 75 formats found on real files (D-0080), 1,972 in all: Windows
+  signing and key blobs (security catalogs, PKCS #7, X.509, CryptoAPI
+  keys), resource and localization files (gettext `.mo`, Qt `.qm`,
+  Chromium `.pak`, `.pri`, `.xbf`, `.resx`), app packaging manifests,
+  Inno Setup logs, Visual Studio and .NET project and template files, and
+  text formats such as `.mof`, `.rc`, `.idl`, `.aff`, and source maps.
+  MUI files, type libraries, and Python and Node extension modules are
+  named by their executable format.
+- Opt-in content-fidelity PNG re-encoding (D-0069, profile schema 7,
+  `optimization.fidelity = "content"`, `"bytes"` by default in every
+  built-in profile): a well-formed PNG whose `IDAT` stream `deflate-rebuild`
+  cannot reproduce is re-encoded into one pinned-zlib level-6 `IDAT` chunk
+  with every other chunk unchanged and its decoded image data verified equal
+  before decomposition (`png-unfilter` and JPEG-LS), kept only when smaller
+  than the original and recorded in optional metadata record 14
+  (`content_origin`). 104 PNG files under Maximum: 13,156,950 bytes instead
+  of 15,316,099 (-14.1%).
+- Zstandard, LZ4, and XZ stream reconstruction (`zstd-rebuild` `0x008B` on
+  pinned zstd 1.6.0, `lz4-rebuild` `0x008C` on pinned lz4 1.10.0, `xz-rebuild`
+  `0x008D` on pinned liblzma 5.8.4), Debian `.deb` decomposition in
+  `container-split`, embedded compressed-frame detection in binary/game/package
+  containers (`.pak`, ZIP methods 12/93/95, Parquet, Arrow, SquashFS, RPM),
+  arbitrary-offset embedded gzip detection in `deflate-rebuild`, and opt-in
+  `optimization.fidelity = "content"` canonical re-encoding for single-member
+  gzip (`content_origin` kind 2) and single-frame Zstandard (`content_origin`
+  kind 3) archives (D-0085).
+
+### Changed
+- Shipped Windows executables are built by clang-cl and lld-link with
+  ThinLTO across first- and third-party code (D-0070; LLVM `-O3`, baseline
+  x86-64, no floating-point contraction). Archives are identical to the
+  MSVC build's. Creation takes up to 41% less time (FLAC audio) and
+  extraction is faster on most corpora; LZMA2-bound creation is unchanged
+  within its spread, and extraction of small binaries is 2-3% slower
+  (0.10 s on both). The MSVC build (`win-msvc-release`) stays supported
+  and tested in CI.
+- Static libraries (ar archives) are split into their members, and COFF
+  object files are recognized and grouped with them in a new `object`
+  content group, so a library member identical to an object file is
+  stored once (D-0072). On a 560 MB MSVC build tree: Maximum 34,513,209
+  -> 32,212,152 bytes (7-Zip LZMA2 with a 256 MiB dictionary:
+  32,428,221), Balanced 52,725,670 -> 46,643,096.
+- The balanced objective (Balanced, Archive Preservation, Custom) ranks a
+  candidate more than 1.10 times the size of the smallest candidate
+  modeled at 20 MB/s or faster after every candidate within that bound
+  (D-0074), so lz4 no longer wins at several times zstd's size on
+  redundant blocks. The 560 MB build tree: 46,591,572 -> 44,914,404 bytes
+  in the same time.
+- Balanced (and Custom) use a zstd window as large as the block
+  (`codecs.zstd.window_log=27`, D-0076) instead of the 4 MiB level 9
+  picks: binaries corpus -30.2%, build tree -1.46%, sources -0.49%, logs
+  +1.80%; -2.36% over the eight measured inputs, same creation and
+  extraction time and extraction memory.
+- Optimizer throughput, size, and lane-preference models now cover
+  `deflate64`, `zopfli`, `lzfse`, and `kanzi` (levels 0-9), and `Extreme`
+  sets 256 MiB match windows (`codecs.lzma2.dict_log=28`,
+  `codecs.zstd.window_log=28`) to span its full solid block; `kanzi` stays
+  opt-in after full-corpus measurement against `Extreme`'s `zpaq` level 5
+  (D-0082).
+- Archive creation schedules in-flight blocks by their actual byte footprint
+  against the memory budget rather than assuming every block fills
+  `solid.block_mib`, releases raw block buffers as soon as encoding finishes,
+  and encodes Stage 7's full-block contenders concurrently within the thread
+  and memory budgets while keeping deterministic archives byte-identical
+  across thread counts (D-0083).
+- Extraction and verification process entries in the order of the first block
+  and offset their streams read (creating ancestor directories on demand), so
+  multi-lane solid archives larger than the decoded-block cache decode each
+  block once instead of re-decoding evicted blocks across lanes (D-0084).
+
+### Security
+- Index bombs (D-0064): chunk ranges are validated per range, not per
+  chunk, and the reader refuses an index whose chunk references (counted
+  through derived streams per use) exceed 2^28, so a few kilobytes of index
+  cannot make opening, listing, or inspecting walk without end.
+- Archive bombs (D-0062): extraction refuses, before writing anything, an
+  archive whose declared output exceeds the destination's free space
+  (`--no-space-check` turns this off) or `--max-output <MiB>`; `inspect`
+  shows the content as a multiple of the archive size. Creation:
+  deflate-rebuild and bzip2-rebuild count every byte they inflate against
+  the decomposition budget, also for streams they do not reproduce, so a
+  file of many such streams no longer makes them inflate up to the budget
+  once per stream.
+- Dependencies updated for published decoder defects (D-0055): Brotli
+  1.2.0 -> 1.2.1 (CVE-2026-111497, out-of-bounds write in the decoder),
+  Zstandard 1.5.7 -> 1.6.0, Snappy 1.2.2 -> 1.3.1, libbsc 3.3.12 -> 3.4.1.
+  Archives written before decode unchanged (reference archives, and
+  archives cross-verified between the old and new builds); libbsc no
+  longer needs a UndefinedBehaviorSanitizer exclusion.
+- XZ Utils 5.8.1 -> 5.8.4 (D-0078): fixes CVE-2026-34743 and
+  GHSA-5qpq-xqfv-j9pg, neither reachable through the raw LZMA2 functions
+  Packer uses; the LZMA2 decoder rejects corrupt chunks earlier. No
+  encoder source changed: LZMA2 archives are byte-identical.
+
+### Removed
+- Settings `gui.show_advanced` and `gui.reduce_motion`: stored but never
+  used; files that still contain them load as before.
+
+### Fixed
+- Text that is not UTF-8 in JSON reports (D-0081): `analyze --json` of a
+  folder holding a ZIP file whose first member name was in a legacy code
+  page ended, after the whole scan, with an internal error and no report.
+  The same happened for names that are not Unicode (an unpaired surrogate
+  on Windows, other bytes on POSIX) in `analyze` paths, duplicate groups,
+  and `--exclude` reasons, for the archive path and writer in
+  `inspect --json`, and for two `create` issue texts; these now show
+  U+FFFD in place of the bytes. A `--set` value or a profile name that is
+  not UTF-8 is rejected as a usage error.
+- Directory trees nested about a thousand levels deep (D-0079): `create`,
+  `analyze`, and the GUI's input scan walked one stack frame per level and
+  ended with an access violation (found on a build tree with 992 nested
+  directories). The walk keeps its pending directories on the heap; the
+  order of entries, and so every archive, is unchanged.
+- Identification on real files (D-0077): UTF-16 text is classified by the
+  same text rules as 8-bit text (UTF-16 INF, INI, VBScript, XML), csv and
+  tsv are refined like plain text, a file ending in one NUL byte can be
+  text (RTF license files), markup without an XML declaration is XML, and
+  HTML containing inline SVG is HTML. On 21,268 Windows system files,
+  1,982 more files get their extension's format and none gets a less
+  specific one. `packer formats` lists every extension of a format.
+- scripts/compare-builds.py did not run (a Python syntax error in its LLVM
+  bitcode magic numbers); the clang-cl build is reproducible from the same
+  checkout path, and differs in RTTI names when built from another path
+  (D-0075, L-031).
+- Deterministic archives (D-0071): the derived archive identifier now
+  covers `resources.max_memory_mib`, which decides when open blocks are
+  sealed early and how large the deduplication index and delta-base pool
+  are; archives that differ only by the memory limit no longer share an
+  identifier.
+- Running out of memory on Windows (D-0065): threads grew their stacks a
+  page at a time, so a thread whose stack grew after the system or a job
+  object refused more memory ended the process with a stack overflow
+  (extraction under a 25 MiB cap, once in the full test tier); executables
+  now commit every thread's 1 MiB stack when it starts. A decode-ahead
+  thread that cannot start leaves its blocks to the extracting thread
+  instead of ending the process, and a thread that cannot start elsewhere
+  exits 5 ("cannot start a thread") instead of 6 (internal error).
+- Phase 11 (D-0052): an empty Snappy block followed by stray data made
+  Snappy compute offsets from a null pointer (undefined behavior reported by
+  UBSan from a fuzz seed); such a block is refused before Snappy decodes it.
+- Phase 11 (D-0052): libbsc is built in its portable mode, without the
+  misaligned loads and stores UBSan reported; bsc output differs by a few
+  bytes from earlier builds, and earlier archives restore as before.
+- Phase 11 (D-0052): MSVC Debug executables did not link (incremental
+  linking duplicated the application manifest, CVT1100); incremental
+  linking is off in every configuration.
+- Phase 11 (D-0052): `full.StaticLink.NoDuplicateSymbols` reported the UCRT
+  header inline `gmtime_s` as a duplicate in unoptimized clang-cl builds.
+- Phase 11 (D-0052): the clang-cl presets did not build (libdeflate's
+  AVX-512 code with Clang 22, MSVC-only switches under `/WX`, a default
+  argument Clang refuses, an STL vectorized search that rejects 16-byte
+  elements).
+- Phase 12 (D-0053): scripts/package.cmake could not create the zip (CMake
+  rejects the ISO 8601 `--mtime` value it passed), and its zips would have
+  carried each file's access and creation times and the local time zone;
+  the staged files' times are fixed and the zip is written in UTC, so two
+  packages of one build are identical.
+- Phase 12: with relative paths, as `scripts/build.ps1 -Package` and
+  docs/build.md pass them, scripts/package.cmake wrote an empty zip (its
+  file list was empty and `cmake -E tar` still exited 0); it now resolves
+  the paths first, and `full.Package.PortablePackageIsCompleteAndReproducible`
+  packages once with absolute and once with relative paths.
+- Phase 11 (D-0051): `verify` did not read the index copy, so a damaged copy
+  went unreported until the index itself failed; both modes now compare the
+  copy with the index and warn (exit 1) when they differ. Found by the new
+  corruption sweep (`full.Corruption.EveryFlippedBitAndTruncationIsDetectedOrHarmless`).
+- Phase 11: Ctrl+C, Ctrl+Break, closing the console, SIGINT, and SIGTERM
+  ended the CLI immediately, which could leave a `.packer-tmp` file next to
+  the output; the command is now cancelled, cleans up, and exits 5.
+- Phase 10 (D-0048): closing the GUI with queued jobs wrote the job history
+  once per job, each time flushed to the disk; it is written once. The GUI
+  queue holds at most 1,000 jobs, and `extract`/`verify --threads` start at
+  most 256 threads. The test corpus's sparse file is flushed before use, so
+  its recorded layout no longer varies under load.
+- Phase 10 (reliability, D-0047): when memory ran out, Brotli's encoder
+  ended the process from a worker thread, which crashed (access violation)
+  or hung creation; it now fails the candidate, which is reported. A block
+  decoder thread that ran out of memory during extraction or verification
+  terminated the process; decoding ahead now stops and the blocks are
+  decoded on the extracting thread. Extraction and verification that run out
+  of memory exit 5 ("out of memory") instead of reporting a failed item
+  (exit 3) or a damaged archive (exit 4), and decoders refused memory by the
+  system no longer call the stream corrupt.
+- Phase 10 (reliability, D-0047): a directory listing that failed part way
+  ended silently, leaving the rest of the directory out of the archive with
+  exit 0; it is now reported ("listing incomplete", exit 1). Failed
+  alternate-stream listings are reported the same way.
+- Phase 10: `--codec store` kept the profile's stream transforms, so DEFLATE
+  reconstruction stored inflated PNG and PDF data raw (a 31.8 MB source tree
+  became a 48.9 MB archive); without a codec, stream transforms are now off.
+- Phase 5: the optimizer could choose a codec for a small block whose payload
+  was a few bytes smaller than the raw block while its larger descriptor made
+  the archive grow. A codec must now beat the whole stored cost of storing
+  raw (D-0022).
+- Phase 4: `--codec` with a codec outside zstd/lzma2/brotli/lz4/deflate
+  stored every block raw instead of using the codec.
+- Phase 4 (security): a crafted ZPAQ block whose ZPAQL model or
+  postprocessor program loops forever could hang extraction; the decoder now
+  accepts only the programs the encoder writes (D-0021).
+- Phase 4: `packer codecs` showed parameters as nonexistent `--codec.param`
+  options; it now shows the `--set codecs.<codec>.<param>` keys.

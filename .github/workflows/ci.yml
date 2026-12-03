@@ -1,0 +1,76 @@
+# Continuous integration. Every job runs the same scripts as a local build:
+#   pwsh scripts/build.ps1 -Preset <preset> -Tier <tier> [-Verify] [-Package]
+# Code signing is prepared and disabled: it runs only when the repository
+# variable PACKER_SIGNING_ENABLED is 'true' and the operator has stored the
+# certificate secrets (docs/release.md). Nothing is published.
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { preset: win-release, tier: full, verify: true, package: true }
+          - { preset: win-msvc-release, tier: full, verify: true, package: false }
+          - { preset: win-release-cxx26, tier: full, verify: true, package: false }
+          - { preset: win-debug, tier: full, verify: false, package: false }
+          - { preset: win-asan, tier: full, verify: false, package: false }
+          - { preset: win-clangcl-ubsan, tier: full, verify: false, package: false }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: signing certificate (disabled until the operator supplies credentials)
+        if: matrix.package && vars.PACKER_SIGNING_ENABLED == 'true'
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.PACKER_SIGN_PFX_BASE64 }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "packer-sign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+          "PACKER_SIGN_PFX=$pfx" >> $env:GITHUB_ENV
+      - name: build and test
+        shell: pwsh
+        env:
+          PACKER_SIGN_PFX_PASSWORD: ${{ secrets.PACKER_SIGN_PFX_PASSWORD }}
+          PACKER_SIGN_TIMESTAMP_URL: ${{ vars.PACKER_SIGN_TIMESTAMP_URL }}
+        run: >
+          ./scripts/build.ps1 -Preset ${{ matrix.preset }} -Tier ${{ matrix.tier }}
+          ${{ matrix.verify && '-Verify' || '' }}
+          ${{ matrix.package && vars.PACKER_SIGNING_ENABLED == 'true' && '-Sign' || '' }}
+          ${{ matrix.package && '-Package' || '' }}
+      - name: fuzz smoke (60 s per target)
+        if: matrix.preset == 'win-release'
+        shell: pwsh
+        run: ./scripts/fuzz.ps1 -SecondsPerTarget 60
+      - uses: actions/upload-artifact@v4
+        if: matrix.package
+        with:
+          name: packer-windows-x64
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+  linux:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [linux-static-core, linux-gui]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - run: cmake --preset ${{ matrix.preset }} -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 && cmake --build --preset ${{ matrix.preset }} && ctest --preset ${{ matrix.preset }}-full
+      - run: bash scripts/verify-static.sh build/${{ matrix.preset }}

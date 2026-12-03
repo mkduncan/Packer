@@ -1,0 +1,27 @@
+packer_fetch(blake3)
+set(B3 "${blake3_SOURCE_DIR}/c")
+# blake3_dispatch.c picks the widest implementation the processor and the
+# operating system support at run time (D-0048); each one is compiled only
+# for the architecture it is written for, and the portable one always.
+add_library(packer_blake3 STATIC "${B3}/blake3.c" "${B3}/blake3_dispatch.c" "${B3}/blake3_portable.c")
+target_include_directories(packer_blake3 PRIVATE "${B3}")
+packer_expose_headers(packer_blake3 "${B3}" "" blake3.h)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^([Aa][Mm][Dd]64|x86_64|[Xx]86|i[3-6]86)$")
+  target_sources(packer_blake3 PRIVATE "${B3}/blake3_sse2.c" "${B3}/blake3_sse41.c" "${B3}/blake3_avx2.c"
+    "${B3}/blake3_avx512.c")
+  if(MSVC AND NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+    set_source_files_properties("${B3}/blake3_avx2.c" PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    set_source_files_properties("${B3}/blake3_avx512.c" PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
+  else()
+    set_source_files_properties("${B3}/blake3_sse2.c" PROPERTIES COMPILE_OPTIONS "-msse2")
+    set_source_files_properties("${B3}/blake3_sse41.c" PROPERTIES COMPILE_OPTIONS "-msse4.1")
+    set_source_files_properties("${B3}/blake3_avx2.c" PROPERTIES COMPILE_OPTIONS "-mavx2")
+    set_source_files_properties("${B3}/blake3_avx512.c" PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512vl")
+  endif()
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^([Aa][Rr][Mm]64|aarch64)$")
+  target_sources(packer_blake3 PRIVATE "${B3}/blake3_neon.c")
+  target_compile_definitions(packer_blake3 PRIVATE BLAKE3_USE_NEON=1)
+else()
+  target_compile_definitions(packer_blake3 PRIVATE BLAKE3_NO_SSE2 BLAKE3_NO_SSE41 BLAKE3_NO_AVX2 BLAKE3_NO_AVX512)
+endif()
+packer_third_party_target(packer_blake3)

@@ -1,0 +1,655 @@
+#include "archive/reader.hpp"
+
+#include "archive/codec.hpp"
+#include "archive/pipeline.hpp"
+#include "core/checked.hpp"
+#include "registry/registry.hpp"
+
+#include <algorithm>
+#include <condition_variable>
+#include <exception>
+#include <mutex>
+#include <optional>
+#include <thread>
+
+namespace packer::archive {
+namespace {
+
+Result<Bytes> read_range(const fs::InputFile& f, std::uint64_t offset, std::uint64_t size) {
+    const auto n = to_size(size);
+    if (!n) return make_error(ErrorCode::limit_exceeded, "read too large");
+    Bytes buf(*n);
+    PACKER_TRY_STATUS(f.read_exact_at(offset, buf));
+    return buf;
+}
+
+Status check_header(const fs::InputFile& f, std::uint64_t seed, bool encrypted, std::uint64_t id, const BlockDesc& d) {
+    PACKER_TRY_ASSIGN(const Bytes hb, read_range(f, d.offset, kBlockHeaderSize));
+    PACKER_TRY_ASSIGN(const BlockHeader bh, decode_block_header(hb, seed));
+    if (bh.block_id != id || bh.stored_size != d.stored_size || bh.raw_size != (encrypted ? 0 : d.raw_size) ||
+        bh.payload_checksum != d.payload_checksum)
+        return make_error(ErrorCode::corrupt, "block " + std::to_string(id) + ": header disagrees with index");
+    return {};
+}
+
+using DependencyFetch = std::function<Result<Bytes>(std::uint64_t stream)>;
+
+// Checks a block's header against the index, its decode memory (with
+// `dependency_bytes`) against the limit, and its payload checksum, then
+// decodes it, after opening it with `keys` in an encrypted archive.
+// Dependencies, if any, come from `fetch`.
+Result<std::shared_ptr<const Bytes>> decode_one(const fs::InputFile& f, std::uint64_t seed, const ArchiveKeys* keys,
+                                                std::uint64_t id, const BlockDesc& d, std::uint64_t dependency_bytes,
+                                                std::uint64_t max_block_memory, const DependencyFetch& fetch,
+                                                std::stop_token stop) {
+    PACKER_TRY_STATUS(check_header(f, seed, keys != nullptr, id, d));
+    PACKER_TRY_ASSIGN(std::uint64_t need, block_decode_memory(d));
+    need = checked_add(need, dependency_bytes).value_or(UINT64_MAX); // held while the block decodes
+    if (keys) need = checked_add(need, d.stored_size).value_or(UINT64_MAX); // the opened payload
+    if (need > max_block_memory)
+        return make_error(ErrorCode::limit_exceeded, "block " + std::to_string(id) + " needs " + std::to_string(need) +
+                                                         " bytes to decode, above the configured limit");
+    PACKER_TRY_ASSIGN(Bytes payload, read_range(f, d.offset + kBlockHeaderSize, d.stored_size));
+    if (xxh3_64(payload, seed) != d.payload_checksum)
+        return make_error(ErrorCode::corrupt, "block " + std::to_string(id) + ": payload checksum mismatch");
+    if (keys) {
+        PACKER_TRY_ASSIGN(payload, keys->open_block(id, payload));
+    }
+    // Dependencies (dictionaries, delta bases) are streams held in earlier
+    // blocks; validation guarantees this recursion terminates.
+    std::vector<Bytes> dep_data;
+    dep_data.reserve(d.dependencies.size());
+    for (auto dep : d.dependencies) {
+        PACKER_TRY_ASSIGN(Bytes b, fetch(dep));
+        dep_data.push_back(std::move(b));
+    }
+    std::vector<ByteSpan> deps(dep_data.begin(), dep_data.end());
+    BlockContext ctx;
+    ctx.dependencies = deps;
+    ctx.stop = stop;
+    auto out = std::make_shared<Bytes>(static_cast<std::size_t>(d.raw_size));
+    if (auto s = decode_block(payload, d, *out, ctx); !s) {
+        Error e = s.error();
+        e.message = "block " + std::to_string(id) + ": " + e.message;
+        return std::unexpected(std::move(e));
+    }
+    return std::shared_ptr<const Bytes>(std::move(out));
+}
+
+} // namespace
+
+// Planned blocks are decoded in plan order by worker threads, each with its
+// own handle on the archive. The caller takes them in (about) the same
+// order; taking one passes over every earlier block not yet taken, whose
+// memory is released (a skipped file's blocks). Anything not available
+// ahead is left to the caller, which decodes it itself.
+class BlockPrefetcher {
+public:
+    struct Planned {
+        std::uint64_t id = 0;
+        BlockDesc desc;
+        std::uint64_t cost = 0; // decode memory plus payload
+    };
+
+    BlockPrefetcher(fs::InputFile file, std::uint64_t seed, std::shared_ptr<const ArchiveKeys> keys,
+                    std::uint64_t max_block_memory, std::vector<Planned> plan, unsigned threads, std::uint64_t budget,
+                    std::stop_token stop)
+        : file_(std::move(file)), seed_(seed), keys_(std::move(keys)), max_block_memory_(max_block_memory),
+          budget_(budget) {
+        slots_.reserve(plan.size());
+        for (auto& p : plan) {
+            at_.emplace(p.id, slots_.size());
+            slots_.push_back({std::move(p)});
+        }
+        on_stop_.emplace(stop, Wake{this});
+        threads = std::min({threads, 256u, static_cast<unsigned>(std::max<std::size_t>(1, slots_.size()))});
+        threads_.reserve(threads);
+        // A thread that cannot start (out of memory, a thread limit) stops
+        // decoding ahead like a failed decode: the threads started finish
+        // their block and the caller decodes the rest (D-0065).
+        try {
+            for (unsigned i = 0; i < threads; ++i) threads_.emplace_back([this] { work(); });
+        } catch (const std::exception&) {
+            std::lock_guard lock(m_);
+            off_ = true;
+        }
+    }
+    BlockPrefetcher(const BlockPrefetcher&) = delete;
+    BlockPrefetcher& operator=(const BlockPrefetcher&) = delete;
+    ~BlockPrefetcher() {
+        stop_.request_stop();
+        {
+            std::lock_guard lock(m_);
+        }
+        work_cv_.notify_all();
+        for (auto& t : threads_) t.join();
+    }
+
+    // The block decoded ahead (waiting for it if it is being decoded), or
+    // nothing when the caller has to decode it.
+    std::optional<Result<std::shared_ptr<const Bytes>>> take(std::uint64_t id) {
+        std::unique_lock lock(m_);
+        const auto it = at_.find(id);
+        if (it == at_.end() || it->second < passed_) return std::nullopt;
+        const std::size_t p = it->second;
+        for (std::size_t q = passed_; q < p; ++q) {
+            Slot& o = slots_[q];
+            if (o.state == State::ready) {
+                held_ -= o.plan.cost;
+                o.result.reset();
+                o.state = State::gone;
+            } else if (o.state == State::waiting || o.state == State::declined) {
+                o.state = State::gone;
+            } else if (o.state == State::decoding) {
+                o.abandoned = true;
+            }
+        }
+        passed_ = p + 1;
+        Slot& s = slots_[p];
+        if (s.state == State::waiting) {
+            s.state = State::gone;
+            work_cv_.notify_all();
+            return std::nullopt;
+        }
+        done_cv_.wait(lock, [&] { return s.state == State::ready || s.state == State::declined; });
+        if (s.state == State::declined) {
+            s.state = State::gone;
+            return std::nullopt;
+        }
+        auto r = std::move(*s.result);
+        s.result.reset();
+        s.state = State::gone;
+        held_ -= s.plan.cost;
+        work_cv_.notify_all();
+        return r;
+    }
+
+private:
+    // declined: decoding it threw or ran out of memory; the caller decodes it.
+    enum class State : std::uint8_t { waiting, decoding, ready, declined, gone };
+    struct Slot {
+        Planned plan;
+        State state = State::waiting;
+        bool abandoned = false; // passed over while decoding
+        std::optional<Result<std::shared_ptr<const Bytes>>> result;
+    };
+    struct Wake {
+        BlockPrefetcher* self;
+        void operator()() const {
+            self->stop_.request_stop();
+            {
+                std::lock_guard lock(self->m_);
+            }
+            self->work_cv_.notify_all();
+        }
+    };
+
+    void work() {
+        std::unique_lock lock(m_);
+        for (;;) {
+            work_cv_.wait(lock, [&] {
+                while (next_ < slots_.size() && slots_[next_].state == State::gone) ++next_;
+                return stop_.stop_requested() || off_ || next_ >= slots_.size() || held_ == 0 ||
+                       held_ + slots_[next_].plan.cost <= budget_;
+            });
+            if (stop_.stop_requested() || off_ || next_ >= slots_.size()) return;
+            Slot& s = slots_[next_++];
+            s.state = State::decoding;
+            held_ += s.plan.cost;
+            lock.unlock();
+            // Nothing thrown may leave the thread. On an exception or running
+            // out of memory, decoding ahead stops (releasing what it held) and
+            // the caller decodes this block and the rest itself, where a
+            // failure is reported as usual.
+            std::optional<Result<std::shared_ptr<const Bytes>>> r;
+            try {
+                r = decode_one(file_, seed_, keys_.get(), s.plan.id, s.plan.desc, 0, max_block_memory_, {},
+                               stop_.get_token());
+            } catch (...) {
+            }
+            lock.lock();
+            if (!r || (!*r && r->error().code == ErrorCode::out_of_memory)) {
+                off_ = true;
+                held_ -= s.plan.cost;
+                s.state = s.abandoned ? State::gone : State::declined;
+                done_cv_.notify_all();
+                work_cv_.notify_all();
+                continue;
+            }
+            if (s.abandoned) {
+                held_ -= s.plan.cost;
+                s.state = State::gone;
+                work_cv_.notify_all();
+            } else {
+                s.result = std::move(*r);
+                s.state = State::ready;
+                done_cv_.notify_all();
+            }
+        }
+    }
+
+    fs::InputFile file_;
+    std::uint64_t seed_;
+    std::shared_ptr<const ArchiveKeys> keys_;
+    std::uint64_t max_block_memory_;
+    std::uint64_t budget_;
+    std::vector<Slot> slots_;
+    std::unordered_map<std::uint64_t, std::size_t> at_; // block id -> slot
+    std::mutex m_;
+    std::condition_variable work_cv_, done_cv_;
+    std::size_t next_ = 0;   // next slot to decode
+    std::size_t passed_ = 0; // slots below this were taken or passed over
+    std::uint64_t held_ = 0; // cost of slots decoding or ready
+    bool off_ = false;       // a decode threw or a thread did not start: no more decoding ahead
+    std::stop_source stop_;
+    std::vector<std::thread> threads_;
+    std::optional<std::stop_callback<Wake>> on_stop_; // destroyed first: no wake-up after the members go
+};
+
+ArchiveReader::ArchiveReader(ArchiveReader&&) noexcept = default;
+ArchiveReader& ArchiveReader::operator=(ArchiveReader&&) noexcept = default;
+ArchiveReader::~ArchiveReader() = default;
+
+Result<ArchiveReader> ArchiveReader::open(const std::filesystem::path& path, const ReadLimits& limits,
+                                          const PasswordSource& password) {
+    ArchiveReader r;
+    r.limits_ = limits;
+    PACKER_TRY_ASSIGN(r.file_, fs::InputFile::open(path));
+    PACKER_TRY_ASSIGN(const fs::FileStamp st, r.file_.stamp());
+    const std::uint64_t size = st.size;
+    if (size < kHeaderSize + kTrailerSize) return make_error(ErrorCode::corrupt, "archive: file too small");
+    PACKER_TRY_ASSIGN(const Bytes hb, read_range(r.file_, 0, kHeaderSize));
+    PACKER_TRY_ASSIGN(r.header_, decode_header(hb));
+    PACKER_TRY_ASSIGN(const Bytes tb, read_range(r.file_, size - kTrailerSize, kTrailerSize));
+    PACKER_TRY_ASSIGN(r.trailer_, decode_trailer(tb));
+    const Trailer& t = r.trailer_;
+    if (t.archive_size != size)
+        return make_error(ErrorCode::corrupt, "archive: recorded size " + std::to_string(t.archive_size) +
+                                                  " differs from file size " + std::to_string(size) +
+                                                  " (truncated or extended)");
+    if (t.uuid != r.header_.uuid) return make_error(ErrorCode::corrupt, "archive: header and trailer identifiers differ");
+    r.seed_ = uuid_seed(r.header_.uuid);
+    const std::uint64_t begin = data_begin(r.header_.mandatory_features);
+    std::uint32_t segment_log = 0;
+    if (size < begin + kTrailerSize) return make_error(ErrorCode::corrupt, "archive: file too small");
+    if (r.header_.mandatory_features & mandatory::encryption) {
+        PACKER_TRY_ASSIGN(const Bytes eb, read_range(r.file_, kHeaderSize, kEncryptionRecordSize));
+        PACKER_TRY_ASSIGN(const EncryptionRecord rec, decode_encryption_record(eb, r.seed_));
+        if (!password)
+            return make_error(ErrorCode::authentication_failed, "the archive is encrypted; a password is needed");
+        PACKER_TRY_ASSIGN(const SecretBytes pw, password());
+        PACKER_TRY_ASSIGN(ArchiveKeys k, ArchiveKeys::open(pw.view(), rec, r.header_.uuid, limits.max_kdf_memory));
+        r.keys_ = std::make_shared<const ArchiveKeys>(std::move(k));
+        segment_log = rec.segment_log;
+    }
+    const std::uint64_t index_area_end = size - kTrailerSize;
+    auto record_ok = [&](std::uint64_t off) {
+        return off >= begin && t.index_record_size >= kIndexHeaderSize &&
+               range_within(off, t.index_record_size, index_area_end);
+    };
+    if (!record_ok(t.primary_index_offset)) return make_error(ErrorCode::corrupt, "archive: index offset out of range");
+    if (t.secondary_index_offset != 0 &&
+        (!record_ok(t.secondary_index_offset) ||
+         t.secondary_index_offset < t.primary_index_offset + t.index_record_size))
+        return make_error(ErrorCode::corrupt, "archive: secondary index offset out of range");
+    const std::uint64_t max_raw = std::min(limits.max_index_raw, limits::max_index_raw);
+
+    auto load_index = [&](std::uint64_t off) -> Result<Index> {
+        PACKER_TRY_ASSIGN(const Bytes rec, read_range(r.file_, off, t.index_record_size));
+        PACKER_TRY_ASSIGN(Index idx, decode_index_record(rec, r.seed_, max_raw, r.keys_.get()));
+        PACKER_TRY_STATUS(validate_index(idx, begin, t.primary_index_offset));
+        if (idx.mandatory_features != r.header_.mandatory_features)
+            return make_error(ErrorCode::corrupt, "index: feature bits differ from header");
+        return idx;
+    };
+    auto primary = load_index(t.primary_index_offset);
+    if (primary) {
+        r.index_ = std::move(*primary);
+    } else if (t.secondary_index_offset != 0 && primary.error().code == ErrorCode::corrupt) {
+        auto secondary = load_index(t.secondary_index_offset);
+        if (!secondary) return std::unexpected(primary.error());
+        r.index_ = std::move(*secondary);
+        r.index_warning_ = "primary index unusable (" + primary.error().message + "); using the secondary copy";
+    } else {
+        return std::unexpected(primary.error());
+    }
+    if (const std::uint64_t refs = chunk_references(r.index_); refs > limits.max_chunk_references)
+        return make_error(ErrorCode::limit_exceeded,
+                          std::format("index: its streams make {} chunk references, more than the limit of {} (a "
+                                      "crafted index can repeat references without bound)",
+                                      refs, limits.max_chunk_references));
+    PACKER_TRY_ASSIGN(r.graph_, StreamGraph::build(r.index_));
+    if (r.keys_) r.encryption_overhead_ = archive::encryption_overhead(r.index_, t, segment_log);
+    return r;
+}
+
+Status ArchiveReader::check_index_copy() const {
+    const Trailer& t = trailer_;
+    if (t.secondary_index_offset == 0 || !index_warning_.empty()) return {};
+    constexpr std::uint64_t kChunk = 1u << 20;
+    for (std::uint64_t done = 0; done < t.index_record_size; done += kChunk) {
+        const std::uint64_t n = std::min(kChunk, t.index_record_size - done);
+        PACKER_TRY_ASSIGN(const Bytes a, read_range(file_, t.primary_index_offset + done, n));
+        PACKER_TRY_ASSIGN(const Bytes b, read_range(file_, t.secondary_index_offset + done, n));
+        if (a != b)
+            return make_error(ErrorCode::corrupt,
+                              std::format("the index copy differs from the index at byte {} of the record; one of "
+                                          "them is damaged (the archive restores from the index in use)",
+                                          done + static_cast<std::uint64_t>(std::mismatch(a.begin(), a.end(), b.begin()).first - a.begin())));
+    }
+    return {};
+}
+
+Status ArchiveReader::check_reconstruction(std::uint64_t id) const {
+    if (id >= index_.streams.size()) return make_error(ErrorCode::corrupt, "stream id out of range");
+    if (index_.streams[static_cast<std::size_t>(id)].kind != StreamKind::derived) return {};
+    if (const auto peak = graph_.peak_memory(id); peak > limits_.max_whole_stream)
+        return make_error(ErrorCode::limit_exceeded,
+                          "stream " + std::to_string(id) + ": reconstruction needs " + std::to_string(peak) +
+                              " bytes in memory (limit " + std::to_string(limits_.max_whole_stream) + ")");
+    if (const auto out = graph_.expanded_bytes(id); out > limits_.max_reconstruction_bytes)
+        return make_error(ErrorCode::limit_exceeded,
+                          "stream " + std::to_string(id) + ": reconstruction produces " + std::to_string(out) +
+                              " bytes (limit " + std::to_string(limits_.max_reconstruction_bytes) + ")");
+    return {};
+}
+
+std::vector<MethodRef> ArchiveReader::missing_methods() const {
+    std::vector<MethodRef> out;
+    const auto& reg = Registry::instance();
+    for (const auto& m : index_.required_methods)
+        if (!reg.can_decode(m.id, m.version)) out.push_back(m);
+    return out;
+}
+
+Status ArchiveReader::check_block(std::uint64_t id) {
+    if (id >= index_.blocks.size()) return make_error(ErrorCode::invalid_argument, "block id out of range");
+    return check_header(file_, seed_, keys_ != nullptr, id, index_.blocks[static_cast<std::size_t>(id)]);
+}
+
+Status ArchiveReader::check_block_payload(std::uint64_t id) {
+    PACKER_TRY_STATUS(check_block(id));
+    const BlockDesc& d = index_.blocks[static_cast<std::size_t>(id)];
+    Xxh3Stream h(seed_);
+    Bytes buf(static_cast<std::size_t>(std::min<std::uint64_t>(d.stored_size, 4u << 20)));
+    for (std::uint64_t off = 0; off < d.stored_size;) {
+        const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(buf.size(), d.stored_size - off));
+        PACKER_TRY_STATUS(file_.read_exact_at(d.offset + kBlockHeaderSize + off, MutableByteSpan(buf).first(n)));
+        h.update(ByteSpan(buf).first(n));
+        off += n;
+    }
+    if (h.digest() != d.payload_checksum)
+        return make_error(ErrorCode::corrupt, "block " + std::to_string(id) + ": payload checksum mismatch");
+    return {};
+}
+
+Result<std::shared_ptr<const Bytes>> ArchiveReader::load_block(std::uint64_t id, std::stop_token stop) {
+    if (id >= index_.blocks.size()) return make_error(ErrorCode::invalid_argument, "block id out of range");
+    const BlockDesc& d = index_.blocks[static_cast<std::size_t>(id)];
+    std::uint64_t dependency_bytes = 0;
+    for (auto dep : d.dependencies)
+        dependency_bytes =
+            checked_add(dependency_bytes, index_.streams[static_cast<std::size_t>(dep)].size).value_or(UINT64_MAX);
+    return decode_one(file_, seed_, keys_.get(), id, d, dependency_bytes, limits_.max_block_memory,
+                      [&](std::uint64_t dep) { return stream_bytes(dep, stop); }, stop);
+}
+
+void ArchiveReader::cache_put(std::uint64_t id, std::shared_ptr<const Bytes> data) {
+    const std::uint64_t sz = data->size();
+    if (sz > limits_.block_cache_bytes) return;
+    auto is_dead = [&](std::uint64_t b) {
+        if (last_step_.empty() || b >= last_step_.size()) return false;
+        if (active_chunk_block_ && *active_chunk_block_ == b) return false;
+        return last_step_[static_cast<std::size_t>(b)] <= cur_step_ + 1;
+    };
+    while (cache_used_ + sz > limits_.block_cache_bytes && !lru_.empty()) {
+        auto victim_it = std::prev(lru_.end());
+        if (!last_step_.empty()) {
+            for (auto it = lru_.end(); it != lru_.begin();) {
+                --it;
+                if (is_dead(*it)) {
+                    victim_it = it;
+                    break;
+                }
+            }
+        }
+        const auto victim = *victim_it;
+        lru_.erase(victim_it);
+        auto it = cache_.find(victim);
+        cache_used_ -= it->second.first->size();
+        cache_.erase(it);
+    }
+    lru_.push_front(id);
+    cache_.emplace(id, std::make_pair(std::move(data), lru_.begin()));
+    cache_used_ += sz;
+}
+
+Result<std::shared_ptr<const Bytes>> ArchiveReader::block(std::uint64_t id, std::stop_token stop) {
+    if (auto it = cache_.find(id); it != cache_.end()) {
+        lru_.splice(lru_.begin(), lru_, it->second.second);
+        return it->second.first;
+    }
+    std::shared_ptr<const Bytes> data;
+    if (auto ahead = ahead_ ? ahead_->take(id) : std::nullopt) {
+        PACKER_TRY_ASSIGN(data, std::move(*ahead));
+    } else {
+        PACKER_TRY_ASSIGN(data, load_block(id, stop));
+    }
+    ++blocks_decoded_;
+    cache_put(id, data);
+    return data;
+}
+
+std::vector<std::pair<std::uint64_t, std::uint64_t>> stream_positions(const Index& x) {
+    constexpr auto kNone = std::pair<std::uint64_t, std::uint64_t>{~std::uint64_t{0}, 0};
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> pos(x.streams.size(), kNone);
+    for (std::size_t sid = 0; sid < x.streams.size(); ++sid) {
+        const StreamDesc& s = x.streams[sid];
+        if (s.kind == StreamKind::stored) {
+            for (const auto& r : s.chunks)
+                if (r.count > 0 && r.first < x.chunks.size()) {
+                    const ChunkDesc& c = x.chunks[static_cast<std::size_t>(r.first)];
+                    pos[sid] = {c.block, c.offset};
+                    break;
+                }
+        } else {
+            for (const auto in : s.inputs)
+                if (in < sid) pos[sid] = std::min(pos[sid], pos[static_cast<std::size_t>(in)]);
+        }
+    }
+    for (auto& p : pos)
+        if (p == kNone) p = {0, 0};
+    return pos;
+}
+
+std::vector<std::uint64_t> ArchiveReader::read_order(std::span<const std::uint64_t> streams) const {
+    std::vector<std::uint64_t> out;
+    std::vector<bool> block_seen(index_.blocks.size()), stream_seen(index_.streams.size());
+    // Validation bounds derived-stream nesting and dependency chains, so the
+    // recursion is shallow; a stream visited once has all its blocks seen.
+    auto visit = [&](auto&& self, std::uint64_t id) -> void {
+        if (id >= index_.streams.size() || stream_seen[static_cast<std::size_t>(id)]) return;
+        stream_seen[static_cast<std::size_t>(id)] = true;
+        const StreamDesc& s = index_.streams[static_cast<std::size_t>(id)];
+        if (s.kind == StreamKind::derived) {
+            for (auto in : s.inputs) self(self, in);
+            return;
+        }
+        for (const auto& r : s.chunks)
+            for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+                const std::uint64_t b = index_.chunks[static_cast<std::size_t>(c)].block;
+                if (block_seen[static_cast<std::size_t>(b)]) continue;
+                block_seen[static_cast<std::size_t>(b)] = true;
+                const BlockDesc& d = index_.blocks[static_cast<std::size_t>(b)];
+                if (d.dependencies.empty()) out.push_back(b);
+                else
+                    for (auto dep : d.dependencies) self(self, dep);
+            }
+    };
+    for (const auto id : streams) visit(visit, id);
+    return out;
+}
+
+void ArchiveReader::decode_ahead(std::vector<std::uint64_t> blocks, unsigned threads, std::uint64_t budget,
+                                 std::stop_token stop) {
+    ahead_.reset();
+    if (threads == 0 || blocks.empty()) return;
+    std::vector<BlockPrefetcher::Planned> plan;
+    plan.reserve(blocks.size());
+    for (const auto id : blocks) {
+        if (id >= index_.blocks.size()) continue;
+        const BlockDesc& d = index_.blocks[static_cast<std::size_t>(id)];
+        const auto decode = block_decode_memory(d);
+        const auto need = decode ? checked_add(*decode, keys_ ? d.stored_size : 0) : std::nullopt; // + opened payload
+        // Anything the caller would refuse or that reads dependencies is left to it.
+        if (!d.dependencies.empty() || !need || *need > limits_.max_block_memory) continue;
+        plan.push_back({id, d, checked_add(*need, d.stored_size).value_or(UINT64_MAX)});
+    }
+    if (plan.empty()) return;
+    auto file = fs::InputFile::open(file_.path());
+    if (!file) return; // decoded on demand, as without a plan
+    ahead_ = std::make_unique<BlockPrefetcher>(std::move(*file), seed_, keys_, limits_.max_block_memory,
+                                               std::move(plan), threads, budget, stop);
+}
+
+void ArchiveReader::plan_streams(std::span<const std::uint64_t> streams) {
+    last_step_.assign(index_.blocks.size(), 0);
+    cur_step_ = 0;
+    active_chunk_block_.reset();
+    if (streams.empty() || index_.blocks.empty()) return;
+    // Per stream: the highest 1-based step index that reads it.
+    std::vector<std::size_t> s_last(index_.streams.size(), 0);
+    for (std::size_t step = 0; step < streams.size(); ++step) {
+        const std::uint64_t sid = streams[step];
+        if (sid < s_last.size()) s_last[static_cast<std::size_t>(sid)] = step + 1;
+    }
+    for (std::size_t sid = index_.streams.size(); sid-- > 0;) {
+        if (s_last[sid] == 0) continue;
+        const StreamDesc& s = index_.streams[sid];
+        if (s.kind == StreamKind::derived) {
+            for (const auto in : s.inputs)
+                if (in < sid) s_last[static_cast<std::size_t>(in)] = std::max(s_last[static_cast<std::size_t>(in)], s_last[sid]);
+        } else {
+            for (const auto& r : s.chunks)
+                for (std::uint64_t c = r.first; c < r.first + r.count && c < index_.chunks.size(); ++c) {
+                    const std::uint64_t b = index_.chunks[static_cast<std::size_t>(c)].block;
+                    if (b < last_step_.size())
+                        last_step_[static_cast<std::size_t>(b)] = std::max(last_step_[static_cast<std::size_t>(b)], s_last[sid]);
+                }
+        }
+    }
+    // Dependency streams (dictionaries / delta bases) stay live through the
+    // last block that reads them.
+    for (std::size_t b = index_.blocks.size(); b-- > 0;) {
+        if (last_step_[b] == 0) continue;
+        for (const auto dep : index_.blocks[b].dependencies) {
+            auto mark_dep = [&](auto&& self, std::uint64_t sid) -> void {
+                if (sid >= index_.streams.size()) return;
+                const StreamDesc& s = index_.streams[static_cast<std::size_t>(sid)];
+                if (s.kind == StreamKind::derived) {
+                    for (const auto in : s.inputs) self(self, in);
+                    return;
+                }
+                for (const auto& r : s.chunks)
+                    for (std::uint64_t c = r.first; c < r.first + r.count && c < index_.chunks.size(); ++c) {
+                        const std::uint64_t db = index_.chunks[static_cast<std::size_t>(c)].block;
+                        if (db < last_step_.size())
+                            last_step_[static_cast<std::size_t>(db)] = std::max(last_step_[static_cast<std::size_t>(db)], last_step_[b]);
+                    }
+            };
+            mark_dep(mark_dep, dep);
+        }
+    }
+}
+
+Status ArchiveReader::read_stream(std::uint64_t id, const ByteSink& sink, std::stop_token stop) {
+    if (id >= index_.streams.size()) return make_error(ErrorCode::corrupt, "stream id out of range");
+    const StreamDesc& s = index_.streams[static_cast<std::size_t>(id)];
+    if (s.kind == StreamKind::derived) {
+        PACKER_TRY_ASSIGN(const Bytes data, stream_bytes(id, stop));
+        return sink(data);
+    }
+    for (std::size_t ri = 0; ri < s.chunks.size(); ++ri) {
+        const auto& r = s.chunks[ri];
+        for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+            if (stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+            const ChunkDesc& ch = index_.chunks[static_cast<std::size_t>(c)];
+            // If another chunk of this stream still reads an earlier block,
+            // keep that block protected; otherwise only `ch.block` is active.
+            active_chunk_block_ = ch.block;
+            PACKER_TRY_ASSIGN(const auto blk, block(ch.block, stop));
+            // Check whether `ch.block` is read again later in this same stream.
+            bool needed_again = false;
+            for (std::size_t rj = ri; rj < s.chunks.size() && !needed_again; ++rj) {
+                const std::uint64_t start = rj == ri ? c + 1 : s.chunks[rj].first;
+                for (std::uint64_t cj = start; cj < s.chunks[rj].first + s.chunks[rj].count; ++cj)
+                    if (index_.chunks[static_cast<std::size_t>(cj)].block == ch.block) {
+                        needed_again = true;
+                        break;
+                    }
+            }
+            if (!needed_again) active_chunk_block_.reset();
+            PACKER_TRY_STATUS(sink(ByteSpan(*blk).subspan(static_cast<std::size_t>(ch.offset),
+                                                           static_cast<std::size_t>(ch.length))));
+        }
+    }
+    active_chunk_block_.reset();
+    return {};
+}
+
+Result<Bytes> ArchiveReader::stream_bytes(std::uint64_t id, std::stop_token stop) {
+    PACKER_TRY_STATUS(check_reconstruction(id));
+    return rebuild(id, stop);
+}
+
+Result<Bytes> ArchiveReader::rebuild(std::uint64_t id, std::stop_token stop) {
+    if (id >= index_.streams.size()) return make_error(ErrorCode::corrupt, "stream id out of range");
+    const StreamDesc& s = index_.streams[static_cast<std::size_t>(id)];
+    if (s.size > limits_.max_whole_stream)
+        return make_error(ErrorCode::limit_exceeded,
+                          "stream " + std::to_string(id) + " exceeds the in-memory reconstruction limit");
+    Bytes out;
+    if (s.kind == StreamKind::stored) {
+        out.reserve(static_cast<std::size_t>(s.size));
+        PACKER_TRY_STATUS(read_stream(id, [&](ByteSpan b) -> Status {
+            out.insert(out.end(), b.begin(), b.end());
+            return {};
+        }, stop));
+        return out;
+    }
+    const auto& reg = Registry::instance();
+    const StreamTransform* tf = reg.transform(s.method.id);
+    if (!tf || !reg.can_decode(s.method.id, s.method.version)) {
+        const auto* e = reg.find(s.method.id);
+        return make_error(ErrorCode::unsupported,
+                          "stream transform " + (e ? std::string(e->info.key) : std::to_string(s.method.id)) +
+                              " is not available in this build" +
+                              (e && e->availability != Availability::available
+                                   ? " (" + std::string(e->unavailable_reason) + ")"
+                                   : std::string()));
+    }
+    std::vector<Bytes> parts;
+    parts.reserve(s.inputs.size());
+    std::uint64_t total = 0;
+    for (auto in : s.inputs) {
+        const auto t = checked_add(total, index_.streams[static_cast<std::size_t>(in)].size);
+        if (!t || *t > limits_.max_whole_stream)
+            return make_error(ErrorCode::limit_exceeded, "transform inputs exceed the in-memory limit");
+        total = *t;
+        PACKER_TRY_ASSIGN(Bytes b, rebuild(in, stop));
+        parts.push_back(std::move(b));
+    }
+    std::vector<ByteSpan> spans(parts.begin(), parts.end());
+    TransformContext ctx;
+    ctx.stop = stop;
+    PACKER_TRY_ASSIGN(out, tf->inverse(spans, s.params, s.size, ctx));
+    if (out.size() != s.size)
+        return make_error(ErrorCode::verification_failed,
+                          "stream " + std::to_string(id) + ": reconstructed size differs from the recorded size");
+    if (Blake3::hash(out) != s.digest)
+        return make_error(ErrorCode::verification_failed,
+                          "stream " + std::to_string(id) + ": reconstructed bytes fail digest verification");
+    return out;
+}
+
+} // namespace packer::archive
