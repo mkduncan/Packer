@@ -46,12 +46,26 @@ if ($LASTEXITCODE -ne 0) { Write-Error "seed generation failed"; exit 2 }
 
 # MSVC AddressSanitizer always uses its dynamic runtime DLL (also with /MT);
 # it is a test-time dependency of fuzz executables only, never of releases.
+# Always prepend the active MSVC toolset's ASan runtime directory ahead of any
+# pre-installed LLVM runtime on PATH so the exact matching DLL is loaded.
 $asanDll = "clang_rt.asan_dynamic-x86_64.dll"
-if (-not (Get-Command $asanDll -ErrorAction SilentlyContinue)) {
+$vcTools = (& cmd /c "`"$env_cmd`" cmd /c echo %VCToolsInstallDir%" 2>$null | Select-Object -Last 1)
+$found = $null
+if ($vcTools -and $vcTools -notlike "*%VCToolsInstallDir%*") {
+    $candidate = Join-Path $vcTools.Trim() "bin/Hostx64/x64/$asanDll"
+    if (Test-Path $candidate) { $found = $candidate }
+}
+if (-not $found) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
-    $found = & $vswhere -latest -products * -find "VC/Tools/MSVC/**/bin/Hostx64/x64/$asanDll" | Select-Object -First 1
-    if (-not $found) { Write-Error "$asanDll not found"; exit 2 }
+    if (Test-Path $vswhere) {
+        $found = & $vswhere -latest -prerelease -products * -find "VC/Tools/MSVC/**/bin/Hostx64/x64/$asanDll" |
+            Sort-Object -Descending | Select-Object -First 1
+    }
+}
+if ($found) {
     $env:PATH = (Split-Path $found) + ";" + $env:PATH
+} elseif (-not (Get-Command $asanDll -ErrorAction SilentlyContinue)) {
+    Write-Error "$asanDll not found"; exit 2
 }
 
 $report = @("Packer fuzz campaign", "date: $(Get-Date -Format o)", "seconds per target: $SecondsPerTarget", "")

@@ -98,6 +98,14 @@ std::wstring pattern(const stdfs::path& dir) {
 }
 #endif
 
+stdfs::path from_utf8(std::string_view s) {
+#if defined(_WIN32)
+    return stdfs::path(packer::unicode::wtf8_to_wide(s));
+#else
+    return stdfs::path(std::string(s));
+#endif
+}
+
 void write_file(const stdfs::path& p, ByteSpan data) {
 #if defined(_WIN32)
     HANDLE h = CreateFileW(L(p).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -360,7 +368,7 @@ struct Corpus {
     std::vector<std::string> notes;
 
     stdfs::path dir(const std::string& rel) {
-        const stdfs::path p = root / stdfs::path(packer::unicode::wtf8_to_wide(rel));
+        const stdfs::path p = root / from_utf8(rel);
         mkdirs(p);
         dirs.push_back(p);
         return p;
@@ -476,7 +484,7 @@ struct Corpus {
         for (const char* n : {"naïve café.txt", "日本語のファイル名.txt", "Ελληνικά.txt", "emoji-😀🎉.txt",
                               "combining-e\xCC\x81.txt", "precomposed-\xC3\xA9.txt", "zero-width\xE2\x80\x8B.txt",
                               "שלום-עולם.txt", "Кириллица.txt", "한국어.txt", "spaces in  name.txt", "#hash&amp;.txt"})
-            text(d / stdfs::path(packer::unicode::wtf8_to_wide(n)), std::string("name: ") + n + "\n");
+            text(d / from_utf8(n), std::string("name: ") + n + "\n");
 #if defined(_WIN32)
         {
             // Unpaired surrogate: valid on NTFS, not valid Unicode.
@@ -593,6 +601,14 @@ struct Corpus {
         if (symlink("target.txt", (d / "file-link.txt").c_str()) != 0 || symlink("../text", (d / "dir-link").c_str()) != 0 ||
             symlink("does-not-exist.txt", (d / "dangling-link").c_str()) != 0)
             notes.push_back("symbolic links: not supported here; omitted");
+        for (const char* n : {"file-link.txt", "dir-link", "dangling-link"}) {
+            const stdfs::path p = d / n;
+            struct stat st;
+            if (lstat(p.c_str(), &st) == 0) {
+                clock += kSec;
+                set_times(p, clock, clock);
+            }
+        }
 #endif
     }
 
@@ -1023,10 +1039,19 @@ int cmd_memcap(std::uint64_t mib, const std::vector<std::string>& cmd) {
     std::printf("memory cap %llu MiB: exit %lu (0x%lX)\n", static_cast<unsigned long long>(mib), code, code);
     return static_cast<int>(code);
 #else
+    std::error_code ec;
+    const auto img = stdfs::file_size(from_utf8(cmd[0]), ec);
+    // RLIMIT_AS caps total virtual address space (ELF image + shared libraries
+    // + thread stacks + heap), whereas Windows caps private committed bytes;
+    // offset by the image/loader baseline and bound default thread stack VMA.
+    const std::uint64_t base = (ec ? (24ull << 20) : img) + (24ull << 20);
     const pid_t pid = fork();
     if (pid < 0) die("cannot start " + cmd[0]);
     if (pid == 0) {
-        const rlimit r{static_cast<rlim_t>(mib << 20), static_cast<rlim_t>(mib << 20)};
+        const rlimit rs{2u << 20, 2u << 20};
+        setrlimit(RLIMIT_STACK, &rs);
+        const auto cap = static_cast<rlim_t>((mib << 20) + base);
+        const rlimit r{cap, cap};
         setrlimit(RLIMIT_AS, &r);
         std::vector<char*> argv;
         for (const auto& a : cmd) argv.push_back(const_cast<char*>(a.c_str()));
@@ -1225,7 +1250,7 @@ int wmain(int argc, wchar_t** wargv) {
 int main(int argc, char** argv) {
     std::vector<std::string> args(argv, argv + argc);
 #endif
-    auto path = [](const std::string& s) { return stdfs::path(packer::unicode::wtf8_to_wide(s)); };
+    auto path = [](const std::string& s) { return from_utf8(s); };
     if (args.size() >= 3 && args[1] == "corpus") {
         Corpus c;
         c.root = stdfs::absolute(path(args[2]));

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <new>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #if defined(_WIN32)
@@ -21,6 +22,12 @@ int wmain(int argc, wchar_t** argv) {
     } catch (const std::bad_alloc&) {
         std::fwrite("error: out of memory\n", 1, 21, stderr);
         return packer::cli::exit_resource;
+    } catch (const std::system_error& e) {
+        if (e.code() == std::errc::not_enough_memory || e.code() == std::errc::resource_unavailable_try_again) {
+            std::fwrite("error: out of memory\n", 1, 21, stderr);
+            return packer::cli::exit_resource;
+        }
+        throw;
     }
 }
 #else
@@ -31,6 +38,12 @@ int main(int argc, char** argv) {
     } catch (const std::bad_alloc&) {
         std::fwrite("error: out of memory\n", 1, 21, stderr);
         return packer::cli::exit_resource;
+    } catch (const std::system_error& e) {
+        if (e.code() == std::errc::not_enough_memory || e.code() == std::errc::resource_unavailable_try_again) {
+            std::fwrite("error: out of memory\n", 1, 21, stderr);
+            return packer::cli::exit_resource;
+        }
+        throw;
     }
 }
 #endif

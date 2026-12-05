@@ -115,10 +115,14 @@ std::wstring wtf8_to_wide(std::string_view s) {
     while (i < s.size()) {
         long cp = decode_one(s, i);
         if (cp < 0) cp = 0xFFFD;
-        if (cp >= 0x10000) {
-            cp -= 0x10000;
-            w.push_back(static_cast<wchar_t>(0xD800 + (cp >> 10)));
-            w.push_back(static_cast<wchar_t>(0xDC00 + (cp & 0x3FF)));
+        if constexpr (sizeof(wchar_t) == 2) {
+            if (cp >= 0x10000) {
+                cp -= 0x10000;
+                w.push_back(static_cast<wchar_t>(0xD800 + (cp >> 10)));
+                w.push_back(static_cast<wchar_t>(0xDC00 + (cp & 0x3FF)));
+            } else {
+                w.push_back(static_cast<wchar_t>(cp));
+            }
         } else {
             w.push_back(static_cast<wchar_t>(cp));
         }
@@ -130,35 +134,48 @@ std::string wide_to_wtf8(std::wstring_view w) {
     std::string out;
     out.reserve(w.size());
     for (std::size_t i = 0; i < w.size(); ++i) {
-        long cp = static_cast<std::uint16_t>(w[i]);
-        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < w.size()) {
-            const long lo = static_cast<std::uint16_t>(w[i + 1]);
-            if (lo >= 0xDC00 && lo <= 0xDFFF) {
-                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                ++i;
+        if constexpr (sizeof(wchar_t) == 2) {
+            long cp = static_cast<std::uint16_t>(w[i]);
+            if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < w.size()) {
+                const long lo = static_cast<std::uint16_t>(w[i + 1]);
+                if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    ++i;
+                }
             }
+            append_utf8(out, cp);
+        } else {
+            const auto u = static_cast<std::uint32_t>(w[i]);
+            append_utf8(out, u <= 0x10FFFFu ? static_cast<long>(u) : 0xFFFDL);
         }
-        append_utf8(out, cp);
     }
     return out;
 }
 
 bool has_unpaired_surrogate(std::wstring_view w) noexcept {
-    for (std::size_t i = 0; i < w.size(); ++i) {
-        const auto c = static_cast<std::uint16_t>(w[i]);
-        if (c >= 0xD800 && c <= 0xDBFF) {
-            if (i + 1 < w.size()) {
-                const auto lo = static_cast<std::uint16_t>(w[i + 1]);
-                if (lo >= 0xDC00 && lo <= 0xDFFF) {
-                    ++i;
-                    continue;
+    if constexpr (sizeof(wchar_t) == 2) {
+        for (std::size_t i = 0; i < w.size(); ++i) {
+            const auto c = static_cast<std::uint16_t>(w[i]);
+            if (c >= 0xD800 && c <= 0xDBFF) {
+                if (i + 1 < w.size()) {
+                    const auto lo = static_cast<std::uint16_t>(w[i + 1]);
+                    if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                        ++i;
+                        continue;
+                    }
                 }
+                return true;
             }
-            return true;
+            if (c >= 0xDC00 && c <= 0xDFFF) return true;
         }
-        if (c >= 0xDC00 && c <= 0xDFFF) return true;
+        return false;
+    } else {
+        for (const wchar_t wc : w) {
+            const auto u = static_cast<std::uint32_t>(wc);
+            if (u >= 0xD800u && u <= 0xDFFFu) return true;
+        }
+        return false;
     }
-    return false;
 }
 
 std::string bytes_to_escaped_wtf8(std::string_view bytes) {
