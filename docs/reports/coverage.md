@@ -1,8 +1,9 @@
 # First-party code coverage (Section 31.7, D-0052)
 
-Produced on 2026-12-05 by \scripts/coverage.ps1\ on the \win-coverage\ preset (clang-cl 22.1.3 source-based coverage, Debug, GUI included) over the fast and full test tiers: 652 of 652 tests passed. Commit: 9c0009\ (Packer 0.2.0, configured and built cleanly from that commit before the run). Only \src/\ is reported; tests, fuzz targets, and third-party dependencies are excluded.
+Produced on 2026-12-05 by `scripts/coverage.ps1` on the `win-coverage` preset (clang-cl 22.1.3 source-based coverage, Debug, GUI included) over the fast and full test tiers: 652 of 652 tests passed. Commit: `39c0009` (Packer 0.2.0, configured and built cleanly from that commit before the run). Only `src/` is reported; tests, fuzz targets, and third-party dependencies are excluded.
 
-\Filename                           Regions    Missed Regions     Cover   Functions  Missed Functions  Executed       Lines      Missed Lines     Cover    Branches   Missed Branches     Cover
+```
+Filename                           Regions    Missed Regions     Cover   Functions  Missed Functions  Executed       Lines      Missed Lines     Cover    Branches   Missed Branches     Cover
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 analysis\identify.cpp                 1915               202    89.45%          49                 0   100.00%        1301               211    83.78%        1700               315    81.47%
 analysis\signatures.cpp                229                 9    96.07%          22                 0   100.00%         256                 3    98.83%         188                22    88.30%
@@ -117,4 +118,4 @@ transforms\xz_rebuild.cpp              623                60    90.37%          
 transforms\zstd_rebuild.cpp            463                39    91.58%          28                 0   100.00%         382                15    96.07%         321                75    76.64%
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 TOTAL                                31269              4496    85.62%        2097               124    94.09%       32461              3165    90.25%       22905              6026    73.69%
-\
+```
