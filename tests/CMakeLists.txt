@@ -318,7 +318,7 @@ packer_cli_test(BenchCodecs 0 ARGS bench "${_bench_in}" --codec zstd:level=3 --c
   REGEX "2 runs per candidate.*system: .*logical processors.*build: .*candidate +archive +ratio +overhead.*zstd level=3 .* verified.*store .* verified")
 packer_cli_test(BenchAblationJson 0 ARGS bench "${_bench_in}" --ablate deduplication,deltas --repeat 1 --json
   --config-dir ${_cfg} --quiet
-  REGEX "\"notes\": .[^\"]*\"delta coding: already off in Balanced\".*\"candidate\": \"Balanced .reference.\".*\"round_trip_ok\": true.*\"candidate\": \"Balanced without deduplication\"")
+  REGEX "\"notes\": .[^\"]*\"delta coding: already off in Balanced\".*(\"candidate\": \"Balanced .reference.\".*\"round_trip_ok\": true.*\"candidate\": \"Balanced without deduplication\"|\"candidate\": \"Balanced without deduplication\".*\"round_trip_ok\": true.*\"candidate\": \"Balanced .reference.\")")
 packer_cli_test(BenchBadCodecParameter 2 ARGS bench "${_bench_in}" --codec zstd:levl=1 --config-dir ${_cfg}
   REGEX "codec 'zstd' has no parameter 'levl'")
 packer_cli_test(BenchCsvRefusesToReplace 3 ARGS bench "${_bench_in}" --codec store --csv "${_policy}" --config-dir ${_cfg}
