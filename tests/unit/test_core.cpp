@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <limits>
 #include <thread>
 
@@ -174,7 +175,10 @@ TEST(SystemInfo, DescribesTheHostAndThisProcess) {
     EXPECT_GT(sysinfo::process_resident_bytes(), 0u);
     const double before = sysinfo::process_cpu_seconds();
     volatile std::uint64_t x = 0;
-    for (std::uint64_t i = 0; i < 50'000'000; ++i) x = x + i;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (sysinfo::process_cpu_seconds() <= before && std::chrono::steady_clock::now() < deadline) {
+        for (std::uint64_t i = 0; i < 10'000'000; ++i) x = x + i;
+    }
     EXPECT_GT(sysinfo::process_cpu_seconds(), before);
 }
 

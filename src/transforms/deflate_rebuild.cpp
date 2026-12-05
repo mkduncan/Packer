@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -338,13 +339,33 @@ private:
     // order has matched, so the result is that of trying them one by one.
     std::optional<ZParams> first_match(const std::vector<ZParams>& order, ByteSpan inflated, ByteSpan body) const {
         if (order.empty() || ctx_.expired()) return std::nullopt;
-        if (reproduces(inflated, body, order[0], [&] { return ctx_.expired(); })) return order[0];
+        auto allow_candidate = [&](const ZParams& p) -> bool {
+            if (p.strategy == 0x10 && p.level >= 10 && inflated.size() > (64u << 10) && ctx_.deadline &&
+                std::chrono::steady_clock::now() + std::chrono::milliseconds(1500) >= *ctx_.deadline)
+                return false;
+            if (p.strategy < 0x20) return true;
+            if (ctx_.deadline) {
+                const auto now = std::chrono::steady_clock::now();
+                if (now + std::chrono::milliseconds(500) >= *ctx_.deadline) return false;
+                if (inflated.size() > (16u << 10) && now + std::chrono::seconds(3) >= *ctx_.deadline) return false;
+            }
+            std::uint64_t cur = zopfli_budget_.load(std::memory_order_relaxed);
+            while (cur >= inflated.size()) {
+                if (zopfli_budget_.compare_exchange_weak(cur, cur - inflated.size(), std::memory_order_relaxed))
+                    return true;
+            }
+            return false;
+        };
+        if (allow_candidate(order[0])) {
+            if (reproduces(inflated, body, order[0], [&] { return ctx_.expired(); })) return order[0];
+        }
         std::atomic<std::size_t> found = order.size();
         for (std::size_t next = 1; next < order.size() && found == order.size();) {
             if (ctx_.expired()) return std::nullopt;
             const std::size_t n = std::min<std::size_t>(threads_, order.size() - next);
             auto run = [&, next](std::size_t k) {
                 const std::size_t i = next + k;
+                if (!allow_candidate(order[i])) return;
                 const bool ok = reproduces(inflated, body, order[i], [&] { return found < i || ctx_.expired(); });
                 if (!ok) return;
                 std::size_t f = found;
@@ -492,7 +513,7 @@ private:
     void zlib_anywhere() {
         std::size_t ci = 0;
         for (std::size_t pos = 0; pos + 2 < in_.size();) {
-            if ((pos & 0xFFFFF) == 0 && ctx_.expired()) return;
+            if ((pos & 0xFFF) == 0 && ctx_.expired()) return;
             if (full()) return;
             while (ci < covered_.size() && covered_[ci].end <= pos) ++ci;
             if (ci < covered_.size() && covered_[ci].begin <= pos) {
@@ -527,6 +548,7 @@ private:
     const TransformContext& ctx_;
     unsigned threads_;
     std::uint64_t budget_ = 0;
+    mutable std::atomic<std::uint64_t> zopfli_budget_{256u << 10};
     std::size_t table_bytes_ = 8;
     std::optional<ZParams> last_;
     std::vector<Range> covered_, pending_;
@@ -633,6 +655,7 @@ public:
             return {};
         };
         const std::uint16_t ver = ctx.method_version == 0 ? 2 : ctx.method_version;
+        std::uint64_t zopfli_bytes = 0;
         for (std::uint64_t k = 0; k < count; ++k) {
             if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
             ZParams p;
@@ -643,6 +666,10 @@ public:
             p = {level, mem, wbits, strategy};
             PACKER_TRY_ASSIGN(const std::uint64_t isize, r.varint());
             if (!valid(p, isize, ver)) return corrupt("invalid DEFLATE encoder settings");
+            if (p.strategy >= 0x20) {
+                if (isize > (256u << 10) - zopfli_bytes) return corrupt("Zopfli stream budget exceeded");
+                zopfli_bytes += isize;
+            }
             if (isize > inflated.size() - ip) return corrupt("inflated data out of range");
             PACKER_TRY_ASSIGN(const std::uint64_t nseg, r.varint_max(kMaxSegments, "segment count"));
             if (nseg == 0) return corrupt("stream without segments");

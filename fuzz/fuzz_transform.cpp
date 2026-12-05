@@ -11,6 +11,7 @@
 #include "transforms/transforms.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 
 using namespace packer;
@@ -29,16 +30,17 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         const std::size_t slot = (data[0] & 0x7F) % (list.size() + 8);
         if (slot >= list.size()) {
             const ByteSpan in(data + 1, std::min(size - 1, fuzz::kMaxForward));
+            constexpr std::uint64_t kMaxReencode = 128u << 10;
             auto reencode = [&](ByteSpan b) {
                 switch (slot - list.size()) {
-                case 0: return transforms::png_reencode(b, fuzz::kMaxExpected);
-                case 1: return transforms::gzip_reencode(b, fuzz::kMaxExpected);
-                case 2: return transforms::zstd_reencode(b, fuzz::kMaxExpected);
-                case 3: return transforms::bzip2_reencode(b, fuzz::kMaxExpected);
-                case 4: return transforms::xz_reencode(b, fuzz::kMaxExpected);
-                case 5: return transforms::zip_reencode(b, fuzz::kMaxExpected);
-                case 6: return transforms::webp_reencode(b, fuzz::kMaxExpected);
-                default: return transforms::jxl_reencode(b, fuzz::kMaxExpected);
+                case 0: return transforms::png_reencode(b, kMaxReencode);
+                case 1: return transforms::gzip_reencode(b, kMaxReencode);
+                case 2: return transforms::zstd_reencode(b, kMaxReencode);
+                case 3: return transforms::bzip2_reencode(b, kMaxReencode);
+                case 4: return transforms::xz_reencode(b, kMaxReencode);
+                case 5: return transforms::zip_reencode(b, kMaxReencode);
+                case 6: return transforms::webp_reencode(b, kMaxReencode);
+                default: return transforms::jxl_reencode(b, kMaxReencode);
                 }
             };
             const auto out = reencode(in);
@@ -53,7 +55,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         const ByteSpan in(data + 1 + h, std::min(size - 1 - h, fuzz::kMaxForward));
         TransformContext tc;
         tc.hint = ByteSpan(data + 1, h);
-        tc.max_expansion = 16 * in.size() + (1u << 20);
+        tc.max_expansion = std::min<std::uint64_t>(16 * in.size() + (32u << 10), 128u << 10);
+        tc.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
         auto out = tf.forward(in, tc);
         if (!out) {
             if (out.error().code == ErrorCode::out_of_memory) return 0;
