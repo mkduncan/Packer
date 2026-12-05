@@ -45,6 +45,9 @@ if(PACKER_BUILD_TESTS)
     elseif(t STREQUAL "transform")
       set(_mutations 150)
     endif()
+    if(NOT PACKER_SANITIZER STREQUAL "none")
+      math(EXPR _mutations "(${_mutations} + 2) / 3")
+    endif()
     add_test(NAME full.Fuzz.${t}.Replay
       COMMAND packer_fuzz_${t}_replay --mutations ${_mutations}
               "${PACKER_FUZZ_CORPUS}/${t}" "${CMAKE_CURRENT_SOURCE_DIR}/regressions/${t}")

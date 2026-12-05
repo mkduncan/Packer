@@ -266,6 +266,7 @@ private:
     struct Run {
         Where where;
         Blake3 hash;
+        explicit Run(const Where& w) : where(w) {}
     };
     struct Pending {
         std::future<Result<OptimizedBlock>> result;
@@ -368,8 +369,7 @@ private:
         }
         end_run();
         close_current(); // new bytes after the run start a new chunk
-        run_.emplace();
-        run_->where = w;
+        run_.emplace(w);
         run_->hash.update(chunk);
     }
 

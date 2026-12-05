@@ -126,17 +126,18 @@ public:
     }
 
     // The block decoded ahead (waiting for it if it is being decoded), or
-    // nothing when the caller has to decode it.
-    std::optional<Result<std::shared_ptr<const Bytes>>> take(std::uint64_t id) {
+    // false when the caller has to decode it.
+    bool take(std::uint64_t id, std::shared_ptr<const Bytes>& data, std::optional<Error>& err) {
         std::unique_lock lock(m_);
         const auto it = at_.find(id);
-        if (it == at_.end() || it->second < passed_) return std::nullopt;
+        if (it == at_.end() || it->second < passed_) return false;
         const std::size_t p = it->second;
         for (std::size_t q = passed_; q < p; ++q) {
             Slot& o = slots_[q];
             if (o.state == State::ready) {
                 held_ -= o.plan.cost;
-                o.result.reset();
+                o.data.reset();
+                o.err.reset();
                 o.state = State::gone;
             } else if (o.state == State::waiting || o.state == State::declined) {
                 o.state = State::gone;
@@ -149,19 +150,19 @@ public:
         if (s.state == State::waiting) {
             s.state = State::gone;
             work_cv_.notify_all();
-            return std::nullopt;
+            return false;
         }
         done_cv_.wait(lock, [&] { return s.state == State::ready || s.state == State::declined; });
         if (s.state == State::declined) {
             s.state = State::gone;
-            return std::nullopt;
+            return false;
         }
-        auto r = std::move(*s.result);
-        s.result.reset();
+        data = std::move(s.data);
+        err = std::move(s.err);
         s.state = State::gone;
         held_ -= s.plan.cost;
         work_cv_.notify_all();
-        return r;
+        return true;
     }
 
 private:
@@ -171,7 +172,8 @@ private:
         Planned plan;
         State state = State::waiting;
         bool abandoned = false; // passed over while decoding
-        std::optional<Result<std::shared_ptr<const Bytes>>> result;
+        std::shared_ptr<const Bytes> data;
+        std::optional<Error> err;
     };
     struct Wake {
         BlockPrefetcher* self;
@@ -201,14 +203,19 @@ private:
             // out of memory, decoding ahead stops (releasing what it held) and
             // the caller decodes this block and the rest itself, where a
             // failure is reported as usual.
-            std::optional<Result<std::shared_ptr<const Bytes>>> r;
+            std::shared_ptr<const Bytes> decoded_data;
+            std::optional<Error> decoded_err;
+            bool threw = false;
             try {
-                r = decode_one(file_, seed_, keys_.get(), s.plan.id, s.plan.desc, 0, max_block_memory_, {},
-                               stop_.get_token());
+                auto r = decode_one(file_, seed_, keys_.get(), s.plan.id, s.plan.desc, 0, max_block_memory_, {},
+                                    stop_.get_token());
+                if (r) decoded_data = std::move(*r);
+                else decoded_err = std::move(r.error());
             } catch (...) {
+                threw = true;
             }
             lock.lock();
-            if (!r || (!*r && r->error().code == ErrorCode::out_of_memory)) {
+            if (threw || (decoded_err && decoded_err->code == ErrorCode::out_of_memory)) {
                 off_ = true;
                 held_ -= s.plan.cost;
                 s.state = s.abandoned ? State::gone : State::declined;
@@ -221,7 +228,8 @@ private:
                 s.state = State::gone;
                 work_cv_.notify_all();
             } else {
-                s.result = std::move(*r);
+                s.data = std::move(decoded_data);
+                s.err = std::move(decoded_err);
                 s.state = State::ready;
                 done_cv_.notify_all();
             }
@@ -430,10 +438,13 @@ Result<std::shared_ptr<const Bytes>> ArchiveReader::block(std::uint64_t id, std:
         return it->second.first;
     }
     std::shared_ptr<const Bytes> data;
-    if (auto ahead = ahead_ ? ahead_->take(id) : std::nullopt) {
-        PACKER_TRY_ASSIGN(data, std::move(*ahead));
+    std::optional<Error> ahead_err;
+    if (ahead_ && ahead_->take(id, data, ahead_err)) {
+        if (ahead_err) return std::unexpected(std::move(*ahead_err));
     } else {
-        PACKER_TRY_ASSIGN(data, load_block(id, stop));
+        auto loaded = load_block(id, stop);
+        if (!loaded) return loaded;
+        data = std::move(*loaded);
     }
     ++blocks_decoded_;
     cache_put(id, data);
