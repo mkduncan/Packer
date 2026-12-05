@@ -510,15 +510,15 @@ TEST(DeflateRebuildArchive, ReconstructionIsRefusedBeforeExceedingReaderLimits) 
     auto c = create(builtin("Balanced"), t / "in", t / "x.pkra");
     ASSERT_TRUE(c) << c.error().message;
     ASSERT_EQ(applied(*c).size(), 1u);
-    auto find_derived = [](const archive::ArchiveReader& r) {
+    auto find_derived = [](const archive::ArchiveReader& r) -> std::uint64_t {
         for (std::uint64_t i = 0; i < r.index().streams.size(); ++i)
             if (r.index().streams[i].kind == archive::StreamKind::derived) return i;
-        return ~0ull;
+        return ~std::uint64_t{0};
     };
     auto r = archive::ArchiveReader::open(t / "x.pkra");
     ASSERT_TRUE(r) << r.error().message;
     const std::uint64_t id = find_derived(*r);
-    ASSERT_NE(id, ~0ull);
+    ASSERT_NE(id, ~std::uint64_t{0});
     const auto peak = r->graph().peak_memory(id);
     const auto produced = r->graph().expanded_bytes(id);
     EXPECT_EQ(produced, r->index().streams[id].size);
