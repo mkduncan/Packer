@@ -336,9 +336,9 @@ TEST(PngUnfilter, EveryLayoutIsRebuiltExactlyFromIndependentParts) {
                 ASSERT_EQ(o.parts.size(), 2u);
                 EXPECT_EQ(o.parts[0], im.filters);
                 ASSERT_FALSE(o.params.empty());
-                if (o.params.back() == 0) EXPECT_EQ(o.parts[1], im.pixels);
-                else if (o.params.back() == 1) EXPECT_EQ(o.parts[1], residuals(im));
-                else EXPECT_EQ(*inverse(o.parts, o.params, im.filtered.size()), im.filtered);
+                if (o.params.back() == 0) { EXPECT_EQ(o.parts[1], im.pixels); }
+                else if (o.params.back() == 1) { EXPECT_EQ(o.parts[1], residuals(im)); }
+                else { EXPECT_EQ(*inverse(o.parts, o.params, im.filtered.size()), im.filtered); }
                 EXPECT_EQ(o.params, params(g, o.params.back()));
             }
 }

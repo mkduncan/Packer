@@ -674,7 +674,7 @@ TEST(Brotli, RawDictionaryAndLargeWindowRoundTrip) {
     EXPECT_EQ(out, in);
     // Without the dictionary the stream fails verification/decoding.
     Bytes bad(in.size(), 0);
-    if (br.decode(*enc, bad, p, {})) EXPECT_NE(bad, in);
+    if (br.decode(*enc, bad, p, {})) { EXPECT_NE(bad, in); }
 
     // Large Window Brotli (lgwin = 26 > 24).
     const Bytes large_in = text_bytes(120000, 42);

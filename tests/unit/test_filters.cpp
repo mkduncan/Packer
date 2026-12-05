@@ -32,7 +32,7 @@ Bytes series(std::size_t count, std::uint32_t seed) {
     Bytes b;
     std::uint32_t v = 1000;
     for (std::size_t i = 0; i < count; ++i) {
-        v += 7 + g() % 3;
+        v += static_cast<std::uint32_t>(7 + g() % 3);
         for (int k = 0; k < 4; ++k) b.push_back(static_cast<std::uint8_t>(v >> (8 * k)));
     }
     return b;
@@ -136,7 +136,7 @@ TEST_P(EveryFilter, OutputIsDeterministicAndSameSizeUnlessRle) {
         auto b = m().encode(in, p, {});
         ASSERT_TRUE(a && b);
         EXPECT_EQ(*a, *b);
-        if (GetParam() != "rle") EXPECT_EQ(a->size(), in.size());
+        if (GetParam() != "rle") { EXPECT_EQ(a->size(), in.size()); }
     }
 }
 

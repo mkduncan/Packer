@@ -161,7 +161,7 @@ TEST(Chunking, FastCdcSizesStayWithinBoundsNearTheAverage) {
     for (std::size_t i = 0; i < ends.size(); ++i) {
         const std::size_t len = ends[i] - at;
         EXPECT_LE(len, kCdc16.max);
-        if (i + 1 < ends.size()) EXPECT_GE(len, kCdc16.min);
+        if (i + 1 < ends.size()) { EXPECT_GE(len, kCdc16.min); }
         at = ends[i];
     }
     const double mean = static_cast<double>(data.size()) / static_cast<double>(ends.size());

@@ -909,7 +909,10 @@ TEST(Report, RealCreationAndExtractionReportsKeepNoNames) {
                                        std::string("hidden-archive"), std::string("restored-here"),
                                        t.path().filename().string()})
             EXPECT_EQ(out->find(leak), std::string::npos) << leak << " in " << *out;
-        EXPECT_NO_THROW((void)nlohmann::json::parse(*out));
+        EXPECT_NO_THROW({
+            const auto parsed = nlohmann::json::parse(*out);
+            EXPECT_TRUE(parsed.is_object());
+        });
     }
 }
 
