@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <format>
 #include <optional>
@@ -28,6 +29,15 @@ constexpr std::size_t kMaxParams = 65536;
 constexpr std::size_t kChunk = 65536;
 constexpr std::size_t kFeed = 1u << 30;
 constexpr std::uint64_t kMaxDecoderMem = 256ull << 20;
+constexpr std::uint64_t kMaxEncoderMem = 768ull << 20;
+
+bool is_standard_lzma_dict(std::uint32_t d) {
+    if (d < LZMA_DICT_SIZE_MIN) return false;
+    if ((d & (d - 1u)) == 0) return true;
+    // 3 * 2^(k - 1) dictionary steps used by lzip / 7-Zip / LZMA SDK.
+    const std::uint32_t third = d / 3u;
+    return third * 3u == d && (third & (third - 1u)) == 0;
+}
 
 // Flavor codes stored per stream:
 //   0x00 = lzip v1 member ("LZIP\x01" + ds_byte + LZMA1 w/ EOPM + CRC32 + usize + msize)
@@ -133,8 +143,10 @@ bool run_lzma_stream(ByteSpan data, const LzmaStreamParams& p, Sink&& sink) {
         opt.lp = 0;
         opt.pb = 2;
         const std::uint8_t hdr[6] = {'L', 'Z', 'I', 'P', 0x01, p.ds_byte};
-        if (!sink(ByteSpan(hdr, 6))) return false;
         const lzma_filter filters[] = {{LZMA_FILTER_LZMA1, &opt}, {LZMA_VLI_UNKNOWN, nullptr}};
+        const std::uint64_t mem = lzma_raw_encoder_memusage(filters);
+        if (mem == UINT64_MAX || mem > kMaxEncoderMem) return false;
+        if (!sink(ByteSpan(hdr, 6))) return false;
         lzma_stream s = LZMA_STREAM_INIT;
         if (lzma_raw_encoder(&s, filters) != LZMA_OK) return false;
         std::array<std::uint8_t, kChunk> buf;
@@ -188,6 +200,10 @@ bool run_lzma_stream(ByteSpan data, const LzmaStreamParams& p, Sink&& sink) {
     const bool has_eopm = base_f == 1 || (p.flavor & 0x80u) != 0;
     opt.ext_flags = has_eopm ? LZMA_LZMA1EXT_ALLOW_EOPM : 0;
 
+    const lzma_filter filters[] = {{LZMA_FILTER_LZMA1EXT, &opt}, {LZMA_VLI_UNKNOWN, nullptr}};
+    const std::uint64_t mem = lzma_raw_encoder_memusage(filters);
+    if (mem == UINT64_MAX || mem > kMaxEncoderMem) return false;
+
     if (base_f == 1 || base_f == 2) {
         std::uint8_t hdr[13];
         hdr[0] = p.props_byte;
@@ -205,7 +221,6 @@ bool run_lzma_stream(ByteSpan data, const LzmaStreamParams& p, Sink&& sink) {
         if (!sink(ByteSpan(hdr, 9))) return false;
     }
 
-    const lzma_filter filters[] = {{LZMA_FILTER_LZMA1EXT, &opt}, {LZMA_VLI_UNKNOWN, nullptr}};
     lzma_stream s = LZMA_STREAM_INIT;
     if (lzma_raw_encoder(&s, filters) != LZMA_OK) return false;
     std::array<std::uint8_t, kChunk> buf;
@@ -466,12 +481,15 @@ private:
                 actual_crc = lzma_crc32(plain->data() + off, n, actual_crc);
                 off += n;
             }
-            if (actual_crc != ze.crc) continue;
+            if (actual_crc != ze.crc || plain->size() <= ze.csize) continue;
 
             const auto flavor = static_cast<std::uint8_t>(0x03u | (has_eopm ? 0x80u : 0u));
             bool matched = false;
             for (const std::uint8_t code : candidate_presets()) {
                 if (ctx_.expired()) return;
+                if (ctx_.deadline && dict_size > (16u << 20) &&
+                    std::chrono::steady_clock::now() + std::chrono::seconds(2) >= *ctx_.deadline)
+                    break;
                 const LzmaStreamParams lp{flavor, code, 0, props, vmaj, vmin, dict_size};
                 if (reproduces(*plain, body, lp, ctx_)) {
                     last_preset_ = code;
@@ -511,10 +529,15 @@ private:
                 continue;
             }
             const ByteSpan body = in_.subspan(pos, u->body);
-            if (body.size() >= kMinBody && table_bytes_ + 36 <= kMaxParams) {
+            std::uint32_t lzip_dict = 0;
+            if (body.size() >= kMinBody && u->data.size() > body.size() && table_bytes_ + 36 <= kMaxParams &&
+                decode_lzip_ds(u->ds_byte, lzip_dict)) {
                 bool matched = false;
                 for (const std::uint8_t code : candidate_presets()) {
                     if (ctx_.expired()) return;
+                    if (ctx_.deadline && lzip_dict > (16u << 20) &&
+                        std::chrono::steady_clock::now() + std::chrono::seconds(2) >= *ctx_.deadline)
+                        break;
                     const LzmaStreamParams lp{0x00, code, u->ds_byte, 0x5D, 0, 0, 0};
                     if (reproduces(u->data, body, lp, ctx_)) {
                         last_preset_ = code;
@@ -536,9 +559,9 @@ private:
         std::uint32_t lc = 0, lp = 0, pb = 0;
         if (!decode_props_byte(props, lc, lp, pb)) return;
         const std::uint32_t dict_size = le32(in_.data() + 1);
-        if (dict_size < LZMA_DICT_SIZE_MIN || dict_size > kMaxDecoderMem) return;
+        if (!is_standard_lzma_dict(dict_size) || dict_size > kMaxDecoderMem) return;
         const std::uint64_t hdr_usize = le64(in_.data() + 5);
-        if (hdr_usize != ~0ull && hdr_usize > budget_) return;
+        if (hdr_usize != ~0ull && (hdr_usize <= in_.size() || hdr_usize > budget_)) return;
 
         const ByteSpan raw = in_.subspan(13);
         std::uint8_t flavor = 0x01;
@@ -561,11 +584,14 @@ private:
                 flavor = 0x82;
             }
         }
-        if (!plain) return;
+        if (!plain || plain->size() <= in_.size()) return;
 
         bool matched = false;
         for (const std::uint8_t code : candidate_presets()) {
             if (ctx_.expired()) return;
+            if (ctx_.deadline && dict_size > (16u << 20) &&
+                std::chrono::steady_clock::now() + std::chrono::seconds(2) >= *ctx_.deadline)
+                break;
             const LzmaStreamParams p{flavor, code, 0, props, 0, 0, dict_size};
             if (reproduces(*plain, in_, p, ctx_)) {
                 last_preset_ = code;
@@ -678,7 +704,8 @@ public:
         if (count == 0) return corrupt("empty stream table");
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
-        std::uint64_t rp = 0, dp = 0;
+        std::uint64_t rp = 0, dp = 0, total_dict = 0;
+        const std::uint64_t max_total_dict = std::max<std::uint64_t>(128ull << 20, data.size() * 16);
         for (std::uint64_t i = 0; i < count; ++i) {
             if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
             LzmaStreamParams p{};
@@ -697,6 +724,10 @@ public:
                 PACKER_TRY_ASSIGN(p.dict_size, r.u32());
             }
             if (!valid_stream_params(p)) return corrupt("invalid LZMA1 stream parameters");
+            std::uint32_t eff_dict = p.dict_size;
+            if (p.flavor == 0x00 && !decode_lzip_ds(p.ds_byte, eff_dict)) return corrupt("invalid lzip dictionary");
+            if (eff_dict > max_total_dict - total_dict) return corrupt("cumulative LZMA1 dictionary budget exceeded");
+            total_dict += eff_dict;
             PACKER_TRY_ASSIGN(const std::uint64_t ulen, r.varint());
             PACKER_TRY_ASSIGN(const std::uint64_t gap, r.varint());
             PACKER_TRY_ASSIGN(const std::uint64_t clen, r.varint());

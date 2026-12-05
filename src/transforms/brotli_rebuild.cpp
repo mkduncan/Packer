@@ -346,7 +346,8 @@ public:
         if (count == 0) return corrupt("empty stream table");
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 512ull << 20)));
-        std::uint64_t rp = 0, dp = 0;
+        std::uint64_t rp = 0, dp = 0, total_win = 0;
+        const std::uint64_t max_total_win = std::max<std::uint64_t>(1ull << 30, data.size() * 64);
         for (std::uint64_t i = 0; i < count; ++i) {
             if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
             PACKER_TRY_ASSIGN(const std::uint8_t quality, r.u8());
@@ -356,6 +357,9 @@ public:
             const BrotliParams p{static_cast<int>(quality), lgwin, static_cast<std::uint8_t>(flags & 0x03u),
                                  (flags & 0x04u) != 0, (flags & 0x08u) != 0};
             if (!valid_params(p)) return corrupt("invalid Brotli stream parameters");
+            const std::uint64_t win_cost = 1ull << std::min<std::uint8_t>(lgwin, 30);
+            if (win_cost > max_total_win - total_win) return corrupt("cumulative Brotli window budget exceeded");
+            total_win += win_cost;
             PACKER_TRY_ASSIGN(const std::uint64_t ulen, r.varint());
             PACKER_TRY_ASSIGN(const std::uint64_t gap, r.varint());
             PACKER_TRY_ASSIGN(const std::uint64_t clen, r.varint());

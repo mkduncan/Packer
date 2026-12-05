@@ -375,7 +375,8 @@ public:
         if (count == 0) return corrupt("empty frame table");
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
-        std::uint64_t rp = 0, dp = 0;
+        std::uint64_t rp = 0, dp = 0, total_win = 0;
+        const std::uint64_t max_total_win = std::max<std::uint64_t>(512ull << 20, data.size() * 64);
         const std::uint16_t ver = ctx.method_version == 0 ? 2 : ctx.method_version;
         for (std::uint64_t i = 0; i < count; ++i) {
             if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
@@ -390,6 +391,9 @@ public:
             PACKER_TRY_ASSIGN(const std::uint64_t clen, r.varint());
             const ZstdParams p{level, flags, wlog};
             if (!valid_params(p, ver)) return corrupt("invalid zstd parameters");
+            const std::uint64_t win_cost = 1ull << (wlog ? std::min<std::uint8_t>(wlog, 27) : (level >= 20 ? 25u : 23u));
+            if (win_cost > max_total_win - total_win) return corrupt("cumulative zstd window budget exceeded");
+            total_win += win_cost;
             if (gap > residual.size() - rp) return corrupt("residual gap out of range");
             if (ulen > data.size() - dp) return corrupt("decompressed length out of range");
             if (clen == 0 || gap > expected_size - out.size() || clen > expected_size - out.size() - gap)

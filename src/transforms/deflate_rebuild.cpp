@@ -345,9 +345,7 @@ private:
                 return false;
             if (p.strategy < 0x20) return true;
             if (ctx_.deadline) {
-                const auto now = std::chrono::steady_clock::now();
-                if (now + std::chrono::milliseconds(500) >= *ctx_.deadline) return false;
-                if (inflated.size() > (16u << 10) && now + std::chrono::seconds(3) >= *ctx_.deadline) return false;
+                if (std::chrono::steady_clock::now() + std::chrono::seconds(3) >= *ctx_.deadline) return false;
             }
             std::uint64_t cur = zopfli_budget_.load(std::memory_order_relaxed);
             while (cur >= inflated.size()) {
@@ -667,7 +665,7 @@ public:
             PACKER_TRY_ASSIGN(const std::uint64_t isize, r.varint());
             if (!valid(p, isize, ver)) return corrupt("invalid DEFLATE encoder settings");
             if (p.strategy >= 0x20) {
-                if (isize > (256u << 10) - zopfli_bytes) return corrupt("Zopfli stream budget exceeded");
+                if (isize > kMaxZopfli - zopfli_bytes) return corrupt("Zopfli stream budget exceeded");
                 zopfli_bytes += isize;
             }
             if (isize > inflated.size() - ip) return corrupt("inflated data out of range");

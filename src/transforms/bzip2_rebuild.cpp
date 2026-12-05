@@ -258,7 +258,8 @@ public:
         if (count == 0) return corrupt("empty stream table");
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
-        std::uint64_t rp = 0, dp = 0;
+        std::uint64_t rp = 0, dp = 0, total_blk = 0;
+        const std::uint64_t max_total_blk = std::max<std::uint64_t>(128ull << 20, data.size() * 32);
         auto copy_residual = [&](std::uint64_t n) -> Status {
             if (n > residual.size() - rp || n > expected_size - out.size()) return corrupt("residual out of range");
             out.insert(out.end(), residual.begin() + static_cast<std::ptrdiff_t>(rp),
@@ -270,6 +271,9 @@ public:
             if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
             PACKER_TRY_ASSIGN(const std::uint8_t level, r.u8());
             if (level < 1 || level > 9) return corrupt("invalid block size");
+            const std::uint64_t blk_cost = std::uint64_t{level} * 900000ull;
+            if (blk_cost > max_total_blk - total_blk) return corrupt("cumulative bzip2 block budget exceeded");
+            total_blk += blk_cost;
             PACKER_TRY_ASSIGN(const std::uint64_t dsize, r.varint());
             if (dsize > data.size() - dp) return corrupt("decompressed data out of range");
             PACKER_TRY_ASSIGN(const std::uint64_t gap, r.varint());

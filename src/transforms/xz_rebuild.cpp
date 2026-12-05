@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -31,6 +32,7 @@ constexpr std::size_t kMaxParams = 65536;
 constexpr std::size_t kChunk = 65536;
 constexpr std::size_t kFeed = 1u << 30;
 constexpr std::uint64_t kMaxDecoderMem = 256ull << 20;
+constexpr std::uint64_t kMaxEncoderMem = 768ull << 20;
 
 constexpr std::uint8_t kMagic[6] = {0xFD, '7', 'z', 'X', 'Z', 0x00};
 
@@ -197,6 +199,8 @@ bool run_xz(ByteSpan data, const XzParams& p, Sink&& sink) {
         }
         filters[fi++] = {LZMA_FILTER_LZMA2, &lo};
         filters[fi] = {LZMA_VLI_UNKNOWN, nullptr};
+        const std::uint64_t mem = lzma_raw_encoder_memusage(filters);
+        if (mem == UINT64_MAX || mem > kMaxEncoderMem) return false;
         const std::size_t bound = lzma_stream_buffer_bound(data.size());
         if (bound == 0) return false;
         Bytes out(bound);
@@ -208,6 +212,8 @@ bool run_xz(ByteSpan data, const XzParams& p, Sink&& sink) {
     }
     lzma_stream s = LZMA_STREAM_INIT;
     if (!is_custom_chain(p)) {
+        const std::uint64_t mem = lzma_easy_encoder_memusage(to_lzma_preset(p.preset_code));
+        if (mem == UINT64_MAX || mem > kMaxEncoderMem) return false;
         if (lzma_easy_encoder(&s, to_lzma_preset(p.preset_code), static_cast<lzma_check>(p.check)) != LZMA_OK)
             return false;
     } else {
@@ -226,6 +232,8 @@ bool run_xz(ByteSpan data, const XzParams& p, Sink&& sink) {
         }
         filters[fi++] = {LZMA_FILTER_LZMA2, &lo};
         filters[fi] = {LZMA_VLI_UNKNOWN, nullptr};
+        const std::uint64_t mem = lzma_raw_encoder_memusage(filters);
+        if (mem == UINT64_MAX || mem > kMaxEncoderMem) return false;
         if (lzma_stream_encoder(&s, filters, static_cast<lzma_check>(p.check)) != LZMA_OK) return false;
     }
     std::array<std::uint8_t, kChunk> buf;
@@ -301,7 +309,11 @@ public:
                 if (u->pre_filter == 0) {
                     for (const std::uint8_t code : codes) {
                         if (ctx_.expired()) return;
-                        if (u->dict_size != 0 && preset_dict_size(code) != u->dict_size) continue;
+                        const std::uint32_t d = preset_dict_size(code);
+                        if (u->dict_size != 0 && d != u->dict_size) continue;
+                        if (ctx_.deadline && d > (16u << 20) &&
+                            std::chrono::steady_clock::now() + std::chrono::seconds(2) >= *ctx_.deadline)
+                            continue;
                         const XzParams p{code, u->check, 0, 0, 0, u->buffered};
                         if (reproduces(u->data, body, p, ctx_)) {
                             last_preset_ = code;
@@ -315,6 +327,10 @@ public:
                 if (!matched && (u->pre_filter != 0 || u->dict_size != 0)) {
                     for (const std::uint8_t code : codes) {
                         if (ctx_.expired()) return;
+                        const std::uint32_t d = u->dict_size != 0 ? u->dict_size : preset_dict_size(code);
+                        if (ctx_.deadline && d > (16u << 20) &&
+                            std::chrono::steady_clock::now() + std::chrono::seconds(2) >= *ctx_.deadline)
+                            break;
                         const XzParams p{code, u->check, u->pre_filter, u->delta_dist, u->dict_size, u->buffered};
                         if (!is_custom_chain(p)) continue;
                         if (reproduces(u->data, body, p, ctx_)) {
@@ -428,7 +444,8 @@ public:
         if (count == 0) return corrupt("empty stream table");
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
-        std::uint64_t rp = 0, dp = 0;
+        std::uint64_t rp = 0, dp = 0, total_dict = 0;
+        const std::uint64_t max_total_dict = std::max<std::uint64_t>(128ull << 20, data.size() * 16);
         const std::uint16_t ver = ctx.method_version == 0 ? 2 : ctx.method_version;
         for (std::uint64_t i = 0; i < count; ++i) {
             if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
@@ -453,6 +470,9 @@ public:
             PACKER_TRY_ASSIGN(const std::uint64_t gap, r.varint());
             PACKER_TRY_ASSIGN(const std::uint64_t clen, r.varint());
             if (!valid_preset_code(preset_code) || !valid_check(check)) return corrupt("invalid xz parameters");
+            const std::uint32_t eff_dict = xp.dict_size != 0 ? xp.dict_size : preset_dict_size(preset_code);
+            if (eff_dict > max_total_dict - total_dict) return corrupt("cumulative xz dictionary budget exceeded");
+            total_dict += eff_dict;
             if (gap > residual.size() - rp) return corrupt("residual gap out of range");
             if (ulen > data.size() - dp) return corrupt("decompressed length out of range");
             if (clen == 0 || gap > expected_size - out.size() || clen > expected_size - out.size() - gap)
