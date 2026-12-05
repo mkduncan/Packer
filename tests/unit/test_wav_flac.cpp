@@ -395,7 +395,7 @@ TEST(WavFlac, MalformedPartsAndParametersFailCleanly) {
     EXPECT_TRUE(fails({o.parts[0], garbage}, o.params, size));
     // STREAMINFO's channel count and sample count, a frame in the middle,
     // and the last frame's CRC.
-    for (const auto [at, bit] : {std::pair{std::size_t{20}, 0x02}, std::pair{std::size_t{25}, 0x01},
+    for (const auto& [at, bit] : {std::pair{std::size_t{20}, 0x02}, std::pair{std::size_t{25}, 0x01},
                                  std::pair{o.parts[1].size() / 2, 0x10}, std::pair{o.parts[1].size() - 1, 0x10}}) {
         Bytes flipped = o.parts[1];
         flipped[at] ^= static_cast<std::uint8_t>(bit);
