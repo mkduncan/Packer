@@ -310,7 +310,9 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data, con
         lane.first.add(n.c, n.size);
         lane.second.push_back(n.data);
     }
-    if (&as_is == &data && raw <= data.size() + data.size() / 64) return rec.replay(root);
+    const std::uint64_t extra_index = parts > kStored ? parts - kStored : 0;
+    if (&as_is == &data && (for_dedup_ || raw + extra_index <= data.size() + data.size() / 64))
+        return rec.replay(root);
     BlockHint own = route_for(profile_, c, name_);
     own.add(c, as_is.size());
     PACKER_TRY_ASSIGN(const std::uint64_t original, estimate({ByteSpan(as_is)}, own));
@@ -452,9 +454,12 @@ Result<std::optional<TransformOutput>> Decomposer::run(const StreamTransform& tf
     tc.max_expansion = budget_;
     tc.threads = threads_;
     tc.hint = context;
+    tc.deadline = deadline_;
     auto r = tf.forward(data, tc);
     if (!r && r.error().code == ErrorCode::cancelled) return std::unexpected(r.error());
     if (!r) rec.note = "not applied: " + r.error().message;
+    else if (!*r && deadline_ && std::chrono::steady_clock::now() >= *deadline_)
+        rec.note = "not applied: the item's processing deadline (resources.item_deadline_seconds) passed";
     else if (!*r) rec.note = "not applied: the transform found nothing to rebuild or store more compactly";
     else return std::move(*r);
     return std::optional<TransformOutput>{};
@@ -477,6 +482,7 @@ Result<std::optional<std::uint64_t>> Decomposer::attempt(const StreamTransform& 
         } else if (layout->pieces.empty()) {
             rec.note = std::format("not applied: the {} holds no stored members to separate", layout->kind);
         } else if (layout->for_deduplication) {
+            for_dedup_ = true;
             PACKER_TRY_ASSIGN(TransformOutput o, transforms::container_split_output(data, layout->pieces));
             o.note = layout->kind + ": " + o.note;
             out = std::move(o);
@@ -548,7 +554,7 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
     std::vector<std::uint64_t> inputs;
     for (std::size_t i = 0; i < out.parts.size(); ++i) {
         Hint h;
-        h.remainder = i == 0;
+        h.remainder = i == 0 || out.terminal_parts;
         if (i == 0) h.transform = skeleton_hint;
         if (ready && i < ready->size() && (*ready)[i]) h.ready = &*(*ready)[i];
         if (i < out.part_boundaries.size()) h.boundaries = &out.part_boundaries[i];

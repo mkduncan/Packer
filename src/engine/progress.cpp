@@ -40,13 +40,19 @@ void Progress::reset(JobPhase p) {
     stats_ = {};
 }
 
+std::chrono::nanoseconds Progress::paused_duration() const {
+    using namespace std::chrono;
+    const Progress& c = pause_from ? *pause_from : *this;
+    auto paused = nanoseconds(c.paused_ns_.load());
+    if (const auto since = c.paused_since_.load())
+        paused += duration_cast<nanoseconds>(steady_clock::now() - steady_clock::time_point(steady_clock::duration(since)));
+    return paused;
+}
+
 double Progress::elapsed_seconds() const {
     using namespace std::chrono;
     const auto now = steady_clock::now();
-    auto paused = nanoseconds(paused_ns_.load());
-    if (const auto since = paused_since_.load())
-        paused += duration_cast<nanoseconds>(now - steady_clock::time_point(steady_clock::duration(since)));
-    return std::max(0.0, duration<double>(now - started - paused).count());
+    return std::max(0.0, duration<double>(now - started - paused_duration()).count());
 }
 
 void Progress::pause_point(const std::stop_token& stop) {

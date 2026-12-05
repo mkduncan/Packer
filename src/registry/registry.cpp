@@ -86,6 +86,7 @@ const Registry& Registry::instance() {
         add_block(r, codecs::zopfli());
         add_block(r, codecs::lzfse());
         add_block(r, codecs::kanzi());
+        add_block(r, codecs::lzma());
         add_block(r, codecs::delta());
         add_block(r, codecs::delta_of_delta());
         add_block(r, codecs::byte_shuffle());
@@ -96,6 +97,12 @@ const Registry& Registry::instance() {
         add_block(r, codecs::bcj_armthumb());
         add_block(r, codecs::bcj_arm64());
         add_block(r, codecs::bcj_riscv());
+        add_block(r, codecs::xor_delta());
+        add_block(r, codecs::int_delta());
+        add_block(r, codecs::bcj_ppc());
+        add_block(r, codecs::bcj_sparc());
+        add_block(r, codecs::bcj_ia64());
+        add_block(r, codecs::endian_swap());
         add_transform(r, transforms::deflate_rebuild());
         add_transform(r, transforms::jpeg_brunsli());
         add_transform(r, transforms::container_split());
@@ -106,15 +113,19 @@ const Registry& Registry::instance() {
         add_transform(r, transforms::zstd_rebuild());
         add_transform(r, transforms::lz4_rebuild());
         add_transform(r, transforms::xz_rebuild());
+        add_transform(r, transforms::brotli_rebuild());
+        add_transform(r, transforms::snappy_rebuild());
+        add_transform(r, transforms::lzma_rebuild());
+        add_transform(r, transforms::image_filter());
+        add_transform(r, transforms::jpeg_jxl());
+        add_transform(r, transforms::webp_rebuild());
+        add_transform(r, transforms::jxl_rebuild());
         // ---- known, not compiled into this build ----
         add_unavailable(r, method_id::bzip3_reserved, "bzip3", "BZip3", MethodKind::codec, "LGPL-3.0",
                         Availability::excluded_license, "LGPL-3.0; not part of the permissive distribution (L-004)");
         add_unavailable(r, method_id::preflate_reserved, "preflate", "Preflate (diff-based DEFLATE reconstruction)",
                         MethodKind::transform, "Apache-2.0", Availability::not_compiled,
                         "preflate-rs needs a Rust toolchain (Q-2); see L-003");
-        add_unavailable(r, method_id::jpeg_jxl_reserved, "jpeg-jxl", "JPEG XL lossless JPEG transcoding",
-                        MethodKind::transform, "BSD-3-Clause", Availability::not_compiled,
-                        "libjxl not integrated; Brunsli provides lossless JPEG repacking (D-0029, L-016)");
         add_unavailable(r, method_id::mp3_packmp3_reserved, "packmp3", "packMP3", MethodKind::transform,
                         "LGPL-3.0", Availability::excluded_license, "LGPL-3.0 (L-005)");
         add_unavailable(r, method_id::jpeg_packjpg_reserved, "packjpg", "packJPG", MethodKind::transform,

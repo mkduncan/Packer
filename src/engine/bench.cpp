@@ -172,7 +172,9 @@ bool restored_as_reencoding(const stdfs::path& original, const stdfs::path& extr
     const Bytes orig = read(original);
     const Bytes out = read(extracted);
     constexpr std::uint64_t kMax = std::uint64_t{1} << 30;
-    for (auto fn : {&transforms::png_reencode, &transforms::gzip_reencode, &transforms::zstd_reencode}) {
+    for (auto fn : {&transforms::png_reencode, &transforms::gzip_reencode, &transforms::zstd_reencode,
+                    &transforms::bzip2_reencode, &transforms::xz_reencode, &transforms::zip_reencode,
+                    &transforms::webp_reencode, &transforms::jxl_reencode}) {
         if (const auto r = fn(orig, kMax); r && *r == out) {
             bytes += out.size();
             return true;

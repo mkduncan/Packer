@@ -94,12 +94,25 @@ Bytes wav_flac_kat_input();
 // between a few bytes of other data.
 Result<Bytes> bzip2_rebuild_kat_input();
 
-// Inputs of the zstd-rebuild, lz4-rebuild, and xz-rebuild vectors:
-// selftest_plaintext() and its first 1000 bytes encoded as two frames/streams
-// with distinct settings between short ASCII header/trailer bytes.
+// Inputs of the zstd-rebuild, lz4-rebuild, xz-rebuild, brotli-rebuild,
+// snappy-rebuild, lzma-rebuild, and image-filter vectors, plus v2 inputs for
+// deflate-rebuild, wav-flac (AIFF), zstd-rebuild, and xz-rebuild.
+Result<Bytes> deflate_rebuild_v2_kat_input();
 Result<Bytes> zstd_rebuild_kat_input();
+Result<Bytes> zstd_rebuild_v2_kat_input();
 Result<Bytes> lz4_rebuild_kat_input();
 Result<Bytes> xz_rebuild_kat_input();
+Result<Bytes> xz_rebuild_v2_kat_input();
+Result<Bytes> brotli_rebuild_kat_input();
+Result<Bytes> snappy_rebuild_kat_input();
+Result<Bytes> lzma_rebuild_kat_input();
+Bytes image_filter_kat_input();
+Bytes image_filter_v2_kat_input();
+Bytes wav_flac_aiff_kat_input();
+Bytes webp_rebuild_kat_pixels();
+Result<Bytes> webp_rebuild_kat_input();
+Bytes jxl_rebuild_kat_pixels();
+Result<Bytes> jxl_rebuild_kat_input();
 
 // The original of a transform's known-answer vector (fuzz seeds).
 Result<Bytes> transform_known_answer_input(std::string_view transform);

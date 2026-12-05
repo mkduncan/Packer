@@ -58,9 +58,11 @@ TEST(Registry, CapabilityReportCoversIntegrityAndFormat) {
     EXPECT_TRUE(blake && writer && reader);
     EXPECT_TRUE(chunker);
     EXPECT_TRUE(trainer);
-    // Exactly the codecs that read a raw dictionary say so (D-0035).
+    // Exactly the codecs that read a raw dictionary say so (D-0035, D-0086).
     for (const auto& m : Registry::instance().methods())
-        EXPECT_EQ(m.info.raw_dictionary, m.info.key == "zstd" || m.info.key == "lz4") << m.info.key;
+        EXPECT_EQ(m.info.raw_dictionary,
+                  m.info.key == "zstd" || m.info.key == "lz4" || m.info.key == "brotli")
+            << m.info.key;
 }
 
 namespace {

@@ -105,7 +105,17 @@ TEST(Identify, GroupsAndTransformRecommendations) {
     EXPECT_EQ(content_group(find("pe")), "executable");
     EXPECT_EQ(find("pe").recommended_transforms, (std::vector<std::string>{"bcj2-x86", "bcj-x86"}));
     EXPECT_EQ(content_group(find("jpeg")), "compressed");
-    EXPECT_EQ(find("jpeg").recommended_transforms, std::vector<std::string>{"jpeg-recompress"});
+    EXPECT_EQ(find("jpeg").recommended_transforms, (std::vector<std::string>{"jpeg-recompress", "jpeg-jxl"}));
+    EXPECT_TRUE(find("webp").recommended_transforms.empty()); // lossy VP8 sample
+    {
+        const Bytes vp8l{'R', 'I', 'F', 'F', 16, 0, 0, 0, 'W', 'E', 'B', 'P', 'V', 'P', '8', 'L',
+                         4,   0,   0,   0,   0x2F, 0, 0, 0};
+        EXPECT_EQ(classify(vp8l, vp8l.size(), "sprite.webp").recommended_transforms,
+                  std::vector<std::string>{"webp-recompress"});
+        const Bytes jxl_cs{0xFF, 0x0A, 0x00, 0x10, 0x00, 0x00};
+        EXPECT_EQ(classify(jxl_cs, jxl_cs.size(), "sprite.jxl").recommended_transforms,
+                  std::vector<std::string>{"jxl-recompress"});
+    }
     EXPECT_EQ(content_group(find("json")), "text");
     EXPECT_EQ(content_group(find("sqlite")), "binary");
     EXPECT_EQ(content_group(find("coff")), "object");
@@ -119,7 +129,8 @@ TEST(Identify, GroupsAndTransformRecommendations) {
     EXPECT_EQ(find("lz4").recommended_transforms, std::vector<std::string>{"lz4-recompress"});
     EXPECT_EQ(find("wav").recommended_transforms, (std::vector<std::string>{"wav-flac", "delta"}));
     EXPECT_EQ(transform_status("wav-flac"), "available (WAVE PCM audio as FLAC (libFLAC 1.5.0))");
-    EXPECT_EQ(transform_status("deflate-recompress"), "available (DEFLATE reconstruction (zlib 1.3.1))");
+    EXPECT_EQ(transform_status("deflate-recompress"),
+              "available (DEFLATE reconstruction (zlib 1.3.1, libdeflate 1.24, Zopfli 1.0.3))");
     EXPECT_EQ(transform_status("bzip2-recompress"), "available (bzip2 reconstruction (libbzip2 1.0.8))");
     EXPECT_EQ(transform_status("zstd-recompress"), "available (Zstandard reconstruction (zstd 1.6.0))");
     EXPECT_EQ(transform_status("lz4-recompress"), "available (LZ4 frame reconstruction (lz4 1.10.0))");

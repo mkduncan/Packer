@@ -725,7 +725,8 @@ TEST(Optimizer, NumericFilterIsChosenForFixedWidthIntegers) {
     auto r = optimize_block(raw, lane("binary"), cfg_for(smallest()), {});
     ASSERT_TRUE(r) << r.error().message;
     const std::string& c = r->decision.chosen;
-    EXPECT_TRUE(c.starts_with("delta(") || c.starts_with("delta-of-delta(") || c.starts_with("byte-shuffle("))
+    EXPECT_TRUE(c.starts_with("delta(") || c.starts_with("delta-of-delta(") || c.starts_with("int-delta(") ||
+                c.starts_with("xor-delta(") || c.starts_with("byte-shuffle("))
         << c << ": " << r->decision.reason;
     expect_decodes(raw, *r);
 
@@ -775,7 +776,8 @@ TEST(Optimizer, FilterChainsRoundTripThroughArchives) {
     bool bcj = false, numeric = false;
     for (const auto& d : c->decisions) {
         bcj = bcj || d.chosen.starts_with("bcj-x86 + ");
-        numeric = numeric || d.chosen.starts_with("delta") || d.chosen.starts_with("byte-shuffle");
+        numeric = numeric || d.chosen.starts_with("delta") || d.chosen.starts_with("int-delta") ||
+                  d.chosen.starts_with("xor-delta") || d.chosen.starts_with("byte-shuffle");
     }
     EXPECT_TRUE(bcj);
     EXPECT_TRUE(numeric);

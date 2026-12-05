@@ -1,10 +1,12 @@
 # Packer user manual
 
-Packer is a lossless archiver and repacker for Windows. It inspects what you
+Packer is a lossless archiver and repacker. It inspects what you
 give it, undoes compression layers it can rebuild bit for bit (DEFLATE in ZIP,
-PNG, and gzip; Zstandard, LZ4, XZ, and bzip2 streams and embedded asset
-containers; JPEG images via Brunsli; PCM WAVE audio via FLAC; TAR and `.deb`
-packages), removes duplicated content across files and inside containers, and
+PNG, and gzip across zlib, libdeflate, and Zopfli; Zstandard, LZ4, XZ, bzip2,
+Brotli, Snappy framed, lzip, and `.lzma` streams and embedded asset containers;
+JPEG images via Brunsli; PNG and BMP/TGA/PGM/PPM rasters via MED and JPEG-LS;
+PCM WAVE and AIFF/AIFC audio via FLAC; TAR, ZIP/ZIP64, CPIO, ISO 9660, `.deb`,
+RPM, `.pak`, `.wad`, and `.pck` packages), removes duplicated content across files and inside containers, and
 picks the codec and filter pipeline that makes each solid block smallest
 within your time and memory limits. Every archive it writes is read back and
 checked before it is kept, and every file it extracts is checked against the
@@ -83,8 +85,10 @@ Packer never opens network connections.
   extraction gives back the exact same bytes, names, times, attributes,
   alternate data streams, sparse regions, and links that were archived.
   Opt-in content fidelity (`--set optimization.fidelity=content`) allows
-  non-standard PNG, single-member `.gz`, and single-frame `.zst` files to be
-  re-encoded into smaller equivalent files with identical decoded content,
+  non-standard PNG, single-member `.gz`, single-frame `.zst`, single-stream
+  `.bz2`, single-stream `.xz`, single-volume ZIP/JAR/OOXML/EPUB/ODF, lossless
+  `.webp`, and lossless `.jxl` files
+  to be re-encoded into smaller equivalent files with identical decoded content,
   recording the original size and digest on each re-encoded entry. Security
   descriptors are restored only when you ask.
 

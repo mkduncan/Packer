@@ -79,13 +79,23 @@ Bytes zeros(std::size_t n, std::uint32_t marker) {
     return b;
 }
 
-// A gzip member whose DEFLATE data comes from libdeflate level 12, which
-// zlib does not reproduce.
+// A gzip member whose DEFLATE data has a mid-stream Z_SYNC_FLUSH, which
+// single-pass encoders do not reproduce.
 Bytes foreign_gzip(const Bytes& data) {
-    libdeflate_compressor* c = libdeflate_alloc_compressor(12);
-    Bytes body(libdeflate_deflate_compress_bound(c, data.size()));
-    body.resize(libdeflate_deflate_compress(c, data.data(), data.size(), body.data(), body.size()));
-    libdeflate_free_compressor(c);
+    z_stream zs{};
+    EXPECT_EQ(deflateInit2(&zs, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY), Z_OK);
+    Bytes body(data.size() + data.size() / 16 + 1024);
+    const std::size_t half = data.size() / 2;
+    zs.next_in = const_cast<Bytef*>(data.data());
+    zs.avail_in = static_cast<uInt>(half);
+    zs.next_out = body.data();
+    zs.avail_out = static_cast<uInt>(body.size());
+    EXPECT_EQ(deflate(&zs, Z_SYNC_FLUSH), Z_OK);
+    zs.next_in = const_cast<Bytef*>(data.data() + half);
+    zs.avail_in = static_cast<uInt>(data.size() - half);
+    EXPECT_EQ(deflate(&zs, Z_FINISH), Z_STREAM_END);
+    body.resize(body.size() - zs.avail_out);
+    deflateEnd(&zs);
     Bytes g{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 2, 3};
     g.insert(g.end(), body.begin(), body.end());
     le32(g, crc(data));

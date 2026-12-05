@@ -26,6 +26,10 @@ set(_packer_license_flac COPYING.Xiph)          # libFLAC (the tools are GPL)
 set(_packer_license_blake3 LICENSE_CC0)         # CC0-1.0 branch of CC0-1.0 OR Apache-2.0
 set(_packer_license_xxhash LICENSE)
 set(_packer_license_charls LICENSE.md)           # BSD-3-Clause
+set(_packer_license_libwebp COPYING)             # BSD-3-Clause
+set(_packer_license_highway LICENSE)             # Apache-2.0 OR BSD-3-Clause
+set(_packer_license_skcms LICENSE)               # BSD-3-Clause
+set(_packer_license_libjxl LICENSE)              # BSD-3-Clause
 set(_packer_license_libsodium LICENSE)          # ISC
 set(_packer_license_nlohmann_json LICENSE.MIT)
 set(_packer_license_sdl3 LICENSE.txt)

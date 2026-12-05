@@ -118,6 +118,11 @@ std::vector<std::pair<std::string, std::string>> metadata_lines(const Index& x, 
         const std::string what = m.content_origin->kind == 1   ? "PNG image data deflated again"
                                  : m.content_origin->kind == 2 ? "gzip stream deflated again"
                                  : m.content_origin->kind == 3 ? "Zstandard frame compressed again"
+                                 : m.content_origin->kind == 4 ? "bzip2 stream compressed again"
+                                 : m.content_origin->kind == 5 ? "xz stream compressed again"
+                                 : m.content_origin->kind == 6 ? "ZIP DEFLATE entries deflated again"
+                                 : m.content_origin->kind == 7 ? "WebP lossless image compressed again"
+                                 : m.content_origin->kind == 8 ? "JPEG XL lossless image compressed again"
                                                                : "unknown kind " + std::to_string(m.content_origin->kind);
         v.emplace_back("re-encoded", std::format("{}; the original was {} bytes, BLAKE3 {}", what,
                                                  m.content_origin->size, to_hex(m.content_origin->digest)));

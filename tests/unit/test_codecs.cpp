@@ -619,3 +619,70 @@ TEST(Lzma2, SevenZipEncoderWritesAStreamLiblzmaDecodes) {
     EXPECT_EQ(alts[0][enc], 1);
     EXPECT_EQ(alts[0][extreme], 1);
 }
+
+TEST(Lzma, LiblzmaAndSdkEncodersAndWordAlignedContextRoundTrip) {
+    const MethodEntry* e = Registry::instance().find("lzma");
+    ASSERT_NE(e, nullptr);
+    const std::size_t enc = *param_index(e->info, "encoder");
+    const std::size_t lc = *param_index(e->info, "lc");
+    const std::size_t lp = *param_index(e->info, "lp");
+    const std::size_t pb = *param_index(e->info, "pb");
+    const Bytes in = text_bytes(200000, 31);
+    ParamValues p = default_params(e->info);
+    auto by_liblzma = e->block->encode(in, p, {});
+    p[enc] = 1;
+    auto by_sdk = e->block->encode(in, p, {});
+    ASSERT_TRUE(by_liblzma && by_sdk);
+    EXPECT_EQ(Bytes(by_liblzma->begin(), by_liblzma->begin() + 5), Bytes(by_sdk->begin(), by_sdk->begin() + 5));
+    for (const std::int64_t recorded : {0, 1}) {
+        p[enc] = recorded;
+        Bytes out(in.size());
+        ASSERT_TRUE(e->block->decode(*by_sdk, out, p, {}));
+        EXPECT_EQ(out, in);
+    }
+    // Word-aligned context (lc=0, lp=2, pb=2) on 4-byte records, and lc + lp > 4 rejection.
+    ParamValues aligned = default_params(e->info);
+    aligned[lc] = 0;
+    aligned[lp] = 2;
+    aligned[pb] = 2;
+    expect_round_trip(*e->block, in, aligned);
+    aligned[enc] = 1;
+    expect_round_trip(*e->block, in, aligned);
+    ParamValues invalid = default_params(e->info);
+    invalid[lc] = 3;
+    invalid[lp] = 2; // lc + lp == 5 > 4
+    EXPECT_FALSE(e->block->check_params(invalid));
+    EXPECT_EQ(e->block->alternatives(default_params(e->info)).size(), 2u);
+}
+
+TEST(Brotli, RawDictionaryAndLargeWindowRoundTrip) {
+    const auto& br = codecs::brotli();
+    const Bytes base = random_bytes(32768, 41); // incompressible without the dictionary
+    Bytes in = base;
+    in[1000] ^= 1;
+    const ByteSpan deps[] = {ByteSpan(base)};
+    BlockContext ctx;
+    ctx.dependencies = deps;
+    ParamValues p = {9, 22, 0};
+    auto without = br.encode(in, p, {});
+    auto enc = br.encode(in, p, ctx);
+    ASSERT_TRUE(without && enc);
+    EXPECT_GT(without->size(), 32768u);
+    EXPECT_LT(enc->size(), 1024u);
+    Bytes out(in.size());
+    ASSERT_TRUE(br.decode(*enc, out, p, ctx));
+    EXPECT_EQ(out, in);
+    // Without the dictionary the stream fails verification/decoding.
+    Bytes bad(in.size(), 0);
+    if (br.decode(*enc, bad, p, {})) EXPECT_NE(bad, in);
+
+    // Large Window Brotli (lgwin = 26 > 24).
+    const Bytes large_in = text_bytes(120000, 42);
+    ParamValues lw = {4, 26, 0};
+    expect_round_trip(br, large_in, lw);
+    // Decoding a large-window stream when parameters only allow lgwin=22 is rejected.
+    auto lw_enc = br.encode(large_in, lw, {});
+    ASSERT_TRUE(lw_enc);
+    Bytes lw_out(large_in.size());
+    EXPECT_FALSE(br.decode(*lw_enc, lw_out, p, {}));
+}

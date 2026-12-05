@@ -1,12 +1,14 @@
 #include "engine/optimizer.hpp"
 
 #include "engine/policy.hpp"
+#include "engine/progress.hpp"
 
 #include "analysis/identify.hpp"
 #include "archive/format.hpp"
 #include "filesystem/scan.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <format>
 #include <future>
@@ -21,7 +23,8 @@ SpeedModel modeled_speed(std::string_view k, const ParamValues& p) {
     const std::int64_t lv = p.empty() ? 0 : p[0];
     if (k == "store") return {4000, 8000};
     if (k == "bit-shuffle") return {400, 400};
-    if (k == "delta" || k == "delta-of-delta" || k == "byte-shuffle" || k == "rle" || k.starts_with("bcj-"))
+    if (k == "delta" || k == "xor-delta" || k == "int-delta" || k == "delta-of-delta" || k == "byte-shuffle" ||
+        k == "endian-swap" || k == "rle" || k.starts_with("bcj-"))
         return {1500, 1500};
     if (k == "lz4") return lv >= 3 ? SpeedModel{40, 3500} : SpeedModel{550, 3500};
     if (k == "snappy") return {450, 1500};
@@ -38,7 +41,8 @@ SpeedModel modeled_speed(std::string_view k, const ParamValues& p) {
     if (k == "zopfli") return {0.35 * 15.0 / static_cast<double>(std::max<std::int64_t>(1, lv)), 650};
     if (k == "lzfse") return {35, 400};
     if (k == "brotli") return lv <= 4 ? SpeedModel{120, 400} : lv <= 9 ? SpeedModel{18, 420} : SpeedModel{1, 400};
-    if (k == "lzma2") return lv <= 3 ? SpeedModel{18, 90} : lv <= 6 ? SpeedModel{3.5, 100} : SpeedModel{2.5, 100};
+    if (k == "lzma2" || k == "lzma")
+        return lv <= 3 ? SpeedModel{18, 90} : lv <= 6 ? SpeedModel{3.5, 100} : SpeedModel{2.5, 100};
     if (k == "bzip2") return {15, 45};
     if (k == "bsc") return {22, 28};
     if (k == "ppmd") return {9, 8};
@@ -71,7 +75,7 @@ double typical_size_factor(std::string_view k, const ParamValues& p) {
     if (k == "zopfli") return 1.07;
     if (k == "zstd") return lv <= 3 ? 1.08 : lv <= 9 ? 1.0 : lv <= 19 ? 0.93 : 0.9;
     if (k == "brotli") return lv <= 4 ? 1.05 : lv <= 9 ? 0.95 : 0.88;
-    if (k == "lzma2") return lv <= 3 ? 0.92 : 0.86;
+    if (k == "lzma2" || k == "lzma") return lv <= 3 ? 0.92 : 0.86;
     if (k == "bzip2") return 0.92;
     if (k == "bsc" || k == "ppmd") return 0.8;
     if (k == "kanzi")
@@ -120,18 +124,18 @@ Stage stage_for(const MethodInfo& info, const ParamValues& p, std::uint64_t raw_
 // Content-group preference: the order in which codecs are tried and kept
 // when max_candidates truncates the list.
 std::span<const std::string_view> preference(std::string_view lane) {
-    static constexpr std::string_view text[] = {"ppmd",    "bsc",       "lzma2",  "kanzi",  "brotli",
-                                                "zstd",    "bzip2",     "zpaq",   "zopfli", "deflate64",
-                                                "deflate", "lzfse",     "lz4",    "snappy"};
-    static constexpr std::string_view exe[] = {"lzma2",   "zstd",      "brotli", "bsc",    "kanzi",
-                                               "zpaq",    "zopfli",    "deflate64", "deflate", "lzfse",
-                                               "lz4",     "snappy",    "ppmd",   "bzip2"};
+    static constexpr std::string_view text[] = {"ppmd",    "bsc",       "lzma2",  "lzma",   "kanzi",
+                                                "brotli",  "zstd",      "bzip2",  "zpaq",   "zopfli",
+                                                "deflate64", "deflate", "lzfse",  "lz4",    "snappy"};
+    static constexpr std::string_view exe[] = {"lzma2",   "lzma",      "zstd",   "brotli", "bsc",
+                                               "kanzi",   "zpaq",      "zopfli", "deflate64", "deflate",
+                                               "lzfse",   "lz4",       "snappy", "ppmd",   "bzip2"};
     static constexpr std::string_view packed[] = {"lz4",     "zstd",   "snappy", "lzfse",     "deflate",
-                                                  "deflate64", "brotli", "lzma2",  "bzip2",     "bsc",
-                                                  "ppmd",    "kanzi",  "zpaq",   "zopfli"};
-    static constexpr std::string_view general[] = {"lzma2",   "zstd",      "bsc",    "ppmd",   "kanzi",
-                                                   "brotli",  "zpaq",      "bzip2",  "zopfli", "deflate64",
-                                                   "deflate", "lzfse",     "lz4",    "snappy"};
+                                                  "deflate64", "brotli", "lzma2", "lzma",     "bzip2",
+                                                  "bsc",     "ppmd",   "kanzi",  "zpaq",      "zopfli"};
+    static constexpr std::string_view general[] = {"lzma2",   "lzma",      "zstd",   "bsc",    "ppmd",
+                                                   "kanzi",   "brotli",    "zpaq",   "bzip2",  "zopfli",
+                                                   "deflate64", "deflate", "lzfse",  "lz4",    "snappy"};
     if (lane == "text") return text;
     if (lane == "executable" || lane == "object") return exe;
     if (lane == "compressed") return packed;
@@ -259,6 +263,8 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
             if (best && best->gain >= 0.3) scored.push_back(std::move(*best));
         };
         consider("delta", {1, 2, 3, 4, 8});
+        consider("xor-delta", {4, 8, 16});
+        consider("int-delta", {2, 4, 8});
         consider("delta-of-delta", {1, 2, 4, 8});
         consider("byte-shuffle", {2, 4, 8});
         std::stable_sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.gain > b.gain; });
@@ -437,6 +443,12 @@ OptimizerConfig make_optimizer_config(const config::Profile& p, bool determinist
     return c;
 }
 
+bool soft_deadline_passed(const OptimizerConfig& cfg) noexcept {
+    if (cfg.deterministic || !cfg.soft_deadline) return false;
+    const auto paused = cfg.progress ? cfg.progress->paused_duration() : std::chrono::nanoseconds{0};
+    return Clock::now() - paused >= *cfg.soft_deadline;
+}
+
 std::string objective_formula(const OptimizerConfig& c) {
     using O = config::Objective;
     switch (c.objective) {
@@ -503,8 +515,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     };
     auto deadline_passed = [&] {
         if (cfg.deterministic) return false;
+        if (soft_deadline_passed(cfg)) return true;
         const auto now = Clock::now();
-        if (cfg.soft_deadline && now >= *cfg.soft_deadline) return true;
         return cfg.candidate_deadline_ms != 0 && now - t0 >= std::chrono::milliseconds(cfg.candidate_deadline_ms);
     };
     auto estimate = [&](Trial& t) {
@@ -546,6 +558,16 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     auto admit = [&](const MethodEntry* e, ParamValues params, std::string note,
                      const FilterChoice* filter = nullptr) -> std::optional<Trial> {
         const BlockMethod& m = *e->block;
+        if (e->info.key == "zstd" && params.size() >= 2 && params[1] >= 18 && raw.size() <= (256u << 10)) {
+            params[1] = 0;
+        } else if (e->info.key == "brotli" && params.size() >= 2 && params[1] > 22) {
+            const std::int64_t fit = raw.size() <= (1ull << 22)
+                                         ? 22
+                                         : static_cast<std::int64_t>(std::bit_width(raw.size() - 1));
+            if (fit < params[1]) params[1] = fit;
+        } else if (e->info.key == "ppmd" && params.size() >= 2 && params[1] > 16 && raw.size() <= (4u << 20)) {
+            params[1] = 16;
+        }
         CandidateResult r;
         const std::string prefix = filter ? describe_method(filter->method->info, filter->params) + " + " : "";
         r.method = prefix + describe_method(e->info, params);
@@ -620,14 +642,18 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         if (cfg.max_decode_memory && t.r.decode_memory + dict_bytes.size() > cfg.max_decode_memory) return std::nullopt;
         t.dict = true;
         std::string note;
-        if (delta) {
+        if (delta || t.method->info.key == "brotli") {
             const BlockMethod& m = *t.method->block;
             ParamValues q = m.reach_dependency(t.params, raw.size(), dict_bytes.size());
             if (q != t.params &&
                 (!cfg.max_dictionary || m.dictionary_size(q, raw.size() + dict_bytes.size()) <= cfg.max_dictionary)) {
-                t.params = std::move(q);
-                t.r.method = describe_method(t.method->info, t.params);
-                note = "; window widened to reach it";
+                const std::uint64_t mem = m.decode_memory(q, raw.size());
+                if (!cfg.max_decode_memory || mem + dict_bytes.size() <= cfg.max_decode_memory) {
+                    t.params = std::move(q);
+                    t.r.decode_memory = mem;
+                    t.r.method = describe_method(t.method->info, t.params);
+                    if (delta) note = "; window widened to reach it";
+                }
             }
         }
         t.r.method += delta ? " + delta base" : " + dictionary";

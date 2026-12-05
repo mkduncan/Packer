@@ -4124,3 +4124,123 @@ decision gets a new entry that supersedes the old one.
   `fast.Identify.GroupsAndTransformRecommendations`,
   `full.Fuzz.GenerateSeeds`, `full.Fuzz.transform.Replay`,
   `full.Fuzz.archive.Replay`.
+
+## D-0086 Expanded codecs, reversible filters, stream rebuilders v2, media transforms, container splitters, and engine limitation fixes (post-release)
+
+- **Question:** How can Packer resolve as many remaining precompression,
+  codec, filter, container-repacking, dictionary/delta/dedup, and engine
+  limitations (`L-001`, `L-003`, `L-007`, `L-014`, `L-015`, `L-017`, `L-018`,
+  `L-020`, `L-021`, `L-022`, `L-024`) as possible while keeping all 91
+  `format-1.0` and `format-1.1` reference archives, all existing self-test
+  vectors, static linkage (24 pinned libraries), and default
+  `optimization.fidelity = "bytes"` bit-exactness intact?
+- **Decision:**
+  - **New block codec & six reversible block filters**:
+    - `lzma` (`0x0010`, version 1): raw LZMA1 block codec exposing independent
+      `lc` (`0..4`), `lp` (`0..4`, `lc + lp <= 4`), and `pb` (`0..4`) context
+      bits via both `liblzma` and 7-Zip's `LzmaEnc`, with Stage 5 parameter
+      exploration testing `(lc=0, lp=2, pb=2)` on word-aligned binary/RISC
+      blocks.
+    - `xor-delta` (`0x004A`, stride `1..256`), `int-delta` (`0x004B`,
+      little-endian 16/32/64-bit integer delta), `bcj-ppc` (`0x004C`, PowerPC),
+      `bcj-sparc` (`0x004D`, SPARC), `bcj-ia64` (`0x004E`, IA-64), and
+      `endian-swap` (`0x004F`, 16/32/64-bit byte-order reversal), wired into
+      ELF/Mach-O/PE architecture hints and Stage 6 optimizer candidate chains.
+  - **Brotli raw dictionaries, Large Window Brotli, dedup reach, and delta**:
+    - `brotli` (`0x0003`) gains `raw_dictionary = true`
+      (`BrotliEncoderPrepareDictionary` / `BrotliDecoderAttachDictionary`,
+      raising internal quality to `max(5, quality)` when a dictionary is
+      attached) and Large Window Brotli (`lgwin` `10..30`, up to 1 GiB).
+    - `Maximum` (`lgwin = 26`, 64 MiB) and `Extreme` (`lgwin = 28`, 256 MiB)
+      reach their entire solid blocks (`L-022`).
+    - `dictionary_gain` checks rival non-dictionary codecs on lane samples, and
+      `analyze_inputs` models per-lane dictionary savings (`L-020`).
+    - Delta coding supports `brotli` alongside `zstd` and enforces a solid-seal
+      margin before sealing an open block early (`L-021`).
+  - **Upgraded v2 stream rebuilders & four new stream transforms**:
+    - `deflate-rebuild` (`0x0080`, version 2): adds `Z_HUFFMAN_ONLY` / `Z_RLE` /
+      `Z_FIXED`, `libdeflate 1.24` (`levels 1..12`), and `Zopfli 1.0.3`
+      (`5`/`15` iterations up to 64 KiB) (`L-003`).
+    - `zstd-rebuild` (`0x008B`, version 2): reconstructs custom `windowLog`
+      (`10..29`) and `LDM` frames (`L-015`).
+    - `xz-rebuild` (`0x008D`, version 2): parses `.xz` Block Headers via
+      `lzma_block_header_decode` to reconstruct `BCJ` (`0x04..0x0B`), `Delta`
+      (`0x03`), custom `dict_size`, and both streaming and buffered Block
+      Headers (`L-015`).
+    - `brotli-rebuild` (`0x008E`, version 1, pinned `brotli 1.2.1`): standard
+      and Large Window `.br` stream reconstruction across qualities `0..11`,
+      modes `0..2`, and one-shot vs. streamed `SIZE_HINT`.
+    - `snappy-rebuild` (`0x008F`, version 1, pinned `snappy 1.3.1`): framed
+      Snappy (`FF 06 00 00 "sNaPpY"`) reconstruction with Castagnoli CRC-32C
+      verification, levels 1 & 2, and uniform or per-chunk descriptor tables.
+    - `lzma-rebuild` (`0x0090`, version 1, pinned `liblzma 5.8.4`): `.lz`
+      (`lzip` v1), standalone `.lzma` (`LZMA_Alone` known/unknown size, with or
+      without EOPM), and ZIP method 14 LZMA reconstruction.
+    - `image-filter` (`0x0091`, version 1, public): lossless 2D MED + green
+      subtraction or CharLS JPEG-LS decorrelation for uncompressed 8/24/32-bit
+      BMP, Truevision TGA (v1 & v2), and Netpbm binary PGM (`P5`) / PPM (`P6`).
+    - `wav-flac` (`0x008A`, version 2, public): adds lossless AIFF and
+      uncompressed AIFC (`NONE`, `twos`, `sowt`, `raw `) 8/16/24/32-bit PCM.
+  - **Expanded container decomposition & content-fidelity re-encoding**:
+    - `container-split` (`0x0086`) splits **ZIP64** (`0x06064B50` +
+      `0x07064B50` + `0x0001`), **PAX/GNU TAR**, **SVR4 CPIO** (`070701` /
+      `070702`), **ISO 9660** (Primary & Joliet directory trees with cycle
+      guards), **Quake `.pak`**, **Doom `.wad`**, and **Godot `.pck`** v1/v2
+      (`L-018`).
+    - Opt-in `optimization.fidelity = "content"` adds `bzip2_reencode` (kind 4),
+      `xz_reencode` (kind 5), and `zip_reencode` (kind 6, including streaming
+      bit-3 data descriptors) with `ContentOrigin` provenance in record 14.
+  - **POSIX & engine fixes**:
+    - POSIX sparse capture (`SEEK_DATA`/`SEEK_HOLE`) and restoration (`L-007`),
+      `TransformContext::expired()` item-deadline polling inside stream
+      rebuilders (`L-017`), `Progress::paused_duration()` excluded from time
+      budgets (`L-024`), net extra index descriptor cost in
+      `Decomposer::recorded` (`L-014`), and enforced Linux CI in
+      `.github/workflows/ci.yml` (`L-001`).
+- **Tests:** `fast.Filters.*`, `fast.Codecs/EveryCodec.*`, `fast.WavFlac.*`,
+  `fast.DeflateRebuild.*`, `fast.StreamRebuilders.*`, `fast.ImageFilter.*`,
+  `fast.ContainerSplit.*`, `fast.Decomposition.*`, `fast.Selftest.*`,
+  `full.Fuzz.*`.
+
+## D-0087 WebP and JPEG XL lossless encoding, decoding, and stream reconstruction (2026-12-04)
+
+- **Context:** Users requested full lossless WebP (`VP8L`, RFC 9649) and JPEG XL
+  (ISO/IEC 18181) encoding and decoding support, as well as resolution of `L-016`
+  (standardized JPEG lossless transcoding usable in `Archive Preservation`).
+- **Dependencies integrated (`dependencies/manifest.cmake`):**
+  - `libwebp` 1.6.0 (`BSD-3-Clause`, `SHA256: 93a852c2...`), built statically with
+    a fixed `webp/config.h` (`WEBP_HAVE_SSE2=1` on x86-64) so `clang-cl`, `MSVC`,
+    and `GCC` emit bit-identical `VP8L` bitstreams.
+  - `highway` 1.4.0 (`Apache-2.0`, `SHA256: e72241ac...`), built with
+    `HWY_COMPILE_ONLY_STATIC` and `HWY_BASELINE_TARGETS=HWY_SSE2` on x86-64 for
+    cross-compiler determinism.
+  - `skcms` `2025.09.16` (`BSD-3-Clause`, `SHA256: 9bb4b5bb...`), baseline color
+    transforms only (`SKCMS_DISABLE_HSW`, `SKCMS_DISABLE_SKX`).
+  - `libjxl` 0.13.0 (`BSD-3-Clause` + patent grant, `SHA256: 24d18c9a...`),
+    reusing Packer's static `brotli`, `highway`, and `skcms`, with bounded
+    `JxlMemoryManager` allocation caps (`CappedAllocator`).
+- **Transforms and re-encoders added:**
+  - **`jpeg-jxl` (`0x0083`, version 1, `stable_public_format = true`, supersedes
+    `D-0029` and resolves `L-016`):** transcodes Huffman-coded JPEGs into
+    ISO/IEC 18181 JPEG XL containers carrying the `jBRD` bitstream
+    reconstruction box and restores the original JPEG byte-for-byte. Allowed in
+    `Archive Preservation`.
+  - **`webp-rebuild` (`0x0092`, version 1, pinned `libwebp 1.6.0`):** bit-exact
+    lossless `VP8L` stream reconstruction across presets `0..9` (plus default
+    `method=4, quality=75`) and `exact = 0/1`, supporting both simple
+    `RIFF WEBP VP8L` and extended `VP8X` + `ICCP`/`EXIF`/`XMP ` containers and
+    routing decoded RGBA pixels via a raster hint to `image-filter` v2.
+  - **`jxl-rebuild` (`0x0093`, version 1, pinned `libjxl 0.13.0`):** bit-exact
+    lossless Modular stream reconstruction across bare `FF 0A` codestreams and
+    ISOBMFF `JXL ` containers (`8`/`16`-bit, `1..4` channels, efforts `1..7`),
+    routing `effort < 7` pixel buffers to `image-filter` v2.
+  - **`image-filter` (`0x0091`, upgraded to version 2, public):** adds
+    `pred_webp_lossless = 3` (`VP8L`), `pred_jxl_lossless = 4` (8-bit Modular),
+    `pred_jxl_lossless_16le = 5` (16-bit Modular + 16-bit PNM `P5`/`P6`), and
+    hinted raw raster buffers while keeping v1 inverse compatibility.
+  - **Content-fidelity re-encoders (`webp_reencode` kind 7, `jxl_reencode`
+    kind 8):** opt-in canonicalization for non-preset lossless `.webp` and
+    `.jxl` files with provenance in metadata record 14.
+- **Tests:** `fast.JpegJxl.*`, `fast.WebpRebuild.*`, `fast.JxlRebuild.*`,
+  `fast.ImageFilterV2.*`, `fast.ContentFidelityWebpJxl.*`, `fast.Selftest.*`,
+  `full.Deps.StaticLinkProbe` (`23/23`), `full.StaticLink.NoDuplicateSymbols`.

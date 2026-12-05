@@ -686,6 +686,7 @@ std::vector<Profile> builtin_profiles() {
     // measured executables by -0.6% to +0.5%, so Balanced keeps the bcj-x86
     // filter alone (D-0056).
     v.back().transforms["bcj2-x86"] = false;
+    v.back().transforms["jpeg-jxl"] = false;
     // A window as large as the block: level 9 alone picks 4 MiB for a 32 MiB
     // block. 2^27 is the largest window a zstd decoder accepts by default
     // (D-0076).
@@ -700,22 +701,29 @@ std::vector<Profile> builtin_profiles() {
                              {"ppmd", "order", 8}},
                             true, false, 64, true));
     // Similar streams in earlier blocks are delta-coded; within a block the
-    // long codec histories find them (D-0036).
+    // long codec histories cover the full 64 MiB solid block (D-0036, D-0086).
+    v.back().codecs["zstd"].params["window_log"] = 26;
+    v.back().codecs["brotli"].params["lgwin"] = 26;
+    v.back().codecs["ppmd"].params["memory_mib"] = 64;
     v.back().deduplication.similarity_detection = true;
     v.push_back(materialize("Extreme",
                             "Permits much higher processing cost: specialized high-ratio codecs within resource budgets.",
                             Objective::minimize_size, 3,
                             {{"zstd", "level", 22},
                              {"lzma2", "preset", 9},
+                             {"lzma", "preset", 9},
                              {"brotli", "quality", 11},
                              {"bsc", "", 0},
                              {"ppmd", "order", 16},
                              {"zpaq", "level", 5}},
                             true, false, 256, true));
     // Match windows cover the full 256 MiB solid block (preset 9 defaults to
-    // 64 MiB and zstd level 22 to 128 MiB; D-0082).
+    // 64 MiB and zstd level 22 to 128 MiB; D-0082, D-0086).
     v.back().codecs["lzma2"].params["dict_log"] = 28;
+    v.back().codecs["lzma"].params["dict_log"] = 28;
     v.back().codecs["zstd"].params["window_log"] = 28;
+    v.back().codecs["brotli"].params["lgwin"] = 28;
+    v.back().codecs["ppmd"].params["memory_mib"] = 256;
     v.back().deduplication.similarity_detection = true;
     v.push_back(materialize("Archive Preservation",
                             "Long-term decode compatibility: only stable, publicly specified formats with independent "

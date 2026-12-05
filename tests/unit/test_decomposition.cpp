@@ -10,6 +10,8 @@
 #include "engine/create.hpp"
 #include "engine/extract.hpp"
 #include "engine/verify.hpp"
+#include "registry/method_ids.hpp"
+#include "registry/registry.hpp"
 #include "transforms/transforms.hpp"
 
 #include <gtest/gtest.h>
@@ -577,4 +579,493 @@ TEST(Decomposition, AnalyzeEstimatesTheDecomposedArchive) {
     EXPECT_GE(e.size_high, c->archive_bytes);
     EXPECT_LT(std::abs(static_cast<double>(e.size_expected) - static_cast<double>(c->archive_bytes)), 512.0)
         << e.size_expected << " vs " << c->archive_bytes;
+}
+
+// ---- Expanded container formats & ImageFilter -------------------------------
+
+namespace {
+
+void put_le16_b(Bytes& b, std::uint16_t v) {
+    b.push_back(static_cast<std::uint8_t>(v));
+    b.push_back(static_cast<std::uint8_t>(v >> 8));
+}
+void put_le32_b(Bytes& b, std::uint32_t v) {
+    for (int i = 0; i < 4; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+}
+void put_le64_b(Bytes& b, std::uint64_t v) {
+    for (int i = 0; i < 8; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+}
+void put_both16(Bytes& b, std::uint16_t v) {
+    put_le16_b(b, v);
+    b.push_back(static_cast<std::uint8_t>(v >> 8));
+    b.push_back(static_cast<std::uint8_t>(v));
+}
+void put_both32(Bytes& b, std::uint32_t v) {
+    put_le32_b(b, v);
+    for (int i = 3; i >= 0; --i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+}
+
+Bytes make_bmp(std::uint32_t w, std::uint32_t h, std::uint16_t bpp, bool noisy = false) {
+    const std::uint32_t ch = bpp / 8;
+    const std::uint32_t rb = w * ch, stride = (rb + 3) & ~3u;
+    const std::uint32_t pal = bpp == 8 ? 1024u : 0u;
+    Bytes out{'B', 'M'};
+    put_le32_b(out, 54 + pal + stride * h);
+    put_le32_b(out, 0);
+    put_le32_b(out, 54 + pal);
+    put_le32_b(out, 40);
+    put_le32_b(out, w);
+    put_le32_b(out, h);
+    put_le16_b(out, 1);
+    put_le16_b(out, bpp);
+    put_le32_b(out, 0);
+    put_le32_b(out, stride * h);
+    put_le32_b(out, 2835);
+    put_le32_b(out, 2835);
+    put_le32_b(out, bpp == 8 ? 256 : 0);
+    put_le32_b(out, 0);
+    for (std::uint32_t i = 0; i < pal / 4; ++i) {
+        out.insert(out.end(), {static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(i), 0});
+    }
+    std::uint32_t rng = 99991;
+    for (std::uint32_t y = 0; y < h; ++y) {
+        for (std::uint32_t x = 0; x < w; ++x) {
+            for (std::uint32_t c = 0; c < ch; ++c) {
+                rng = rng * 1664525u + 1013904223u;
+                const std::uint8_t v = noisy ? static_cast<std::uint8_t>(rng >> 24)
+                                             : static_cast<std::uint8_t>(25 * c + 4 * x + 3 * y + ((rng >> 24) & 3));
+                out.push_back(v);
+            }
+        }
+        for (std::uint32_t p = rb; p < stride; ++p) out.push_back(static_cast<std::uint8_t>(0xD0u + y + p));
+    }
+    return out;
+}
+
+Bytes make_tga(std::uint16_t w, std::uint16_t h, std::uint8_t bpp, bool v2_footer) {
+    const std::uint32_t ch = bpp / 8;
+    Bytes out(18, 0);
+    out[2] = bpp == 8 ? 3 : 2;
+    out[12] = static_cast<std::uint8_t>(w);
+    out[13] = static_cast<std::uint8_t>(w >> 8);
+    out[14] = static_cast<std::uint8_t>(h);
+    out[15] = static_cast<std::uint8_t>(h >> 8);
+    out[16] = bpp;
+    out[17] = bpp == 32 ? 8 : 0;
+    for (std::uint32_t y = 0; y < h; ++y)
+        for (std::uint32_t x = 0; x < w; ++x)
+            for (std::uint32_t c = 0; c < ch; ++c)
+                out.push_back(static_cast<std::uint8_t>(20 * c + 3 * x + 5 * y));
+    if (v2_footer) {
+        out.insert(out.end(), 8, 0);
+        const std::string_view sig = "TRUEVISION-XFILE.";
+        out.insert(out.end(), sig.begin(), sig.end());
+        out.push_back(0);
+    }
+    return out;
+}
+
+Bytes make_pnm(bool color, std::uint32_t w, std::uint32_t h) {
+    const std::string hdr = std::format("{}\n# comment line\n{} {}\n255\n", color ? "P6" : "P5", w, h);
+    Bytes out(hdr.begin(), hdr.end());
+    const std::uint32_t ch = color ? 3u : 1u;
+    for (std::uint32_t y = 0; y < h; ++y)
+        for (std::uint32_t x = 0; x < w; ++x)
+            for (std::uint32_t c = 0; c < ch; ++c)
+                out.push_back(static_cast<std::uint8_t>(15 * c + 5 * x + 4 * y));
+    return out;
+}
+
+Bytes make_cpio(const char* magic, const std::vector<std::pair<std::string, Bytes>>& files) {
+    std::string out;
+    std::uint32_t ino = 1;
+    auto entry = [&](std::string_view name, ByteSpan data, std::uint32_t mode) {
+        out += std::format("{}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}",
+                           magic, ino++, mode, 0u, 0u, 1u, 0u, static_cast<std::uint32_t>(data.size()), 0u, 0u, 0u,
+                           0u, static_cast<std::uint32_t>(name.size() + 1), 0u);
+        out.append(name.data(), name.size());
+        out.push_back('\0');
+        while (out.size() & 3) out.push_back('\0');
+        out.append(reinterpret_cast<const char*>(data.data()), data.size());
+        while (out.size() & 3) out.push_back('\0');
+    };
+    for (const auto& [name, data] : files) entry(name, data, 0100644u);
+    entry("TRAILER!!!", {}, 0);
+    return Bytes(out.begin(), out.end());
+}
+
+} // namespace
+
+TEST(ImageFilter, DecorrelatesBmpTgaAndPnmRastersBitExactly) {
+    const MethodEntry* e = Registry::instance().find("image-filter");
+    ASSERT_NE(e, nullptr);
+    EXPECT_EQ(e->info.id, method_id::image_filter);
+    EXPECT_EQ(e->info.version, 2);
+    EXPECT_TRUE(e->info.stable_public_format);
+    EXPECT_FALSE(e->info.pinned_encoder);
+
+    const StreamTransform& img_tf = transforms::image_filter();
+    for (const Bytes& img : {make_bmp(33, 24, 24), make_bmp(32, 24, 32), make_bmp(35, 24, 8),
+                             make_tga(32, 24, 24, false), make_tga(32, 24, 32, true),
+                             make_pnm(false, 32, 24), make_pnm(true, 32, 24)}) {
+        auto f = img_tf.forward(img, {});
+        ASSERT_TRUE(f) << f.error().message;
+        ASSERT_TRUE(*f);
+        std::vector<ByteSpan> spans((*f)->parts.begin(), (*f)->parts.end());
+        auto back = img_tf.inverse(spans, (*f)->params, img.size(), {});
+        ASSERT_TRUE(back) << back.error().message;
+        EXPECT_EQ(*back, img);
+    }
+
+    // Incompressible noise raster is left untouched.
+    const Bytes noisy = make_bmp(32, 24, 24, true);
+    auto nf = img_tf.forward(noisy, {});
+    ASSERT_TRUE(nf);
+    EXPECT_FALSE(*nf);
+
+    // Malformed inverse inputs are rejected cleanly.
+    const Bytes good_bmp = make_bmp(25, 16, 24);
+    auto gf = img_tf.forward(good_bmp, {});
+    ASSERT_TRUE(gf && *gf);
+    std::vector<ByteSpan> good_spans((*gf)->parts.begin(), (*gf)->parts.end());
+    EXPECT_FALSE(img_tf.inverse(good_spans, (*gf)->params, good_bmp.size() + 1, {}));
+    Bytes bad_p = (*gf)->params;
+    bad_p.back() = 99; // invalid predictor
+    EXPECT_FALSE(img_tf.inverse(good_spans, bad_p, good_bmp.size(), {}));
+
+    // End-to-end archive creation and extraction of BMP, TGA, and PPM files.
+    TempDir t;
+    const Bytes bmp = make_bmp(65, 48, 24);
+    const Bytes tga = make_tga(64, 48, 24, true);
+    const Bytes ppm = make_pnm(true, 64, 48);
+    put(t / "in/sprite.bmp", bmp);
+    put(t / "in/hud.tga", tga);
+    put(t / "in/tex.ppm", ppm);
+    config::Profile p = builtin("Maximum");
+    auto cr = create(p, t / "in", t / "img.pkra");
+    ASSERT_TRUE(cr) << cr.error().message;
+    std::size_t count = 0;
+    for (const auto& x : cr->transforms)
+        if (x.method == "image-filter" && x.applied) ++count;
+    EXPECT_EQ(count, 3u) << notes(*cr);
+    restores(t / "img.pkra", t / "in", t / "out");
+}
+
+TEST(ContainerSplit, Zip64PaxTarCpioIsoPakWadAndPckSplitAndRestoreBitExactly) {
+    const Bytes a = jpeg();
+    const Bytes b = pattern(900, 17);
+
+    // 1. Valid ZIP64 container (0x06064B50 record + 0x07064B50 locator + 0x0001 extra fields).
+    {
+        Bytes z;
+        const std::string name = "photo.jpg";
+        put_le32_b(z, 0x04034B50u);
+        put_le16_b(z, 45);
+        put_le16_b(z, 0);
+        put_le16_b(z, 0); // stored
+        put_le16_b(z, 0);
+        put_le16_b(z, 0);
+        put_le32_b(z, crc(a));
+        put_le32_b(z, 0xFFFFFFFFu);
+        put_le32_b(z, 0xFFFFFFFFu);
+        put_le16_b(z, static_cast<std::uint16_t>(name.size()));
+        put_le16_b(z, 20);
+        z.insert(z.end(), name.begin(), name.end());
+        put_le16_b(z, 0x0001);
+        put_le16_b(z, 16);
+        put_le64_b(z, a.size());
+        put_le64_b(z, a.size());
+        z.insert(z.end(), a.begin(), a.end());
+
+        const std::uint64_t cd_off = z.size();
+        Bytes cd;
+        put_le32_b(cd, 0x02014B50u);
+        put_le16_b(cd, 45);
+        put_le16_b(cd, 45);
+        put_le16_b(cd, 0);
+        put_le16_b(cd, 0);
+        put_le16_b(cd, 0);
+        put_le16_b(cd, 0);
+        put_le32_b(cd, crc(a));
+        put_le32_b(cd, 0xFFFFFFFFu);
+        put_le32_b(cd, 0xFFFFFFFFu);
+        put_le16_b(cd, static_cast<std::uint16_t>(name.size()));
+        put_le16_b(cd, 28);
+        put_le16_b(cd, 0);
+        put_le16_b(cd, 0);
+        put_le16_b(cd, 0);
+        put_le32_b(cd, 0);
+        put_le32_b(cd, 0xFFFFFFFFu);
+        cd.insert(cd.end(), name.begin(), name.end());
+        put_le16_b(cd, 0x0001);
+        put_le16_b(cd, 24);
+        put_le64_b(cd, a.size());
+        put_le64_b(cd, a.size());
+        put_le64_b(cd, 0);
+        z.insert(z.end(), cd.begin(), cd.end());
+
+        const std::uint64_t z64_off = z.size();
+        put_le32_b(z, 0x06064B50u);
+        put_le64_b(z, 44);
+        put_le16_b(z, 45);
+        put_le16_b(z, 45);
+        put_le32_b(z, 0);
+        put_le32_b(z, 0);
+        put_le64_b(z, 1);
+        put_le64_b(z, 1);
+        put_le64_b(z, cd.size());
+        put_le64_b(z, cd_off);
+
+        put_le32_b(z, 0x07064B50u);
+        put_le32_b(z, 0);
+        put_le64_b(z, z64_off);
+        put_le32_b(z, 1);
+
+        put_le32_b(z, 0x06054B50u);
+        put_le16_b(z, 0);
+        put_le16_b(z, 0);
+        put_le16_b(z, 0xFFFF);
+        put_le16_b(z, 0xFFFF);
+        put_le32_b(z, 0xFFFFFFFFu);
+        put_le32_b(z, 0xFFFFFFFFu);
+        put_le16_b(z, 0);
+
+        const auto out = forward(z);
+        ASSERT_TRUE(out);
+        EXPECT_EQ(out->parts[1], a);
+        auto back = inverse(out->parts, out->params, z.size());
+        ASSERT_TRUE(back && *back == z);
+    }
+
+    // 2. PAX TAR ('x' extended header overriding zero octal size) + GNU 'L' longname.
+    {
+        const std::string pax_body = std::format(" size={}\n", a.size());
+        std::size_t pax_len = pax_body.size() + 1;
+        if (std::to_string(pax_len).size() + pax_body.size() != pax_len)
+            pax_len = pax_body.size() + std::to_string(pax_len + 1).size();
+        const std::string pax_rec = std::format("{}{}", pax_len, pax_body);
+        const std::string long_name(120, 'q');
+        Bytes pax_tar;
+        auto add_hdr = [&](std::string_view name, char type, std::size_t hdr_sz, ByteSpan payload) {
+            Bytes h(512, 0);
+            std::memcpy(h.data(), name.data(), std::min<std::size_t>(name.size(), 99));
+            std::memcpy(h.data() + 100, "0000644", 7);
+            const std::string osz = std::format("{:011o}", hdr_sz);
+            std::memcpy(h.data() + 124, osz.data(), 11);
+            h[156] = static_cast<std::uint8_t>(type);
+            std::memcpy(h.data() + 257, "ustar", 5);
+            std::memset(h.data() + 148, ' ', 8);
+            unsigned sum = 0;
+            for (const auto c : h) sum += c;
+            const std::string csum = std::format("{:06o}", sum);
+            std::memcpy(h.data() + 148, csum.data(), 6);
+            h[154] = 0;
+            pax_tar.insert(pax_tar.end(), h.begin(), h.end());
+            pax_tar.insert(pax_tar.end(), payload.begin(), payload.end());
+            pax_tar.resize((pax_tar.size() + 511) / 512 * 512, 0);
+        };
+        add_hdr("PaxHeader/photo.jpg", 'x', pax_rec.size(), as_bytes(pax_rec));
+        add_hdr("photo.jpg", '0', 0, a); // octal size = 0, overridden by PAX size=
+        Bytes long_payload(long_name.begin(), long_name.end());
+        long_payload.push_back(0);
+        add_hdr("././@LongLink", 'L', long_payload.size(), long_payload);
+        add_hdr("truncated", '0', b.size(), b);
+        pax_tar.resize(pax_tar.size() + 1024, 0);
+
+        const auto out = forward(pax_tar);
+        ASSERT_TRUE(out);
+        ASSERT_EQ(out->parts.size(), 3u);
+        EXPECT_EQ(out->parts[1], a);
+        EXPECT_EQ(out->parts[2], b);
+        auto back = inverse(out->parts, out->params, pax_tar.size());
+        ASSERT_TRUE(back && *back == pax_tar);
+    }
+
+    // 3. CPIO newc ("070701") and crc ("070702").
+    for (const char* magic : {"070701", "070702"}) {
+        const Bytes cpio = make_cpio(magic, {{"usr/share/photo.jpg", a}, {"etc/blob.bin", b}});
+        const auto out = forward(cpio);
+        ASSERT_TRUE(out) << magic;
+        ASSERT_EQ(out->parts.size(), 3u);
+        EXPECT_EQ(out->parts[1], a);
+        EXPECT_EQ(out->parts[2], b);
+        auto back = inverse(out->parts, out->params, cpio.size());
+        ASSERT_TRUE(back && *back == cpio);
+    }
+
+    // 4. ISO 9660 with a subdirectory and a self-referential directory cycle (visited guard).
+    {
+        const std::uint32_t a_sectors = static_cast<std::uint32_t>((a.size() + 2047) / 2048);
+        const std::uint32_t b_lba = 20 + a_sectors;
+        const std::uint32_t b_sectors = static_cast<std::uint32_t>((b.size() + 2047) / 2048);
+        Bytes iso((b_lba + b_sectors) * 2048, 0);
+        // Primary Volume Descriptor at sector 16 (0x8000)
+        iso[0x8000] = 0x01;
+        std::memcpy(iso.data() + 0x8001, "CD001\x01", 6);
+        Bytes bs;
+        put_both16(bs, 2048);
+        std::memcpy(iso.data() + 0x8000 + 128, bs.data(), 4);
+        // Root directory record at PVD+156 -> sector 18, len 2048
+        auto write_dir_rec = [&](std::size_t at, std::uint32_t lba, std::uint32_t len, std::uint8_t flags,
+                                 std::string_view name) {
+            const auto rlen = static_cast<std::uint8_t>((33 + name.size() + 1) & ~1u);
+            iso[at] = rlen;
+            Bytes pair;
+            put_both32(pair, lba);
+            put_both32(pair, len);
+            std::memcpy(iso.data() + at + 2, pair.data(), 16);
+            iso[at + 25] = flags;
+            iso[at + 32] = static_cast<std::uint8_t>(name.size());
+            std::memcpy(iso.data() + at + 33, name.data(), name.size());
+            return rlen;
+        };
+        write_dir_rec(0x8000 + 156, 18, 2048, 0x02, std::string_view("\0", 1));
+        iso[0x8800] = 0xFF;
+        std::memcpy(iso.data() + 0x8801, "CD001\x01", 6);
+
+        // Sector 18: root dir with "." (18), "SUB" (19), and "PHOTO.JPG;1" (20)
+        std::size_t dp = 18 * 2048;
+        dp += write_dir_rec(dp, 18, 2048, 0x02, std::string_view("\0", 1));
+        dp += write_dir_rec(dp, 19, 2048, 0x02, "SUB");
+        dp += write_dir_rec(dp, 20, static_cast<std::uint32_t>(a.size()), 0x00, "PHOTO.JPG;1");
+
+        // Sector 19: SUB dir with malicious cycle pointing back to sector 18 ("LOOP") + "BLOB.BIN;1" at b_lba
+        std::size_t sp = 19 * 2048;
+        sp += write_dir_rec(sp, 18, 2048, 0x02, "LOOP");
+        sp += write_dir_rec(sp, b_lba, static_cast<std::uint32_t>(b.size()), 0x00, "BLOB.BIN;1");
+
+        std::memcpy(iso.data() + 20 * 2048, a.data(), a.size());
+        std::memcpy(iso.data() + b_lba * 2048, b.data(), b.size());
+
+        const auto out = forward(iso);
+        ASSERT_TRUE(out);
+        ASSERT_EQ(out->parts.size(), 3u);
+        EXPECT_EQ(out->parts[1], a);
+        EXPECT_EQ(out->parts[2], b);
+        auto back = inverse(out->parts, out->params, iso.size());
+        ASSERT_TRUE(back && *back == iso);
+    }
+
+    // 5. Quake PAK ("PACK").
+    {
+        Bytes pak{'P', 'A', 'C', 'K'};
+        const std::uint32_t a_off = 12;
+        const std::uint32_t b_off = static_cast<std::uint32_t>(12 + a.size());
+        const std::uint32_t dir_off = static_cast<std::uint32_t>(b_off + b.size());
+        put_le32_b(pak, dir_off);
+        put_le32_b(pak, 128);
+        pak.insert(pak.end(), a.begin(), a.end());
+        pak.insert(pak.end(), b.begin(), b.end());
+        auto pak_ent = [&](std::string_view name, std::uint32_t off, std::uint32_t len) {
+            const std::size_t base = pak.size();
+            pak.resize(base + 56, 0);
+            std::memcpy(pak.data() + base, name.data(), name.size());
+            put_le32_b(pak, off);
+            put_le32_b(pak, len);
+        };
+        pak_ent("gfx/env.jpg", a_off, static_cast<std::uint32_t>(a.size()));
+        pak_ent("maps/e1m1.bsp", b_off, static_cast<std::uint32_t>(b.size()));
+
+        const auto out = forward(pak);
+        ASSERT_TRUE(out);
+        ASSERT_EQ(out->parts.size(), 3u);
+        EXPECT_EQ(out->parts[1], a);
+        EXPECT_EQ(out->parts[2], b);
+        auto back = inverse(out->parts, out->params, pak.size());
+        ASSERT_TRUE(back && *back == pak);
+    }
+
+    // 6. Doom WAD ("IWAD").
+    {
+        Bytes wad{'I', 'W', 'A', 'D'};
+        const std::uint32_t a_off = 12;
+        const std::uint32_t b_off = static_cast<std::uint32_t>(12 + a.size());
+        const std::uint32_t dir_off = static_cast<std::uint32_t>(b_off + b.size());
+        put_le32_b(wad, 3); // 3 lumps (including a 0-byte marker lump)
+        put_le32_b(wad, dir_off);
+        wad.insert(wad.end(), a.begin(), a.end());
+        wad.insert(wad.end(), b.begin(), b.end());
+        auto wad_ent = [&](std::uint32_t off, std::uint32_t len, const char* name8) {
+            put_le32_b(wad, off);
+            put_le32_b(wad, len);
+            const std::size_t base = wad.size();
+            wad.resize(base + 8, 0);
+            std::memcpy(wad.data() + base, name8, std::strlen(name8));
+        };
+        wad_ent(12, 0, "E1M1");
+        wad_ent(a_off, static_cast<std::uint32_t>(a.size()), "TITLEPIC");
+        wad_ent(b_off, static_cast<std::uint32_t>(b.size()), "LINEDEFS");
+
+        const auto out = forward(wad);
+        ASSERT_TRUE(out);
+        ASSERT_EQ(out->parts.size(), 3u);
+        EXPECT_EQ(out->parts[1], a);
+        EXPECT_EQ(out->parts[2], b);
+        auto back = inverse(out->parts, out->params, wad.size());
+        ASSERT_TRUE(back && *back == wad);
+    }
+
+    // 7. Godot PCK ("GDPC" v2).
+    {
+        Bytes pck{'G', 'D', 'P', 'C'};
+        put_le32_b(pck, 2); // pack format v2
+        put_le32_b(pck, 4);
+        put_le32_b(pck, 3);
+        put_le32_b(pck, 0);
+        put_le32_b(pck, 0); // pack_flags = 0 (unencrypted)
+        const std::uint64_t file_base = 256;
+        put_le64_b(pck, file_base);
+        pck.resize(96, 0);  // reserved words up to offset 96
+        put_le32_b(pck, 2); // 2 files
+        auto pck_ent = [&](std::string_view path, std::uint64_t rel_ofs, std::uint64_t len) {
+            const std::uint32_t plen = static_cast<std::uint32_t>((path.size() + 4) & ~3u);
+            put_le32_b(pck, plen);
+            const std::size_t base = pck.size();
+            pck.resize(base + plen, 0);
+            std::memcpy(pck.data() + base, path.data(), path.size());
+            put_le64_b(pck, rel_ofs);
+            put_le64_b(pck, len);
+            pck.insert(pck.end(), 16, 0xAA); // MD5
+            put_le32_b(pck, 0);              // entry flags = 0
+        };
+        pck_ent("res://icon.jpg", 0, a.size());
+        pck_ent("res://data.bin", a.size(), b.size());
+        ASSERT_LE(pck.size(), file_base);
+        pck.resize(static_cast<std::size_t>(file_base), 0);
+        pck.insert(pck.end(), a.begin(), a.end());
+        pck.insert(pck.end(), b.begin(), b.end());
+
+        const auto out = forward(pck);
+        ASSERT_TRUE(out);
+        ASSERT_EQ(out->parts.size(), 3u);
+        EXPECT_EQ(out->parts[1], a);
+        EXPECT_EQ(out->parts[2], b);
+        auto back = inverse(out->parts, out->params, pck.size());
+        ASSERT_TRUE(back && *back == pck);
+    }
+
+    // 8. Multi-level RPM -> XZ -> CPIO -> JPEG decomposition in archive creation!
+    {
+        TempDir t;
+        const Bytes cpio = make_cpio("070701", {{"usr/share/photo.jpg", a}, {"usr/share/doc.txt", text(3000)}});
+        const auto xz_cpio = transforms::pinned_xz_stream(cpio, 3, false, 4);
+        ASSERT_TRUE(xz_cpio);
+        Bytes rpm(96, 0);
+        rpm[0] = 0xED, rpm[1] = 0xAB, rpm[2] = 0xEE, rpm[3] = 0xDB;
+        rpm[4] = 3; // RPM v3 lead
+        rpm.insert(rpm.end(), xz_cpio->begin(), xz_cpio->end());
+
+        put(t / "in/assets.rpm", rpm);
+        config::Profile p = builtin("Maximum");
+        auto cr = create(p, t / "in", t / "rpm.pkra");
+        ASSERT_TRUE(cr) << cr.error().message;
+        bool saw_xz = false, saw_split = false, saw_brunsli = false;
+        for (const auto& step : applied(*cr)) {
+            if (std::get<0>(step) == "xz-rebuild") saw_xz = true;
+            if (std::get<0>(step) == "container-split") saw_split = true;
+            if (std::get<0>(step) == "jpeg-brunsli") saw_brunsli = true;
+        }
+        EXPECT_TRUE(saw_xz && saw_split && saw_brunsli) << notes(*cr);
+        restores(t / "rpm.pkra", t / "in", t / "out");
+    }
 }

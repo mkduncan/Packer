@@ -247,18 +247,25 @@ version *N* of a method decodes every version 1..*N*.
 Assigned identifiers: store `0x0000`, zstd `0x0001`, lz4 `0x0002`,
 brotli `0x0003`, lzma2 `0x0004`, deflate `0x0005`, snappy `0x0006`, bsc
 `0x0007`, bzip2 `0x0008`, ppmd `0x0009`, zpaq `0x000A`, bzip3 (reserved)
-`0x000B`, deflate64 `0x000C`, zopfli `0x000D`, lzfse `0x000E`, kanzi `0x000F`; delta `0x0040`, byte_shuffle `0x0041`, bit_shuffle `0x0042`,
+`0x000B`, deflate64 `0x000C`, zopfli `0x000D`, lzfse `0x000E`, kanzi `0x000F`,
+lzma `0x0010`; delta `0x0040`, byte_shuffle `0x0041`, bit_shuffle `0x0042`,
 bcj_x86 `0x0043`, bcj_arm `0x0044`, bcj_armthumb `0x0045`, bcj_arm64
-`0x0046`, bcj_riscv `0x0047`, rle `0x0048`, delta_of_delta `0x0049`;
+`0x0046`, bcj_riscv `0x0047`, rle `0x0048`, delta_of_delta `0x0049`,
+xor_delta `0x004A`, int_delta `0x004B`, bcj_ppc `0x004C`, bcj_sparc `0x004D`,
+bcj_ia64 `0x004E`, endian_swap `0x004F`;
 deflate_rebuild `0x0080`, preflate (reserved) `0x0081`, jpeg_brunsli
-`0x0082`, jpeg_jxl (reserved) `0x0083`, mp3_packmp3 (reserved) `0x0084`,
+`0x0082`, jpeg_jxl `0x0083`, mp3_packmp3 (reserved) `0x0084`,
 jpeg_packjpg (reserved) `0x0085`, container_split `0x0086`, bcj2_x86 `0x0087`,
 png_unfilter `0x0088`, bzip2_rebuild `0x0089`, wav_flac `0x008A`, zstd_rebuild
-`0x008B`, lz4_rebuild `0x008C`, xz_rebuild `0x008D`. Each method's bitstream and
+`0x008B`, lz4_rebuild `0x008C`, xz_rebuild `0x008D`, brotli_rebuild `0x008E`,
+snappy_rebuild `0x008F`, lzma_rebuild `0x0090`, image_filter `0x0091`,
+webp_rebuild `0x0092`, jxl_rebuild `0x0093`. Each method's bitstream and
 parameters are specified in `docs/format/methods.md` as the method is
-implemented. deflate64, zopfli, lzfse, kanzi, bcj2_x86, png_unfilter,
-bzip2_rebuild, wav_flac, zstd_rebuild, lz4_rebuild, and xz_rebuild were assigned
-after the 0.1.0 release (D-0056 to D-0060, D-0085); new identifiers do not change the format version, and a
+implemented. deflate64, zopfli, lzfse, kanzi, lzma, xor_delta..endian_swap,
+bcj2_x86, png_unfilter, bzip2_rebuild, wav_flac, zstd_rebuild, lz4_rebuild,
+xz_rebuild, brotli_rebuild, snappy_rebuild, lzma_rebuild, image_filter,
+jpeg_jxl, webp_rebuild, and jxl_rebuild were
+assigned or activated after the 0.1.0 release (D-0056 to D-0060, D-0085, D-0086, D-0087); new identifiers do not change the format version, and a
 reader without a method names it when it meets a block or stream that uses
 it (Section 13).
 
@@ -479,6 +486,26 @@ the record gives the original's size and BLAKE3-256 digest.
   decompressed and compressed again by zstd 1.6.0 at level 3 (preserving the
   presence of the XXH64 content checksum and recording the content size), so
   Zstandard decompression produces identical bytes.
+- Kind 4: a single-stream `.bz2` file whose payload was decompressed and
+  compressed again by libbzip2 1.0.8 at block size 9, so bzip2 decompression
+  produces identical bytes.
+- Kind 5: a single-stream `.xz` file whose payload was decompressed and
+  compressed again by liblzma 5.8.4 `lzma_easy_encoder` at preset 6 preserving
+  the original stream check type, so XZ decompression produces identical bytes.
+- Kind 6: a single-volume unencrypted ZIP/JAR/OOXML/EPUB/ODF archive containing
+  stored and/or DEFLATE entries (including streaming bit-3 data descriptors)
+  whose DEFLATE entries were inflated, verified against their CRC-32s, and
+  deflated again by zlib 1.3.1 at level 6 preserving entry names, timestamps,
+  attributes, extra fields, and comments, so unzipping produces identical
+  entries and bytes.
+- Kind 7: a single-frame lossless WebP (`VP8L`) file whose RGBA pixels were
+  decoded and re-encoded by libwebp 1.6.0 at lossless preset 6 (`exact = true`)
+  preserving `VP8X` flags and `ICCP`/`EXIF`/`XMP ` metadata chunks, so WebP
+  decoding produces identical RGBA pixels and metadata.
+- Kind 8: a single-frame lossless sRGB JPEG XL (`.jxl`) file whose 8-bit or
+  16-bit integer pixels were decoded and re-encoded by libjxl 0.13.0 lossless
+  Modular at effort 7 preserving any ISOBMFF metadata boxes, so JPEG XL
+  decoding produces identical pixels and metadata.
 The record is optional: a reader that does not know it extracts the stored
 content all the same.
 

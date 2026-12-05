@@ -32,8 +32,8 @@ include(PackerDeps)
 include(PackerTargets)
 
 # Engine dependencies (Permissive Production Build set; docs/dependency-audit.md).
-foreach(dep zstd lz4 brotli brunsli xz libdeflate zlib snappy libbsc bzip2 lzmasdk zpaq zopfli lzfse kanzi flac charls blake3
-            xxhash libsodium nlohmann_json)
+foreach(dep zstd lz4 brotli brunsli xz libdeflate zlib snappy libbsc bzip2 lzmasdk zpaq zopfli lzfse kanzi flac charls
+            libwebp highway skcms libjxl blake3 xxhash libsodium nlohmann_json)
   include(deps/${dep})
 endforeach()
 if(PACKER_BUILD_GUI)

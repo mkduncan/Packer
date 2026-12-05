@@ -205,7 +205,7 @@ TEST(GuiModel, AlgorithmManagerListsSearchesAndGroupsEveryCodec) {
     // Search covers key, display name, family, library, license, and use.
     EXPECT_EQ(codec_keys("ZSTANDARD", CodecGroup::all), std::vector<std::string>{"zstd"});
     EXPECT_EQ(codec_keys("burrows", CodecGroup::all), (std::vector<std::string>{"bzip2", "bsc"}));
-    EXPECT_EQ(codec_keys("0BSD", CodecGroup::all), std::vector<std::string>{"lzma2"});
+    EXPECT_EQ(codec_keys("0BSD", CodecGroup::all), (std::vector<std::string>{"lzma2", "lzma"}));
     EXPECT_TRUE(codec_keys("no such codec anywhere", CodecGroup::all).empty());
     // Groups come from registry metadata.
     for (const auto& k : codec_keys("", CodecGroup::core)) EXPECT_EQ(reg.find(k)->info.tier, Tier::core) << k;
@@ -314,10 +314,13 @@ TEST(GuiModel, TransformationManagerEditsFiltersAndStreamTransforms) {
 
     // Unavailable transformations cannot be enabled, and say why.
     EXPECT_NE(m.transform_blocker("preflate").find("unavailable"), std::string::npos);
-    m.set_transforms_enabled({"preflate", "jpeg-jxl"}, true);
+    m.set_transforms_enabled({"preflate", "packmp3"}, true);
     EXPECT_FALSE(m.transforms.at("preflate"));
-    EXPECT_FALSE(m.transforms.at("jpeg-jxl"));
+    EXPECT_FALSE(m.transforms.at("packmp3"));
     EXPECT_TRUE(m.transform_blocker("jpeg-brunsli").empty());
+    EXPECT_TRUE(m.transform_blocker("jpeg-jxl").empty());
+    EXPECT_TRUE(m.transform_blocker("webp-rebuild").empty());
+    EXPECT_TRUE(m.transform_blocker("jxl-rebuild").empty());
 
     // Inactive combinations are explained: a forced codec runs without filters,
     // and RLE needs a codec it is tried before.
@@ -337,10 +340,14 @@ TEST(GuiModel, TransformationManagerEditsFiltersAndStreamTransforms) {
     EXPECT_FALSE(m.transforms_modified());
     EXPECT_NE(m.transform_blocker("jpeg-brunsli").find("preservation"), std::string::npos);
     EXPECT_NE(m.transform_blocker("deflate-rebuild").find("preservation"), std::string::npos);
+    EXPECT_NE(m.transform_blocker("webp-rebuild").find("preservation"), std::string::npos);
+    EXPECT_NE(m.transform_blocker("jxl-rebuild").find("preservation"), std::string::npos);
+    EXPECT_TRUE(m.transform_blocker("jpeg-jxl").empty());
     EXPECT_TRUE(m.transform_blocker("delta").empty());
     EXPECT_TRUE(m.transform_blocker("bcj-x86").empty());
-    m.set_transforms_enabled({"jpeg-brunsli", "delta"}, true);
+    m.set_transforms_enabled({"jpeg-brunsli", "jpeg-jxl", "delta"}, true);
     EXPECT_FALSE(m.transforms.at("jpeg-brunsli"));
+    EXPECT_TRUE(m.transforms.at("jpeg-jxl"));
     EXPECT_TRUE(m.transforms.at("delta"));
     std::vector<config::Issue> issues;
     ASSERT_TRUE(m.effective_profile(&issues));

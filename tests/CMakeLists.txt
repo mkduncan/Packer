@@ -38,6 +38,7 @@ packer_add_test_executable(packer_unit_tests fast
   unit/test_content_fidelity.cpp
   unit/test_bzip2_rebuild.cpp
   unit/test_stream_rebuilders.cpp
+  unit/test_webp_jxl.cpp
   unit/test_wav_flac.cpp
   unit/test_transform_guard.cpp
   unit/test_bombs.cpp
@@ -79,6 +80,10 @@ target_link_libraries(packer_unit_tests PRIVATE packer_zstd)
 target_link_libraries(packer_unit_tests PRIVATE packer_flac)
 # test_codecs: Brotli's encoder with a failing allocator.
 target_link_libraries(packer_unit_tests PRIVATE packer_brotli)
+# test_stream_rebuilders: Snappy raw block encoding for custom-flush framed tests.
+target_link_libraries(packer_unit_tests PRIVATE packer_snappy)
+# test_webp_jxl: direct libwebp and libjxl encoders/decoders for custom non-preset streams.
+target_link_libraries(packer_unit_tests PRIVATE packer_webp packer_jxl)
 # test_bench: parses the JSON report.
 target_link_libraries(packer_unit_tests PRIVATE packer_json)
 target_compile_definitions(packer_unit_tests PRIVATE PACKER_TEST_EXE="$<TARGET_FILE:packer_cli>")
@@ -89,7 +94,7 @@ add_executable(packer_dep_link_probe tools/dep_link_probe.cpp)
 target_link_libraries(packer_dep_link_probe PRIVATE packer::options packer_zstd packer_lz4 packer_brotli
   packer_lzma packer_libdeflate packer_zlib packer_snappy packer_libbsc packer_bzip2 packer_ppmd packer_zpaq
   packer_blake3 packer_xxhash packer_json packer_brunsli packer_zopfli packer_lzfse packer_kanzi packer_flac
-  packer_libsodium packer_charls)
+  packer_libsodium packer_charls packer_webp packer_jxl)
 add_test(NAME full.Deps.StaticLinkProbe COMMAND packer_dep_link_probe)
 set_tests_properties(full.Deps.StaticLinkProbe PROPERTIES LABELS full)
 
@@ -159,7 +164,8 @@ if(WIN32 AND MSVC)
   if(PACKER_LLVM_NM)
     set(_libs packer_engine packer_zstd packer_lz4 packer_brotli liblzma packer_libdeflate packer_zlib
               packer_snappy packer_libbsc packer_bzip2 packer_ppmd packer_lzma_filters packer_lzma_enc packer_zpaq
-              packer_blake3 packer_brunsli packer_zopfli packer_lzfse packer_kanzi packer_flac packer_libsodium packer_charls)
+              packer_blake3 packer_brunsli packer_zopfli packer_lzfse packer_kanzi packer_flac packer_libsodium
+              packer_charls packer_webp packer_highway packer_skcms packer_jxl)
     if(TARGET packer_imgui)
       list(APPEND _libs packer_imgui SDL3-static)
     endif()
@@ -241,9 +247,15 @@ add_test(NAME full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
           "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/interrupt" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/interrupt.cmake")
 set_tests_properties(full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles PROPERTIES LABELS full)
+set(_min_cap_mib 12)
+if(PACKER_SANITIZER STREQUAL "undefined")
+  # UBSan check-location tables add ~4.6 MiB of writable .data pages at image load.
+  set(_min_cap_mib 18)
+endif()
 add_test(NAME full.Cli.MemoryCapEndsWithADocumentedExitCode
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
-          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/memory-cap" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/memory_cap.cmake")
+          "-DMIN_CAP_MIB=${_min_cap_mib}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/memory-cap"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/memory_cap.cmake")
 set_tests_properties(full.Cli.MemoryCapEndsWithADocumentedExitCode PROPERTIES LABELS full)
 if(PACKER_SANITIZER STREQUAL "address")
   # AddressSanitizer's shadow memory and quarantine do not fit the caps, and
@@ -349,7 +361,7 @@ packer_roundtrip_test(full CorpusFull corpus-full)
 packer_roundtrip_test(full Deterministic deterministic)
 packer_roundtrip_test(full HostileNames hostile)
 packer_roundtrip_test(full CliContract cli-contract)
-foreach(codec zstd lz4 deflate snappy brotli lzma2 bzip2 bsc ppmd zpaq deflate64 zopfli lzfse kanzi)
+foreach(codec zstd lz4 deflate snappy brotli lzma2 lzma bzip2 bsc ppmd zpaq deflate64 zopfli lzfse kanzi)
   packer_roundtrip_test(full Codec.${codec} codec-${codec})
 endforeach()
 packer_roundtrip_test(extended Over4GiB huge TIMEOUT 3600)

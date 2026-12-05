@@ -3,15 +3,17 @@
 # deliberate design choice of the library. First-party code has none.
 
 [alignment]
-# LZMA SDK 25.01 branch converters (Bra86.c, Bra.c, and the BCJ2 decoder and
-# encoder Bcj2.c, Bcj2Enc.c, D-0056): GetUi32 and SetUi32 read and write
-# 32-bit words at any address on processors CpuArch.h marks
-# MY_CPU_LE_UNALIGN (x86, x64, ARM64), which support unaligned scalar access;
-# the SDK has no switch to avoid it.
+# LZMA SDK 25.01 branch converters and LZMA1 encoder/match-finder (Bra86.c,
+# Bra.c, Bcj2.c, Bcj2Enc.c, LzmaEnc.c, LzFind.c; D-0056, D-0086): GetUi16,
+# GetUi32, and SetUi32 read and write 16/32-bit words at any address on
+# processors CpuArch.h marks MY_CPU_LE_UNALIGN (x86, x64, ARM64), which
+# support unaligned scalar access; the SDK has no switch to avoid it.
 src:*lzmasdk-src*Bra86.c
 src:*lzmasdk-src*Bra.c
 src:*lzmasdk-src*Bcj2.c
 src:*lzmasdk-src*Bcj2Enc.c
+src:*lzmasdk-src*LzmaEnc.c
+src:*lzmasdk-src*LzFind.c
 # Zopfli 1.0.3 (lz77.c, GetMatch): compares 8 bytes at a time through
 # size_t loads at any address, for 64-bit processors, which support
 # unaligned scalar access (D-0059).

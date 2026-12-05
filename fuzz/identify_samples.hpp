@@ -87,6 +87,14 @@ inline std::vector<IdentifySample> identify_samples() {
         put_le32(b, 14, 40);
         add("a.bmp", b, "bmp");
     }
+    {
+        Bytes b(18 + 4 * 4 * 3, 0);
+        b[2] = 2; // uncompressed true-color TGA
+        put_le16(b, 12, 4);
+        put_le16(b, 14, 4);
+        b[16] = 24;
+        add("a.tga", b, "tga");
+    }
     add("a.tif", with_size(Bytes{'I', 'I', 42, 0, 8, 0, 0, 0}, 64), "tiff");
     add("a.webp", with_size(bytes_of(std::string_view("RIFF\x10\0\0\0WEBPVP8 ", 16)), 24), "webp");
     add("a.psd", with_size(Bytes{'8', 'B', 'P', 'S', 0, 1}, 32), "psd");

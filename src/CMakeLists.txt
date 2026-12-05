@@ -21,6 +21,7 @@ add_library(packer_engine STATIC
   codecs/lz4.cpp
   codecs/kanzi.cpp
   codecs/lzfse.cpp
+  codecs/lzma.cpp
   codecs/lzma2.cpp
   codecs/ppmd.cpp
   codecs/snappy.cpp
@@ -61,19 +62,28 @@ add_library(packer_engine STATIC
   registry/registry.cpp
   transforms/deflate_rebuild.cpp
   transforms/jpeg_brunsli.cpp
+  transforms/jpeg_jxl.cpp
   transforms/container_split.cpp
   transforms/bcj2.cpp
   transforms/png_unfilter.cpp
   transforms/png_reencode.cpp
+  transforms/pixel_codecs.cpp
+  transforms/reencode.cpp
   transforms/bzip2_rebuild.cpp
   transforms/wav_flac.cpp
   transforms/zstd_rebuild.cpp
   transforms/lz4_rebuild.cpp
   transforms/xz_rebuild.cpp
+  transforms/brotli_rebuild.cpp
+  transforms/snappy_rebuild.cpp
+  transforms/lzma_rebuild.cpp
+  transforms/image_filter.cpp
+  transforms/webp_rebuild.cpp
+  transforms/jxl_rebuild.cpp
 )
 target_include_directories(packer_engine PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(packer_engine PUBLIC packer::options PRIVATE packer_zstd packer_lz4 packer_libdeflate packer_snappy packer_brotli packer_lzma packer_bzip2 packer_libbsc packer_ppmd packer_lzma_filters packer_lzma_enc packer_libsodium packer_zlib packer_brunsli packer_zpaq packer_zopfli packer_lzfse packer_kanzi packer_flac packer_charls packer_blake3 packer_xxhash packer_json)
+target_link_libraries(packer_engine PUBLIC packer::options PRIVATE packer_zstd packer_lz4 packer_libdeflate packer_snappy packer_brotli packer_lzma packer_bzip2 packer_libbsc packer_ppmd packer_lzma_filters packer_lzma_enc packer_libsodium packer_zlib packer_brunsli packer_zpaq packer_zopfli packer_lzfse packer_kanzi packer_flac packer_charls packer_webp packer_jxl packer_blake3 packer_xxhash packer_json)
 
 add_executable(packer_cli cli/main.cpp cli/cli.cpp cli/password.cpp)
 set_target_properties(packer_cli PROPERTIES OUTPUT_NAME "${PACKER_CLI_NAME}")

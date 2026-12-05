@@ -41,6 +41,29 @@ std::vector<OptimizerConfig::Candidate> dictionary_codecs(const OptimizerConfig&
     return out;
 }
 
+// Non-dictionary candidate codecs fast enough (>= 2 MB/s) to probe alongside
+// dictionary codecs so a dictionary is not stored when a non-dictionary codec
+// in the profile already beats `codec + dictionary` (L-020).
+std::vector<OptimizerConfig::Candidate> rival_codecs(const OptimizerConfig& cfg, const BlockHint& hint,
+                                                     std::uint64_t raw_size) {
+    if (!hint.force_codec.empty()) return {};
+    std::vector<OptimizerConfig::Candidate> out;
+    for (auto c : cfg.candidates) {
+        if (c.method->info.raw_dictionary) continue;
+        if (cfg.max_dictionary) {
+            auto q = c.method->block->limit_dictionary(c.params, raw_size, cfg.max_dictionary);
+            if (!q) continue;
+            c.params = std::move(*q);
+        }
+        if (!c.method->block->check_params(c.params)) continue;
+        if (cfg.max_decode_memory && c.method->block->decode_memory(c.params, raw_size) > cfg.max_decode_memory)
+            continue;
+        if (modeled_speed(c.method->info.key, c.params).encode_mbps < 2.0) continue;
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
 // The output size of one codec on `data`, with `dictionary` as the block's
 // dependency when it is not empty (the maximum when encoding fails).
 std::uint64_t encoded_size(const OptimizerConfig::Candidate& c, ByteSpan data, ByteSpan dictionary) {
@@ -108,6 +131,7 @@ std::uint64_t dictionary_gain(ByteSpan block, ByteSpan dictionary, const Optimiz
                               const BlockHint& hint) {
     const auto codecs = dictionary_codecs(cfg, hint, block.size());
     if (codecs.empty()) return 0;
+    const auto rivals = rival_codecs(cfg, hint, block.size());
     constexpr std::size_t kStep = 1u << 20;
     const std::size_t n1 = std::min(block.size(), kStep), n2 = std::min(block.size(), 2 * kStep);
     // Every encoding is independent: they run at once (D-0046), and the
@@ -122,6 +146,8 @@ std::uint64_t dictionary_gain(ByteSpan block, ByteSpan dictionary, const Optimiz
             p.with.push_back(
                 std::async(std::launch::async, [&c, part, dictionary] { return encoded_size(c, part, dictionary); }));
         }
+        for (const auto& r : rivals)
+            p.without.push_back(std::async(std::launch::async, [&r, part] { return encoded_size(r, part, {}); }));
         return p;
     };
     auto gain = [](Part& p) -> std::uint64_t {
@@ -144,15 +170,31 @@ std::uint64_t dictionary_gain(ByteSpan block, ByteSpan dictionary, const Optimiz
 bool delta_lane(const OptimizerConfig& cfg, const BlockHint& hint) {
     if (cfg.depth < 1 || hint.force_store || hint.lane == "compressed") return false;
     const auto codecs = dictionary_codecs(cfg, hint, 1u << 20);
-    return std::any_of(codecs.begin(), codecs.end(), [](const auto& c) { return c.method->info.key == "zstd"; });
+    return std::any_of(codecs.begin(), codecs.end(), [](const auto& c) {
+        return c.method->info.key == "zstd" || c.method->info.key == "brotli";
+    });
 }
 
 DeltaEstimate delta_estimate(ByteSpan target, ByteSpan fresh, ByteSpan base, const OptimizerConfig& cfg) {
-    const MethodEntry* e = Registry::instance().find("zstd");
     DeltaEstimate out{fresh.size(), target.size()};
+    const MethodEntry* e = nullptr;
+    ParamValues p;
+    for (const std::string_view key : {"zstd", "brotli"}) {
+        for (const auto& c : cfg.candidates)
+            if (c.method->info.key == key) {
+                e = c.method;
+                p = c.params;
+                break;
+            }
+        if (e) break;
+    }
+    if (!e) {
+        e = Registry::instance().find("zstd");
+        if (e && e->block) p = default_params(e->info);
+    }
     if (!e || !e->block) return out;
     const BlockMethod& m = *e->block;
-    ParamValues p = default_params(e->info);
+    if (!p.empty()) p[0] = std::clamp<std::int64_t>(p[0], 1, e->info.key == "brotli" ? 5 : 6);
     if (cfg.max_dictionary)
         if (auto q = m.limit_dictionary(p, target.size(), cfg.max_dictionary)) p = std::move(*q);
     // Compressed size of `data` after `prefix` (none when empty).

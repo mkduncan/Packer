@@ -9,6 +9,8 @@
 #include "registry/registry.hpp"
 #include "transforms/transforms.hpp"
 
+#include <lzma.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -257,7 +259,8 @@ Bytes twice_plaintext() {
 std::vector<Bytes> computed_parts(std::string_view transform) {
     if (transform == "deflate-rebuild") return {twice_plaintext()};
     if (transform == "bzip2-rebuild" || transform == "zstd-rebuild" || transform == "lz4-rebuild" ||
-        transform == "xz-rebuild") {
+        transform == "xz-rebuild" || transform == "brotli-rebuild" || transform == "snappy-rebuild" ||
+        transform == "lzma-rebuild") {
         Bytes p = selftest_plaintext();
         p.insert(p.end(), p.begin(), p.begin() + 1000);
         return {p};
@@ -266,6 +269,8 @@ std::vector<Bytes> computed_parts(std::string_view transform) {
         const Bytes p = selftest_plaintext();
         return {p, Bytes(p.begin(), p.begin() + 1000)};
     }
+    if (transform == "webp-rebuild") return {webp_rebuild_kat_pixels()};
+    if (transform == "jxl-rebuild") return {jxl_rebuild_kat_pixels()};
     return {};
 }
 
@@ -313,6 +318,7 @@ void transform_known_answer_checks(Runner& r, std::stop_token stop) {
                 PACKER_TRY_ASSIGN(const Bytes hint, from_hex(v->hint_hex));
                 TransformContext tc;
                 tc.stop = stop;
+                tc.method_version = static_cast<std::uint16_t>(v->method_version);
                 PACKER_TRY_ASSIGN(const Bytes back, e.transform->inverse(parts, params, original.size(), tc));
                 if (back != original)
                     return make_error(ErrorCode::verification_failed, "inverse differs from the stored original");
@@ -349,6 +355,16 @@ void transform_checks(Runner& r, std::stop_token stop) {
     if (auto zs = zstd_rebuild_kat_input()) samples.push_back(std::move(*zs));
     if (auto lz = lz4_rebuild_kat_input()) samples.push_back(std::move(*lz));
     if (auto xz = xz_rebuild_kat_input()) samples.push_back(std::move(*xz));
+    if (auto br = brotli_rebuild_kat_input()) samples.push_back(std::move(*br));
+    if (auto sn = snappy_rebuild_kat_input()) samples.push_back(std::move(*sn));
+    if (auto lm = lzma_rebuild_kat_input()) samples.push_back(std::move(*lm));
+    if (auto jpg = transform_known_answer_input("jpeg-brunsli")) samples.push_back(std::move(*jpg));
+    if (auto jj = transform_known_answer_input("jpeg-jxl")) samples.push_back(std::move(*jj));
+    if (auto wp = webp_rebuild_kat_input()) samples.push_back(std::move(*wp));
+    if (auto jx = jxl_rebuild_kat_input()) samples.push_back(std::move(*jx));
+    samples.push_back(image_filter_kat_input());
+    samples.push_back(image_filter_v2_kat_input());
+    samples.push_back(wav_flac_aiff_kat_input());
     for (const auto& e : reg.methods()) {
         if (!e.transform && e.info.kind != MethodKind::transform) continue;
         const std::string name = std::string(e.info.key) + ": forward and inverse";
@@ -664,6 +680,288 @@ Result<Bytes> xz_rebuild_kat_input() {
     return out;
 }
 
+Result<Bytes> deflate_rebuild_v2_kat_input() {
+    const auto& reg = Registry::instance();
+    const MethodEntry* def = reg.find("deflate");
+    const MethodEntry* zop = reg.find("zopfli");
+    if (!def || !def->block || !zop || !zop->block)
+        return make_error(ErrorCode::not_found, "deflate or zopfli is not compiled");
+    const Bytes plain = selftest_plaintext();
+    PACKER_TRY_ASSIGN(const Bytes b1, def->block->encode(plain, {6}, {}));
+    PACKER_TRY_ASSIGN(const Bytes b2, zop->block->encode(plain, {5}, {}));
+    Bytes out;
+    for (const ByteSpan body : {ByteSpan(b1), ByteSpan(b2)}) {
+        const Bytes head{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 2, 255};
+        out.insert(out.end(), head.begin(), head.end());
+        out.insert(out.end(), body.begin(), body.end());
+        for (const std::uint32_t v : {crc32_ieee(plain), static_cast<std::uint32_t>(plain.size())})
+            for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    }
+    return out;
+}
+
+Result<Bytes> zstd_rebuild_v2_kat_input() {
+    const MethodEntry* zs = Registry::instance().find("zstd");
+    if (!zs || !zs->block) return make_error(ErrorCode::not_found, "zstd is not compiled");
+    const Bytes plain = selftest_plaintext();
+    const std::string_view head = "zstd-rebuild\n";
+    Bytes out(head.begin(), head.end());
+    PACKER_TRY_ASSIGN(const Bytes f1, zs->block->encode(plain, {6, 12, 0}, {}));
+    PACKER_TRY_ASSIGN(const Bytes f2, zs->block->encode(ByteSpan(plain).first(1000), {3, 15, 1}, {}));
+    out.insert(out.end(), f1.begin(), f1.end());
+    out.insert(out.end(), f2.begin(), f2.end());
+    out.push_back('\n');
+    return out;
+}
+
+Result<Bytes> xz_rebuild_v2_kat_input() {
+    const Bytes plain = selftest_plaintext();
+    const std::string_view head = "xz-rebuild\n";
+    Bytes out(head.begin(), head.end());
+    lzma_options_lzma lo1{};
+    if (lzma_lzma_preset(&lo1, 6)) return make_error(ErrorCode::internal, "lzma_lzma_preset failed");
+    lo1.dict_size = 65536;
+    lzma_filter chain1[] = {{LZMA_FILTER_X86, nullptr}, {LZMA_FILTER_LZMA2, &lo1}, {LZMA_VLI_UNKNOWN, nullptr}};
+    Bytes s1(plain.size() + 1024);
+    std::size_t pos1 = 0;
+    if (lzma_stream_buffer_encode(chain1, LZMA_CHECK_CRC64, nullptr, plain.data(), plain.size(), s1.data(), &pos1,
+                                  s1.size()) != LZMA_OK)
+        return make_error(ErrorCode::internal, "lzma_stream_buffer_encode failed");
+    s1.resize(pos1);
+
+    lzma_options_lzma lo2{};
+    if (lzma_lzma_preset(&lo2, 1)) return make_error(ErrorCode::internal, "lzma_lzma_preset failed");
+    lzma_options_delta dop{};
+    dop.type = LZMA_DELTA_TYPE_BYTE;
+    dop.dist = 4;
+    lzma_filter chain2[] = {{LZMA_FILTER_DELTA, &dop}, {LZMA_FILTER_LZMA2, &lo2}, {LZMA_VLI_UNKNOWN, nullptr}};
+    lzma_stream strm = LZMA_STREAM_INIT;
+    if (lzma_stream_encoder(&strm, chain2, LZMA_CHECK_CRC32) != LZMA_OK)
+        return make_error(ErrorCode::internal, "lzma_stream_encoder failed");
+    Bytes s2(2048);
+    strm.next_in = plain.data();
+    strm.avail_in = 1000;
+    strm.next_out = s2.data();
+    strm.avail_out = s2.size();
+    const lzma_ret rc = lzma_code(&strm, LZMA_FINISH);
+    s2.resize(s2.size() - strm.avail_out);
+    lzma_end(&strm);
+    if (rc != LZMA_STREAM_END) return make_error(ErrorCode::internal, "lzma_code failed");
+
+    out.insert(out.end(), s1.begin(), s1.end());
+    out.insert(out.end(), s2.begin(), s2.end());
+    out.push_back('\n');
+    return out;
+}
+
+Result<Bytes> brotli_rebuild_kat_input() {
+    const Bytes plain = selftest_plaintext();
+    Bytes out;
+    PACKER_TRY_ASSIGN(const Bytes s1, transforms::pinned_brotli_stream(plain, 6, 20, 0, false, false));
+    PACKER_TRY_ASSIGN(const Bytes s2,
+                      transforms::pinned_brotli_stream(ByteSpan(plain).first(1000), 9, 18, 1, false, false));
+    out.insert(out.end(), s1.begin(), s1.end());
+    out.insert(out.end(), s2.begin(), s2.end());
+    out.push_back('\n');
+    return out;
+}
+
+Result<Bytes> snappy_rebuild_kat_input() {
+    const Bytes plain = selftest_plaintext();
+    const std::string_view head = "snappy-rebuild\n";
+    Bytes out(head.begin(), head.end());
+    PACKER_TRY_ASSIGN(const Bytes s1, transforms::pinned_snappy_framed(plain, 1, false));
+    PACKER_TRY_ASSIGN(const Bytes s2, transforms::pinned_snappy_framed(ByteSpan(plain).first(1000), 2, true));
+    out.insert(out.end(), s1.begin(), s1.end());
+    out.insert(out.end(), s2.begin(), s2.end());
+    out.push_back('\n');
+    return out;
+}
+
+Result<Bytes> lzma_rebuild_kat_input() {
+    const Bytes plain = selftest_plaintext();
+    const std::string_view head = "lzma-rebuild\n";
+    Bytes out(head.begin(), head.end());
+    PACKER_TRY_ASSIGN(const Bytes s1, transforms::pinned_lzip_member(plain, 6, false));
+    PACKER_TRY_ASSIGN(const Bytes s2, transforms::pinned_lzip_member(ByteSpan(plain).first(1000), 1, true));
+    out.insert(out.end(), s1.begin(), s1.end());
+    out.insert(out.end(), s2.begin(), s2.end());
+    out.push_back('\n');
+    return out;
+}
+
+Bytes image_filter_kat_input() {
+    constexpr std::uint32_t w = 25, h = 16;
+    constexpr std::uint32_t rb = w * 3, stride = (rb + 3) & ~3u; // 75 + 1 pad byte = 76
+    const Bytes noise = random_bytes(w * h * 3, 12);
+    Bytes out;
+    auto le = [&](std::uint32_t v, int n) {
+        for (int i = 0; i < n; ++i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    };
+    out.insert(out.end(), {'B', 'M'});
+    le(54 + stride * h, 4);
+    le(0, 4);
+    le(54, 4);
+    le(40, 4);
+    le(w, 4);
+    le(h, 4);
+    le(1, 2);
+    le(24, 2);
+    le(0, 4);
+    le(stride * h, 4);
+    le(2835, 4);
+    le(2835, 4);
+    le(0, 4);
+    le(0, 4);
+    for (std::uint32_t y = 0; y < h; ++y) {
+        for (std::uint32_t x = 0; x < w; ++x) {
+            for (std::uint32_t c = 0; c < 3; ++c) {
+                const std::uint32_t idx = (y * w + x) * 3 + c;
+                out.push_back(static_cast<std::uint8_t>(30 * c + 5 * x + 4 * y + (noise[idx] & 3)));
+            }
+        }
+        out.push_back(static_cast<std::uint8_t>(0xA0u + y)); // non-zero row alignment padding preserved in skeleton
+    }
+    return out;
+}
+
+Bytes wav_flac_aiff_kat_input() {
+    constexpr std::uint32_t frames = 2560;
+    const Bytes noise = random_bytes(frames, 13);
+    Bytes out;
+    auto be = [&](std::uint32_t v, int n) {
+        for (int i = n - 1; i >= 0; --i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    };
+    const std::uint32_t ssnd_size = 8 + frames * 2;
+    out.insert(out.end(), {'F', 'O', 'R', 'M'});
+    be(4 + (8 + 18) + (8 + ssnd_size), 4);
+    out.insert(out.end(), {'A', 'I', 'F', 'F', 'C', 'O', 'M', 'M'});
+    be(18, 4);
+    be(1, 2);      // mono
+    be(frames, 4); // sample frames
+    be(16, 2);     // 16-bit signed big-endian PCM
+    // IEEE 754 80-bit extended precision 8000.0 Hz: exp = 16383 + 12 = 0x400B, mant = 0xFA000000_00000000
+    be(0x400B, 2);
+    be(0xFA000000u, 4);
+    be(0, 4);
+    out.insert(out.end(), {'S', 'S', 'N', 'D'});
+    be(ssnd_size, 4);
+    be(0, 4); // offset
+    be(0, 4); // blockSize
+    for (std::uint32_t i = 0; i < frames; ++i) {
+        const int v = static_cast<int>(i % 40) * 600 - 12000 + static_cast<int>(i % 23) * 300 - 3300 +
+                      (noise[i] & 15) - 8;
+        be(static_cast<std::uint16_t>(v), 2);
+    }
+    return out;
+}
+
+Bytes image_filter_v2_kat_input() {
+    constexpr std::uint32_t w = 24, h = 16;
+    const Bytes noise = random_bytes(w * h * 4, 16);
+    Bytes out(18, 0);
+    out[2] = 2; // uncompressed true-color TGA
+    out[12] = static_cast<std::uint8_t>(w);
+    out[14] = static_cast<std::uint8_t>(h);
+    out[16] = 32;   // 32-bit BGRA
+    out[17] = 0x28; // top-down, 8-bit alpha
+    for (std::uint32_t y = 0; y < h; ++y) {
+        for (std::uint32_t x = 0; x < w; ++x) {
+            const std::uint32_t idx = (y * w + x) * 4;
+            const auto b = static_cast<std::uint8_t>(20 + 5 * x + 4 * y + (noise[idx] & 7));
+            const auto g = static_cast<std::uint8_t>(50 + 5 * x + 4 * y + (noise[idx + 1] & 7));
+            const auto r = static_cast<std::uint8_t>(80 + 5 * x + 4 * y + (noise[idx + 2] & 7));
+            const auto a = static_cast<std::uint8_t>(220 + (x & 7) * 3 + (noise[idx + 3] & 3));
+            out.insert(out.end(), {b, g, r, a});
+        }
+    }
+    return out;
+}
+
+Bytes webp_rebuild_kat_pixels() {
+    constexpr std::uint32_t w = 24, h = 16;
+    const Bytes noise = random_bytes(w * h, 14);
+    Bytes rgba;
+    rgba.reserve(w * h * 4);
+    for (std::uint32_t y = 0; y < h; ++y) {
+        for (std::uint32_t x = 0; x < w; ++x) {
+            const std::uint8_t n = noise[y * w + x] & 3;
+            if (x < 4 && y < 4) {
+                rgba.insert(rgba.end(), {0x12, 0x34, 0x56, 0x00}); // non-zero RGB under zero alpha (exact=1)
+            } else {
+                rgba.push_back(static_cast<std::uint8_t>(20 + x * 7 + n));
+                rgba.push_back(static_cast<std::uint8_t>(40 + y * 9 + n));
+                rgba.push_back(static_cast<std::uint8_t>(80 + (x ^ y) * 5));
+                rgba.push_back(0xFF);
+            }
+        }
+    }
+    return rgba;
+}
+
+Result<Bytes> webp_rebuild_kat_input() {
+    const Bytes rgba = webp_rebuild_kat_pixels();
+    PACKER_TRY_ASSIGN(const Bytes simple, transforms::pinned_webp_lossless(rgba, 24, 16, 4, 4, true));
+    if (simple.size() < 20) return make_error(ErrorCode::internal, "short WebP output");
+    const std::uint32_t vp8l_len = std::uint32_t{simple[16]} | (std::uint32_t{simple[17]} << 8) |
+                                   (std::uint32_t{simple[18]} << 16) | (std::uint32_t{simple[19]} << 24);
+    if (vp8l_len > simple.size() - 20) return make_error(ErrorCode::internal, "bad VP8L length");
+    const ByteSpan vp8l(simple.data() + 20, vp8l_len);
+
+    Bytes out{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P'};
+    auto chunk = [&](const char* tag, ByteSpan payload) {
+        out.insert(out.end(), tag, tag + 4);
+        const auto sz = static_cast<std::uint32_t>(payload.size());
+        for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(sz >> (8 * i)));
+        out.insert(out.end(), payload.begin(), payload.end());
+        if ((payload.size() & 1u) != 0) out.push_back(0);
+    };
+    const std::array<std::uint8_t, 10> vp8x{0x18, 0, 0, 0, 23, 0, 0, 15, 0, 0}; // alpha + Exif, 24x16
+    const std::array<std::uint8_t, 14> exif{'E', 'x', 'i', 'f', 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0};
+    chunk("VP8X", vp8x);
+    chunk("EXIF", exif);
+    chunk("VP8L", vp8l);
+    const auto riff_sz = static_cast<std::uint32_t>(out.size() - 8);
+    for (int i = 0; i < 4; ++i) out[4 + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(riff_sz >> (8 * i));
+    return out;
+}
+
+Bytes jxl_rebuild_kat_pixels() {
+    constexpr std::uint32_t w = 24, h = 16;
+    const Bytes noise = random_bytes(w * h, 15);
+    Bytes rgb;
+    rgb.reserve(w * h * 3);
+    for (std::uint32_t y = 0; y < h; ++y) {
+        for (std::uint32_t x = 0; x < w; ++x) {
+            const std::uint8_t n = noise[y * w + x] & 3;
+            rgb.push_back(static_cast<std::uint8_t>(30 + x * 6 + n));
+            rgb.push_back(static_cast<std::uint8_t>(50 + y * 8 + n));
+            rgb.push_back(static_cast<std::uint8_t>(90 + ((x + y) & 15) * 6));
+        }
+    }
+    return rgb;
+}
+
+Result<Bytes> jxl_rebuild_kat_input() {
+    const Bytes rgb = jxl_rebuild_kat_pixels();
+    PACKER_TRY_ASSIGN(const Bytes cs, transforms::pinned_jxl_lossless(rgb, 24, 16, 3, 8, 3));
+    Bytes out;
+    auto box = [&](const char* btype, ByteSpan payload) {
+        const auto sz = static_cast<std::uint32_t>(8 + payload.size());
+        for (int s = 24; s >= 0; s -= 8) out.push_back(static_cast<std::uint8_t>(sz >> s));
+        out.insert(out.end(), btype, btype + 4);
+        out.insert(out.end(), payload.begin(), payload.end());
+    };
+    const std::array<std::uint8_t, 4> sig{0x0D, 0x0A, 0x87, 0x0A};
+    const std::array<std::uint8_t, 12> ftyp{'j', 'x', 'l', ' ', 0, 0, 0, 0, 'j', 'x', 'l', ' '};
+    const std::string_view xmp = "<x:xmpmeta/>";
+    box("JXL ", sig);
+    box("ftyp", ftyp);
+    box("xml ", ByteSpan(reinterpret_cast<const std::uint8_t*>(xmp.data()), xmp.size()));
+    box("jxlc", cs);
+    return out;
+}
+
 Result<Bytes> transform_known_answer_input(std::string_view transform) {
     for (const auto& k : kTransformVectors)
         if (k.transform == transform) return from_hex(k.original_hex);
@@ -682,25 +980,37 @@ Result<std::string> generate_transform_known_answers(ByteSpan jpeg) {
         if (hex.empty()) t += " \"\"\n";
         return t;
     };
-    PACKER_TRY_ASSIGN(const Bytes gz, deflate_rebuild_kat_input());
+    PACKER_TRY_ASSIGN(const Bytes gz, deflate_rebuild_v2_kat_input());
     PACKER_TRY_ASSIGN(const Bytes bz, bzip2_rebuild_kat_input());
-    PACKER_TRY_ASSIGN(const Bytes zs, zstd_rebuild_kat_input());
+    PACKER_TRY_ASSIGN(const Bytes zs, zstd_rebuild_v2_kat_input());
     PACKER_TRY_ASSIGN(const Bytes lz, lz4_rebuild_kat_input());
-    PACKER_TRY_ASSIGN(const Bytes xz, xz_rebuild_kat_input());
+    PACKER_TRY_ASSIGN(const Bytes xz, xz_rebuild_v2_kat_input());
+    PACKER_TRY_ASSIGN(const Bytes br, brotli_rebuild_kat_input());
+    PACKER_TRY_ASSIGN(const Bytes sn, snappy_rebuild_kat_input());
+    PACKER_TRY_ASSIGN(const Bytes lm, lzma_rebuild_kat_input());
+    PACKER_TRY_ASSIGN(const Bytes wp, webp_rebuild_kat_input());
+    PACKER_TRY_ASSIGN(const Bytes jx, jxl_rebuild_kat_input());
     struct Input {
         std::string_view key;
         Bytes original, hint;
     };
     const Input inputs[] = {{"deflate-rebuild", gz, {}},
                             {"jpeg-brunsli", Bytes(jpeg.begin(), jpeg.end()), {}},
+                            {"jpeg-jxl", Bytes(jpeg.begin(), jpeg.end()), {}},
                             {"container-split", container_split_kat_input(), {}},
                             {"bcj2-x86", bcj2_kat_input(), {}},
                             {"png-unfilter", png_unfilter_kat_input(), png_unfilter_kat_header()},
                             {"bzip2-rebuild", bz, {}},
-                            {"wav-flac", wav_flac_kat_input(), {}},
+                            {"wav-flac", wav_flac_aiff_kat_input(), {}},
                             {"zstd-rebuild", zs, {}},
                             {"lz4-rebuild", lz, {}},
-                            {"xz-rebuild", xz, {}}};
+                            {"xz-rebuild", xz, {}},
+                            {"brotli-rebuild", br, {}},
+                            {"snappy-rebuild", sn, {}},
+                            {"lzma-rebuild", lm, {}},
+                            {"image-filter", image_filter_v2_kat_input(), {}},
+                            {"webp-rebuild", wp, {}},
+                            {"jxl-rebuild", jx, {}}};
     for (const auto& [key, original, hint] : inputs) {
         const MethodEntry* e = reg.find(key);
         if (!e || !e->transform) return make_error(ErrorCode::internal, std::string(key) + " is not compiled");

@@ -35,25 +35,106 @@ constexpr std::uint8_t kPcmGuidTail[] = {0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x8
                                          0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
 
 struct Layout {
-    std::uint64_t data_offset = 0; // first byte of the data chunk's samples
-    std::uint64_t frames = 0;      // whole sample frames in the data chunk
+    std::uint64_t data_offset = 0; // first byte of the sample frames
+    std::uint64_t frames = 0;      // whole sample frames in the audio data chunk
     unsigned channels = 0;
     unsigned bytes = 0; // per sample
     std::uint32_t rate = 0;
+    bool big_endian = false;  // v2: 16/24/32-bit big-endian (AIFF / AIFC NONE/twos)
+    bool signed_8bit = false; // v2: signed 8-bit two's complement (AIFF / AIFC NONE/twos/sowt)
     std::uint64_t pcm_size() const { return frames * channels * bytes; }
 };
 
 std::uint16_t le16(ByteSpan b, std::size_t i) { return static_cast<std::uint16_t>(b[i] | b[i + 1] << 8); }
+std::uint16_t be16(ByteSpan b, std::size_t i) { return static_cast<std::uint16_t>((b[i] << 8) | b[i + 1]); }
 std::uint32_t le32(ByteSpan b, std::size_t i) {
     return static_cast<std::uint32_t>(b[i]) | static_cast<std::uint32_t>(b[i + 1]) << 8 |
            static_cast<std::uint32_t>(b[i + 2]) << 16 | static_cast<std::uint32_t>(b[i + 3]) << 24;
 }
+std::uint32_t be32(ByteSpan b, std::size_t i) {
+    return static_cast<std::uint32_t>(b[i]) << 24 | static_cast<std::uint32_t>(b[i + 1]) << 16 |
+           static_cast<std::uint32_t>(b[i + 2]) << 8 | static_cast<std::uint32_t>(b[i + 3]);
+}
 bool tag(ByteSpan b, std::size_t i, const char (&t)[5]) { return std::memcmp(b.data() + i, t, 4) == 0; }
 
-// The PCM layout of a RIFF WAVE file whose chunks before the data chunk lie
-// within the input, or nothing. A data chunk cut short (an interrupted
-// recording) keeps the whole sample frames the input holds.
+std::uint32_t parse_ieee80_rate(ByteSpan b, std::size_t i) {
+    const unsigned exp = (static_cast<unsigned>(b[i] & 0x7Fu) << 8) | b[i + 1];
+    const std::uint32_t mant = be32(b, i + 2);
+    if (exp < 16383 || exp > 16383 + 20 || (mant & 0x80000000u) == 0) return kAnyRate;
+    return mant >> (31 - (exp - 16383));
+}
+
+std::optional<Layout> parse_aiff(ByteSpan in) {
+    if (in.size() < 12 || !tag(in, 0, "FORM")) return std::nullopt;
+    const bool aiff = tag(in, 8, "AIFF");
+    const bool aifc = tag(in, 8, "AIFC");
+    if (!aiff && !aifc) return std::nullopt;
+    Layout l;
+    bool comm = false;
+    std::uint64_t comm_frames = 0;
+    std::optional<std::pair<std::size_t, std::uint64_t>> ssnd;
+    for (std::size_t at = 12; at + 8 <= in.size();) {
+        const std::uint64_t size = be32(in, at + 4);
+        const std::size_t body = at + 8;
+        if (tag(in, at, "SSND")) {
+            if (ssnd || in.size() - body < 8 || size < 8) return std::nullopt;
+            ssnd = std::pair{body, size};
+            if (comm) break;
+            if (size > in.size() - body) return std::nullopt;
+        } else {
+            if (size > in.size() - body) return std::nullopt;
+            if (tag(in, at, "COMM")) {
+                if (comm || size < (aifc ? 22u : 18u)) return std::nullopt;
+                const unsigned channels = be16(in, body);
+                comm_frames = be32(in, body + 2);
+                const unsigned bits = be16(in, body + 6);
+                if (channels < 1 || channels > FLAC__MAX_CHANNELS) return std::nullopt;
+                if (bits != 8 && bits != 16 && bits != 24 && bits != 32) return std::nullopt;
+                bool be = true;
+                bool s8 = true;
+                if (aifc) {
+                    if (tag(in, body + 18, "NONE") || tag(in, body + 18, "twos")) {
+                        be = true;
+                        s8 = true;
+                    } else if (tag(in, body + 18, "sowt")) {
+                        be = false;
+                        s8 = true;
+                    } else if (tag(in, body + 18, "raw ") && bits == 8) {
+                        be = false;
+                        s8 = false;
+                    } else {
+                        return std::nullopt;
+                    }
+                }
+                l.channels = channels;
+                l.bytes = bits / 8;
+                l.rate = parse_ieee80_rate(in, body + 8);
+                l.big_endian = l.bytes > 1 && be;
+                l.signed_8bit = l.bytes == 1 && s8;
+                comm = true;
+                if (ssnd) break;
+            }
+        }
+        const std::uint64_t step = size + (size & 1u);
+        if (step > in.size() - body) break;
+        at = body + static_cast<std::size_t>(step);
+    }
+    if (!comm || !ssnd) return std::nullopt;
+    const std::size_t body = ssnd->first;
+    const std::uint64_t size = ssnd->second;
+    const std::uint64_t ssnd_off = be32(in, body);
+    if (8ull + ssnd_off > size || 8ull + ssnd_off > in.size() - body) return std::nullopt;
+    l.data_offset = body + 8 + ssnd_off;
+    const std::uint64_t avail = std::min<std::uint64_t>(size - 8 - ssnd_off, in.size() - l.data_offset);
+    l.frames = std::min<std::uint64_t>(comm_frames, avail / (l.channels * l.bytes));
+    return l;
+}
+
+// The PCM layout of a RIFF WAVE or IFF AIFF/AIFC file whose chunks before the
+// sample data chunk lie within the input, or nothing. A data chunk cut short
+// (an interrupted recording) keeps the whole sample frames the input holds.
 std::optional<Layout> parse(ByteSpan in) {
+    if (auto aiff = parse_aiff(in)) return aiff;
     if (in.size() < 12 || !tag(in, 0, "RIFF") || !tag(in, 8, "WAVE")) return std::nullopt;
     Layout l;
     bool fmt = false;
@@ -91,26 +172,42 @@ std::optional<Layout> parse(ByteSpan in) {
     return std::nullopt;
 }
 
-// One sample as FLAC's signed value (8-bit WAVE samples are unsigned).
-FLAC__int32 sample(const std::uint8_t* p, unsigned bytes) {
-    switch (bytes) {
-    case 1: return static_cast<FLAC__int32>(p[0]) - 128;
-    case 2: return static_cast<std::int16_t>(p[0] | p[1] << 8);
+// One sample as FLAC's signed value (8-bit WAVE samples are unsigned; 8-bit AIFF samples are signed).
+FLAC__int32 sample(const std::uint8_t* p, const Layout& l) {
+    switch (l.bytes) {
+    case 1:
+        return l.signed_8bit ? static_cast<FLAC__int32>(static_cast<std::int8_t>(p[0]))
+                             : static_cast<FLAC__int32>(p[0]) - 128;
+    case 2:
+        return l.big_endian ? static_cast<std::int16_t>((p[0] << 8) | p[1])
+                            : static_cast<std::int16_t>(p[0] | (p[1] << 8));
     case 3:
-        return static_cast<FLAC__int32>(static_cast<std::uint32_t>(p[0]) << 8 | static_cast<std::uint32_t>(p[1]) << 16 |
-                                        static_cast<std::uint32_t>(p[2]) << 24) >>
-               8;
-    default: return static_cast<FLAC__int32>(le32(ByteSpan(p, 4), 0));
+        return l.big_endian
+                   ? (static_cast<FLAC__int32>(static_cast<std::uint32_t>(p[0]) << 24 |
+                                               static_cast<std::uint32_t>(p[1]) << 16 |
+                                               static_cast<std::uint32_t>(p[2]) << 8) >>
+                      8)
+                   : (static_cast<FLAC__int32>(static_cast<std::uint32_t>(p[0]) << 8 |
+                                               static_cast<std::uint32_t>(p[1]) << 16 |
+                                               static_cast<std::uint32_t>(p[2]) << 24) >>
+                      8);
+    default:
+        return l.big_endian ? static_cast<FLAC__int32>(be32(ByteSpan(p, 4), 0))
+                            : static_cast<FLAC__int32>(le32(ByteSpan(p, 4), 0));
     }
 }
 
-void put(std::uint8_t* p, FLAC__int32 v, unsigned bytes) {
-    if (bytes == 1) {
-        p[0] = static_cast<std::uint8_t>(v + 128);
+void put(std::uint8_t* p, FLAC__int32 v, const Layout& l) {
+    if (l.bytes == 1) {
+        p[0] = l.signed_8bit ? static_cast<std::uint8_t>(v) : static_cast<std::uint8_t>(v + 128);
         return;
     }
     const auto u = static_cast<std::uint32_t>(v);
-    for (unsigned i = 0; i < bytes; ++i) p[i] = static_cast<std::uint8_t>(u >> (8 * i));
+    if (l.big_endian) {
+        for (unsigned i = 0; i < l.bytes; ++i) p[l.bytes - 1 - i] = static_cast<std::uint8_t>(u >> (8 * i));
+    } else {
+        for (unsigned i = 0; i < l.bytes; ++i) p[i] = static_cast<std::uint8_t>(u >> (8 * i));
+    }
 }
 
 struct EncoderDeleter {
@@ -166,7 +263,7 @@ Result<Bytes> encode(ByteSpan pcm, const Layout& l, const std::stop_token& stop)
         if (stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
         const auto n = static_cast<std::uint32_t>(std::min<std::uint64_t>(kFramesPerCall, l.frames - f));
         const std::uint8_t* p = pcm.data() + f * frame_bytes;
-        for (std::size_t i = 0; i < static_cast<std::size_t>(n) * l.channels; ++i, p += l.bytes) buf[i] = sample(p, l.bytes);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(n) * l.channels; ++i, p += l.bytes) buf[i] = sample(p, l);
         if (!FLAC__stream_encoder_process_interleaved(enc, buf.data(), n))
             return make_error(ErrorCode::internal, "wav-flac: FLAC encoding failed");
         f += n;
@@ -207,7 +304,7 @@ FLAC__StreamDecoderWriteStatus source_write(const FLAC__StreamDecoder*, const FL
     const std::size_t frame_bytes = static_cast<std::size_t>(s.l.channels) * s.l.bytes;
     std::uint8_t* p = s.pcm + s.frames * frame_bytes;
     for (std::uint32_t i = 0; i < n; ++i)
-        for (unsigned c = 0; c < s.l.channels; ++c, p += s.l.bytes) put(p, buffer[c][i], s.l.bytes);
+        for (unsigned c = 0; c < s.l.channels; ++c, p += s.l.bytes) put(p, buffer[c][i], s.l);
     s.frames += n;
     return FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE;
 }
@@ -229,7 +326,7 @@ public:
         static const MethodInfo i = [] {
             MethodInfo m;
             m.id = method_id::wav_flac;
-            m.version = 1;
+            m.version = 2;
             m.kind = MethodKind::transform;
             m.key = "wav-flac";
             m.display_name = "WAVE PCM audio as FLAC (libFLAC 1.5.0)";
@@ -240,7 +337,7 @@ public:
             m.tier = Tier::extended;
             m.speed_note = "forward: libFLAC level 8 without SIMD (about 8 MB/s); inverse: FLAC decoding";
             m.memory_note = "whole file in memory, plus the FLAC stream and about 1 MB of libFLAC state";
-            m.suitable_for = "uncompressed WAVE files with 8-, 16-, 24-, or 32-bit integer samples, 1 to 8 channels";
+            m.suitable_for = "uncompressed WAVE and AIFF/AIFC files with 8-, 16-, 24-, or 32-bit integer samples, 1 to 8 channels";
             m.decoder_note = "any FLAC decoder (RFC 9639); parts and parameters in docs/format/methods.md";
             m.whole_buffer = true;
             m.safe_for_untrusted = true;
@@ -263,7 +360,9 @@ public:
         Writer w;
         w.varint(l->data_offset);
         w.varint(l->frames);
-        w.u8(static_cast<std::uint8_t>(l->channels));
+        const auto ch_flags = static_cast<std::uint8_t>(l->channels | (l->big_endian ? 0x80u : 0u) |
+                                                        (l->signed_8bit ? 0x40u : 0u));
+        w.u8(ch_flags);
         w.u8(static_cast<std::uint8_t>(l->bytes));
         out.params = w.take();
         Bytes rest(input.begin(), input.begin() + static_cast<std::ptrdiff_t>(l->data_offset));
@@ -283,13 +382,20 @@ public:
         Layout l;
         PACKER_TRY_ASSIGN(l.data_offset, r.varint());
         PACKER_TRY_ASSIGN(l.frames, r.varint());
-        PACKER_TRY_ASSIGN(const std::uint8_t channels, r.u8());
+        PACKER_TRY_ASSIGN(const std::uint8_t channels_byte, r.u8());
         PACKER_TRY_ASSIGN(const std::uint8_t bytes, r.u8());
         PACKER_TRY_STATUS(r.expect_end());
-        l.channels = channels;
+        const std::uint16_t ver = ctx.method_version == 0 ? 2 : ctx.method_version;
+        if ((channels_byte & 0xC0u) != 0 && ver < 2)
+            return corrupt("v2 AIFF sample flags in a v1 wav-flac stream");
+        l.big_endian = (channels_byte & 0x80u) != 0;
+        l.signed_8bit = (channels_byte & 0x40u) != 0;
+        l.channels = channels_byte & 0x3Fu;
         l.bytes = bytes;
         if (l.channels < 1 || l.channels > FLAC__MAX_CHANNELS || l.bytes < 1 || l.bytes > 4)
             return corrupt("invalid sample format");
+        if ((l.big_endian && l.bytes == 1) || (l.signed_8bit && l.bytes != 1))
+            return corrupt("invalid sample byte-order or sign flags");
         const ByteSpan rest = parts[0];
         if (l.data_offset > rest.size()) return corrupt("sample data offset out of range");
         if (l.frames > expected_size / (l.channels * l.bytes) || rest.size() + l.pcm_size() != expected_size)

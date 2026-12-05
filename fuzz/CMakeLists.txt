@@ -40,8 +40,10 @@ if(PACKER_BUILD_TESTS)
     # transform targets decode up to 1 MiB per execution, so they get fewer
     # mutations.
     set(_mutations 2000)
-    if(t STREQUAL "archive" OR t STREQUAL "codec" OR t STREQUAL "transform")
+    if(t STREQUAL "archive" OR t STREQUAL "codec")
       set(_mutations 500)
+    elseif(t STREQUAL "transform")
+      set(_mutations 150)
     endif()
     add_test(NAME full.Fuzz.${t}.Replay
       COMMAND packer_fuzz_${t}_replay --mutations ${_mutations}

@@ -90,9 +90,9 @@ never by the rolling fingerprint that finds chunk boundaries.
   bytes with an order-0 entropy of at least 7.9 bits per byte (blocks like
   that are stored when a fast probe saves under 1%, stage 2). A profile
   with a small-window codec (LZ4, DEFLATE, Snappy) references every repeat;
-  Maximum leaves repeats within 4 MiB (Brotli's default window) to its
-  codecs (`fast.Dedup.InBlockRepeatsTheCodecReachesAreLeftToIt`;
-  measurement in D-0034).
+  Maximum (`brotli.lgwin = 26`) and Extreme (`brotli.lgwin = 28`) leave repeats
+  across their entire 64 MiB and 256 MiB solid blocks to their codecs
+  (`fast.Dedup.InBlockRepeatsTheCodecReachesAreLeftToIt`; D-0034, D-0086).
 - **Streams:** a stream identical (size and digest) to an earlier one is
   not stored again: entries, alternate streams, and decomposition parts
   then reference the same stream. A file as large as an earlier stream is
@@ -127,8 +127,8 @@ compressed; the measurement in D-0034 is of the combined result.
 
 A lane's blocks are compressed independently, so each one starts with an
 empty codec history. A shared dictionary gives the codecs that read raw
-dictionary content (zstd and lz4, `raw_dictionary` in the method registry;
-methods.md) the lane's common strings at the start of every block
+dictionary content (`zstd`, `lz4`, and `brotli`, `raw_dictionary` in the method
+registry; methods.md) the lane's common strings at the start of every block
 (src/engine/dictionary.cpp, the `Builder` in src/engine/create.cpp):
 
 - **Eligible lanes:** `dictionaries.enabled`, analysis depth 1 or more
@@ -175,7 +175,8 @@ methods.md) the lane's common strings at the start of every block
   or was not stored, with the estimated savings, the cost, and the training
   time (`dictionaries` in `--json`; the GUI's result panel); `inspect`
   counts dependency streams and the blocks reading them (`dependencies`).
-  `analyze` does not model dictionaries (L-020).
+  `analyze` models per-lane dictionary training and rival-codec checks across
+  multi-block lanes (`D-0086`, L-020).
 
 Packer's blocks are at least 1 MiB (solid off) and the lanes' own content
 dominates their history, so a dictionary pays for itself only when many

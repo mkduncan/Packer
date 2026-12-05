@@ -82,19 +82,21 @@ bool excluded(const ScanOptions& o, ScanResult& r, std::uint64_t parent, std::st
 
 // REPARSE_DATA_BUFFER is declared only in the DDK headers.
 struct ReparseBuffer {
+    struct SymlinkData {
+        USHORT substitute_offset, substitute_length, print_offset, print_length;
+        ULONG flags;
+        WCHAR path[1];
+    };
+    struct MountData {
+        USHORT substitute_offset, substitute_length, print_offset, print_length;
+        WCHAR path[1];
+    };
     ULONG tag;
     USHORT data_length;
     USHORT reserved;
     union {
-        struct {
-            USHORT substitute_offset, substitute_length, print_offset, print_length;
-            ULONG flags;
-            WCHAR path[1];
-        } symlink;
-        struct {
-            USHORT substitute_offset, substitute_length, print_offset, print_length;
-            WCHAR path[1];
-        } mount;
+        SymlinkData symlink;
+        MountData mount;
     };
 };
 
@@ -409,6 +411,46 @@ private:
 
 #else // POSIX
 
+#if defined(SEEK_DATA) && defined(SEEK_HOLE)
+// Allocated (non-hole) ranges of a sparse file via SEEK_DATA / SEEK_HOLE.
+// Returns std::nullopt when the filesystem does not support hole queries or
+// the file has no holes.
+std::optional<std::vector<std::pair<std::uint64_t, std::uint64_t>>> read_sparse_ranges_posix(
+    const std::filesystem::path& p, std::uint64_t size) {
+    if (size == 0) return std::nullopt;
+    const int fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC | O_NOCTTY);
+    if (fd < 0) return std::nullopt;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> out;
+    off_t cur = 0;
+    const off_t end = static_cast<off_t>(size);
+    bool supported = true;
+    while (cur < end) {
+        errno = 0;
+        const off_t data_off = ::lseek(fd, cur, SEEK_DATA);
+        if (data_off < 0) {
+            if (errno == ENXIO) break; // only holes remain up to EOF
+            supported = false;
+            break;
+        }
+        if (data_off >= end) break;
+        const off_t hole_off = ::lseek(fd, data_off, SEEK_HOLE);
+        if (hole_off < 0 || hole_off <= data_off) {
+            supported = false;
+            break;
+        }
+        const auto off = static_cast<std::uint64_t>(data_off);
+        const auto hi = std::min<std::uint64_t>(static_cast<std::uint64_t>(hole_off), size);
+        if (hi > off) out.emplace_back(off, hi - off);
+        cur = hole_off;
+    }
+    ::close(fd);
+    if (!supported) return std::nullopt;
+    if (out.size() == 1 && out[0].first == 0 && out[0].second == size) return std::nullopt;
+    if (out.empty()) out.emplace_back(0, 0); // all-hole sparse file
+    return out;
+}
+#endif
+
 class Scanner {
 public:
     Scanner(const ScanOptions& o, std::stop_token stop, const ScanProgress& progress)
@@ -509,6 +551,12 @@ private:
         if (S_ISREG(st.st_mode)) {
             e.type = EntryType::file;
             e.size = static_cast<std::uint64_t>(st.st_size);
+#if defined(SEEK_DATA) && defined(SEEK_HOLE)
+            if (e.size > 0 && st.st_blocks >= 0 &&
+                static_cast<std::uint64_t>(st.st_blocks) * 512ull < e.size) {
+                if (auto sr = read_sparse_ranges_posix(p, e.size)) e.meta.sparse_data_ranges = std::move(*sr);
+            }
+#endif
             ++r_.files;
             r_.total_bytes += e.size;
             push(std::move(se));

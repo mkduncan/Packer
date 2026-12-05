@@ -5,6 +5,52 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+### Added
+- Lossless **WebP** (`libwebp 1.6.0`) and **JPEG XL** (`libjxl 0.13.0`,
+  `highway 1.4.0`, `skcms`) encoding, decoding, and stream reconstruction
+  (`D-0087`):
+  - `jpeg-jxl` (`0x0083`, `stable_public_format = true`): ISO/IEC 18181 lossless
+    JPEG bitstream transcoding + `jBRD` exact reconstruction, resolving `L-016`
+    for `Archive Preservation`.
+  - `webp-rebuild` (`0x0092`) and `jxl-rebuild` (`0x0093`): bit-exact lossless
+    `.webp` (`VP8L`, simple and `VP8X` + `ICCP`/`EXIF`/`XMP `) and `.jxl` (bare
+    and ISOBMFF 8/16-bit 1–4 channel) stream reconstruction.
+  - `image-filter` v2 (`0x0091`): adds lossless WebP `VP8L` and 8/16-bit JPEG XL
+    Modular pixel coders, 16-bit binary PGM/PPM (`P5`/`P6`), and hinted raw
+    rasters.
+  - Opt-in `optimization.fidelity = "content"` re-encoders `webp_reencode`
+    (kind 7) and `jxl_reencode` (kind 8).
+- `lzma` (`0x0010`) raw LZMA1 block codec via `liblzma` and 7-Zip's `LzmaEnc`
+  with configurable `(lc, lp, pb)` context/alignment bits and automatic
+  `(lc=0, lp=2, pb=2)` exploration on word-aligned binary/RISC blocks (`D-0086`).
+- Six reversible block filters (`0x004A..0x004F`): `xor-delta`, `int-delta`,
+  `bcj-ppc`, `bcj-sparc`, `bcj-ia64`, and `endian-swap` (`D-0086`).
+- Brotli raw dictionary support (`raw_dictionary = true`) and Large Window
+  Brotli (`lgwin` `10..30`, up to 1 GiB), giving `Maximum` (64 MiB) and
+  `Extreme` (256 MiB) full solid-block deduplication reach (`L-020`, `L-021`,
+  `L-022`, `D-0086`).
+- Upgraded v2 pinned stream rebuilders (`deflate-rebuild` v2 with `libdeflate
+  1.24`, `Zopfli 1.0.3`, and all five zlib strategies; `zstd-rebuild` v2 with
+  custom `windowLog` and `LDM`; `xz-rebuild` v2 with BCJ/Delta filter chains,
+  custom `dict_size`, and buffered Block Headers) plus four new stream
+  transforms: `brotli-rebuild` (`0x008E`), `snappy-rebuild` (`0x008F`),
+  `lzma-rebuild` (`0x0090` for `.lz`, `.lzma`, and ZIP method 14), and
+  `image-filter` (`0x0091` for BMP, TGA, and binary PGM/PPM via MED + green
+  subtraction or lossless CharLS JPEG-LS) (`L-003`, `L-015`, `D-0086`).
+- `wav-flac` v2 (`0x008A`) lossless AIFF and uncompressed AIFC (`NONE`, `twos`,
+  `sowt`, `raw `) 8/16/24/32-bit PCM support (`D-0086`).
+- Expanded `container-split` (`0x0086`) for **ZIP64**, **PAX/GNU TAR**, **SVR4
+  CPIO** (`070701`/`070702`), **ISO 9660**, **Quake `.pak`**, **Doom `.wad`**,
+  and **Godot `.pck`** v1/v2 (`L-018`, `D-0086`).
+- Opt-in `optimization.fidelity = "content"` re-encoders for `.bz2` (kind 4),
+  `.xz` (kind 5), and single-volume ZIP/JAR/OOXML/EPUB/ODF archives including
+  streaming bit-3 data descriptors (kind 6) (`D-0086`).
+- POSIX sparse file capture (`SEEK_DATA`/`SEEK_HOLE`) and restoration (`L-007`),
+  `TransformContext::expired()` item-deadline polling (`L-017`), pause-excluded
+  time budgets (`L-024`), net extra index descriptor cost accounting (`L-014`),
+  sample dictionary modeling in `analyze` (`L-020`), and enforced Linux CI in
+  `.github/workflows/ci.yml` (`L-001`, `D-0086`).
+
 ## [0.1.0] - 2026-12-03
 
 Initial public release of Packer (MIT License): statically linked C++23 CLI

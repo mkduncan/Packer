@@ -642,6 +642,7 @@ Result<Bytes> ArchiveReader::rebuild(std::uint64_t id, std::stop_token stop) {
     std::vector<ByteSpan> spans(parts.begin(), parts.end());
     TransformContext ctx;
     ctx.stop = stop;
+    ctx.method_version = s.method.version;
     PACKER_TRY_ASSIGN(out, tf->inverse(spans, s.params, s.size, ctx));
     if (out.size() != s.size)
         return make_error(ErrorCode::verification_failed,

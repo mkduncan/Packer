@@ -126,6 +126,7 @@ constexpr DetectorFormat kDetectorFormats[] = {
     {"tex", "Markup text (.tex)", Category::text, "tex"},
     {"text", "Plain text", Category::text, "txt"},
     {"text-utf16", "UTF-16 text", Category::text, ""},
+    {"tga", "Truevision TGA image", Category::image, "tga icb vda vst"},
     {"tiff", "TIFF image", Category::image, "tif tiff"},
     {"toml", "Configuration text (.toml)", Category::structured, "toml"},
     {"tsv", "Tab-separated values", Category::structured, "tsv"},

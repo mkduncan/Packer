@@ -16,11 +16,11 @@ if defined PACKER_MSVC_ENV_DONE goto run
 set "PATH=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer;%PATH%"
 call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul
 if errorlevel 1 exit /b 2
-where clang-cl.exe >nul 2>nul
-if errorlevel 1 (
-  if exist "%VSINSTALL%\VC\Tools\Llvm\x64\bin\clang-cl.exe" (
-    set "PATH=%VSINSTALL%\VC\Tools\Llvm\x64\bin;%PATH%"
-  ) else if exist "%ProgramFiles%\LLVM\bin\clang-cl.exe" (
+if exist "%VSINSTALL%\VC\Tools\Llvm\x64\bin\clang-cl.exe" (
+  set "PATH=%VSINSTALL%\VC\Tools\Llvm\x64\bin;%PATH%"
+) else (
+  where clang-cl.exe >nul 2>nul
+  if errorlevel 1 if exist "%ProgramFiles%\LLVM\bin\clang-cl.exe" (
     set "PATH=%ProgramFiles%\LLVM\bin;%PATH%"
   )
 )

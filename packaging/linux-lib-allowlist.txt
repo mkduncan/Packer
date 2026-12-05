@@ -4,6 +4,9 @@ libc.so.6
 libm.so.6
 libdl.so.2
 libpthread.so.0
+librt.so.1
+ld-linux-x86-64.so.2
+libdbus-1.so.3
 libX11.so.6
 libXext.so.6
 libwayland-client.so.0

@@ -14,6 +14,7 @@ const BlockMethod& deflate64();
 const BlockMethod& zopfli();
 const BlockMethod& lzfse();
 const BlockMethod& kanzi();
+const BlockMethod& lzma();
 const BlockMethod& snappy();
 const BlockMethod& brotli();
 const BlockMethod& lzma2();
@@ -36,5 +37,11 @@ const BlockMethod& bcj_arm();
 const BlockMethod& bcj_armthumb();
 const BlockMethod& bcj_arm64();
 const BlockMethod& bcj_riscv();
+const BlockMethod& xor_delta();
+const BlockMethod& int_delta();
+const BlockMethod& bcj_ppc();
+const BlockMethod& bcj_sparc();
+const BlockMethod& bcj_ia64();
+const BlockMethod& endian_swap();
 
 } // namespace packer::codecs

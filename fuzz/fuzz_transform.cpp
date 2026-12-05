@@ -26,13 +26,20 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (size < 1 || list.empty()) return 0;
 
     if (data[0] & 0x80) {
-        const std::size_t slot = (data[0] & 0x7F) % (list.size() + 3);
+        const std::size_t slot = (data[0] & 0x7F) % (list.size() + 8);
         if (slot >= list.size()) {
             const ByteSpan in(data + 1, std::min(size - 1, fuzz::kMaxForward));
             auto reencode = [&](ByteSpan b) {
-                return slot == list.size()       ? transforms::png_reencode(b, fuzz::kMaxExpected)
-                       : slot == list.size() + 1 ? transforms::gzip_reencode(b, fuzz::kMaxExpected)
-                                                 : transforms::zstd_reencode(b, fuzz::kMaxExpected);
+                switch (slot - list.size()) {
+                case 0: return transforms::png_reencode(b, fuzz::kMaxExpected);
+                case 1: return transforms::gzip_reencode(b, fuzz::kMaxExpected);
+                case 2: return transforms::zstd_reencode(b, fuzz::kMaxExpected);
+                case 3: return transforms::bzip2_reencode(b, fuzz::kMaxExpected);
+                case 4: return transforms::xz_reencode(b, fuzz::kMaxExpected);
+                case 5: return transforms::zip_reencode(b, fuzz::kMaxExpected);
+                case 6: return transforms::webp_reencode(b, fuzz::kMaxExpected);
+                default: return transforms::jxl_reencode(b, fuzz::kMaxExpected);
+                }
             };
             const auto out = reencode(in);
             if (!out) return 0;

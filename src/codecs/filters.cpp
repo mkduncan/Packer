@@ -358,6 +358,130 @@ public:
     std::uint64_t decode_memory(const ParamValues&, std::uint64_t) const override { return 4096; }
 };
 
+// ---- XOR delta: byte-wise XOR difference at a fixed stride (records, IEEE-754 floats)
+
+constexpr ParamSpec kXorDeltaParams[] = {
+    {"distance", "Distance", "Bytes between the values that are XORed (the record or element width).", 1, 64, 4, true},
+};
+
+class XorDeltaFilter final : public SameSizeFilter {
+public:
+    const MethodInfo& info() const override {
+        static const MethodInfo i = filter_info(
+            method_id::xor_delta, "xor-delta", "XOR delta", "byte-wise XOR difference at a fixed distance", "built-in",
+            "LicenseRef-Packer-First-Party", kXorDeltaParams,
+            "floating-point arrays, vertex buffers, and fixed-stride binary structs",
+            "docs/format/methods.md (xor-delta)", false);
+        return i;
+    }
+
+protected:
+    void forward(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
+        const std::size_t d = static_cast<std::size_t>(p[0]);
+        const std::size_t head = std::min(d, in.size());
+        std::memcpy(out.data(), in.data(), head);
+        for (std::size_t i = head; i < in.size(); ++i) out[i] = static_cast<std::uint8_t>(in[i] ^ in[i - d]);
+    }
+    void inverse(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
+        const std::size_t d = static_cast<std::size_t>(p[0]);
+        const std::size_t head = std::min(d, in.size());
+        std::memcpy(out.data(), in.data(), head);
+        for (std::size_t i = head; i < in.size(); ++i) out[i] = static_cast<std::uint8_t>(in[i] ^ out[i - d]);
+    }
+};
+
+// ---- int-delta: ZigZag-encoded first difference of little-endian 2/4/8-byte integers
+
+constexpr ParamSpec kIntDeltaParams[] = {
+    {"width", "Integer width", "Bytes per little-endian integer: 2, 4, or 8.", 2, 8, 4, true},
+};
+
+class IntDeltaFilter final : public SameSizeFilter {
+public:
+    const MethodInfo& info() const override {
+        static const MethodInfo i = filter_info(
+            method_id::int_delta, "int-delta", "Wide integer delta",
+            "ZigZag-encoded difference of fixed-width little-endian integers", "built-in",
+            "LicenseRef-Packer-First-Party", kIntDeltaParams,
+            "signed 16/32/64-bit audio, mesh indices, coordinates, and oscillating integer series",
+            "docs/format/methods.md (int-delta)", false);
+        return i;
+    }
+    Status check_params(const ParamValues& p) const override {
+        if (p.empty() || (p[0] != 2 && p[0] != 4 && p[0] != 8))
+            return make_error(ErrorCode::invalid_argument, "int-delta: width must be 2, 4, or 8");
+        return {};
+    }
+
+protected:
+    void forward(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
+        const unsigned w = static_cast<unsigned>(p[0]);
+        const std::uint64_t mask = w == 8 ? ~0ull : (1ull << (8 * w)) - 1;
+        const unsigned sign_shift = 8 * w - 1;
+        const std::size_t n = in.size() / w;
+        std::uint64_t prev = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::uint64_t v = load_le(in.data() + i * w, w);
+            const std::uint64_t d = (v - prev) & mask;
+            const std::uint64_t sign = (d >> sign_shift) & 1ull;
+            const std::uint64_t zz = ((d << 1) ^ (0ull - sign)) & mask;
+            store_le(out.data() + i * w, w, zz);
+            prev = v;
+        }
+        std::memcpy(out.data() + n * w, in.data() + n * w, in.size() - n * w);
+    }
+    void inverse(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
+        const unsigned w = static_cast<unsigned>(p[0]);
+        const std::uint64_t mask = w == 8 ? ~0ull : (1ull << (8 * w)) - 1;
+        const std::size_t n = in.size() / w;
+        std::uint64_t prev = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::uint64_t zz = load_le(in.data() + i * w, w);
+            const std::uint64_t d = ((zz >> 1) ^ (0ull - (zz & 1ull))) & mask;
+            const std::uint64_t v = (prev + d) & mask;
+            store_le(out.data() + i * w, w, v);
+            prev = v;
+        }
+        std::memcpy(out.data() + n * w, in.data() + n * w, in.size() - n * w);
+    }
+};
+
+// ---- endian-swap: reverses byte order of 2/4/8-byte words (self-inverse)
+
+constexpr ParamSpec kEndianSwapParams[] = {
+    {"width", "Word width", "Bytes per word whose byte order is reversed: 2, 4, or 8.", 2, 8, 2, true},
+};
+
+class EndianSwapFilter final : public SameSizeFilter {
+public:
+    const MethodInfo& info() const override {
+        static const MethodInfo i = filter_info(
+            method_id::endian_swap, "endian-swap", "Endian swap", "byte-order reversal of fixed-width words",
+            "built-in", "LicenseRef-Packer-First-Party", kEndianSwapParams,
+            "UTF-16BE text, big-endian audio/image samples, and big-endian numeric tables",
+            "docs/format/methods.md (endian-swap); self-inverse", false);
+        return i;
+    }
+    Status check_params(const ParamValues& p) const override {
+        if (p.empty() || (p[0] != 2 && p[0] != 4 && p[0] != 8))
+            return make_error(ErrorCode::invalid_argument, "endian-swap: width must be 2, 4, or 8");
+        return {};
+    }
+
+protected:
+    void forward(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override { swap_words(in, out, p); }
+    void inverse(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override { swap_words(in, out, p); }
+
+private:
+    static void swap_words(ByteSpan in, MutableByteSpan out, const ParamValues& p) {
+        const std::size_t w = static_cast<std::size_t>(p[0]);
+        const std::size_t n = in.size() / w;
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t b = 0; b < w; ++b) out[i * w + b] = in[i * w + (w - 1 - b)];
+        std::memcpy(out.data() + n * w, in.data() + n * w, in.size() - n * w);
+    }
+};
+
 } // namespace
 
 const BlockMethod& delta() {
@@ -403,6 +527,36 @@ const BlockMethod& bcj_arm64() {
 const BlockMethod& bcj_riscv() {
     static const BranchFilter f(method_id::bcj_riscv, "bcj-riscv", "BCJ RISC-V", "RISC-V executables (JAL and AUIPC pairs)",
                                 z7_BranchConv_RISCV_Enc, z7_BranchConv_RISCV_Dec);
+    return f;
+}
+const BlockMethod& xor_delta() {
+    static const XorDeltaFilter f;
+    return f;
+}
+const BlockMethod& int_delta() {
+    static const IntDeltaFilter f;
+    return f;
+}
+const BlockMethod& bcj_ppc() {
+    static const BranchFilter f(method_id::bcj_ppc, "bcj-ppc", "BCJ PowerPC",
+                                "PowerPC big-endian executables (B and BL instructions)", z7_BranchConv_PPC_Enc,
+                                z7_BranchConv_PPC_Dec);
+    return f;
+}
+const BlockMethod& bcj_sparc() {
+    static const BranchFilter f(method_id::bcj_sparc, "bcj-sparc", "BCJ SPARC",
+                                "SPARC executables (CALL instructions)", z7_BranchConv_SPARC_Enc,
+                                z7_BranchConv_SPARC_Dec);
+    return f;
+}
+const BlockMethod& bcj_ia64() {
+    static const BranchFilter f(method_id::bcj_ia64, "bcj-ia64", "BCJ IA-64",
+                                "IA-64 executables (branch instructions in 16-byte bundles)", z7_BranchConv_IA64_Enc,
+                                z7_BranchConv_IA64_Dec);
+    return f;
+}
+const BlockMethod& endian_swap() {
+    static const EndianSwapFilter f;
     return f;
 }
 

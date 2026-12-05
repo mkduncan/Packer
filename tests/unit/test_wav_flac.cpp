@@ -33,9 +33,20 @@ void le(Bytes& b, std::uint64_t v, int n) {
     for (int i = 0; i < n; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
+void be(Bytes& b, std::uint64_t v, int n) {
+    for (int i = n - 1; i >= 0; --i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+}
+
 void chunk(Bytes& b, const char* id, const Bytes& body) {
     b.insert(b.end(), id, id + 4);
     le(b, body.size(), 4);
+    b.insert(b.end(), body.begin(), body.end());
+    if (body.size() & 1) b.push_back(0);
+}
+
+void aiff_chunk(Bytes& b, const char* id, const Bytes& body) {
+    b.insert(b.end(), id, id + 4);
+    be(b, body.size(), 4);
     b.insert(b.end(), body.begin(), body.end());
     if (body.size() & 1) b.push_back(0);
 }
@@ -106,6 +117,65 @@ Built wave(const Wave& w) {
     le(r.file, body.size(), 4);
     r.file.insert(r.file.end(), body.begin(), body.end());
     const std::size_t pcm = std::size_t(w.frames) * w.channels * bytes;
+    r.header_and_tail.assign(r.file.begin(), r.file.begin() + static_cast<std::ptrdiff_t>(data_at));
+    r.header_and_tail.insert(r.header_and_tail.end(), r.file.begin() + static_cast<std::ptrdiff_t>(data_at + pcm),
+                             r.file.end());
+    return r;
+}
+
+Built aiff_file(unsigned bits, unsigned channels, std::uint32_t frames, std::string_view comp = "") {
+    Built r;
+    const unsigned bytes = bits / 8;
+    const bool aifc = !comp.empty();
+    const bool little = comp == "sowt" || comp == "raw ";
+    const bool unsigned8 = comp == "raw ";
+    Bytes comm;
+    be(comm, channels, 2);
+    be(comm, frames, 4);
+    be(comm, bits, 2);
+    be(comm, 0x400B, 2);
+    be(comm, 0xFA000000u, 4);
+    be(comm, 0, 4);
+    if (aifc) {
+        comm.insert(comm.end(), comp.begin(), comp.end());
+        comm.push_back(0);
+        comm.push_back(0);
+    }
+    Bytes ssnd;
+    be(ssnd, 16, 4); // non-zero SSND alignment offset
+    be(ssnd, 0, 4);
+    for (int i = 0; i < 16; ++i) ssnd.push_back(static_cast<std::uint8_t>(0x30 + i));
+    Wave w;
+    w.bits = bits;
+    w.channels = channels;
+    w.frames = frames;
+    std::uint32_t rng = 54321;
+    for (std::uint32_t f = 0; f < frames; ++f) {
+        for (unsigned c = 0; c < channels; ++c) {
+            const std::int64_t v = value(w, f, c, rng);
+            r.samples.push_back(v);
+            if (bytes == 1) {
+                ssnd.push_back(static_cast<std::uint8_t>(unsigned8 ? (v + 128) : v));
+            } else if (little) {
+                le(ssnd, static_cast<std::uint64_t>(v), static_cast<int>(bytes));
+            } else {
+                be(ssnd, static_cast<std::uint64_t>(v), static_cast<int>(bytes));
+            }
+        }
+    }
+    Bytes body = aifc ? Bytes{'A', 'I', 'F', 'C'} : Bytes{'A', 'I', 'F', 'F'};
+    if (aifc) {
+        Bytes fver;
+        be(fver, 0xA2805140u, 4);
+        aiff_chunk(body, "FVER", fver);
+    }
+    aiff_chunk(body, "COMM", comm);
+    const std::size_t data_at = body.size() + 8 + 8 + 8 + 16; // FORM header + SSND header + offset/blockSize + 16
+    aiff_chunk(body, "SSND", ssnd);
+    r.file = {'F', 'O', 'R', 'M'};
+    be(r.file, body.size(), 4);
+    r.file.insert(r.file.end(), body.begin(), body.end());
+    const std::size_t pcm = std::size_t(frames) * channels * bytes;
     r.header_and_tail.assign(r.file.begin(), r.file.begin() + static_cast<std::ptrdiff_t>(data_at));
     r.header_and_tail.insert(r.header_and_tail.end(), r.file.begin() + static_cast<std::ptrdiff_t>(data_at + pcm),
                              r.file.end());
@@ -206,7 +276,9 @@ TEST(WavFlac, IsRegisteredAsAStableTransform) {
     EXPECT_EQ(e->transform, &tf());
     EXPECT_EQ(e->info.id, method_id::wav_flac);
     EXPECT_EQ(e->info.id, 0x008A);
-    EXPECT_EQ(e->info.version, 1);
+    EXPECT_EQ(e->info.version, 2);
+    EXPECT_TRUE(Registry::instance().can_decode(0x008A, 1));
+    EXPECT_TRUE(Registry::instance().can_decode(0x008A, 2));
     EXPECT_EQ(e->info.kind, MethodKind::transform);
     EXPECT_FALSE(e->info.pinned_encoder);
     EXPECT_TRUE(e->info.safe_for_untrusted);
@@ -374,4 +446,76 @@ TEST(WavFlac, ArchivesWaveFilesAndExtractThemExactly) {
         EXPECT_EQ(read_file(t / "out/in/a.wav"), read_file(t / "in/a.wav"));
         EXPECT_EQ(read_file(t / "out/in/c.wav"), read_file(t / "in/c.wav"));
     }
+}
+
+TEST(WavFlac, AiffAndAifcPcmFormatsAreRebuiltBitExactly) {
+    for (unsigned bits : {8u, 16u, 24u, 32u}) {
+        for (unsigned channels : {1u, 2u}) {
+            SCOPED_TRACE(std::format("AIFF {} bits, {} channels", bits, channels));
+            const Built b = aiff_file(bits, channels, 5000);
+            auto f = forward(b.file);
+            ASSERT_TRUE(f) << f.error().message;
+            ASSERT_TRUE(*f);
+            const TransformOutput& o = **f;
+            EXPECT_EQ(o.parts[0], b.header_and_tail);
+            const auto d = flac_decode(o.parts[1]);
+            ASSERT_TRUE(d);
+            EXPECT_EQ(d->samples, b.samples);
+            auto back = inverse(o.parts, o.params, b.file.size());
+            ASSERT_TRUE(back) << back.error().message;
+            EXPECT_EQ(*back, b.file);
+
+            // Version 1 decoder rejects AIFF/AIFC big-endian / signed-8 flag bits.
+            TransformContext v1;
+            v1.method_version = 1;
+            std::vector<ByteSpan> spans(o.parts.begin(), o.parts.end());
+            auto v1_back = tf().inverse(spans, o.params, b.file.size(), v1);
+            EXPECT_FALSE(v1_back);
+        }
+    }
+
+    for (const auto& [comp, bits] : {std::pair{std::string_view{"NONE"}, 16u}, std::pair{std::string_view{"twos"}, 24u},
+                                     std::pair{std::string_view{"sowt"}, 16u}, std::pair{std::string_view{"raw "}, 8u}}) {
+        SCOPED_TRACE(std::format("AIFC {} {} bits", comp, bits));
+        const Built b = aiff_file(bits, 2, 5000, comp);
+        auto f = forward(b.file);
+        ASSERT_TRUE(f && *f);
+        auto back = inverse((*f)->parts, (*f)->params, b.file.size());
+        ASSERT_TRUE(back) << back.error().message;
+        EXPECT_EQ(*back, b.file);
+    }
+
+    // Compressed AIFC ("ulaw") is left untouched.
+    const Built ulaw = aiff_file(16, 2, 5000, "ulaw");
+    auto uf = forward(ulaw.file);
+    ASSERT_TRUE(uf);
+    EXPECT_FALSE(*uf);
+
+    // End-to-end archive creation and extraction of AIFF/AIFC files.
+    TempDir t;
+    stdfs::create_directories(t / "in");
+    const Bytes aiff16 = aiff_file(16, 2, 12000).file;
+    const Bytes aifc24 = aiff_file(24, 1, 12000, "sowt").file;
+    write_file(t / "in/lead.aiff", aiff16);
+    write_file(t / "in/voice.aifc", aifc24);
+    engine::CreateOptions co;
+    co.inputs = {t / "in"};
+    co.output = t / "audio.pkra";
+    co.profile = *config::find_builtin("Maximum");
+    co.profile.optimization.transform_guard = false;
+    co.deterministic = true;
+    co.overwrite = true;
+    engine::Progress pr;
+    auto cr = engine::create_archive(co, pr);
+    ASSERT_TRUE(cr) << cr.error().message;
+    std::size_t applied = 0;
+    for (const auto& x : cr->transforms)
+        if (x.method == "wav-flac" && x.applied) ++applied;
+    EXPECT_EQ(applied, 2u);
+    engine::ExtractOptions eo;
+    eo.archive = co.output;
+    eo.destination = t / "out";
+    ASSERT_TRUE(engine::extract_archive(eo, pr));
+    EXPECT_EQ(read_file(t / "out/in/lead.aiff"), aiff16);
+    EXPECT_EQ(read_file(t / "out/in/voice.aifc"), aifc24);
 }

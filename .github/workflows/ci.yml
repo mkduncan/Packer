@@ -9,6 +9,8 @@ on:
   pull_request:
 permissions:
   contents: read
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 jobs:
   windows:
     runs-on: windows-2025
@@ -60,7 +62,6 @@ jobs:
             dist/*.zip.sha256
   linux:
     runs-on: ubuntu-24.04
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:

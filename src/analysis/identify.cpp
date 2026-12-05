@@ -191,7 +191,10 @@ std::optional<Match> detect_zip(ByteSpan h, std::uint64_t size) {
         m.compression = "bzip2 (per member)";
         m.transforms = {"container-decompose", "bzip2-recompress", "deflate-recompress"};
     }
-    if (method == 14) m.compression = "LZMA (per member)";
+    if (method == 14) {
+        m.compression = "LZMA (per member)";
+        m.transforms = {"container-decompose", "lzma-recompress", "deflate-recompress"};
+    }
     if (method == 93) {
         m.compression = "Zstandard (per member)";
         m.transforms = {"container-decompose", "zstd-recompress", "deflate-recompress"};
@@ -268,6 +271,7 @@ bool tar_checksum_ok(ByteSpan h) {
 std::string pe_machine(std::uint16_t m) {
     switch (m) {
     case 0x014c: return "x86";
+    case 0x0200: return "IA-64";
     case 0x8664: return "x64";
     case 0xaa64: return "ARM64";
     case 0x01c4: return "ARM";
@@ -277,7 +281,11 @@ std::string pe_machine(std::uint16_t m) {
 
 std::string elf_machine(std::uint16_t m) {
     switch (m) {
+    case 2:
+    case 0x12:
+    case 0x2b: return "SPARC";
     case 3: return "x86";
+    case 0x32: return "IA-64";
     case 0x3e: return "x86-64";
     case 0xb7: return "AArch64";
     case 0x28: return "ARM";
@@ -289,11 +297,14 @@ std::string elf_machine(std::uint16_t m) {
     }
 }
 
-std::vector<std::string> branch_filter_for(std::string_view machine) {
+std::vector<std::string> branch_filter_for(std::string_view machine, bool big_endian = false) {
     if (machine == "x86" || machine == "x64" || machine == "x86-64") return {"bcj2-x86", "bcj-x86"};
     if (machine == "ARM64" || machine == "AArch64") return {"bcj-arm64"};
     if (machine == "ARM") return {"bcj-armthumb", "bcj-arm"}; // Thumb-2 is the common ARM32 encoding
     if (machine == "RISC-V") return {"bcj-riscv"};
+    if (machine == "PowerPC" && big_endian) return {"bcj-ppc"};
+    if (machine == "SPARC" && big_endian) return {"bcj-sparc"};
+    if (machine == "IA-64" && !big_endian) return {"bcj-ia64"};
     return {};
 }
 
@@ -352,13 +363,23 @@ std::optional<Match> detect_executable(ByteSpan h) {
         const char* kind = type == 1 ? "relocatable object" : type == 2 ? "executable" : type == 3 ? "shared object"
                          : type == 4 ? "core dump" : "file";
         m.description = std::string("ELF ") + (cls == 2 ? "64-bit " : "32-bit ") + kind + " (" + mach + ")";
-        m.transforms = branch_filter_for(mach);
+        m.transforms = branch_filter_for(mach, !le);
         return m;
     }
     const std::uint32_t magic_be = be32(h, 0);
-    if (magic_be == 0xfeedface || magic_be == 0xfeedfacf || magic_be == 0xcefaedfe || magic_be == 0xcffaedfe)
-        return make("macho", "Mach-O binary", "application/x-mach-binary", Category::executable, Confidence::high,
-                    "Mach-O magic number", "none", "Mach-O load commands and segments");
+    if (magic_be == 0xfeedface || magic_be == 0xfeedfacf || magic_be == 0xcefaedfe || magic_be == 0xcffaedfe) {
+        Match m = make("macho", "Mach-O binary", "application/x-mach-binary", Category::executable, Confidence::high,
+                       "Mach-O magic number", "none", "Mach-O load commands and segments");
+        if (h.size() >= 8) {
+            const bool be = magic_be == 0xfeedface || magic_be == 0xfeedfacf;
+            const std::uint32_t cpu = (be ? be32(h, 4) : le32(h, 4)) & 0x00ffffffu;
+            const bool is64 = magic_be == 0xfeedfacf || magic_be == 0xcffaedfe;
+            if (cpu == 7) m.transforms = branch_filter_for(is64 ? "x86-64" : "x86", be);
+            else if (cpu == 12) m.transforms = branch_filter_for(is64 ? "ARM64" : "ARM", be);
+            else if (cpu == 18) m.transforms = branch_filter_for("PowerPC", be);
+        }
+        return m;
+    }
     if (magic_be == 0xcafebabe && h.size() >= 8) {
         const std::uint32_t n = be32(h, 4);
         if (n >= 1 && n <= 30)
@@ -399,7 +420,7 @@ std::optional<Match> detect_image(ByteSpan h, std::uint64_t size) {
                            marker == 0xc4 || marker == 0xfe || marker == 0xdd || marker == 0xee;
         Match m = make("jpeg", "JPEG image", "image/jpeg", Category::image, Confidence::high,
                        "SOI marker followed by a valid segment", "lossy (JPEG Huffman-coded DCT)", "JPEG marker segments");
-        m.transforms = {"jpeg-recompress"};
+        m.transforms = {"jpeg-recompress", "jpeg-jxl"};
         if (!known || be16(h, 4) < 2) return damaged(m, "first segment marker or length invalid");
         if (has(h, 6, "JFIF")) m.description = "JPEG image (JFIF)";
         if (has(h, 6, "Exif")) m.description = "JPEG image (Exif)";
@@ -421,7 +442,7 @@ std::optional<Match> detect_image(ByteSpan h, std::uint64_t size) {
                                               : "BM signature; valid DIB header size",
                            comp == 0 || comp == 3 ? "none" : comp == 4 ? "embedded JPEG" : comp == 5 ? "embedded PNG" : "RLE",
                            "bitmap pixel rows");
-            if (comp == 0 || comp == 3) m.transforms = {"delta"};
+            if (comp == 0 || comp == 3) m.transforms = {"image-recompress", "delta"};
             return m;
         }
     }
@@ -433,18 +454,48 @@ std::optional<Match> detect_image(ByteSpan h, std::uint64_t size) {
         if (has(h, 8, "CR")) m.description = "Canon raw image (TIFF-based)";
         return m;
     }
-    if (has(h, 0, "RIFF") && has(h, 8, "WEBP"))
-        return make("webp", "WebP image", "image/webp", Category::image, Confidence::high, "RIFF WEBP header",
-                    has(h, 12, "VP8L") ? "lossless (VP8L)" : "lossy (VP8)", "RIFF chunks");
+    if (has(h, 0, "RIFF") && has(h, 8, "WEBP")) {
+        const bool size_ok = static_cast<std::uint64_t>(le32(h, 4)) + 8 <= size + 1;
+        bool lossless = has(h, 12, "VP8L");
+        bool animated = false;
+        if (has(h, 12, "VP8X") && h.size() >= 30 && le32(h, 16) == 10) {
+            animated = (u8(h, 20) & 0x02) != 0;
+            if (!animated) {
+                for (std::size_t p = 30; p + 8 <= h.size();) {
+                    if (has(h, p, "VP8L")) {
+                        lossless = true;
+                        break;
+                    }
+                    if (has(h, p, "VP8 ") || has(h, p, "ALPH")) break;
+                    const std::uint64_t clen = le32(h, p + 4);
+                    const std::uint64_t step = 8 + clen + (clen & 1u);
+                    if (step > h.size() - p) break;
+                    p += static_cast<std::size_t>(step);
+                }
+            }
+        }
+        Match m = make("webp", "WebP image", "image/webp", Category::image,
+                       size_ok ? Confidence::high : Confidence::medium, "RIFF WEBP header",
+                       lossless ? "lossless (VP8L)" : animated ? "animated WebP" : "lossy (VP8)", "RIFF chunks");
+        if (!size_ok) return damaged(m, "RIFF size exceeds the file size");
+        if (lossless && !animated) m.transforms = {"webp-recompress"};
+        return m;
+    }
     if (has(h, 0, "8BPS") && (be16(h, 4) == 1 || be16(h, 4) == 2))
         return make("psd", "Photoshop document", "image/vnd.adobe.photoshop", Category::image, Confidence::high,
                     "8BPS signature with version", "none or RLE per channel", "PSD sections");
-    if (has(h, 0, {0, 0, 0, 0x0c, 'J', 'X', 'L', ' ', 0x0d, 0x0a, 0x87, 0x0a}))
-        return make("jxl", "JPEG XL image (container)", "image/jxl", Category::image, Confidence::high,
-                    "JPEG XL signature box", "JPEG XL");
-    if (has(h, 0, {0xff, 0x0a}))
-        return make("jxl", "JPEG XL image (codestream)", "image/jxl", Category::image, Confidence::low,
-                    "2-byte JPEG XL codestream signature", "JPEG XL");
+    if (has(h, 0, {0, 0, 0, 0x0c, 'J', 'X', 'L', ' ', 0x0d, 0x0a, 0x87, 0x0a})) {
+        Match m = make("jxl", "JPEG XL image (container)", "image/jxl", Category::image, Confidence::high,
+                       "JPEG XL signature box", "JPEG XL", "ISOBMFF boxes");
+        m.transforms = {"jxl-recompress"};
+        return m;
+    }
+    if (has(h, 0, {0xff, 0x0a})) {
+        Match m = make("jxl", "JPEG XL image (codestream)", "image/jxl", Category::image, Confidence::low,
+                       "2-byte JPEG XL codestream signature", "JPEG XL", "JPEG XL frames");
+        m.transforms = {"jxl-recompress"};
+        return m;
+    }
     if (has(h, 0, {0, 0, 0, 0x0c, 'j', 'P', ' ', ' ', 0x0d, 0x0a, 0x87, 0x0a}))
         return make("jp2", "JPEG 2000 image", "image/jp2", Category::image, Confidence::high, "JP2 signature box",
                     "wavelet (JPEG 2000)");
@@ -537,9 +588,15 @@ std::optional<Match> detect_av(ByteSpan h, std::uint64_t size) {
         return make("ogg", "Ogg Vorbis audio", "audio/ogg", Category::audio, Confidence::high, "Ogg page version 0",
                     "lossy (Vorbis)", "Ogg pages");
     }
-    if (has(h, 0, "FORM") && (has(h, 8, "AIFF") || has(h, 8, "AIFC")))
-        return make("aiff", "AIFF audio", "audio/aiff", Category::audio, Confidence::high, "IFF FORM AIFF header",
-                    has(h, 8, "AIFC") ? "codec-specific" : "none (PCM)", "IFF chunks");
+    if (has(h, 0, "FORM") && (has(h, 8, "AIFF") || has(h, 8, "AIFC"))) {
+        const bool aifc = has(h, 8, "AIFC");
+        const bool pcm = !aifc || contains(h, "NONE", 128) || contains(h, "twos", 128) ||
+                         contains(h, "sowt", 128) || contains(h, "raw ", 128);
+        Match m = make("aiff", "AIFF audio", "audio/aiff", Category::audio, Confidence::high, "IFF FORM AIFF header",
+                       pcm ? "none (PCM)" : "codec-specific", "IFF chunks");
+        if (pcm) m.transforms = {"wav-flac", "delta"};
+        return m;
+    }
     if (has(h, 0, "MThd") && be32(h, 4) == 6)
         return make("midi", "MIDI sequence", "audio/midi", Category::audio, Confidence::high,
                     "MThd chunk with length 6", "none", "MIDI tracks");
@@ -602,9 +659,12 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
     if (has(h, 0, "MSCF") && le32(h, 4) == 0)
         return make("cab", "Microsoft Cabinet", "application/vnd.ms-cab-compressed", Category::archive,
                     Confidence::high, "MSCF signature with zero reserved field", "MSZIP/LZX (typical)");
-    if (has(h, 32769, "CD001"))
-        return make("iso9660", "ISO 9660 disc image", "application/x-iso9660-image", Category::archive,
-                    Confidence::high, "CD001 volume descriptor at sector 16", "none", "ISO 9660 file system");
+    if (has(h, 32769, "CD001")) {
+        Match m = make("iso9660", "ISO 9660 disc image", "application/x-iso9660-image", Category::archive,
+                       Confidence::high, "CD001 volume descriptor at sector 16", "none", "ISO 9660 file system");
+        m.transforms = {"container-decompose"};
+        return m;
+    }
     if (has(h, 0, "!<arch>\n")) {
         const bool deb = has(h, 8, "debian-binary");
         Match m = make(deb ? "deb" : "ar", deb ? "Debian package" : "ar archive (static library)",
@@ -614,8 +674,12 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
         m.transforms = {"container-decompose"};
         return m;
     }
-    if (has(h, 0, "070701") || has(h, 0, "070702") || has(h, 0, "070707") || le16(h, 0) == 0x71c7)
-        return make("cpio", "cpio archive", "application/x-cpio", Category::archive, Confidence::medium, "cpio magic");
+    if (has(h, 0, "070701") || has(h, 0, "070702") || has(h, 0, "070707") || le16(h, 0) == 0x71c7) {
+        Match m = make("cpio", "cpio archive", "application/x-cpio", Category::archive, Confidence::medium,
+                       "cpio magic", "none", "cpio members");
+        if (has(h, 0, "070701") || has(h, 0, "070702")) m.transforms = {"container-decompose"};
+        return m;
+    }
     if (has(h, 0, "xar!")) {
         Match m = make("xar", "XAR archive", "application/x-xar", Category::archive, Confidence::high, "xar magic",
                        "zlib (table of contents)");
@@ -624,8 +688,8 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
     }
     if (has(h, 0, {0xed, 0xab, 0xee, 0xdb})) {
         Match m = make("rpm", "RPM package", "application/x-rpm", Category::archive, Confidence::high, "RPM lead magic",
-                       "gzip/xz/zstd payload");
-        m.transforms = {"zstd-recompress", "xz-recompress", "deflate-recompress", "bzip2-recompress"};
+                       "gzip/xz/zstd/lzma payload");
+        m.transforms = {"zstd-recompress", "xz-recompress", "deflate-recompress", "bzip2-recompress", "lzma-recompress"};
         return m;
     }
     if (has(h, 0, std::string_view("MSWIM\0\0\0", 8)))
@@ -676,18 +740,27 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
         if ((u8(h, 4) >> 6) != 1) return damaged(m, "frame version is not 01");
         return m;
     }
-    if (has(h, 0, {0xff, 0x06, 0, 0, 's', 'N', 'a', 'P', 'p', 'Y'}))
-        return make("snappy-framed", "Snappy framed data", "application/x-snappy-framed", Category::compressed,
-                    Confidence::high, "Snappy stream identifier chunk", "Snappy");
-    if (has(h, 0, "LZIP") && u8(h, 4) == 1)
-        return make("lzip", "lzip-compressed data", "application/x-lzip", Category::compressed, Confidence::high,
-                    "LZIP magic, version 1", "LZMA");
+    if (has(h, 0, {0xff, 0x06, 0, 0, 's', 'N', 'a', 'P', 'p', 'Y'})) {
+        Match m = make("snappy-framed", "Snappy framed data", "application/x-snappy-framed", Category::compressed,
+                       Confidence::high, "Snappy stream identifier chunk", "Snappy");
+        m.transforms = {"snappy-recompress"};
+        return m;
+    }
+    if (has(h, 0, "LZIP") && u8(h, 4) == 1) {
+        Match m = make("lzip", "lzip-compressed data", "application/x-lzip", Category::compressed, Confidence::high,
+                       "LZIP magic, version 1", "LZMA");
+        m.transforms = {"lzma-recompress"};
+        return m;
+    }
     if (has(h, 0, {0x1f, 0x9d}))
         return make("compress", "Unix compress (.Z) data", "application/x-compress", Category::compressed,
                     Confidence::medium, "LZW magic", "LZW");
-    if (h.size() >= 13 && h[0] == 0x5d && h[1] == 0 && h[2] == 0)
-        return make("lzma", "LZMA-alone compressed data", "application/x-lzma", Category::compressed, Confidence::low,
-                    "typical LZMA properties byte and dictionary size", "LZMA");
+    if (h.size() >= 13 && h[0] == 0x5d && h[1] == 0 && h[2] == 0) {
+        Match m = make("lzma", "LZMA-alone compressed data", "application/x-lzma", Category::compressed, Confidence::low,
+                       "typical LZMA properties byte and dictionary size", "LZMA");
+        m.transforms = {"lzma-recompress"};
+        return m;
+    }
 
     // documents
     if (has(h, 0, "%PDF-") && u8(h, 5) >= '1' && u8(h, 5) <= '9' && u8(h, 6) == '.') {
@@ -751,7 +824,7 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
     if (has(h, 0, "PAR1")) {
         Match m = make("parquet", "Apache Parquet data", "application/vnd.apache.parquet", Category::scientific,
                        Confidence::medium, "PAR1 magic", "per column chunk (snappy/zstd/gzip typical)");
-        m.transforms = {"zstd-recompress", "deflate-recompress", "lz4-recompress"};
+        m.transforms = {"snappy-recompress", "zstd-recompress", "deflate-recompress", "lz4-recompress"};
         return m;
     }
     if (has(h, 0, std::string_view("ARROW1\0\0", 8))) {
@@ -816,6 +889,44 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
         return make("icc", "ICC color profile", "application/vnd.iccprofile", Category::firmware, Confidence::medium,
                     "acsp signature at offset 36");
     return std::nullopt;
+}
+
+// Checked after standalone signatures: Truevision TGA has no offset-0 magic, so
+// we validate the 18-byte header plus either the TGA v2 footer or an exact v1
+// raster size.
+std::optional<Match> detect_tga(ByteSpan h, std::uint64_t size) {
+    if (h.size() < 34) return std::nullopt;
+    const std::uint8_t id_len = h[0], cmap_type = h[1], img_type = h[2];
+    const bool rle = img_type == 10 || img_type == 11;
+    if (cmap_type > 1 || (img_type != 2 && img_type != 3 && !rle)) return std::nullopt;
+    const std::uint16_t cmap_first = le16(h, 3), cmap_len = le16(h, 5);
+    const std::uint8_t cmap_depth = h[7];
+    if (cmap_type == 0) {
+        if (cmap_first != 0 || cmap_len != 0 || cmap_depth != 0) return std::nullopt;
+    } else if (cmap_depth != 15 && cmap_depth != 16 && cmap_depth != 24 && cmap_depth != 32) {
+        return std::nullopt;
+    }
+    const std::uint16_t width = le16(h, 12), height = le16(h, 14);
+    const std::uint8_t bpp = h[16], desc = h[17];
+    if (width < 4 || height < 4 || (desc & 0xC0u) != 0) return std::nullopt;
+    if (img_type == 3 || img_type == 11) {
+        if (cmap_type != 0 || bpp != 8 || (desc & 0x0Fu) != 0) return std::nullopt;
+    } else {
+        if (bpp != 24 && bpp != 32) return std::nullopt;
+        const std::uint8_t alpha = desc & 0x0Fu;
+        if ((bpp == 24 && alpha != 0) || (bpp == 32 && alpha != 0 && alpha != 8)) return std::nullopt;
+    }
+    const std::uint64_t cmap_bytes = cmap_type ? std::uint64_t{cmap_len} * ((cmap_depth + 7u) / 8u) : 0;
+    const std::uint64_t data_off = 18ull + id_len + cmap_bytes;
+    const std::uint64_t pix_bytes = std::uint64_t{width} * std::uint64_t{height} * (bpp / 8u);
+    const bool v2_footer = h.size() == size && h.size() >= 44 && has(h, h.size() - 18, std::string_view("TRUEVISION-XFILE.\0", 18));
+    if (!v2_footer && (rle || data_off + pix_bytes != size)) return std::nullopt;
+    Match m = make("tga", "Truevision TGA image", "image/x-tga", Category::image,
+                   v2_footer ? Confidence::high : Confidence::medium,
+                   v2_footer ? "TGA header and TRUEVISION-XFILE footer" : "TGA header matching exact file size",
+                   rle ? "RLE" : "none", "TGA raster");
+    if (!rle) m.transforms = {"image-recompress", "delta"};
+    return m;
 }
 
 // Checked after text: only two header bytes to go on.
@@ -1104,6 +1215,11 @@ void append_embedded_streams(ByteSpan h, Category cat, std::vector<std::string>&
                    (h[pos + 8] == 0 || h[pos + 8] == 2 || h[pos + 8] == 4) &&
                    (h[pos + 9] <= 19 || h[pos + 9] == 255)) {
             append_unique(transforms, "deflate-recompress");
+        } else if (b0 == 0xff && pos + 14 <= h.size() && has(h, pos, {0xff, 0x06, 0, 0, 's', 'N', 'a', 'P', 'p', 'Y'})) {
+            append_unique(transforms, "snappy-recompress");
+        } else if (b0 == 'L' && pos + 26 <= h.size() && has(h, pos, "LZIP") && h[pos + 4] == 1 &&
+                   (h[pos + 5] & 0x1fu) >= 12 && (h[pos + 5] & 0x1fu) <= 28) {
+            append_unique(transforms, "lzma-recompress");
         }
     }
 }
@@ -1138,6 +1254,7 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
                              s->confidence, "signature " + std::string(s->pattern), std::string(s->compression));
                 }
             }
+        if (!m) m = detect_tga(h, file_size);
         const bool by_text = !m;
         // The bytes the text rules read: the head, or UTF-16 text narrowed
         // to one byte per code unit.
@@ -1207,6 +1324,18 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
             m->compression = "assumed (by extension)";
     }
     if (m) {
+        if (!m->damaged && !m->encrypted && m->transforms.empty()) {
+            if (m->key == "quake-pak" || m->key == "doom-iwad" || m->key == "godot-pck")
+                m->transforms = {"container-decompose"};
+            else if (m->key == "pgm-binary" || m->key == "ppm-binary")
+                m->transforms = {"image-recompress", "delta"};
+            else if (m->key == "brotli")
+                m->transforms = {"brotli-recompress"};
+            else if (m->key == "lzma" || m->key == "lzip")
+                m->transforms = {"lzma-recompress"};
+            else if (m->key == "snappy-framed")
+                m->transforms = {"snappy-recompress"};
+        }
         c.format = m->key;
         c.description = m->description;
         c.mime = m->mime;
@@ -1272,7 +1401,10 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
         c.risk_reason = "nested compressed content: decomposition must bound expansion and depth";
     } else if (has_transform("deflate-recompress") || has_transform("jpeg-recompress") ||
                has_transform("bzip2-recompress") || has_transform("zstd-recompress") ||
-               has_transform("lz4-recompress") || has_transform("xz-recompress")) {
+               has_transform("lz4-recompress") || has_transform("xz-recompress") ||
+               has_transform("brotli-recompress") || has_transform("snappy-recompress") ||
+               has_transform("lzma-recompress") || has_transform("webp-recompress") ||
+               has_transform("jxl-recompress")) {
         c.risk = Risk::medium;
         c.risk_reason = "gains depend on exact re-encoding of existing compressed streams";
     } else {
@@ -1299,6 +1431,12 @@ std::string_view transform_method(std::string_view t) noexcept {
     if (t == "zstd-recompress") return "zstd-rebuild";
     if (t == "lz4-recompress") return "lz4-rebuild";
     if (t == "xz-recompress") return "xz-rebuild";
+    if (t == "brotli-recompress") return "brotli-rebuild";
+    if (t == "snappy-recompress") return "snappy-rebuild";
+    if (t == "lzma-recompress") return "lzma-rebuild";
+    if (t == "webp-recompress") return "webp-rebuild";
+    if (t == "jxl-recompress") return "jxl-rebuild";
+    if (t == "image-recompress") return "image-filter";
     if (t == "jpeg-recompress") return "jpeg-brunsli";
     if (t == "container-decompose") return "container-split";
     return t;

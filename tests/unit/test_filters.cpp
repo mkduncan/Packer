@@ -94,8 +94,10 @@ protected:
 } // namespace
 
 TEST(Filters, AllReservedFiltersAreRegistered) {
-    EXPECT_EQ(filter_keys(), (std::vector<std::string>{"delta", "delta-of-delta", "byte-shuffle", "bit-shuffle", "rle",
-                                                       "bcj-x86", "bcj-arm", "bcj-armthumb", "bcj-arm64", "bcj-riscv"}));
+    EXPECT_EQ(filter_keys(),
+              (std::vector<std::string>{"delta", "delta-of-delta", "byte-shuffle", "bit-shuffle", "rle", "bcj-x86",
+                                        "bcj-arm", "bcj-armthumb", "bcj-arm64", "bcj-riscv", "xor-delta", "int-delta",
+                                        "bcj-ppc", "bcj-sparc", "bcj-ia64", "endian-swap"}));
 }
 
 TEST_P(EveryFilter, DeclaresItsCapabilities) {
@@ -192,6 +194,10 @@ TEST(Filters, KnownAnswers) {
     EXPECT_EQ(encode("rle", {'A', 'A', 'A', 'A', 'B'}), (Bytes{0x81, 'A', 0x00, 'B'}));
     EXPECT_EQ(encode("rle", {'A', 'B', 'B'}), (Bytes{0x02, 'A', 'B', 'B'}));
     EXPECT_EQ(encode("rle", Bytes(131, 7)).size(), 4u); // 130-byte run + 1 literal
+    EXPECT_EQ(encode("xor-delta", {0x12, 0x34, 0x52, 0x30, 0x99}, {2}), (Bytes{0x12, 0x34, 0x40, 0x04, 0xCB}));
+    // int-delta width 2: [10, 9, 12] -> diffs [+10, -1, +3] -> ZigZag [20, 1, 6]
+    EXPECT_EQ(encode("int-delta", {10, 0, 9, 0, 12, 0, 0xAA}, {2}), (Bytes{20, 0, 1, 0, 6, 0, 0xAA}));
+    EXPECT_EQ(encode("endian-swap", {0x01, 0x02, 0x03, 0x04, 0x05}, {4}), (Bytes{0x04, 0x03, 0x02, 0x01, 0x05}));
 }
 
 TEST(Filters, InvalidParametersAreRejected) {
@@ -199,6 +205,8 @@ TEST(Filters, InvalidParametersAreRejected) {
     EXPECT_FALSE(method("delta-of-delta").encode(Bytes(16, 1), {5}, {}));
     Bytes out(16);
     EXPECT_FALSE(method("delta-of-delta").decode(Bytes(16, 1), out, {7}, {}));
+    EXPECT_FALSE(method("int-delta").check_params({3}));
+    EXPECT_FALSE(method("endian-swap").check_params({6}));
 }
 
 // xz implements the x86, ARM64, and RISC-V converters independently of the
@@ -221,6 +229,26 @@ TEST(Filters, BranchConvertersAgreeWithXz) {
             c.xz(0, ref.data(), ref.size());
             EXPECT_EQ(encode(c.key, *in), ref);
         }
+    // PowerPC, SPARC, and IA-64 BCJ filters agree byte-for-byte with liblzma's
+    // .xz filter pipeline (encode with BCJ+LZMA2 in liblzma, decode LZMA2 alone).
+    struct RawBcj {
+        const char* key;
+        lzma_vli id;
+    } raw_cases[] = {{"bcj-ppc", LZMA_FILTER_POWERPC}, {"bcj-sparc", LZMA_FILTER_SPARC}, {"bcj-ia64", LZMA_FILTER_IA64}};
+    const Bytes buf = random_bytes(65536, 42);
+    lzma_options_lzma opt{};
+    lzma_lzma_preset(&opt, 1);
+    for (const auto& rc : raw_cases) {
+        SCOPED_TRACE(rc.key);
+        lzma_filter enc_f[] = {{rc.id, nullptr}, {LZMA_FILTER_LZMA2, &opt}, {LZMA_VLI_UNKNOWN, nullptr}};
+        lzma_filter dec_f[] = {{LZMA_FILTER_LZMA2, &opt}, {LZMA_VLI_UNKNOWN, nullptr}};
+        Bytes z(buf.size() + 4096), xz_filtered(buf.size());
+        std::size_t zpos = 0, iz = 0, opos = 0;
+        ASSERT_EQ(lzma_raw_buffer_encode(enc_f, nullptr, buf.data(), buf.size(), z.data(), &zpos, z.size()), LZMA_OK);
+        ASSERT_EQ(lzma_raw_buffer_decode(dec_f, nullptr, z.data(), &iz, zpos, xz_filtered.data(), &opos, xz_filtered.size()),
+                  LZMA_OK);
+        EXPECT_EQ(encode(rc.key, buf), xz_filtered);
+    }
 }
 
 TEST(Filters, BcjX86MakesThisExecutableCompressBetter) {

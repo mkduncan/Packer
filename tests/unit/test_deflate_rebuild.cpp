@@ -113,7 +113,9 @@ TEST(DeflateRebuild, IsRegisteredAsAPinnedTransform) {
     EXPECT_EQ(e->availability, Availability::available);
     EXPECT_EQ(e->transform, &tf());
     EXPECT_EQ(e->info.id, method_id::deflate_rebuild);
-    EXPECT_EQ(e->info.version, 1); // version 1 is zlib 1.3.1 (Section 2.8)
+    EXPECT_EQ(e->info.version, 2); // v1: zlib 1.3.1; v2 adds libdeflate 1.24 and Zopfli 1.0.3
+    EXPECT_TRUE(Registry::instance().can_decode(method_id::deflate_rebuild, 1));
+    EXPECT_TRUE(Registry::instance().can_decode(method_id::deflate_rebuild, 2));
     EXPECT_EQ(e->info.library_version, "1.3.1");
     EXPECT_TRUE(e->info.pinned_encoder && e->info.safe_for_untrusted && e->info.whole_buffer);
     EXPECT_EQ(std::string(zlibVersion()), "1.3.1");
@@ -229,14 +231,70 @@ TEST(DeflateRebuild, PngImageDataSplitAcrossChunksIsRebuilt) {
     }
 }
 
+TEST(DeflateRebuild, LibdeflateZopfliAndRleStreamsAreRebuiltInVersion2) {
+    const Bytes full = kat_input();
+    const Bytes small(full.begin(), full.begin() + 24000);
+    // libdeflate (raw DEFLATE via codecs::deflate) wrapped in gzip.
+    const BlockMethod& def = *Registry::instance().find("deflate")->block;
+    auto ld = def.encode(small, default_params(def.info()), {});
+    ASSERT_TRUE(ld);
+    Bytes gz_ld{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3};
+    gz_ld.insert(gz_ld.end(), ld->begin(), ld->end());
+    le32(gz_ld, crc(small));
+    le32(gz_ld, static_cast<std::uint32_t>(small.size()));
+    auto r_ld = round_trip(gz_ld);
+    ASSERT_TRUE(r_ld);
+    EXPECT_EQ(rebuilt(r_ld->out), 1u);
+    EXPECT_EQ(r_ld->out.parts[1], small);
+
+    // Version 1 decoder refuses version 2 libdeflate parameters.
+    TransformContext v1_ctx;
+    v1_ctx.method_version = 1;
+    const std::vector<ByteSpan> ld_parts(r_ld->out.parts.begin(), r_ld->out.parts.end());
+    EXPECT_FALSE(tf().inverse(ld_parts, r_ld->out.params, gz_ld.size(), v1_ctx));
+
+    // Zopfli (<= 64 KiB) wrapped in gzip.
+    const BlockMethod& zop = *Registry::instance().find("zopfli")->block;
+    auto zp = zop.encode(small, default_params(zop.info()), {});
+    ASSERT_TRUE(zp);
+    Bytes gz_zp{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 2, 3};
+    gz_zp.insert(gz_zp.end(), zp->begin(), zp->end());
+    le32(gz_zp, crc(small));
+    le32(gz_zp, static_cast<std::uint32_t>(small.size()));
+    auto r_zp = round_trip(gz_zp);
+    ASSERT_TRUE(r_zp);
+    EXPECT_EQ(rebuilt(r_zp->out), 1u);
+    EXPECT_EQ(r_zp->out.parts[1], small);
+
+    // zlib Z_RLE strategy stream.
+    const Bytes rle_z = zlib_stream(small, 6, 15, 8, Z_RLE);
+    auto r_rle = round_trip(rle_z);
+    ASSERT_TRUE(r_rle);
+    EXPECT_EQ(rebuilt(r_rle->out), 1u);
+}
+
 TEST(DeflateRebuild, StreamsFromOtherEncodersAreLeftAlone) {
-    // libdeflate's DEFLATE is valid but not what zlib emits (Section 2.8).
+    // A mid-stream Z_SYNC_FLUSH DEFLATE stream (as written by chunk-flushing
+    // parallel encoders) is valid DEFLATE but not produced by single-pass
+    // zlib, libdeflate, or Zopfli.
     const Bytes in = kat_input();
-    const BlockMethod& d = *Registry::instance().find("deflate")->block; // zlib.h macros rename deflate()
-    auto foreign = d.encode(in, default_params(d.info()), {});
-    ASSERT_TRUE(foreign);
+    z_stream zs{};
+    ASSERT_EQ(deflateInit2(&zs, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY), Z_OK);
+    Bytes flushed(in.size() + 1024);
+    const std::size_t half = in.size() / 2;
+    zs.next_in = const_cast<Bytef*>(in.data());
+    zs.avail_in = static_cast<uInt>(half);
+    zs.next_out = flushed.data();
+    zs.avail_out = static_cast<uInt>(flushed.size());
+    ASSERT_EQ(deflate(&zs, Z_SYNC_FLUSH), Z_OK);
+    zs.next_in = const_cast<Bytef*>(in.data() + half);
+    zs.avail_in = static_cast<uInt>(in.size() - half);
+    ASSERT_EQ(deflate(&zs, Z_FINISH), Z_STREAM_END);
+    flushed.resize(flushed.size() - zs.avail_out);
+    deflateEnd(&zs);
+
     Bytes g{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3};
-    g.insert(g.end(), foreign->begin(), foreign->end());
+    g.insert(g.end(), flushed.begin(), flushed.end());
     le32(g, crc(in));
     le32(g, static_cast<std::uint32_t>(in.size()));
     auto f = tf().forward(g, {});

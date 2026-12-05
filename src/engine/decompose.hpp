@@ -140,6 +140,7 @@ private:
     // limit, lowered by depth:<n> (and no_transforms or store) rules of the
     // streams above it and of itself.
     std::uint32_t limit_;
+    bool for_dedup_ = false;
     std::function<std::optional<Bytes>(std::uint64_t)> reencode_;
     std::optional<Reencoded> reencoded_;
 };

@@ -11,7 +11,6 @@
 #include "transforms/transforms.hpp"
 
 #include <gtest/gtest.h>
-#include <libdeflate.h>
 #include <zlib.h>
 
 #include <cmath>
@@ -84,18 +83,30 @@ Bytes image_data(std::uint32_t w, std::uint32_t h, bool rings) {
     return out;
 }
 
-Bytes zlib_stream(ByteSpan data, bool zlib_reproduces) {
-    if (zlib_reproduces) {
+Bytes zlib_stream(ByteSpan data, bool rebuild_reproduces) {
+    if (rebuild_reproduces) {
         uLongf n = compressBound(static_cast<uLong>(data.size()));
         Bytes out(n);
         EXPECT_EQ(compress2(out.data(), &n, data.data(), static_cast<uLong>(data.size()), 6), Z_OK);
         out.resize(n);
         return out;
     }
-    libdeflate_compressor* c = libdeflate_alloc_compressor(12);
-    Bytes out(libdeflate_zlib_compress_bound(c, data.size()));
-    out.resize(libdeflate_zlib_compress(c, data.data(), data.size(), out.data(), out.size()));
-    libdeflate_free_compressor(c);
+    // Mid-stream Z_SYNC_FLUSH produces valid RFC 1950 zlib that single-shot
+    // zlib, libdeflate, and Zopfli do not reproduce bit-exactly.
+    z_stream zs{};
+    EXPECT_EQ(deflateInit(&zs, 6), Z_OK);
+    Bytes out(compressBound(static_cast<uLong>(data.size())) + 64);
+    const std::size_t half = data.size() / 2;
+    zs.next_in = const_cast<Bytef*>(data.data());
+    zs.avail_in = static_cast<uInt>(half);
+    zs.next_out = out.data();
+    zs.avail_out = static_cast<uInt>(out.size());
+    EXPECT_EQ(deflate(&zs, Z_SYNC_FLUSH), Z_OK);
+    zs.next_in = const_cast<Bytef*>(data.data() + half);
+    zs.avail_in = static_cast<uInt>(data.size() - half);
+    EXPECT_EQ(deflate(&zs, Z_FINISH), Z_STREAM_END);
+    out.resize(zs.total_out);
+    deflateEnd(&zs);
     return out;
 }
 

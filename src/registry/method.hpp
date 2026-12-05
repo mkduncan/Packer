@@ -10,6 +10,7 @@
 #include "core/bytes.hpp"
 #include "core/error.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -147,6 +148,7 @@ struct TransformOutput {
     // decomposition (Section 11).
     std::vector<std::vector<std::uint64_t>> part_boundaries;
     std::vector<PartHint> hints;
+    bool terminal_parts = false; // parts are leaf representations; skip unhinted child transforms
 };
 
 struct TransformContext {
@@ -154,6 +156,12 @@ struct TransformContext {
     std::uint64_t max_expansion = 0; // total bytes the parts may occupy
     unsigned threads = 1;            // for independent work; the output does not depend on it
     ByteSpan hint{};                 // the parent's PartHint::context when this transform is the hinted one
+    std::uint16_t method_version = 0; // stored method version during inverse() (0 = latest)
+    std::optional<std::chrono::steady_clock::time_point> deadline{}; // soft per-item deadline for forward()
+
+    [[nodiscard]] bool expired() const noexcept {
+        return stop.stop_requested() || (deadline && std::chrono::steady_clock::now() >= *deadline);
+    }
 };
 
 class StreamTransform {

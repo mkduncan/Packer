@@ -80,6 +80,8 @@ struct Progress {
     // Keeps pause_requested: a pause asked for before the engine started
     // applies at its first safe point.
     void reset(JobPhase p);
+    // Total duration spent paused so far (including an active pause).
+    std::chrono::nanoseconds paused_duration() const;
     // Seconds since the job started, without the time it spent paused.
     double elapsed_seconds() const;
     // Whether the engine is waiting at a safe point.

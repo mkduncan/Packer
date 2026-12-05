@@ -15,7 +15,8 @@ Common rules for every codec:
   end of the coded stream, and a stream that ends early are all corruption.
 - A codec never reads dictionary or delta-base streams unless its section
   says so. A block that lists dependencies for a codec without dictionary
-  support is corrupt. The codecs with dictionary support (zstd, lz4) read
+  support is corrupt. The codecs with dictionary support (`zstd`, `lz4`,
+  `brotli`) read
   exactly one dependency and only as the block's only stage: a block whose
   dependencies are not one, or that has a filter stage, is corrupt.
 - `decode_memory` in the block descriptor is the value the encoder computed
@@ -130,19 +131,25 @@ encoded length must equal the raw size. No parameters.
 
 ## brotli (`0x0003`, version 1)
 
-Payload: one Brotli stream (RFC 7932), not large-window. Let
-`w = max(lgwin, 18)` when `quality <= 1`, otherwise `w = lgwin` (the library
-raises the window for qualities 0 and 1). The stream header's WBITS must not
-exceed `w`.
+Payload: one Brotli stream (RFC 7932 for `lgwin <= 24`, or Large Window Brotli
+with `BROTLI_PARAM_LARGE_WINDOW = 1` when `lgwin > 24` and `quality >= 3`). Let
+`w = max(min(lgwin, 24), 18)` when `quality <= 1`, `min(lgwin, 24)` when
+`quality == 2`, and `lgwin` otherwise. The stream header's WBITS must not
+exceed `w`, and a Large Window header (`0x11` + 6-bit WBITS) is permitted only
+when `w > 24`. When the block lists one dependency, its bytes (up to `2^30 - 1`
+bytes) are attached as a raw dictionary (`BrotliEncoderPrepareDictionary` with
+`BROTLI_SHARED_DICTIONARY_RAW` / `BrotliDecoderAttachDictionary`; the encoder
+raises internal quality to at least 5 when a dictionary is attached so Brotli's
+dictionary hashers run).
 
 | # | Key | Range | Default | Stored |
 |---|---|---|---|---|
 | 0 | `quality` | 0..11 | 9 | yes |
-| 1 | `lgwin` | 10..24 | 22 | yes |
+| 1 | `lgwin` | 10..30 | 22 | yes |
 | 2 | `mode` | 0..2 (0 = generic, 1 = text, 2 = font) | 0 | yes |
 
 `quality` and `mode` are diagnostic apart from their effect on `w`.
-`decode_memory = raw + 2^w + 4 MiB`.
+`decode_memory = raw + 1.5 x 2^w + 4 MiB` (covering `BrotliEnsureRingBuffer`'s peak when growing from `2^(w-1)` to `2^w` across meta-blocks).
 
 ## lzma2 (`0x0004`, version 1)
 
@@ -333,6 +340,31 @@ with `x = 1` at level 8 and 4 at level 9, and `S(B)` = 2^22 for `B` under
 1 MiB, 2^24 under 4 MiB, 2^26 under 16 MiB, 2^27 under 64 MiB, and 2^28
 otherwise.
 
+## lzma (`0x0010`, version 1)
+
+Payload: 5 LZMA1 property bytes — 1 byte `(pb * 5 + lp) * 9 + lc` (`lc + lp <= 4`,
+`pb <= 4`) followed by the 32-bit little-endian dictionary size `d` — and one
+raw LZMA1 stream terminated by its end-of-payload marker (EOPM). The dictionary
+actually used is `d = min(D, bit_ceil(max(raw, 4096)))`, where `D` is
+`2^dict_log` when `dict_log` is non-zero and the preset's dictionary size
+otherwise; a decoder rejects property bytes declaring `lc + lp > 4`, `pb > 4`,
+or a dictionary above `1.5 d + 4096`.
+
+| # | Key | Range | Default | Stored |
+|---|---|---|---|---|
+| 0 | `preset` | 0..9 | 6 | yes |
+| 1 | `extreme` | 0..1 | 0 | yes |
+| 2 | `dict_log` | 0..30 (0 = from preset; otherwise 12..30) | 0 | yes |
+| 3 | `lc` | 0..4 (`lc + lp <= 4`) | 3 | yes |
+| 4 | `lp` | 0..4 (`lc + lp <= 4`) | 0 | yes |
+| 5 | `pb` | 0..4 | 2 | yes |
+| 6 | `match_finder` | 0..5 | 0 | no |
+| 7 | `depth` | 0..1000 | 0 | no |
+| 8 | `nice_len` | 0..273 | 0 | no |
+| 9 | `encoder` | 0..1 (0 = liblzma, 1 = 7-Zip LZMA SDK) | 0 | yes |
+
+`decode_memory = raw + d + 256 KiB`.
+
 # Block filters
 
 A block filter is a stage before the codec (format-v1.md Section 6: zero to
@@ -426,6 +458,37 @@ input; a trailing partial instruction is left unchanged. No parameters.
 | `bcj-armthumb` | `0x0045` | ARM Thumb-2 (BL pairs) |
 | `bcj-arm64` | `0x0046` | AArch64 (BL, ADRP) |
 | `bcj-riscv` | `0x0047` | RISC-V (JAL, AUIPC pairs) |
+| `bcj-ppc` | `0x004C` | Big-endian PowerPC (32-bit BL) |
+| `bcj-sparc` | `0x004D` | SPARC (30-bit CALL) |
+| `bcj-ia64` | `0x004E` | IA-64 / Itanium (128-bit bundle branch slots) |
+
+## xor-delta (`0x004A`, version 1)
+
+`out[i] = in[i] ^ in[i - stride]` (bytes before the start count as 0). Decoding
+XORs with `out[i - stride]`.
+
+| # | Key | Range | Default | Stored |
+|---|---|---|---|---|
+| 0 | `stride` | 1..256 | 4 | yes |
+
+## int-delta (`0x004B`, version 1)
+
+Reads `n = floor(size / width)` little-endian unsigned integers of `width`
+bytes (`v[-1] = 0`) and writes `v[i] - v[i - 1]` modulo `2^(8 * width)`
+little-endian; trailing `size mod width` bytes are copied unchanged.
+
+| # | Key | Range | Default | Stored |
+|---|---|---|---|---|
+| 0 | `width` | 2, 4, 8 | 4 | yes |
+
+## endian-swap (`0x004F`, version 1)
+
+Reverses the byte order of each `width`-byte element across `floor(size / width)`
+elements (trailing `size mod width` bytes unchanged). Self-inverse.
+
+| # | Key | Range | Default | Stored |
+|---|---|---|---|---|
+| 0 | `width` | 2, 4, 8 | 2 | yes |
 
 # Stream transforms
 
@@ -446,19 +509,18 @@ descriptors, kind 1). Rules common to every transform:
   first and account for the whole chain's memory and output before decoding
   (format-v1.md "Reconstruction accounting").
 
-## deflate-rebuild (`0x0080`, version 1, pinned encoder)
+## deflate-rebuild (`0x0080`, version 2, pinned encoder)
 
 DEFLATE reconstruction. The original stream contains DEFLATE data (gzip
-members, ZIP entries, PNG image data, zlib streams) that zlib 1.3.1
-reproduces exactly from the decompressed data and four settings. The
-derived stream stores the decompressed data instead, which later stages
-compress better, and the bytes around the DEFLATE bodies.
-
-Version 1 means **zlib 1.3.1** (Section 2.8). The decoder must produce the
-bytes zlib 1.3.1's `deflate` produces; another DEFLATE encoder, or another
-zlib version, is not guaranteed to. A different encoder version would be a
-new method version. Builds link the pinned zlib 1.3.1 statically (prefixed
-symbols), and the self-test decodes a stored known-answer vector with it.
+members, ZIP entries, PNG image data, zlib streams) that one of the three
+pinned encoders — **zlib 1.3.1** (levels 1–9, strategies 0–4), **libdeflate
+1.24** (levels 1–12), or **Zopfli 1.0.3** (5 or 15 iterations, bounded to
+`<= 64 KiB` bodies) — reproduces byte for byte. Version 1 streams carry only
+zlib 1.3.1 entries (`strategy` `0..4`); version 2 extends `strategy` bit 4
+(`0x10`, `libdeflate`, `level` `1..12`, `mem_level = 15`, `window_bits = 15`)
+and `0x20` (`zopfli`, `level` = iterations `1..15`, `mem_level = 15`,
+`window_bits = 15`, `inflated_size <= 64 KiB`). Decoders of version 2 decode
+both version 1 and version 2.
 
 Inputs: exactly two.
 
@@ -577,15 +639,18 @@ pbzip2's multi-stream files are a sequence of libbzip2 streams and are
 rebuilt stream by stream; the data part then lists where each stream's data
 begins, so container-split can separate them.
 
-## zstd-rebuild (`0x008B`, version 1, pinned encoder)
+## zstd-rebuild (`0x008B`, version 2, pinned encoder)
 
-Zstandard frame reconstruction (D-0085). The original stream contains
+Zstandard frame reconstruction (D-0085, D-0086). The original stream contains
 dictionary-free Zstandard frames (RFC 8878 magic `0xFD2FB528`) that zstd
 1.6.0 reproduces byte for byte from the decompressed content, compression
-level, and frame header flags.
+level, frame header flags, and (in version 2) custom `windowLog` (`10..29`) and
+long-distance matching (`LDM`).
 
-Version 1 means **zstd 1.6.0** (Section 2.8), linked statically and checked
-by a stored known-answer vector in `packer selftest`.
+Version 1 and version 2 bind **zstd 1.6.0** (Section 2.8), linked statically and
+checked by stored known-answer vectors in `packer selftest`. In version 2,
+`flags` adds bit 3 (`0x08`: custom `u8 window_log` in `10..29` follows `flags`)
+and bit 4 (`0x10`: `ZSTD_c_enableLongDistanceMatching = 1`).
 
 Inputs: `0` residual, `1` concatenated decompressed data. Parameters:
 
@@ -643,14 +708,16 @@ optional XXH32 content checksum (`flg & 0x04`). Each frame must equal `length`
 bytes, all of input 1 must be consumed, and the output must match the recorded
 size.
 
-## xz-rebuild (`0x008D`, version 1, pinned encoder)
+## xz-rebuild (`0x008D`, version 2, pinned encoder)
 
-XZ stream reconstruction (D-0085). The original stream contains `.xz` streams
-(`FD 37 7A 58 5A 00`) that liblzma 5.8.4's `lzma_easy_encoder` reproduces byte
-for byte.
-
-Version 1 means **liblzma (XZ Utils) 5.8.4** (Section 2.8), linked statically
-and checked by a stored known-answer vector in `packer selftest`.
+XZ stream reconstruction (D-0085, D-0086). The original stream contains `.xz`
+streams (`FD 37 7A 58 5A 00`) that liblzma 5.8.4 reproduces byte for byte.
+Version 1 covers `lzma_easy_encoder` presets `0..9` and `0e..9e`; version 2
+adds `check` bit 6 (`0x40`: single-call `lzma_stream_buffer_encode` writing
+Compressed/Uncompressed Size in the Block Header, `data_size <= 64 MiB`) and
+bit 7 (`0x80`: explicit filter chain `u8 prefilter` — `0` none, `0x03` Delta
+followed by `u8 dist_minus_1`, or `0x04..0x0B` BCJ filter ID — plus `u32 LE
+dict_size` in `[4096, 256 MiB]`).
 
 Inputs: `0` residual, `1` concatenated decompressed data. Parameters:
 
@@ -829,12 +896,16 @@ deflate-rebuild, for container-split when the PNG has other zlib streams,
 and for this transform, so images that inflate to more than about 20 to 30
 times their file size stay filtered.
 
-## wav-flac (`0x008A`, version 1, public)
+## wav-flac (`0x008A`, version 2, public)
 
-WAVE PCM audio as FLAC (D-0060). The original stream is a RIFF WAVE file
-with integer PCM samples. The derived stream stores the file without its
-sample frames and the sample frames as a FLAC stream (RFC 9639), which
-every FLAC decoder reads.
+WAVE and AIFF/AIFC PCM audio as FLAC (D-0060, D-0086). The original stream is a
+RIFF WAVE or IFF AIFF/AIFC file with integer PCM samples. The derived stream
+stores the file without its sample frames and the sample frames as a FLAC
+stream (RFC 9639), which every FLAC decoder reads. Version 1 covers little-endian
+RIFF WAVE (`bytes` in `1..4`); version 2 adds flag bits on `bytes`: `0x80`
+(big-endian multi-byte PCM, AIFF and AIFC `NONE`/`twos`) and `0x40` (signed
+two's-complement 8-bit PCM, AIFF and AIFC `NONE`/`twos`, as opposed to unsigned
+8-bit in WAVE and AIFC `raw `). AIFC `sowt` uses little-endian signed PCM.
 
 Inputs: exactly two, the file without its sample frames (the bytes before
 the first sample, then the bytes after the last whole sample frame) and a
@@ -898,12 +969,20 @@ like every derived stream.
 Encoder (informative): a writer chooses the pieces. This build separates
 
 - regular TAR members (types `0`, NUL, `7`) of at least 64 bytes, walking
-  512-byte ustar or pre-POSIX headers (unsigned or signed checksum) from the
-  start until a zero block or an invalid header;
-- stored (method 0), unencrypted ZIP entries of at least 64 bytes whose
-  compressed and uncompressed sizes match, found through the central
-  directory (ZIP64 is not followed) and checked against their local headers;
-  bytes before the archive (self-extracting stubs) shift every offset;
+  512-byte ustar, pre-POSIX, POSIX.1-2001 PAX (`x`/`g` `size=` overrides), and
+  GNU (`L`/`K` long name) headers from the start;
+- stored (method 0), unencrypted ZIP and ZIP64 (`0x06064B50` record +
+  `0x07064B50` locator + `0x0001` extra fields) entries of at least 64 bytes
+  whose compressed and uncompressed sizes match, found through the central
+  directory and checked against their local headers (while routing skeletons
+  with method 8/12/14/93/95 entries to `deflate-rebuild`, `bzip2-rebuild`,
+  `lzma-rebuild`, `zstd-rebuild`, or `xz-rebuild`);
+- SVR4 CPIO (`070701` newc and `070702` crc) regular-file members of at least
+  64 bytes up to `TRAILER!!!`;
+- ISO 9660 disc image extents (`CD001\x01` Primary and Joliet Supplementary
+  Volume Descriptors, iterative cycle-safe directory walk) of at least 64 bytes;
+- Quake/Half-Life `PACK` (`.pak`), Doom `IWAD`/`PWAD` (`.wad`), and unencrypted
+  Godot Engine `GDPC` v1/v2 (`.pck`) entries of at least 64 bytes;
 - ar members (static libraries) of at least 512 bytes, and Debian `.deb`
   package members (`debian-binary` first member -> `control.tar.*` and
   `data.tar.*`, D-0085) of at least 64 bytes, walking 60-byte member headers
@@ -912,8 +991,9 @@ Encoder (informative): a writer chooses the pieces. This build separates
   import descriptors (`00 00 FF FF`, version below 2) stay in the skeleton;
 - sub-streams whose boundaries another transform reported, for example the
   separate streams that `deflate-rebuild`, `bzip2-rebuild`, `zstd-rebuild`,
-  `lz4-rebuild`, or `xz-rebuild` decompressed from one file (their data part
-  lists where each stream's data begins).
+  `lz4-rebuild`, `xz-rebuild`, `brotli-rebuild`, `snappy-rebuild`, or
+  `lzma-rebuild` decompressed from one file (their data part lists where each
+  stream's data begins).
 
 Pieces never overlap and stay in input order; if the parameters would exceed
 64 KiB, later pieces stay in the skeleton. During `create`, only pieces that
@@ -921,3 +1001,89 @@ identification recommends a transformation for are separated, so a container
 of plain data is stored exactly as before; ar members are the exception
 (D-0072): they are separated so that a member identical to another stream,
 typically the object file the library was built from, is stored once.
+
+## brotli-rebuild (`0x008E`, version 1, pinned encoder)
+
+Brotli stream reconstruction (D-0086) bound to **reference brotli 1.2.1**.
+Inputs: `0` residual, `1` concatenated decompressed data. Parameters: `varint
+count` (`1..4096`), then per stream `u8 quality` (`0..11`), `u8 lgwin`
+(`10..30`, `<= 24` unless `flags & 0x04`), `u8 flags` (`bits 0..1` mode `0..2`,
+`bit 2` Large Window Brotli, `bit 3` streamed 64 KiB chunks without
+`SIZE_HINT`), `varint data_size`, `varint gap`, `varint length`.
+
+## snappy-rebuild (`0x008F`, version 1, pinned encoder)
+
+Snappy framed stream reconstruction (D-0086) bound to **snappy 1.3.1**.
+Rebuilds Snappy framed streams (`FF 06 00 00 "sNaPpY"` + Castagnoli CRC-32C
+data chunks) anywhere in a stream. Inputs: `0` residual, `1` concatenated
+decompressed data. Parameters: `varint count` (`1..4096`), then per stream
+`u8 flags` (`0x01`/`0x02` uniform 64 KiB chunks at level 1/2 with raw fallback
+when incompressible, `0x41`/`0x42` always `0x00` compressed chunks, or `0x80`
+followed by `varint chunk_count` and per-chunk `u8 kind` `0=raw, 1=lv1, 2=lv2`
++ `varint chunk_uncompressed_len`), `varint data_size`, `varint gap`, `varint
+length`.
+
+## lzma-rebuild (`0x0090`, version 1, pinned encoder)
+
+LZMA1 stream reconstruction (D-0086) bound to **liblzma 5.8.4**. Rebuilds lzip
+v1 members (`LZIP\x01`, `kind = 0`), standalone `LZMA_Alone` `.lzma` streams
+(`kind = 1`, flags for explicit 64-bit size and EOPM), and ZIP method 14 LZMA
+entries (`kind = 2`, preserving `[ver_major, ver_minor, 5, 0]` header bytes).
+Inputs: `0` residual, `1` concatenated decompressed data. Parameters: `varint
+count` (`1..4096`), then per stream `u8 header_flags` (`bits 0..1` kind `0..2`,
+`bit 2` extreme, `bit 3` explicit size, `bit 4` EOPM), `u8 preset` (`0..9`),
+optional `[u8 ver_major, u8 ver_minor]` when `kind == 2`, `varint data_size`,
+`varint gap`, `varint length`.
+
+## image-filter (`0x0091`, version 2, public)
+
+Lossless spatial decorrelation and pixel coding for uncompressed 8-bit and
+16-bit raster images (BMP 8/24/32-bit, Truevision TGA v1/v2 8/24/32-bit,
+Netpbm binary PGM `P5` and PPM `P6` 8-bit and 16-bit, plus hinted raw pixel
+buffers exposed by `webp-rebuild` and `jxl-rebuild`; D-0086, D-0087). Inputs:
+`0` skeleton (headers, palettes, per-row alignment padding bytes, and footers),
+`1` coded pixel payload. Parameters:
+`varint data_offset`, `varint width` (`1..65536`), `varint height`
+(`1..65536`), `u8 channels` (`1..4`), `u8 row_pad` (`0..3` per-row alignment
+padding bytes), `u8 predictor`:
+- `1`: 2D MED LOCO-I predictor with reversible green subtraction on channels 0 and 2 (8-bit);
+- `2`: lossless ISO/IEC 14495-1 JPEG-LS stream with centered green subtraction (8-bit, 1 or 3 channels);
+- `3` *(version 2)*: lossless RFC 9649 WebP (`RIFF WEBP VP8L`, `exact = 1`, 8-bit, 3 or 4 channels);
+- `4` *(version 2)*: lossless ISO/IEC 18181 JPEG XL Modular codestream (8-bit, 1–4 channels);
+- `5` *(version 2)*: lossless ISO/IEC 18181 JPEG XL Modular stream (16-bit little-endian samples, 1–4 channels);
+- `6` *(version 2)*: lossless ISO/IEC 18181 JPEG XL Modular stream (16-bit big-endian samples, 1–4 channels, e.g. 16-bit Netpbm `P5`/`P6`).
+
+## jpeg-jxl (`0x0083`, version 1, public)
+
+Lossless JPEG bitstream transcoding and exact reconstruction via ISO/IEC 18181
+JPEG XL (D-0087; resolves `L-016`). Forward transcodes a Huffman-coded JPEG
+into an ISO/IEC 18181 JPEG XL container holding the DCT coefficients and the
+standardized `jBRD` JPEG bitstream reconstruction box; inverse reconstructs the
+exact original JPEG byte stream under pre-checked SOF geometry and bounded
+allocator limits (`768 MiB`). Input: `0` the JPEG XL container (`1` part, empty
+`params`). Because ISO/IEC 18181 is a ratified public standard with independent
+decoders, `stable_public_format = true` and preservation profiles may enable it.
+
+## webp-rebuild (`0x0092`, version 1, pinned encoder)
+
+Lossless WebP (`VP8L`, RFC 9649) stream reconstruction bound to **libwebp
+1.6.0** (D-0087). Reconstructs simple `RIFF WEBP VP8L` files and extended `VP8X`
+containers carrying `ICCP`/`EXIF`/`XMP ` metadata chunks around a single
+lossless `VP8L` chunk. Inputs: `0` RIFF/metadata skeleton (the file without its
+`VP8L` chunk payload and optional pad byte), `1` decoded `width x height x 4`
+RGBA pixel buffer (passed with a raster hint to `image-filter` v2). Parameters:
+`varint vp8l_offset`, `varint vp8l_size`, `varint width`, `varint height`,
+`u8 preset` (`0..9` for `WebPConfigLosslessPreset`, `10` for `WebPConfigInit`
+default lossless `method=4, quality=75`), `u8 flags` (`bit 0` `exact = 1`,
+`bit 1` odd-length RIFF pad byte present), optional `u8 pad_byte`.
+
+## jxl-rebuild (`0x0093`, version 1, pinned encoder)
+
+Lossless JPEG XL Modular stream reconstruction bound to **libjxl 0.13.0**
+(D-0087). Reconstructs bare `FF 0A` codestreams and ISOBMFF `JXL ` containers
+carrying metadata boxes around a single `jxlc` codestream box for 8-bit and
+16-bit 1–4 channel sRGB/grayscale images. Inputs: `0` container skeleton (empty
+for bare codestreams), `1` decoded little-endian pixel buffer (routed to
+`image-filter` v2 when `effort < 7`). Parameters: `varint cs_offset`,
+`varint cs_size`, `varint width`, `varint height`, `u8 channels` (`1..4`),
+`u8 depth` (`8` or `16`), `u8 effort` (`1..7`).

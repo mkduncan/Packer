@@ -1,7 +1,9 @@
 // Input layout of the transform fuzz target, shared with the seed generator:
 //   byte 0     bit 7: forward mode; bits 0-6: transform (index into
-//              transform_list(), modulo its size; in forward mode, three extra
-//              slots run png_reencode, gzip_reencode, and zstd_reencode)
+//              transform_list(), modulo its size; in forward mode, eight extra
+//              slots run png_reencode, gzip_reencode, zstd_reencode,
+//              bzip2_reencode, xz_reencode, zip_reencode, webp_reencode, and
+//              jxl_reencode)
 // Inverse mode (decoding stored parts and parameters):
 //   bytes 1-3  recorded size, 24-bit little endian, modulo kMaxExpected + 1
 //   byte 4     part count, modulo kMaxParts + 1

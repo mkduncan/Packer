@@ -15,8 +15,12 @@
 #include <lzma.h>
 #include <Ppmd7.h>
 #include <charls/charls.h>
+#include <jxl/decode.h>
+#include <jxl/encode.h>
 #include <snappy.h>
 #include <sodium.h>
+#include <webp/decode.h>
+#include <webp/encode.h>
 #include <zlib.h>
 #include <zopfli/zopfli.h>
 #include <zstd.h>
@@ -67,6 +71,8 @@ int main() {
     int32_t jls_major = 0, jls_minor = 0, jls_patch = 0;
     charls_get_version_number(&jls_major, &jls_minor, &jls_patch);
     ok += jls_major == 2;
-    std::printf("dependency link probe: %d/21 libraries resolved\n", ok);
-    return ok == 21 ? 0 : 1;
+    ok += WebPGetEncoderVersion() > 0 && WebPGetDecoderVersion() > 0;
+    ok += JxlEncoderVersion() > 0 && JxlDecoderVersion() > 0;
+    std::printf("dependency link probe: %d/23 libraries resolved\n", ok);
+    return ok == 23 ? 0 : 1;
 }

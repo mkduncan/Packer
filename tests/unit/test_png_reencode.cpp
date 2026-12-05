@@ -55,6 +55,25 @@ Bytes libdeflate_zlib(ByteSpan data) {
     return out;
 }
 
+// A multi-block flushed zlib stream that single-shot encoders do not reproduce.
+Bytes flushed_zlib(ByteSpan data) {
+    z_stream zs{};
+    EXPECT_EQ(deflateInit(&zs, 6), Z_OK);
+    Bytes out(compressBound(static_cast<uLong>(data.size())) + 64);
+    const std::size_t half = data.size() / 2;
+    zs.next_in = const_cast<Bytef*>(data.data());
+    zs.avail_in = static_cast<uInt>(half);
+    zs.next_out = out.data();
+    zs.avail_out = static_cast<uInt>(out.size());
+    EXPECT_EQ(deflate(&zs, Z_SYNC_FLUSH), Z_OK);
+    zs.next_in = const_cast<Bytef*>(data.data() + half);
+    zs.avail_in = static_cast<uInt>(data.size() - half);
+    EXPECT_EQ(deflate(&zs, Z_FINISH), Z_STREAM_END);
+    out.resize(zs.total_out);
+    deflateEnd(&zs);
+    return out;
+}
+
 Bytes zlib_level(ByteSpan data, int level) {
     uLongf n = compressBound(static_cast<uLong>(data.size()));
     Bytes out(n);
@@ -125,7 +144,14 @@ TEST(PngReencode, ImageDataIsDeflatedAgainAndEveryOtherChunkKept) {
 }
 
 TEST(PngReencode, DeflateRebuildReproducesTheResult) {
-    const Bytes png = png_of(layout(libdeflate_zlib(image_data(64, 48)), 1000));
+    // deflate-rebuild v2 already reproduces single-shot libdeflate PNGs directly;
+    // mid-stream Z_SYNC_FLUSH PNGs still require content-fidelity re-encoding.
+    const Bytes ld_png = png_of(layout(libdeflate_zlib(image_data(64, 48)), 1000));
+    auto ld_rebuilt = transforms::deflate_rebuild().forward(ld_png, {});
+    ASSERT_TRUE(ld_rebuilt);
+    EXPECT_TRUE(*ld_rebuilt);
+
+    const Bytes png = png_of(layout(flushed_zlib(image_data(64, 48)), 1000));
     const auto out = transforms::png_reencode(png, kMax);
     ASSERT_TRUE(out);
     auto before = transforms::deflate_rebuild().forward(png, {});

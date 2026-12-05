@@ -152,6 +152,34 @@ packer_dep(NAME charls VERSION 2.4.5
   HOMEPAGE https://github.com/team-charls/charls MECHANISM "${_M}; the library sources only"
   PURPOSE "JPEG-LS (ISO/IEC 14495-1) coding of PNG pixels (png-unfilter)")
 
+packer_dep(NAME libwebp VERSION 1.6.0
+  URL https://github.com/webmproject/libwebp/archive/refs/tags/v1.6.0.tar.gz
+  SHA256 93a852c2b3efafee3723efd4636de855b46f9fe1efddd607e1f42f60fc8f2136
+  SPDX BSD-3-Clause TIER extended DIST permissive
+  HOMEPAGE https://developers.google.com/speed/webp MECHANISM "${_M}; libwebp, libwebpdemux, libwebpmux, and sharpyuv C sources"
+  PURPOSE "WebP lossless (VP8L, RFC 9649) pixel coding and bit-exact WebP stream reconstruction")
+
+packer_dep(NAME highway VERSION 1.4.0
+  URL https://github.com/google/highway/archive/refs/tags/1.4.0.tar.gz
+  SHA256 e72241ac9524bb653ae52ced768b508045d4438726a303f10181a38f764a453c
+  SPDX "Apache-2.0 OR BSD-3-Clause" TIER core DIST permissive
+  HOMEPAGE https://github.com/google/highway MECHANISM "${_M}; core SIMD library, static baseline target"
+  PURPOSE "Portable SIMD primitives used by libjxl")
+
+packer_dep(NAME skcms VERSION 2025.09.16-96d9171
+  URL https://github.com/google/skcms/archive/96d9171c94b937a1b5f0293de7309ac16311b722.tar.gz
+  SHA256 9bb4b5bba0b7c04f6c2bce9ff713d61e23c9a20c4945161ae16290498ad74627
+  SPDX BSD-3-Clause TIER core DIST permissive
+  HOMEPAGE https://skia.googlesource.com/skcms MECHANISM "${_M}; pinned commit archive, portable baseline"
+  PURPOSE "ICC color-profile parser used by libjxl")
+
+packer_dep(NAME libjxl VERSION 0.13.0
+  URL https://github.com/libjxl/libjxl/archive/refs/tags/v0.13.0.tar.gz
+  SHA256 24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2
+  SPDX BSD-3-Clause TIER core DIST permissive
+  HOMEPAGE https://github.com/libjxl/libjxl MECHANISM "${_M}; lib/jxl encoder, decoder, JPEG reconstruction, boxes, and CMS"
+  PURPOSE "JPEG XL (ISO/IEC 18181) lossless JPEG transcoding, modular pixel coding, and stream reconstruction")
+
 packer_dep(NAME libsodium VERSION 1.0.22
   URL https://download.libsodium.org/libsodium/releases/libsodium-1.0.22.tar.gz
   SHA256 adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349

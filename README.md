@@ -7,7 +7,7 @@
 
 **Packer** is an intelligent, content-aware lossless archiver and repacker written in modern C++23. It ships as two fully static, zero-dependency, completely offline executables — a command-line tool (`packer`) and a desktop application (`packer-gui`) — backed by a shared static engine (`packer_engine`).
 
-Unlike conventional archivers that treat every input as an opaque byte stream, Packer inspects files across **1,972 recognized formats**, recursively unpacks supported containers and reversible precompression layers (DEFLATE, Zstandard, LZ4, XZ, bzip2, JPEG, PNG, WAV, ZIP, TAR, `.deb`, `ar`/`.lib`, and embedded compressed asset frames), deduplicates identical and similar content across files and containers, and runs a ten-stage adaptive per-block optimizer over **15 codecs** and **10 reversible block filters** to produce compact, independently decodable `.pkra` archives.
+Unlike conventional archivers that treat every input as an opaque byte stream, Packer inspects files across **1,973 recognized formats**, recursively unpacks supported containers and reversible precompression layers (DEFLATE across zlib/libdeflate/Zopfli, Zstandard, LZ4, XZ, bzip2, Brotli, Snappy framed, lzip, `.lzma`, JPEG via Brunsli and JPEG XL `jBRD`, PNG, lossless WebP, lossless JPEG XL, BMP/TGA/PGM/PPM, WAV/AIFF/AIFC, ZIP/ZIP64, TAR/PAX, CPIO, ISO 9660, `.deb`, RPM, `.pak`, `.wad`, `.pck`, `ar`/`.lib`, and embedded compressed asset frames), deduplicates identical and similar content across files and containers, and runs a ten-stage adaptive per-block optimizer over **16 codecs** and **16 reversible block filters** to produce compact, independently decodable `.pkra` archives.
 
 Every transformed representation is inverted and verified against the original bytes before it is committed, and every file is BLAKE3-256 verified on extraction before receiving its final name.
 
@@ -33,23 +33,29 @@ Measured across five benchmark corpora (`scripts/bench-baselines.py`, 3 interlea
 
 ### Intelligent Precompression & Recursive Repacking
 - **Bit-exact stream rebuilders** (pinned reference encoders verified by known-answer vectors):
-  - `deflate-rebuild` (zlib 1.3.1): ZIP, PNG, zlib, and standalone or arbitrary-offset embedded gzip streams
-  - `zstd-rebuild` (zstd 1.6.0): standalone and embedded Zstandard frames
+  - `deflate-rebuild` v2 (zlib 1.3.1, libdeflate 1.24, Zopfli 1.0.3): ZIP, PNG, zlib, and standalone or arbitrary-offset embedded gzip streams
+  - `zstd-rebuild` v2 (zstd 1.6.0): standalone and embedded Zstandard frames, including custom `windowLog` and `LDM`
   - `lz4-rebuild` (lz4 1.10.0): standalone and embedded LZ4 frames
-  - `xz-rebuild` (liblzma 5.8.4): standalone and embedded XZ streams
+  - `xz-rebuild` v2 (liblzma 5.8.4): standalone and embedded XZ streams, including BCJ/Delta filters and custom dictionary sizes
   - `bzip2-rebuild` (libbzip2 1.0.8): bzip2 streams
+  - `brotli-rebuild` (brotli 1.2.1): standard RFC 7932 and Large Window `.br` streams
+  - `snappy-rebuild` (snappy 1.3.1): standalone and embedded Snappy framed streams (`sNaPpY`)
+  - `lzma-rebuild` (liblzma 5.8.4): `.lz` (`lzip` v1), standalone `.lzma`, and ZIP method 14 LZMA streams
+  - `webp-rebuild` (libwebp 1.6.0): lossless WebP (`VP8L`) streams, including extended `VP8X` + `ICCP`/`EXIF`/`XMP ` containers
+  - `jxl-rebuild` (libjxl 0.13.0): lossless JPEG XL (`.jxl`) bare codestreams and ISOBMFF containers (8/16-bit, 1–4 channels)
 - **Format-aware reversible transforms**:
-  - `jpeg-brunsli` (Brunsli): lossless JPEG repacking (~20% smaller on typical JPEG images)
+  - `jpeg-brunsli` (Brunsli) & `jpeg-jxl` (libjxl 0.13.0 ISO/IEC 18181 `jBRD`): lossless JPEG repacking (~20–22% smaller on typical JPEGs, including standardized ISO/IEC 18181 output usable in preservation profiles)
   - `png-unfilter` (native + CharLS 2.4.5 JPEG-LS): scanline unfiltering and lossless JPEG-LS coding for photographic PNGs
-  - `wav-flac` (libFLAC 1.5.0): lossless PCM WAVE audio coding
+  - `image-filter` v2 (native + CharLS 2.4.5 + libwebp 1.6.0 + libjxl 0.13.0): lossless 2D MED + green subtraction, JPEG-LS, WebP `VP8L`, or 8/16-bit JPEG XL Modular coding for uncompressed BMP, TGA, binary PGM/PPM, and hinted rasters
+  - `wav-flac` v2 (libFLAC 1.5.0): lossless PCM WAVE and AIFF/AIFC audio coding
   - `bcj2-x86` (LZMA SDK): 4-stream x86 executable call/jump separation
-  - `container-split`: recursive decomposition of TAR, stored/compressed ZIP (OOXML, ODF, EPUB, JAR, APK), Debian `.deb`, `ar`/`.lib` static archives (sharing object members with `.obj` files), and embedded compressed frames inside `.pak`/RPM/Parquet/Arrow/SquashFS/binary containers
-- **Opt-in content-fidelity mode** (`--set optimization.fidelity=content`): off in all 7 built-in profiles; when explicitly enabled, allows canonical re-encoding of non-standard PNG, single-member `.gz`, and single-frame `.zst` streams verified by decoded pixels/payloads, recording original size and BLAKE3 digest in metadata record `14`.
+  - `container-split`: recursive decomposition of TAR (including PAX/GNU), ZIP/ZIP64 (OOXML, ODF, EPUB, JAR, APK, methods 0/8/12/14/93/95), SVR4 CPIO, ISO 9660, Debian `.deb`, RPM, Quake `.pak`, Doom `.wad`, Godot `.pck`, `ar`/`.lib` static archives, and embedded compressed frames inside `.pak`/Parquet/Arrow/SquashFS/binary containers
+- **Opt-in content-fidelity mode** (`--set optimization.fidelity=content`): off in all 7 built-in profiles; when explicitly enabled, allows canonical re-encoding of non-standard PNG, `.gz`, `.zst`, `.bz2`, `.xz`, single-volume ZIP/JAR/OOXML/EPUB/ODF, lossless `.webp`, and lossless `.jxl` streams verified by decoded payloads, recording original size and BLAKE3 digest in metadata record `14`.
 
 ### Extensible Codec & Filter Portfolio
-- **15 compiled block codecs**: `store`, `zstd`, `lz4`, `deflate` (libdeflate), `deflate64` (native), `snappy`, `brotli`, `lzma2` (liblzma & 7-Zip LZMA SDK), `bzip2`, `bsc` (libbsc), `ppmd` (PPMd var.H), `zpaq`, `zopfli`, `lzfse`, and `kanzi`.
-- **10 reversible block filters**: `delta`, `delta-of-delta`, `byte-shuffle`, `bit-shuffle`, `rle`, `bcj-x86`, `bcj-arm`, `bcj-armthumb`, `bcj-arm64`, and `bcj-riscv`.
-- **1,972 content-identification formats**: structural validators + signature table routing files into content lanes (`text`, `executable`, `object`, `binary`, `structured`, `media`, `compressed`, etc.).
+- **16 compiled block codecs**: `store`, `zstd`, `lz4`, `deflate` (libdeflate), `deflate64` (native), `snappy`, `brotli` (including raw dictionaries & Large Window Brotli up to 1 GiB), `lzma2` (liblzma & 7-Zip LZMA SDK), `lzma` (raw LZMA1 with independent `lc`/`lp`/`pb`), `bzip2`, `bsc` (libbsc), `ppmd` (PPMd var.H), `zpaq`, `zopfli`, `lzfse`, and `kanzi`.
+- **16 reversible block filters**: `delta`, `delta-of-delta`, `int-delta`, `xor-delta`, `byte-shuffle`, `bit-shuffle`, `endian-swap`, `rle`, `bcj-x86`, `bcj-arm`, `bcj-armthumb`, `bcj-arm64`, `bcj-riscv`, `bcj-ppc`, `bcj-sparc`, and `bcj-ia64`.
+- **1,973 content-identification formats**: structural validators + signature table routing files into content lanes (`text`, `executable`, `object`, `binary`, `structured`, `media`, `compressed`, etc.).
 
 ### Deduplication, Dictionaries, Delta Coding & Adaptive Optimization
 - **Cross-file & intra-container deduplication**: whole-stream sharing plus FastCDC content-defined chunking addressed by BLAKE3-256.
@@ -62,7 +68,7 @@ Measured across five benchmark corpora (`scripts/bench-baselines.py`, 3 interlea
 - **CLI (`packer`)**: scriptable subcommands with `--json` reports, `--no-names` redaction, `--explain` per-block decision records, `--background` process priority, stable exit codes (`0`–`6`), and `--existing resume` extraction recovery.
 
 ### Security, Integrity & Static Linkage
-- **Zero third-party DLLs & zero networking**: all 24 dependencies are statically linked from SHA-256-pinned archives (`/MT`); both executables import only OS DLLs and zero networking libraries.
+- **Zero third-party DLLs & zero networking**: all 28 dependencies are statically linked from SHA-256-pinned archives (`/MT`); both executables import only OS DLLs and zero networking libraries.
 - **Exploit mitigations**: 64-bit high-entropy ASLR, DEP/NX, Control Flow Guard, CET shadow-stack compatibility, and pre-committed 1 MiB thread stacks.
 - **Fail-closed untrusted-archive handling**: pre-allocation bounds checks, archive-bomb output and free-space limits (`--max-output`), path-traversal/symlink/junction extraction guards, redundant archive indexes, and optional authenticated encryption (`--encrypt`: Argon2id + XChaCha20-Poly1305 via libsodium).
 
@@ -127,7 +133,7 @@ packer-gui ./my-project --software-renderer
 | **`Balanced`** *(default)* | `balanced` | 32 MiB | General-purpose archival balancing ratio and throughput |
 | **`Maximum`** | `minimize_size` | 128 MiB | High-density distribution and repacking |
 | **`Extreme`** | `minimize_size` | 256 MiB | Maximum density with 256 MiB LZMA2/Zstd windows and ZPAQ |
-| **`Archive Preservation`** | `minimize_size` | 64 MiB | Long-term archival using only stable public formats (no Brunsli) |
+| **`Archive Preservation`** | `balanced` | 16 MiB | Long-term archival using only stable public formats (ISO/IEC 18181 `jpeg-jxl` allowed; no pinned rebuilders) |
 | **`Fast Extraction`** | `fast_extraction` | 16 MiB | Write-once, extract-many distributions prioritizing decode speed |
 | **`Custom`** | `custom` | 32 MiB | Starting template for user-tuned weights and policies |
 
@@ -186,17 +192,17 @@ See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsa
 ├── resources/          # Windows application manifest and PE version resources
 ├── scripts/            # Build, static/hardening verification, packaging, fuzzing, and benchmarks
 ├── src/
-│   ├── analysis/       # Content identification (1,972 formats) and structural validators
+│   ├── analysis/       # Content identification (1,973 formats) and structural validators
 │   ├── archive/        # .pkra v1.0/v1.1 container codec, crypto, graph, reader, writer
 │   ├── cli/            # `packer` command-line interface
-│   ├── codecs/         # 15 block codec adapters and 10 block filters
+│   ├── codecs/         # 16 block codec adapters and 16 block filters
 │   ├── config/         # Versioned profiles (schema v7), settings, and layout persistence
 │   ├── core/           # Error handling, serialization, BLAKE3/XXH3/XXH32, WTF-8, system info
 │   ├── engine/         # Create, extract, verify, inspect, analyze, bench, optimizer, dedup, selftest
 │   ├── filesystem/     # Long-path I/O, atomic writes, metadata capture/restore, non-recursive scan
 │   ├── gui/            # `packer-gui` (SDL3 + Dear ImGui + ImPlot) and testable GUI model
 │   ├── registry/       # Permanent method IDs, parameter schemas, and capability registry
-│   └── transforms/     # 10 reversible stream transforms and content-fidelity canonicalizers
+│   └── transforms/     # 14 reversible stream transforms and 6 content-fidelity canonicalizers
 └── tests/              # GoogleTest unit/integration suites, CLI contract tests, and 91 reference archives
 ```
 

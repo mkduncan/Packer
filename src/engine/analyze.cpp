@@ -8,6 +8,7 @@
 #include "engine/create.hpp"
 #include "engine/decompose.hpp"
 #include "engine/dedup.hpp"
+#include "engine/dictionary.hpp"
 #include "engine/policy.hpp"
 #include "filesystem/file.hpp"
 #include "registry/registry.hpp"
@@ -575,6 +576,43 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
     }
     for (const auto& s : plan) pr.total_bytes += s.length;
 
+    // Model per-lane shared dictionaries on multi-block lanes (L-020).
+    struct LaneDict {
+        std::shared_ptr<const Bytes> content;
+        std::uint64_t cost = 0;
+        std::uint64_t first_block = 1;
+    };
+    std::map<std::string, LaneDict> lane_dicts;
+    if (cfg.dictionaries) {
+        for (const auto& [key, L] : lanes) {
+            if (L.bytes <= bs || !dictionary_lane(cfg, L.hint)) continue;
+            const bool has_later = std::any_of(plan.begin(), plan.end(),
+                                               [&](const Sample& s) { return s.lane == key && s.offset >= bs; });
+            if (!has_later) continue;
+            const std::uint64_t train_len = std::min<std::uint64_t>({L.bytes, bs, training_budget(cfg.dictionary_size)});
+            BlockHint th = L.hint;
+            std::vector<std::uint64_t> starts;
+            auto tbytes = read_range(L, streams, 0, train_len, th, starts, stop);
+            if (!tbytes || tbytes->size() < 4096) continue;
+            std::vector<std::size_t> lens(tbytes->size() / 4096, 4096);
+            lens.back() += tbytes->size() % 4096;
+            auto dict = train_dictionary(*tbytes, lens, cfg.dictionary_size, cfg.dictionary_effort, key == "text");
+            if (!dict || dict->empty()) continue;
+            const std::uint64_t probe_len = std::min<std::uint64_t>(L.bytes - bs, std::min<std::uint64_t>(bs, 2u << 20));
+            BlockHint ph = L.hint;
+            starts.clear();
+            auto pbytes = read_range(L, streams, bs, probe_len, ph, starts, stop);
+            if (!pbytes || pbytes->empty()) continue;
+            const std::uint64_t dcost = dictionary_cost(*dict, cfg, ph);
+            const std::uint64_t gain = dictionary_gain(*pbytes, *dict, cfg, ph);
+            const std::uint64_t nb = (L.bytes + bs - 1) / bs;
+            const std::uint64_t tests = std::min<std::uint64_t>(nb - 1, 8);
+            if (gain == 0 || gain * tests < dcost) continue;
+            const std::uint64_t wait_blocks = gain >= dcost ? 0 : (dcost - 1) / gain;
+            lane_dicts[key] = {std::make_shared<const Bytes>(std::move(*dict)), dcost, 1 + wait_blocks};
+        }
+    }
+
     // Run the optimizer on the samples, `threads` at a time, as create runs blocks.
     std::vector<SampleResult> results(plan.size());
     std::vector<std::uint64_t> sample_runs(plan.size(), 0);
@@ -591,6 +629,8 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
             const Sample& s = plan[idx];
             const Lane& L = lanes.at(s.lane);
             BlockHint hint = L.hint;
+            if (const auto dit = lane_dicts.find(s.lane); dit != lane_dicts.end() && s.offset / bs >= dit->second.first_block)
+                hint.dictionary = BlockHint::Dictionary{0, dit->second.content, false};
             const auto r0 = Clock::now();
             std::vector<std::uint64_t> starts;
             auto bytes = read_range(L, streams, s.offset, s.length, hint, starts, stop);
@@ -743,13 +783,16 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
         if (le.exact) {
             std::uint64_t s = 0;
             for (const auto* r : rs) s += r->stored;
+            if (const auto dit = lane_dicts.find(key); dit != lane_dicts.end()) s += dit->second.cost;
             low += static_cast<double>(s);
             expected += static_cast<double>(s);
             high += static_cast<double>(s);
         } else {
-            low += le.ratio_low * Lb;
-            expected += le.ratio * Lb;
-            high += le.ratio_high * Lb;
+            const double dcost =
+                lane_dicts.contains(key) ? static_cast<double>(lane_dicts.at(key).cost) : 0.0;
+            low += le.ratio_low * Lb + dcost;
+            expected += le.ratio * Lb + dcost;
+            high += le.ratio_high * Lb + dcost;
         }
         est.lanes.push_back(std::move(le));
     }

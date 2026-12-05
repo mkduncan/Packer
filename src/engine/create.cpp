@@ -148,18 +148,20 @@ public:
         const DeltaEstimate est = delta_estimate(*data, fresh_bytes(*data, route), *base, cfg_);
         const std::uint64_t cost =
             block_overhead({}, data->size(), est.with, data->size(), std::span(&base_stream, 1));
-        if (est.with + cost >= est.without) {
+        std::set<const Lane*> open;
+        for (const auto& r : w_.index().streams[static_cast<std::size_t>(base_stream)].chunks)
+            for (std::uint64_t k = r.first; k < r.first + r.count; ++k)
+                if (const Lane* L = owner_[static_cast<std::size_t>(k)]) open.insert(L);
+        // Sealing an open solid block early breaks its context for later
+        // streams; require at least ~3% net savings beyond block overhead in
+        // that case (L-021).
+        const std::uint64_t seal_margin = (!open.empty() && block_size_ > (1u << 20)) ? est.without / 32 : 0;
+        if (est.with + cost + seal_margin >= est.without) {
             ++delta_not_paying;
             return std::nullopt;
         }
         delta_estimated_savings += est.without - est.with - cost;
         close_current();
-        // A block reads only earlier blocks: open blocks holding part of the
-        // base are sealed first.
-        std::set<const Lane*> open;
-        for (const auto& r : w_.index().streams[static_cast<std::size_t>(base_stream)].chunks)
-            for (std::uint64_t k = r.first; k < r.first + r.count; ++k)
-                if (const Lane* L = owner_[static_cast<std::size_t>(k)]) open.insert(L);
         for (auto& [key, lane] : lanes_)
             if (open.contains(&lane)) {
                 PACKER_TRY_STATUS(seal(lane));
@@ -677,7 +679,8 @@ private:
             for (const auto& [f, n] : p.formats) {
                 seen += n;
                 // Cumulative shares, so the parts add up to the block's size.
-                const auto upto = static_cast<std::uint64_t>(static_cast<long double>(stored) * seen / total);
+                const auto upto = static_cast<std::uint64_t>(
+                    static_cast<long double>(stored) * static_cast<long double>(seen) / static_cast<long double>(total));
                 auto& sv = st.formats[f];
                 sv.in += n;
                 sv.out += upto - given;
@@ -926,6 +929,7 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                                      fs::FileStamp* stamp_out, Progress& pr, std::stop_token stop, unsigned threads) {
     for (int attempt = 0; attempt < 3; ++attempt) {
         const auto item_start = std::chrono::steady_clock::now();
+        const auto item_paused0 = pr.paused_duration();
         PACKER_TRY_ASSIGN(fs::InputFile f, fs::InputFile::open(path));
         PACKER_TRY_ASSIGN(const fs::FileStamp before, f.stamp());
         if (stamp_out) *stamp_out = before;
@@ -1017,7 +1021,8 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
         if (tf) {
             std::optional<std::chrono::steady_clock::time_point> deadline;
             if (!deterministic && profile.resources.item_deadline_seconds)
-                deadline = item_start + std::chrono::seconds(profile.resources.item_deadline_seconds);
+                deadline = item_start + (pr.paused_duration() - item_paused0) +
+                           std::chrono::seconds(profile.resources.item_deadline_seconds);
             BuilderSink sink(b, shared, index, profile, name);
             Decomposer d(sink, b.transforms, profile, name, deadline, stop, before.size, threads,
                          profile.optimization.transform_guard ? &b.cfg() : nullptr);
@@ -1032,6 +1037,22 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                 } else if (cls.format == "zstd") {
                     origin_kind = 3;
                     d.allow_reencoding([&](std::uint64_t max) { return transforms::zstd_reencode(whole, max); });
+                } else if (cls.format == "bzip2") {
+                    origin_kind = 4;
+                    d.allow_reencoding([&](std::uint64_t max) { return transforms::bzip2_reencode(whole, max); });
+                } else if (cls.format == "xz") {
+                    origin_kind = 5;
+                    d.allow_reencoding([&](std::uint64_t max) { return transforms::xz_reencode(whole, max); });
+                } else if (cls.format == "zip" || cls.format == "jar" || cls.format == "apk" ||
+                           cls.format == "ooxml" || cls.format == "epub" || cls.format == "odf") {
+                    origin_kind = 6;
+                    d.allow_reencoding([&](std::uint64_t max) { return transforms::zip_reencode(whole, max); });
+                } else if (cls.format == "webp") {
+                    origin_kind = 7;
+                    d.allow_reencoding([&](std::uint64_t max) { return transforms::webp_reencode(whole, max); });
+                } else if (cls.format == "jxl") {
+                    origin_kind = 8;
+                    d.allow_reencoding([&](std::uint64_t max) { return transforms::jxl_reencode(whole, max); });
                 }
             }
             PACKER_TRY_ASSIGN(id, d.put(whole, cls, &digest, 0, {}));
@@ -1128,7 +1149,6 @@ std::array<std::uint8_t, 16> derive_uuid(const fs::ScanResult& scan, const confi
 } // namespace
 
 Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::stop_token external_stop) {
-    const auto start = std::chrono::steady_clock::now();
     CreateReport rep;
     rep.archive = o.output;
     if (o.inputs.empty()) return make_error(ErrorCode::invalid_argument, "no inputs given");
@@ -1142,7 +1162,9 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
         return make_error(ErrorCode::already_exists,
                           "'" + fs::os::display(o.output) + "' already exists and replacing it was not requested");
     // Hard time limit (Section 13.2): a watchdog cancels the job; cancellation
-    // writes no archive. It covers scanning, compression, and the commit.
+    // writes no archive. It covers scanning, compression, and the commit,
+    // excluding time spent paused (D-0086).
+    pr.reset(JobPhase::scanning);
     std::stop_source internal;
     std::stop_callback forward(external_stop, [&] { internal.request_stop(); });
     const std::stop_token stop = internal.get_token();
@@ -1150,9 +1172,9 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     std::atomic<bool> hard_expired{false};
     std::jthread watchdog;
     if (opt.hard_time_limit && opt.time_budget_seconds) {
-        watchdog = std::jthread([&, limit = std::chrono::seconds(opt.time_budget_seconds)](std::stop_token st) {
+        watchdog = std::jthread([&, limit = static_cast<double>(opt.time_budget_seconds)](std::stop_token st) {
             while (!st.stop_requested()) {
-                if (std::chrono::steady_clock::now() - start >= limit) {
+                if (pr.elapsed_seconds() >= limit) {
                     hard_expired = true;
                     internal.request_stop();
                     return;
@@ -1168,7 +1190,6 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
         return e;
     };
 
-    pr.reset(JobPhase::scanning);
     const auto scan_start = std::chrono::steady_clock::now();
     fs::ScanOptions scan_options = o.scan;
     scan_options.exclude_rule = exclusion_rule(o.profile);
@@ -1185,7 +1206,8 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     pr.add_stage_time("scan", seconds_since(scan_start));
     pr.phase = JobPhase::compressing;
 
-    const OptimizerConfig cfg = make_optimizer_config(o.profile, o.deterministic, start);
+    OptimizerConfig cfg = make_optimizer_config(o.profile, o.deterministic, pr.started);
+    cfg.progress = &pr;
     rep.objective = std::string(config::objective_name(opt.objective)) + ": " + objective_formula(cfg);
     rep.target_ratio = opt.target_archive_ratio;
     if (o.deterministic && (opt.time_budget_seconds || opt.candidate_deadline_ms))
@@ -1345,7 +1367,7 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
         return std::unexpected(failed(fin.error()));
     }
     for (auto& n : b.notes) rep.issues.push_back({fs::os::display(o.output), n, false});
-    if (cfg.soft_deadline && std::chrono::steady_clock::now() >= *cfg.soft_deadline)
+    if (soft_deadline_passed(cfg))
         rep.notes.push_back(std::format("soft time budget: 80% of {} s passed during compression; later blocks "
                                         "evaluated fewer candidates",
                                         opt.time_budget_seconds));

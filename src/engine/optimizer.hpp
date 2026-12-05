@@ -29,6 +29,8 @@
 
 namespace packer::engine {
 
+struct Progress;
+
 // Modeled single-thread throughput of a codec configuration in MB/s. A
 // static table (D-0022) keeps selection independent of machine load.
 struct SpeedModel {
@@ -158,7 +160,10 @@ struct OptimizerConfig {
     std::uint32_t dictionary_effort = 2;
     bool deterministic = false;
     std::optional<std::chrono::steady_clock::time_point> soft_deadline;
+    const Progress* progress = nullptr; // optional: excludes paused time from soft_deadline
 };
+
+bool soft_deadline_passed(const OptimizerConfig& cfg) noexcept;
 
 // `start` is the job start; the soft deadline keeps 20% of the time budget
 // for in-flight blocks, the index, and verification.

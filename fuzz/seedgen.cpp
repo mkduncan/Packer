@@ -282,16 +282,18 @@ std::optional<Bytes> gzip_of(const Bytes& data) {
     return g;
 }
 
-// A ZIP whose one entry is stored, with its central directory.
-Bytes stored_zip_of(const std::string& name, const Bytes& data) {
+// A ZIP whose one entry is stored or deflated, with its central directory.
+Bytes zip_of(const std::string& name, const Bytes& raw, const Bytes& body, std::uint16_t method) {
     Bytes z, cd;
+    const std::uint32_t crc = crc32_ieee(raw);
     auto header = [&](Bytes& h, bool local) {
         put_le32(h, local ? 0x04034B50 : 0x02014B50);
         if (!local) h.insert(h.end(), {20, 0});
-        h.insert(h.end(), {20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0});
-        put_le32(h, 0); // crc (not checked)
-        put_le32(h, static_cast<std::uint32_t>(data.size()));
-        put_le32(h, static_cast<std::uint32_t>(data.size()));
+        h.insert(h.end(), {20, 0, 0, 0, static_cast<std::uint8_t>(method), static_cast<std::uint8_t>(method >> 8), 0, 0,
+                           0x21, 0});
+        put_le32(h, crc);
+        put_le32(h, static_cast<std::uint32_t>(body.size()));
+        put_le32(h, static_cast<std::uint32_t>(raw.size()));
         h.insert(h.end(), {static_cast<std::uint8_t>(name.size()), 0, 0, 0});
         if (!local) {
             h.insert(h.end(), 10, 0); // comment length, disk, internal and external attributes
@@ -300,7 +302,7 @@ Bytes stored_zip_of(const std::string& name, const Bytes& data) {
         h.insert(h.end(), name.begin(), name.end());
     };
     header(z, true);
-    z.insert(z.end(), data.begin(), data.end());
+    z.insert(z.end(), body.begin(), body.end());
     header(cd, false);
     const std::uint32_t at = static_cast<std::uint32_t>(z.size());
     z.insert(z.end(), cd.begin(), cd.end());
@@ -311,6 +313,8 @@ Bytes stored_zip_of(const std::string& name, const Bytes& data) {
     z.insert(z.end(), {0, 0});
     return z;
 }
+
+Bytes stored_zip_of(const std::string& name, const Bytes& data) { return zip_of(name, data, data, 0); }
 
 // Streams the transforms recognise: DEFLATE containers written by the pinned
 // zlib, the JPEG of the jpeg-brunsli known-answer vector, containers that
@@ -363,6 +367,7 @@ std::vector<std::pair<std::string, Bytes>> transform_samples() {
         v.emplace_back("zip-stored", stored_zip_of("photo.jpg", *jpg));
         v.emplace_back("jpeg", std::move(*jpg));
     }
+    if (auto jj = engine::transform_known_answer_input("jpeg-jxl")) v.emplace_back("jpeg-jxl-in", std::move(*jj));
     v.emplace_back("x86", engine::bcj2_kat_input());
     v.emplace_back("png-image", engine::png_unfilter_kat_input());
     v.emplace_back("png-median", engine::png_unfilter_median_input());
@@ -371,6 +376,14 @@ std::vector<std::pair<std::string, Bytes>> transform_samples() {
     if (auto zs = engine::zstd_rebuild_kat_input()) v.emplace_back("zstd", std::move(*zs));
     if (auto lz = engine::lz4_rebuild_kat_input()) v.emplace_back("lz4", std::move(*lz));
     if (auto xz = engine::xz_rebuild_kat_input()) v.emplace_back("xz", std::move(*xz));
+    if (auto br = engine::brotli_rebuild_kat_input()) v.emplace_back("brotli", std::move(*br));
+    if (auto sn = engine::snappy_rebuild_kat_input()) v.emplace_back("snappy", std::move(*sn));
+    if (auto lm = engine::lzma_rebuild_kat_input()) v.emplace_back("lzip", std::move(*lm));
+    v.emplace_back("bmp-raster", engine::image_filter_kat_input());
+    v.emplace_back("tga-rgba", engine::image_filter_v2_kat_input());
+    v.emplace_back("aiff-audio", engine::wav_flac_aiff_kat_input());
+    if (auto wp = engine::webp_rebuild_kat_input()) v.emplace_back("webp", std::move(*wp));
+    if (auto jx = engine::jxl_rebuild_kat_input()) v.emplace_back("jxl", std::move(*jx));
     return v;
 }
 
@@ -514,8 +527,8 @@ int main(int argc, char** argv) {
     // transform: forward inputs for the parsers, and inverse inputs from
     // their outputs; one archive with a derived stream per transform.
     const auto samples = transform_samples();
-    if (samples.size() != 16) {
-        std::fprintf(stderr, "seed transform: %zu of 16 samples\n", samples.size());
+    if (samples.size() != 25) {
+        std::fprintf(stderr, "seed transform: %zu of 25 samples\n", samples.size());
         ++failures;
     }
     const auto& transform_list = fuzz::transform_list();
@@ -529,11 +542,11 @@ int main(int argc, char** argv) {
             const Bytes hint = !fuzz::hint_bytes(e) ? Bytes{}
                                : name == "png-median" ? engine::png_unfilter_median_header()
                                                       : engine::png_unfilter_kat_header();
-            put(out / "transform" / (key + "-" + name + ".forward"), fuzz::make_forward_input(i, data, hint));
             TransformContext tc;
             tc.hint = hint;
             auto fwd = e.transform->forward(data, tc);
             if (!fwd || !*fwd) continue;
+            put(out / "transform" / (key + "-" + name + ".forward"), fuzz::make_forward_input(i, data, hint));
             put(out / "transform" / (key + "-" + name + ".inverse"),
                 fuzz::make_inverse_input(i, static_cast<std::uint32_t>(data.size()), (*fwd)->params, (*fwd)->parts));
         }
@@ -544,17 +557,49 @@ int main(int argc, char** argv) {
         fuzz::make_forward_input(transform_list.size() + 1, as_bytes(sample)));
     put(out / "transform" / "zstd-reencode-text.forward",
         fuzz::make_forward_input(transform_list.size() + 2, as_bytes(sample)));
-    bool reencoded_png = false;
+    put(out / "transform" / "bzip2-reencode-text.forward",
+        fuzz::make_forward_input(transform_list.size() + 3, as_bytes(sample)));
+    put(out / "transform" / "xz-reencode-text.forward",
+        fuzz::make_forward_input(transform_list.size() + 4, as_bytes(sample)));
+    put(out / "transform" / "zip-reencode-text.forward",
+        fuzz::make_forward_input(transform_list.size() + 5, as_bytes(sample)));
+    put(out / "transform" / "webp-reencode-text.forward",
+        fuzz::make_forward_input(transform_list.size() + 6, as_bytes(sample)));
+    put(out / "transform" / "jxl-reencode-text.forward",
+        fuzz::make_forward_input(transform_list.size() + 7, as_bytes(sample)));
+    bool reencoded_png = false, reencoded_webp = false, reencoded_jxl = false;
     for (const auto& [name, data] : samples) {
-        put(out / "transform" / ("png-reencode-" + name + ".forward"),
-            fuzz::make_forward_input(transform_list.size(), data));
-        put(out / "transform" / ("gzip-reencode-" + name + ".forward"),
-            fuzz::make_forward_input(transform_list.size() + 1, data));
-        put(out / "transform" / ("zstd-reencode-" + name + ".forward"),
-            fuzz::make_forward_input(transform_list.size() + 2, data));
-        if (name == "png" && transforms::png_reencode(data, fuzz::kMaxExpected)) reencoded_png = true;
+        if (name == "png") {
+            put(out / "transform" / ("png-reencode-" + name + ".forward"),
+                fuzz::make_forward_input(transform_list.size(), data));
+            if (transforms::png_reencode(data, fuzz::kMaxExpected)) reencoded_png = true;
+        } else if (name == "gzip" || name == "tar-gz") {
+            put(out / "transform" / ("gzip-reencode-" + name + ".forward"),
+                fuzz::make_forward_input(transform_list.size() + 1, data));
+        } else if (name == "zstd") {
+            put(out / "transform" / ("zstd-reencode-" + name + ".forward"),
+                fuzz::make_forward_input(transform_list.size() + 2, data));
+        } else if (name == "bzip2") {
+            put(out / "transform" / ("bzip2-reencode-" + name + ".forward"),
+                fuzz::make_forward_input(transform_list.size() + 3, data));
+        } else if (name == "xz") {
+            put(out / "transform" / ("xz-reencode-" + name + ".forward"),
+                fuzz::make_forward_input(transform_list.size() + 4, data));
+        } else if (name == "zip" || name == "zip-stored") {
+            put(out / "transform" / ("zip-reencode-" + name + ".forward"),
+                fuzz::make_forward_input(transform_list.size() + 5, data));
+        } else if (name == "webp") {
+            put(out / "transform" / ("webp-reencode-" + name + ".forward"),
+                fuzz::make_forward_input(transform_list.size() + 6, data));
+            if (transforms::webp_reencode(data, fuzz::kMaxExpected)) reencoded_webp = true;
+        } else if (name == "jxl") {
+            put(out / "transform" / ("jxl-reencode-" + name + ".forward"),
+                fuzz::make_forward_input(transform_list.size() + 7, data));
+            if (transforms::jxl_reencode(data, fuzz::kMaxExpected)) reencoded_jxl = true;
+        }
     }
-    bool reencoded_gz = false, reencoded_zst = false;
+    bool reencoded_gz = false, reencoded_zst = false, reencoded_bz2 = false, reencoded_xz = false,
+         reencoded_zip = false;
     {
         const Bytes plain = engine::selftest_plaintext();
         if (auto body = transforms::pinned_deflate(plain, 9, 8, 15, 0)) {
@@ -565,27 +610,53 @@ int main(int argc, char** argv) {
             put(out / "transform" / "gzip-reencode-level9.forward",
                 fuzz::make_forward_input(transform_list.size() + 1, g));
             if (transforms::gzip_reencode(g, fuzz::kMaxExpected)) reencoded_gz = true;
+
+            const Bytes z = zip_of("a.txt", plain, *body, 8);
+            put(out / "transform" / "zip-reencode-level9.forward",
+                fuzz::make_forward_input(transform_list.size() + 5, z));
+            if (transforms::zip_reencode(z, fuzz::kMaxExpected)) reencoded_zip = true;
         }
         if (auto f = transforms::pinned_zstd_frame(plain, 9, true, true, true)) {
             put(out / "transform" / "zstd-reencode-level9.forward",
                 fuzz::make_forward_input(transform_list.size() + 2, *f));
             if (transforms::zstd_reencode(*f, fuzz::kMaxExpected)) reencoded_zst = true;
         }
+        if (const MethodEntry* b = Registry::instance().find("bzip2"); b && b->block) {
+            if (auto bz = b->block->encode(plain, {1, 0}, {})) {
+                put(out / "transform" / "bzip2-reencode-bs1.forward",
+                    fuzz::make_forward_input(transform_list.size() + 3, *bz));
+                if (transforms::bzip2_reencode(*bz, fuzz::kMaxExpected)) reencoded_bz2 = true;
+            }
+        }
+        if (auto xs = transforms::pinned_xz_stream(plain, 1, false, 4)) {
+            put(out / "transform" / "xz-reencode-preset1.forward",
+                fuzz::make_forward_input(transform_list.size() + 4, *xs));
+            if (transforms::xz_reencode(*xs, fuzz::kMaxExpected)) reencoded_xz = true;
+        }
     }
-    if (!reencoded_png || !reencoded_gz || !reencoded_zst) {
-        std::fprintf(stderr, "seed transform: content-fidelity reencode did not apply (%d/%d/%d)\n",
-                     reencoded_png ? 1 : 0, reencoded_gz ? 1 : 0, reencoded_zst ? 1 : 0);
+    if (!reencoded_png || !reencoded_gz || !reencoded_zst || !reencoded_bz2 || !reencoded_xz || !reencoded_zip ||
+        !reencoded_webp || !reencoded_jxl) {
+        std::fprintf(stderr, "seed transform: content-fidelity reencode did not apply (%d/%d/%d/%d/%d/%d/%d/%d)\n",
+                     reencoded_png ? 1 : 0, reencoded_gz ? 1 : 0, reencoded_zst ? 1 : 0, reencoded_bz2 ? 1 : 0,
+                     reencoded_xz ? 1 : 0, reencoded_zip ? 1 : 0, reencoded_webp ? 1 : 0, reencoded_jxl ? 1 : 0);
         ++failures;
     }
     const std::pair<std::string_view, std::string_view> derived[] = {{"deflate-rebuild", "gzip"},
                                                                      {"jpeg-brunsli", "jpeg"},
+                                                                     {"jpeg-jxl", "jpeg-jxl-in"},
                                                                      {"bcj2-x86", "x86"},
                                                                      {"png-unfilter", "png-image"},
                                                                      {"bzip2-rebuild", "bzip2"},
                                                                      {"wav-flac", "wav-audio"},
                                                                      {"zstd-rebuild", "zstd"},
                                                                      {"lz4-rebuild", "lz4"},
-                                                                     {"xz-rebuild", "xz"}};
+                                                                     {"xz-rebuild", "xz"},
+                                                                     {"brotli-rebuild", "brotli"},
+                                                                     {"snappy-rebuild", "snappy"},
+                                                                     {"lzma-rebuild", "lzip"},
+                                                                     {"image-filter", "tga-rgba"},
+                                                                     {"webp-rebuild", "webp"},
+                                                                     {"jxl-rebuild", "jxl"}};
     for (const auto& [key, sample_name] : derived)
         for (const auto& [name, data] : samples) {
             if (name != sample_name) continue;
@@ -602,7 +673,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "seed archive derived-png-unfilter-median.pkra: %s\n", st.error().message.c_str());
         ++failures;
     }
-    for (const char* codec : {"zstd", "lz4"}) {
+    for (const char* codec : {"zstd", "lz4", "brotli"}) {
         const std::string file = std::string("dictionary-") + codec + ".pkra";
         if (auto st = make_dictionary_archive(out / "archive" / file, codec, sample); !st) {
             std::fprintf(stderr, "seed archive %s: %s\n", file.c_str(), st.error().message.c_str());

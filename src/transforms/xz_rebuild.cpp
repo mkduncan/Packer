@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <optional>
@@ -42,10 +43,37 @@ bool valid_check(std::uint8_t c) {
     return c == LZMA_CHECK_NONE || c == LZMA_CHECK_CRC32 || c == LZMA_CHECK_CRC64 || c == LZMA_CHECK_SHA256;
 }
 
+bool valid_prefilter(std::uint8_t id) {
+    return id == 0 || id == 0x03 || (id >= 0x04 && id <= 0x0B);
+}
+
 bool valid_preset_code(std::uint8_t code) { return (code & 0x7Fu) <= 9; }
 
 std::uint32_t to_lzma_preset(std::uint8_t code) {
     return static_cast<std::uint32_t>(code & 0x7Fu) | ((code & 0x80u) ? LZMA_PRESET_EXTREME : 0u);
+}
+
+struct XzParams {
+    std::uint8_t preset_code = 6;
+    std::uint8_t check = LZMA_CHECK_CRC64;
+    std::uint8_t pre_filter = 0; // 0 = none, 0x03 = Delta, 0x04..0x0B = BCJ
+    std::uint8_t delta_dist = 0; // 0..255 -> dist = delta_dist + 1 when pre_filter == 0x03
+    std::uint32_t dict_size = 0; // 0 = preset default, else explicit LZMA2 dict_size
+    bool buffered = false;       // true = single-block buffer encoder (Compressed + Uncompressed Size in Block Header)
+};
+
+constexpr std::size_t kMaxBufferedBytes = 64u << 20;
+
+std::uint32_t preset_dict_size(std::uint8_t code) {
+    lzma_options_lzma opt{};
+    lzma_lzma_preset(&opt, to_lzma_preset(code));
+    return opt.dict_size;
+}
+
+bool is_custom_chain(const XzParams& p) {
+    if (p.pre_filter != 0) return true;
+    if (p.dict_size == 0) return false;
+    return p.dict_size != preset_dict_size(p.preset_code);
 }
 
 bool stream_header(ByteSpan in, std::size_t pos) {
@@ -57,16 +85,58 @@ bool stream_header(ByteSpan in, std::size_t pos) {
 
 struct Stream {
     std::uint64_t offset = 0, length = 0;
-    std::uint8_t preset_code = 6;
-    std::uint8_t check = LZMA_CHECK_CRC64;
+    XzParams p;
     Bytes data;
 };
 
 struct Unpacked {
     std::size_t body = 0;
     std::uint8_t check = 0;
+    std::uint8_t pre_filter = 0;
+    std::uint8_t delta_dist = 0;
+    std::uint32_t dict_size = 0;
+    bool buffered = false;
     Bytes data;
 };
+
+void inspect_first_block_header(ByteSpan in, Unpacked& u) {
+    if (in.size() < 16 || in[12] == 0) return;
+    u.buffered = (in[13] & 0xC0u) == 0xC0u;
+    lzma_filter filters[LZMA_FILTERS_MAX + 1]{};
+    lzma_block blk{};
+    blk.version = 1;
+    blk.check = static_cast<lzma_check>(u.check);
+    blk.header_size = lzma_block_header_size_decode(in[12]);
+    blk.filters = filters;
+    if (12 + blk.header_size > in.size()) return;
+    if (lzma_block_header_decode(&blk, nullptr, in.data() + 12) == LZMA_OK) {
+        std::size_t n = 0;
+        while (n < LZMA_FILTERS_MAX && filters[n].id != LZMA_VLI_UNKNOWN) ++n;
+        if (n == 1 && filters[0].id == LZMA_FILTER_LZMA2 && filters[0].options) {
+            const auto* lo = static_cast<const lzma_options_lzma*>(filters[0].options);
+            if (lo->dict_size >= LZMA_DICT_SIZE_MIN && lo->dict_size <= kMaxDecoderMem) u.dict_size = lo->dict_size;
+        } else if (n == 2 && filters[1].id == LZMA_FILTER_LZMA2 && filters[1].options &&
+                   filters[0].id <= 0x0Bu && valid_prefilter(static_cast<std::uint8_t>(filters[0].id))) {
+            bool ok = true;
+            std::uint8_t ddist = 0;
+            if (filters[0].id == LZMA_FILTER_DELTA) {
+                const auto* dop = static_cast<const lzma_options_delta*>(filters[0].options);
+                if (!dop || dop->type != LZMA_DELTA_TYPE_BYTE || dop->dist < 1 || dop->dist > 256) ok = false;
+                else ddist = static_cast<std::uint8_t>(dop->dist - 1);
+            } else if (filters[0].options) {
+                const auto* bop = static_cast<const lzma_options_bcj*>(filters[0].options);
+                if (bop->start_offset != 0) ok = false;
+            }
+            const auto* lo = static_cast<const lzma_options_lzma*>(filters[1].options);
+            if (ok && lo->dict_size >= LZMA_DICT_SIZE_MIN && lo->dict_size <= kMaxDecoderMem) {
+                u.pre_filter = static_cast<std::uint8_t>(filters[0].id);
+                u.delta_dist = ddist;
+                u.dict_size = lo->dict_size;
+            }
+        }
+    }
+    for (std::size_t k = 0; k < LZMA_FILTERS_MAX && filters[k].id != LZMA_VLI_UNKNOWN; ++k) std::free(filters[k].options);
+}
 
 std::optional<Unpacked> decompress_one(ByteSpan in, std::uint64_t max_out, std::uint64_t& produced) {
     if (!stream_header(in, 0)) return std::nullopt;
@@ -102,14 +172,62 @@ std::optional<Unpacked> decompress_one(ByteSpan in, std::uint64_t max_out, std::
     lzma_end(&s);
     if (ret != LZMA_STREAM_END) return std::nullopt;
     r.body = fed - left;
+    inspect_first_block_header(in.first(r.body), r);
     return r;
 }
 
 template <typename Sink>
-bool run_xz(ByteSpan data, std::uint8_t preset_code, std::uint8_t check, Sink&& sink) {
-    if (!valid_preset_code(preset_code) || !valid_check(check)) return false;
+bool run_xz(ByteSpan data, const XzParams& p, Sink&& sink) {
+    if (!valid_preset_code(p.preset_code) || !valid_check(p.check) || !valid_prefilter(p.pre_filter)) return false;
+    if (p.dict_size != 0 && (p.dict_size < LZMA_DICT_SIZE_MIN || p.dict_size > kMaxDecoderMem)) return false;
+    if (p.buffered) {
+        if (data.size() > kMaxBufferedBytes) return false;
+        lzma_options_lzma lo{};
+        if (lzma_lzma_preset(&lo, to_lzma_preset(p.preset_code))) return false;
+        if (p.dict_size != 0) lo.dict_size = p.dict_size;
+        lzma_options_delta dop{};
+        dop.type = LZMA_DELTA_TYPE_BYTE;
+        dop.dist = static_cast<std::uint32_t>(p.delta_dist) + 1;
+        lzma_filter filters[3]{};
+        std::size_t fi = 0;
+        if (p.pre_filter != 0) {
+            filters[fi].id = p.pre_filter;
+            filters[fi].options = p.pre_filter == LZMA_FILTER_DELTA ? static_cast<void*>(&dop) : nullptr;
+            ++fi;
+        }
+        filters[fi++] = {LZMA_FILTER_LZMA2, &lo};
+        filters[fi] = {LZMA_VLI_UNKNOWN, nullptr};
+        const std::size_t bound = lzma_stream_buffer_bound(data.size());
+        if (bound == 0) return false;
+        Bytes out(bound);
+        std::size_t out_pos = 0;
+        if (lzma_stream_buffer_encode(filters, static_cast<lzma_check>(p.check), nullptr, data.data(), data.size(),
+                                      out.data(), &out_pos, out.size()) != LZMA_OK)
+            return false;
+        return sink(ByteSpan(out.data(), out_pos));
+    }
     lzma_stream s = LZMA_STREAM_INIT;
-    if (lzma_easy_encoder(&s, to_lzma_preset(preset_code), static_cast<lzma_check>(check)) != LZMA_OK) return false;
+    if (!is_custom_chain(p)) {
+        if (lzma_easy_encoder(&s, to_lzma_preset(p.preset_code), static_cast<lzma_check>(p.check)) != LZMA_OK)
+            return false;
+    } else {
+        lzma_options_lzma lo{};
+        if (lzma_lzma_preset(&lo, to_lzma_preset(p.preset_code))) return false;
+        if (p.dict_size != 0) lo.dict_size = p.dict_size;
+        lzma_options_delta dop{};
+        dop.type = LZMA_DELTA_TYPE_BYTE;
+        dop.dist = static_cast<std::uint32_t>(p.delta_dist) + 1;
+        lzma_filter filters[3]{};
+        std::size_t fi = 0;
+        if (p.pre_filter != 0) {
+            filters[fi].id = p.pre_filter;
+            filters[fi].options = p.pre_filter == LZMA_FILTER_DELTA ? static_cast<void*>(&dop) : nullptr;
+            ++fi;
+        }
+        filters[fi++] = {LZMA_FILTER_LZMA2, &lo};
+        filters[fi] = {LZMA_VLI_UNKNOWN, nullptr};
+        if (lzma_stream_encoder(&s, filters, static_cast<lzma_check>(p.check)) != LZMA_OK) return false;
+    }
     std::array<std::uint8_t, kChunk> buf;
     std::size_t fed = 0;
     bool ok = false;
@@ -135,11 +253,10 @@ bool run_xz(ByteSpan data, std::uint8_t preset_code, std::uint8_t check, Sink&& 
     return ok;
 }
 
-bool reproduces(ByteSpan data, ByteSpan body, std::uint8_t preset_code, std::uint8_t check,
-                const std::stop_token& stop) {
+bool reproduces(ByteSpan data, ByteSpan body, const XzParams& p, const TransformContext& ctx) {
     std::size_t pos = 0;
-    const bool done = run_xz(data, preset_code, check, [&](ByteSpan out) {
-        if (stop.stop_requested()) return false;
+    const bool done = run_xz(data, p, [&](ByteSpan out) {
+        if (ctx.expired()) return false;
         if (out.size() > body.size() - pos || std::memcmp(out.data(), body.data() + pos, out.size()) != 0) return false;
         pos += out.size();
         return true;
@@ -149,7 +266,7 @@ bool reproduces(ByteSpan data, ByteSpan body, std::uint8_t preset_code, std::uin
 
 class Finder {
 public:
-    Finder(ByteSpan in, const TransformContext& ctx) : in_(in), stop_(ctx.stop) {
+    Finder(ByteSpan in, const TransformContext& ctx) : in_(in), ctx_(ctx) {
         budget_ = ctx.max_expansion > in.size() ? ctx.max_expansion - in.size() : (ctx.max_expansion ? 0 : ~0ull);
     }
 
@@ -158,7 +275,7 @@ public:
                                                   3,        4,        5,        7,        8,        0 | 0x80, 1 | 0x80,
                                                   2 | 0x80, 3 | 0x80, 4 | 0x80, 5 | 0x80, 7 | 0x80, 8 | 0x80};
         for (std::size_t pos = 0; pos + 24 <= in_.size() && streams.size() < kMaxStreams;) {
-            if (stop_.stop_requested()) return;
+            if (ctx_.expired()) return;
             const void* m = std::memchr(in_.data() + pos, 0xFD, in_.size() - pos);
             if (!m) return;
             pos = static_cast<std::size_t>(static_cast<const std::uint8_t*>(m) - in_.data());
@@ -175,23 +292,41 @@ public:
                 continue;
             }
             const ByteSpan body = in_.subspan(pos, u->body);
-            if (body.size() >= kMinBody && table_bytes_ + 36 <= kMaxParams) {
+            if (body.size() >= kMinBody && table_bytes_ + 44 <= kMaxParams) {
                 std::vector<std::uint8_t> codes;
                 if (last_preset_) codes.push_back(*last_preset_);
                 for (const std::uint8_t c : kOrder)
                     if (std::find(codes.begin(), codes.end(), c) == codes.end()) codes.push_back(c);
                 bool matched = false;
-                for (const std::uint8_t code : codes) {
-                    if (stop_.stop_requested()) return;
-                    if (reproduces(u->data, body, code, u->check, stop_)) {
-                        last_preset_ = code;
-                        table_bytes_ += 36;
-                        streams.push_back({pos, body.size(), code, u->check, std::move(u->data)});
-                        matched = true;
-                        break;
+                if (u->pre_filter == 0) {
+                    for (const std::uint8_t code : codes) {
+                        if (ctx_.expired()) return;
+                        if (u->dict_size != 0 && preset_dict_size(code) != u->dict_size) continue;
+                        const XzParams p{code, u->check, 0, 0, 0, u->buffered};
+                        if (reproduces(u->data, body, p, ctx_)) {
+                            last_preset_ = code;
+                            table_bytes_ += 36;
+                            streams.push_back({pos, body.size(), p, std::move(u->data)});
+                            matched = true;
+                            break;
+                        }
                     }
                 }
-                if (!matched && !stop_.stop_requested()) ++unmatched;
+                if (!matched && (u->pre_filter != 0 || u->dict_size != 0)) {
+                    for (const std::uint8_t code : codes) {
+                        if (ctx_.expired()) return;
+                        const XzParams p{code, u->check, u->pre_filter, u->delta_dist, u->dict_size, u->buffered};
+                        if (!is_custom_chain(p)) continue;
+                        if (reproduces(u->data, body, p, ctx_)) {
+                            last_preset_ = code;
+                            table_bytes_ += 44;
+                            streams.push_back({pos, body.size(), p, std::move(u->data)});
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+                if (!matched && !ctx_.expired()) ++unmatched;
             }
             pos += u->body;
         }
@@ -202,7 +337,7 @@ public:
 
 private:
     ByteSpan in_;
-    std::stop_token stop_;
+    const TransformContext& ctx_;
     std::uint64_t budget_ = 0;
     std::size_t table_bytes_ = 8;
     std::optional<std::uint8_t> last_preset_;
@@ -214,7 +349,7 @@ public:
         static const MethodInfo i = [] {
             MethodInfo m;
             m.id = method_id::xz_rebuild;
-            m.version = 1;
+            m.version = 2;
             m.kind = MethodKind::transform;
             m.key = "xz-rebuild";
             m.display_name = "XZ reconstruction (liblzma " LZMA_VERSION_STRING ")";
@@ -252,8 +387,14 @@ public:
         std::uint64_t at = 0, body = 0;
         for (const auto& s : f.streams) {
             starts.push_back(data.size());
-            w.u8(s.preset_code);
-            w.u8(s.check);
+            const bool custom = is_custom_chain(s.p);
+            w.u8(s.p.preset_code);
+            w.u8(static_cast<std::uint8_t>(s.p.check | (custom ? 0x80u : 0u) | (s.p.buffered ? 0x40u : 0u)));
+            if (custom) {
+                w.u8(s.p.pre_filter);
+                if (s.p.pre_filter == LZMA_FILTER_DELTA) w.u8(s.p.delta_dist);
+                w.u32(s.p.dict_size);
+            }
             w.varint(s.data.size());
             w.varint(s.offset - at);
             w.varint(s.length);
@@ -288,10 +429,26 @@ public:
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
         std::uint64_t rp = 0, dp = 0;
+        const std::uint16_t ver = ctx.method_version == 0 ? 2 : ctx.method_version;
         for (std::uint64_t i = 0; i < count; ++i) {
             if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
             PACKER_TRY_ASSIGN(const std::uint8_t preset_code, r.u8());
-            PACKER_TRY_ASSIGN(const std::uint8_t check, r.u8());
+            PACKER_TRY_ASSIGN(const std::uint8_t check_byte, r.u8());
+            const bool custom = (check_byte & 0x80u) != 0;
+            const bool buffered = (check_byte & 0x40u) != 0;
+            if ((custom || buffered) && ver < 2) return corrupt("v2 flags in a v1 xz-rebuild stream");
+            const std::uint8_t check = static_cast<std::uint8_t>(check_byte & 0x3Fu);
+            XzParams xp{preset_code, check, 0, 0, 0, buffered};
+            if (custom) {
+                PACKER_TRY_ASSIGN(xp.pre_filter, r.u8());
+                if (!valid_prefilter(xp.pre_filter)) return corrupt("invalid xz pre-filter");
+                if (xp.pre_filter == LZMA_FILTER_DELTA) {
+                    PACKER_TRY_ASSIGN(xp.delta_dist, r.u8());
+                }
+                PACKER_TRY_ASSIGN(xp.dict_size, r.u32());
+                if (xp.dict_size < LZMA_DICT_SIZE_MIN || xp.dict_size > kMaxDecoderMem)
+                    return corrupt("invalid xz dictionary size");
+            }
             PACKER_TRY_ASSIGN(const std::uint64_t ulen, r.varint());
             PACKER_TRY_ASSIGN(const std::uint64_t gap, r.varint());
             PACKER_TRY_ASSIGN(const std::uint64_t clen, r.varint());
@@ -305,7 +462,7 @@ public:
             rp += gap;
             std::uint64_t written = 0;
             const bool ok =
-                run_xz(data.subspan(static_cast<std::size_t>(dp), static_cast<std::size_t>(ulen)), preset_code, check,
+                run_xz(data.subspan(static_cast<std::size_t>(dp), static_cast<std::size_t>(ulen)), xp,
                        [&](ByteSpan chunk) {
                            if (ctx.stop.stop_requested() || chunk.size() > clen - written) return false;
                            out.insert(out.end(), chunk.begin(), chunk.end());
@@ -335,9 +492,9 @@ const StreamTransform& xz_rebuild() {
 Result<Bytes> pinned_xz_stream(ByteSpan data, int preset, bool extreme, std::uint8_t check) {
     if (preset < 0 || preset > 9 || !valid_check(check))
         return make_error(ErrorCode::invalid_argument, "invalid xz stream parameters");
-    const std::uint8_t code = static_cast<std::uint8_t>(preset | (extreme ? 0x80 : 0));
+    const XzParams xp{static_cast<std::uint8_t>(preset | (extreme ? 0x80 : 0)), check, 0, 0, 0};
     Bytes out;
-    if (!run_xz(data, code, check, [&](ByteSpan chunk) {
+    if (!run_xz(data, xp, [&](ByteSpan chunk) {
             out.insert(out.end(), chunk.begin(), chunk.end());
             return true;
         }))
