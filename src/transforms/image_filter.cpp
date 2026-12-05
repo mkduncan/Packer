@@ -292,21 +292,23 @@ Result<Bytes> jls_decode(std::uint64_t width, std::uint64_t height, std::uint8_t
     return out;
 }
 
+constexpr std::uint64_t kNoEst = ~std::uint64_t{0};
+
 std::uint64_t deflated_size(ByteSpan in) {
     uLongf n = compressBound(static_cast<uLong>(in.size()));
     Bytes out(n);
-    if (compress2(out.data(), &n, in.data(), static_cast<uLong>(in.size()), 1) != Z_OK) return ~0ull;
+    if (compress2(out.data(), &n, in.data(), static_cast<uLong>(in.size()), 1) != Z_OK) return kNoEst;
     return n;
 }
 
 std::uint64_t lzma_fast_size(ByteSpan in) {
     lzma_options_lzma opt{};
-    if (lzma_lzma_preset(&opt, 0)) return ~0ull;
+    if (lzma_lzma_preset(&opt, 0)) return kNoEst;
     const lzma_filter filters[] = {{LZMA_FILTER_LZMA2, &opt}, {LZMA_VLI_UNKNOWN, nullptr}};
     Bytes out(lzma_stream_buffer_bound(in.size()));
     std::size_t n = 0;
     if (lzma_raw_buffer_encode(filters, nullptr, in.data(), in.size(), out.data(), &n, out.size()) != LZMA_OK)
-        return ~0ull;
+        return kNoEst;
     return n;
 }
 
@@ -407,7 +409,7 @@ public:
 
         const std::uint64_t want = std::max<std::uint64_t>(1, kEstimateBytes / (rb * kEstimateBands));
         const std::uint64_t band = std::min<std::uint64_t>(want, (l->height + kEstimateBands - 1) / kEstimateBands);
-        std::uint64_t est_raw = 0, est_pred = can_med ? 0 : ~0ull, band_rows = 0;
+        std::uint64_t est_raw = 0, est_pred = can_med ? 0 : kNoEst, band_rows = 0;
         Bytes band_pixels, band_residuals;
         for (std::size_t k = 0; k < kEstimateBands; ++k) {
             const std::uint64_t y0 = l->height * k / kEstimateBands;
@@ -431,7 +433,7 @@ public:
 
         if (band_rows > 0 && pix_bytes <= kMaxCoderBytes && !ctx.expired()) {
             const std::uint64_t min_deflate = std::min(est_raw, est_pred);
-            std::uint64_t est_jls = ~0ull, est_webp = ~0ull, est_jxl = ~0ull;
+            std::uint64_t est_jls = kNoEst, est_webp = kNoEst, est_jxl = kNoEst;
 
             if (l->channels == 1 || l->channels == 3) {
                 const std::size_t sz =
@@ -456,10 +458,10 @@ public:
 
             const std::uint64_t best_coder_est = std::min({est_jls, est_webp, est_jxl});
             const bool check_xz =
-                best_coder_est != ~0ull && (l->hinted ? (best_coder_est < min_deflate) : (5 * best_coder_est < 4 * min_deflate));
+                best_coder_est != kNoEst && (l->hinted ? (best_coder_est < min_deflate) : (5 * best_coder_est < 4 * min_deflate));
             if (check_xz && !ctx.expired()) {
                 const std::uint64_t est_xz =
-                    std::min(lzma_fast_size(band_pixels), can_med ? lzma_fast_size(band_residuals) : ~0ull);
+                    std::min<std::uint64_t>(lzma_fast_size(band_pixels), can_med ? lzma_fast_size(band_residuals) : kNoEst);
                 const bool beats_xz = l->hinted ? (best_coder_est < est_xz) : (5 * best_coder_est < 4 * est_xz);
                 if (beats_xz) {
                     struct Cand {
@@ -475,7 +477,7 @@ public:
                                      [](const Cand& a, const Cand& b) { return a.est < b.est; });
 
                     for (const auto& c : order) {
-                        if (c.est == ~0ull || ctx.expired()) continue;
+                        if (c.est == kNoEst || ctx.expired()) continue;
                         if (c.pred == pred_jpeg_ls) {
                             Bytes s =
                                 jls_encode(l->width, l->height, l->channels, jls_color_shift(l->channels, pixels, true));
