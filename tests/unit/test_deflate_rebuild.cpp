@@ -369,7 +369,7 @@ TEST(DeflateRebuild, InverseRejectsMalformedInput) {
     Bytes other_level = o.params;
     other_level[1] = other_level[1] == 6 ? 9 : 6; // valid, but a different stream comes out
     auto wrong = inv(parts, other_level, file.size());
-    if (wrong) EXPECT_NE(*wrong, file);
+    if (wrong) { EXPECT_NE(*wrong, file); }
     // Every truncation and many random mutations fail cleanly.
     for (std::size_t n = 0; n < o.params.size(); ++n) EXPECT_FALSE(inv(parts, ByteSpan(o.params).first(n), file.size()));
     std::mt19937 g(7);

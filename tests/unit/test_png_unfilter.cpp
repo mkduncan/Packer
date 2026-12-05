@@ -475,8 +475,8 @@ TEST(PngUnfilter, InverseRejectsMalformedInput) {
         Bytes& m = p[rng() % 2];
         m[rng() % m.size()] ^= static_cast<std::uint8_t>(1u << (rng() % 8));
         auto r = inverse(p, params(g, static_cast<std::uint8_t>(i & 1)), im.filtered.size());
-        if (r) EXPECT_EQ(r->size(), im.filtered.size());
-        else EXPECT_EQ(r.error().code, ErrorCode::corrupt);
+        if (r) { EXPECT_EQ(r->size(), im.filtered.size()); }
+        else { EXPECT_EQ(r.error().code, ErrorCode::corrupt); }
     }
 }
 
@@ -550,7 +550,7 @@ TEST(PngUnfilter, PhotographsAreStoredAsJpegLs) {
         il.interlace = 1;
         auto fi = forward(photo(il));
         ASSERT_TRUE(fi);
-        if (*fi) EXPECT_NE((*fi)->params.back(), 2);
+        if (*fi) { EXPECT_NE((*fi)->params.back(), 2); }
     }
 }
 
@@ -611,8 +611,8 @@ TEST(PngUnfilter, InverseRejectsMalformedJpegLs) {
         Bytes s = jls;
         s[rng() % s.size()] ^= static_cast<std::uint8_t>(1u << (rng() % 8));
         auto r = inverse({im.filters, s}, prm, size);
-        if (r) EXPECT_EQ(r->size(), size);
-        else EXPECT_EQ(r.error().code, ErrorCode::corrupt);
+        if (r) { EXPECT_EQ(r->size(), size); }
+        else { EXPECT_EQ(r.error().code, ErrorCode::corrupt); }
     }
 }
 

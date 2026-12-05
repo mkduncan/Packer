@@ -163,7 +163,7 @@ TEST(GuiModel, CodecOverrideUsesOnlyThatCodecAndValidatesParameters) {
     EXPECT_TRUE(config::method_enabled(*p, "zstd"));
     // "store" stays enabled: it is the raw fallback for blocks that do not shrink.
     for (const auto& [key, c] : p->codecs)
-        if (key != "zstd" && key != "store") EXPECT_FALSE(config::method_enabled(*p, key)) << key;
+        if (key != "zstd" && key != "store") { EXPECT_FALSE(config::method_enabled(*p, key)) << key; }
     zstd[0] = 19;
     p = m.effective_profile();
     ASSERT_TRUE(p);
@@ -178,7 +178,7 @@ TEST(GuiModel, CodecOverrideUsesOnlyThatCodecAndValidatesParameters) {
     p = m.effective_profile();
     ASSERT_TRUE(p);
     for (const auto& [key, c] : p->codecs)
-        if (key != "store") EXPECT_FALSE(config::method_enabled(*p, key)) << key;
+        if (key != "store") { EXPECT_FALSE(config::method_enabled(*p, key)) << key; }
 }
 
 TEST(GuiModel, AlgorithmManagerListsSearchesAndGroupsEveryCodec) {
@@ -1535,8 +1535,8 @@ TEST(GuiModel, SettingsCeilingsLimitJobsAndTheTempFolderHoldsBenchmarkFiles) {
     {
         const Dashboard d = m.dashboard();
         for (const auto& [label, value] : d.budgets) {
-            if (label == "Threads") EXPECT_EQ(value, "2");
-            if (label == "Memory") EXPECT_EQ(value, "512.00 MiB");
+            if (label == "Threads") { EXPECT_EQ(value, "2"); }
+            if (label == "Memory") { EXPECT_EQ(value, "512.00 MiB"); }
         }
     }
     // Saving the working settings keeps the profile's own limits.

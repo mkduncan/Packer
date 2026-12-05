@@ -629,7 +629,7 @@ struct Corpus {
         std::fseek(f, 9 << 20, SEEK_SET);
         std::fwrite(b.data(), 1, b.size(), f);
         std::fclose(f);
-        truncate(p.c_str(), static_cast<off_t>(size));
+        if (truncate(p.c_str(), static_cast<off_t>(size)) != 0) die("truncate failed");
 #endif
         clock += kSec;
         set_times(p, clock, clock);

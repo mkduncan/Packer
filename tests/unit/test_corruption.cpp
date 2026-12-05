@@ -48,7 +48,7 @@ TEST(Corruption, EveryFlippedBitAndTruncationIsDetectedOrHarmless) {
         std::error_code ec;
         stdfs::remove_all(out, ec);
         auto x = extract(p, out, true);
-        if (x) EXPECT_EQ(complete_files(t.path(), out), x->files) << what;
+        if (x) { EXPECT_EQ(complete_files(t.path(), out), x->files) << what; }
         if (reported) {
             ++detected;
             return;

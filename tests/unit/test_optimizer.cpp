@@ -160,7 +160,7 @@ TEST(Optimizer, ObjectiveDrivesTheChoice) {
     const auto* s = selected(d);
     ASSERT_NE(s, nullptr);
     for (const auto& c : d.candidates)
-        if (c.measured) EXPECT_LE(s->stored_cost, c.stored_cost) << c.method;
+        if (c.measured) { EXPECT_LE(s->stored_cost, c.stored_cost) << c.method; }
     EXPECT_EQ(s->stored_cost, max->block.payload.size() +
                                   block_overhead(max->block.stages, raw.size(), max->block.payload.size(),
                                                  max->block.decode_memory));
@@ -438,8 +438,8 @@ TEST(Optimizer, ContentLanesSeparateTextFromIncompressibleData) {
     std::set<std::string> lanes;
     for (const auto& d : c->decisions) {
         lanes.insert(d.lane);
-        if (d.lane == "text") EXPECT_NE(d.chosen, "store");
-        if (d.lane == "compressed") EXPECT_EQ(d.chosen, "store");
+        if (d.lane == "text") { EXPECT_NE(d.chosen, "store"); }
+        if (d.lane == "compressed") { EXPECT_EQ(d.chosen, "store"); }
     }
     EXPECT_TRUE(lanes.contains("text"));
     EXPECT_TRUE(lanes.contains("compressed"));

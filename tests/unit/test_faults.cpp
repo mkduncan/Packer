@@ -50,7 +50,7 @@ TEST(Fault, FullVolumeDuringExtractionKeepsOnlyCompleteFiles) {
         EXPECT_GE(complete, 1u);
         EXPECT_LT(complete, 4u);
         EXPECT_EQ(complete, r->files);
-        if (keep_going) EXPECT_EQ(r->files + r->failures.size(), 4u);
+        if (keep_going) { EXPECT_EQ(r->files + r->failures.size(), 4u); }
         EXPECT_EQ(temporary_files(dest), 0u);
     }
 }

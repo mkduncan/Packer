@@ -255,12 +255,13 @@ TEST(Bombs, OverlappingZipEntriesAreInflatedOnce) {
     archives_exactly(p, "overlap.zip", zip, 4096, &r);
     ASSERT_EQ(count(r, "deflate-rebuild", true), 1u) << notes(r);
     for (const auto& t : r.transforms)
-        if (t.method == "deflate-rebuild" && t.applied)
+        if (t.method == "deflate-rebuild" && t.applied) {
             EXPECT_NE(t.note.find(std::format("1 DEFLATE stream rebuilt with zlib 1.3.1: {} compressed bytes, {} "
                                               "inflated",
                                               local.size() - 30 - 10, data.size())),
                       std::string::npos)
                 << t.note;
+        }
 }
 
 // Streams that inflate but that zlib does not reproduce use the budget too:

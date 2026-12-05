@@ -178,8 +178,8 @@ TEST(Bcj2, InverseRejectsMalformedInput) {
         default: m.insert(m.begin() + static_cast<std::ptrdiff_t>(g() % m.size()), static_cast<std::uint8_t>(g())); break;
         }
         auto r = inverse(p, in.size());
-        if (r) EXPECT_EQ(r->size(), in.size());
-        else EXPECT_EQ(r.error().code, ErrorCode::corrupt);
+        if (r) { EXPECT_EQ(r->size(), in.size()); }
+        else { EXPECT_EQ(r.error().code, ErrorCode::corrupt); }
     }
 }
 

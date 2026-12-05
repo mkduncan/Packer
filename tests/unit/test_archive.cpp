@@ -468,7 +468,7 @@ TEST(Archive, DecodingAheadGivesTheSameBytesAndErrorsInAnyOrder) {
         const auto want = plain->block(b);
         const auto have = r->block(b);
         ASSERT_EQ(want.has_value(), have.has_value()) << "block " << b;
-        if (want) EXPECT_EQ(**want, **have) << "block " << b;
-        else EXPECT_EQ(want.error().message, have.error().message);
+        if (want) { EXPECT_EQ(**want, **have) << "block " << b; }
+        else { EXPECT_EQ(want.error().message, have.error().message); }
     }
 }

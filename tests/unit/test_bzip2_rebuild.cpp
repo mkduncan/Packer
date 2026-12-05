@@ -81,7 +81,7 @@ std::optional<TransformOutput> round_trip(const Bytes& in) {
     if (!f || !*f) return std::nullopt;
     auto back = inverse((*f)->parts, (*f)->params, in.size());
     EXPECT_TRUE(back) << back.error().message;
-    if (back) EXPECT_EQ(*back, in);
+    if (back) { EXPECT_EQ(*back, in); }
     return std::move(**f);
 }
 
@@ -258,8 +258,8 @@ TEST(Bzip2Rebuild, InverseRejectsMalformedInput) {
         if (m.empty()) continue;
         m[rng() % m.size()] ^= static_cast<std::uint8_t>(1u << (rng() % 8));
         auto r = inverse(p, prm, in.size());
-        if (r) EXPECT_EQ(r->size(), in.size());
-        else EXPECT_EQ(r.error().code, ErrorCode::corrupt);
+        if (r) { EXPECT_EQ(r->size(), in.size()); }
+        else { EXPECT_EQ(r.error().code, ErrorCode::corrupt); }
     }
 }
 

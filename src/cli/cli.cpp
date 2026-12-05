@@ -193,8 +193,8 @@ struct Args {
 };
 
 // A JSON report, without file and folder names under --no-names (Section 24.1).
-std::string report(const Args& a, std::string json) {
-    return a.has("no-names") ? engine::report_without_names(json).value() : json;
+std::string report(const Args& a, std::string text) {
+    return a.has("no-names") ? engine::report_without_names(text).value() : text;
 }
 
 std::optional<Args> parse(const std::vector<std::string>& a, std::size_t first, const std::set<std::string>& flag_names,

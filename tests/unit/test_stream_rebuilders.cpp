@@ -154,7 +154,7 @@ std::optional<TransformOutput> round_trip(const StreamTransform& tf, const Bytes
     const std::vector<ByteSpan> spans((*f)->parts.begin(), (*f)->parts.end());
     auto back = tf.inverse(spans, (*f)->params, in.size(), {});
     EXPECT_TRUE(back) << back.error().message;
-    if (back) EXPECT_EQ(*back, in);
+    if (back) { EXPECT_EQ(*back, in); }
     return std::move(**f);
 }
 

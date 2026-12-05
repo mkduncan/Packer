@@ -65,7 +65,7 @@ TEST(Kanzi, EveryLevelRoundTripsAndNeedsItsOwnParameters) {
         Bytes out(in.size());
         ASSERT_TRUE(codec().decode(*enc, out, params(level), {}));
         EXPECT_EQ(out, in);
-        if (level > 0) EXPECT_LT(enc->size(), in.size());
+        if (level > 0) { EXPECT_LT(enc->size(), in.size()); }
         // Another level's transforms or entropy coder (levels 8 and 9
         // share their transforms, not their entropy coder).
         EXPECT_TRUE(rejected(*enc, params((level + 1) % 10), in.size()));

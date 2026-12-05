@@ -18,7 +18,7 @@ TEST(Selftest, AllChecksPassOnThisBuild) {
     EXPECT_EQ(r.failed, 0u);
     EXPECT_GT(r.passed, 20u);
     for (const auto& c : r.checks)
-        if (c.skipped) EXPECT_FALSE(c.detail.empty()) << c.name; // every skip states its reason
+        if (c.skipped) { EXPECT_FALSE(c.detail.empty()) << c.name; } // every skip states its reason
 }
 
 TEST(Selftest, EveryCompiledCodecHasAPassingKnownAnswerAndRoundTrip) {
@@ -34,12 +34,14 @@ TEST(Selftest, EveryCompiledCodecHasAPassingKnownAnswerAndRoundTrip) {
     for (const auto& e : Registry::instance().methods()) {
         if (!e.block || e.availability != Availability::available) continue;
         EXPECT_TRUE(rt.contains(std::string(e.info.key))) << e.info.key;
-        if ((e.info.kind == MethodKind::codec || e.info.kind == MethodKind::filter) && e.info.key != "store")
+        if ((e.info.kind == MethodKind::codec || e.info.kind == MethodKind::filter) && e.info.key != "store") {
             EXPECT_TRUE(kat.contains(std::string(e.info.key))) << e.info.key;
+        }
     }
     for (const auto& e : Registry::instance().methods())
-        if (e.info.kind == MethodKind::transform && e.availability == Availability::available)
+        if (e.info.kind == MethodKind::transform && e.availability == Availability::available) {
             EXPECT_TRUE(kat.contains(std::string(e.info.key))) << e.info.key; // pinned encoders (Section 2.8)
+        }
 }
 
 TEST(Selftest, PlaintextIsStable) {

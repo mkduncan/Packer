@@ -210,7 +210,7 @@ TEST(JpegBrunsli, InverseRejectsMalformedInput) {
         }
         const ByteSpan mp[] = {m};
         auto r = tf().inverse(mp, {}, jpg.size(), {});
-        if (r) EXPECT_EQ(r->size(), jpg.size());
+        if (r) { EXPECT_EQ(r->size(), jpg.size()); }
     }
 }
 
