@@ -2012,7 +2012,7 @@ void profiles_panel(Model& m, UiState& ui, Platform& platform) {
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(!(user && sel->name == m.profile_name()));
-    if (ImGui::Button(T("Save working settings"))) report(m.save_profile_as(sel->name, sel->description, true));
+    if (ImGui::Button(T("Save working settings")) && sel) report(m.save_profile_as(sel->name, sel->description, true));
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(!m.codecs_modified() && !m.tuning_modified() && m.codec.empty());
@@ -2024,7 +2024,7 @@ void profiles_panel(Model& m, UiState& ui, Platform& platform) {
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(!user);
-    if (ImGui::Button(T("Rename..."))) {
+    if (ImGui::Button(T("Rename...")) && sel) {
         ui.name_action = 3;
         std::snprintf(ui.name_buf, sizeof ui.name_buf, "%s", sel->name.c_str());
     }

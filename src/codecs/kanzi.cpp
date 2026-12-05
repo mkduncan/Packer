@@ -138,7 +138,8 @@ Status check_header(ByteSpan in, const ParamValues& p, std::uint64_t raw) {
     Bits b(in);
     const auto type = b.take(32), version = b.take(4), checksum = b.take(2), entropy = b.take(5),
                transform = b.take(48), block = b.take(28), size_mask = b.take(2);
-    if (!size_mask) return bad("truncated stream header");
+    if (!type || !version || !checksum || !entropy || !transform || !block || !size_mask)
+        return bad("truncated stream header");
     if (*type != kStreamType) return bad("not a Kanzi stream");
     if (*version != kStreamVersion) return bad("unsupported bitstream version");
     if (*checksum != 0) return bad("unexpected block checksums");

@@ -1133,11 +1133,11 @@ const std::vector<std::size_t>& Model::children(std::uint64_t parent) const {
 }
 
 std::optional<engine::EntryDetails> Model::entry_details(std::size_t entry) const {
-    if (!opened_ || entry >= entries_.size()) return std::nullopt;
+    if (!opened_ || !opened_->map || entry >= entries_.size()) return std::nullopt;
     return opened_->map->details(entry);
 }
 
-std::uint64_t Model::unattributed_bytes() const { return opened_ ? opened_->map->unattributed() : 0; }
+std::uint64_t Model::unattributed_bytes() const { return (opened_ && opened_->map) ? opened_->map->unattributed() : 0; }
 
 void Model::mark_problems(const engine::VerifyReport& r) {
     for (auto& e : entries_) {

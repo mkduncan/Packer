@@ -144,9 +144,7 @@ bool run_zstd(ByteSpan data, const ZstdParams& p, Sink&& sink) {
     if (ZSTD_isError(ZSTD_CCtx_setParameter(c.get(), ZSTD_c_checksumFlag, (p.flags & f_checksum) ? 1 : 0))) return false;
     if (ZSTD_isError(ZSTD_CCtx_setParameter(c.get(), ZSTD_c_contentSizeFlag, (p.flags & f_content_size) ? 1 : 0)))
         return false;
-    if (p.flags & f_one_shot) {
-        if (ZSTD_isError(ZSTD_CCtx_setPledgedSrcSize(c.get(), data.size()))) return false;
-    } else if (p.flags & f_content_size) {
+    if (p.flags & (f_one_shot | f_content_size)) {
         if (ZSTD_isError(ZSTD_CCtx_setPledgedSrcSize(c.get(), data.size()))) return false;
     }
 

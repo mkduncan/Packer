@@ -1364,9 +1364,7 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
     const bool precompressed = c.existing_compression != "none" && !c.existing_compression.starts_with("none") &&
                                c.existing_compression != "unknown" && !c.existing_compression.starts_with("stored");
     const double e = c.entropy;
-    if (c.format == "empty") {
-        c.compressibility = Compressibility::none;
-    } else if (e >= 7.9 || (precompressed && e >= 7.5)) {
+    if (c.format == "empty" || e >= 7.9 || (precompressed && e >= 7.5)) {
         c.compressibility = Compressibility::none;
     } else if (precompressed || e >= 7.2) {
         c.compressibility = Compressibility::low;

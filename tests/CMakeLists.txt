@@ -208,8 +208,9 @@ function(packer_cli_test name code)
 endfunction()
 
 set(_cfg "${CMAKE_CURRENT_BINARY_DIR}/cli-config")
-packer_cli_test(Version 0 ARGS version REGEX "Packer 0\.1\.0")
-packer_cli_test(VersionShortFlag 0 ARGS -V REGEX "Packer 0\.1\.0")
+string(REPLACE "." "\\." _ver_re "${PROJECT_VERSION}")
+packer_cli_test(Version 0 ARGS version REGEX "Packer ${_ver_re}")
+packer_cli_test(VersionShortFlag 0 ARGS -V REGEX "Packer ${_ver_re}")
 packer_cli_test(NoticesListLicenses 0 ARGS notices
   REGEX "==== zstd 1.6.0 .BSD-3-Clause. ====.*Redistribution and use.*==== libbsc .*Apache License.*==== lzmasdk .*public domain"
   REJECT "googletest")
@@ -316,9 +317,9 @@ set(_bench_in "${CMAKE_CURRENT_SOURCE_DIR}/data/profiles")
 packer_cli_test(BenchCodecs 0 ARGS bench "${_bench_in}" --codec zstd:level=3 --codec store --repeat 2 --deterministic
   --config-dir ${_cfg} --quiet
   REGEX "2 runs per candidate.*system: .*logical processors.*build: .*candidate +archive +ratio +overhead.*zstd level=3 .* verified.*store .* verified")
-packer_cli_test(BenchAblationJson 0 ARGS bench "${_bench_in}" --ablate deduplication,deltas --repeat 1 --json
+packer_cli_test(BenchAblationJson 0 ARGS bench "${_bench_in}" --ablate deduplication,deltas --repeat 1 --deterministic --json
   --config-dir ${_cfg} --quiet
-  REGEX "\"notes\": .[^\"]*\"delta coding: already off in Balanced\".*(\"candidate\": \"Balanced .reference.\".*\"round_trip_ok\": true.*\"candidate\": \"Balanced without deduplication\"|\"candidate\": \"Balanced without deduplication\".*\"round_trip_ok\": true.*\"candidate\": \"Balanced .reference.\")")
+  REGEX "\"notes\": .[^\"]*\"delta coding: already off in Balanced\".*\"candidate\": \"Balanced .reference.\".*\"round_trip_ok\": true.*\"candidate\": \"Balanced without deduplication\"")
 packer_cli_test(BenchBadCodecParameter 2 ARGS bench "${_bench_in}" --codec zstd:levl=1 --config-dir ${_cfg}
   REGEX "codec 'zstd' has no parameter 'levl'")
 packer_cli_test(BenchCsvRefusesToReplace 3 ARGS bench "${_bench_in}" --codec store --csv "${_policy}" --config-dir ${_cfg}

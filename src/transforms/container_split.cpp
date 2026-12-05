@@ -236,10 +236,7 @@ std::optional<ContainerLayout> zip_layout(ByteSpan in) {
                     }
                     if (ok && local_rel == 0xFFFFFFFF) {
                         if (ep + hlen - fp < 8) ok = false;
-                        else {
-                            local_rel = le64(in, fp);
-                            fp += 8;
-                        }
+                        else local_rel = le64(in, fp);
                     }
                     resolved = ok;
                     break;
@@ -343,7 +340,6 @@ std::optional<ContainerLayout> cpio_layout(ByteSpan in) {
         if (data > in.size()) break;
         if (namesize == 11 && filesize == 0 && std::memcmp(in.data() + pos + 110, "TRAILER!!!\0", 11) == 0) {
             ++members;
-            pos = data;
             break;
         }
         if (filesize > in.size() - data) break;

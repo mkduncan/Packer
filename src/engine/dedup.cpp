@@ -31,7 +31,7 @@ constexpr auto kGear = make_gear();
 
 // The fingerprint's top bits depend on the last 64 bytes; a cut needs the
 // masked top bits to be zero.
-constexpr std::uint64_t top_bits(unsigned n) noexcept { return n == 0 ? 0 : ~0ull << (64 - n); }
+constexpr std::uint64_t top_bits(unsigned n) noexcept { return n == 0 ? 0 : (n >= 64 ? ~0ull : (~0ull << (64 - n))); }
 
 // Index of the first byte after which the fingerprint's masked bits are
 // zero, or n.

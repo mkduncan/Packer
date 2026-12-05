@@ -126,7 +126,7 @@ std::optional<Layout> parse_aiff(ByteSpan in) {
     if (8ull + ssnd_off > size || 8ull + ssnd_off > in.size() - body) return std::nullopt;
     l.data_offset = body + 8 + ssnd_off;
     const std::uint64_t avail = std::min<std::uint64_t>(size - 8 - ssnd_off, in.size() - l.data_offset);
-    l.frames = std::min<std::uint64_t>(comm_frames, avail / (l.channels * l.bytes));
+    l.frames = std::min<std::uint64_t>(comm_frames, avail / (std::uint64_t{l.channels} * l.bytes));
     return l;
 }
 
@@ -144,7 +144,7 @@ std::optional<Layout> parse(ByteSpan in) {
         if (tag(in, at, "data")) {
             if (!fmt) return std::nullopt;
             l.data_offset = body;
-            l.frames = std::min<std::uint64_t>(size, in.size() - body) / (l.channels * l.bytes);
+            l.frames = std::min<std::uint64_t>(size, in.size() - body) / (std::uint64_t{l.channels} * l.bytes);
             return l;
         }
         if (size > in.size() - body) return std::nullopt;
@@ -398,7 +398,7 @@ public:
             return corrupt("invalid sample byte-order or sign flags");
         const ByteSpan rest = parts[0];
         if (l.data_offset > rest.size()) return corrupt("sample data offset out of range");
-        if (l.frames > expected_size / (l.channels * l.bytes) || rest.size() + l.pcm_size() != expected_size)
+        if (l.frames > expected_size / (std::uint64_t{l.channels} * l.bytes) || rest.size() + l.pcm_size() != expected_size)
             return corrupt("sizes differ from the recorded size");
         Bytes out(static_cast<std::size_t>(expected_size));
         std::memcpy(out.data(), rest.data(), static_cast<std::size_t>(l.data_offset));
