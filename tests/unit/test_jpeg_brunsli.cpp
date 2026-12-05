@@ -203,10 +203,21 @@ TEST(JpegBrunsli, InverseRejectsMalformedInput) {
     std::mt19937 g(7);
     for (int i = 0; i < 300; ++i) {
         Bytes m = good;
+        if (m.empty()) continue;
         switch (i % 3) {
         case 0: m[g() % m.size()] ^= static_cast<std::uint8_t>(1u << (g() % 8)); break;
         case 1: m.resize(g() % m.size()); break;
-        default: m.insert(m.begin() + static_cast<std::ptrdiff_t>(g() % m.size()), static_cast<std::uint8_t>(g())); break;
+        default: {
+            const std::size_t pos = g() % m.size();
+            const auto val = static_cast<std::uint8_t>(g());
+            Bytes ext;
+            ext.reserve(m.size() + 1);
+            ext.insert(ext.end(), m.begin(), m.begin() + static_cast<std::ptrdiff_t>(pos));
+            ext.push_back(val);
+            ext.insert(ext.end(), m.begin() + static_cast<std::ptrdiff_t>(pos), m.end());
+            m = std::move(ext);
+            break;
+        }
         }
         const ByteSpan mp[] = {m};
         auto r = tf().inverse(mp, {}, jpg.size(), {});
