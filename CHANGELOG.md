@@ -3,7 +3,7 @@
 All notable changes are recorded here. The project uses semantic versioning;
 the archive format is versioned independently (docs/format/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-05
 
 ### Added
 - Lossless **WebP** (`libwebp 1.6.0`) and **JPEG XL** (`libjxl 0.13.0`,

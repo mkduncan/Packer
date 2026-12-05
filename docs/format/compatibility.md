@@ -9,7 +9,7 @@ identifiers and versions in methods.md.
 | Application | Writes format | Reads formats | Notes |
 |---|---|---|---|
 | 0.1.0 | 1.0 | 1.0 (and 1.y archives that use only methods and mandatory features 1.0 implements) | first release; reference set `format-1.0` |
-| next (unreleased) | 1.1 (mandatory features compact_index and, when encrypted, encryption, so `min_reader` 1.1) | 1.0, 1.1 | compact index (D-0063); lzma2 records its encoder as stored parameter 6 (D-0066); encryption (D-0067); content_origin optional metadata record 14 (D-0069, D-0085); zstd-rebuild, lz4-rebuild, xz-rebuild (D-0085); reference set `format-1.1`; every `format-1.0` reference archive still restores |
+| 0.2.0 | 1.1 (mandatory features compact_index and, when encrypted, encryption, so `min_reader` 1.1) | 1.0, 1.1 | compact index (D-0063); lzma2 records its encoder as stored parameter 6 (D-0066); encryption (D-0067); content_origin optional metadata record 14 kinds 1–8 (D-0069, D-0085, D-0086, D-0087); raw `lzma` codec, 6 additional block filters (`0x004A..0x004F`), Brotli raw dictionaries & Large Window, v2 stream rebuilders, `brotli-rebuild`, `snappy-rebuild`, `lzma-rebuild`, `image-filter` v2, `jpeg-jxl`, `webp-rebuild`, `jxl-rebuild`, and expanded `container-split` (D-0085, D-0086, D-0087); reference set `format-1.1`; every `format-1.0` reference archive still restores |
 
 An archive records the format version, the writing application
 (`Written by` in `packer inspect`), every method identifier and version its
@@ -24,12 +24,12 @@ Every method that format 1.0 defines is decoded by 0.1.0 and by every later
 1.x release. Method versions are permanent: a changed bitstream gets a new
 version or identifier, never a reinterpretation of an old one.
 
-| Method | Identifier, version | Kind | Decoder in 0.1.0 |
+| Method | Identifier, version | Kind | Decoder in 0.2.0 |
 |---|---|---|---|
 | store | 0x0000 v1 | codec | built in |
 | zstd | 0x0001 v1 | codec | Zstandard 1.6.0 |
 | lz4 | 0x0002 v1 | codec | LZ4 1.10.0 |
-| brotli | 0x0003 v1 | codec | Brotli 1.2.1 |
+| brotli | 0x0003 v1 | codec | Brotli 1.2.1 (including Large Window and raw dictionaries) |
 | lzma2 | 0x0004 v1 | codec | liblzma (XZ Utils 5.8.4) |
 | deflate | 0x0005 v1 | codec | libdeflate 1.24 |
 | deflate64 | 0x000C v1 | codec | built in (native decoder) |
@@ -41,17 +41,25 @@ version or identifier, never a reinterpretation of an old one.
 | zpaq | 0x000A v1 | codec | libzpaq 7.15 (programs 1 to 5 of methods.md only) |
 | lzfse | 0x000E v1 | codec | lzfse 1.0 |
 | kanzi | 0x000F v1 | codec | Kanzi 2.6.0 (bitstream version 7) |
-| delta, byte-shuffle, bit-shuffle, bcj-x86, bcj-arm, bcj-armthumb, bcj-arm64, bcj-riscv, rle, delta-of-delta | 0x0040 to 0x0049 v1 | block filters | built in (bcj from the LZMA SDK 25.01) |
-| deflate-rebuild | 0x0080 v1 | stream transform | zlib 1.3.1 (its pinned encoder rebuilds the original stream) |
+| lzma | 0x0010 v1 | codec | liblzma (XZ Utils 5.8.4; raw LZMA1) |
+| delta, byte-shuffle, bit-shuffle, bcj-x86, bcj-arm, bcj-armthumb, bcj-arm64, bcj-riscv, rle, delta-of-delta, xor-delta, int-delta, bcj-ppc, bcj-sparc, bcj-ia64, endian-swap | 0x0040 to 0x004F v1 | block filters | built in (BCJ converters from LZMA SDK 25.01) |
+| deflate-rebuild | 0x0080 v1, v2 | stream transform | zlib 1.3.1, libdeflate 1.24, Zopfli 1.0.3 (pinned encoders rebuild original stream) |
 | jpeg-brunsli | 0x0082 v1 | stream transform | Brunsli 0.1-c18b962 |
+| jpeg-jxl | 0x0083 v1 | stream transform | libjxl 0.13.0 (ISO/IEC 18181 lossless JPEG `jBRD` reconstruction) |
 | container-split | 0x0086 v1 | stream transform | built in |
 | bcj2-x86 | 0x0087 v1 | stream transform | BCJ2 decoder of the LZMA SDK 25.01 |
-| png-unfilter | 0x0088 v1 | stream transform | built in |
-| bzip2-rebuild | 0x0089 v1 | stream transform | bzip2 1.0.8 (its pinned encoder rebuilds the original stream) |
-| wav-flac | 0x008A v1 | stream transform | any FLAC decoder (libFLAC 1.5.0 in Packer) |
-| zstd-rebuild | 0x008B v1 | stream transform | Zstandard 1.6.0 (its pinned encoder rebuilds the original frame) |
-| lz4-rebuild | 0x008C v1 | stream transform | LZ4 1.10.0 (its pinned encoder rebuilds the original frame) |
-| xz-rebuild | 0x008D v1 | stream transform | liblzma (XZ Utils 5.8.4; its pinned encoder rebuilds the original stream) |
+| png-unfilter | 0x0088 v1, v2 | stream transform | built in + CharLS 2.4.5 (JPEG-LS) |
+| bzip2-rebuild | 0x0089 v1 | stream transform | bzip2 1.0.8 (pinned encoder rebuilds original stream) |
+| wav-flac | 0x008A v1, v2 | stream transform | any FLAC decoder (libFLAC 1.5.0 in Packer; WAVE and AIFF/AIFC) |
+| zstd-rebuild | 0x008B v1, v2 | stream transform | Zstandard 1.6.0 (pinned encoder rebuilds original frame) |
+| lz4-rebuild | 0x008C v1 | stream transform | LZ4 1.10.0 (pinned encoder rebuilds original frame) |
+| xz-rebuild | 0x008D v1, v2 | stream transform | liblzma (XZ Utils 5.8.4; pinned encoder rebuilds original stream) |
+| brotli-rebuild | 0x008E v1 | stream transform | Brotli 1.2.1 (pinned encoder rebuilds original stream) |
+| snappy-rebuild | 0x008F v1 | stream transform | Snappy 1.3.1 (pinned encoder rebuilds original framed stream) |
+| lzma-rebuild | 0x0090 v1 | stream transform | liblzma (XZ Utils 5.8.4; pinned encoder rebuilds `.lz`, `.lzma`, ZIP-14) |
+| image-filter | 0x0091 v1, v2 | stream transform | built in + CharLS 2.4.5 + libwebp 1.6.0 + libjxl 0.13.0 |
+| webp-rebuild | 0x0092 v1 | stream transform | libwebp 1.6.0 (pinned encoder rebuilds lossless `VP8L` WebP) |
+| jxl-rebuild | 0x0093 v1 | stream transform | libjxl 0.13.0 (pinned encoder rebuilds lossless JPEG XL) |
 
 The library versions are pinned with source hashes in
 dependencies/manifest.cmake (audit: docs/dependency-audit.md).
@@ -73,7 +81,7 @@ Each reference set (tests/reference-archives) is restored bit-exactly by
 every application version from the one that wrote it on;
 `fast.Compat.ReferenceArchivesRestoreBitExactly` runs in every test tier.
 
-| Reference set | Methods it exercises | 0.1.0 | next (unreleased) |
+| Reference set | Methods it exercises | 0.1.0 | 0.2.0 |
 |---|---|---|---|
 | `format-1.0` | all 23 methods of 0.1.0: each codec alone (`codec-*`), each filter before store (`codec-*`), deflate-rebuild and jpeg-brunsli (`derived-*`), container-split with deflate-rebuild and jpeg-brunsli three levels deep (`derived-nested`), zstd and lz4 dictionary blocks, a zstd delta block; profile archives add solid lzma2 (Maximum), zpaq (Extreme), zstd and deflate (Archive Preservation), lz4 (Quick, Fast Extraction), shared streams, and directory trees | restores 38 of 38 archives, 190 files and links bit-exactly | restores 38 of 38 archives, 190 files and links bit-exactly |
 | `format-1.1` | all 35 methods above (`deflate64`, `zopfli`, `lzfse`, `kanzi`, `bcj2-x86`, `png-unfilter` JPEG-LS and median modes, `bzip2-rebuild`, `wav-flac`, `zstd-rebuild`, `lz4-rebuild`, `xz-rebuild`), mandatory features `compact_index` and `encryption` (`encrypted-one`, `encrypted-several`), optional metadata record 14 (`content-origin`), dictionary and delta blocks, and all 7 built-in profiles | refuses cleanly (`min_reader` 1.1) | restores 53 of 53 archives, 220 files and links bit-exactly (91 archives, 410 items in all) |
