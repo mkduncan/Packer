@@ -1,6 +1,7 @@
 # Portable package: copies release executables and notices into
-# dist/<name>-<version>-<platform>/ and zips it with deterministic ordering.
-# Usage: cmake -DBUILD_DIR=build/win-release -DSOURCE_DIR=. [-DDIST_DIR=<dir>] -P scripts/package.cmake
+# dist/<name>-<version>-<platform>[<suffix>]/ and archives it deterministically
+# (.zip on Windows, .tar.gz on Linux/Unix by default).
+# Usage: cmake -DBUILD_DIR=build/win-release -DSOURCE_DIR=. [-DDIST_DIR=<dir>] [-DPKG_SUFFIX=<str>] [-DPKG_FORMAT=zip|tar.gz] -P scripts/package.cmake
 if(NOT BUILD_DIR OR NOT SOURCE_DIR)
   message(FATAL_ERROR "BUILD_DIR and SOURCE_DIR are required")
 endif()
@@ -15,7 +16,14 @@ string(REGEX MATCH "product_name = \"([^\"]+)\"" _ "${info}")
 set(product "${CMAKE_MATCH_1}")
 string(REGEX MATCH "system_name = \"([^\"]+)\"" _ "${info}")
 set(sys "${CMAKE_MATCH_1}")
-string(TOLOWER "${product}-${version}-${sys}-x64" pkg)
+string(TOLOWER "${product}-${version}-${sys}-x64${PKG_SUFFIX}" pkg)
+if(NOT PKG_FORMAT)
+  if(sys STREQUAL "Windows")
+    set(PKG_FORMAT "zip")
+  else()
+    set(PKG_FORMAT "tar.gz")
+  endif()
+endif()
 if(NOT DIST_DIR)
   set(DIST_DIR "${SOURCE_DIR}/dist")
 endif()
@@ -67,20 +75,30 @@ list(SORT files)
 # so all three are fixed on the staged files first. ZIP also stores local
 # times: TZ=UTC0 makes the bytes independent of the packaging machine's time
 # zone. (CMake's date parser rejects "T...Z".)
-if(CMAKE_HOST_WIN32)
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PACKER_STAGE=${stage}" powershell -NoProfile -NonInteractive -Command
-                          "$ErrorActionPreference = 'Stop'; $t = [DateTime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc); Get-ChildItem -LiteralPath $env:PACKER_STAGE -Recurse -File | ForEach-Object { $_.CreationTimeUtc = $t; $_.LastWriteTimeUtc = $t; $_.LastAccessTimeUtc = $t }"
-                  RESULT_VARIABLE rc)
-  if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "cannot set the staged files' times")
+if(PKG_FORMAT STREQUAL "zip")
+  if(CMAKE_HOST_WIN32)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PACKER_STAGE=${stage}" powershell -NoProfile -NonInteractive -Command
+                            "$ErrorActionPreference = 'Stop'; $t = [DateTime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc); Get-ChildItem -LiteralPath $env:PACKER_STAGE -Recurse -File | ForEach-Object { $_.CreationTimeUtc = $t; $_.LastWriteTimeUtc = $t; $_.LastAccessTimeUtc = $t }"
+                    RESULT_VARIABLE rc)
+    if(NOT rc EQUAL 0)
+      message(FATAL_ERROR "cannot set the staged files' times")
+    endif()
   endif()
+  set(archive_file "${pkg}.zip")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E env TZ=UTC0
+                          "${CMAKE_COMMAND}" -E tar cf "${archive_file}" --format=zip "--mtime=2000-01-01 00:00:00 UTC" ${files}
+                  WORKING_DIRECTORY "${DIST_DIR}" RESULT_VARIABLE rc)
+elseif(PKG_FORMAT STREQUAL "tar.gz")
+  set(archive_file "${pkg}.tar.gz")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E env TZ=UTC0
+                          "${CMAKE_COMMAND}" -E tar czf "${archive_file}" --format=gnutar "--mtime=2000-01-01 00:00:00 UTC" ${files}
+                  WORKING_DIRECTORY "${DIST_DIR}" RESULT_VARIABLE rc)
+else()
+  message(FATAL_ERROR "unsupported PKG_FORMAT '${PKG_FORMAT}' (expected zip or tar.gz)")
 endif()
-execute_process(COMMAND "${CMAKE_COMMAND}" -E env TZ=UTC0
-                        "${CMAKE_COMMAND}" -E tar cf "${pkg}.zip" --format=zip "--mtime=2000-01-01 00:00:00 UTC" ${files}
-                WORKING_DIRECTORY "${DIST_DIR}" RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
-  message(FATAL_ERROR "zip creation failed")
+  message(FATAL_ERROR "package archive creation failed (${archive_file})")
 endif()
-file(SHA256 "${DIST_DIR}/${pkg}.zip" sha)
-file(WRITE "${DIST_DIR}/${pkg}.zip.sha256" "${sha}  ${pkg}.zip\n")
-message(STATUS "package: ${DIST_DIR}/${pkg}.zip sha256=${sha}")
+file(SHA256 "${DIST_DIR}/${archive_file}" sha)
+file(WRITE "${DIST_DIR}/${archive_file}.sha256" "${sha}  ${archive_file}\n")
+message(STATUS "package: ${DIST_DIR}/${archive_file} sha256=${sha}")

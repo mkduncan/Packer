@@ -5,7 +5,7 @@
 # packaging/linux-lib-allowlist.txt for the GUI build.
 # macOS: every dependency reported by `otool -L` must be a system library or
 # framework listed in packaging/macos-lib-allowlist.txt.
-# Status: designed for, unverified on this project's hosts (L-001, L-002).
+# Status: Linux is verified in CI (Ubuntu 24.04); macOS is designed for, untested (L-002).
 set -euo pipefail
 build_dir="${1:-build/linux-static-core}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
