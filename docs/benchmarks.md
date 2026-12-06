@@ -8,15 +8,18 @@ Section 23. Two facilities measure Packer:
   transforms, and solid blocks, each through real creation and extraction
   with byte-for-byte comparison and repeated-run statistics.
 - `scripts/bench-baselines.py`, a development workflow: Packer's profiles
-  against external archivers and compressors on scripted corpora. The
-  external programs are separately installed or built benchmark tools;
-  Packer never runs them and does not need them.
+  against external archivers and compressors on scripted corpora (plus an
+  optional public corpus such as Silesia). The external programs are
+  separately installed or built benchmark tools; Packer never runs them and
+  does not need them.
 
 ## Reproducing
 
 ```powershell
-# corpora from this repository's fetched sources and build, no download
+# 5 scripted corpora from this repository's fetched sources and build (no download)
 python scripts/bench-corpus.py --build build/win-release --out <corpora>
+# Optional external public corpus: unpack Silesia (silesia.zip) into <corpora>/silesia/data
+# with a matching <corpora>/silesia/manifest.json (SHA-256 of silesia.zip: 0626e25f...3c77af)
 # zstd's command-line program from the pinned zstd source (benchmark only)
 scripts\msvc-env.cmd cmake --build --preset win-release --target packer_baseline_zstd
 # 3 rounds of every row; JSON results, then the tables below
@@ -41,6 +44,7 @@ to the named tools.
 
 | Corpus | Contents | Source |
 |---|---|---|
+| silesia | Standard public Silesia Compression Corpus (12 files: English literature, Mozilla binaries, medical imaging, chemical database, OpenOffice DLL, MySQL database, Polish text, Samba sources, star catalog, Webster dictionary, XML, X-ray) | Sebastian Deorowicz's `silesia.zip` (`https://sun.aei.polsl.pl/~sdeor/corpus/silesia.zip`, SHA-256 `0626e25f45c0ffb5dc801f13b7c82a3b75743ba07e3a71835a41e3d9f63c77af`, 211,938,580 bytes unpacked) |
 | public-text | Canterbury large-corpus texts (alice29, asyoulik, lcet10, plrabn12) and Snappy's benchmark files (HTML, URL list, protocol buffer, PDF, JPEG, binary table) | Snappy's test data at the pinned snappy commit |
 | sources | C sources, headers, documentation, build and test files | the pinned zstd, xz, LZMA SDK, and zlib source trees |
 | binaries | 4 statically linked executables | the build (`packer.exe`, `packer-gui.exe`, both unit-test programs), so it changes with the code |
@@ -83,180 +87,210 @@ to the named tools.
 
 ## Results
 
-Re-measured on 2026-12-03 (`623f781`, Clang 22.1.3 + `lld-link` ThinLTO, format
-1.1 compact index, 3 interleaved rounds per corpus, 75 of 75 rows bit-exact).
+Re-measured on 2026-12-05 (Packer 0.2.0, commit `89e86c7`, Clang 22.1.3 +
+`lld-link` ThinLTO, format 1.1 compact index, 3 interleaved rounds per corpus,
+90 of 90 rows bit-exact across 6 corpora including Silesia).
 Where an executable lives matters on this host: one byte-identical build
 extracted the sources corpus in 5.52-5.98 s when run from the repository's
 build folder and in 3.17-4.57 s when run from a copy in the scratch folder (4
 alternating runs each, Phase 11), so compared builds must run from the same
 folder.
 
-Measured 2026-12-03T00:37:57-0500 on 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz (8 logical processors, 16 GiB), Windows-10-10.0.19045-SP0; 3 runs per row.
+Measured 2026-12-05T15:39:50-0500 (standard corpora) and 2026-12-05T17:44:55-0500 (Silesia) on 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz (8 logical processors, 16 GiB), Windows-10-10.0.19045-SP0; 3 runs per row.
 
-Programs: packer: Packer 0.1.0 (Clang 22.1.3 release, C++23, permissive distribution, Windows-AMD64); 7z: 7-Zip 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-11-06; tar: tar (GNU tar) 1.35; xz: xz (XZ Utils) 5.8.4; brotli: brotli 1.2.1; bzip2: bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.; zstd: *** Zstandard CLI (64-bit) v1.6.0, by Yann Collet ***.
+Programs: packer: Packer 0.2.0 (Clang 22.1.3 release, C++23, permissive distribution, Windows-AMD64); 7z: 7-Zip 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-11-06; tar: tar (GNU tar) 1.35; xz: xz (XZ Utils) 5.8.4; brotli: brotli 1.2.1; bzip2: bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.; zstd: *** Zstandard CLI (64-bit) v1.6.0, by Yann Collet ***.
 
-Packer's libraries: Brunsli c18b962 (2026-09-10), Kanzi (kanzi-cpp) 2.6.0, LZMA SDK (Igor Pavlov) 25.01, Zopfli 1.0.3 (libdeflate decodes), brotli (Google) 1.2.1, CharLS 2.4.5, libFLAC 1.5.0, libbsc 3.4.1, libbzip2 1.0.8, libdeflate 1.24, liblzma (XZ Utils) 5.8.4, libzpaq (Matt Mahoney) NOJIT interpreter 7.15, lz4 (reference implementation) 1.10.0, lzfse (Apple) 1.0, snappy (Google) 1.3.1, zlib (reference) 1.3.1, zstd (reference implementation) 1.6.0.
+Packer's libraries: Brunsli c18b962 (2026-09-10), Kanzi (kanzi-cpp) 2.6.0, LZMA SDK (Igor Pavlov) 25.01, Zopfli; libdeflate decodes 1.0.3, brotli (Google) 1.2.1, brotli (reference implementation) 1.2.1, built-in; CharLS for JPEG-LS 2.4.5, built-in; CharLS, libwebp, and libjxl 2.4.5 / 1.6.0 / 0.13.0, libFLAC 1.5.0, libbsc 3.4.1, libbzip2 1.0.8, libdeflate 1.24, libjxl 0.13.0, liblzma (XZ Utils) 5.8.4, liblzma (XZ Utils); encoder also from the LZMA SDK (Igor Pavlov) 25.01 5.8.4, libwebp 1.6.0, libzpaq (Matt Mahoney), NOJIT interpreter 7.15, lz4 (reference implementation) 1.10.0, lzfse (Apple) 1.0, snappy (Google) 1.3.1, snappy 1.3.1, zlib 1.3.1, libdeflate 1.24, Zopfli 1.0.3 1.3.1, zstd (reference implementation) 1.6.0.
 
-#### binaries (4 files, 49,984,512 bytes)
+#### silesia (12 files, 211,938,580 bytes)
 
 | Tool | Setting | Archive bytes | Ratio | Compress s (sd) | MiB/s | CPU s | Peak MiB | Extract s (sd) | MiB/s | Peak MiB | Bit-exact |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| packer | Maximum | 6,430,869 | 12.87% | 36.05 (2.03) | 1.3 | 64.30 | 878 | 0.59 (0.08) | 80.5 | 127 | yes |
-| 7-Zip | 7z LZMA2 -mx=9 | 6,506,646 | 13.02% | 12.79 (0.77) | 3.7 | 18.57 | 506 | 0.49 (0.05) | 97.8 | 61 | yes |
-| 7-Zip | 7z LZMA2 -mx=5 | 6,997,378 | 14.00% | 11.92 (0.46) | 4.0 | 16.37 | 381 | 0.47 (0.02) | 102.5 | 61 | yes |
-| xz | tar \| xz -9 -T0 | 7,199,936 | 14.40% | 23.25 (1.32) | 2.1 | 23.15 | 560 | 0.49 (0.04) | 97.7 | 114 | yes |
-| brotli | tar \| brotli -q 11 -w 24 | 7,534,305 | 15.07% | 153.80 (13.72) | 0.3 | 151.88 | 222 | 0.35 (0.15) | 137.4 | 29 | yes |
-| zstd | tar \| zstd -19 --long=27 -T0 | 7,953,088 | 15.91% | 21.99 (1.46) | 2.2 | 21.77 | 213 | 0.15 (0.01) | 325.6 | 60 | yes |
-| packer | Balanced | 12,805,986 | 25.62% | 1.81 (0.19) | 26.4 | 2.67 | 177 | 0.17 (0.02) | 274.8 | 108 | yes |
-| xz | tar \| xz -6 -T0 | 14,100,468 | 28.21% | 13.50 (0.72) | 3.5 | 25.95 | 259 | 0.57 (0.04) | 83.5 | 87 | yes |
-| brotli | tar \| brotli -q 5 -w 24 | 16,891,861 | 33.79% | 2.13 (0.13) | 22.4 | 2.07 | 81 | 0.44 (0.14) | 109.4 | 29 | yes |
-| 7-Zip | zip Deflate -mx=9 | 18,175,390 | 36.36% | 15.94 (1.16) | 3.0 | 48.54 | 48 | 0.42 (0.05) | 113.0 | 7 | yes |
-| bzip2 | tar \| bzip2 -9 | 18,226,693 | 36.46% | 6.26 (0.33) | 7.6 | 6.14 | 18 | 3.03 (0.44) | 15.7 | 14 | yes |
-| 7-Zip | zip Deflate -mx=5 | 18,376,545 | 36.76% | 2.14 (0.20) | 22.3 | 6.52 | 44 | 0.40 (0.03) | 118.1 | 7 | yes |
-| zstd | tar \| zstd -3 -T0 | 18,732,834 | 37.48% | 0.31 (0.03) | 155.1 | 0.83 | 78 | 0.15 (0.01) | 320.2 | 15 | yes |
-| packer | Fast Extraction | 21,150,846 | 42.31% | 3.30 (0.30) | 14.5 | 9.91 | 203 | 0.10 (0.01) | 501.1 | 63 | yes |
-| packer | Quick | 26,550,905 | 53.12% | 1.55 (0.27) | 30.8 | 0.89 | 121 | 0.08 (0.01) | 583.8 | 78 | yes |
+| packer | Maximum | 44,930,162 | 21.20% | 119.42 (6.24) | 1.7 | 324.15 | 1840 | 18.56 (0.79) | 10.9 | 439 | yes |
+| 7-Zip | 7z LZMA2 -mx=9 | 48,688,183 | 22.97% | 126.54 (39.76) | 1.6 | 150.87 | 2088 | 4.31 (1.33) | 46.9 | 255 | yes |
+| xz | tar \| xz -9 -T0 | 48,778,408 | 23.02% | 231.68 (66.06) | 0.9 | 181.92 | 1090 | 4.78 (1.48) | 42.3 | 331 | yes |
+| xz | tar \| xz -6 -T0 | 49,503,956 | 23.36% | 39.25 (5.84) | 5.1 | 164.17 | 996 | 2.20 (0.61) | 92.0 | 302 | yes |
+| 7-Zip | 7z LZMA2 -mx=5 | 49,597,354 | 23.40% | 61.76 (3.95) | 3.3 | 134.04 | 908 | 2.71 (0.60) | 74.5 | 256 | yes |
+| brotli | tar \| brotli -q 11 -w 24 | 49,766,944 | 23.48% | 937.87 (123.36) | 0.2 | 782.09 | 230 | 2.18 (0.84) | 92.6 | 29 | yes |
+| zstd | tar \| zstd -19 --long=27 -T0 | 52,600,489 | 24.82% | 109.60 (27.99) | 1.8 | 225.43 | 661 | 1.80 (0.70) | 112.1 | 141 | yes |
+| bzip2 | tar \| bzip2 -9 | 54,594,198 | 25.76% | 34.61 (8.32) | 5.8 | 30.99 | 18 | 18.05 (2.18) | 11.2 | 14 | yes |
+| packer | Balanced | 57,255,988 | 27.02% | 17.53 (1.33) | 11.5 | 32.67 | 361 | 2.12 (0.18) | 95.1 | 314 | yes |
+| brotli | tar \| brotli -q 5 -w 24 | 60,931,933 | 28.75% | 13.31 (2.52) | 15.2 | 11.34 | 98 | 2.06 (0.18) | 98.4 | 29 | yes |
+| 7-Zip | zip Deflate -mx=9 | 64,726,889 | 30.54% | 92.08 (11.37) | 2.2 | 283.21 | 99 | 2.47 (0.71) | 81.8 | 7 | yes |
+| 7-Zip | zip Deflate -mx=5 | 65,636,076 | 30.97% | 15.47 (4.45) | 13.1 | 41.22 | 92 | 2.14 (0.42) | 94.4 | 7 | yes |
+| zstd | tar \| zstd -3 -T0 | 66,216,928 | 31.24% | 3.70 (2.10) | 54.6 | 4.05 | 91 | 3.32 (4.12) | 60.8 | 15 | yes |
+| packer | Fast Extraction | 74,337,038 | 35.07% | 16.95 (3.17) | 11.9 | 41.43 | 221 | 0.45 (0.02) | 445.5 | 223 | yes |
+| packer | Quick | 100,896,338 | 47.61% | 5.37 (1.30) | 37.6 | 4.55 | 248 | 0.37 (0.05) | 548.6 | 248 | yes |
+
+#### binaries (4 files, 65,566,720 bytes)
+
+| Tool | Setting | Archive bytes | Ratio | Compress s (sd) | MiB/s | CPU s | Peak MiB | Extract s (sd) | MiB/s | Peak MiB | Bit-exact |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| packer | Maximum | 8,201,119 | 12.51% | 61.95 (11.61) | 1.0 | 98.77 | 1174 | 1.19 (0.59) | 52.4 | 144 | yes |
+| 7-Zip | 7z LZMA2 -mx=9 | 8,240,630 | 12.57% | 21.06 (0.79) | 3.0 | 28.43 | 634 | 1.07 (0.51) | 58.3 | 77 | yes |
+| 7-Zip | 7z LZMA2 -mx=5 | 8,886,854 | 13.55% | 23.72 (4.16) | 2.6 | 26.43 | 384 | 1.49 (1.54) | 42.0 | 78 | yes |
+| xz | tar \| xz -9 -T0 | 9,027,196 | 13.77% | 39.93 (10.42) | 1.6 | 36.47 | 711 | 0.71 (0.12) | 88.7 | 145 | yes |
+| zstd | tar \| zstd -19 --long=27 -T0 | 9,960,309 | 15.19% | 46.16 (19.69) | 1.4 | 35.07 | 231 | 0.46 (0.44) | 135.9 | 75 | yes |
+| brotli | tar \| brotli -q 11 -w 24 | 12,672,421 | 19.33% | 356.29 (97.67) | 0.2 | 282.13 | 229 | 0.67 (0.22) | 93.4 | 29 | yes |
+| xz | tar \| xz -6 -T0 | 19,002,016 | 28.98% | 18.29 (3.44) | 3.4 | 39.41 | 372 | 1.12 (0.37) | 55.9 | 109 | yes |
+| packer | Balanced | 21,122,397 | 32.22% | 4.31 (0.71) | 14.5 | 6.68 | 233 | 0.26 (0.10) | 236.3 | 146 | yes |
+| brotli | tar \| brotli -q 5 -w 24 | 22,897,806 | 34.92% | 3.49 (1.29) | 17.9 | 3.10 | 83 | 0.79 (0.45) | 79.6 | 29 | yes |
+| 7-Zip | zip Deflate -mx=9 | 24,530,787 | 37.41% | 25.42 (3.56) | 2.5 | 68.56 | 52 | 0.70 (0.13) | 89.3 | 7 | yes |
+| bzip2 | tar \| bzip2 -9 | 24,549,665 | 37.44% | 12.99 (5.27) | 4.8 | 10.46 | 18 | 5.36 (0.13) | 11.7 | 14 | yes |
+| 7-Zip | zip Deflate -mx=5 | 24,772,808 | 37.78% | 3.86 (0.87) | 16.2 | 9.80 | 49 | 0.81 (0.28) | 77.5 | 7 | yes |
+| zstd | tar \| zstd -3 -T0 | 25,312,565 | 38.61% | 0.45 (0.08) | 138.6 | 1.25 | 89 | 0.23 (0.05) | 269.8 | 15 | yes |
+| packer | Fast Extraction | 29,238,049 | 44.59% | 4.81 (1.06) | 13.0 | 13.92 | 206 | 0.28 (0.14) | 221.8 | 75 | yes |
+| packer | Quick | 35,673,500 | 54.41% | 1.88 (0.72) | 33.2 | 1.69 | 152 | 0.15 (0.03) | 403.7 | 101 | yes |
 
 #### logs (4 files, 33,554,674 bytes)
 
 | Tool | Setting | Archive bytes | Ratio | Compress s (sd) | MiB/s | CPU s | Peak MiB | Extract s (sd) | MiB/s | Peak MiB | Bit-exact |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| packer | Maximum | 4,718,346 | 14.06% | 8.49 (0.50) | 3.8 | 11.21 | 271 | 1.05 (0.03) | 30.6 | 171 | yes |
-| bzip2 | tar \| bzip2 -9 | 5,486,016 | 16.35% | 4.10 (0.11) | 7.8 | 4.19 | 17 | 1.88 (0.06) | 17.0 | 14 | yes |
-| brotli | tar \| brotli -q 11 -w 24 | 5,779,605 | 17.22% | 85.18 (3.16) | 0.4 | 84.24 | 204 | 0.22 (0.00) | 144.8 | 28 | yes |
-| xz | tar \| xz -9 -T0 | 5,902,276 | 17.59% | 29.09 (2.07) | 1.1 | 29.13 | 348 | 0.46 (0.03) | 70.0 | 81 | yes |
-| 7-Zip | 7z LZMA2 -mx=9 | 5,934,428 | 17.69% | 19.47 (0.67) | 1.6 | 28.38 | 365 | 0.44 (0.05) | 72.9 | 44 | yes |
-| xz | tar \| xz -6 -T0 | 5,957,628 | 17.75% | 20.35 (1.24) | 1.6 | 26.95 | 215 | 0.38 (0.01) | 84.1 | 64 | yes |
-| zstd | tar \| zstd -19 --long=27 -T0 | 5,959,099 | 17.76% | 29.37 (2.04) | 1.1 | 29.21 | 195 | 0.10 (0.00) | 319.2 | 45 | yes |
-| 7-Zip | 7z LZMA2 -mx=5 | 6,018,338 | 17.94% | 16.45 (0.22) | 1.9 | 22.32 | 365 | 0.40 (0.02) | 80.3 | 44 | yes |
-| 7-Zip | zip Deflate -mx=9 | 6,596,525 | 19.66% | 12.67 (0.31) | 2.5 | 47.55 | 41 | 0.21 (0.02) | 155.0 | 7 | yes |
-| 7-Zip | zip Deflate -mx=5 | 6,658,911 | 19.84% | 1.67 (0.09) | 19.2 | 6.23 | 37 | 0.19 (0.01) | 169.7 | 7 | yes |
-| packer | Balanced | 7,129,909 | 21.25% | 1.77 (0.03) | 18.1 | 1.77 | 105 | 0.12 (0.02) | 276.3 | 45 | yes |
-| brotli | tar \| brotli -q 5 -w 24 | 7,343,627 | 21.89% | 1.44 (0.16) | 22.2 | 1.42 | 64 | 0.18 (0.01) | 181.2 | 28 | yes |
-| zstd | tar \| zstd -3 -T0 | 8,078,534 | 24.08% | 0.23 (0.02) | 136.2 | 0.55 | 54 | 0.10 (0.00) | 322.7 | 15 | yes |
-| packer | Fast Extraction | 9,998,021 | 29.80% | 2.63 (0.38) | 12.2 | 9.03 | 163 | 0.06 (0.00) | 571.3 | 49 | yes |
-| packer | Quick | 13,182,981 | 39.29% | 0.77 (0.46) | 41.5 | 0.49 | 89 | 0.09 (0.04) | 368.6 | 50 | yes |
+| packer | Maximum | 4,599,259 | 13.71% | 26.18 (3.80) | 1.2 | 20.15 | 299 | 9.40 (0.66) | 3.4 | 106 | yes |
+| bzip2 | tar \| bzip2 -9 | 5,486,016 | 16.35% | 11.03 (2.27) | 2.9 | 6.84 | 17 | 6.09 (2.79) | 5.3 | 14 | yes |
+| brotli | tar \| brotli -q 11 -w 24 | 5,779,605 | 17.22% | 212.87 (21.32) | 0.2 | 126.50 | 203 | 1.04 (0.26) | 30.8 | 28 | yes |
+| xz | tar \| xz -9 -T0 | 5,902,276 | 17.59% | 75.55 (10.02) | 0.4 | 43.30 | 348 | 1.06 (0.24) | 30.2 | 81 | yes |
+| 7-Zip | 7z LZMA2 -mx=9 | 5,934,429 | 17.69% | 36.37 (3.54) | 0.9 | 37.20 | 365 | 0.87 (0.17) | 36.6 | 44 | yes |
+| xz | tar \| xz -6 -T0 | 5,957,628 | 17.75% | 42.40 (0.57) | 0.8 | 36.90 | 215 | 0.84 (0.27) | 38.0 | 64 | yes |
+| zstd | tar \| zstd -19 --long=27 -T0 | 5,959,099 | 17.76% | 73.75 (8.03) | 0.4 | 44.54 | 195 | 3.84 (6.15) | 8.3 | 45 | yes |
+| 7-Zip | 7z LZMA2 -mx=5 | 6,018,340 | 17.94% | 36.75 (5.61) | 0.9 | 30.44 | 365 | 1.34 (0.36) | 23.8 | 44 | yes |
+| 7-Zip | zip Deflate -mx=9 | 6,596,525 | 19.66% | 26.02 (4.57) | 1.2 | 52.56 | 41 | 0.53 (0.13) | 60.4 | 7 | yes |
+| 7-Zip | zip Deflate -mx=5 | 6,658,911 | 19.84% | 3.43 (0.46) | 9.3 | 7.62 | 38 | 0.41 (0.05) | 78.5 | 7 | yes |
+| packer | Balanced | 7,129,909 | 21.25% | 3.98 (1.45) | 8.0 | 2.39 | 105 | 0.36 (0.20) | 89.3 | 46 | yes |
+| brotli | tar \| brotli -q 5 -w 24 | 7,343,627 | 21.89% | 3.66 (1.05) | 8.7 | 2.47 | 63 | 1.96 (1.59) | 16.4 | 27 | yes |
+| zstd | tar \| zstd -3 -T0 | 8,078,534 | 24.08% | 0.51 (0.15) | 63.3 | 0.61 | 54 | 1.44 (1.70) | 22.3 | 15 | yes |
+| packer | Fast Extraction | 9,998,023 | 29.80% | 4.47 (0.65) | 7.2 | 9.88 | 158 | 0.14 (0.06) | 232.3 | 50 | yes |
+| packer | Quick | 13,182,983 | 39.29% | 1.74 (0.72) | 18.4 | 0.77 | 89 | 0.36 (0.21) | 89.0 | 52 | yes |
 
-#### mixed (16 files, 13,256,929 bytes)
+#### mixed (16 files, 17,041,121 bytes)
 
 | Tool | Setting | Archive bytes | Ratio | Compress s (sd) | MiB/s | CPU s | Peak MiB | Extract s (sd) | MiB/s | Peak MiB | Bit-exact |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| packer | Maximum | 5,249,492 | 39.60% | 36.16 (2.75) | 0.3 | 63.11 | 287 | 1.48 (0.06) | 8.6 | 60 | yes |
-| 7-Zip | 7z LZMA2 -mx=9 | 6,219,908 | 46.92% | 2.20 (0.13) | 5.8 | 4.06 | 131 | 0.20 (0.02) | 61.8 | 19 | yes |
-| 7-Zip | 7z LZMA2 -mx=5 | 6,308,223 | 47.58% | 2.11 (0.19) | 6.0 | 3.81 | 127 | 0.20 (0.01) | 64.5 | 18 | yes |
-| packer | Balanced | 6,337,202 | 47.80% | 3.02 (0.34) | 4.2 | 4.30 | 94 | 0.54 (0.08) | 23.4 | 45 | yes |
-| xz | tar \| xz -9 -T0 | 6,421,804 | 48.44% | 6.11 (0.28) | 2.1 | 6.00 | 209 | 0.35 (0.23) | 36.4 | 43 | yes |
-| xz | tar \| xz -6 -T0 | 6,421,876 | 48.44% | 6.27 (0.84) | 2.0 | 6.15 | 124 | 0.23 (0.01) | 54.7 | 38 | yes |
-| brotli | tar \| brotli -q 11 -w 24 | 6,479,084 | 48.87% | 49.79 (0.51) | 0.3 | 48.73 | 153 | 0.12 (0.00) | 105.9 | 25 | yes |
-| zstd | tar \| zstd -19 --long=27 -T0 | 6,675,593 | 50.36% | 5.51 (0.76) | 2.3 | 5.45 | 175 | 0.07 (0.00) | 183.8 | 25 | yes |
-| brotli | tar \| brotli -q 5 -w 24 | 6,989,735 | 52.73% | 0.61 (0.01) | 20.8 | 0.60 | 48 | 0.11 (0.01) | 112.1 | 25 | yes |
-| 7-Zip | zip Deflate -mx=9 | 7,175,359 | 54.13% | 7.59 (0.18) | 1.7 | 10.21 | 61 | 0.12 (0.00) | 109.4 | 7 | yes |
-| 7-Zip | zip Deflate -mx=5 | 7,219,841 | 54.46% | 1.12 (0.07) | 11.3 | 1.38 | 56 | 0.12 (0.02) | 106.5 | 7 | yes |
-| bzip2 | tar \| bzip2 -9 | 7,248,291 | 54.68% | 1.81 (0.22) | 7.0 | 1.83 | 17 | 1.14 (0.10) | 11.1 | 14 | yes |
-| zstd | tar \| zstd -3 -T0 | 7,314,080 | 55.17% | 0.16 (0.01) | 78.0 | 0.22 | 32 | 0.07 (0.01) | 193.1 | 15 | yes |
-| packer | Fast Extraction | 7,943,861 | 59.92% | 1.10 (0.13) | 11.5 | 2.55 | 128 | 0.04 (0.00) | 285.8 | 27 | yes |
-| packer | Quick | 8,883,915 | 67.01% | 0.34 (0.03) | 37.1 | 0.31 | 40 | 0.05 (0.01) | 256.7 | 27 | yes |
+| packer | Maximum | 6,358,532 | 37.31% | 50.34 (20.80) | 0.3 | 75.83 | 388 | 2.17 (1.07) | 7.5 | 71 | yes |
+| 7-Zip | 7z LZMA2 -mx=9 | 7,332,635 | 43.03% | 4.91 (2.82) | 3.3 | 6.64 | 164 | 0.51 (0.34) | 31.8 | 24 | yes |
+| 7-Zip | 7z LZMA2 -mx=5 | 7,460,033 | 43.78% | 4.36 (2.03) | 3.7 | 6.19 | 159 | 0.57 (0.48) | 28.4 | 23 | yes |
+| xz | tar \| xz -6 -T0 | 7,608,720 | 44.65% | 11.28 (5.73) | 1.4 | 9.09 | 129 | 0.45 (0.25) | 36.0 | 43 | yes |
+| xz | tar \| xz -9 -T0 | 7,618,676 | 44.71% | 11.51 (6.54) | 1.4 | 9.10 | 247 | 1.30 (1.77) | 12.5 | 52 | yes |
+| brotli | tar \| brotli -q 11 -w 24 | 7,685,852 | 45.10% | 101.62 (31.28) | 0.2 | 86.60 | 201 | 0.22 (0.04) | 73.7 | 28 | yes |
+| packer | Balanced | 7,739,285 | 45.42% | 5.01 (2.79) | 3.2 | 5.64 | 105 | 0.72 (0.30) | 22.5 | 54 | yes |
+| zstd | tar \| zstd -19 --long=27 -T0 | 7,963,119 | 46.73% | 10.98 (7.31) | 1.5 | 7.92 | 180 | 0.78 (1.20) | 20.9 | 29 | yes |
+| brotli | tar \| brotli -q 5 -w 24 | 8,405,653 | 49.33% | 1.06 (0.58) | 15.3 | 0.88 | 50 | 0.40 (0.45) | 40.8 | 28 | yes |
+| 7-Zip | zip Deflate -mx=9 | 8,737,253 | 51.27% | 13.45 (6.34) | 1.2 | 14.12 | 61 | 0.45 (0.48) | 35.8 | 7 | yes |
+| 7-Zip | zip Deflate -mx=5 | 8,790,430 | 51.58% | 2.21 (1.03) | 7.3 | 2.03 | 56 | 0.23 (0.08) | 71.3 | 7 | yes |
+| bzip2 | tar \| bzip2 -9 | 8,791,146 | 51.59% | 3.08 (0.67) | 5.3 | 3.01 | 18 | 1.74 (0.49) | 9.3 | 14 | yes |
+| zstd | tar \| zstd -3 -T0 | 8,921,880 | 52.36% | 0.87 (1.19) | 18.7 | 0.30 | 38 | 0.77 (1.16) | 21.2 | 15 | yes |
+| packer | Fast Extraction | 9,748,603 | 57.21% | 1.82 (0.89) | 8.9 | 3.88 | 148 | 0.16 (0.16) | 99.7 | 31 | yes |
+| packer | Quick | 11,125,530 | 65.29% | 0.76 (0.60) | 21.4 | 0.46 | 48 | 0.16 (0.17) | 103.3 | 35 | yes |
 
 #### public-text (11 files, 2,928,371 bytes)
 
 | Tool | Setting | Archive bytes | Ratio | Compress s (sd) | MiB/s | CPU s | Peak MiB | Extract s (sd) | MiB/s | Peak MiB | Bit-exact |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| packer | Maximum | 706,383 | 24.12% | 4.47 (0.24) | 0.6 | 6.19 | 48 | 0.31 (0.02) | 8.9 | 18 | yes |
-| brotli | tar \| brotli -q 11 -w 24 | 769,539 | 26.28% | 6.26 (0.48) | 0.4 | 6.10 | 48 | 0.04 (0.00) | 78.9 | 15 | yes |
-| 7-Zip | 7z LZMA2 -mx=9 | 777,013 | 26.53% | 0.55 (0.09) | 5.1 | 0.98 | 46 | 0.06 (0.01) | 45.3 | 10 | yes |
-| xz | tar \| xz -6 -T0 | 777,372 | 26.55% | 1.19 (0.11) | 2.4 | 1.17 | 58 | 0.06 (0.00) | 46.0 | 18 | yes |
-| xz | tar \| xz -9 -T0 | 777,372 | 26.55% | 1.13 (0.06) | 2.5 | 1.14 | 106 | 0.06 (0.00) | 47.5 | 18 | yes |
-| 7-Zip | 7z LZMA2 -mx=5 | 784,031 | 26.77% | 0.46 (0.02) | 6.0 | 0.90 | 46 | 0.05 (0.00) | 52.7 | 10 | yes |
-| zstd | tar \| zstd -19 --long=27 -T0 | 797,538 | 27.23% | 1.14 (0.09) | 2.4 | 1.16 | 159 | 0.03 (0.00) | 92.1 | 15 | yes |
-| packer | Balanced | 820,015 | 28.00% | 0.41 (0.32) | 6.9 | 0.23 | 28 | 0.04 (0.01) | 62.1 | 12 | yes |
-| bzip2 | tar \| bzip2 -9 | 840,617 | 28.71% | 0.40 (0.05) | 7.0 | 0.40 | 17 | 0.17 (0.03) | 16.0 | 14 | yes |
-| brotli | tar \| brotli -q 5 -w 24 | 862,433 | 29.45% | 0.13 (0.00) | 21.4 | 0.12 | 22 | 0.03 (0.00) | 86.2 | 15 | yes |
-| zstd | tar \| zstd -3 -T0 | 897,766 | 30.66% | 0.06 (0.01) | 47.4 | 0.05 | 15 | 0.03 (0.00) | 88.2 | 15 | yes |
-| 7-Zip | zip Deflate -mx=9 | 954,043 | 32.58% | 0.97 (0.02) | 2.9 | 3.48 | 53 | 0.04 (0.01) | 64.9 | 6 | yes |
-| 7-Zip | zip Deflate -mx=5 | 961,998 | 32.85% | 0.19 (0.06) | 15.0 | 0.56 | 47 | 0.05 (0.01) | 61.1 | 6 | yes |
-| packer | Fast Extraction | 1,102,378 | 37.64% | 0.31 (0.03) | 8.9 | 0.34 | 28 | 0.02 (0.00) | 120.1 | 9 | yes |
-| packer | Quick | 1,467,486 | 50.11% | 0.10 (0.00) | 27.9 | 0.08 | 15 | 0.02 (0.00) | 120.3 | 9 | yes |
+| packer | Maximum | 706,381 | 24.12% | 9.62 (1.55) | 0.3 | 9.33 | 48 | 1.03 (0.22) | 2.7 | 18 | yes |
+| brotli | tar \| brotli -q 11 -w 24 | 769,539 | 26.28% | 10.28 (0.29) | 0.3 | 8.85 | 48 | 0.06 (0.01) | 43.3 | 15 | yes |
+| 7-Zip | 7z LZMA2 -mx=9 | 777,021 | 26.53% | 1.23 (0.15) | 2.3 | 1.29 | 46 | 0.15 (0.05) | 18.4 | 10 | yes |
+| xz | tar \| xz -6 -T0 | 777,372 | 26.55% | 2.35 (0.25) | 1.2 | 1.83 | 57 | 0.15 (0.03) | 19.0 | 18 | yes |
+| xz | tar \| xz -9 -T0 | 777,372 | 26.55% | 2.30 (0.14) | 1.2 | 1.81 | 106 | 0.16 (0.08) | 17.4 | 18 | yes |
+| 7-Zip | 7z LZMA2 -mx=5 | 784,039 | 26.77% | 0.84 (0.01) | 3.3 | 1.27 | 46 | 0.11 (0.01) | 25.7 | 10 | yes |
+| zstd | tar \| zstd -19 --long=27 -T0 | 797,538 | 27.23% | 2.22 (0.28) | 1.3 | 1.92 | 159 | 0.19 (0.24) | 14.5 | 15 | yes |
+| packer | Balanced | 820,011 | 28.00% | 0.58 (0.29) | 4.8 | 0.38 | 29 | 0.14 (0.09) | 19.9 | 13 | yes |
+| bzip2 | tar \| bzip2 -9 | 840,617 | 28.71% | 0.57 (0.05) | 4.9 | 0.57 | 17 | 0.35 (0.01) | 8.1 | 14 | yes |
+| brotli | tar \| brotli -q 5 -w 24 | 862,433 | 29.45% | 0.24 (0.05) | 11.6 | 0.23 | 22 | 0.09 (0.06) | 31.5 | 14 | yes |
+| zstd | tar \| zstd -3 -T0 | 897,766 | 30.66% | 0.10 (0.01) | 28.6 | 0.10 | 15 | 0.07 (0.01) | 41.9 | 15 | yes |
+| 7-Zip | zip Deflate -mx=9 | 954,043 | 32.58% | 1.52 (0.03) | 1.8 | 3.80 | 53 | 0.10 (0.00) | 28.1 | 6 | yes |
+| 7-Zip | zip Deflate -mx=5 | 961,998 | 32.85% | 0.40 (0.13) | 7.1 | 0.67 | 46 | 0.14 (0.07) | 20.6 | 6 | yes |
+| packer | Fast Extraction | 1,102,374 | 37.64% | 0.79 (0.14) | 3.5 | 0.51 | 28 | 0.24 (0.16) | 11.8 | 10 | yes |
+| packer | Quick | 1,467,482 | 50.11% | 0.27 (0.11) | 10.5 | 0.15 | 15 | 0.18 (0.11) | 15.9 | 10 | yes |
 
 #### sources (2,319 files, 33,283,838 bytes)
 
 | Tool | Setting | Archive bytes | Ratio | Compress s (sd) | MiB/s | CPU s | Peak MiB | Extract s (sd) | MiB/s | Peak MiB | Bit-exact |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| packer | Maximum | 6,387,617 | 19.19% | 109.51 (8.50) | 0.3 | 146.01 | 463 | 3.56 (0.43) | 8.9 | 105 | yes |
-| 7-Zip | 7z LZMA2 -mx=9 | 6,491,842 | 19.50% | 8.71 (0.60) | 3.6 | 13.51 | 335 | 2.65 (0.16) | 12.0 | 40 | yes |
-| 7-Zip | 7z LZMA2 -mx=5 | 6,598,601 | 19.83% | 8.29 (0.80) | 3.8 | 12.36 | 335 | 2.54 (0.30) | 12.5 | 40 | yes |
-| xz | tar \| xz -9 -T0 | 6,611,704 | 19.86% | 16.07 (1.43) | 2.0 | 16.82 | 420 | 1.80 (0.36) | 17.7 | 85 | yes |
-| brotli | tar \| brotli -q 11 -w 24 | 6,616,025 | 19.88% | 83.67 (6.88) | 0.4 | 83.04 | 218 | 1.80 (0.25) | 17.6 | 28 | yes |
-| xz | tar \| xz -6 -T0 | 6,683,992 | 20.08% | 10.81 (0.90) | 2.9 | 16.21 | 236 | 1.84 (0.19) | 17.2 | 63 | yes |
-| zstd | tar \| zstd -19 --long=27 -T0 | 6,824,559 | 20.50% | 16.91 (1.08) | 1.9 | 16.68 | 198 | 1.48 (0.12) | 21.4 | 46 | yes |
-| packer | Balanced | 7,502,100 | 22.54% | 13.18 (1.26) | 2.4 | 18.86 | 152 | 3.56 (0.53) | 8.9 | 65 | yes |
-| brotli | tar \| brotli -q 5 -w 24 | 7,943,338 | 23.87% | 2.00 (0.14) | 15.9 | 1.98 | 67 | 1.55 (0.11) | 20.5 | 29 | yes |
-| bzip2 | tar \| bzip2 -9 | 8,116,192 | 24.38% | 4.65 (0.54) | 6.8 | 4.69 | 18 | 3.44 (0.66) | 9.2 | 14 | yes |
-| zstd | tar \| zstd -3 -T0 | 8,732,244 | 26.24% | 0.95 (0.09) | 33.3 | 1.17 | 49 | 2.02 (0.21) | 15.7 | 15 | yes |
-| packer | Fast Extraction | 10,526,698 | 31.63% | 2.99 (0.38) | 10.6 | 8.44 | 155 | 3.25 (0.38) | 9.8 | 43 | yes |
-| 7-Zip | zip Deflate -mx=9 | 10,648,523 | 31.99% | 6.42 (0.42) | 4.9 | 33.02 | 68 | 2.44 (0.21) | 13.0 | 8 | yes |
-| 7-Zip | zip Deflate -mx=5 | 10,791,675 | 32.42% | 1.10 (0.11) | 28.7 | 5.53 | 59 | 2.64 (0.23) | 12.0 | 8 | yes |
-| packer | Quick | 14,269,833 | 42.87% | 1.65 (0.34) | 19.3 | 1.40 | 68 | 3.51 (0.52) | 9.0 | 52 | yes |
+| packer | Maximum | 6,319,738 | 18.99% | 181.46 (12.22) | 0.2 | 196.49 | 512 | 9.14 (2.76) | 3.5 | 112 | yes |
+| 7-Zip | 7z LZMA2 -mx=9 | 6,493,651 | 19.51% | 14.02 (1.98) | 2.3 | 17.22 | 335 | 8.47 (6.76) | 3.7 | 40 | yes |
+| 7-Zip | 7z LZMA2 -mx=5 | 6,600,406 | 19.83% | 12.02 (1.58) | 2.6 | 14.96 | 335 | 4.37 (0.66) | 7.3 | 40 | yes |
+| xz | tar \| xz -9 -T0 | 6,611,704 | 19.86% | 22.69 (7.83) | 1.4 | 21.18 | 419 | 2.58 (0.51) | 12.3 | 85 | yes |
+| brotli | tar \| brotli -q 11 -w 24 | 6,616,025 | 19.88% | 175.29 (57.42) | 0.2 | 138.92 | 218 | 4.29 (0.45) | 7.4 | 28 | yes |
+| xz | tar \| xz -6 -T0 | 6,683,992 | 20.08% | 17.19 (2.93) | 1.8 | 21.12 | 236 | 3.26 (1.09) | 9.7 | 66 | yes |
+| zstd | tar \| zstd -19 --long=27 -T0 | 6,824,559 | 20.50% | 29.95 (1.53) | 1.1 | 25.01 | 198 | 3.24 (0.81) | 9.8 | 46 | yes |
+| packer | Balanced | 7,506,601 | 22.55% | 36.62 (11.41) | 0.9 | 37.71 | 154 | 9.52 (0.19) | 3.3 | 66 | yes |
+| brotli | tar \| brotli -q 5 -w 24 | 7,943,338 | 23.87% | 4.49 (1.81) | 7.1 | 3.34 | 67 | 4.10 (1.40) | 7.7 | 28 | yes |
+| bzip2 | tar \| bzip2 -9 | 8,116,192 | 24.38% | 8.10 (2.80) | 3.9 | 7.19 | 18 | 6.76 (2.27) | 4.7 | 14 | yes |
+| zstd | tar \| zstd -3 -T0 | 8,732,244 | 26.24% | 1.35 (0.11) | 23.6 | 1.68 | 50 | 3.13 (0.49) | 10.1 | 15 | yes |
+| packer | Fast Extraction | 10,531,018 | 31.64% | 5.41 (0.35) | 5.9 | 9.88 | 160 | 6.78 (0.19) | 4.7 | 45 | yes |
+| 7-Zip | zip Deflate -mx=9 | 10,648,523 | 31.99% | 9.48 (1.15) | 3.3 | 40.71 | 67 | 5.25 (1.86) | 6.0 | 8 | yes |
+| 7-Zip | zip Deflate -mx=5 | 10,791,675 | 32.42% | 1.91 (0.42) | 16.6 | 6.12 | 59 | 4.68 (0.50) | 6.8 | 8 | yes |
+| packer | Quick | 14,274,079 | 42.89% | 11.76 (15.15) | 2.7 | 2.49 | 68 | 9.80 (3.47) | 3.2 | 52 | yes |
 
 ## Where the baselines win
 
 Archive sizes are exact (every run of a row gave the same size); times are
 means of 3 interleaved runs, so differences of less than about two standard
-deviations are not meaningful. **Packer Maximum now produces the smallest
-archive on all five corpora** (`binaries` -1.16% vs `7z -mx=9`, `logs`
--13.99% vs `bzip2 -9` and -20.49% vs `7z -mx=9`, `mixed` -15.60% vs
-`7z -mx=9`, `public-text` -8.21% vs `brotli -q 11` and -9.09% vs `7z -mx=9`,
-`sources` -1.61% vs `7z -mx=9`), thanks to the compact format 1.1 index
-(D-0063), `bcj2-x86` (D-0056), the LZMA SDK encoder (D-0066), PNG scanline
-unfiltering (D-0058/D-0068), Brunsli JPEG repacking, and stream rebuilders.
-The baselines win in speed, small-file extraction time, and extraction memory:
+deviations are not meaningful. **Packer Maximum produces the smallest archive
+on all six corpora** (`silesia` -7.72% vs `7z -mx=9`, `binaries` -0.48% vs
+`7z -mx=9`, `logs` -16.16% vs `bzip2 -9` and -22.50% vs `7z -mx=9`, `mixed`
+-13.28% vs `7z -mx=9`, `public-text` -8.21% vs `brotli -q 11` and -9.09% vs
+`7z -mx=9`, `sources` -2.68% vs `7z -mx=9`), combining format 1.1's compact
+index (D-0063), `bcj2-x86` (D-0056), the LZMA SDK encoder (D-0066), raw LZMA1
+and expanded block filters (D-0086), PNG/raster/JPEG repacking (D-0058/D-0068/D-0087),
+and bit-exact stream rebuilders. The baselines win in speed on most corpora,
+small-file extraction time, and extraction memory:
 
 - **Creation speed at maximum compression.** `7z LZMA2 -mx=9` creates
-  `binaries` 2.8 times faster than Packer Maximum (12.79 s against 36.05 s for
-  1.16% more bytes), `sources` 12.6 times faster (8.71 s against 109.51 s for
-  1.61% more bytes, because Packer evaluates multiple codec contenders,
-  PNG/DEFLATE/XZ stream transforms, and per-item transform guards), and
-  `mixed` 16.4 times faster (2.20 s against 36.16 s for 18.5% more bytes). On
-  `logs` and `public-text`, Packer Maximum is both smaller and faster to
-  create than `7z -mx=9` (`logs`: 8.49 s vs 19.47 s) and `brotli -q 11`
-  (`public-text`: 4.47 s vs 6.26 s).
+  `binaries` 2.9 times faster than Packer Maximum (21.06 s against 61.95 s for
+  0.48% more bytes), `mixed` 10.3 times faster (4.91 s against 50.34 s for
+  15.3% more bytes), and `sources` 12.9 times faster (14.02 s against 181.46 s
+  for 2.75% more bytes, because Packer evaluates multiple codec contenders,
+  stream rebuilders, and per-item transform guards). On `silesia` (119.42 s vs
+  126.54 s) and `logs` (26.18 s vs 36.37 s), Packer Maximum is both smaller
+  and faster to create than `7z -mx=9`; on `public-text`, it is both smaller
+  and slightly faster than `brotli -q 11` (9.62 s vs 10.28 s), while `7z -mx=9`
+  is 7.8 times faster (1.23 s) for 10.0% more bytes.
+- **Extraction speed at maximum compression.** On `silesia`, `7z -mx=9`
+  extracts 4.3 times faster than Packer Maximum (4.31 s vs 18.56 s), and
+  `zstd -19 --long=27` extracts in 1.80 s, because Packer Maximum picks `bsc`
+  and `ppmd` on text/structured blocks where they beat LZMA2 in size at higher
+  decode cost; the same shows up on `logs` (9.40 s vs 0.87 s for `7z -mx=9`).
+  Packer's `Balanced` (2.12 s), `Fast Extraction` (0.45 s), and `Quick`
+  (0.37 s) profiles trade ratio for much faster extraction on `silesia`.
 - **Packer Balanced against slower settings of the baselines.** Balanced
-  favours speed (`zstd` level 9 with a 128 MiB window, D-0076): on `binaries`
-  it beats `xz -6` in size at 7.5 times the speed (12,805,986 bytes in 1.81 s
-  against 14,100,468 in 13.50 s), while slower baselines (`7z -mx=9`, `xz -9`,
-  `zstd -19 --long=27`) are 38-50% smaller in 12-23 s; on `logs` ZIP Deflate
-  `-mx=5` is 6.6% smaller in similar time (6,658,911 bytes in 1.67 s against
-  7,129,909 in 1.77 s); on `mixed` `7z -mx=9` is 1.9% smaller (6,219,908 in
-  2.20 s against 6,337,202 in 3.02 s).
-- **Quick against `zstd -3`.** On every corpus `zstd -3 -T0` makes a
-  smaller archive in less wall time than Packer Quick (which chooses `lz4`
-  level 1 under `maximize_speed`). Quick and Fast Extraction extract faster
-  than `zstd -3` on `binaries` (584 and 501 MiB/s against 320), `logs` (369
-  and 571 MiB/s against 323), `mixed` (257 and 286 MiB/s against 193), and
-  `public-text` (120 MiB/s against 88).
-- **Extracting many small files.** The `sources` corpus (2,319 files)
-  extracts in 3.25-3.56 s across Packer's four profiles (ordered by block via
-  D-0084); `zstd -19 --long=27` takes 1.48 s, `brotli -q 5` 1.55 s, `xz`
-  1.80-1.84 s, `zstd -3` 2.02 s, and `7z` 2.54-2.65 s. Packer
-  writes each file to a temporary name and renames it into place after its
-  digest is verified (D-0018), and writes files on one
-  thread (L-008); the per-file create and rename cost dominates on this
-  host.
-- **Memory.** When creating, Packer Maximum's peak working set is 48-463 MiB
-  on `public-text`, `logs`, `mixed`, and `sources` (comparable to `xz -9` and
-  `7z -mx=9` at 335-420 MiB) and 878 MiB on the 50 MiB `binaries` corpus
-  (BCJ2 + parallel Stage 7 contenders, D-0083). When extracting, Packer
-  Maximum uses 18-171 MiB against at most 18-114 MiB for `xz -9`.
+  favours speed (`zstd` level 9 with a 128 MiB window, D-0076): on `silesia`
+  it compresses 3.5 times faster than `7z -mx=5` (17.53 s vs 61.76 s) and
+  extracts faster (2.12 s vs 2.71 s) while producing a 15.4% larger archive;
+  on `binaries` it runs 4.2 times faster than `xz -6` (4.31 s vs 18.29 s) for
+  11.2% more bytes; on `logs` ZIP Deflate `-mx=5` is 6.6% smaller in similar
+  time (6,658,911 bytes in 3.43 s against 7,129,909 in 3.98 s); on `mixed`
+  `7z -mx=9` is 5.3% smaller in similar time (7,332,635 in 4.91 s against
+  7,739,285 in 5.01 s).
+- **Quick against `zstd -3`.** On every corpus `zstd -3 -T0` makes a smaller
+  archive in less wall time than Packer Quick (which chooses `lz4` level 1
+  under `maximize_speed`). Quick and Fast Extraction extract faster than
+  `zstd -3` on `silesia` (549 and 446 MiB/s against 61), `binaries` (404 and
+  222 MiB/s against 270 for Quick), `logs` (89 and 232 MiB/s against 22), and
+  `mixed` (103 and 100 MiB/s against 21).
+- **Extracting many small files.** The `sources` corpus (2,319 files) extracts
+  in 6.78-9.80 s across Packer's four profiles (ordered by block via D-0084);
+  `xz -9` takes 2.58 s, `zstd -3` 3.13 s, `zstd -19` 3.24 s, and `7z -mx=5`
+  4.37 s. Packer writes each file to a temporary name and renames it into
+  place after its digest is verified (D-0018), and writes files on one thread
+  (L-008); the per-file create and rename cost dominates on this host.
+- **Memory.** On `silesia`, Packer Maximum peaks at 1,840 MiB during creation
+  (less than `7z -mx=9` at 2,088 MiB, more than `xz -9` at 1,090 MiB) and
+  439 MiB during extraction (against 255 MiB for `7z -mx=9` and 331 MiB for
+  `xz -9`). On `binaries` (62.5 MiB), Packer Maximum peaks at 1,174 MiB
+  (BCJ2 + parallel Stage 7 contenders, D-0083) against 634 MiB for `7z -mx=9`.
 
 Packer is smallest where it chooses a method per block, splits executables
-with `bcj2-x86`, or rebuilds embedded streams. On `binaries` (50.0 MiB across
-four executables), `bcj2-x86` plus LZMA2 (`encoder=1`) and cross-file chunk
-deduplication beat `7z LZMA2 -mx=9` by 75,777 bytes. On `logs`, Maximum is
-14.0% smaller than `bzip2 -9` and 20.5% smaller than `7z -mx=9` via `bsc`. On
-`mixed` it is 15.6% smaller than `7z -mx=9` by rebuilding DEFLATE/gzip/XZ/zstd
-streams, splitting TAR/ZIP containers, and repacking JPEGs with Brunsli and
-PNGs with `png-unfilter`. On `public-text` it is 8.2% smaller than
-`brotli -q 11` (PPMd + LZMA2 + Brunsli), and on `sources` it is 1.6% smaller
-than `7z -mx=9`.
+with `bcj2-x86`, or rebuilds embedded streams. On `silesia` (211.9 MB across
+12 heterogeneous files), per-lane routing and adaptive selection over `bsc`,
+`ppmd`, `lzma`/`lzma2`, and `bcj2-x86` beat `7z -mx=9` by 3,758,021 bytes
+(-7.72%). On `binaries` (65.6 MB across four statically linked executables),
+`bcj2-x86` plus LZMA2 (`encoder=1`) and cross-file chunk deduplication beat
+`7z LZMA2 -mx=9` by 39,511 bytes. On `logs`, Maximum is 16.16% smaller than
+`bzip2 -9` and 22.50% smaller than `7z -mx=9`. On `mixed` it is 13.28% smaller
+than `7z -mx=9` by rebuilding DEFLATE/gzip/XZ/zstd streams, splitting TAR/ZIP
+containers, and repacking JPEGs and PNGs. On `public-text` it is 8.21% smaller
+than `brotli -q 11`, and on `sources` it is 2.68% smaller than `7z -mx=9`.
 
 Fairness notes: Packer flushes the finished archive to the device before
 renaming it into place (D-0018), which its creation times include; the
@@ -394,10 +428,10 @@ is the cost of never leaving an incomplete file under its final name
 ## Temporary storage, overhead, and ablation
 
 `packer bench <corpus>/data --ablate all --repeat 3 --deterministic --json`
-with the `623f781` Clang 22.1.3 ThinLTO build, base profile Balanced. `packer
-bench` archives the corpus's `data` directory as one input, so its paths carry
-one more level and its archives are up to 0.11% larger than the rows above.
-"Change" is relative to the reference row.
+with the 0.2.0 (`89e86c7`) Clang 22.1.3 ThinLTO build, base profile Balanced.
+`packer bench` archives the corpus's `data` directory as one input, so its
+paths carry one more level and its archives are up to 0.11% larger than the
+rows above. "Change" is relative to the reference row.
 
 - **Temporary bytes (peak):** the largest size the archive's temporary
   file reached while blocks were written. This is the figure the storage
@@ -410,12 +444,12 @@ one more level and its archives are up to 0.11% larger than the rows above.
 
 | Candidate | Archive bytes | Change | Overhead bytes | Temporary bytes (peak) | Compress s (sd) | Extract s (sd) | Compress peak MiB | Round trip |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| Balanced (reference) | 820,295 | +0.00% | 2,708 | 817,795 | 0.24 (0.01) | 0.03 (0.00) | 23 | yes |
-| Balanced without shared dictionaries | 820,295 | +0.00% | 2,708 | 817,795 | 0.43 (0.31) | 0.03 (0.01) | 21 | yes |
-| Balanced without block filters | 820,295 | +0.00% | 2,708 | 817,795 | 0.21 (0.00) | 0.03 (0.00) | 21 | yes |
-| Balanced without deduplication | 820,455 | +0.02% | 2,376 | 818,287 | 0.22 (0.00) | 0.03 (0.00) | 21 | yes |
-| Balanced without solid blocks (1 MiB blocks) | 826,779 | +0.79% | 2,960 | 824,075 | 0.23 (0.03) | 0.03 (0.00) | 28 | yes |
-| Balanced without stream transforms | 843,329 | +2.81% | 2,606 | 840,931 | 0.18 (0.01) | 0.02 (0.00) | 21 | yes |
+| Balanced (reference) | 820,441 | +0.00% | 2,854 | 817,795 | 0.49 (0.29) | 0.05 (0.01) | 24 | yes |
+| Balanced without shared dictionaries | 820,441 | +0.00% | 2,854 | 817,795 | 0.44 (0.11) | 0.06 (0.02) | 21 | yes |
+| Balanced without block filters | 820,441 | +0.00% | 2,854 | 817,795 | 0.57 (0.37) | 0.06 (0.01) | 16 | yes |
+| Balanced without deduplication | 820,593 | +0.02% | 2,514 | 818,287 | 0.42 (0.10) | 0.08 (0.03) | 21 | yes |
+| Balanced without solid blocks (1 MiB blocks) | 826,923 | +0.79% | 3,104 | 824,075 | 0.83 (0.04) | 0.07 (0.02) | 30 | yes |
+| Balanced without stream transforms | 843,475 | +2.81% | 2,752 | 840,931 | 0.33 (0.03) | 0.05 (0.05) | 21 | yes |
 
 delta coding: already off in Balanced
 
@@ -423,25 +457,25 @@ delta coding: already off in Balanced
 
 | Candidate | Archive bytes | Change | Overhead bytes | Temporary bytes (peak) | Compress s (sd) | Extract s (sd) | Compress peak MiB | Round trip |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| Balanced without deduplication | 7,469,955 | -0.54% | 244,348 | 7,225,911 | 12.27 (0.24) | 3.31 (0.51) | 146 | yes |
-| Balanced (reference) | 7,510,584 | +0.00% | 248,278 | 7,262,610 | 12.38 (0.11) | 3.11 (0.43) | 148 | yes |
-| Balanced without shared dictionaries | 7,510,586 | +0.00% | 248,280 | 7,262,610 | 12.29 (0.17) | 3.11 (0.40) | 147 | yes |
-| Balanced without block filters | 7,570,091 | +0.79% | 248,302 | 7,322,093 | 11.96 (0.09) | 2.79 (0.03) | 144 | yes |
-| Balanced without stream transforms | 7,791,229 | +3.74% | 244,080 | 7,547,453 | 2.60 (0.36) | 2.55 (0.21) | 94 | yes |
-| Balanced without solid blocks (1 MiB blocks) | 8,279,564 | +10.24% | 259,300 | 8,022,776 | 12.43 (0.08) | 2.92 (0.10) | 86 | yes |
+| Balanced without deduplication | 7,478,782 | -0.54% | 252,936 | 7,226,150 | 26.67 (2.93) | 6.04 (0.60) | 149 | yes |
+| Balanced (reference) | 7,519,187 | +0.00% | 256,760 | 7,262,731 | 37.39 (25.66) | 6.85 (2.05) | 151 | yes |
+| Balanced without shared dictionaries | 7,519,237 | +0.00% | 256,810 | 7,262,731 | 25.08 (2.30) | 5.68 (0.16) | 149 | yes |
+| Balanced without block filters | 7,578,694 | +0.79% | 256,784 | 7,322,214 | 24.80 (0.55) | 5.74 (0.48) | 145 | yes |
+| Balanced without stream transforms | 7,800,005 | +3.73% | 252,856 | 7,547,453 | 2.97 (0.15) | 5.49 (0.42) | 96 | yes |
+| Balanced without solid blocks (1 MiB blocks) | 8,287,346 | +10.22% | 267,424 | 8,022,434 | 26.91 (1.09) | 5.02 (0.07) | 60 | yes |
 
 delta coding: already off in Balanced
 
-#### binaries (4 files, 49,984,512 bytes; base profile Balanced)
+#### binaries (4 files, 65,566,720 bytes; base profile Balanced)
 
 | Candidate | Archive bytes | Change | Overhead bytes | Temporary bytes (peak) | Compress s (sd) | Extract s (sd) | Compress peak MiB | Round trip |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| Balanced (reference) | 12,806,260 | +0.00% | 11,284 | 12,795,136 | 1.98 (0.37) | 0.19 (0.04) | 172 | yes |
-| Balanced without shared dictionaries | 12,806,260 | +0.00% | 11,284 | 12,795,136 | 1.91 (0.27) | 0.15 (0.00) | 163 | yes |
-| Balanced without stream transforms | 12,806,260 | +0.00% | 11,284 | 12,795,136 | 1.66 (0.00) | 0.16 (0.01) | 170 | yes |
-| Balanced without block filters | 12,939,175 | +1.04% | 11,260 | 12,928,075 | 1.86 (0.37) | 0.12 (0.01) | 139 | yes |
-| Balanced without deduplication | 15,579,146 | +21.65% | 1,522 | 15,577,784 | 1.73 (0.09) | 0.13 (0.02) | 161 | yes |
-| Balanced without solid blocks (1 MiB blocks) | 16,030,335 | +25.18% | 17,722 | 16,014,885 | 2.30 (0.19) | 0.07 (0.00) | 132 | yes |
+| Balanced (reference) | 21,122,817 | +0.00% | 12,536 | 21,110,441 | 3.79 (0.63) | 0.25 (0.03) | 228 | yes |
+| Balanced without shared dictionaries | 21,122,817 | +0.00% | 12,536 | 21,110,441 | 2.88 (0.27) | 0.23 (0.02) | 224 | yes |
+| Balanced without stream transforms | 21,122,817 | +0.00% | 12,536 | 21,110,441 | 3.55 (0.09) | 0.23 (0.03) | 225 | yes |
+| Balanced without block filters | 22,193,363 | +5.07% | 12,508 | 22,181,015 | 3.54 (0.05) | 0.20 (0.01) | 165 | yes |
+| Balanced without solid blocks (1 MiB blocks) | 22,298,896 | +5.57% | 21,434 | 22,280,406 | 6.55 (0.07) | 0.14 (0.03) | 135 | yes |
+| Balanced without deduplication | 22,434,878 | +6.21% | 1,662 | 22,433,376 | 3.60 (0.10) | 0.29 (0.02) | 202 | yes |
 
 delta coding: already off in Balanced
 
@@ -449,46 +483,45 @@ delta coding: already off in Balanced
 
 | Candidate | Archive bytes | Change | Overhead bytes | Temporary bytes (peak) | Compress s (sd) | Extract s (sd) | Compress peak MiB | Round trip |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| Balanced without solid blocks (1 MiB blocks) | 6,931,576 | -2.79% | 6,240 | 6,926,984 | 0.92 (0.02) | 0.05 (0.01) | 101 | yes |
-| Balanced (reference) | 7,130,177 | +0.00% | 1,468 | 7,128,869 | 1.64 (0.04) | 0.11 (0.00) | 100 | yes |
-| Balanced without deduplication | 7,130,177 | +0.00% | 1,468 | 7,128,869 | 1.60 (0.07) | 0.11 (0.01) | 97 | yes |
-| Balanced without shared dictionaries | 7,130,177 | +0.00% | 1,468 | 7,128,869 | 1.63 (0.04) | 0.09 (0.01) | 98 | yes |
-| Balanced without block filters | 7,130,177 | +0.00% | 1,468 | 7,128,869 | 1.71 (0.05) | 0.11 (0.01) | 98 | yes |
-| Balanced without stream transforms | 7,130,177 | +0.00% | 1,468 | 7,128,869 | 1.70 (0.08) | 0.11 (0.01) | 97 | yes |
+| Balanced without solid blocks (1 MiB blocks) | 6,931,710 | -2.79% | 6,374 | 6,926,984 | 5.21 (0.30) | 0.07 (0.00) | 99 | yes |
+| Balanced (reference) | 7,130,317 | +0.00% | 1,608 | 7,128,869 | 2.03 (0.21) | 0.12 (0.00) | 100 | yes |
+| Balanced without deduplication | 7,130,317 | +0.00% | 1,608 | 7,128,869 | 2.00 (0.14) | 0.15 (0.01) | 97 | yes |
+| Balanced without shared dictionaries | 7,130,317 | +0.00% | 1,608 | 7,128,869 | 2.14 (0.21) | 0.15 (0.03) | 98 | yes |
+| Balanced without block filters | 7,130,317 | +0.00% | 1,608 | 7,128,869 | 1.97 (0.19) | 0.15 (0.00) | 98 | yes |
+| Balanced without stream transforms | 7,130,317 | +0.00% | 1,608 | 7,128,869 | 1.88 (0.09) | 0.14 (0.02) | 98 | yes |
 
 delta coding: already off in Balanced
 
-#### mixed (16 files, 13,256,929 bytes; base profile Balanced)
+#### mixed (16 files, 17,041,121 bytes; base profile Balanced)
 
 | Candidate | Archive bytes | Change | Overhead bytes | Temporary bytes (peak) | Compress s (sd) | Extract s (sd) | Compress peak MiB | Round trip |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| Balanced without deduplication | 6,336,298 | -0.02% | 7,152 | 6,329,402 | 2.29 (0.03) | 0.48 (0.02) | 86 | yes |
-| Balanced (reference) | 6,337,496 | +0.00% | 8,478 | 6,329,274 | 2.28 (0.03) | 0.46 (0.02) | 89 | yes |
-| Balanced without shared dictionaries | 6,337,498 | +0.00% | 8,480 | 6,329,274 | 2.31 (0.04) | 0.47 (0.01) | 86 | yes |
-| Balanced without block filters | 6,474,419 | +2.16% | 8,454 | 6,466,221 | 2.44 (0.30) | 0.48 (0.00) | 74 | yes |
-| Balanced without solid blocks (1 MiB blocks) | 6,534,919 | +3.12% | 11,496 | 6,524,591 | 2.94 (0.01) | 0.46 (0.02) | 67 | yes |
-| Balanced without stream transforms | 6,898,784 | +8.86% | 2,990 | 6,896,050 | 0.64 (0.01) | 0.04 (0.00) | 43 | yes |
+| Balanced without deduplication | 7,738,531 | -0.02% | 7,340 | 7,731,447 | 3.54 (0.12) | 0.58 (0.03) | 96 | yes |
+| Balanced (reference) | 7,739,725 | +0.00% | 8,662 | 7,731,319 | 3.35 (0.09) | 0.55 (0.01) | 100 | yes |
+| Balanced without shared dictionaries | 7,739,725 | +0.00% | 8,662 | 7,731,319 | 3.39 (0.12) | 0.60 (0.05) | 99 | yes |
+| Balanced without block filters | 7,926,785 | +2.42% | 8,646 | 7,918,395 | 10.01 (4.48) | 1.53 (0.55) | 85 | yes |
+| Balanced without solid blocks (1 MiB blocks) | 8,042,279 | +3.91% | 12,332 | 8,031,307 | 12.33 (1.62) | 0.59 (0.01) | 82 | yes |
+| Balanced without stream transforms | 8,301,025 | +7.25% | 3,186 | 8,298,095 | 1.87 (0.49) | 0.16 (0.09) | 56 | yes |
 
 delta coding: already off in Balanced
 
-- **Deduplication** saves 21.7% on `binaries`, whose four executables share
-  library code. On `sources` the archive is 0.54% smaller without it (and
-  0.02% on `mixed`). This is the case L-022 records: a repeat beyond the
-  shortest history among the enabled codecs becomes a chunk reference
-  even where the codec that wins the block would have matched it.
-- **Solid blocks** save 25.2% on `binaries` (aided by `codecs.zstd.window_log=27`,
-  D-0076) and 10.2% on `sources`. On `logs`, 1 MiB blocks are 2.79% smaller
-  and create in 0.92 s against 1.64 s.
-- **Block filters** (x86 BCJ on executable data) save 1.0% on `binaries`,
-  2.2% on `mixed`, and 0.8% on `sources`.
-- **Stream transforms** save 8.9% on `mixed`, 3.7% on `sources`, and 2.8% on
-  `public-text`. They cost time: on `mixed` 2.28 s against 0.64 s to create
-  and 0.46 s against 0.04 s to extract; on `sources` 12.38 s against 2.60 s
+- **Deduplication** saves 6.21% on `binaries` (where the four larger 0.2.0
+  executables share library code). On `sources` the archive is 0.54% smaller
+  without it (and 0.02% on `mixed`). This is the case L-022 records: a repeat
+  beyond the shortest history among the enabled codecs becomes a chunk
+  reference even where the codec that wins the block would have matched it.
+- **Solid blocks** save 5.57% on `binaries` (aided by `codecs.zstd.window_log=27`,
+  D-0076), 10.22% on `sources`, and 3.91% on `mixed`. On `logs`, 1 MiB blocks
+  are 2.79% smaller.
+- **Block filters** (x86 BCJ on executable data) save 5.07% on `binaries`,
+  2.42% on `mixed`, and 0.79% on `sources`.
+- **Stream transforms** save 7.25% on `mixed`, 3.73% on `sources`, and 2.81%
+  on `public-text`. They cost time: on `mixed` 3.35 s against 1.87 s to create
+  and 0.55 s against 0.16 s to extract; on `sources` 37.39 s against 2.97 s
   to create.
-- **Shared dictionaries** made no difference larger than 2 bytes on these
+- **Shared dictionaries** made no difference larger than 50 bytes on these
   corpora, and **delta coding** is already off in Balanced.
-- **Overhead on sources.** Format 1.1's compact index (D-0063) cuts the
-  overhead on `sources` (2,319 files) to 248,278 bytes (3.3% of the archive,
-  two copies of ~124 KB each, down from 410,358 bytes / 5.5% in format 1.0),
-  storing a 32-byte BLAKE3 digest once per distinct single-chunk or derived
-  file stream.
+- **Overhead on sources.** Format 1.1's compact index (D-0063) keeps overhead
+  on `sources` (2,319 files) at 256,760 bytes (3.4% of the archive, two copies
+  of ~128 KB each, down from 410,358 bytes / 5.5% in format 1.0), storing a
+  32-byte BLAKE3 digest once per distinct single-chunk or derived file stream.
