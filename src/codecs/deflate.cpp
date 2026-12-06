@@ -5,7 +5,6 @@
 #include "registry/method_ids.hpp"
 
 #include <libdeflate.h>
-
 #include <limits>
 #include <memory>
 
@@ -15,7 +14,8 @@ namespace {
 constexpr ParamSpec kParams[] = {
     {.key = "level",
      .label = "Level",
-     .help = "0 = stored blocks, 1-9 = zlib-like levels, 10-12 = optimal parsing (much slower, slightly smaller).",
+     .help = "0 = stored blocks, 1-9 = zlib-like levels, 10-12 = optimal parsing (much slower, slightly "
+             "smaller).",
      .min = 0,
      .max = 12,
      .def = 6,
@@ -44,7 +44,8 @@ public:
             .license = "MIT",
             .tier = Tier::core,
             .params = kParams,
-            .speed_note = "fast decode (~1 GB/s); encode from hundreds of MB/s (level 1) to a few MB/s (level 12)",
+            .speed_note =
+                "fast decode (~1 GB/s); encode from hundreds of MB/s (level 1) to a few MB/s (level 12)",
             .memory_note = "decoder: 32 KiB window plus tables (~10 KiB)",
             .suitable_for = "maximum decoder compatibility; text and structured data",
             .decoder_note = "raw DEFLATE (RFC 1951); every inflater reads the payload",
@@ -55,27 +56,39 @@ public:
     }
 
     Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::invalid_argument, "deflate: dictionaries are not supported");
-        std::unique_ptr<libdeflate_compressor, CompressorDeleter> c(libdeflate_alloc_compressor(static_cast<int>(p[0])));
-        if (!c) return make_error(ErrorCode::out_of_memory, "deflate: cannot create compressor");
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::invalid_argument, "deflate: dictionaries are not supported");
+        std::unique_ptr<libdeflate_compressor, CompressorDeleter> c(
+            libdeflate_alloc_compressor(static_cast<int>(p[0])));
+        if (!c)
+            return make_error(ErrorCode::out_of_memory, "deflate: cannot create compressor");
         Bytes out(libdeflate_deflate_compress_bound(c.get(), in.size()));
-        const std::size_t n = libdeflate_deflate_compress(c.get(), in.data(), in.size(), out.data(), out.size());
-        if (n == 0) return make_error(ErrorCode::internal, "deflate: compression failed");
+        const std::size_t n =
+            libdeflate_deflate_compress(c.get(), in.data(), in.size(), out.data(), out.size());
+        if (n == 0)
+            return make_error(ErrorCode::internal, "deflate: compression failed");
         out.resize(n);
         return out;
     }
 
-    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues&, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::corrupt, "deflate: unexpected dictionary reference");
+    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues&,
+                  const BlockContext& ctx) const override {
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::corrupt, "deflate: unexpected dictionary reference");
         std::unique_ptr<libdeflate_decompressor, DecompressorDeleter> d(libdeflate_alloc_decompressor());
-        if (!d) return make_error(ErrorCode::out_of_memory, "deflate: cannot create decompressor");
+        if (!d)
+            return make_error(ErrorCode::out_of_memory, "deflate: cannot create decompressor");
         std::size_t used = 0, produced = 0;
-        const auto r =
-            libdeflate_deflate_decompress_ex(d.get(), in.data(), in.size(), out.data(), out.size(), &used, &produced);
-        if (r == LIBDEFLATE_INSUFFICIENT_SPACE) return make_error(ErrorCode::corrupt, "deflate: stream larger than the recorded size");
-        if (r != LIBDEFLATE_SUCCESS) return make_error(ErrorCode::corrupt, "deflate: malformed stream");
-        if (produced != out.size()) return make_error(ErrorCode::corrupt, "deflate: stream smaller than the recorded size");
-        if (used != in.size()) return make_error(ErrorCode::corrupt, "deflate: trailing data after the stream");
+        const auto r = libdeflate_deflate_decompress_ex(d.get(), in.data(), in.size(), out.data(), out.size(),
+                                                        &used, &produced);
+        if (r == LIBDEFLATE_INSUFFICIENT_SPACE)
+            return make_error(ErrorCode::corrupt, "deflate: stream larger than the recorded size");
+        if (r != LIBDEFLATE_SUCCESS)
+            return make_error(ErrorCode::corrupt, "deflate: malformed stream");
+        if (produced != out.size())
+            return make_error(ErrorCode::corrupt, "deflate: stream smaller than the recorded size");
+        if (used != in.size())
+            return make_error(ErrorCode::corrupt, "deflate: trailing data after the stream");
         return {};
     }
 

@@ -6,13 +6,10 @@
 // are the residual and the concatenated decompressed data; its parameters are
 // the frame table (docs/format/methods.md). Method version 1 is bound to
 // zstd 1.6.0.
-#include "transforms/transforms.hpp"
-
 #include "core/checked.hpp"
 #include "core/serialize.hpp"
 #include "registry/method_ids.hpp"
-
-#include <zstd.h>
+#include "transforms/transforms.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <vector>
+#include <zstd.h>
 
 namespace packer::transforms {
 namespace {
@@ -61,9 +59,12 @@ struct ZstdParams {
 
 bool valid_params(const ZstdParams& p, std::uint16_t method_version = 2) {
     const std::uint8_t mask = method_version == 1 ? f_known_v1_mask : f_known_v2_mask;
-    if (p.level < 1 || p.level > 22 || (p.flags & ~mask) != 0) return false;
-    if ((p.flags & f_one_shot) != 0 && (p.flags & f_content_size) == 0) return false;
-    if (p.flags & f_custom_wlog) return p.window_log >= 10 && p.window_log <= 29;
+    if (p.level < 1 || p.level > 22 || (p.flags & ~mask) != 0)
+        return false;
+    if ((p.flags & f_one_shot) != 0 && (p.flags & f_content_size) == 0)
+        return false;
+    if (p.flags & f_custom_wlog)
+        return p.window_log >= 10 && p.window_log <= 29;
     return p.window_log == 0;
 }
 
@@ -87,18 +88,23 @@ bool frame_magic(ByteSpan in, std::size_t pos) {
 
 std::optional<Unpacked> decompress_one(ByteSpan in, std::uint64_t max_out, std::uint64_t& produced) {
     ZSTD_FrameHeader zfh{};
-    const std::size_t hr = ZSTD_getFrameHeader(&zfh, in.data(), std::min<std::size_t>(in.size(), ZSTD_FRAMEHEADERSIZE_MAX));
-    if (hr != 0 || zfh.frameType != ZSTD_frame || zfh.dictID != 0 || zfh.windowSize > kMaxWindow) return std::nullopt;
-    if (zfh.frameContentSize != ZSTD_CONTENTSIZE_UNKNOWN && zfh.frameContentSize > max_out) return std::nullopt;
+    const std::size_t hr =
+        ZSTD_getFrameHeader(&zfh, in.data(), std::min<std::size_t>(in.size(), ZSTD_FRAMEHEADERSIZE_MAX));
+    if (hr != 0 || zfh.frameType != ZSTD_frame || zfh.dictID != 0 || zfh.windowSize > kMaxWindow)
+        return std::nullopt;
+    if (zfh.frameContentSize != ZSTD_CONTENTSIZE_UNKNOWN && zfh.frameContentSize > max_out)
+        return std::nullopt;
 
     std::unique_ptr<ZSTD_DCtx, DCtxDeleter> d(ZSTD_createDCtx());
-    if (!d) return std::nullopt;
+    if (!d)
+        return std::nullopt;
     (void)ZSTD_DCtx_setParameter(d.get(), ZSTD_d_windowLogMax, 29);
 
     Unpacked r;
     const std::uint8_t fhd = in[4];
     const bool has_fcs = (fhd >> 6) != 0 || ((fhd >> 5) & 1) != 0;
-    r.hdr_flags = static_cast<std::uint8_t>((zfh.checksumFlag ? f_checksum : 0) | (has_fcs ? f_content_size : 0));
+    r.hdr_flags =
+        static_cast<std::uint8_t>((zfh.checksumFlag ? f_checksum : 0) | (has_fcs ? f_content_size : 0));
     if (zfh.windowSize >= (1ull << 10) && zfh.windowSize <= (1ull << 29))
         r.hdr_wlog = static_cast<std::uint8_t>(std::bit_width(zfh.windowSize - 1));
     if (zfh.frameContentSize != ZSTD_CONTENTSIZE_UNKNOWN)
@@ -132,20 +138,27 @@ std::optional<Unpacked> decompress_one(ByteSpan in, std::uint64_t max_out, std::
 
 template <typename Sink>
 bool run_zstd(ByteSpan data, const ZstdParams& p, Sink&& sink) {
-    if (!valid_params(p)) return false;
+    if (!valid_params(p))
+        return false;
     std::unique_ptr<ZSTD_CCtx, CCtxDeleter> c(ZSTD_createCCtx());
-    if (!c) return false;
-    if (ZSTD_isError(ZSTD_CCtx_setParameter(c.get(), ZSTD_c_compressionLevel, p.level))) return false;
+    if (!c)
+        return false;
+    if (ZSTD_isError(ZSTD_CCtx_setParameter(c.get(), ZSTD_c_compressionLevel, p.level)))
+        return false;
     if ((p.flags & f_custom_wlog) &&
         ZSTD_isError(ZSTD_CCtx_setParameter(c.get(), ZSTD_c_windowLog, static_cast<int>(p.window_log))))
         return false;
-    if ((p.flags & f_ldm) && ZSTD_isError(ZSTD_CCtx_setParameter(c.get(), ZSTD_c_enableLongDistanceMatching, 1)))
+    if ((p.flags & f_ldm) &&
+        ZSTD_isError(ZSTD_CCtx_setParameter(c.get(), ZSTD_c_enableLongDistanceMatching, 1)))
         return false;
-    if (ZSTD_isError(ZSTD_CCtx_setParameter(c.get(), ZSTD_c_checksumFlag, (p.flags & f_checksum) ? 1 : 0))) return false;
-    if (ZSTD_isError(ZSTD_CCtx_setParameter(c.get(), ZSTD_c_contentSizeFlag, (p.flags & f_content_size) ? 1 : 0)))
+    if (ZSTD_isError(ZSTD_CCtx_setParameter(c.get(), ZSTD_c_checksumFlag, (p.flags & f_checksum) ? 1 : 0)))
+        return false;
+    if (ZSTD_isError(
+            ZSTD_CCtx_setParameter(c.get(), ZSTD_c_contentSizeFlag, (p.flags & f_content_size) ? 1 : 0)))
         return false;
     if (p.flags & (f_one_shot | f_content_size)) {
-        if (ZSTD_isError(ZSTD_CCtx_setPledgedSrcSize(c.get(), data.size()))) return false;
+        if (ZSTD_isError(ZSTD_CCtx_setPledgedSrcSize(c.get(), data.size())))
+            return false;
     }
 
     std::array<std::uint8_t, kChunk> buf;
@@ -157,22 +170,30 @@ bool run_zstd(ByteSpan data, const ZstdParams& p, Sink&& sink) {
         // Feed in 128 KiB steps when streaming without one-shot pledged mode,
         // matching ZSTD_compressStream / CLI streaming chunking; one-shot feeds all at once.
         ZSTD_inBuffer step = ib;
-        if (!(p.flags & f_one_shot) && step.size - step.pos > (128u << 10)) step.size = step.pos + (128u << 10);
+        if (!(p.flags & f_one_shot) && step.size - step.pos > (128u << 10))
+            step.size = step.pos + (128u << 10);
         const ZSTD_EndDirective step_mode = (step.size == ib.size) ? ZSTD_e_end : mode;
         const std::size_t rem = ZSTD_compressStream2(c.get(), &ob, &step, step_mode);
         ib.pos = step.pos;
-        if (ZSTD_isError(rem)) return false;
-        if (ob.pos && !sink(ByteSpan(buf.data(), ob.pos))) return false;
-        if (step_mode == ZSTD_e_end && rem == 0) return true;
+        if (ZSTD_isError(rem))
+            return false;
+        if (ob.pos && !sink(ByteSpan(buf.data(), ob.pos)))
+            return false;
+        if (step_mode == ZSTD_e_end && rem == 0)
+            return true;
     }
 }
 
-bool reproduces(ByteSpan data, ByteSpan body, const ZstdParams& p, const std::function<bool()>& give_up = {}) {
-    if (give_up && give_up()) return false;
+bool reproduces(ByteSpan data, ByteSpan body, const ZstdParams& p,
+                const std::function<bool()>& give_up = {}) {
+    if (give_up && give_up())
+        return false;
     std::size_t pos = 0;
     const bool done = run_zstd(data, p, [&](ByteSpan out) {
-        if (give_up && give_up()) return false;
-        if (out.size() > body.size() - pos || std::memcmp(out.data(), body.data() + pos, out.size()) != 0) return false;
+        if (give_up && give_up())
+            return false;
+        if (out.size() > body.size() - pos || std::memcmp(out.data(), body.data() + pos, out.size()) != 0)
+            return false;
         pos += out.size();
         return true;
     });
@@ -181,13 +202,16 @@ bool reproduces(ByteSpan data, ByteSpan body, const ZstdParams& p, const std::fu
 
 std::vector<ZstdParams> search_order(std::uint8_t hdr_flags, std::uint8_t hdr_wlog,
                                      const std::optional<ZstdParams>& last) {
-    static constexpr int kLevels[] = {3, 1, 6, 9, 19, 5, 12, 15, 2, 4, 7, 8, 10, 11, 13, 14, 16, 17, 18, 20, 21, 22};
+    static constexpr int kLevels[] = {3, 1,  6,  9,  19, 5,  12, 15, 2,  4,  7,
+                                      8, 10, 11, 13, 14, 16, 17, 18, 20, 21, 22};
     std::vector<ZstdParams> v;
     const bool has_fcs = (hdr_flags & f_content_size) != 0;
     auto push = [&](ZstdParams p) {
-        if (std::find_if(v.begin(), v.end(), [&](const ZstdParams& q) { return q == p; }) == v.end()) v.push_back(p);
+        if (std::find_if(v.begin(), v.end(), [&](const ZstdParams& q) { return q == p; }) == v.end())
+            v.push_back(p);
     };
-    if (last && (last->flags & (f_checksum | f_content_size)) == hdr_flags) push(*last);
+    if (last && (last->flags & (f_checksum | f_content_size)) == hdr_flags)
+        push(*last);
     for (const int lv : kLevels) {
         if (has_fcs) {
             push({lv, static_cast<std::uint8_t>(hdr_flags | f_one_shot), 0});
@@ -222,16 +246,20 @@ class Finder {
 public:
     Finder(ByteSpan in, const TransformContext& ctx)
         : in_(in), ctx_(ctx), threads_(std::max(1u, ctx.threads)) {
-        budget_ = ctx.max_expansion > in.size() ? ctx.max_expansion - in.size() : (ctx.max_expansion ? 0 : ~0ull);
+        budget_ =
+            ctx.max_expansion > in.size() ? ctx.max_expansion - in.size() : (ctx.max_expansion ? 0 : ~0ull);
     }
 
     void run() {
         for (std::size_t pos = 0; pos + 8 <= in_.size() && streams.size() < kMaxStreams;) {
-            if (ctx_.expired()) return;
+            if (ctx_.expired())
+                return;
             const void* m = std::memchr(in_.data() + pos, 0x28, in_.size() - pos);
-            if (!m) return;
+            if (!m)
+                return;
             pos = static_cast<std::size_t>(static_cast<const std::uint8_t*>(m) - in_.data());
-            if (pos + 8 > in_.size()) return;
+            if (pos + 8 > in_.size())
+                return;
             if (!frame_magic(in_, pos)) {
                 ++pos;
                 continue;
@@ -245,14 +273,16 @@ public:
             }
             const ByteSpan body = in_.subspan(pos, u->body);
             if (body.size() >= kMinBody && table_bytes_ + 38 <= kMaxParams) {
-                if (const auto p = first_match(search_order(u->hdr_flags, u->hdr_wlog, last_), u->data, body)) {
+                if (const auto p =
+                        first_match(search_order(u->hdr_flags, u->hdr_wlog, last_), u->data, body)) {
                     last_ = *p;
                     table_bytes_ += 38;
                     streams.push_back({pos, body.size(), *p, std::move(u->data)});
                     pos += u->body;
                     continue;
                 }
-                if (!ctx_.expired()) ++unmatched;
+                if (!ctx_.expired())
+                    ++unmatched;
             }
             pos += u->body;
         }
@@ -262,26 +292,35 @@ public:
     std::size_t unmatched = 0;
 
 private:
-    std::optional<ZstdParams> first_match(const std::vector<ZstdParams>& order, ByteSpan data, ByteSpan body) const {
-        if (order.empty() || ctx_.expired()) return std::nullopt;
-        if (reproduces(data, body, order[0], [&] { return ctx_.expired(); })) return order[0];
+    std::optional<ZstdParams> first_match(const std::vector<ZstdParams>& order, ByteSpan data,
+                                          ByteSpan body) const {
+        if (order.empty() || ctx_.expired())
+            return std::nullopt;
+        if (reproduces(data, body, order[0], [&] { return ctx_.expired(); }))
+            return order[0];
         std::atomic<std::size_t> found = order.size();
         for (std::size_t next = 1; next < order.size() && found == order.size();) {
-            if (ctx_.expired()) return std::nullopt;
+            if (ctx_.expired())
+                return std::nullopt;
             const std::size_t n = std::min<std::size_t>(threads_, order.size() - next);
             auto try_one = [&, next](std::size_t k) {
                 const std::size_t i = next + k;
-                if (!reproduces(data, body, order[i], [&] { return found < i || ctx_.expired(); })) return;
+                if (!reproduces(data, body, order[i], [&] { return found < i || ctx_.expired(); }))
+                    return;
                 std::size_t f = found;
-                while (i < f && !found.compare_exchange_weak(f, i)) {}
+                while (i < f && !found.compare_exchange_weak(f, i)) {
+                }
             };
             std::vector<std::future<void>> fs;
-            for (std::size_t k = 1; k < n; ++k) fs.push_back(std::async(std::launch::async, try_one, k));
+            for (std::size_t k = 1; k < n; ++k)
+                fs.push_back(std::async(std::launch::async, try_one, k));
             try_one(0);
-            for (auto& f : fs) f.get();
+            for (auto& f : fs)
+                f.get();
             next += n;
         }
-        if (found == order.size() || ctx_.expired()) return std::nullopt;
+        if (found == order.size() || ctx_.expired())
+            return std::nullopt;
         return order[found];
     }
 
@@ -312,7 +351,8 @@ public:
                            "inverse: one zstd encode per frame";
             m.memory_note = "whole stream in memory: input, residual, and decompressed data";
             m.suitable_for = ".zst, .tar.zst, ZIP method 93, Parquet/Arrow, and embedded zstd asset frames";
-            m.decoder_note = "re-runs the pinned zstd " ZSTD_VERSION_STRING " compressor; frame table in docs/format/methods.md";
+            m.decoder_note = "re-runs the pinned zstd " ZSTD_VERSION_STRING
+                             " compressor; frame table in docs/format/methods.md";
             m.whole_buffer = true;
             m.safe_for_untrusted = true;
             m.pinned_encoder = true;
@@ -323,12 +363,16 @@ public:
         return i;
     }
 
-    Result<std::optional<TransformOutput>> forward(ByteSpan input, const TransformContext& ctx) const override {
-        if (input.size() > info().max_input) return std::optional<TransformOutput>{};
+    Result<std::optional<TransformOutput>> forward(ByteSpan input,
+                                                   const TransformContext& ctx) const override {
+        if (input.size() > info().max_input)
+            return std::optional<TransformOutput>{};
         Finder f(input, ctx);
         f.run();
-        if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
-        if (f.streams.empty()) return std::optional<TransformOutput>{};
+        if (ctx.stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
+        if (f.streams.empty())
+            return std::optional<TransformOutput>{};
         TransformOutput out;
         Writer w;
         w.varint(f.streams.size());
@@ -339,7 +383,8 @@ public:
             starts.push_back(data.size());
             w.u8(static_cast<std::uint8_t>(s.p.level));
             w.u8(s.p.flags);
-            if (s.p.flags & f_custom_wlog) w.u8(s.p.window_log);
+            if (s.p.flags & f_custom_wlog)
+                w.u8(s.p.window_log);
             w.varint(s.data.size());
             w.varint(s.offset - at);
             w.varint(s.length);
@@ -359,25 +404,31 @@ public:
         out.params = w.take();
         out.parts.push_back(std::move(residual));
         out.parts.push_back(std::move(data));
-        if (starts.size() > 1) out.part_boundaries = {{}, std::move(starts)};
+        if (starts.size() > 1)
+            out.part_boundaries = {{}, std::move(starts)};
         return std::optional<TransformOutput>(std::move(out));
     }
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "zstd-rebuild: " + what); };
-        if (parts.size() != 2) return corrupt("expected 2 parts");
+        auto corrupt = [](std::string what) {
+            return make_error(ErrorCode::corrupt, "zstd-rebuild: " + what);
+        };
+        if (parts.size() != 2)
+            return corrupt("expected 2 parts");
         const ByteSpan residual = parts[0], data = parts[1];
         Reader r(params, "zstd-rebuild parameters");
         PACKER_TRY_ASSIGN(const std::uint64_t count, r.varint_max(kMaxStreams, "frame count"));
-        if (count == 0) return corrupt("empty frame table");
+        if (count == 0)
+            return corrupt("empty frame table");
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
         std::uint64_t rp = 0, dp = 0, total_win = 0;
         const std::uint64_t max_total_win = std::max<std::uint64_t>(512ull << 20, data.size() * 64);
         const std::uint16_t ver = ctx.method_version == 0 ? 2 : ctx.method_version;
         for (std::uint64_t i = 0; i < count; ++i) {
-            if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+            if (ctx.stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
             PACKER_TRY_ASSIGN(const std::uint8_t level, r.u8());
             PACKER_TRY_ASSIGN(const std::uint8_t flags, r.u8());
             std::uint8_t wlog = 0;
@@ -388,33 +439,44 @@ public:
             PACKER_TRY_ASSIGN(const std::uint64_t gap, r.varint());
             PACKER_TRY_ASSIGN(const std::uint64_t clen, r.varint());
             const ZstdParams p{level, flags, wlog};
-            if (!valid_params(p, ver)) return corrupt("invalid zstd parameters");
-            const std::uint64_t win_cost = 1ull << (wlog ? std::min<std::uint8_t>(wlog, 27) : (level >= 20 ? 25u : 23u));
-            if (win_cost > max_total_win - total_win) return corrupt("cumulative zstd window budget exceeded");
+            if (!valid_params(p, ver))
+                return corrupt("invalid zstd parameters");
+            const std::uint64_t win_cost =
+                1ull << (wlog ? std::min<std::uint8_t>(wlog, 27) : (level >= 20 ? 25u : 23u));
+            if (win_cost > max_total_win - total_win)
+                return corrupt("cumulative zstd window budget exceeded");
             total_win += win_cost;
-            if (gap > residual.size() - rp) return corrupt("residual gap out of range");
-            if (ulen > data.size() - dp) return corrupt("decompressed length out of range");
+            if (gap > residual.size() - rp)
+                return corrupt("residual gap out of range");
+            if (ulen > data.size() - dp)
+                return corrupt("decompressed length out of range");
             if (clen == 0 || gap > expected_size - out.size() || clen > expected_size - out.size() - gap)
                 return corrupt("rebuilt size exceeds the recorded size");
             out.insert(out.end(), residual.begin() + static_cast<std::ptrdiff_t>(rp),
                        residual.begin() + static_cast<std::ptrdiff_t>(rp + gap));
             rp += gap;
             std::uint64_t written = 0;
-            const bool ok = run_zstd(data.subspan(static_cast<std::size_t>(dp), static_cast<std::size_t>(ulen)), p,
-                                     [&](ByteSpan chunk) {
-                                         if (ctx.stop.stop_requested() || chunk.size() > clen - written) return false;
-                                         out.insert(out.end(), chunk.begin(), chunk.end());
-                                         written += chunk.size();
-                                         return true;
-                                     });
-            if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
-            if (!ok || written != clen) return corrupt("re-compressed size differs from the recorded length");
+            const bool ok =
+                run_zstd(data.subspan(static_cast<std::size_t>(dp), static_cast<std::size_t>(ulen)), p,
+                         [&](ByteSpan chunk) {
+                             if (ctx.stop.stop_requested() || chunk.size() > clen - written)
+                                 return false;
+                             out.insert(out.end(), chunk.begin(), chunk.end());
+                             written += chunk.size();
+                             return true;
+                         });
+            if (ctx.stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
+            if (!ok || written != clen)
+                return corrupt("re-compressed size differs from the recorded length");
             dp += ulen;
         }
         PACKER_TRY_STATUS(r.expect_end());
-        if (dp != data.size()) return corrupt("unused bytes in the decompressed part");
+        if (dp != data.size())
+            return corrupt("unused bytes in the decompressed part");
         const std::uint64_t tail = residual.size() - rp;
-        if (tail != expected_size - out.size()) return corrupt("output size differs from the recorded size");
+        if (tail != expected_size - out.size())
+            return corrupt("output size differs from the recorded size");
         out.insert(out.end(), residual.begin() + static_cast<std::ptrdiff_t>(rp), residual.end());
         return out;
     }
@@ -431,7 +493,8 @@ Result<Bytes> pinned_zstd_frame(ByteSpan data, int level, bool content_size, boo
     const ZstdParams p{level, static_cast<std::uint8_t>((checksum ? f_checksum : 0) |
                                                         (content_size ? f_content_size : 0) |
                                                         (one_shot && content_size ? f_one_shot : 0))};
-    if (!valid_params(p)) return make_error(ErrorCode::invalid_argument, "invalid zstd frame parameters");
+    if (!valid_params(p))
+        return make_error(ErrorCode::invalid_argument, "invalid zstd frame parameters");
     Bytes out;
     out.reserve(ZSTD_compressBound(data.size()));
     if (!run_zstd(data, p, [&](ByteSpan chunk) {
@@ -443,22 +506,28 @@ Result<Bytes> pinned_zstd_frame(ByteSpan data, int level, bool content_size, boo
 }
 
 std::optional<Bytes> zstd_reencode(ByteSpan input, std::uint64_t max_decompressed) {
-    if (!frame_magic(input, 0)) return std::nullopt;
+    if (!frame_magic(input, 0))
+        return std::nullopt;
     std::uint64_t produced = 0;
     const auto u = decompress_one(input, max_decompressed, produced);
-    if (!u || u->body != input.size()) return std::nullopt; // must be a single complete frame with no trailing bytes
-    const ZstdParams p{3, static_cast<std::uint8_t>((u->hdr_flags & f_checksum) | f_content_size | f_one_shot)};
+    if (!u || u->body != input.size())
+        return std::nullopt; // must be a single complete frame with no trailing bytes
+    const ZstdParams p{3,
+                       static_cast<std::uint8_t>((u->hdr_flags & f_checksum) | f_content_size | f_one_shot)};
     Bytes out;
     out.reserve(ZSTD_compressBound(u->data.size()));
     const bool ok = run_zstd(u->data, p, [&](ByteSpan chunk) {
         out.insert(out.end(), chunk.begin(), chunk.end());
         return true;
     });
-    if (!ok) return std::nullopt;
-    if (out.size() == input.size() && std::memcmp(out.data(), input.data(), out.size()) == 0) return std::nullopt;
+    if (!ok)
+        return std::nullopt;
+    if (out.size() == input.size() && std::memcmp(out.data(), input.data(), out.size()) == 0)
+        return std::nullopt;
     std::uint64_t check_prod = 0;
     const auto again = decompress_one(out, max_decompressed, check_prod);
-    if (!again || again->body != out.size() || again->data != u->data) return std::nullopt;
+    if (!again || again->body != out.size() || again->data != u->data)
+        return std::nullopt;
     return out;
 }
 

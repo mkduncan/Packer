@@ -6,9 +6,8 @@
 #include "filesystem/file.hpp"
 #include "registry/method_ids.hpp"
 
-#include <gtest/gtest.h>
-
 #include <filesystem>
+#include <gtest/gtest.h>
 #include <random>
 
 using namespace packer;
@@ -37,26 +36,30 @@ private:
 Bytes pattern(std::size_t n, std::uint32_t seed) {
     Bytes b(n);
     std::mt19937 g(seed);
-    for (auto& x : b) x = static_cast<std::uint8_t>(g());
+    for (auto& x : b)
+        x = static_cast<std::uint8_t>(g());
     return b;
 }
 
 std::array<std::uint8_t, 16> fixed_uuid() {
     std::array<std::uint8_t, 16> u{};
-    for (int i = 0; i < 16; ++i) u[i] = static_cast<std::uint8_t>(0xA0 + i);
+    for (int i = 0; i < 16; ++i)
+        u[i] = static_cast<std::uint8_t>(0xA0 + i);
     return u;
 }
 
 // Writes an archive holding `files` with the store codec, packing all file
 // contents into blocks of at most `block_size` bytes, each file one stream.
-Result<std::uint64_t> write_archive(const stdfs::path& path, const std::vector<Bytes>& files, std::size_t block_size,
-                                    WriterOptions opts = {}) {
-    if (!opts.uuid) opts.uuid = fixed_uuid();
+Result<std::uint64_t> write_archive(const stdfs::path& path, const std::vector<Bytes>& files,
+                                    std::size_t block_size, WriterOptions opts = {}) {
+    if (!opts.uuid)
+        opts.uuid = fixed_uuid();
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(path, opts));
     Bytes block;
     std::vector<ChunkDesc> pending;
     auto flush = [&]() -> Status {
-        if (block.empty()) return {};
+        if (block.empty())
+            return {};
         const StageSpec spec{&codecs::store(), {}};
         PACKER_TRY_ASSIGN(EncodedBlock eb, encode_block(block, std::span(&spec, 1), {}));
         PACKER_TRY_ASSIGN(const std::uint64_t id, w.add_block(eb));
@@ -85,9 +88,11 @@ Result<std::uint64_t> write_archive(const stdfs::path& path, const std::vector<B
             pending.push_back(c);
             ++count;
             off += take;
-            if (block.size() == block_size) PACKER_TRY_STATUS(flush());
+            if (block.size() == block_size)
+                PACKER_TRY_STATUS(flush());
         }
-        if (count) s.chunks.push_back({first_chunk, count});
+        if (count)
+            s.chunks.push_back({first_chunk, count});
         w.index().streams.push_back(s);
         Entry e;
         e.name = "file" + std::to_string(f);
@@ -102,7 +107,8 @@ Result<std::uint64_t> write_archive(const stdfs::path& path, const std::vector<B
 }
 
 std::vector<Bytes> sample_files() {
-    return {pattern(0, 1), pattern(1, 2), pattern(1000, 3), pattern(70000, 4), pattern(5, 5), pattern(200000, 6)};
+    return {pattern(0, 1),     pattern(1, 2), pattern(1000, 3),
+            pattern(70000, 4), pattern(5, 5), pattern(200000, 6)};
 }
 
 void expect_restores(ArchiveReader& r, const std::vector<Bytes>& files) {
@@ -262,12 +268,13 @@ TEST(Archive, AbandonedWriterLeavesNothing) {
 TEST(Archive, LeftoverTemporariesAreRemovedUnlessInUseOrUnrelated) {
     TempDir dir;
     const auto touch = [&](const std::string& name) {
-        ASSERT_TRUE(fs::write_file_atomic(dir.path() / name, as_bytes(std::string_view("x")), false).has_value());
+        ASSERT_TRUE(
+            fs::write_file_atomic(dir.path() / name, as_bytes(std::string_view("x")), false).has_value());
     };
-    touch("a.pkra.0123456789ab.packer-tmp");    // left by a killed run
-    touch("other.pkra.0123456789ab.packer-tmp"); // another output's
-    touch("a.pkra.0123.packer-tmp");             // not a temporary name
-    touch("a.pkra.ABCDEF012345.packer-tmp");     // not a temporary name (upper case)
+    touch("a.pkra.0123456789ab.packer-tmp");                            // left by a killed run
+    touch("other.pkra.0123456789ab.packer-tmp");                        // another output's
+    touch("a.pkra.0123.packer-tmp");                                    // not a temporary name
+    touch("a.pkra.ABCDEF012345.packer-tmp");                            // not a temporary name (upper case)
     auto open = fs::OutputFile::create_temp_for(dir.path() / "a.pkra"); // a running writer's
     ASSERT_TRUE(open.has_value());
 
@@ -321,7 +328,8 @@ TEST(Archive, DetectsTruncationAndAppendedData) {
     const auto path = dir.path() / "a.pkra";
     ASSERT_TRUE(write_archive(path, sample_files(), 65536).has_value());
     const Bytes bytes = read_all(path);
-    for (std::size_t cut : {std::size_t{1}, std::size_t{63}, std::size_t{64}, std::size_t{1000}, bytes.size() / 2}) {
+    for (std::size_t cut :
+         {std::size_t{1}, std::size_t{63}, std::size_t{64}, std::size_t{1000}, bytes.size() / 2}) {
         write_all(path, Bytes(bytes.begin(), bytes.end() - static_cast<std::ptrdiff_t>(cut)));
         EXPECT_FALSE(ArchiveReader::open(path).has_value()) << "truncated by " << cut;
     }
@@ -432,19 +440,25 @@ TEST(Archive, DecodingAheadGivesTheSameBytesAndErrorsInAnyOrder) {
     {
         auto r = ArchiveReader::open(path);
         ASSERT_TRUE(r.has_value());
-        for (const auto& e : r->index().entries) streams.push_back(e.stream);
+        for (const auto& e : r->index().entries)
+            streams.push_back(e.stream);
         std::vector<std::uint64_t> expect(blocks);
-        for (std::uint64_t i = 0; i < blocks; ++i) expect[i] = i;
+        for (std::uint64_t i = 0; i < blocks; ++i)
+            expect[i] = i;
         EXPECT_EQ(r->read_order(streams), expect) << "first use, in reading order";
     }
-    auto outcome = [](Result<Bytes> b) { return b ? std::string(b->begin(), b->end()) : "error: " + b.error().message; };
+    auto outcome = [](Result<Bytes> b) {
+        return b ? std::string(b->begin(), b->end()) : "error: " + b.error().message;
+    };
     std::vector<std::string> on_demand;
     {
         auto r = ArchiveReader::open(path);
         ASSERT_TRUE(r.has_value());
-        for (const auto s : streams) on_demand.push_back(outcome(r->stream_bytes(s)));
+        for (const auto s : streams)
+            on_demand.push_back(outcome(r->stream_bytes(s)));
     }
-    ASSERT_TRUE(on_demand[3].starts_with("error: block 7: payload checksum mismatch")) << on_demand[3].substr(0, 80);
+    ASSERT_TRUE(on_demand[3].starts_with("error: block 7: payload checksum mismatch"))
+        << on_demand[3].substr(0, 80);
     for (const std::uint64_t budget : {std::uint64_t{1}, std::uint64_t{20000}, std::uint64_t{1} << 30}) {
         for (const bool reverse : {false, true}) {
             auto r = ArchiveReader::open(path);
@@ -462,13 +476,17 @@ TEST(Archive, DecodingAheadGivesTheSameBytesAndErrorsInAnyOrder) {
     auto r = ArchiveReader::open(path);
     ASSERT_TRUE(r.has_value());
     r->decode_ahead(r->read_order(streams), 3, 1 << 20);
-    for (const std::uint64_t b : {std::uint64_t{30}, std::uint64_t{2}, std::uint64_t{7}, std::uint64_t{31}, std::uint64_t{0}}) {
+    for (const std::uint64_t b :
+         {std::uint64_t{30}, std::uint64_t{2}, std::uint64_t{7}, std::uint64_t{31}, std::uint64_t{0}}) {
         auto plain = ArchiveReader::open(path);
         ASSERT_TRUE(plain.has_value());
         const auto want = plain->block(b);
         const auto have = r->block(b);
         ASSERT_EQ(want.has_value(), have.has_value()) << "block " << b;
-        if (want) { EXPECT_EQ(**want, **have) << "block " << b; }
-        else { EXPECT_EQ(want.error().message, have.error().message); }
+        if (want) {
+            EXPECT_EQ(**want, **have) << "block " << b;
+        } else {
+            EXPECT_EQ(want.error().message, have.error().message);
+        }
     }
 }

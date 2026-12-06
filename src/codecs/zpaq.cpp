@@ -12,10 +12,9 @@
 #include "codecs/codecs.hpp"
 #include "registry/method_ids.hpp"
 
-#include <libzpaq.h>
-
 #include <algorithm>
 #include <iterator>
+#include <libzpaq.h>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -24,7 +23,9 @@
 
 // libzpaq reports every error (malformed input included) through this hook,
 // which must not return; the adapter catches the exception.
-void libzpaq::error(const char* msg) { throw std::runtime_error(msg); }
+void libzpaq::error(const char* msg) {
+    throw std::runtime_error(msg);
+}
 
 namespace packer::codecs {
 namespace {
@@ -32,8 +33,9 @@ namespace {
 constexpr ParamSpec kParams[] = {
     {.key = "level",
      .label = "Level",
-     .help = "1-5: 1-2 are LZ77 (fast decode), 3 is LZ77 with a small context model, 4-5 use increasingly large "
-             "context-mixing models (slow in both directions, best ratio).",
+     .help =
+         "1-5: 1-2 are LZ77 (fast decode), 3 is LZ77 with a small context model, 4-5 use increasingly large "
+         "context-mixing models (slow in both directions, best ratio).",
      .min = 1,
      .max = 5,
      .def = 3,
@@ -49,10 +51,14 @@ constexpr std::uint8_t kBlockStart[] = {0x37, 0x6b, 0x53, 0x74, 0xa0, 0x31, 0x83
 std::uint64_t level_memory(std::int64_t level, std::uint64_t block_arg) {
     switch (level) {
     case 1:
-    case 2: return 3 * block_arg + (8u << 20);
-    case 3: return 6 * block_arg + (16u << 20);
-    case 4: return 10 * block_arg + (64u << 20);
-    default: return 16 * block_arg + (256u << 20);
+    case 2:
+        return 3 * block_arg + (8u << 20);
+    case 3:
+        return 6 * block_arg + (16u << 20);
+    case 4:
+        return 10 * block_arg + (64u << 20);
+    default:
+        return 16 * block_arg + (256u << 20);
     }
 }
 
@@ -60,7 +66,8 @@ std::uint64_t level_memory(std::int64_t level, std::uint64_t block_arg) {
 // length): the smallest N1 with 2^N1 MiB - 4096 bytes >= the input.
 int block_arg_log(std::uint64_t raw_size) {
     int n = 0;
-    while (n < 11 && ((1ull << (20 + n)) - 4096) < raw_size) ++n;
+    while (n < 11 && ((1ull << (20 + n)) - 4096) < raw_size)
+        ++n;
     return n;
 }
 
@@ -73,17 +80,24 @@ std::string method_for(std::int64_t level, int a) {
     const std::string hash = "," + std::to_string(19 + a + (a <= 6));
     const std::string sa = "," + std::to_string(21 + a);
     switch (level) {
-    case 1: return x + ",1,5,0,3" + hash;
-    case 2: return x + ",1,4,0,7" + sa + ",1";
-    case 3: return x + ",2,12,0,7" + sa + ",1c0,0,511i2";
-    case 4: return x + ",0ci1,1,1,1,2am";
-    default: return x + ",0w1i1c256ci1,1,1,1,1,1,2ac0,2,0,255i1c0,3,0,0,255i1c0,4,0,0,0,255i1mm16ts19t0";
+    case 1:
+        return x + ",1,5,0,3" + hash;
+    case 2:
+        return x + ",1,4,0,7" + sa + ",1";
+    case 3:
+        return x + ",2,12,0,7" + sa + ",1c0,0,511i2";
+    case 4:
+        return x + ",0ci1,1,1,1,2am";
+    default:
+        return x + ",0w1i1c256ci1,1,1,1,1,1,2ac0,2,0,255i1c0,3,0,0,255i1c0,4,0,0,0,255i1mm16ts19t0";
     }
 }
 
 // Bytes the model may decode before postprocessing: LZ77 codes and the BWT
 // stream are at most slightly larger than the output.
-std::uint64_t max_model_bytes(std::uint64_t raw_size) { return 2 * raw_size + (64u << 10); }
+std::uint64_t max_model_bytes(std::uint64_t raw_size) {
+    return 2 * raw_size + (64u << 10);
+}
 
 class SpanReader final : public libzpaq::Reader {
 public:
@@ -100,7 +114,8 @@ class SpanWriter final : public libzpaq::Writer {
 public:
     explicit SpanWriter(MutableByteSpan s) : s_(s) {}
     void put(int c) override {
-        if (pos_ == s_.size()) throw std::length_error("output larger than the recorded size");
+        if (pos_ == s_.size())
+            throw std::length_error("output larger than the recorded size");
         s_[pos_++] = static_cast<std::uint8_t>(c);
     }
     [[nodiscard]] std::size_t position() const { return pos_; }
@@ -148,7 +163,8 @@ const Programs& reference_programs(std::int64_t level, int a) {
     static std::mutex mu;
     static std::map<std::pair<std::int64_t, int>, Programs> cache;
     const std::lock_guard lock(mu);
-    if (auto it = cache.find({level, a}); it != cache.end()) return it->second;
+    if (auto it = cache.find({level, a}); it != cache.end())
+        return it->second;
     libzpaq::StringBuffer in(1);
     in.put('a');
     BytesWriter block;
@@ -156,9 +172,11 @@ const Programs& reference_programs(std::int64_t level, int a) {
     SpanReader r(block.out);
     libzpaq::Decompresser d;
     d.setInput(&r);
-    if (!d.findBlock()) throw std::runtime_error("reference block not found");
+    if (!d.findBlock())
+        throw std::runtime_error("reference block not found");
     Programs p = header_programs(d);
-    if (!d.findFilename()) throw std::runtime_error("reference segment not found");
+    if (!d.findFilename())
+        throw std::runtime_error("reference segment not found");
     d.readComment();
     NullWriter sink;
     d.setOutput(&sink);
@@ -193,11 +211,14 @@ public:
     }
 
     Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::invalid_argument, "zpaq: dictionaries are not supported");
-        if (in.size() > info().max_input) return make_error(ErrorCode::limit_exceeded, "zpaq: block too large");
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::invalid_argument, "zpaq: dictionaries are not supported");
+        if (in.size() > info().max_input)
+            return make_error(ErrorCode::limit_exceeded, "zpaq: block too large");
         try {
             libzpaq::StringBuffer sb(in.size());
-            if (!in.empty()) sb.write(reinterpret_cast<const char*>(in.data()), static_cast<int>(in.size()));
+            if (!in.empty())
+                sb.write(reinterpret_cast<const char*>(in.data()), static_cast<int>(in.size()));
             const std::string method = method_for(p[0], block_arg_log(in.size()));
             BytesWriter w;
             libzpaq::compressBlock(&sb, &w, method.c_str(), nullptr, nullptr, false);
@@ -209,11 +230,14 @@ public:
         }
     }
 
-    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::corrupt, "zpaq: unexpected dictionary reference");
+    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p,
+                  const BlockContext& ctx) const override {
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::corrupt, "zpaq: unexpected dictionary reference");
         // The block must start at offset 0 (libzpaq would otherwise scan past
         // leading bytes for the next locator tag).
-        if (in.size() < sizeof kBlockStart || !std::equal(std::begin(kBlockStart), std::end(kBlockStart), in.begin()))
+        if (in.size() < sizeof kBlockStart ||
+            !std::equal(std::begin(kBlockStart), std::end(kBlockStart), in.begin()))
             return make_error(ErrorCode::corrupt, "zpaq: not a ZPAQ block");
         try {
             const Programs& expected = reference_programs(p[0], block_arg_log(out.size()));
@@ -222,12 +246,14 @@ public:
             libzpaq::Decompresser d;
             d.setInput(&r);
             double mem = 0;
-            if (!d.findBlock(&mem)) return make_error(ErrorCode::corrupt, "zpaq: no block");
+            if (!d.findBlock(&mem))
+                return make_error(ErrorCode::corrupt, "zpaq: no block");
             if (mem < 0 || mem > static_cast<double>(decode_memory(p, out.size()) - out.size()))
                 return make_error(ErrorCode::corrupt, "zpaq: block model needs more memory than recorded");
             if (header_programs(d).hcomp != expected.hcomp)
                 return make_error(ErrorCode::corrupt, "zpaq: block model differs from the recorded level");
-            if (!d.findFilename()) return make_error(ErrorCode::corrupt, "zpaq: block has no segment");
+            if (!d.findFilename())
+                return make_error(ErrorCode::corrupt, "zpaq: block has no segment");
             d.readComment();
             d.setOutput(&w);
             (void)d.decompress(0); // loads PCOMP without running it on data
@@ -237,14 +263,17 @@ public:
             // output before postprocessing stays bounded.
             std::uint64_t decoded = 0;
             while (d.decompress(1 << 16)) {
-                if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+                if (ctx.stop.stop_requested())
+                    return make_error(ErrorCode::cancelled, "cancelled");
                 decoded += 1u << 16;
                 if (decoded > max_model_bytes(out.size()))
                     return make_error(ErrorCode::corrupt, "zpaq: block decodes to more data than recorded");
             }
             d.readSegmentEnd();
-            if (d.findFilename()) return make_error(ErrorCode::corrupt, "zpaq: more than one segment");
-            if (w.position() != out.size()) return make_error(ErrorCode::corrupt, "zpaq: block smaller than the recorded size");
+            if (d.findFilename())
+                return make_error(ErrorCode::corrupt, "zpaq: more than one segment");
+            if (w.position() != out.size())
+                return make_error(ErrorCode::corrupt, "zpaq: block smaller than the recorded size");
             // The decoder reads ahead; what it has buffered but not used is trailing data.
             if (r.position() - static_cast<std::size_t>(d.buffered()) != in.size())
                 return make_error(ErrorCode::corrupt, "zpaq: trailing data after the block");
@@ -257,7 +286,9 @@ public:
     }
 
     // Matches reach back over the whole block.
-    std::uint64_t dictionary_size(const ParamValues&, std::uint64_t raw_size) const override { return raw_size; }
+    std::uint64_t dictionary_size(const ParamValues&, std::uint64_t raw_size) const override {
+        return raw_size;
+    }
 
     std::uint64_t decode_memory(const ParamValues& p, std::uint64_t raw_size) const override {
         return raw_size + level_memory(p[0], 1ull << (20 + block_arg_log(raw_size)));

@@ -58,14 +58,14 @@ struct CreateReport {
     // Items exclusion rules and --exclude patterns left out (Section 15.5); a
     // directory is listed once, with nothing below it read.
     std::vector<fs::ScanExclusion> excluded;
-    std::vector<std::string> methods; // "zstd(level=9) x12"
-    std::vector<BlockDecision> decisions; // why each block got its representation (archive order)
+    std::vector<std::string> methods;        // "zstd(level=9) x12"
+    std::vector<BlockDecision> decisions;    // why each block got its representation (archive order)
     std::vector<TransformRecord> transforms; // streams a stream transform was tried on
-    std::string objective;                // objective name and its cost model
-    std::optional<double> target_ratio;   // optimization.target_archive_ratio
+    std::string objective;                   // objective name and its cost model
+    std::optional<double> target_ratio;      // optimization.target_archive_ratio
     bool target_met = true;
-    std::vector<std::string> notes;       // optimizer and budget notes
-    std::vector<fs::Leftover> leftovers;  // temporary files a killed earlier run left for this archive
+    std::vector<std::string> notes;      // optimizer and budget notes
+    std::vector<fs::Leftover> leftovers; // temporary files a killed earlier run left for this archive
     // Deduplication (D-0034): chunk references resolved to chunks already in
     // the archive, and streams stored once for several entries or parts.
     struct Dedup {
@@ -91,7 +91,8 @@ struct CreateReport {
     } deltas;
 };
 
-Result<CreateReport> create_archive(const CreateOptions& options, Progress& progress, std::stop_token stop = {});
+Result<CreateReport> create_archive(const CreateOptions& options, Progress& progress,
+                                    std::stop_token stop = {});
 
 // Effective worker count for a profile (resources.max_threads, 0 = hardware).
 unsigned effective_threads(const config::Profile& p, unsigned requested) noexcept;

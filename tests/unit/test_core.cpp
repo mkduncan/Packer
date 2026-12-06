@@ -2,14 +2,13 @@
 #include "core/error.hpp"
 #include "core/hash.hpp"
 #include "core/notices.hpp"
-#include "core/system_info.hpp"
 #include "core/serialize.hpp"
+#include "core/system_info.hpp"
 #include "core/unicode.hpp"
-
-#include <gtest/gtest.h>
 
 #include <algorithm>
 #include <chrono>
+#include <gtest/gtest.h>
 #include <limits>
 #include <thread>
 
@@ -21,10 +20,14 @@ using namespace packer;
 using namespace packer::unicode;
 
 TEST(Serialize, VarintRoundTripAndMinimality) {
-    const std::uint64_t values[] = {0, 1, 127, 128, 300, 16383, 16384, (1ull << 32) - 1, 1ull << 32,
-                                    std::numeric_limits<std::uint64_t>::max()};
+    const std::uint64_t values[] = {0,          1,
+                                    127,        128,
+                                    300,        16383,
+                                    16384,      (1ull << 32) - 1,
+                                    1ull << 32, std::numeric_limits<std::uint64_t>::max()};
     Writer w;
-    for (auto v : values) w.varint(v);
+    for (auto v : values)
+        w.varint(v);
     Reader r(w.data());
     for (auto v : values) {
         auto got = r.varint();
@@ -48,10 +51,16 @@ TEST(Serialize, RejectsNonMinimalOverflowAndTruncatedVarints) {
 }
 
 TEST(Serialize, SignedZigZag) {
-    const std::int64_t values[] = {0, -1, 1, -64, 64, std::numeric_limits<std::int64_t>::min(),
+    const std::int64_t values[] = {0,
+                                   -1,
+                                   1,
+                                   -64,
+                                   64,
+                                   std::numeric_limits<std::int64_t>::min(),
                                    std::numeric_limits<std::int64_t>::max()};
     Writer w;
-    for (auto v : values) w.svarint(v);
+    for (auto v : values)
+        w.svarint(v);
     Reader r(w.data());
     for (auto v : values) {
         auto got = r.svarint();
@@ -94,12 +103,14 @@ TEST(Hash, KnownVectors) {
     // XXH3-64 of the empty input with seed 0.
     EXPECT_EQ(xxh3_64({}), 0x2D06800538D394C2ull);
     const std::string abc = "abc";
-    EXPECT_EQ(to_hex(Blake3::hash(as_bytes(abc))), "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
+    EXPECT_EQ(to_hex(Blake3::hash(as_bytes(abc))),
+              "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
 }
 
 TEST(Hash, IncrementalMatchesOneShot) {
     Bytes data(100000);
-    for (std::size_t i = 0; i < data.size(); ++i) data[i] = static_cast<std::uint8_t>(i * 131 + (i >> 7));
+    for (std::size_t i = 0; i < data.size(); ++i)
+        data[i] = static_cast<std::uint8_t>(i * 131 + (i >> 7));
     Blake3 h;
     for (std::size_t off = 0; off < data.size(); off += 977)
         h.update(ByteSpan(data).subspan(off, std::min<std::size_t>(977, data.size() - off)));
@@ -148,15 +159,16 @@ TEST(Notices, ListEveryLinkedLibraryWithItsLicenseText) {
     const std::string_view text = notices::third_party_notices();
     ASSERT_FALSE(text.empty());
     EXPECT_TRUE(text.starts_with("Third-party notices for "));
-    const char* libraries[] = {"zstd",   "lz4",     "brotli", "xz",      "libdeflate", "zlib",   "snappy",
-                               "libbsc", "bzip2",   "lzmasdk", "zpaq",   "brunsli",    "zopfli", "lzfse",
-                               "kanzi",  "flac",    "blake3",  "xxhash",  "nlohmann_json"};
+    const char* libraries[] = {"zstd",   "lz4",   "brotli",  "xz",     "libdeflate",   "zlib",   "snappy",
+                               "libbsc", "bzip2", "lzmasdk", "zpaq",   "brunsli",      "zopfli", "lzfse",
+                               "kanzi",  "flac",  "blake3",  "xxhash", "nlohmann_json"};
     for (const char* name : libraries) {
         SCOPED_TRACE(name);
         const auto at = text.find(std::string("\n==== ") + name + " ");
         ASSERT_NE(at, std::string_view::npos);
         const auto next = text.find("\n==== ", at + 1);
-        const std::string_view section = text.substr(at, next == std::string_view::npos ? std::string_view::npos : next - at);
+        const std::string_view section =
+            text.substr(at, next == std::string_view::npos ? std::string_view::npos : next - at);
         // Heading, homepage, purpose, blank line, then the license text.
         EXPECT_NE(section.find("\nUsed for: "), std::string_view::npos);
         EXPECT_GT(section.size(), 300u);
@@ -177,7 +189,8 @@ TEST(SystemInfo, DescribesTheHostAndThisProcess) {
     volatile std::uint64_t x = 0;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     while (sysinfo::process_cpu_seconds() <= before && std::chrono::steady_clock::now() < deadline) {
-        for (std::uint64_t i = 0; i < 10'000'000; ++i) x = x + i;
+        for (std::uint64_t i = 0; i < 10'000'000; ++i)
+            x = x + i;
     }
     EXPECT_GT(sysinfo::process_cpu_seconds(), before);
 }
@@ -194,7 +207,8 @@ TEST(SystemInfo, BackgroundPriorityModesAndProcessorFeatures) {
 #if defined(_WIN32)
     const HANDLE self = GetCurrentProcess();
     EXPECT_EQ(GetPriorityClass(self), static_cast<DWORD>(BELOW_NORMAL_PRIORITY_CLASS));
-    EXPECT_EQ(GetThreadPriority(GetCurrentThread()), THREAD_PRIORITY_HIGHEST); // the calling thread stays at 8
+    EXPECT_EQ(GetThreadPriority(GetCurrentThread()),
+              THREAD_PRIORITY_HIGHEST); // the calling thread stays at 8
     std::thread([] { EXPECT_EQ(GetThreadPriority(GetCurrentThread()), THREAD_PRIORITY_NORMAL); }).join(); // 6
     ASSERT_TRUE(sysinfo::set_process_priority(sysinfo::Priority::normal));
     EXPECT_EQ(GetPriorityClass(self), static_cast<DWORD>(NORMAL_PRIORITY_CLASS));

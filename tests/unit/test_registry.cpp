@@ -2,7 +2,6 @@
 #include "registry/registry.hpp"
 
 #include <gtest/gtest.h>
-
 #include <set>
 
 using namespace packer;
@@ -70,7 +69,14 @@ constexpr std::string_view kChoices[] = {"fast", "normal", "best"};
 constexpr ParamSpec kSpecs[] = {
     {.key = "level", .label = "Level", .help = "", .min = -5, .max = 22, .def = 3, .stored = true},
     {.key = "threads", .label = "Threads", .help = "", .min = 0, .max = 256, .def = 0, .stored = false},
-    {.key = "mode", .label = "Mode", .help = "", .min = 0, .max = 2, .def = 1, .stored = true, .choices = kChoices},
+    {.key = "mode",
+     .label = "Mode",
+     .help = "",
+     .min = 0,
+     .max = 2,
+     .def = 1,
+     .stored = true,
+     .choices = kChoices},
 };
 MethodInfo test_info() {
     MethodInfo i;

@@ -13,10 +13,9 @@
 #include "transforms/transforms.hpp"
 
 #include <bzlib.h>
-#include <gtest/gtest.h>
-
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <string>
 
@@ -25,17 +24,21 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-const StreamTransform& tf() { return transforms::bzip2_rebuild(); }
+const StreamTransform& tf() {
+    return transforms::bzip2_rebuild();
+}
 
 Bytes text(std::size_t n, std::uint32_t seed) {
-    static const char* words[] = {"river ", "stone ", "cloud ", "maple ", "ember ", "harbor ", "quiet ", "lantern "};
+    static const char* words[] = {"river ", "stone ",  "cloud ", "maple ",
+                                  "ember ", "harbor ", "quiet ", "lantern "};
     Bytes out;
     std::uint32_t s = seed;
     while (out.size() < n) {
         s = s * 1103515245u + 12345u;
         const std::string_view w = words[(s >> 16) & 7];
         out.insert(out.end(), w.begin(), w.end());
-        if (((s >> 8) & 15) == 0) out.push_back('\n');
+        if (((s >> 8) & 15) == 0)
+            out.push_back('\n');
     }
     out.resize(n);
     return out;
@@ -62,9 +65,11 @@ Bytes flushed(const Bytes& data) {
     const std::size_t half = data.size() / 2;
     s.next_in = const_cast<char*>(reinterpret_cast<const char*>(data.data()));
     s.avail_in = static_cast<unsigned>(half);
-    while (BZ2_bzCompress(&s, BZ_FLUSH) == BZ_FLUSH_OK) {}
+    while (BZ2_bzCompress(&s, BZ_FLUSH) == BZ_FLUSH_OK) {
+    }
     s.avail_in = static_cast<unsigned>(data.size() - half);
-    while (BZ2_bzCompress(&s, BZ_FINISH) == BZ_FINISH_OK) {}
+    while (BZ2_bzCompress(&s, BZ_FINISH) == BZ_FINISH_OK) {
+    }
     out.resize(out.size() - s.avail_out);
     BZ2_bzCompressEnd(&s);
     return out;
@@ -78,16 +83,20 @@ Result<Bytes> inverse(const std::vector<Bytes>& parts, ByteSpan params, std::uin
 std::optional<TransformOutput> round_trip(const Bytes& in) {
     auto f = tf().forward(in, {});
     EXPECT_TRUE(f) << f.error().message;
-    if (!f || !*f) return std::nullopt;
+    if (!f || !*f)
+        return std::nullopt;
     auto back = inverse((*f)->parts, (*f)->params, in.size());
     EXPECT_TRUE(back) << back.error().message;
-    if (back) { EXPECT_EQ(*back, in); }
+    if (back) {
+        EXPECT_EQ(*back, in);
+    }
     return std::move(**f);
 }
 
 Bytes cat(std::initializer_list<Bytes> parts) {
     Bytes out;
-    for (const auto& p : parts) out.insert(out.end(), p.begin(), p.end());
+    for (const auto& p : parts)
+        out.insert(out.end(), p.begin(), p.end());
     return out;
 }
 
@@ -230,7 +239,7 @@ TEST(Bzip2Rebuild, InverseRejectsMalformedInput) {
     EXPECT_TRUE(fails({good[0], good[1], {}}, params, in.size()));
     EXPECT_TRUE(fails(good, params, in.size() + 1));
     EXPECT_TRUE(fails(good, params, in.size() - 1));
-    EXPECT_TRUE(fails(good, Bytes{0}, in.size()));                     // empty table
+    EXPECT_TRUE(fails(good, Bytes{0}, in.size())); // empty table
     EXPECT_TRUE(fails(good, ByteSpan(params).first(params.size() - 1), in.size()));
     {
         Bytes p = params;
@@ -255,22 +264,28 @@ TEST(Bzip2Rebuild, InverseRejectsMalformedInput) {
         auto p = good;
         Bytes prm = params;
         Bytes& m = i % 3 == 0 ? prm : p[rng() % 2];
-        if (m.empty()) continue;
+        if (m.empty())
+            continue;
         m[rng() % m.size()] ^= static_cast<std::uint8_t>(1u << (rng() % 8));
         auto r = inverse(p, prm, in.size());
-        if (r) { EXPECT_EQ(r->size(), in.size()); }
-        else { EXPECT_EQ(r.error().code, ErrorCode::corrupt); }
+        if (r) {
+            EXPECT_EQ(r->size(), in.size());
+        } else {
+            EXPECT_EQ(r.error().code, ErrorCode::corrupt);
+        }
     }
 }
 
 TEST(Bzip2Rebuild, IdentificationRecommendsItAndArchivesApplyIt) {
     const Bytes data = text(300000, 51);
     const Bytes z = bz2(data, 9);
-    const auto c = analysis::classify(ByteSpan(z).first(std::min<std::size_t>(z.size(), 64u << 10)), z.size(), "notes.bz2");
+    const auto c = analysis::classify(ByteSpan(z).first(std::min<std::size_t>(z.size(), 64u << 10)), z.size(),
+                                      "notes.bz2");
     EXPECT_EQ(c.format, "bzip2");
     ASSERT_FALSE(c.recommended_transforms.empty());
     EXPECT_EQ(c.recommended_transforms[0], "bzip2-recompress");
-    EXPECT_EQ(analysis::transform_status("bzip2-recompress"), "available (bzip2 reconstruction (libbzip2 1.0.8))");
+    EXPECT_EQ(analysis::transform_status("bzip2-recompress"),
+              "available (bzip2 reconstruction (libbzip2 1.0.8))");
 
     TempDir t;
     stdfs::create_directories(t / "in");
@@ -288,7 +303,8 @@ TEST(Bzip2Rebuild, IdentificationRecommendsItAndArchivesApplyIt) {
         ASSERT_TRUE(cr) << name << ": " << cr.error().message;
         bool applied = false;
         for (const auto& r : cr->transforms)
-            if (r.method == "bzip2-rebuild" && r.applied) applied = true;
+            if (r.method == "bzip2-rebuild" && r.applied)
+                applied = true;
         // Archive Preservation uses stable public formats only.
         EXPECT_EQ(applied, std::string_view(name) == "Balanced") << name;
         stdfs::remove_all(t / "out");

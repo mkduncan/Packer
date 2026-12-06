@@ -13,7 +13,7 @@ namespace packer::engine {
 struct MethodUse {
     std::uint16_t id = 0;
     std::uint16_t version = 0;
-    std::string key;    // registry key, or "unknown-0x...."
+    std::string key; // registry key, or "unknown-0x...."
     bool available = false;
     std::string reason; // why it is unavailable
     std::uint64_t blocks = 0;
@@ -22,9 +22,9 @@ struct MethodUse {
 
 // One stream of a file's decomposition tree (D-0033).
 struct DecompositionNode {
-    std::string part;       // path of part indices from the file's stream ("" for it, "2/1")
+    std::string part;        // path of part indices from the file's stream ("" for it, "2/1")
     std::uint32_t level = 0; // 0 for the file's stream
-    std::string method;     // transform key, or "stored"
+    std::string method;      // transform key, or "stored"
     std::uint64_t size = 0;
 };
 
@@ -46,7 +46,7 @@ struct ArchiveSummary {
     std::uint64_t encryption_overhead_bytes = 0; // encrypted archives: key record and authentication tags
     std::uint64_t entries = 0, files = 0, directories = 0, symlinks = 0, hardlinks = 0, specials = 0;
     std::uint64_t blocks = 0, chunks = 0, streams = 0, derived_streams = 0;
-    std::uint32_t max_nesting = 0; // longest chain of derived streams
+    std::uint32_t max_nesting = 0;     // longest chain of derived streams
     std::uint64_t content_bytes = 0;   // sum of file sizes
     std::uint64_t raw_block_bytes = 0; // sum of block raw sizes
     std::uint64_t stored_block_bytes = 0;

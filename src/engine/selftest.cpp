@@ -9,8 +9,6 @@
 #include "registry/registry.hpp"
 #include "transforms/transforms.hpp"
 
-#include <lzma.h>
-
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -20,6 +18,7 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <lzma.h>
 #include <random>
 
 namespace packer::engine {
@@ -41,7 +40,8 @@ std::uint32_t crc32_ieee(ByteSpan b) {
     std::uint32_t c = 0xFFFFFFFFu;
     for (const std::uint8_t x : b) {
         c ^= x;
-        for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+        for (int k = 0; k < 8; ++k)
+            c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
     }
     return ~c;
 }
@@ -52,9 +52,9 @@ std::uint32_t lcg(std::uint32_t& s) noexcept {
 }
 
 Bytes text_bytes(std::size_t n, std::uint32_t seed) {
-    static constexpr std::string_view words[] = {"archive", "block",    "codec", "data",  "entropy", "format",
-                                                 "header",  "index",    "lossless", "model", "packer",  "ratio",
-                                                 "stream",  "verify",   "window", "the"};
+    static constexpr std::string_view words[] = {
+        "archive",  "block", "codec",  "data",  "entropy", "format", "header", "index",
+        "lossless", "model", "packer", "ratio", "stream",  "verify", "window", "the"};
     Bytes b;
     b.reserve(n + 16);
     while (b.size() < n) {
@@ -68,21 +68,26 @@ Bytes text_bytes(std::size_t n, std::uint32_t seed) {
 
 Bytes random_bytes(std::size_t n, std::uint32_t seed) {
     Bytes b(n);
-    for (auto& x : b) x = static_cast<std::uint8_t>(lcg(seed) >> 24);
+    for (auto& x : b)
+        x = static_cast<std::uint8_t>(lcg(seed) >> 24);
     return b;
 }
 
 Result<Bytes> from_hex(std::string_view h) {
     auto nibble = [](char c) -> int {
-        if (c >= '0' && c <= '9') return c - '0';
-        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= '0' && c <= '9')
+            return c - '0';
+        if (c >= 'a' && c <= 'f')
+            return c - 'a' + 10;
         return -1;
     };
-    if (h.size() % 2) return make_error(ErrorCode::corrupt, "odd hex length");
+    if (h.size() % 2)
+        return make_error(ErrorCode::corrupt, "odd hex length");
     Bytes b(h.size() / 2);
     for (std::size_t i = 0; i < b.size(); ++i) {
         const int hi = nibble(h[2 * i]), lo = nibble(h[2 * i + 1]);
-        if (hi < 0 || lo < 0) return make_error(ErrorCode::corrupt, "invalid hex digit");
+        if (hi < 0 || lo < 0)
+            return make_error(ErrorCode::corrupt, "invalid hex digit");
         b[i] = static_cast<std::uint8_t>(hi * 16 + lo);
     }
     return b;
@@ -107,14 +112,16 @@ public:
 
     void run(std::string group, std::string name, const std::function<Status(std::string&)>& fn) {
         pr_.pause_point(stop_);
-        if (stop_.stop_requested()) return;
+        if (stop_.stop_requested())
+            return;
         pr_.set_item(name);
         SelftestCheck c{std::move(group), std::move(name)};
         const auto t0 = Clock::now();
         try {
             auto s = fn(c.detail);
             c.passed = s.has_value();
-            if (!s) c.detail = s.error().message;
+            if (!s)
+                c.detail = s.error().message;
         } catch (const std::exception& e) {
             c.detail = std::string("exception: ") + e.what();
         }
@@ -140,7 +147,8 @@ private:
 void hash_checks(Runner& r) {
     r.run("hash", "BLAKE3 known answers", [](std::string&) -> Status {
         if (to_hex(Blake3::hash({})) != "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262" ||
-            to_hex(Blake3::hash(as_bytes("abc"))) != "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85")
+            to_hex(Blake3::hash(as_bytes("abc"))) !=
+                "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85")
             return make_error(ErrorCode::verification_failed, "digest differs from the published value");
         // Incremental hashing across the 1 KiB chunk boundary equals one-shot hashing.
         const Bytes b = random_bytes(5000, 7);
@@ -163,7 +171,8 @@ void known_answer_checks(Runner& r, const BlockContext& ctx) {
     const Bytes plain = selftest_plaintext();
     const MethodInfo& store = reg.find("store")->info;
     for (const auto& e : reg.methods()) {
-        if (!e.block || (e.info.kind != MethodKind::codec && e.info.kind != MethodKind::filter) || e.info.key == "store")
+        if (!e.block || (e.info.kind != MethodKind::codec && e.info.kind != MethodKind::filter) ||
+            e.info.key == "store")
             continue;
         const std::string name = std::string(e.info.key) + ": decode the known-answer vector";
         if (e.availability != Availability::available) {
@@ -172,24 +181,31 @@ void known_answer_checks(Runner& r, const BlockContext& ctx) {
         }
         const KnownAnswer* v = nullptr;
         for (const auto& k : kVectors)
-            if (k.codec == e.info.key) v = &k;
+            if (k.codec == e.info.key)
+                v = &k;
         r.run("known-answer", name, [&](std::string& detail) -> Status {
-            if (!v) return make_error(ErrorCode::internal, "no known-answer vector for this codec");
+            if (!v)
+                return make_error(ErrorCode::internal, "no known-answer vector for this codec");
             if (v->method_id != e.info.id)
-                return make_error(ErrorCode::internal, std::format("vector method id {} differs from {}", v->method_id, e.info.id));
+                return make_error(ErrorCode::internal, std::format("vector method id {} differs from {}",
+                                                                   v->method_id, e.info.id));
             PACKER_TRY_ASSIGN(Bytes params, from_hex(v->params_hex));
             PACKER_TRY_ASSIGN(Bytes payload, from_hex(v->payload_hex));
             archive::BlockDesc d;
             d.raw_size = plain.size();
-            d.stages.push_back({{static_cast<std::uint16_t>(v->method_id), static_cast<std::uint16_t>(v->method_version)},
-                                params, plain.size()});
+            d.stages.push_back(
+                {{static_cast<std::uint16_t>(v->method_id), static_cast<std::uint16_t>(v->method_version)},
+                 params,
+                 plain.size()});
             if (e.info.kind == MethodKind::filter) // the filter's output is stored
                 d.stages.push_back({{store.id, store.version}, serialize_params(store, {}), payload.size()});
             PACKER_TRY_ASSIGN(d.decode_memory, archive::block_decode_memory(d));
             Bytes out(plain.size());
             PACKER_TRY_STATUS(archive::decode_block(payload, d, out, ctx));
-            if (out != plain) return make_error(ErrorCode::verification_failed, "decoded bytes differ from the plaintext");
-            detail = std::format("{} -> {} bytes (method version {})", payload.size(), plain.size(), v->method_version);
+            if (out != plain)
+                return make_error(ErrorCode::verification_failed, "decoded bytes differ from the plaintext");
+            detail = std::format("{} -> {} bytes (method version {})", payload.size(), plain.size(),
+                                 v->method_version);
             return {};
         });
     }
@@ -210,7 +226,8 @@ void round_trip_checks(Runner& r, const BlockContext& ctx) {
                                        {"mixed 4 KiB", selftest_plaintext()}};
     const Bytes small = text_bytes(16u << 10, 5);
     for (const auto& e : reg.methods()) {
-        if (!e.block) continue;
+        if (!e.block)
+            continue;
         const std::string key(e.info.key);
         if (e.availability != Availability::available) {
             r.skip("round-trip", key, "not compiled: " + std::string(e.unavailable_reason));
@@ -218,7 +235,8 @@ void round_trip_checks(Runner& r, const BlockContext& ctx) {
         }
         auto stages_for = [&](const ParamValues& p) {
             std::vector<archive::StageSpec> s{{e.block, p}};
-            if (e.info.kind == MethodKind::filter) s.push_back({store, {}});
+            if (e.info.kind == MethodKind::filter)
+                s.push_back({store, {}});
             return s;
         };
         r.run("round-trip", key + ": default parameters on 6 inputs", [&](std::string& detail) -> Status {
@@ -230,10 +248,12 @@ void round_trip_checks(Runner& r, const BlockContext& ctx) {
             detail = "empty, 1 byte, text, random, zeros, mixed";
             return {};
         });
-        if (e.info.params.empty()) continue;
+        if (e.info.params.empty())
+            continue;
         const ParamSpec& first = e.info.params[0];
         for (const std::int64_t v : {first.min, first.max}) {
-            if (v == default_params(e.info)[0]) continue;
+            if (v == default_params(e.info)[0])
+                continue;
             ParamValues p = default_params(e.info);
             p[0] = v;
             const std::string name = std::format("{}: {}={} on text 16 KiB", key, first.key, v);
@@ -257,7 +277,8 @@ Bytes twice_plaintext() {
 // Parts of a transform vector after the stored one (`residual_hex`) that are
 // computed instead of stored, to keep the table small.
 std::vector<Bytes> computed_parts(std::string_view transform) {
-    if (transform == "deflate-rebuild") return {twice_plaintext()};
+    if (transform == "deflate-rebuild")
+        return {twice_plaintext()};
     if (transform == "bzip2-rebuild" || transform == "zstd-rebuild" || transform == "lz4-rebuild" ||
         transform == "xz-rebuild" || transform == "brotli-rebuild" || transform == "snappy-rebuild" ||
         transform == "lzma-rebuild") {
@@ -269,20 +290,25 @@ std::vector<Bytes> computed_parts(std::string_view transform) {
         const Bytes p = selftest_plaintext();
         return {p, Bytes(p.begin(), p.begin() + 1000)};
     }
-    if (transform == "webp-rebuild") return {webp_rebuild_kat_pixels()};
-    if (transform == "jxl-rebuild") return {jxl_rebuild_kat_pixels()};
+    if (transform == "webp-rebuild")
+        return {webp_rebuild_kat_pixels()};
+    if (transform == "jxl-rebuild")
+        return {jxl_rebuild_kat_pixels()};
     return {};
 }
 
 void transform_known_answer_checks(Runner& r, std::stop_token stop) {
     const auto& reg = Registry::instance();
     for (const auto& e : reg.methods()) {
-        if (e.info.kind != MethodKind::transform || e.availability != Availability::available || !e.transform) continue;
+        if (e.info.kind != MethodKind::transform || e.availability != Availability::available || !e.transform)
+            continue;
         std::vector<const TransformAnswer*> vectors;
         for (const auto& k : kTransformVectors)
-            if (k.transform == e.info.key) vectors.push_back(&k);
+            if (k.transform == e.info.key)
+                vectors.push_back(&k);
         if (vectors.empty()) {
-            r.run("known-answer", std::string(e.info.key) + ": decode the known-answer vector and derive it again",
+            r.run("known-answer",
+                  std::string(e.info.key) + ": decode the known-answer vector and derive it again",
                   [](std::string&) -> Status {
                       return make_error(ErrorCode::internal, "no known-answer vector for this transform");
                   });
@@ -293,9 +319,10 @@ void transform_known_answer_checks(Runner& r, std::stop_token stop) {
         // may choose differently.
         for (const TransformAnswer* v : vectors) {
             const bool current = v->method_version == e.info.version;
-            const std::string name = std::string(e.info.key) + ": decode the known-answer vector" +
-                                     (vectors.size() > 1 ? std::format(" of method version {}", v->method_version) : "") +
-                                     (current ? " and derive it again" : "");
+            const std::string name =
+                std::string(e.info.key) + ": decode the known-answer vector" +
+                (vectors.size() > 1 ? std::format(" of method version {}", v->method_version) : "") +
+                (current ? " and derive it again" : "");
             r.run("known-answer", name, [&, v, current](std::string& detail) -> Status {
                 if (v->method_id != e.info.id || v->method_version == 0 || v->method_version > e.info.version)
                     return make_error(ErrorCode::internal, "vector method id or version differs");
@@ -310,7 +337,8 @@ void transform_known_answer_checks(Runner& r, std::stop_token stop) {
                 const std::vector<Bytes> computed = computed_parts(v->transform);
                 std::vector<ByteSpan> parts(stored.begin(), stored.end());
                 std::uint64_t stored_bytes = 0, computed_bytes = 0;
-                for (const auto& s : stored) stored_bytes += s.size();
+                for (const auto& s : stored)
+                    stored_bytes += s.size();
                 for (const auto& c : computed) {
                     parts.emplace_back(c);
                     computed_bytes += c.size();
@@ -321,20 +349,23 @@ void transform_known_answer_checks(Runner& r, std::stop_token stop) {
                 tc.method_version = static_cast<std::uint16_t>(v->method_version);
                 PACKER_TRY_ASSIGN(const Bytes back, e.transform->inverse(parts, params, original.size(), tc));
                 if (back != original)
-                    return make_error(ErrorCode::verification_failed, "inverse differs from the stored original");
+                    return make_error(ErrorCode::verification_failed,
+                                      "inverse differs from the stored original");
                 if (current) {
                     tc.hint = hint;
                     PACKER_TRY_ASSIGN(const auto fwd, e.transform->forward(original, tc));
                     bool same = fwd && fwd->params == params && fwd->parts.size() == parts.size();
-                    for (std::size_t i = 0; same && i < stored.size(); ++i) same = fwd->parts[i] == stored[i];
+                    for (std::size_t i = 0; same && i < stored.size(); ++i)
+                        same = fwd->parts[i] == stored[i];
                     for (std::size_t i = 0; same && i < computed.size(); ++i)
                         same = fwd->parts[stored.size() + i] == computed[i];
                     if (!same)
                         return make_error(ErrorCode::verification_failed,
                                           "forward no longer derives the stored parameters and parts");
                 }
-                detail = std::format("{} bytes rebuilt from {} stored + {} computed bytes (method version {})",
-                                     original.size(), stored_bytes, computed_bytes, v->method_version);
+                detail =
+                    std::format("{} bytes rebuilt from {} stored + {} computed bytes (method version {})",
+                                original.size(), stored_bytes, computed_bytes, v->method_version);
                 return {};
             });
         }
@@ -344,29 +375,44 @@ void transform_known_answer_checks(Runner& r, std::stop_token stop) {
 void transform_checks(Runner& r, std::stop_token stop) {
     const auto& reg = Registry::instance();
     std::vector<Bytes> samples = {selftest_plaintext()};
-    if (const MethodEntry* d = reg.find("deflate"); d && d->block && d->availability == Availability::available) {
+    if (const MethodEntry* d = reg.find("deflate");
+        d && d->block && d->availability == Availability::available) {
         BlockContext ctx;
-        if (auto z = d->block->encode(text_bytes(64u << 10, 6), default_params(d->info), ctx)) samples.push_back(std::move(*z));
+        if (auto z = d->block->encode(text_bytes(64u << 10, 6), default_params(d->info), ctx))
+            samples.push_back(std::move(*z));
     }
-    if (const MethodEntry* b = reg.find("bzip2"); b && b->block && b->availability == Availability::available) {
+    if (const MethodEntry* b = reg.find("bzip2");
+        b && b->block && b->availability == Availability::available) {
         BlockContext ctx;
-        if (auto z = b->block->encode(text_bytes(64u << 10, 8), default_params(b->info), ctx)) samples.push_back(std::move(*z));
+        if (auto z = b->block->encode(text_bytes(64u << 10, 8), default_params(b->info), ctx))
+            samples.push_back(std::move(*z));
     }
-    if (auto zs = zstd_rebuild_kat_input()) samples.push_back(std::move(*zs));
-    if (auto lz = lz4_rebuild_kat_input()) samples.push_back(std::move(*lz));
-    if (auto xz = xz_rebuild_kat_input()) samples.push_back(std::move(*xz));
-    if (auto br = brotli_rebuild_kat_input()) samples.push_back(std::move(*br));
-    if (auto sn = snappy_rebuild_kat_input()) samples.push_back(std::move(*sn));
-    if (auto lm = lzma_rebuild_kat_input()) samples.push_back(std::move(*lm));
-    if (auto jpg = transform_known_answer_input("jpeg-brunsli")) samples.push_back(std::move(*jpg));
-    if (auto jj = transform_known_answer_input("jpeg-jxl")) samples.push_back(std::move(*jj));
-    if (auto wp = webp_rebuild_kat_input()) samples.push_back(std::move(*wp));
-    if (auto jx = jxl_rebuild_kat_input()) samples.push_back(std::move(*jx));
+    if (auto zs = zstd_rebuild_kat_input())
+        samples.push_back(std::move(*zs));
+    if (auto lz = lz4_rebuild_kat_input())
+        samples.push_back(std::move(*lz));
+    if (auto xz = xz_rebuild_kat_input())
+        samples.push_back(std::move(*xz));
+    if (auto br = brotli_rebuild_kat_input())
+        samples.push_back(std::move(*br));
+    if (auto sn = snappy_rebuild_kat_input())
+        samples.push_back(std::move(*sn));
+    if (auto lm = lzma_rebuild_kat_input())
+        samples.push_back(std::move(*lm));
+    if (auto jpg = transform_known_answer_input("jpeg-brunsli"))
+        samples.push_back(std::move(*jpg));
+    if (auto jj = transform_known_answer_input("jpeg-jxl"))
+        samples.push_back(std::move(*jj));
+    if (auto wp = webp_rebuild_kat_input())
+        samples.push_back(std::move(*wp));
+    if (auto jx = jxl_rebuild_kat_input())
+        samples.push_back(std::move(*jx));
     samples.push_back(image_filter_kat_input());
     samples.push_back(image_filter_v2_kat_input());
     samples.push_back(wav_flac_aiff_kat_input());
     for (const auto& e : reg.methods()) {
-        if (!e.transform && e.info.kind != MethodKind::transform) continue;
+        if (!e.transform && e.info.kind != MethodKind::transform)
+            continue;
         const std::string name = std::string(e.info.key) + ": forward and inverse";
         if (e.availability != Availability::available || !e.transform) {
             r.skip("transform", name, "not compiled: " + std::string(e.unavailable_reason));
@@ -378,11 +424,13 @@ void transform_checks(Runner& r, std::stop_token stop) {
             tc.stop = stop;
             for (const auto& s : samples) {
                 PACKER_TRY_ASSIGN(auto out, e.transform->forward(s, tc));
-                if (!out) continue;
+                if (!out)
+                    continue;
                 applied = true;
                 std::vector<ByteSpan> parts(out->parts.begin(), out->parts.end());
                 PACKER_TRY_ASSIGN(Bytes back, e.transform->inverse(parts, out->params, s.size(), tc));
-                if (back != s) return make_error(ErrorCode::verification_failed, "inverse differs from the input");
+                if (back != s)
+                    return make_error(ErrorCode::verification_failed, "inverse differs from the input");
             }
             detail = applied ? "applied and reversed" : "did not apply to the built-in samples";
             return {};
@@ -398,7 +446,8 @@ void write_file(const stdfs::path& p, const Bytes& b) {
 
 Result<Bytes> read_file(const stdfs::path& p) {
     std::ifstream f(p, std::ios::binary);
-    if (!f) return make_error(ErrorCode::not_found, "missing after extraction: " + p.filename().string());
+    if (!f)
+        return make_error(ErrorCode::not_found, "missing after extraction: " + p.filename().string());
     return Bytes(std::istreambuf_iterator<char>(f), {});
 }
 
@@ -418,9 +467,11 @@ void archive_check(Runner& r, std::stop_token stop) {
                                                                   {"in/random.bin", random_bytes(70000, 9)},
                                                                   {"in/empty", {}},
                                                                   {"in/sub/mixed.dat", selftest_plaintext()}};
-        for (const auto& [name, data] : files) write_file(root / name, data);
+        for (const auto& [name, data] : files)
+            write_file(root / name, data);
         auto profile = config::find_builtin("Balanced");
-        if (!profile) return make_error(ErrorCode::internal, "built-in profile Balanced is missing");
+        if (!profile)
+            return make_error(ErrorCode::internal, "built-in profile Balanced is missing");
         CreateOptions co;
         co.inputs = {root / "in"};
         co.output = root / "t.pkra";
@@ -429,7 +480,8 @@ void archive_check(Runner& r, std::stop_token stop) {
         PACKER_TRY_ASSIGN(const CreateReport cr, create_archive(co, p1, stop));
         Progress p2;
         PACKER_TRY_ASSIGN(const VerifyReport vr, verify_archive(co.output, {}, p2, stop));
-        if (!vr.ok()) return make_error(ErrorCode::verification_failed, "the archive failed verification");
+        if (!vr.ok())
+            return make_error(ErrorCode::verification_failed, "the archive failed verification");
         ExtractOptions eo;
         eo.archive = co.output;
         eo.destination = root / "out";
@@ -440,7 +492,8 @@ void archive_check(Runner& r, std::stop_token stop) {
             if (Blake3::hash(back) != Blake3::hash(data))
                 return make_error(ErrorCode::verification_failed, name + " differs after extraction");
         }
-        detail = std::format("{} files, {} -> {} bytes in {} blocks", cr.files, cr.input_bytes, cr.archive_bytes, cr.blocks);
+        detail = std::format("{} files, {} -> {} bytes in {} blocks", cr.files, cr.input_bytes,
+                             cr.archive_bytes, cr.blocks);
         return {};
     });
 }
@@ -450,7 +503,8 @@ void archive_check(Runner& r, std::stop_token stop) {
 Bytes selftest_plaintext() {
     Bytes b = text_bytes(2048, 1);
     for (std::uint32_t i = 0; i < 256; ++i) // structured binary: little-endian counters
-        for (int k = 0; k < 4; ++k) b.push_back(static_cast<std::uint8_t>((i * 2654435761u) >> (8 * k)));
+        for (int k = 0; k < 4; ++k)
+            b.push_back(static_cast<std::uint8_t>((i * 2654435761u) >> (8 * k)));
     const Bytes r = random_bytes(1024, 2);
     b.insert(b.end(), r.begin(), r.end());
     return b;
@@ -483,7 +537,8 @@ Result<Bytes> deflate_rebuild_kat_input() {
         PACKER_TRY_ASSIGN(const Bytes body, transforms::pinned_deflate(plain, level, 8, 15, 0));
         out.insert(out.end(), body.begin(), body.end());
         for (const std::uint32_t v : {crc32_ieee(plain), static_cast<std::uint32_t>(plain.size())})
-            for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+            for (int i = 0; i < 4; ++i)
+                out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
     }
     return out;
 }
@@ -493,7 +548,9 @@ Bytes container_split_kat_input() {
     Bytes out;
     auto member = [&](std::string_view name, ByteSpan data) {
         std::array<std::uint8_t, 512> h{};
-        auto put = [&](std::size_t at, std::string_view s) { std::memcpy(h.data() + at, s.data(), s.size()); };
+        auto put = [&](std::size_t at, std::string_view s) {
+            std::memcpy(h.data() + at, s.data(), s.size());
+        };
         put(0, name);
         put(100, "0000644");
         put(108, "0000000");
@@ -505,7 +562,8 @@ Bytes container_split_kat_input() {
         put(257, "ustar");
         put(263, "00");
         unsigned sum = 0;
-        for (const auto c : h) sum += c;
+        for (const auto c : h)
+            sum += c;
         put(148, std::format("{:06o}", sum));
         h[154] = 0;
         out.insert(out.end(), h.begin(), h.end());
@@ -535,8 +593,10 @@ Bytes bcj2_kat_input() {
         }
         // Every seventh target lies outside the buffer and stays relative.
         const std::size_t target = k % 7 == 6 ? out.size() + 4096 : k * 389 % out.size();
-        const auto rel = static_cast<std::uint32_t>(static_cast<std::int64_t>(target) - static_cast<std::int64_t>(at + len));
-        for (std::size_t i = 0; i < 4; ++i) out[at + len - 4 + i] = static_cast<std::uint8_t>(rel >> (8 * i));
+        const auto rel = static_cast<std::uint32_t>(static_cast<std::int64_t>(target) -
+                                                    static_cast<std::int64_t>(at + len));
+        for (std::size_t i = 0; i < 4; ++i)
+            out[at + len - 4 + i] = static_cast<std::uint8_t>(rel >> (8 * i));
     }
     return out;
 }
@@ -605,7 +665,8 @@ Bytes wav_flac_kat_input() {
     const Bytes noise = random_bytes(frames, 11);
     Bytes out;
     auto le = [&](std::uint32_t v, int n) {
-        for (int i = 0; i < n; ++i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        for (int i = 0; i < n; ++i)
+            out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
     };
     out.insert(out.end(), {'R', 'I', 'F', 'F'});
     le(36 + frames * 2, 4);
@@ -620,7 +681,8 @@ Bytes wav_flac_kat_input() {
     out.insert(out.end(), {'d', 'a', 't', 'a'});
     le(frames * 2, 4);
     for (std::uint32_t i = 0; i < frames; ++i) {
-        const int v = static_cast<int>(i % 40) * 600 - 12000 + static_cast<int>(i % 23) * 300 - 3300 + (noise[i] & 15) - 8;
+        const int v = static_cast<int>(i % 40) * 600 - 12000 + static_cast<int>(i % 23) * 300 - 3300 +
+                      (noise[i] & 15) - 8;
         le(static_cast<std::uint16_t>(v), 2);
     }
     return out;
@@ -633,7 +695,8 @@ Result<Bytes> bzip2_rebuild_kat_input() {
     const Bytes plain = selftest_plaintext();
     const std::string_view head = "bzip2-rebuild\n";
     Bytes out(head.begin(), head.end());
-    for (const auto& [data, level] : {std::pair{ByteSpan(plain), 9}, std::pair{ByteSpan(plain).first(1000), 1}}) {
+    for (const auto& [data, level] :
+         {std::pair{ByteSpan(plain), 9}, std::pair{ByteSpan(plain).first(1000), 1}}) {
         ParamValues p = default_params(e->info);
         p[0] = level;
         PACKER_TRY_ASSIGN(const Bytes z, e->block->encode(data, p, {}));
@@ -648,7 +711,8 @@ Result<Bytes> zstd_rebuild_kat_input() {
     const std::string_view head = "zstd-rebuild\n";
     Bytes out(head.begin(), head.end());
     PACKER_TRY_ASSIGN(const Bytes f1, transforms::pinned_zstd_frame(plain, 9, true, true, true));
-    PACKER_TRY_ASSIGN(const Bytes f2, transforms::pinned_zstd_frame(ByteSpan(plain).first(1000), 1, false, false, false));
+    PACKER_TRY_ASSIGN(const Bytes f2,
+                      transforms::pinned_zstd_frame(ByteSpan(plain).first(1000), 1, false, false, false));
     out.insert(out.end(), f1.begin(), f1.end());
     out.insert(out.end(), f2.begin(), f2.end());
     out.push_back('\n');
@@ -660,8 +724,8 @@ Result<Bytes> lz4_rebuild_kat_input() {
     const std::string_view head = "lz4-rebuild\n";
     Bytes out(head.begin(), head.end());
     PACKER_TRY_ASSIGN(const Bytes f1, transforms::pinned_lz4_frame(plain, 9, 0x40, true, false, true, true));
-    PACKER_TRY_ASSIGN(const Bytes f2,
-                      transforms::pinned_lz4_frame(ByteSpan(plain).first(1000), 0, 0x70, false, true, false, false));
+    PACKER_TRY_ASSIGN(const Bytes f2, transforms::pinned_lz4_frame(ByteSpan(plain).first(1000), 0, 0x70,
+                                                                   false, true, false, false));
     out.insert(out.end(), f1.begin(), f1.end());
     out.insert(out.end(), f2.begin(), f2.end());
     out.push_back('\n');
@@ -695,14 +759,16 @@ Result<Bytes> deflate_rebuild_v2_kat_input() {
         out.insert(out.end(), head.begin(), head.end());
         out.insert(out.end(), body.begin(), body.end());
         for (const std::uint32_t v : {crc32_ieee(plain), static_cast<std::uint32_t>(plain.size())})
-            for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+            for (int i = 0; i < 4; ++i)
+                out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
     }
     return out;
 }
 
 Result<Bytes> zstd_rebuild_v2_kat_input() {
     const MethodEntry* zs = Registry::instance().find("zstd");
-    if (!zs || !zs->block) return make_error(ErrorCode::not_found, "zstd is not compiled");
+    if (!zs || !zs->block)
+        return make_error(ErrorCode::not_found, "zstd is not compiled");
     const Bytes plain = selftest_plaintext();
     const std::string_view head = "zstd-rebuild\n";
     Bytes out(head.begin(), head.end());
@@ -719,22 +785,26 @@ Result<Bytes> xz_rebuild_v2_kat_input() {
     const std::string_view head = "xz-rebuild\n";
     Bytes out(head.begin(), head.end());
     lzma_options_lzma lo1{};
-    if (lzma_lzma_preset(&lo1, 6)) return make_error(ErrorCode::internal, "lzma_lzma_preset failed");
+    if (lzma_lzma_preset(&lo1, 6))
+        return make_error(ErrorCode::internal, "lzma_lzma_preset failed");
     lo1.dict_size = 65536;
-    lzma_filter chain1[] = {{LZMA_FILTER_X86, nullptr}, {LZMA_FILTER_LZMA2, &lo1}, {LZMA_VLI_UNKNOWN, nullptr}};
+    lzma_filter chain1[] = {
+        {LZMA_FILTER_X86, nullptr}, {LZMA_FILTER_LZMA2, &lo1}, {LZMA_VLI_UNKNOWN, nullptr}};
     Bytes s1(plain.size() + 1024);
     std::size_t pos1 = 0;
-    if (lzma_stream_buffer_encode(chain1, LZMA_CHECK_CRC64, nullptr, plain.data(), plain.size(), s1.data(), &pos1,
-                                  s1.size()) != LZMA_OK)
+    if (lzma_stream_buffer_encode(chain1, LZMA_CHECK_CRC64, nullptr, plain.data(), plain.size(), s1.data(),
+                                  &pos1, s1.size()) != LZMA_OK)
         return make_error(ErrorCode::internal, "lzma_stream_buffer_encode failed");
     s1.resize(pos1);
 
     lzma_options_lzma lo2{};
-    if (lzma_lzma_preset(&lo2, 1)) return make_error(ErrorCode::internal, "lzma_lzma_preset failed");
+    if (lzma_lzma_preset(&lo2, 1))
+        return make_error(ErrorCode::internal, "lzma_lzma_preset failed");
     lzma_options_delta dop{};
     dop.type = LZMA_DELTA_TYPE_BYTE;
     dop.dist = 4;
-    lzma_filter chain2[] = {{LZMA_FILTER_DELTA, &dop}, {LZMA_FILTER_LZMA2, &lo2}, {LZMA_VLI_UNKNOWN, nullptr}};
+    lzma_filter chain2[] = {
+        {LZMA_FILTER_DELTA, &dop}, {LZMA_FILTER_LZMA2, &lo2}, {LZMA_VLI_UNKNOWN, nullptr}};
     lzma_stream strm = LZMA_STREAM_INIT;
     if (lzma_stream_encoder(&strm, chain2, LZMA_CHECK_CRC32) != LZMA_OK)
         return make_error(ErrorCode::internal, "lzma_stream_encoder failed");
@@ -746,7 +816,8 @@ Result<Bytes> xz_rebuild_v2_kat_input() {
     const lzma_ret rc = lzma_code(&strm, LZMA_FINISH);
     s2.resize(s2.size() - strm.avail_out);
     lzma_end(&strm);
-    if (rc != LZMA_STREAM_END) return make_error(ErrorCode::internal, "lzma_code failed");
+    if (rc != LZMA_STREAM_END)
+        return make_error(ErrorCode::internal, "lzma_code failed");
 
     out.insert(out.end(), s1.begin(), s1.end());
     out.insert(out.end(), s2.begin(), s2.end());
@@ -796,7 +867,8 @@ Bytes image_filter_kat_input() {
     const Bytes noise = random_bytes(w * h * 3, 12);
     Bytes out;
     auto le = [&](std::uint32_t v, int n) {
-        for (int i = 0; i < n; ++i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        for (int i = 0; i < n; ++i)
+            out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
     };
     out.insert(out.end(), {'B', 'M'});
     le(54 + stride * h, 4);
@@ -820,7 +892,8 @@ Bytes image_filter_kat_input() {
                 out.push_back(static_cast<std::uint8_t>(30 * c + 5 * x + 4 * y + (noise[idx] & 3)));
             }
         }
-        out.push_back(static_cast<std::uint8_t>(0xA0u + y)); // non-zero row alignment padding preserved in skeleton
+        out.push_back(
+            static_cast<std::uint8_t>(0xA0u + y)); // non-zero row alignment padding preserved in skeleton
     }
     return out;
 }
@@ -830,7 +903,8 @@ Bytes wav_flac_aiff_kat_input() {
     const Bytes noise = random_bytes(frames, 13);
     Bytes out;
     auto be = [&](std::uint32_t v, int n) {
-        for (int i = n - 1; i >= 0; --i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        for (int i = n - 1; i >= 0; --i)
+            out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
     };
     const std::uint32_t ssnd_size = 8 + frames * 2;
     out.insert(out.end(), {'F', 'O', 'R', 'M'});
@@ -902,19 +976,23 @@ Bytes webp_rebuild_kat_pixels() {
 Result<Bytes> webp_rebuild_kat_input() {
     const Bytes rgba = webp_rebuild_kat_pixels();
     PACKER_TRY_ASSIGN(const Bytes simple, transforms::pinned_webp_lossless(rgba, 24, 16, 4, 4, true));
-    if (simple.size() < 20) return make_error(ErrorCode::internal, "short WebP output");
+    if (simple.size() < 20)
+        return make_error(ErrorCode::internal, "short WebP output");
     const std::uint32_t vp8l_len = std::uint32_t{simple[16]} | (std::uint32_t{simple[17]} << 8) |
                                    (std::uint32_t{simple[18]} << 16) | (std::uint32_t{simple[19]} << 24);
-    if (vp8l_len > simple.size() - 20) return make_error(ErrorCode::internal, "bad VP8L length");
+    if (vp8l_len > simple.size() - 20)
+        return make_error(ErrorCode::internal, "bad VP8L length");
     const ByteSpan vp8l(simple.data() + 20, vp8l_len);
 
     Bytes out{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P'};
     auto chunk = [&](const char* tag, ByteSpan payload) {
         out.insert(out.end(), tag, tag + 4);
         const auto sz = static_cast<std::uint32_t>(payload.size());
-        for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(sz >> (8 * i)));
+        for (int i = 0; i < 4; ++i)
+            out.push_back(static_cast<std::uint8_t>(sz >> (8 * i)));
         out.insert(out.end(), payload.begin(), payload.end());
-        if ((payload.size() & 1u) != 0) out.push_back(0);
+        if ((payload.size() & 1u) != 0)
+            out.push_back(0);
     };
     const std::array<std::uint8_t, 10> vp8x{0x18, 0, 0, 0, 23, 0, 0, 15, 0, 0}; // alpha + Exif, 24x16
     const std::array<std::uint8_t, 14> exif{'E', 'x', 'i', 'f', 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0};
@@ -922,7 +1000,8 @@ Result<Bytes> webp_rebuild_kat_input() {
     chunk("EXIF", exif);
     chunk("VP8L", vp8l);
     const auto riff_sz = static_cast<std::uint32_t>(out.size() - 8);
-    for (int i = 0; i < 4; ++i) out[4 + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(riff_sz >> (8 * i));
+    for (int i = 0; i < 4; ++i)
+        out[4 + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(riff_sz >> (8 * i));
     return out;
 }
 
@@ -948,7 +1027,8 @@ Result<Bytes> jxl_rebuild_kat_input() {
     Bytes out;
     auto box = [&](const char* btype, ByteSpan payload) {
         const auto sz = static_cast<std::uint32_t>(8 + payload.size());
-        for (int s = 24; s >= 0; s -= 8) out.push_back(static_cast<std::uint8_t>(sz >> s));
+        for (int s = 24; s >= 0; s -= 8)
+            out.push_back(static_cast<std::uint8_t>(sz >> s));
         out.insert(out.end(), btype, btype + 4);
         out.insert(out.end(), payload.begin(), payload.end());
     };
@@ -964,20 +1044,24 @@ Result<Bytes> jxl_rebuild_kat_input() {
 
 Result<Bytes> transform_known_answer_input(std::string_view transform) {
     for (const auto& k : kTransformVectors)
-        if (k.transform == transform) return from_hex(k.original_hex);
+        if (k.transform == transform)
+            return from_hex(k.original_hex);
     return make_error(ErrorCode::not_found, "no known-answer vector for " + std::string(transform));
 }
 
 Result<std::string> generate_transform_known_answers(ByteSpan jpeg) {
     const auto& reg = Registry::instance();
-    std::string s = "// Known-answer vectors of stream transforms for `packer selftest` (Section 2.8):\n"
-                    "// the original was produced once by the pinned encoder. Generated by\n"
-                    "// `packer_testtool kat-transforms <file> <jpeg>`; never regenerate an existing entry.\n";
+    std::string s =
+        "// Known-answer vectors of stream transforms for `packer selftest` (Section 2.8):\n"
+        "// the original was produced once by the pinned encoder. Generated by\n"
+        "// `packer_testtool kat-transforms <file> <jpeg>`; never regenerate an existing entry.\n";
     auto hex_lines = [&](const Bytes& b) {
         const std::string hex = to_hex(b);
         std::string t;
-        for (std::size_t i = 0; i < hex.size(); i += 120) t += " \"" + hex.substr(i, 120) + "\"\n";
-        if (hex.empty()) t += " \"\"\n";
+        for (std::size_t i = 0; i < hex.size(); i += 120)
+            t += " \"" + hex.substr(i, 120) + "\"\n";
+        if (hex.empty())
+            t += " \"\"\n";
         return t;
     };
     PACKER_TRY_ASSIGN(const Bytes gz, deflate_rebuild_v2_kat_input());
@@ -1013,23 +1097,29 @@ Result<std::string> generate_transform_known_answers(ByteSpan jpeg) {
                             {"jxl-rebuild", jx, {}}};
     for (const auto& [key, original, hint] : inputs) {
         const MethodEntry* e = reg.find(key);
-        if (!e || !e->transform) return make_error(ErrorCode::internal, std::string(key) + " is not compiled");
+        if (!e || !e->transform)
+            return make_error(ErrorCode::internal, std::string(key) + " is not compiled");
         TransformContext tc;
         tc.hint = hint;
         PACKER_TRY_ASSIGN(const auto fwd, e->transform->forward(original, tc));
         const std::vector<Bytes> computed = computed_parts(key);
         bool ok = fwd && fwd->parts.size() > computed.size() && fwd->parts.size() - computed.size() <= 4;
         const std::size_t stored = ok ? fwd->parts.size() - computed.size() : 0;
-        for (std::size_t i = 0; ok && i < computed.size(); ++i) ok = fwd->parts[stored + i] == computed[i];
-        if (!ok) return make_error(ErrorCode::internal, std::string(key) + " did not apply to its known-answer input");
+        for (std::size_t i = 0; ok && i < computed.size(); ++i)
+            ok = fwd->parts[stored + i] == computed[i];
+        if (!ok)
+            return make_error(ErrorCode::internal,
+                              std::string(key) + " did not apply to its known-answer input");
         s += std::format("{{\"{}\", {}, {},\n", e->info.key, e->info.id, e->info.version);
         s += hex_lines(fwd->params) + ",\n" + hex_lines(fwd->parts[0]) + ",\n" + hex_lines(original);
         if (stored > 1 || !hint.empty()) {
             s += std::format(",\n{},\n{{\n", stored - 1);
-            for (std::size_t i = 1; i < stored; ++i) s += hex_lines(fwd->parts[i]) + (i + 1 < stored ? ",\n" : "");
+            for (std::size_t i = 1; i < stored; ++i)
+                s += hex_lines(fwd->parts[i]) + (i + 1 < stored ? ",\n" : "");
             s += "}";
         }
-        if (!hint.empty()) s += ",\n" + hex_lines(hint);
+        if (!hint.empty())
+            s += ",\n" + hex_lines(hint);
         s += "},\n";
     }
     return s;
@@ -1049,14 +1139,18 @@ Result<std::string> generate_known_answers() {
             e.info.key == "store" || e.availability != Availability::available)
             continue;
         std::vector<archive::StageSpec> specs{{e.block, default_params(e.info)}};
-        if (e.info.kind == MethodKind::filter) specs.push_back({reg.block_method(0), {}});
+        if (e.info.kind == MethodKind::filter)
+            specs.push_back({reg.block_method(0), {}});
         PACKER_TRY_ASSIGN(const archive::EncodedBlock eb, archive::encode_block(plain, specs, ctx));
-        if (eb.stages.size() != specs.size()) return make_error(ErrorCode::internal, "unexpected stage count");
-        s += std::format("{{\"{}\", {}, {}, \"{}\",\n", e.info.key, eb.stages[0].method.id, eb.stages[0].method.version,
-                         to_hex(eb.stages[0].params));
+        if (eb.stages.size() != specs.size())
+            return make_error(ErrorCode::internal, "unexpected stage count");
+        s += std::format("{{\"{}\", {}, {}, \"{}\",\n", e.info.key, eb.stages[0].method.id,
+                         eb.stages[0].method.version, to_hex(eb.stages[0].params));
         const std::string hex = to_hex(eb.payload);
-        for (std::size_t i = 0; i < hex.size(); i += 120) s += " \"" + hex.substr(i, 120) + "\"\n";
-        if (hex.empty()) s += " \"\"\n";
+        for (std::size_t i = 0; i < hex.size(); i += 120)
+            s += " \"" + hex.substr(i, 120) + "\"\n";
+        if (hex.empty())
+            s += " \"\"\n";
         s += "},\n";
     }
     return s;

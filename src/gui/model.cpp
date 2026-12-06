@@ -11,14 +11,13 @@
 #include "filesystem/scan.hpp"
 #include "registry/registry.hpp"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <array>
 #include <format>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <unordered_map>
 
 #if defined(_WIN32)
@@ -30,7 +29,9 @@ namespace {
 
 // Codecs the algorithm manager lists: every registry codec except store,
 // including ones this build cannot run (shown with the reason).
-bool is_codec(const MethodEntry& e) { return e.info.kind == MethodKind::codec && e.info.key != "store"; }
+bool is_codec(const MethodEntry& e) {
+    return e.info.kind == MethodKind::codec && e.info.key != "store";
+}
 
 bool is_transformation(const MethodEntry& e) {
     return e.info.kind == MethodKind::filter || e.info.kind == MethodKind::transform;
@@ -42,16 +43,24 @@ bool icontains(std::string_view hay, std::string_view needle) {
                        [&](char a, char b) { return lower(a) == lower(b); }) != hay.end();
 }
 
-std::string display_of(const std::filesystem::path& p) { return engine::path_text(p); }
+std::string display_of(const std::filesystem::path& p) {
+    return engine::path_text(p);
+}
 
-std::filesystem::path settings_file(const std::filesystem::path& dir) { return dir / "settings.json"; }
-std::filesystem::path jobs_dir(const std::filesystem::path& dir) { return dir / "jobs"; }
+std::filesystem::path settings_file(const std::filesystem::path& dir) {
+    return dir / "settings.json";
+}
+std::filesystem::path jobs_dir(const std::filesystem::path& dir) {
+    return dir / "jobs";
+}
 std::filesystem::path report_file(const std::filesystem::path& dir, std::uint64_t id) {
     return jobs_dir(dir) / std::format("{}.json", id);
 }
 
 std::int64_t unix_now() {
-    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return std::chrono::duration_cast<std::chrono::seconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
 }
 
 JobState failed_or_cancelled(const Error& e) {
@@ -61,7 +70,8 @@ JobState failed_or_cancelled(const Error& e) {
 bool is_archive_file(const std::filesystem::path& p) {
     std::ifstream f(p, std::ios::binary);
     std::array<char, archive::kHeaderMagic.size()> head{};
-    if (!f.read(head.data(), static_cast<std::streamsize>(head.size()))) return false;
+    if (!f.read(head.data(), static_cast<std::streamsize>(head.size())))
+        return false;
     return std::equal(head.begin(), head.end(), archive::kHeaderMagic.begin(),
                       [](char a, std::uint8_t b) { return static_cast<std::uint8_t>(a) == b; });
 }
@@ -70,15 +80,17 @@ bool is_archive_file(const std::filesystem::path& p) {
 bool is_within(const std::filesystem::path& p, const std::filesystem::path& dir) {
     auto a = p.begin(), b = dir.begin();
     for (; b != dir.end() && !b->empty(); ++a, ++b) {
-        if (a == p.end()) return false;
+        if (a == p.end())
+            return false;
 #if defined(_WIN32)
         const auto& x = a->native();
         const auto& y = b->native();
-        if (CompareStringOrdinal(x.data(), static_cast<int>(x.size()), y.data(), static_cast<int>(y.size()), TRUE) !=
-            CSTR_EQUAL)
+        if (CompareStringOrdinal(x.data(), static_cast<int>(x.size()), y.data(), static_cast<int>(y.size()),
+                                 TRUE) != CSTR_EQUAL)
             return false;
 #else
-        if (*a != *b) return false;
+        if (*a != *b)
+            return false;
 #endif
     }
     return a != p.end();
@@ -88,10 +100,11 @@ bool is_within(const std::filesystem::path& p, const std::filesystem::path& dir)
 void leftover_messages(Model& m, const std::vector<fs::Leftover>& v) {
     for (const auto& l : v) {
         if (l.removed)
-            m.message(Level::info, "Removed the temporary file " + display_of(l.path) + " a killed earlier run left");
+            m.message(Level::info,
+                      "Removed the temporary file " + display_of(l.path) + " a killed earlier run left");
         else
-            m.message(Level::warning, "Kept the temporary file " + display_of(l.path) + " a killed earlier run left: " +
-                                          l.reason);
+            m.message(Level::warning, "Kept the temporary file " + display_of(l.path) +
+                                          " a killed earlier run left: " + l.reason);
     }
 }
 
@@ -99,25 +112,38 @@ void leftover_messages(Model& m, const std::vector<fs::Leftover>& v) {
 
 const char* job_kind_name(JobKind k) noexcept {
     switch (k) {
-    case JobKind::none: return "idle";
-    case JobKind::create: return "create";
-    case JobKind::extract: return "extract";
-    case JobKind::verify: return "verify";
-    case JobKind::open_archive: return "open";
-    case JobKind::analyze: return "analyze";
-    case JobKind::selftest: return "self-test";
-    case JobKind::bench: return "benchmark";
+    case JobKind::none:
+        return "idle";
+    case JobKind::create:
+        return "create";
+    case JobKind::extract:
+        return "extract";
+    case JobKind::verify:
+        return "verify";
+    case JobKind::open_archive:
+        return "open";
+    case JobKind::analyze:
+        return "analyze";
+    case JobKind::selftest:
+        return "self-test";
+    case JobKind::bench:
+        return "benchmark";
     }
     return "?";
 }
 
 const char* job_state_name(JobState s) noexcept {
     switch (s) {
-    case JobState::queued: return "queued";
-    case JobState::running: return "running";
-    case JobState::done: return "done";
-    case JobState::failed: return "failed";
-    case JobState::cancelled: return "cancelled";
+    case JobState::queued:
+        return "queued";
+    case JobState::running:
+        return "running";
+    case JobState::done:
+        return "done";
+    case JobState::failed:
+        return "failed";
+    case JobState::cancelled:
+        return "cancelled";
     }
     return "?";
 }
@@ -134,26 +160,34 @@ std::string format_bytes(std::uint64_t n) {
 }
 
 std::string format_duration(double s) {
-    if (s < 0) return "-";
+    if (s < 0)
+        return "-";
     const auto t = static_cast<std::uint64_t>(s + 0.5);
-    if (t < 60) return std::format("{} s", t);
-    if (t < 3600) return std::format("{}:{:02}", t / 60, t % 60);
+    if (t < 60)
+        return std::format("{} s", t);
+    if (t < 3600)
+        return std::format("{}:{:02}", t / 60, t % 60);
     return std::format("{}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60);
 }
 
 const char* level_name(Level l) noexcept {
     switch (l) {
-    case Level::debug: return "debug";
-    case Level::info: return "info";
-    case Level::warning: return "warning";
-    case Level::error: return "error";
+    case Level::debug:
+        return "debug";
+    case Level::info:
+        return "info";
+    case Level::warning:
+        return "warning";
+    case Level::error:
+        return "error";
     }
     return "info";
 }
 
 std::optional<Level> parse_level(std::string_view name) {
     for (const Level l : {Level::debug, Level::info, Level::warning, Level::error})
-        if (name == level_name(l)) return l;
+        if (name == level_name(l))
+            return l;
     return std::nullopt;
 }
 
@@ -170,7 +204,8 @@ Model::Model(std::filesystem::path config_dir, std::function<void()> wake)
     apply_priority();
     message(Level::info, std::format("{} {} started; configuration in {}", build_info::product_name,
                                      build_info::version, display_of(config_dir_)));
-    for (auto& n : loaded.notices) message(Level::warning, std::move(n));
+    for (auto& n : loaded.notices)
+        message(Level::warning, std::move(n));
     reload_profiles();
     std::string name = settings_.default_profile;
     if (std::none_of(profiles_.begin(), profiles_.end(), [&](const auto& p) { return p.name == name; }))
@@ -193,7 +228,8 @@ void Model::post(std::function<void(Model&)> event) {
         std::lock_guard lock(events_mutex_);
         events_.push_back(std::move(event));
     }
-    if (wake_) wake_();
+    if (wake_)
+        wake_();
 }
 
 bool Model::poll() {
@@ -202,7 +238,8 @@ bool Model::poll() {
         std::lock_guard lock(events_mutex_);
         ev.swap(events_);
     }
-    for (auto& e : ev) e(*this);
+    for (auto& e : ev)
+        e(*this);
     return !ev.empty();
 }
 
@@ -211,11 +248,13 @@ void Model::message(Level l, std::string text) {
     if (l >= parse_level(settings_.logging.level).value_or(Level::info)) {
         if (auto w = log_.write(level_name(l), msg.when, msg.text); !w && !log_failed_) {
             log_failed_ = true; // reported once, not written to the log
-            messages_.push_back({Level::warning, "The diagnostic log is not being written: " + w.error().message});
+            messages_.push_back(
+                {Level::warning, "The diagnostic log is not being written: " + w.error().message});
         }
     }
     messages_.push_back(std::move(msg));
-    while (messages_.size() > kMessageLimit) messages_.pop_front();
+    while (messages_.size() > kMessageLimit)
+        messages_.pop_front();
 }
 
 void Model::update_settings(const config::Settings& s) {
@@ -232,8 +271,10 @@ void Model::update_settings(const config::Settings& s) {
 }
 
 void Model::apply_priority() {
-    const auto p = settings_.queue.background_priority ? sysinfo::Priority::background_jobs : sysinfo::Priority::normal;
-    if (p == priority_) return;
+    const auto p =
+        settings_.queue.background_priority ? sysinfo::Priority::background_jobs : sysinfo::Priority::normal;
+    if (p == priority_)
+        return;
     if (auto st = sysinfo::set_process_priority(p); !st) {
         message(Level::warning, "job priority not changed: " + st.error().message);
         return;
@@ -244,8 +285,10 @@ void Model::apply_priority() {
 void Model::reload_profiles() {
     profiles_ = config::builtin_profiles();
     std::vector<std::string> notices;
-    for (auto& p : config::load_user_profiles(config_dir_, notices)) profiles_.push_back(std::move(p));
-    for (auto& n : notices) message(Level::warning, std::move(n));
+    for (auto& p : config::load_user_profiles(config_dir_, notices))
+        profiles_.push_back(std::move(p));
+    for (auto& n : notices)
+        message(Level::warning, std::move(n));
 }
 
 // ------------------------------------------------------------------ inputs
@@ -260,22 +303,27 @@ void Model::add_inputs(const std::vector<std::filesystem::path>& paths) {
             message(Level::error, "'" + display_of(raw) + "' does not exist; not added");
             continue;
         }
-        if (std::any_of(inputs_.begin(), inputs_.end(), [&](const InputItem& i) { return i.path == abs; })) continue;
+        if (std::any_of(inputs_.begin(), inputs_.end(), [&](const InputItem& i) { return i.path == abs; }))
+            continue;
         inputs_.push_back({abs, display_of(abs), std::filesystem::is_directory(st)});
         changed = true;
     }
-    if (!changed) return;
+    if (!changed)
+        return;
     if (output.empty() && !inputs_.empty()) {
         const auto& first = inputs_.front().path;
         auto stem = first.filename();
-        if (stem.empty()) stem = "archive";
-        output = first.parent_path() / std::filesystem::path(stem.native() + std::filesystem::path(".pkra").native());
+        if (stem.empty())
+            stem = "archive";
+        output = first.parent_path() /
+                 std::filesystem::path(stem.native() + std::filesystem::path(".pkra").native());
     }
     rescan_inputs();
 }
 
 void Model::remove_input(std::size_t i) {
-    if (i >= inputs_.size()) return;
+    if (i >= inputs_.size())
+        return;
     inputs_.erase(inputs_.begin() + static_cast<std::ptrdiff_t>(i));
     rescan_inputs();
 }
@@ -293,7 +341,8 @@ void Model::rescan_inputs() {
         return;
     }
     std::vector<std::filesystem::path> roots;
-    for (const auto& i : inputs_) roots.push_back(i.path);
+    for (const auto& i : inputs_)
+        roots.push_back(i.path);
     // A newer selection supersedes a running scan: stop it and start over.
     if (scan_thread_.joinable()) {
         scan_thread_.request_stop();
@@ -314,24 +363,29 @@ void Model::rescan_inputs() {
             t.issues = r->issues.size();
             std::map<std::string, std::uint64_t> by_ext;
             for (const auto& e : r->entries) {
-                if (e.entry.type != archive::EntryType::file) continue;
+                if (e.entry.type != archive::EntryType::file)
+                    continue;
                 const auto dot = e.entry.name.rfind('.');
-                std::string ext = dot == std::string::npos || dot == 0 ? "(none)" : e.entry.name.substr(dot + 1);
+                std::string ext =
+                    dot == std::string::npos || dot == 0 ? "(none)" : e.entry.name.substr(dot + 1);
                 std::transform(ext.begin(), ext.end(), ext.begin(),
                                [](char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c); });
                 by_ext[ext] += e.entry.size;
             }
             t.types.assign(by_ext.begin(), by_ext.end());
-            std::sort(t.types.begin(), t.types.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+            std::sort(t.types.begin(), t.types.end(),
+                      [](const auto& a, const auto& b) { return a.second > b.second; });
         } else if (r.error().code != ErrorCode::cancelled) {
             error = r.error().message;
         } else {
             return;
         }
         post([gen, t = std::move(t), error](Model& m) {
-            if (gen != m.scan_generation_) return; // superseded
+            if (gen != m.scan_generation_)
+                return; // superseded
             m.totals_ = t;
-            if (!error.empty()) m.message(Level::error, "cannot read inputs: " + error);
+            if (!error.empty())
+                m.message(Level::error, "cannot read inputs: " + error);
         });
     });
 }
@@ -340,53 +394,70 @@ void Model::rescan_inputs() {
 
 const char* codec_group_name(CodecGroup g) noexcept {
     switch (g) {
-    case CodecGroup::all: return "All codecs";
-    case CodecGroup::core: return "Core tier";
-    case CodecGroup::extended: return "Extended tier";
-    case CodecGroup::experimental: return "Experimental tier";
-    case CodecGroup::stable_format: return "Stable public formats";
+    case CodecGroup::all:
+        return "All codecs";
+    case CodecGroup::core:
+        return "Core tier";
+    case CodecGroup::extended:
+        return "Extended tier";
+    case CodecGroup::experimental:
+        return "Experimental tier";
+    case CodecGroup::stable_format:
+        return "Stable public formats";
     }
     return "";
 }
 
 bool in_group(const MethodEntry& e, CodecGroup g) {
     switch (g) {
-    case CodecGroup::all: return true;
-    case CodecGroup::core: return e.info.tier == Tier::core;
-    case CodecGroup::extended: return e.info.tier == Tier::extended;
-    case CodecGroup::experimental: return e.info.tier == Tier::experimental;
-    case CodecGroup::stable_format: return e.info.stable_public_format;
+    case CodecGroup::all:
+        return true;
+    case CodecGroup::core:
+        return e.info.tier == Tier::core;
+    case CodecGroup::extended:
+        return e.info.tier == Tier::extended;
+    case CodecGroup::experimental:
+        return e.info.tier == Tier::experimental;
+    case CodecGroup::stable_format:
+        return e.info.stable_public_format;
     }
     return false;
 }
 
 bool codec_matches(const MethodEntry& e, std::string_view query) {
-    if (query.empty()) return true;
+    if (query.empty())
+        return true;
     for (std::string_view f : {e.info.key, e.info.display_name, e.info.family, e.info.library, e.info.license,
                                e.info.suitable_for})
-        if (icontains(f, query)) return true;
+        if (icontains(f, query))
+            return true;
     return false;
 }
 
 std::vector<std::string> codec_keys(std::string_view query, CodecGroup group) {
     std::vector<std::string> keys;
     for (const auto& e : Registry::instance().methods())
-        if (is_codec(e) && in_group(e, group) && codec_matches(e, query)) keys.emplace_back(e.info.key);
+        if (is_codec(e) && in_group(e, group) && codec_matches(e, query))
+            keys.emplace_back(e.info.key);
     return keys;
 }
 
 std::string level_range(const MethodInfo& info) {
     for (std::string_view k : {"level", "quality", "preset"})
-        if (const auto i = param_index(info, k)) return std::format("{} to {}", info.params[*i].min, info.params[*i].max);
+        if (const auto i = param_index(info, k))
+            return std::format("{} to {}", info.params[*i].min, info.params[*i].max);
     return "-";
 }
 
 // ---------------------------------------------------------------- creation
 
-void Model::select_codec(std::string key) { codec = std::move(key); }
+void Model::select_codec(std::string key) {
+    codec = std::move(key);
+}
 
 const config::Profile* Model::selected_profile() const {
-    auto it = std::find_if(profiles_.begin(), profiles_.end(), [&](const auto& p) { return p.name == profile_name_; });
+    auto it = std::find_if(profiles_.begin(), profiles_.end(),
+                           [&](const auto& p) { return p.name == profile_name_; });
     return it == profiles_.end() ? nullptr : &*it;
 }
 
@@ -394,7 +465,8 @@ std::vector<std::string> transform_keys() {
     std::vector<std::string> keys;
     for (const MethodKind kind : {MethodKind::filter, MethodKind::transform})
         for (const auto& e : Registry::instance().methods())
-            if (e.info.kind == kind) keys.emplace_back(e.info.key);
+            if (e.info.kind == kind)
+                keys.emplace_back(e.info.key);
     return keys;
 }
 
@@ -413,22 +485,28 @@ const std::vector<TransformCategory>& transform_categories() {
         {"Byte shuffling", {"byte-shuffle", "endian-swap"}, ""},
         {"Bit shuffling", {"bit-shuffle"}, ""},
         {"Delta encoding", {"delta", "delta-of-delta", "int-delta", "xor-delta"}, ""},
-        {"Predictive coding", {"delta", "delta-of-delta", "int-delta", "png-unfilter", "image-filter", "wav-flac"}, ""},
+        {"Predictive coding",
+         {"delta", "delta-of-delta", "int-delta", "png-unfilter", "image-filter", "wav-flac"},
+         ""},
         {"Executable BCJ filters",
          {"bcj-x86", "bcj2-x86", "bcj-arm", "bcj-armthumb", "bcj-arm64", "bcj-riscv", "bcj-ppc", "bcj-sparc",
           "bcj-ia64"},
          ""},
-        {"Binary delta compression", {}, "deduplication.similarity_detection (D-0036): similar files are coded "
-                                         "against an earlier one with Zstandard or Brotli; Resources panel"},
+        {"Binary delta compression",
+         {},
+         "deduplication.similarity_detection (D-0036): similar files are coded "
+         "against an earlier one with Zstandard or Brotli; Resources panel"},
         {"Structural decomposition", {"container-split"}, ""},
         {"Nested archive processing",
          {"container-split", "deflate-rebuild", "bzip2-rebuild", "zstd-rebuild", "lz4-rebuild", "xz-rebuild",
           "brotli-rebuild", "snappy-rebuild", "lzma-rebuild", "webp-rebuild", "jxl-rebuild"},
          ""},
-        {"Format-aware text processing", {}, "not implemented; text is routed to text-suited codecs (ppmd, brotli, lzma2)"},
+        {"Format-aware text processing",
+         {},
+         "not implemented; text is routed to text-suited codecs (ppmd, brotli, lzma2)"},
         {"Image-specific processing",
-         {"deflate-rebuild", "png-unfilter", "image-filter", "webp-rebuild", "jxl-rebuild", "jpeg-brunsli", "jpeg-jxl",
-          "delta"},
+         {"deflate-rebuild", "png-unfilter", "image-filter", "webp-rebuild", "jxl-rebuild", "jpeg-brunsli",
+          "jpeg-jxl", "delta"},
          ""},
         {"Numerical-data preprocessing",
          {"delta", "delta-of-delta", "int-delta", "xor-delta", "byte-shuffle", "bit-shuffle", "endian-swap"},
@@ -439,14 +517,16 @@ const std::vector<TransformCategory>& transform_categories() {
 
 std::map<std::string, bool> Model::transforms_of(const config::Profile* p) const {
     std::map<std::string, bool> out;
-    for (const auto& k : transform_keys()) out.emplace(k, p && config::method_enabled(*p, k));
+    for (const auto& k : transform_keys())
+        out.emplace(k, p && config::method_enabled(*p, k));
     return out;
 }
 
 std::map<std::string, CodecChoice> Model::codecs_of(const config::Profile* p) const {
     std::map<std::string, CodecChoice> out;
     for (const auto& e : Registry::instance().methods()) {
-        if (!is_codec(e)) continue;
+        if (!is_codec(e))
+            continue;
         const std::string key(e.info.key);
         CodecChoice c;
         if (p) {
@@ -469,22 +549,37 @@ void Model::select_profile(std::string name) {
 
 namespace {
 Tuning tuning_of(const config::Profile* p) {
-    if (!p) return {};
-    return {p->optimization, p->resources, p->solid, p->deduplication, p->dictionaries, p->format_rules,
-            p->format_rules_from, p->verification.redundant_index};
+    if (!p)
+        return {};
+    return {p->optimization,
+            p->resources,
+            p->solid,
+            p->deduplication,
+            p->dictionaries,
+            p->format_rules,
+            p->format_rules_from,
+            p->verification.redundant_index};
 }
 } // namespace
 
-void Model::reset_tuning() { tuning = tuning_of(selected_profile()); }
+void Model::reset_tuning() {
+    tuning = tuning_of(selected_profile());
+}
 
-bool Model::tuning_modified() const { return tuning != tuning_of(selected_profile()); }
+bool Model::tuning_modified() const {
+    return tuning != tuning_of(selected_profile());
+}
 
 const char* resource_preset_name(ResourcePreset p) noexcept {
     switch (p) {
-    case ResourcePreset::automatic: return "Automatic";
-    case ResourcePreset::low_memory: return "Low memory";
-    case ResourcePreset::workstation: return "Workstation";
-    case ResourcePreset::server: return "Server";
+    case ResourcePreset::automatic:
+        return "Automatic";
+    case ResourcePreset::low_memory:
+        return "Low memory";
+    case ResourcePreset::workstation:
+        return "Workstation";
+    case ResourcePreset::server:
+        return "Server";
     }
     return "?";
 }
@@ -529,10 +624,11 @@ void Model::apply_preset(ResourcePreset p) {
 
 std::vector<config::Issue> Model::tuning_issues() const {
     std::vector<config::Issue> issues, out;
-    if (!effective_profile(&issues)) return out;
+    if (!effective_profile(&issues))
+        return out;
     for (auto& i : issues)
-        if (i.path.starts_with("resources") || i.path.starts_with("optimization") || i.path.starts_with("solid") ||
-            i.path.starts_with("format_rules"))
+        if (i.path.starts_with("resources") || i.path.starts_with("optimization") ||
+            i.path.starts_with("solid") || i.path.starts_with("format_rules"))
             out.push_back(std::move(i));
     return out;
 }
@@ -550,8 +646,10 @@ void Model::reset_working() {
 }
 
 Status Model::save_profile_as(const std::string& name, const std::string& description, bool overwrite) {
-    if (name.empty()) return make_error(ErrorCode::invalid_argument, "enter a profile name");
-    if (config::find_builtin(name)) return make_error(ErrorCode::invalid_argument, "'" + name + "' is a built-in profile name");
+    if (name.empty())
+        return make_error(ErrorCode::invalid_argument, "enter a profile name");
+    if (config::find_builtin(name))
+        return make_error(ErrorCode::invalid_argument, "'" + name + "' is a built-in profile name");
     PACKER_TRY_ASSIGN(config::Profile p, effective_profile());
     p.name = name;
     p.description = description;
@@ -559,7 +657,8 @@ Status Model::save_profile_as(const std::string& name, const std::string& descri
     p.resources.max_threads = threads;
     std::filesystem::path file = config::profile_path(config_dir_, name);
     if (auto existing = config::find_user_profile_file(config_dir_, name)) {
-        if (!overwrite) return make_error(ErrorCode::already_exists, "a profile named '" + name + "' exists");
+        if (!overwrite)
+            return make_error(ErrorCode::already_exists, "a profile named '" + name + "' exists");
         file = *existing;
     }
     PACKER_TRY_STATUS(config::save_profile_file(file, p, overwrite));
@@ -571,14 +670,17 @@ Status Model::save_profile_as(const std::string& name, const std::string& descri
 
 Status Model::duplicate_profile(const std::string& source, const std::string& name) {
     const config::Profile* src = find_profile(source);
-    if (!src) return make_error(ErrorCode::not_found, "profile '" + source + "' not found");
-    if (name.empty()) return make_error(ErrorCode::invalid_argument, "enter a profile name");
+    if (!src)
+        return make_error(ErrorCode::not_found, "profile '" + source + "' not found");
+    if (name.empty())
+        return make_error(ErrorCode::invalid_argument, "enter a profile name");
     if (config::find_builtin(name) || find_profile(name))
         return make_error(ErrorCode::already_exists, "a profile named '" + name + "' exists");
     config::Profile p = *src;
     p.name = name;
     p.builtin = false;
-    if (!src->description.empty()) p.description = "Copy of " + source + ": " + src->description;
+    if (!src->description.empty())
+        p.description = "Copy of " + source + ": " + src->description;
     PACKER_TRY_STATUS(config::save_profile_file(config::profile_path(config_dir_, name), p, false));
     reload_profiles();
     message(Level::info, "Duplicated '" + source + "' as '" + name + "'");
@@ -589,16 +691,19 @@ Status Model::rename_profile(const std::string& from, const std::string& to) {
     PACKER_TRY_STATUS(config::rename_user_profile(config_dir_, from, to));
     const bool was_selected = profile_name_ == from;
     reload_profiles();
-    if (was_selected) profile_name_ = to; // keep the working settings
+    if (was_selected)
+        profile_name_ = to; // keep the working settings
     message(Level::info, "Renamed '" + from + "' to '" + to + "'");
     return {};
 }
 
 Status Model::delete_profile(const std::string& name) {
-    if (config::find_builtin(name)) return make_error(ErrorCode::invalid_argument, "built-in profiles cannot be deleted");
+    if (config::find_builtin(name))
+        return make_error(ErrorCode::invalid_argument, "built-in profiles cannot be deleted");
     PACKER_TRY_STATUS(config::delete_user_profile(config_dir_, name));
     reload_profiles();
-    if (profile_name_ == name) select_profile("Balanced");
+    if (profile_name_ == name)
+        select_profile("Balanced");
     message(Level::info, "Deleted profile '" + name + "'");
     return {};
 }
@@ -610,8 +715,10 @@ Status Model::import_profile(const std::filesystem::path& file) {
                           "'" + parsed.profile.name + "' is the name of a built-in profile; rename it first");
     if (find_profile(parsed.profile.name))
         return make_error(ErrorCode::already_exists, "a profile named '" + parsed.profile.name + "' exists");
-    for (const auto& i : parsed.issues) message(Level::warning, "import: " + i.path + ": " + i.message);
-    PACKER_TRY_STATUS(config::save_profile_file(config::profile_path(config_dir_, parsed.profile.name), parsed.profile, false));
+    for (const auto& i : parsed.issues)
+        message(Level::warning, "import: " + i.path + ": " + i.message);
+    PACKER_TRY_STATUS(config::save_profile_file(config::profile_path(config_dir_, parsed.profile.name),
+                                                parsed.profile, false));
     reload_profiles();
     message(Level::info, "Imported profile '" + parsed.profile.name + "'");
     return {};
@@ -619,13 +726,18 @@ Status Model::import_profile(const std::filesystem::path& file) {
 
 Status Model::export_profile(const std::string& name, const std::filesystem::path& file) const {
     const config::Profile* p = find_profile(name);
-    if (!p) return make_error(ErrorCode::not_found, "profile '" + name + "' not found");
+    if (!p)
+        return make_error(ErrorCode::not_found, "profile '" + name + "' not found");
     return config::save_profile_file(file, *p, true);
 }
 
-void Model::reset_codecs() { codecs = codecs_of(selected_profile()); }
+void Model::reset_codecs() {
+    codecs = codecs_of(selected_profile());
+}
 
-bool Model::codecs_modified() const { return codecs != codecs_of(selected_profile()); }
+bool Model::codecs_modified() const {
+    return codecs != codecs_of(selected_profile());
+}
 
 void Model::set_codecs_enabled(const std::vector<std::string>& keys, bool on) {
     const auto& reg = Registry::instance();
@@ -633,23 +745,31 @@ void Model::set_codecs_enabled(const std::vector<std::string>& keys, bool on) {
         const auto* e = reg.find(k);
         auto it = codecs.find(k);
         // A codec this build cannot run is never enabled.
-        if (e && it != codecs.end() && (!on || e->availability == Availability::available)) it->second.enabled = on;
+        if (e && it != codecs.end() && (!on || e->availability == Availability::available))
+            it->second.enabled = on;
     }
 }
 
-void Model::reset_transforms() { transforms = transforms_of(selected_profile()); }
+void Model::reset_transforms() {
+    transforms = transforms_of(selected_profile());
+}
 
-bool Model::transforms_modified() const { return transforms != transforms_of(selected_profile()); }
+bool Model::transforms_modified() const {
+    return transforms != transforms_of(selected_profile());
+}
 
 void Model::set_transforms_enabled(const std::vector<std::string>& keys, bool on) {
     for (const auto& k : keys)
-        if (auto it = transforms.find(k); it != transforms.end() && (!on || transform_blocker(k).empty())) it->second = on;
+        if (auto it = transforms.find(k); it != transforms.end() && (!on || transform_blocker(k).empty()))
+            it->second = on;
 }
 
 std::string Model::transform_blocker(const std::string& key) const {
     const auto* e = Registry::instance().find(key);
-    if (!e || !is_transformation(*e)) return "not a transformation in this build";
-    if (e->availability != Availability::available) return "unavailable: " + std::string(e->unavailable_reason);
+    if (!e || !is_transformation(*e))
+        return "not a transformation in this build";
+    if (e->availability != Availability::available)
+        return "unavailable: " + std::string(e->unavailable_reason);
     const config::Profile* p = selected_profile();
     if (p && p->preservation && !e->info.stable_public_format)
         return "not a stable public format; the preservation profile '" + p->name + "' allows only those";
@@ -660,11 +780,14 @@ std::string Model::transform_blocker(const std::string& key) const {
 
 std::string Model::transform_inactive(const std::string& key) const {
     const auto* e = Registry::instance().find(key);
-    if (!e || e->info.kind != MethodKind::filter) return {};
-    if (!codec.empty()) return "the Create panel forces the single codec '" + codec + "', which runs without filters";
+    if (!e || e->info.kind != MethodKind::filter)
+        return {};
+    if (!codec.empty())
+        return "the Create panel forces the single codec '" + codec + "', which runs without filters";
     if (key == "rle") {
         for (const char* c : {"bzip2", "bsc", "ppmd"})
-            if (auto it = codecs.find(c); it != codecs.end() && it->second.enabled) return {};
+            if (auto it = codecs.find(c); it != codecs.end() && it->second.enabled)
+                return {};
         return "RLE is tried only before bzip2, bsc, or ppmd, and none of them is enabled";
     }
     return {};
@@ -672,12 +795,14 @@ std::string Model::transform_inactive(const std::string& key) const {
 
 Result<config::Profile> Model::effective_profile(std::vector<config::Issue>* issues) const {
     const config::Profile* sel = selected_profile();
-    if (!sel) return make_error(ErrorCode::not_found, "profile '" + profile_name_ + "' not found");
+    if (!sel)
+        return make_error(ErrorCode::not_found, "profile '" + profile_name_ + "' not found");
     config::Profile p = *sel;
     const auto& reg = Registry::instance();
     for (const auto& [key, c] : codecs) {
         const auto* e = reg.find(key);
-        if (!e) continue;
+        if (!e)
+            continue;
         auto& ms = p.codecs[key];
         ms.enabled = c.enabled;
         for (std::size_t i = 0; i < e->info.params.size() && i < c.params.size(); ++i)
@@ -685,9 +810,12 @@ Result<config::Profile> Model::effective_profile(std::vector<config::Issue>* iss
     }
     for (const auto& [key, on] : transforms) {
         const auto* e = reg.find(key);
-        if (!e || e->availability != Availability::available) continue;
-        if (e->info.kind == MethodKind::filter) p.codecs[key].enabled = on;
-        else p.transforms[key] = on;
+        if (!e || e->availability != Availability::available)
+            continue;
+        if (e->info.kind == MethodKind::filter)
+            p.codecs[key].enabled = on;
+        else
+            p.transforms[key] = on;
     }
     p.optimization = tuning.optimization;
     p.resources = tuning.resources;
@@ -697,10 +825,13 @@ Result<config::Profile> Model::effective_profile(std::vector<config::Issue>* iss
     p.format_rules = tuning.format_rules;
     p.format_rules_from = tuning.format_rules_from;
     p.verification.redundant_index = tuning.redundant_index;
-    if (!codec.empty()) PACKER_TRY_STATUS(config::select_single_codec(p, codec));
-    if (threads) p.resources.max_threads = threads;
+    if (!codec.empty())
+        PACKER_TRY_STATUS(config::select_single_codec(p, codec));
+    if (threads)
+        p.resources.max_threads = threads;
     p.verification.post_write_archive_verification = post_write_verify;
-    if (issues) *issues = config::validate_profile(p);
+    if (issues)
+        *issues = config::validate_profile(p);
     return p;
 }
 
@@ -713,7 +844,8 @@ unsigned Model::job_threads() const {
 
 Status Model::inherit_rules(config::Profile& p) const {
     return config::inherit_format_rules(p, [this](std::string_view name) -> std::optional<config::Profile> {
-        if (const config::Profile* q = find_profile(std::string(name))) return *q;
+        if (const config::Profile* q = find_profile(std::string(name)))
+            return *q;
         return std::nullopt;
     });
 }
@@ -727,18 +859,25 @@ Result<config::Profile> Model::job_profile(std::vector<config::Issue>* issues) c
 
 CreateReadiness Model::create_readiness() const {
     CreateReadiness r;
-    if (inputs_.empty()) r.problems.push_back("Add at least one file or folder to archive.");
-    if (output.empty()) r.problems.push_back("Choose where to save the archive.");
+    if (inputs_.empty())
+        r.problems.push_back("Add at least one file or folder to archive.");
+    if (output.empty())
+        r.problems.push_back("Choose where to save the archive.");
     std::vector<config::Issue> issues;
     auto p = job_profile(&issues);
-    if (!p) r.problems.push_back(p.error().message);
+    if (!p)
+        r.problems.push_back(p.error().message);
     for (const auto& i : issues)
-        if (i.severity == config::Severity::error) r.problems.push_back(i.path + ": " + i.message);
+        if (i.severity == config::Severity::error)
+            r.problems.push_back(i.path + ": " + i.message);
     if (encrypt) {
         if (deterministic)
-            r.problems.push_back("Deterministic output cannot be encrypted: an encrypted archive's key and salt are random.");
-        if (password.view().empty()) r.problems.push_back("Type the password to encrypt the archive with.");
-        else if (password.view() != password_again.view()) r.problems.push_back("The two passwords differ.");
+            r.problems.push_back(
+                "Deterministic output cannot be encrypted: an encrypted archive's key and salt are random.");
+        if (password.view().empty())
+            r.problems.push_back("Type the password to encrypt the archive with.");
+        else if (password.view() != password_again.view())
+            r.problems.push_back("The two passwords differ.");
     }
     if (!output.empty()) {
         std::error_code ec;
@@ -751,7 +890,8 @@ CreateReadiness Model::create_readiness() const {
             const auto out = std::filesystem::absolute(output, ec).lexically_normal();
             for (const auto& in : inputs_)
                 if (in.path == out || (in.directory && is_within(out, in.path))) {
-                    r.problems.push_back("The output would replace a file that is being archived; choose another name.");
+                    r.problems.push_back(
+                        "The output would replace a file that is being archived; choose another name.");
                     break;
                 }
         }
@@ -771,7 +911,8 @@ CreateReadiness Model::create_readiness() const {
 bool Model::start_create(bool overwrite_confirmed) {
     const auto ready = create_readiness();
     if (!ready.ready()) {
-        for (const auto& p : ready.problems) message(Level::error, p);
+        for (const auto& p : ready.problems)
+            message(Level::error, p);
         return false;
     }
     if (ready.output_exists && !overwrite_confirmed) {
@@ -779,7 +920,8 @@ bool Model::start_create(bool overwrite_confirmed) {
         return false;
     }
     engine::CreateOptions o;
-    for (const auto& i : inputs_) o.inputs.push_back(i.path);
+    for (const auto& i : inputs_)
+        o.inputs.push_back(i.path);
     o.output = output;
     o.profile = *job_profile();
     o.overwrite = ready.output_exists && overwrite_confirmed;
@@ -799,31 +941,33 @@ bool Model::start_create(bool overwrite_confirmed) {
     std::error_code ec;
     auto writes = std::filesystem::absolute(output, ec).lexically_normal();
     std::string profile = o.profile.name + (codec.empty() ? "" : " (codec " + codec + ")");
-    enqueue(JobKind::create, "Create " + display_of(output), std::move(profile),
-            [o = std::move(o), pw](engine::Progress& pr, std::stop_token st) {
-                auto r = engine::create_archive(o, pr, st);
-                JobOutcome out;
-                if (!r) {
-                    out.state = failed_or_cancelled(r.error());
-                    out.summary = "Archive not created: " + r.error().message;
-                    return out;
-                }
-                const double ratio = r->input_bytes ? 100.0 * static_cast<double>(r->archive_bytes) /
-                                                          static_cast<double>(r->input_bytes)
-                                                    : 0.0;
-                out.summary = std::format("Created {} ({} -> {}, {:.2f}%){}", display_of(r->archive),
-                                          format_bytes(r->input_bytes), format_bytes(r->archive_bytes), ratio,
-                                          r->post_write_verified ? ", verified" : "");
-                out.report = engine::create_report_json(*r, o.profile.name);
-                out.apply = [r = std::move(*r), summary = out.summary](Model& m) {
-                    leftover_messages(m, r.leftovers);
-                    for (const auto& i : r.issues) m.message(Level::warning, i.path + ": " + i.message);
-                    m.message(Level::info, summary);
-                    m.last_create_ = r;
-                };
+    enqueue(
+        JobKind::create, "Create " + display_of(output), std::move(profile),
+        [o = std::move(o), pw](engine::Progress& pr, std::stop_token st) {
+            auto r = engine::create_archive(o, pr, st);
+            JobOutcome out;
+            if (!r) {
+                out.state = failed_or_cancelled(r.error());
+                out.summary = "Archive not created: " + r.error().message;
                 return out;
-            },
-            {}, false, std::move(writes));
+            }
+            const double ratio = r->input_bytes ? 100.0 * static_cast<double>(r->archive_bytes) /
+                                                      static_cast<double>(r->input_bytes)
+                                                : 0.0;
+            out.summary = std::format("Created {} ({} -> {}, {:.2f}%){}", display_of(r->archive),
+                                      format_bytes(r->input_bytes), format_bytes(r->archive_bytes), ratio,
+                                      r->post_write_verified ? ", verified" : "");
+            out.report = engine::create_report_json(*r, o.profile.name);
+            out.apply = [r = std::move(*r), summary = out.summary](Model& m) {
+                leftover_messages(m, r.leftovers);
+                for (const auto& i : r.issues)
+                    m.message(Level::warning, i.path + ": " + i.message);
+                m.message(Level::info, summary);
+                m.last_create_ = r;
+            };
+            return out;
+        },
+        {}, false, std::move(writes));
     return true;
 }
 
@@ -831,13 +975,18 @@ bool Model::start_create(bool overwrite_confirmed) {
 
 std::string Model::analysis_key() const {
     std::string k;
-    for (const auto& i : inputs_) k += display_of(i.path) + "\n";
-    if (auto p = effective_profile()) k += config::profile_to_json(*p);
-    for (const auto& c : compare_profiles) k += "\n" + c;
+    for (const auto& i : inputs_)
+        k += display_of(i.path) + "\n";
+    if (auto p = effective_profile())
+        k += config::profile_to_json(*p);
+    for (const auto& c : compare_profiles)
+        k += "\n" + c;
     return k + std::format("\n{}", sample_mib);
 }
 
-bool Model::analysis_stale() const { return last_analysis_ && analysis_key() != analysis_key_; }
+bool Model::analysis_stale() const {
+    return last_analysis_ && analysis_key() != analysis_key_;
+}
 
 bool Model::start_analyze() {
     if (inputs_.empty()) {
@@ -847,17 +996,20 @@ bool Model::start_analyze() {
     std::vector<config::Issue> issues;
     auto p = job_profile(&issues);
     if (!p || config::has_errors(issues)) {
-        message(Level::error, p ? "The working profile is invalid:\n" + config::format_issues(issues) : p.error().message);
+        message(Level::error,
+                p ? "The working profile is invalid:\n" + config::format_issues(issues) : p.error().message);
         return false;
     }
     engine::AnalyzeOptions o;
-    for (const auto& i : inputs_) o.inputs.push_back(i.path);
+    for (const auto& i : inputs_)
+        o.inputs.push_back(i.path);
     p->name = profile_name_ + (codecs_modified() || tuning_modified() || !codec.empty() ? " (working)" : "");
     o.profiles.push_back(std::move(*p));
     for (const auto& name : compare_profiles)
         if (const config::Profile* c = find_profile(name); c && name != profile_name_) {
             config::Profile q = *c;
-            config::apply_resource_ceilings(q.resources, settings_.resources, std::thread::hardware_concurrency());
+            config::apply_resource_ceilings(q.resources, settings_.resources,
+                                            std::thread::hardware_concurrency());
             if (auto st = inherit_rules(q); !st) {
                 message(Level::error, "Profile '" + name + "': " + st.error().message);
                 return false;
@@ -869,61 +1021,80 @@ bool Model::start_analyze() {
     analysis_key_ = analysis_key();
     std::string title = std::format("Analyze {} input(s)", inputs_.size());
     std::string profiles;
-    for (const auto& p2 : o.profiles) profiles += (profiles.empty() ? "" : ", ") + p2.name;
-    enqueue(JobKind::analyze, std::move(title), std::move(profiles), [o = std::move(o)](engine::Progress& pr, std::stop_token st) {
-        auto r = engine::analyze_inputs(o, pr, st);
-        JobOutcome out;
-        if (!r) {
-            out.state = failed_or_cancelled(r.error());
-            out.summary = "Analysis failed: " + r.error().message;
-            return out;
-        }
-        out.summary = std::format("Analysis finished: {} files, {} in {:.2f} s", r->files, format_bytes(r->bytes), r->seconds);
-        out.report = engine::analysis_report_json(*r, false);
-        out.apply = [r = std::move(*r), summary = out.summary](Model& m) {
-            for (const auto& i : r.issues) m.message(Level::warning, i);
-            m.message(Level::info, summary);
-            m.last_analysis_ = r;
-        };
-        return out;
-    });
+    for (const auto& p2 : o.profiles)
+        profiles += (profiles.empty() ? "" : ", ") + p2.name;
+    enqueue(JobKind::analyze, std::move(title), std::move(profiles),
+            [o = std::move(o)](engine::Progress& pr, std::stop_token st) {
+                auto r = engine::analyze_inputs(o, pr, st);
+                JobOutcome out;
+                if (!r) {
+                    out.state = failed_or_cancelled(r.error());
+                    out.summary = "Analysis failed: " + r.error().message;
+                    return out;
+                }
+                out.summary = std::format("Analysis finished: {} files, {} in {:.2f} s", r->files,
+                                          format_bytes(r->bytes), r->seconds);
+                out.report = engine::analysis_report_json(*r, false);
+                out.apply = [r = std::move(*r), summary = out.summary](Model& m) {
+                    for (const auto& i : r.issues)
+                        m.message(Level::warning, i);
+                    m.message(Level::info, summary);
+                    m.last_analysis_ = r;
+                };
+                return out;
+            });
     return true;
 }
 
 void Model::override_format(const std::string& format, const std::string& action) {
     const std::string pattern = "type:" + format;
     auto& rules = tuning.format_rules;
-    rules.erase(std::remove_if(rules.begin(), rules.end(), [&](const auto& r) { return r.pattern == pattern; }), rules.end());
-    if (action != "auto") rules.insert(rules.begin(), config::FormatRule{pattern, action, config::kMaxRulePriority});
+    rules.erase(
+        std::remove_if(rules.begin(), rules.end(), [&](const auto& r) { return r.pattern == pattern; }),
+        rules.end());
+    if (action != "auto")
+        rules.insert(rules.begin(), config::FormatRule{pattern, action, config::kMaxRulePriority});
 }
 
 std::vector<std::string> Model::explain_rules(std::string_view path, bool directory,
                                               const analysis::Classification* c) const {
     auto p = job_profile();
-    if (!p) return {p.error().message};
+    if (!p)
+        return {p.error().message};
     const engine::PolicySubject s{path, c, directory};
     return engine::explain_policy(*p, s, engine::resolve_policy(*p, s));
 }
 
 std::string Model::format_override(const std::string& format) const {
     for (const auto& r : tuning.format_rules)
-        if (r.pattern == "type:" + format) return r.action;
+        if (r.pattern == "type:" + format)
+            return r.action;
     return "auto";
 }
 
 double bench_value(const engine::BenchResult& x, BenchColumn c) {
     switch (c) {
-    case BenchColumn::archive: return x.archive_bytes.mean;
-    case BenchColumn::ratio: return x.ratio;
-    case BenchColumn::overhead: return static_cast<double>(x.overhead_bytes);
-    case BenchColumn::compress: return x.compress_seconds.mean;
-    case BenchColumn::compress_speed: return x.compress_mib_s;
-    case BenchColumn::extract: return x.extract_seconds.mean;
-    case BenchColumn::extract_speed: return x.extract_mib_s;
-    case BenchColumn::memory: return std::max(x.compress_memory.max, x.extract_memory.max);
-    case BenchColumn::cpu: return x.cpu_percent.mean;
+    case BenchColumn::archive:
+        return x.archive_bytes.mean;
+    case BenchColumn::ratio:
+        return x.ratio;
+    case BenchColumn::overhead:
+        return static_cast<double>(x.overhead_bytes);
+    case BenchColumn::compress:
+        return x.compress_seconds.mean;
+    case BenchColumn::compress_speed:
+        return x.compress_mib_s;
+    case BenchColumn::extract:
+        return x.extract_seconds.mean;
+    case BenchColumn::extract_speed:
+        return x.extract_mib_s;
+    case BenchColumn::memory:
+        return std::max(x.compress_memory.max, x.extract_memory.max);
+    case BenchColumn::cpu:
+        return x.cpu_percent.mean;
     case BenchColumn::candidate:
-    case BenchColumn::kind: break;
+    case BenchColumn::kind:
+        break;
     }
     return 0;
 }
@@ -932,24 +1103,30 @@ std::vector<std::size_t> bench_rows(const engine::BenchReport& r, std::string_vi
                                     BenchColumn column, bool ascending) {
     auto lower = [](std::string_view s) {
         std::string o(s);
-        std::transform(o.begin(), o.end(), o.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        std::transform(o.begin(), o.end(), o.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         return o;
     };
     const std::string f = lower(filter);
     std::vector<std::size_t> rows;
     for (std::size_t i = 0; i < r.results.size(); ++i) {
         const auto& x = r.results[i];
-        if (!(kinds & (1u << static_cast<unsigned>(x.kind)))) continue;
-        if (!f.empty() && lower(x.label).find(f) == std::string::npos) continue;
+        if (!(kinds & (1u << static_cast<unsigned>(x.kind))))
+            continue;
+        if (!f.empty() && lower(x.label).find(f) == std::string::npos)
+            continue;
         rows.push_back(i);
     }
     std::stable_sort(rows.begin(), rows.end(), [&](std::size_t a, std::size_t b) {
         const auto& x = r.results[a];
         const auto& y = r.results[b];
-        if (x.error.empty() != y.error.empty()) return x.error.empty();
+        if (x.error.empty() != y.error.empty())
+            return x.error.empty();
         int cmp = 0;
-        if (column == BenchColumn::candidate) cmp = x.label.compare(y.label);
-        else if (column == BenchColumn::kind) cmp = static_cast<int>(x.kind) - static_cast<int>(y.kind);
+        if (column == BenchColumn::candidate)
+            cmp = x.label.compare(y.label);
+        else if (column == BenchColumn::kind)
+            cmp = static_cast<int>(x.kind) - static_cast<int>(y.kind);
         else {
             const double u = bench_value(x, column), v = bench_value(y, column);
             cmp = u < v ? -1 : u > v ? 1 : 0;
@@ -962,10 +1139,13 @@ std::vector<std::size_t> bench_rows(const engine::BenchReport& r, std::string_vi
 Result<std::vector<engine::BenchCandidate>> Model::bench_candidates(std::vector<std::string>* notes) const {
     std::vector<config::Issue> issues;
     auto base = job_profile(&issues);
-    if (!base) return std::unexpected(base.error());
+    if (!base)
+        return std::unexpected(base.error());
     if (config::has_errors(issues))
-        return make_error(ErrorCode::invalid_argument, "The working profile is invalid:\n" + config::format_issues(issues));
-    base->name = profile_name_ + (codecs_modified() || tuning_modified() || !codec.empty() ? " (working)" : "");
+        return make_error(ErrorCode::invalid_argument,
+                          "The working profile is invalid:\n" + config::format_issues(issues));
+    base->name =
+        profile_name_ + (codecs_modified() || tuning_modified() || !codec.empty() ? " (working)" : "");
     std::vector<engine::BenchCandidate> v;
     for (const auto& spec : bench.codecs) {
         PACKER_TRY_ASSIGN(engine::BenchCandidate c, engine::codec_candidate(*base, spec));
@@ -973,22 +1153,27 @@ Result<std::vector<engine::BenchCandidate>> Model::bench_candidates(std::vector<
     }
     for (const auto& name : bench.profiles) {
         const config::Profile* p = find_profile(name);
-        if (!p) return make_error(ErrorCode::not_found, "There is no profile named '" + name + "'.");
+        if (!p)
+            return make_error(ErrorCode::not_found, "There is no profile named '" + name + "'.");
         config::Profile q = *p;
         PACKER_TRY_STATUS(inherit_rules(q));
-        config::apply_resource_ceilings(q.resources, settings_.resources, std::thread::hardware_concurrency());
+        config::apply_resource_ceilings(q.resources, settings_.resources,
+                                        std::thread::hardware_concurrency());
         v.push_back(engine::profile_candidate(q));
     }
     if (!bench.ablate.empty()) {
         std::vector<std::string> skipped;
         PACKER_TRY_ASSIGN(auto ab, engine::ablation_candidates(*base, bench.ablate, skipped));
-        for (auto& c : ab) v.push_back(std::move(c));
-        if (notes) notes->insert(notes->end(), skipped.begin(), skipped.end());
+        for (auto& c : ab)
+            v.push_back(std::move(c));
+        if (notes)
+            notes->insert(notes->end(), skipped.begin(), skipped.end());
     }
     for (std::size_t i = 0; i < v.size(); ++i)
         for (std::size_t k = 0; k < i; ++k)
             if (v[i].label == v[k].label)
-                return make_error(ErrorCode::invalid_argument, "The candidate '" + v[i].label + "' is listed twice.");
+                return make_error(ErrorCode::invalid_argument,
+                                  "The candidate '" + v[i].label + "' is listed twice.");
     return v;
 }
 
@@ -1002,7 +1187,8 @@ bool Model::start_bench() {
     engine::BenchOptions o;
     o.inputs = bench.inputs;
     if (o.inputs.empty())
-        for (const auto& i : inputs_) o.inputs.push_back(i.path);
+        for (const auto& i : inputs_)
+            o.inputs.push_back(i.path);
     if (o.inputs.empty()) {
         message(Level::error, "Add at least one file or folder to benchmark.");
         return false;
@@ -1016,15 +1202,18 @@ bool Model::start_bench() {
     o.deterministic = bench.deterministic;
     o.threads = job_threads();
     if (!settings_.temp_dir.empty()) {
-        o.work_dir = std::filesystem::path(std::u8string(settings_.temp_dir.begin(), settings_.temp_dir.end()));
+        o.work_dir =
+            std::filesystem::path(std::u8string(settings_.temp_dir.begin(), settings_.temp_dir.end()));
         std::error_code ec;
         if (!std::filesystem::is_directory(o.work_dir, ec)) {
-            message(Level::error, std::format("The temporary-storage folder {} does not exist; choose another in Settings.",
-                                              display_of(o.work_dir)));
+            message(Level::error,
+                    std::format("The temporary-storage folder {} does not exist; choose another in Settings.",
+                                display_of(o.work_dir)));
             return false;
         }
     }
-    std::string title = std::format("Benchmark {} candidate(s), {} run(s) each", o.candidates.size(), o.repetitions);
+    std::string title =
+        std::format("Benchmark {} candidate(s), {} run(s) each", o.candidates.size(), o.repetitions);
     enqueue(JobKind::bench, std::move(title), profile_name_,
             [o = std::move(o), notes = std::move(notes)](engine::Progress& pr, std::stop_token st) {
                 auto r = engine::run_benchmark(o, pr, st);
@@ -1037,20 +1226,27 @@ bool Model::start_bench() {
                 r->notes.insert(r->notes.begin(), notes.begin(), notes.end());
                 std::size_t verified = 0, not_run = 0, failed = 0;
                 for (const auto& x : r->results) {
-                    if (!x.error.empty()) ++not_run;
-                    else if (x.round_trip_ok) ++verified;
-                    else ++failed;
+                    if (!x.error.empty())
+                        ++not_run;
+                    else if (x.round_trip_ok)
+                        ++verified;
+                    else
+                        ++failed;
                 }
                 out.state = failed ? JobState::failed : JobState::done;
-                out.summary = std::format("Benchmark finished: {} candidates, {} verified, {} round trips failed, "
-                                          "{} not run, in {:.1f} s",
-                                          r->results.size(), verified, failed, not_run, r->seconds);
+                out.summary =
+                    std::format("Benchmark finished: {} candidates, {} verified, {} round trips failed, "
+                                "{} not run, in {:.1f} s",
+                                r->results.size(), verified, failed, not_run, r->seconds);
                 out.report = engine::bench_report_json(*r, true);
                 out.apply = [r = std::move(*r), summary = out.summary, failed](Model& m) {
-                    for (const auto& n : r.notes) m.message(Level::info, "Benchmark: " + n);
+                    for (const auto& n : r.notes)
+                        m.message(Level::info, "Benchmark: " + n);
                     for (const auto& x : r.results) {
-                        if (!x.error.empty()) m.message(Level::warning, x.label + " was not run: " + x.error);
-                        else if (!x.round_trip_ok) m.message(Level::error, x.label + ": round trip failed: " + x.round_trip_note);
+                        if (!x.error.empty())
+                            m.message(Level::warning, x.label + " was not run: " + x.error);
+                        else if (!x.round_trip_ok)
+                            m.message(Level::error, x.label + ": round trip failed: " + x.round_trip_note);
                     }
                     m.message(failed ? Level::error : Level::info, summary);
                     m.last_bench_ = r;
@@ -1061,9 +1257,11 @@ bool Model::start_bench() {
 }
 
 Status Model::export_bench(const std::filesystem::path& file) const {
-    if (!last_bench_) return make_error(ErrorCode::not_found, "There are no benchmark results to export.");
+    if (!last_bench_)
+        return make_error(ErrorCode::not_found, "There are no benchmark results to export.");
     std::string ext = file.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     const bool names = settings_.reports.include_file_names;
     std::string text;
     if (ext == ".csv") {
@@ -1076,7 +1274,8 @@ Status Model::export_bench(const std::filesystem::path& file) const {
         text = engine::bench_report_csv(r);
     } else {
         text = engine::bench_report_json(*last_bench_, true);
-        if (!names) text = engine::report_without_names(text).value();
+        if (!names)
+            text = engine::report_without_names(text).value();
     }
     return fs::write_file_atomic(file, as_bytes(text), true);
 }
@@ -1086,7 +1285,8 @@ bool Model::start_selftest() {
         auto r = engine::run_selftest(pr, st);
         JobOutcome out;
         out.state = st.stop_requested() ? JobState::cancelled : r.ok() ? JobState::done : JobState::failed;
-        out.summary = std::format("Self-test: {} passed, {} failed, {} skipped", r.passed, r.failed, r.skipped);
+        out.summary =
+            std::format("Self-test: {} passed, {} failed, {} skipped", r.passed, r.failed, r.skipped);
         out.report = engine::selftest_report_json(r);
         out.apply = [r = std::move(r), summary = out.summary](Model& m) {
             m.message(r.ok() ? Level::info : Level::error, summary);
@@ -1104,30 +1304,36 @@ struct Model::OpenedArchive {
     std::optional<engine::ContentMap> map; // refers to `index`
 };
 
-PasswordField::PasswordField() : buf_(archive::SecretBytes::allocate(archive::kMaxPassword + 1).value()) { clear(); }
+PasswordField::PasswordField() : buf_(archive::SecretBytes::allocate(archive::kMaxPassword + 1).value()) {
+    clear();
+}
 
 std::string_view PasswordField::view() const noexcept {
     const std::string_view all(reinterpret_cast<const char*>(buf_.data()), buf_.size());
     return all.substr(0, all.find('\0'));
 }
 
-void PasswordField::clear() noexcept { std::fill_n(buf_.data(), buf_.size(), std::uint8_t{0}); }
+void PasswordField::clear() noexcept {
+    std::fill_n(buf_.data(), buf_.size(), std::uint8_t{0});
+}
 
 namespace {
 
 archive::PasswordSource password_source(std::shared_ptr<const archive::SecretBytes> p) {
-    if (!p) return {};
+    if (!p)
+        return {};
     return [p] { return archive::SecretBytes::copy(p->view()); };
 }
 
 // Directories first, then by name ignoring ASCII case, then index order.
 bool explorer_order(const EntryRow& a, std::size_t ia, const EntryRow& b, std::size_t ib) {
     const bool da = a.type == archive::EntryType::directory, db = b.type == archive::EntryType::directory;
-    if (da != db) return da;
+    if (da != db)
+        return da;
     const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
-    const auto c = std::lexicographical_compare_three_way(
-        a.name.begin(), a.name.end(), b.name.begin(), b.name.end(),
-        [&](char x, char y) { return lower(x) <=> lower(y); });
+    const auto c =
+        std::lexicographical_compare_three_way(a.name.begin(), a.name.end(), b.name.begin(), b.name.end(),
+                                               [&](char x, char y) { return lower(x) <=> lower(y); });
     return c != 0 ? c < 0 : ia < ib;
 }
 
@@ -1139,11 +1345,14 @@ const std::vector<std::size_t>& Model::children(std::uint64_t parent) const {
 }
 
 std::optional<engine::EntryDetails> Model::entry_details(std::size_t entry) const {
-    if (!opened_ || !opened_->map || entry >= entries_.size()) return std::nullopt;
+    if (!opened_ || !opened_->map || entry >= entries_.size())
+        return std::nullopt;
     return opened_->map->details(entry);
 }
 
-std::uint64_t Model::unattributed_bytes() const { return (opened_ && opened_->map) ? opened_->map->unattributed() : 0; }
+std::uint64_t Model::unattributed_bytes() const {
+    return (opened_ && opened_->map) ? opened_->map->unattributed() : 0;
+}
 
 void Model::mark_problems(const engine::VerifyReport& r) {
     for (auto& e : entries_) {
@@ -1151,10 +1360,12 @@ void Model::mark_problems(const engine::VerifyReport& r) {
         e.problems = 0;
     }
     problem_entries_ = 0;
-    if (r.problems.empty()) return;
+    if (r.problems.empty())
+        return;
     std::unordered_map<std::string_view, std::size_t> at;
     at.reserve(entries_.size());
-    for (std::size_t i = 0; i < entries_.size(); ++i) at.emplace(entries_[i].path, i);
+    for (std::size_t i = 0; i < entries_.size(); ++i)
+        at.emplace(entries_[i].path, i);
     for (const auto& p : r.problems) {
         // An entry's path, or its path and ":stream" for an alternate stream;
         // block and method lines name no entry.
@@ -1162,9 +1373,11 @@ void Model::mark_problems(const engine::VerifyReport& r) {
         if (it == at.end())
             if (const auto colon = p.path.rfind(':'); colon != std::string::npos)
                 it = at.find(std::string_view(p.path).substr(0, colon));
-        if (it == at.end()) continue;
+        if (it == at.end())
+            continue;
         auto& e = entries_[it->second];
-        if (!e.problem.empty()) e.problem += "; ";
+        if (!e.problem.empty())
+            e.problem += "; ";
         e.problem += p.path == e.path ? p.message : p.path.substr(e.path.size()) + ": " + p.message;
     }
     // Parents come before their entries, so one backward pass totals them.
@@ -1174,7 +1387,8 @@ void Model::mark_problems(const engine::VerifyReport& r) {
             ++e.problems;
             ++problem_entries_;
         }
-        if (e.parent != 0) entries_[static_cast<std::size_t>(e.parent - 1)].problems += e.problems;
+        if (e.parent != 0)
+            entries_[static_cast<std::size_t>(e.parent - 1)].problems += e.problems;
     }
 }
 
@@ -1194,54 +1408,61 @@ void Model::cancel_archive_password() {
     password_wanted_.clear();
 }
 
-void Model::open_archive(const std::filesystem::path& path, std::shared_ptr<const archive::SecretBytes> secret) {
+void Model::open_archive(const std::filesystem::path& path,
+                         std::shared_ptr<const archive::SecretBytes> secret) {
     const auto limits = extract_options.limits;
-    enqueue(JobKind::open_archive, "Open " + display_of(path), {}, [path, limits, secret](engine::Progress&, std::stop_token) {
-        JobOutcome out;
-        auto r = archive::ArchiveReader::open(path, limits, password_source(secret));
-        if (!r) {
-            out.state = JobState::failed;
-            out.summary = "Cannot open '" + display_of(path) + "': " + r.error().message;
-            if (r.error().code == ErrorCode::authentication_failed)
-                out.apply = [path, summary = out.summary](Model& m) {
-                    m.message(Level::error, summary);
-                    m.password_wanted_ = path;
-                };
-            return out;
-        }
-        auto summary = engine::summarize(*r, true);
-        auto opened = std::make_shared<OpenedArchive>();
-        opened->index = r->index();
-        opened->map.emplace(opened->index);
-        const auto& x = opened->index;
-        const auto& map = *opened->map;
-        std::vector<EntryRow> rows(x.entries.size());
-        for (std::size_t i = 0; i < x.entries.size(); ++i) {
-            const auto& e = x.entries[i];
-            auto& row = rows[i];
-            row.name = unicode::to_display_utf8(e.name);
-            row.parent = e.parent; // an earlier directory (the reader checks)
-            row.path = e.parent == 0 ? row.name : rows[static_cast<std::size_t>(e.parent - 1)].path + '/' + row.name;
-            row.type = e.type;
-            row.size = e.type == archive::EntryType::file ? e.size : 0;
-            row.stored = map.attributed(i);
-            row.codecs = map.codecs(i);
-            row.mtime_ns = e.meta.mtime_ns;
-        }
-        std::vector<std::vector<std::size_t>> children(rows.size() + 1);
-        for (std::size_t i = rows.size(); i-- > 0;) {
-            const auto p = static_cast<std::size_t>(rows[i].parent);
-            children[p].push_back(i);
-            if (p == 0) continue;
-            auto& d = rows[p - 1];
-            d.size += rows[i].size;
-            d.stored += rows[i].stored;
-            d.below += 1 + rows[i].below;
-        }
-        for (auto& c : children)
-            std::sort(c.begin(), c.end(), [&](std::size_t a, std::size_t b) { return explorer_order(rows[a], a, rows[b], b); });
-        out.apply = [path, secret, summary = std::move(summary), rows = std::move(rows),
-                     children = std::move(children), opened = std::move(opened)](Model& m) mutable {
+    enqueue(
+        JobKind::open_archive, "Open " + display_of(path), {},
+        [path, limits, secret](engine::Progress&, std::stop_token) {
+            JobOutcome out;
+            auto r = archive::ArchiveReader::open(path, limits, password_source(secret));
+            if (!r) {
+                out.state = JobState::failed;
+                out.summary = "Cannot open '" + display_of(path) + "': " + r.error().message;
+                if (r.error().code == ErrorCode::authentication_failed)
+                    out.apply = [path, summary = out.summary](Model& m) {
+                        m.message(Level::error, summary);
+                        m.password_wanted_ = path;
+                    };
+                return out;
+            }
+            auto summary = engine::summarize(*r, true);
+            auto opened = std::make_shared<OpenedArchive>();
+            opened->index = r->index();
+            opened->map.emplace(opened->index);
+            const auto& x = opened->index;
+            const auto& map = *opened->map;
+            std::vector<EntryRow> rows(x.entries.size());
+            for (std::size_t i = 0; i < x.entries.size(); ++i) {
+                const auto& e = x.entries[i];
+                auto& row = rows[i];
+                row.name = unicode::to_display_utf8(e.name);
+                row.parent = e.parent; // an earlier directory (the reader checks)
+                row.path = e.parent == 0 ? row.name
+                                         : rows[static_cast<std::size_t>(e.parent - 1)].path + '/' + row.name;
+                row.type = e.type;
+                row.size = e.type == archive::EntryType::file ? e.size : 0;
+                row.stored = map.attributed(i);
+                row.codecs = map.codecs(i);
+                row.mtime_ns = e.meta.mtime_ns;
+            }
+            std::vector<std::vector<std::size_t>> children(rows.size() + 1);
+            for (std::size_t i = rows.size(); i-- > 0;) {
+                const auto p = static_cast<std::size_t>(rows[i].parent);
+                children[p].push_back(i);
+                if (p == 0)
+                    continue;
+                auto& d = rows[p - 1];
+                d.size += rows[i].size;
+                d.stored += rows[i].stored;
+                d.below += 1 + rows[i].below;
+            }
+            for (auto& c : children)
+                std::sort(c.begin(), c.end(), [&](std::size_t a, std::size_t b) {
+                    return explorer_order(rows[a], a, rows[b], b);
+                });
+            out.apply = [path, secret, summary = std::move(summary), rows = std::move(rows),
+                         children = std::move(children), opened = std::move(opened)](Model& m) mutable {
                 m.archive_path_ = path;
                 m.archive_password_ = secret;
                 m.summary_ = std::move(summary);
@@ -1254,14 +1475,18 @@ void Model::open_archive(const std::filesystem::path& path, std::shared_ptr<cons
                 m.last_extract_.reset();
                 m.extract_notes_.clear();
                 m.last_verify_.reset();
-                if (m.extract_options.destination.empty()) m.extract_options.destination = path.parent_path() / path.stem();
-                m.message(m.summary_->decodable ? Level::info : Level::warning,
-                          "Opened '" + display_of(path) + "'" +
-                              (m.summary_->decodable ? "" : ": this build cannot decode every method it uses"));
-                if (!m.summary_->index_warning.empty()) m.message(Level::warning, m.summary_->index_warning);
+                if (m.extract_options.destination.empty())
+                    m.extract_options.destination = path.parent_path() / path.stem();
+                m.message(
+                    m.summary_->decodable ? Level::info : Level::warning,
+                    "Opened '" + display_of(path) + "'" +
+                        (m.summary_->decodable ? "" : ": this build cannot decode every method it uses"));
+                if (!m.summary_->index_warning.empty())
+                    m.message(Level::warning, m.summary_->index_warning);
             };
-        return out;
-    }, {}, true);
+            return out;
+        },
+        {}, true);
 }
 
 bool Model::start_extract(bool selection_only) {
@@ -1278,12 +1503,14 @@ bool Model::start_extract(bool selection_only) {
     o.password = password_source(archive_password_);
     o.threads = job_threads();
     if (settings_.resources.max_memory_mib)
-        o.decode_ahead_bytes = std::min(o.decode_ahead_bytes, std::uint64_t{settings_.resources.max_memory_mib} << 20);
+        o.decode_ahead_bytes =
+            std::min(o.decode_ahead_bytes, std::uint64_t{settings_.resources.max_memory_mib} << 20);
     o.select.clear();
     o.select_entries.clear();
     if (selection_only) {
         for (std::size_t i = 0; i < entries_.size() && i < selected.size(); ++i)
-            if (selected[i]) o.select_entries.push_back(i);
+            if (selected[i])
+                o.select_entries.push_back(i);
         if (o.select_entries.empty()) {
             message(Level::error, "Select entries to extract, or extract everything.");
             return false;
@@ -1298,11 +1525,14 @@ bool Model::start_extract(bool selection_only) {
                 out.summary = "Extraction stopped: " + r.error().message;
                 return out;
             }
-            out.state = st.stop_requested() ? JobState::cancelled : r->ok() ? JobState::done : JobState::failed;
-            out.summary = std::format("{}: {} files{}, {} restored bytes, {} skipped, {} failed",
-                                      r->dry_run ? "Dry run finished" : "Extraction finished", r->files,
-                                      r->resumed ? std::format(" ({} kept from an earlier run)", r->resumed) : "",
-                                      format_bytes(r->bytes_written), r->skipped, r->failures.size());
+            out.state = st.stop_requested() ? JobState::cancelled
+                        : r->ok()           ? JobState::done
+                                            : JobState::failed;
+            out.summary =
+                std::format("{}: {} files{}, {} restored bytes, {} skipped, {} failed",
+                            r->dry_run ? "Dry run finished" : "Extraction finished", r->files,
+                            r->resumed ? std::format(" ({} kept from an earlier run)", r->resumed) : "",
+                            format_bytes(r->bytes_written), r->skipped, r->failures.size());
             out.report = engine::extract_report_json(*r, o.archive);
             out.apply = [r = std::move(*r), summary = out.summary](Model& m) {
                 leftover_messages(m, r.leftovers);
@@ -1310,7 +1540,8 @@ bool Model::start_extract(bool selection_only) {
                 m.extract_notes_.clear();
                 for (const auto& n : engine::item_notes(r)) {
                     std::string joined;
-                    for (const auto& s : n) joined += (joined.empty() ? "" : "; ") + s;
+                    for (const auto& s : n)
+                        joined += (joined.empty() ? "" : "; ") + s;
                     m.extract_notes_.push_back(std::move(joined));
                 }
                 m.last_extract_ = r;
@@ -1321,7 +1552,8 @@ bool Model::start_extract(bool selection_only) {
     };
     std::string title = std::format("{} {} to {}", o.dry_run ? "Check extraction of" : "Extract",
                                     display_of(o.archive), display_of(o.destination));
-    if (selection_only) title += std::format(" ({} entries)", o.select_entries.size());
+    if (selection_only)
+        title += std::format(" ({} entries)", o.select_entries.size());
     engine::ExtractOptions again = o;
     again.existing = engine::ExistingPolicy::resume;
     Work resume = o.dry_run ? Work{} : Work(make(std::move(again)));
@@ -1340,9 +1572,10 @@ bool Model::start_verify(bool structure_only) {
     o.password = password_source(archive_password_);
     o.threads = job_threads();
     if (settings_.resources.max_memory_mib)
-        o.decode_ahead_bytes = std::min(o.decode_ahead_bytes, std::uint64_t{settings_.resources.max_memory_mib} << 20);
-    enqueue(JobKind::verify, (structure_only ? "Check structure of " : "Verify ") + display_of(archive_path_), {},
-            [path = archive_path_, o](engine::Progress& pr, std::stop_token st) {
+        o.decode_ahead_bytes =
+            std::min(o.decode_ahead_bytes, std::uint64_t{settings_.resources.max_memory_mib} << 20);
+    enqueue(JobKind::verify, (structure_only ? "Check structure of " : "Verify ") + display_of(archive_path_),
+            {}, [path = archive_path_, o](engine::Progress& pr, std::stop_token st) {
                 auto r = engine::verify_archive(path, o, pr, st);
                 JobOutcome out;
                 if (!r) {
@@ -1351,14 +1584,17 @@ bool Model::start_verify(bool structure_only) {
                     return out;
                 }
                 out.state = r->ok() ? JobState::done : JobState::failed;
-                out.summary = std::format("{} verification of {} {}: {} entries, {} blocks",
-                                          o.structure_only ? "Structure" : "Full", display_of(path),
-                                          r->ok() ? "passed" : "FAILED", r->entries_checked, r->blocks_checked);
+                out.summary =
+                    std::format("{} verification of {} {}: {} entries, {} blocks",
+                                o.structure_only ? "Structure" : "Full", display_of(path),
+                                r->ok() ? "passed" : "FAILED", r->entries_checked, r->blocks_checked);
                 out.report = engine::verify_report_json(*r, o.structure_only);
                 out.apply = [r = std::move(*r), summary = out.summary, path](Model& m) {
-                    if (!r.index_warning.empty()) m.message(Level::warning, r.index_warning);
+                    if (!r.index_warning.empty())
+                        m.message(Level::warning, r.index_warning);
                     m.message(r.ok() ? Level::info : Level::error, summary);
-                    if (m.archive_path_ != path) return; // another archive was opened meanwhile
+                    if (m.archive_path_ != path)
+                        return; // another archive was opened meanwhile
                     m.mark_problems(r);
                     m.last_verify_ = r;
                 };
@@ -1368,9 +1604,11 @@ bool Model::start_verify(bool structure_only) {
 }
 
 Status Model::export_extract_report(const std::filesystem::path& file) const {
-    if (!last_extract_) return make_error(ErrorCode::not_found, "no extraction report");
+    if (!last_extract_)
+        return make_error(ErrorCode::not_found, "no extraction report");
     std::string text = engine::extract_report_json(*last_extract_, archive_path_, true);
-    if (!settings_.reports.include_file_names) text = engine::report_without_names(text).value();
+    if (!settings_.reports.include_file_names)
+        text = engine::report_without_names(text).value();
     return fs::write_file_atomic(file, as_bytes(text), true);
 }
 
@@ -1379,9 +1617,10 @@ Status Model::export_extract_report(const std::filesystem::path& file) const {
 std::uint64_t Model::enqueue(JobKind kind, std::string title, std::string profile, Work work, Work resume,
                              bool interactive, std::filesystem::path writes) {
     if (!interactive && static_cast<std::size_t>(std::count_if(jobs_.begin(), jobs_.end(), [](const auto& x) {
-            return !x->interactive;
-        })) >= kMaxJobs) {
-        message(Level::error, std::format("Not queued: {} (the queue already holds {} jobs)", title, kMaxJobs));
+                            return !x->interactive;
+                        })) >= kMaxJobs) {
+        message(Level::error,
+                std::format("Not queued: {} (the queue already holds {} jobs)", title, kMaxJobs));
         return 0;
     }
     auto j = std::make_unique<Job>();
@@ -1399,7 +1638,8 @@ std::uint64_t Model::enqueue(JobKind kind, std::string title, std::string profil
     jobs_.push_back(std::move(j));
     schedule();
     if (job.info.state == JobState::queued)
-        message(Level::info, std::format("Queued: {}{}", job.info.title, paused_ ? " (the queue is paused)" : ""));
+        message(Level::info,
+                std::format("Queued: {}{}", job.info.title, paused_ ? " (the queue is paused)" : ""));
     return job.info.id;
 }
 
@@ -1418,7 +1658,8 @@ void Model::schedule() {
                 next = j.get();
             }
         }
-        if (!next || (!next->interactive && (paused_ || running >= limit))) return;
+        if (!next || (!next->interactive && (paused_ || running >= limit)))
+            return;
         launch(*next);
     }
 }
@@ -1428,11 +1669,13 @@ void Model::launch(Job& j) {
     j.info.started_at = unix_now();
     j.progress->reset(engine::JobPhase::idle);
     if (!j.interactive)
-        message(Level::info, "Started: " + j.info.title + (j.info.profile.empty() ? "" : " (profile " + j.info.profile + ")"));
-    message(Level::debug, std::format("Job {} ({}) started: priority {}, {} running", j.info.id, job_kind_name(j.info.kind),
-                                      j.info.priority,
-                                      std::count_if(jobs_.begin(), jobs_.end(),
-                                                    [](const auto& q) { return q->info.state == JobState::running; })));
+        message(Level::info, "Started: " + j.info.title +
+                                 (j.info.profile.empty() ? "" : " (profile " + j.info.profile + ")"));
+    message(Level::debug,
+            std::format("Job {} ({}) started: priority {}, {} running", j.info.id, job_kind_name(j.info.kind),
+                        j.info.priority, std::count_if(jobs_.begin(), jobs_.end(), [](const auto& q) {
+                            return q->info.state == JobState::running;
+                        })));
     j.worker = std::jthread([this, id = j.info.id, work = j.work, &pr = *j.progress](std::stop_token st) {
         JobOutcome out;
         try {
@@ -1446,31 +1689,37 @@ void Model::launch(Job& j) {
 
 void Model::finish(std::uint64_t id, JobOutcome outcome) {
     const auto it = std::find_if(jobs_.begin(), jobs_.end(), [&](const auto& j) { return j->info.id == id; });
-    if (it == jobs_.end()) return;
+    if (it == jobs_.end())
+        return;
     std::unique_ptr<Job> j = std::move(*it);
     jobs_.erase(it);
-    if (j->worker.joinable()) j->worker.join();
+    if (j->worker.joinable())
+        j->worker.join();
     if (!j->interactive) {
         const std::uint64_t done = j->progress->done_bytes.load();
         last_stats_ = JobStatistics{id, j->info.kind, j->info.title, false, done, j->progress->stats()};
         std::string stages;
         for (const auto& [stage, sec] : last_stats_->stats.stage_seconds)
             stages += std::format("{}{} {:.3f} s", stages.empty() ? "" : ", ", stage, sec);
-        message(Level::debug, std::format("Job {} ended ({}) after {:.3f} s, {} bytes processed; stages: {}", id,
-                                          job_state_name(outcome.state), j->progress->elapsed_seconds(), done,
-                                          stages.empty() ? "-" : stages));
+        message(Level::debug, std::format("Job {} ended ({}) after {:.3f} s, {} bytes processed; stages: {}",
+                                          id, job_state_name(outcome.state), j->progress->elapsed_seconds(),
+                                          done, stages.empty() ? "-" : stages));
         // Bytes since the last sample count toward the next one.
         if (!monitor_.empty()) {
             const auto prev = monitor_done_.find(id);
             const std::uint64_t before = prev == monitor_done_.end() ? 0 : prev->second;
             const double delta = done > before ? static_cast<double>(done - before) : 0.0;
-            if (j->info.kind == JobKind::create) carry_compress_ += delta;
-            if (j->info.kind == JobKind::extract || j->info.kind == JobKind::verify) carry_decompress_ += delta;
+            if (j->info.kind == JobKind::create)
+                carry_compress_ += delta;
+            if (j->info.kind == JobKind::extract || j->info.kind == JobKind::verify)
+                carry_decompress_ += delta;
         }
         monitor_done_.erase(id);
     }
-    if (outcome.apply) outcome.apply(*this);
-    else message(outcome.state == JobState::cancelled ? Level::warning : Level::error, outcome.summary);
+    if (outcome.apply)
+        outcome.apply(*this);
+    else
+        message(outcome.state == JobState::cancelled ? Level::warning : Level::error, outcome.summary);
     if (!j->interactive) {
         j->info.state = outcome.state;
         j->info.finished_at = unix_now();
@@ -1479,14 +1728,17 @@ void Model::finish(std::uint64_t id, JobOutcome outcome) {
         if (!outcome.report.empty()) {
             std::error_code ec;
             std::filesystem::create_directories(jobs_dir(config_dir_), ec);
-            const auto s = fs::write_file_atomic(report_file(config_dir_, id), as_bytes(outcome.report), true);
+            const auto s =
+                fs::write_file_atomic(report_file(config_dir_, id), as_bytes(outcome.report), true);
             j->info.has_report = static_cast<bool>(s);
-            if (!s) message(Level::warning, "The job report was not saved: " + s.error().message);
+            if (!s)
+                message(Level::warning, "The job report was not saved: " + s.error().message);
         }
         const auto& g = settings_.gui;
         if (g.notifications && (outcome.state == JobState::done || outcome.state == JobState::failed) &&
             j->info.seconds >= g.notify_after_seconds)
-            notifications_.push_back({id, j->info.kind, outcome.state, j->info.title, j->info.summary, j->info.seconds});
+            notifications_.push_back(
+                {id, j->info.kind, outcome.state, j->info.title, j->info.summary, j->info.seconds});
         record(*j);
     }
     schedule();
@@ -1504,19 +1756,24 @@ void Model::record(Job& j) {
         again_.erase(history_.front().id);
         history_.erase(history_.begin());
     }
-    if (!defer_history_save_) save_history();
-    const bool waiting = std::any_of(jobs_.begin(), jobs_.end(), [](const auto& q) { return q->info.state == JobState::queued; });
+    if (!defer_history_save_)
+        save_history();
+    const bool waiting = std::any_of(jobs_.begin(), jobs_.end(),
+                                     [](const auto& q) { return q->info.state == JobState::queued; });
     if (j.info.state == JobState::failed && !settings_.queue.continue_on_error && waiting && !paused_) {
         paused_ = true;
-        message(Level::warning, "The queue is paused because a job failed (queue.continue_on_error is off); resume it in the Jobs panel.");
+        message(Level::warning, "The queue is paused because a job failed (queue.continue_on_error is off); "
+                                "resume it in the Jobs panel.");
     }
 }
 
 std::vector<JobInfo> Model::jobs() const {
     std::vector<JobInfo> v;
-    for (const auto& j : jobs_) v.push_back(j->info);
+    for (const auto& j : jobs_)
+        v.push_back(j->info);
     std::stable_sort(v.begin(), v.end(), [](const JobInfo& a, const JobInfo& b) {
-        if ((a.state == JobState::running) != (b.state == JobState::running)) return a.state == JobState::running;
+        if ((a.state == JobState::running) != (b.state == JobState::running))
+            return a.state == JobState::running;
         return a.state != JobState::running && a.priority > b.priority;
     });
     return v;
@@ -1541,8 +1798,10 @@ Dashboard Model::dashboard() const {
     d.inputs = inputs_.size();
     d.totals = totals_;
     if (last_analysis_) {
-        for (const auto& f : last_analysis_->formats) d.formats.emplace_back(f.format, f.bytes);
-        std::stable_sort(d.formats.begin(), d.formats.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        for (const auto& f : last_analysis_->formats)
+            d.formats.emplace_back(f.format, f.bytes);
+        std::stable_sort(d.formats.begin(), d.formats.end(),
+                         [](const auto& a, const auto& b) { return a.second > b.second; });
         if (!last_analysis_->estimates.empty()) {
             const auto& e = last_analysis_->estimates.front();
             d.estimated = true;
@@ -1558,20 +1817,24 @@ Dashboard Model::dashboard() const {
     if (auto p = job_profile()) {
         d.objective = std::string(config::objective_name(p->optimization.objective));
         const auto& r = p->resources;
-        const auto limit = [](std::uint64_t mib, const char* zero) { return mib ? format_bytes(mib << 20) : std::string(zero); };
+        const auto limit = [](std::uint64_t mib, const char* zero) {
+            return mib ? format_bytes(mib << 20) : std::string(zero);
+        };
         d.budgets.emplace_back("Threads", std::format("{}{}", engine::effective_threads(*p, 0),
                                                       r.max_threads ? "" : " (all logical processors)"));
         d.budgets.emplace_back("Memory", limit(r.max_memory_mib, "automatic (2 GiB)"));
         d.budgets.emplace_back("Temporary storage", limit(r.max_temp_storage_mib, "unlimited"));
         d.budgets.emplace_back("Decoder memory per block", limit(r.max_decode_memory_mib, "unlimited"));
         const auto& o = p->optimization;
-        d.budgets.emplace_back("Time budget", o.time_budget_seconds
-                                                  ? std::format("{} ({})", format_duration(o.time_budget_seconds),
-                                                                o.hard_time_limit ? "hard limit" : "soft")
-                                                  : std::string("unlimited"));
+        d.budgets.emplace_back("Time budget",
+                               o.time_budget_seconds
+                                   ? std::format("{} ({})", format_duration(o.time_budget_seconds),
+                                                 o.hard_time_limit ? "hard limit" : "soft")
+                                   : std::string("unlimited"));
         if (o.target_archive_ratio)
-            d.budgets.emplace_back("Target archive size", std::format("{:.1f}% of the input ({})", *o.target_archive_ratio * 100,
-                                                                      o.target_is_best_effort ? "best effort" : "required"));
+            d.budgets.emplace_back("Target archive size",
+                                   std::format("{:.1f}% of the input ({})", *o.target_archive_ratio * 100,
+                                               o.target_is_best_effort ? "best effort" : "required"));
     } else {
         d.profile_problem = p.error().message;
     }
@@ -1583,10 +1846,13 @@ Dashboard Model::dashboard() const {
             ++d.queued;
             continue;
         }
-        if (j->info.state != JobState::running || j->interactive) continue;
+        if (j->info.state != JobState::running || j->interactive)
+            continue;
         const JobStatus s = status_of(*j);
-        if (++d.running == 1) d.status = s;
-        if (s.total_bytes == 0) unknown = true;
+        if (++d.running == 1)
+            d.status = s;
+        if (s.total_bytes == 0)
+            unknown = true;
         done += std::min(s.done_bytes, s.total_bytes);
         total += s.total_bytes;
         if (s.kind == JobKind::create && !d.live) {
@@ -1595,13 +1861,15 @@ Dashboard Model::dashboard() const {
             d.output_bytes = s.output_bytes;
         }
     }
-    if (d.running && !unknown && total) d.overall = static_cast<double>(done) / static_cast<double>(total);
+    if (d.running && !unknown && total)
+        d.overall = static_cast<double>(done) / static_cast<double>(total);
     if (!d.live && last_create_) {
         d.have_sizes = true;
         d.input_bytes = last_create_->input_bytes;
         d.output_bytes = last_create_->archive_bytes;
     }
-    if (d.have_sizes && d.input_bytes) d.ratio = static_cast<double>(d.output_bytes) / static_cast<double>(d.input_bytes);
+    if (d.have_sizes && d.input_bytes)
+        d.ratio = static_cast<double>(d.output_bytes) / static_cast<double>(d.input_bytes);
     d.savings = static_cast<std::int64_t>(d.input_bytes) - static_cast<std::int64_t>(d.output_bytes);
     if (!monitor_.empty()) {
         d.resident_bytes = monitor_.back().resident_bytes;
@@ -1631,7 +1899,9 @@ JobStatus Model::status_of(const Job& j) {
     s.memory_in_use = p.memory_in_use.load();
     s.temp_bytes = p.temp_bytes.load();
     s.temp_limit = p.temp_limit.load();
-    s.fraction = s.total_bytes ? std::min(1.0, static_cast<double>(s.done_bytes) / static_cast<double>(s.total_bytes)) : -1.0;
+    s.fraction = s.total_bytes
+                     ? std::min(1.0, static_cast<double>(s.done_bytes) / static_cast<double>(s.total_bytes))
+                     : -1.0;
     s.throughput = s.elapsed > 0.2 ? static_cast<double>(s.done_bytes) / s.elapsed : 0.0;
     if (s.throughput > 0 && s.total_bytes > s.done_bytes && s.elapsed > 2.0)
         s.eta_seconds = static_cast<double>(s.total_bytes - s.done_bytes) / s.throughput;
@@ -1649,7 +1919,8 @@ bool Model::set_priority(std::uint64_t id, int priority) {
 
 bool Model::cancel_job(std::uint64_t id) {
     const auto it = std::find_if(jobs_.begin(), jobs_.end(), [&](const auto& j) { return j->info.id == id; });
-    if (it == jobs_.end()) return false;
+    if (it == jobs_.end())
+        return false;
     if ((*it)->info.state == JobState::running) {
         (*it)->worker.request_stop();
         return true;
@@ -1668,7 +1939,8 @@ bool Model::pause_job(std::uint64_t id, bool pause) {
     for (auto& j : jobs_)
         if (j->info.id == id && j->info.kind != JobKind::open_archive) {
             if (j->progress->pause_requested.exchange(pause) != pause)
-                message(Level::info, (pause ? "Pausing at the next safe point: " : "Resumed: ") + j->info.title);
+                message(Level::info,
+                        (pause ? "Pausing at the next safe point: " : "Resumed: ") + j->info.title);
             return true;
         }
     return false;
@@ -1682,7 +1954,8 @@ void Model::sample_monitor(double t, std::uint64_t resident_bytes, double cpu_pe
     double compress = carry_compress_, decompress = carry_decompress_;
     std::map<std::uint64_t, std::uint64_t> done_now;
     for (const auto& j : jobs_) {
-        if (j->info.state != JobState::running) continue;
+        if (j->info.state != JobState::running)
+            continue;
         const engine::Progress& p = *j->progress;
         const std::uint64_t done = p.done_bytes.load();
         done_now[j->info.id] = done;
@@ -1693,7 +1966,8 @@ void Model::sample_monitor(double t, std::uint64_t resident_bytes, double cpu_pe
             compress += delta;
             m.output_bytes += p.output_bytes.load();
         }
-        if (j->info.kind == JobKind::extract || j->info.kind == JobKind::verify) decompress += delta;
+        if (j->info.kind == JobKind::extract || j->info.kind == JobKind::verify)
+            decompress += delta;
         m.engine_bytes += p.memory_in_use.load();
         m.temp_bytes += p.temp_bytes.load();
         m.temp_limit += p.temp_limit.load();
@@ -1707,14 +1981,17 @@ void Model::sample_monitor(double t, std::uint64_t resident_bytes, double cpu_pe
     carry_compress_ = carry_decompress_ = 0;
     monitor_done_ = std::move(done_now);
     monitor_.push_back(m);
-    while (monitor_.size() > kMonitorSamples) monitor_.pop_front();
+    while (monitor_.size() > kMonitorSamples)
+        monitor_.pop_front();
 }
 
 std::optional<JobStatistics> Model::job_statistics(std::uint64_t id) const {
     for (const auto& j : jobs_) {
-        if (j->info.state != JobState::running || j->interactive || (id && j->info.id != id)) continue;
-        return JobStatistics{j->info.id, j->info.kind, j->info.title, true, j->progress->done_bytes.load(),
-                             j->progress->stats()};
+        if (j->info.state != JobState::running || j->interactive || (id && j->info.id != id))
+            continue;
+        return JobStatistics{
+            j->info.id,          j->info.kind, j->info.title, true, j->progress->done_bytes.load(),
+            j->progress->stats()};
     }
     return last_stats_;
 }
@@ -1729,15 +2006,19 @@ void Model::cancel() {
     // The history is written once for all the jobs cancelled before they
     // started, not once (with a flush to the disk) per job.
     defer_history_save_ = true;
-    for (const auto id : ids) cancel_job(id);
+    for (const auto id : ids)
+        cancel_job(id);
     defer_history_save_ = false;
-    if (queued) save_history();
+    if (queued)
+        save_history();
 }
 
 bool Model::retry_job(std::uint64_t id) {
     const auto it = again_.find(id);
-    const auto h = std::find_if(history_.begin(), history_.end(), [&](const JobInfo& i) { return i.id == id; });
-    if (it == again_.end() || !it->second.first || h == history_.end()) return false;
+    const auto h =
+        std::find_if(history_.begin(), history_.end(), [&](const JobInfo& i) { return i.id == id; });
+    if (it == again_.end() || !it->second.first || h == history_.end())
+        return false;
     const auto [work, resume] = it->second;
     enqueue(h->kind, h->title, h->profile, work, resume);
     return true;
@@ -1745,25 +2026,33 @@ bool Model::retry_job(std::uint64_t id) {
 
 bool Model::resume_job(std::uint64_t id) {
     const auto it = again_.find(id);
-    const auto h = std::find_if(history_.begin(), history_.end(), [&](const JobInfo& i) { return i.id == id; });
-    if (it == again_.end() || !it->second.second || h == history_.end() || !h->resumable) return false;
+    const auto h =
+        std::find_if(history_.begin(), history_.end(), [&](const JobInfo& i) { return i.id == id; });
+    if (it == again_.end() || !it->second.second || h == history_.end() || !h->resumable)
+        return false;
     const Work resume = it->second.second;
-    enqueue(h->kind, h->title.ends_with(" (resumed)") ? h->title : h->title + " (resumed)", h->profile, resume, resume);
+    enqueue(h->kind, h->title.ends_with(" (resumed)") ? h->title : h->title + " (resumed)", h->profile,
+            resume, resume);
     return true;
 }
 
 void Model::pause_queue(bool paused) {
     paused_ = paused;
-    if (!paused_) schedule();
+    if (!paused_)
+        schedule();
 }
 
 Result<std::string> Model::job_report(std::uint64_t id) const {
-    const auto h = std::find_if(history_.begin(), history_.end(), [&](const JobInfo& i) { return i.id == id; });
-    if (h == history_.end() || !h->has_report) return make_error(ErrorCode::not_found, "this job has no saved report");
+    const auto h =
+        std::find_if(history_.begin(), history_.end(), [&](const JobInfo& i) { return i.id == id; });
+    if (h == history_.end() || !h->has_report)
+        return make_error(ErrorCode::not_found, "this job has no saved report");
     std::ifstream f(report_file(config_dir_, id), std::ios::binary);
     std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    if (!f.good() && !f.eof()) return make_error(ErrorCode::io, "cannot read the saved report");
-    if (text.empty()) return make_error(ErrorCode::not_found, "the saved report is missing");
+    if (!f.good() && !f.eof())
+        return make_error(ErrorCode::io, "cannot read the saved report");
+    if (text.empty())
+        return make_error(ErrorCode::not_found, "the saved report is missing");
     return text;
 }
 
@@ -1777,7 +2066,8 @@ Status Model::export_report(std::uint64_t id, const std::filesystem::path& file)
 
 void Model::clear_history() {
     std::error_code ec;
-    for (const auto& h : history_) std::filesystem::remove(report_file(config_dir_, h.id), ec);
+    for (const auto& h : history_)
+        std::filesystem::remove(report_file(config_dir_, h.id), ec);
     history_.clear();
     again_.clear();
     save_history();
@@ -1786,7 +2076,8 @@ void Model::clear_history() {
 void Model::load_history() {
     const auto file = jobs_dir(config_dir_) / "history.json";
     std::error_code ec;
-    if (!std::filesystem::exists(file, ec)) return;
+    if (!std::filesystem::exists(file, ec))
+        return;
     std::string text;
     {
         std::ifstream f(file, std::ios::binary); // closed before a rename below
@@ -1795,7 +2086,8 @@ void Model::load_history() {
     const auto j = nlohmann::json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object() || !j.contains("jobs") || !j["jobs"].is_array()) {
         std::filesystem::rename(file, jobs_dir(config_dir_) / "history.json.bad", ec);
-        message(Level::warning, "The job history could not be read; it was set aside as jobs/history.json.bad.");
+        message(Level::warning,
+                "The job history could not be read; it was set aside as jobs/history.json.bad.");
         return;
     }
     constexpr JobKind kinds[] = {JobKind::create,  JobKind::extract,  JobKind::verify,
@@ -1807,9 +2099,12 @@ void Model::load_history() {
             i.id = r.at("id").get<std::uint64_t>();
             const auto kind = r.at("kind").get<std::string>();
             const auto state = r.at("state").get<std::string>();
-            const auto k = std::find_if(std::begin(kinds), std::end(kinds), [&](JobKind x) { return kind == job_kind_name(x); });
-            const auto st = std::find_if(std::begin(states), std::end(states), [&](JobState x) { return state == job_state_name(x); });
-            if (k == std::end(kinds) || st == std::end(states) || i.id == 0) continue;
+            const auto k = std::find_if(std::begin(kinds), std::end(kinds),
+                                        [&](JobKind x) { return kind == job_kind_name(x); });
+            const auto st = std::find_if(std::begin(states), std::end(states),
+                                         [&](JobState x) { return state == job_state_name(x); });
+            if (k == std::end(kinds) || st == std::end(states) || i.id == 0)
+                continue;
             i.kind = *k;
             i.state = *st;
             i.title = r.at("title").get<std::string>();
@@ -1827,7 +2122,8 @@ void Model::load_history() {
             // A damaged record is left out; the others are kept.
         }
     }
-    while (history_.size() > kHistoryLimit) history_.erase(history_.begin());
+    while (history_.size() > kHistoryLimit)
+        history_.erase(history_.begin());
 }
 
 void Model::save_history() {
@@ -1853,12 +2149,15 @@ void Model::save_history() {
 }
 
 void Model::wait_idle() {
-    if (scan_thread_.joinable()) scan_thread_.join();
+    if (scan_thread_.joinable())
+        scan_thread_.join();
     for (;;) {
         for (auto& j : jobs_)
-            if (j->worker.joinable()) j->worker.join();
+            if (j->worker.joinable())
+                j->worker.join();
         poll();
-        if (std::none_of(jobs_.begin(), jobs_.end(), [](const auto& j) { return j->info.state == JobState::running; }))
+        if (std::none_of(jobs_.begin(), jobs_.end(),
+                         [](const auto& j) { return j->info.state == JobState::running; }))
             break;
     }
 }

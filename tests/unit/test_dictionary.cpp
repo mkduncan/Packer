@@ -11,11 +11,10 @@
 #include "engine/inspect.hpp"
 #include "engine/verify.hpp"
 
-#include <gtest/gtest.h>
-
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <set>
 #include <string>
@@ -62,7 +61,8 @@ std::vector<std::string> vocabulary(std::size_t n, std::uint64_t seed) {
     std::mt19937_64 g(seed);
     std::vector<std::string> v(n);
     for (auto& w : v)
-        for (int i = 0; i < 32; ++i) w += kAlnum[g() % 36];
+        for (int i = 0; i < 32; ++i)
+            w += kAlnum[g() % 36];
     return v;
 }
 
@@ -115,7 +115,8 @@ ArchiveSummary summary(const stdfs::path& archive) {
 
 std::string all_notes(const CreateReport& r) {
     std::string s;
-    for (const auto& n : r.dictionaries.notes) s += n + "\n";
+    for (const auto& n : r.dictionaries.notes)
+        s += n + "\n";
     return s;
 }
 
@@ -158,7 +159,8 @@ TEST(Dictionary, StoredWhenItPaysAndReadByTheLanesLaterBlocks) {
     EXPECT_LT(with->archive_bytes + 64 * 1024, without->archive_bytes)
         << with->archive_bytes << " vs " << without->archive_bytes;
     bool dict_decision = false;
-    for (const auto& d : with->decisions) dict_decision |= d.chosen.find("+ dictionary") != std::string::npos;
+    for (const auto& d : with->decisions)
+        dict_decision |= d.chosen.find("+ dictionary") != std::string::npos;
     EXPECT_TRUE(dict_decision);
     const auto s = summary(t / "with.pkra");
     EXPECT_EQ(s.dependency_streams, 1u);
@@ -251,13 +253,15 @@ TEST(Solid, ContentGroupsFillSeparateBlocks) {
     put(t / "in" / "notes.txt", log_text(vocabulary(500, 4), 200u << 10, 5));
     std::mt19937_64 g(6);
     std::string noise(200u << 10, 'x');
-    for (auto& c : noise) c = static_cast<char>(g());
+    for (auto& c : noise)
+        c = static_cast<char>(g());
     put(t / "in" / "noise.bin", noise);
     config::Profile p = *config::find_builtin("Balanced");
     auto r = create(p, t / "in", t / "a.pkra");
     ASSERT_TRUE(r) << r.error().message;
     std::set<std::string> lanes;
-    for (const auto& d : r->decisions) lanes.insert(d.lane);
+    for (const auto& d : r->decisions)
+        lanes.insert(d.lane);
     EXPECT_EQ(r->blocks, 2u);
     EXPECT_TRUE(lanes.contains("text"));
     EXPECT_EQ(lanes.size(), 2u);

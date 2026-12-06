@@ -12,10 +12,9 @@
 #include "registry/registry.hpp"
 #include "transforms/transforms.hpp"
 
-#include <gtest/gtest.h>
-
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <set>
 #include <string>
@@ -25,19 +24,24 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-const StreamTransform& tf() { return transforms::jpeg_brunsli(); }
+const StreamTransform& tf() {
+    return transforms::jpeg_brunsli();
+}
 
 Bytes read_file(const stdfs::path& p) {
     std::ifstream f(p, std::ios::binary);
     return Bytes(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
 
-stdfs::path fixtures() { return stdfs::path(PACKER_TEST_SOURCE_DIR) / "tests/data/jpeg"; }
+stdfs::path fixtures() {
+    return stdfs::path(PACKER_TEST_SOURCE_DIR) / "tests/data/jpeg";
+}
 
 std::vector<stdfs::path> fixture_files() {
     std::vector<stdfs::path> v;
     for (const auto& e : stdfs::directory_iterator(fixtures()))
-        if (e.path().extension() == ".jpg") v.push_back(e.path());
+        if (e.path().extension() == ".jpg")
+            v.push_back(e.path());
     std::sort(v.begin(), v.end());
     return v;
 }
@@ -55,7 +59,8 @@ void base128(Bytes& b, std::uint64_t v) {
 }
 
 // A Brunsli signature and header section with the given geometry.
-Bytes brunsli_header(std::uint64_t w, std::uint64_t h, std::uint64_t version_comp, std::uint64_t subsampling) {
+Bytes brunsli_header(std::uint64_t w, std::uint64_t h, std::uint64_t version_comp,
+                     std::uint64_t subsampling) {
     Bytes fields;
     fields.push_back(1 << 3);
     base128(fields, w);
@@ -130,7 +135,8 @@ TEST(JpegBrunsli, EveryFixtureIsRepackedAndRebuiltExactly) {
 TEST(JpegBrunsli, OtherInputsAreLeftAlone) {
     const Bytes jpg = read_file(fixtures() / "baseline-444.jpg");
     const std::string text(5000, 'a');
-    for (const Bytes& in : {Bytes(text.begin(), text.end()), Bytes{}, Bytes{0xFF, 0xD8}, Bytes(jpg.begin(), jpg.begin() + 200)}) {
+    for (const Bytes& in : {Bytes(text.begin(), text.end()), Bytes{}, Bytes{0xFF, 0xD8},
+                            Bytes(jpg.begin(), jpg.begin() + 200)}) {
         auto out = tf().forward(in, {});
         ASSERT_TRUE(out) << out.error().message;
         EXPECT_FALSE(*out) << in.size();
@@ -141,7 +147,8 @@ TEST(JpegBrunsli, OtherInputsAreLeftAlone) {
     for (const Bytes& in : {Bytes(jpg.begin(), jpg.end() - 300), tail}) {
         auto out = tf().forward(in, {});
         ASSERT_TRUE(out) << out.error().message;
-        if (!*out) continue;
+        if (!*out)
+            continue;
         auto back = inverse(**out, in.size());
         ASSERT_TRUE(back) << back.error().message;
         EXPECT_EQ(*back, in);
@@ -151,7 +158,8 @@ TEST(JpegBrunsli, OtherInputsAreLeftAlone) {
 TEST(JpegBrunsli, GeometryBeyondTheBudgetIsRefusedBeforeDecoding) {
     // JPEG: SOF0 of 65535 x 65535 with three 15x15-sampled components.
     Bytes sof{0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8, 0xFF, 0xFF, 0xFF, 0xFF, 3};
-    for (std::uint8_t c = 1; c <= 3; ++c) sof.insert(sof.end(), {c, 0xFF, 0});
+    for (std::uint8_t c = 1; c <= 3; ++c)
+        sof.insert(sof.end(), {c, 0xFF, 0});
     sof.insert(sof.end(), 1000, 0);
     auto out = tf().forward(sof, {});
     ASSERT_TRUE(out) << out.error().message;
@@ -203,10 +211,15 @@ TEST(JpegBrunsli, InverseRejectsMalformedInput) {
     std::mt19937 g(7);
     for (int i = 0; i < 300; ++i) {
         Bytes m = good;
-        if (m.empty()) continue;
+        if (m.empty())
+            continue;
         switch (i % 3) {
-        case 0: m[g() % m.size()] ^= static_cast<std::uint8_t>(1u << (g() % 8)); break;
-        case 1: m.resize(g() % m.size()); break;
+        case 0:
+            m[g() % m.size()] ^= static_cast<std::uint8_t>(1u << (g() % 8));
+            break;
+        case 1:
+            m.resize(g() % m.size());
+            break;
         default: {
             const std::size_t pos = g() % m.size();
             const auto val = static_cast<std::uint8_t>(g());
@@ -221,7 +234,9 @@ TEST(JpegBrunsli, InverseRejectsMalformedInput) {
         }
         const ByteSpan mp[] = {m};
         auto r = tf().inverse(mp, {}, jpg.size(), {});
-        if (r) { EXPECT_EQ(r->size(), jpg.size()); }
+        if (r) {
+            EXPECT_EQ(r->size(), jpg.size());
+        }
     }
 }
 
@@ -244,7 +259,8 @@ TEST(JpegBrunsli, ArchivesStoreRepackedJpegsAndExtractThemExactly) {
     std::set<std::string> applied;
     for (const auto& r : c->transforms) {
         EXPECT_EQ(r.method, "jpeg-brunsli") << r.item;
-        if (r.applied) applied.insert(stdfs::path(r.item).filename().string());
+        if (r.applied)
+            applied.insert(stdfs::path(r.item).filename().string());
     }
     EXPECT_EQ(applied, names);
     engine::ExtractOptions eo;

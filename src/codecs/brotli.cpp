@@ -9,11 +9,10 @@
 #include "codecs/codecs.hpp"
 #include "registry/method_ids.hpp"
 
-#include <brotli/decode.h>
-#include <brotli/encode.h>
-
 #include <algorithm>
 #include <bit>
+#include <brotli/decode.h>
+#include <brotli/encode.h>
 #include <memory>
 #include <string>
 
@@ -34,7 +33,8 @@ constexpr ParamSpec kParams[] = {
      .stored = true},
     {.key = "lgwin",
      .label = "Window (log2)",
-     .help = "Sliding window as a power of two (10-30). Windows 10-24 write standard RFC 7932 streams; 25-30 enable "
+     .help = "Sliding window as a power of two (10-30). Windows 10-24 write standard RFC 7932 streams; 25-30 "
+             "enable "
              "Large Window Brotli (up to 1 GiB). Qualities 0 and 1 always use at least 18.",
      .min = BROTLI_MIN_WINDOW_BITS,
      .max = BROTLI_LARGE_MAX_WINDOW_BITS,
@@ -54,7 +54,9 @@ struct EncoderDeleter {
     void operator()(BrotliEncoderState* s) const noexcept { BrotliEncoderDestroyInstance(s); }
 };
 struct PreparedDictDeleter {
-    void operator()(BrotliEncoderPreparedDictionary* d) const noexcept { BrotliEncoderDestroyPreparedDictionary(d); }
+    void operator()(BrotliEncoderPreparedDictionary* d) const noexcept {
+        BrotliEncoderDestroyPreparedDictionary(d);
+    }
 };
 struct DecoderDeleter {
     void operator()(BrotliDecoderState* s) const noexcept { BrotliDecoderDestroyInstance(s); }
@@ -62,7 +64,8 @@ struct DecoderDeleter {
 
 int effective_window(const ParamValues& p) {
     int w = static_cast<int>(p[p_lgwin]);
-    if (p[p_quality] <= 2 && w > BROTLI_MAX_WINDOW_BITS) w = BROTLI_MAX_WINDOW_BITS;
+    if (p[p_quality] <= 2 && w > BROTLI_MAX_WINDOW_BITS)
+        w = BROTLI_MAX_WINDOW_BITS;
     return p[p_quality] <= 1 ? std::max(w, 18) : w;
 }
 
@@ -70,15 +73,20 @@ int effective_window(const ParamValues& p) {
 // Window Brotli 0x11 + 6-bit WBITS), or -1.
 int stream_window(ByteSpan in, bool& large) {
     large = false;
-    if (in.empty()) return -1;
+    if (in.empty())
+        return -1;
     const unsigned b = in[0];
-    if ((b & 1u) == 0) return 16;
-    if (const unsigned n = (b >> 1) & 7u; n != 0) return static_cast<int>(17 + n);
+    if ((b & 1u) == 0)
+        return 16;
+    if (const unsigned n = (b >> 1) & 7u; n != 0)
+        return static_cast<int>(17 + n);
     const unsigned m = (b >> 4) & 7u;
     if (m == 1) {
-        if ((b & 0x80u) != 0 || in.size() < 2) return -1;
+        if ((b & 0x80u) != 0 || in.size() < 2)
+            return -1;
         const int w = static_cast<int>(in[1] & 0x3Fu);
-        if (w < BROTLI_MIN_WINDOW_BITS || w > BROTLI_LARGE_MAX_WINDOW_BITS) return -1;
+        if (w < BROTLI_MIN_WINDOW_BITS || w > BROTLI_LARGE_MAX_WINDOW_BITS)
+            return -1;
         large = true;
         return w;
     }
@@ -90,7 +98,8 @@ public:
     const MethodInfo& info() const override {
         static const std::string version = [] {
             const std::uint32_t v = BrotliDecoderVersion(); // 0xMMMmmmppp
-            return std::to_string(v >> 24) + "." + std::to_string((v >> 12) & 0xFFF) + "." + std::to_string(v & 0xFFF);
+            return std::to_string(v >> 24) + "." + std::to_string((v >> 12) & 0xFFF) + "." +
+                   std::to_string(v & 0xFFF);
         }();
         static const MethodInfo i{
             .id = method_id::brotli,
@@ -107,8 +116,9 @@ public:
             .speed_note = "fast decode (hundreds of MB/s); quality 10-11 encode is slow (around 1 MB/s)",
             .memory_note = "decoder: up to 1.5 x 2^lgwin during ring-buffer growth plus ~4 MiB of tables",
             .suitable_for = "text, markup, source code, JSON, web assets, fonts",
-            .decoder_note = "RFC 7932 stream (lgwin <= 24) or Large Window Brotli (lgwin 25-30); raw prefix dictionary "
-                            "when a block dependency is recorded",
+            .decoder_note =
+                "RFC 7932 stream (lgwin <= 24) or Large Window Brotli (lgwin 25-30); raw prefix dictionary "
+                "when a block dependency is recorded",
             .stable_public_format = true,
             .raw_dictionary = true,
             .max_input = 1ull << 31,
@@ -118,11 +128,13 @@ public:
 
     Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const override {
         if (ctx.dependencies.size() > 1)
-            return make_error(ErrorCode::invalid_argument, "brotli: at most one raw dictionary dependency is supported");
+            return make_error(ErrorCode::invalid_argument,
+                              "brotli: at most one raw dictionary dependency is supported");
         CappedAllocator mem(UINT64_MAX);
         std::unique_ptr<BrotliEncoderState, EncoderDeleter> s(
             BrotliEncoderCreateInstance(&CappedAllocator::alloc_cb, &CappedAllocator::free_cb, &mem));
-        if (!s) return make_error(ErrorCode::out_of_memory, "brotli: cannot create encoder");
+        if (!s)
+            return make_error(ErrorCode::out_of_memory, "brotli: cannot create encoder");
         const BrotliEncoderMode modes[] = {BROTLI_MODE_GENERIC, BROTLI_MODE_TEXT, BROTLI_MODE_FONT};
         const bool has_dict = !ctx.dependencies.empty() && !ctx.dependencies[0].empty();
         // Brotli's compound-dictionary matchers run at quality >= 5; quality is
@@ -137,8 +149,9 @@ public:
         if (!BrotliEncoderSetParameter(s.get(), BROTLI_PARAM_QUALITY, quality) ||
             !BrotliEncoderSetParameter(s.get(), BROTLI_PARAM_LGWIN, lgwin) ||
             !BrotliEncoderSetParameter(s.get(), BROTLI_PARAM_MODE, modes[p[p_mode]]) ||
-            !BrotliEncoderSetParameter(s.get(), BROTLI_PARAM_SIZE_HINT,
-                                       static_cast<std::uint32_t>(std::min<std::size_t>(in.size(), 1u << 30))))
+            !BrotliEncoderSetParameter(
+                s.get(), BROTLI_PARAM_SIZE_HINT,
+                static_cast<std::uint32_t>(std::min<std::size_t>(in.size(), 1u << 30))))
             return make_error(ErrorCode::invalid_argument, "brotli: invalid parameters");
         std::unique_ptr<BrotliEncoderPreparedDictionary, PreparedDictDeleter> dict;
         if (has_dict) {
@@ -146,7 +159,8 @@ public:
             dict.reset(BrotliEncoderPrepareDictionary(BROTLI_SHARED_DICTIONARY_RAW, dep.size(), dep.data(),
                                                       static_cast<int>(quality), &CappedAllocator::alloc_cb,
                                                       &CappedAllocator::free_cb, &mem));
-            if (mem.out_of_memory()) return make_error(ErrorCode::out_of_memory, "brotli: out of memory");
+            if (mem.out_of_memory())
+                return make_error(ErrorCode::out_of_memory, "brotli: out of memory");
             if (!dict || !BrotliEncoderAttachPreparedDictionary(s.get(), dict.get()))
                 return make_error(ErrorCode::internal, "brotli: cannot attach dictionary");
         }
@@ -154,25 +168,31 @@ public:
         std::size_t avail_in = in.size(), avail_out = out.size();
         const std::uint8_t* next_in = in.data();
         std::uint8_t* next_out = out.data();
-        const bool finished = BrotliEncoderCompressStream(s.get(), BROTLI_OPERATION_FINISH, &avail_in, &next_in,
-                                                          &avail_out, &next_out, nullptr) &&
+        const bool finished = BrotliEncoderCompressStream(s.get(), BROTLI_OPERATION_FINISH, &avail_in,
+                                                          &next_in, &avail_out, &next_out, nullptr) &&
                               BrotliEncoderIsFinished(s.get());
-        if (mem.out_of_memory()) return make_error(ErrorCode::out_of_memory, "brotli: out of memory");
-        if (!finished) return make_error(ErrorCode::internal, "brotli: compression failed");
+        if (mem.out_of_memory())
+            return make_error(ErrorCode::out_of_memory, "brotli: out of memory");
+        if (!finished)
+            return make_error(ErrorCode::internal, "brotli: compression failed");
         out.resize(out.size() - avail_out);
         return out;
     }
 
-    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p, const BlockContext& ctx) const override {
-        if (ctx.dependencies.size() > 1) return make_error(ErrorCode::corrupt, "brotli: too many dictionary references");
+    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p,
+                  const BlockContext& ctx) const override {
+        if (ctx.dependencies.size() > 1)
+            return make_error(ErrorCode::corrupt, "brotli: too many dictionary references");
         bool large = false;
         const int w = stream_window(in, large);
         if (w < 0 || w > effective_window(p) || (large && effective_window(p) <= BROTLI_MAX_WINDOW_BITS))
-            return make_error(ErrorCode::corrupt, "brotli: stream window differs from the recorded parameters");
+            return make_error(ErrorCode::corrupt,
+                              "brotli: stream window differs from the recorded parameters");
         CappedAllocator cap(decode_memory(p, out.size()) - out.size());
         std::unique_ptr<BrotliDecoderState, DecoderDeleter> s(
             BrotliDecoderCreateInstance(&CappedAllocator::alloc_cb, &CappedAllocator::free_cb, &cap));
-        if (!s) return make_error(ErrorCode::out_of_memory, "brotli: cannot create decoder");
+        if (!s)
+            return make_error(ErrorCode::out_of_memory, "brotli: cannot create decoder");
         if (large && !BrotliDecoderSetParameter(s.get(), BROTLI_DECODER_PARAM_LARGE_WINDOW, 1u))
             return make_error(ErrorCode::corrupt, "brotli: cannot enable large-window decoder");
         if (!ctx.dependencies.empty() && !ctx.dependencies[0].empty()) {
@@ -183,13 +203,18 @@ public:
         std::size_t avail_in = in.size(), avail_out = out.size();
         const std::uint8_t* next_in = in.data();
         std::uint8_t* next_out = out.data();
-        const auto r = BrotliDecoderDecompressStream(s.get(), &avail_in, &next_in, &avail_out, &next_out, nullptr);
-        if (cap.exceeded()) return make_error(ErrorCode::corrupt, "brotli: stream needs more memory than recorded");
-        if (cap.out_of_memory()) return make_error(ErrorCode::out_of_memory, "brotli: out of memory");
+        const auto r =
+            BrotliDecoderDecompressStream(s.get(), &avail_in, &next_in, &avail_out, &next_out, nullptr);
+        if (cap.exceeded())
+            return make_error(ErrorCode::corrupt, "brotli: stream needs more memory than recorded");
+        if (cap.out_of_memory())
+            return make_error(ErrorCode::out_of_memory, "brotli: out of memory");
         switch (r) {
         case BROTLI_DECODER_RESULT_SUCCESS:
-            if (avail_out != 0) return make_error(ErrorCode::corrupt, "brotli: stream smaller than the recorded size");
-            if (avail_in != 0) return make_error(ErrorCode::corrupt, "brotli: trailing data after the stream");
+            if (avail_out != 0)
+                return make_error(ErrorCode::corrupt, "brotli: stream smaller than the recorded size");
+            if (avail_in != 0)
+                return make_error(ErrorCode::corrupt, "brotli: trailing data after the stream");
             return {};
         case BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT:
             return make_error(ErrorCode::corrupt, "brotli: stream larger than the recorded size");
@@ -197,7 +222,8 @@ public:
             return make_error(ErrorCode::corrupt, "brotli: truncated stream");
         default:
             return make_error(ErrorCode::corrupt,
-                              std::string("brotli: ") + BrotliDecoderErrorString(BrotliDecoderGetErrorCode(s.get())));
+                              std::string("brotli: ") +
+                                  BrotliDecoderErrorString(BrotliDecoderGetErrorCode(s.get())));
         }
     }
 
@@ -214,11 +240,13 @@ public:
 
     std::optional<ParamValues> limit_dictionary(const ParamValues& p, std::uint64_t raw_size,
                                                 std::uint64_t max_bytes) const override {
-        if (dictionary_size(p, raw_size) <= max_bytes) return p;
+        if (dictionary_size(p, raw_size) <= max_bytes)
+            return p;
         ParamValues q = p;
-        q[p_lgwin] =
-            std::clamp<std::int64_t>(std::bit_width(max_bytes) - 1, BROTLI_MIN_WINDOW_BITS, BROTLI_LARGE_MAX_WINDOW_BITS);
-        if (dictionary_size(q, raw_size) > max_bytes) return std::nullopt; // qualities 0-1 need 2^18
+        q[p_lgwin] = std::clamp<std::int64_t>(std::bit_width(max_bytes) - 1, BROTLI_MIN_WINDOW_BITS,
+                                              BROTLI_LARGE_MAX_WINDOW_BITS);
+        if (dictionary_size(q, raw_size) > max_bytes)
+            return std::nullopt; // qualities 0-1 need 2^18
         return q;
     }
 
@@ -229,7 +257,8 @@ public:
         const std::int64_t need = std::clamp<std::int64_t>(
             span <= 1 ? BROTLI_MIN_WINDOW_BITS : static_cast<std::int64_t>(std::bit_width(span - 1)),
             BROTLI_MIN_WINDOW_BITS, BROTLI_LARGE_MAX_WINDOW_BITS);
-        if (q[p_lgwin] < need) q[p_lgwin] = need;
+        if (q[p_lgwin] < need)
+            q[p_lgwin] = need;
         return q;
     }
 };

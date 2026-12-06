@@ -11,10 +11,9 @@
 #include "registry/registry.hpp"
 #include "transforms/transforms.hpp"
 
-#include <gtest/gtest.h>
-
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <string>
 
@@ -23,7 +22,9 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-const StreamTransform& tf() { return transforms::bcj2_x86(); }
+const StreamTransform& tf() {
+    return transforms::bcj2_x86();
+}
 
 Bytes read_file(const stdfs::path& p) {
     std::ifstream f(p, std::ios::binary);
@@ -105,7 +106,8 @@ TEST(Bcj2, TargetsInsideTheStreamAreConvertedAndOthersKept) {
     ASSERT_EQ(in.size(), 1024u);
     std::size_t calls = 0, jumps = 0;
     for (std::size_t k = 0; k * 16 + 6 <= in.size(); ++k) {
-        if (k % 7 == 6) continue; // target outside the buffer
+        if (k % 7 == 6)
+            continue; // target outside the buffer
         (k % 3 == 0 ? calls : jumps) += 1;
     }
     auto out = tf().forward(in, {});
@@ -171,20 +173,31 @@ TEST(Bcj2, InverseRejectsMalformedInput) {
     for (int i = 0; i < 600; ++i) {
         auto p = good;
         Bytes& m = p[g() % 4];
-        if (m.empty()) continue;
+        if (m.empty())
+            continue;
         switch (i % 3) {
-        case 0: m[g() % m.size()] ^= static_cast<std::uint8_t>(1u << (g() % 8)); break;
-        case 1: m.resize(g() % m.size()); break;
-        default: m.insert(m.begin() + static_cast<std::ptrdiff_t>(g() % m.size()), static_cast<std::uint8_t>(g())); break;
+        case 0:
+            m[g() % m.size()] ^= static_cast<std::uint8_t>(1u << (g() % 8));
+            break;
+        case 1:
+            m.resize(g() % m.size());
+            break;
+        default:
+            m.insert(m.begin() + static_cast<std::ptrdiff_t>(g() % m.size()), static_cast<std::uint8_t>(g()));
+            break;
         }
         auto r = inverse(p, in.size());
-        if (r) { EXPECT_EQ(r->size(), in.size()); }
-        else { EXPECT_EQ(r.error().code, ErrorCode::corrupt); }
+        if (r) {
+            EXPECT_EQ(r->size(), in.size());
+        } else {
+            EXPECT_EQ(r.error().code, ErrorCode::corrupt);
+        }
     }
 }
 
 TEST(Bcj2, MaximumAppliesItToExecutablesAndBalancedDoesNot) {
-    for (const char* name : {"Maximum", "Extreme"}) EXPECT_TRUE(config::method_enabled(*config::find_builtin(name), "bcj2-x86")) << name;
+    for (const char* name : {"Maximum", "Extreme"})
+        EXPECT_TRUE(config::method_enabled(*config::find_builtin(name), "bcj2-x86")) << name;
     for (const char* name : {"Quick", "Balanced", "Archive Preservation", "Fast Extraction", "Custom"})
         EXPECT_FALSE(config::method_enabled(*config::find_builtin(name), "bcj2-x86")) << name;
 
@@ -209,7 +222,8 @@ TEST(Bcj2, MaximumAppliesItToExecutablesAndBalancedDoesNot) {
         ASSERT_TRUE(c) << name << ": " << c.error().message;
         bool applied = false;
         for (const auto& r : c->transforms)
-            if (r.method == "bcj2-x86" && r.applied) applied = true;
+            if (r.method == "bcj2-x86" && r.applied)
+                applied = true;
         EXPECT_EQ(applied, std::string_view(name) == "Maximum") << name;
         stdfs::remove_all(t / "out");
         engine::ExtractOptions eo;

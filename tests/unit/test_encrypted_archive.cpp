@@ -8,11 +8,10 @@
 #include "engine/extract.hpp"
 #include "engine/verify.hpp"
 
-#include <gtest/gtest.h>
-
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 
 using namespace packer;
@@ -52,7 +51,8 @@ void write_file(const stdfs::path& p, ByteSpan b) {
 Bytes noise(std::size_t n, unsigned seed) {
     std::mt19937 g(seed);
     Bytes b(n);
-    for (auto& c : b) c = static_cast<std::uint8_t>(g());
+    for (auto& c : b)
+        c = static_cast<std::uint8_t>(g());
     return b;
 }
 
@@ -61,7 +61,9 @@ bool contains(const Bytes& hay, ByteSpan needle) {
 }
 
 // Argon2id at its minimum cost keeps the tests fast.
-archive::EncryptOptions cheap(std::string_view password) { return {password, 1, 8192}; }
+archive::EncryptOptions cheap(std::string_view password) {
+    return {password, 1, 8192};
+}
 
 archive::PasswordSource give(std::string_view password) {
     return [password] { return archive::SecretBytes::copy(password); };
@@ -80,7 +82,8 @@ Result<CreateReport> make(const TempDir& t, const char* out, std::optional<archi
 void fill(const TempDir& t, const Bytes& secret) {
     write_file(t / "in/secret.bin", secret);
     const std::string text(200000, 'a');
-    write_file(t / "in/sub/text.txt", ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
+    write_file(t / "in/sub/text.txt",
+               ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
 }
 
 } // namespace
@@ -108,8 +111,11 @@ TEST(EncryptedArchive, RoundTripsWithThePasswordAndHidesTheContent) {
     // The overhead the report gives is the record plus 16 bytes per sealed
     // segment, the same whether counted by the writer or the reader.
     std::uint64_t tags = 0;
-    for (const auto& d : r->index().blocks) tags += 16 * ((d.stored_size + (1u << 20) + 15) / ((1u << 20) + 16));
-    tags += 2 * 16 * ((r->trailer().index_record_size - archive::kIndexHeaderSize + (1u << 20) + 15) / ((1u << 20) + 16));
+    for (const auto& d : r->index().blocks)
+        tags += 16 * ((d.stored_size + (1u << 20) + 15) / ((1u << 20) + 16));
+    tags +=
+        2 * 16 *
+        ((r->trailer().index_record_size - archive::kIndexHeaderSize + (1u << 20) + 15) / ((1u << 20) + 16));
     EXPECT_EQ(r->encryption_overhead(), archive::kEncryptionRecordSize + tags);
     EXPECT_EQ(enc->encryption_overhead_bytes, r->encryption_overhead());
     EXPECT_EQ(plain->encryption_overhead_bytes, 0u);
@@ -120,8 +126,9 @@ TEST(EncryptedArchive, RoundTripsWithThePasswordAndHidesTheContent) {
     // Block headers leave the decoded size to the sealed index.
     for (std::uint64_t i = 0; i < r->index().blocks.size(); ++i) {
         const auto& d = r->index().blocks[static_cast<std::size_t>(i)];
-        auto bh = archive::decode_block_header(ByteSpan(file).subspan(static_cast<std::size_t>(d.offset), archive::kBlockHeaderSize),
-                                               archive::uuid_seed(r->header().uuid));
+        auto bh = archive::decode_block_header(
+            ByteSpan(file).subspan(static_cast<std::size_t>(d.offset), archive::kBlockHeaderSize),
+            archive::uuid_seed(r->header().uuid));
         ASSERT_TRUE(bh);
         EXPECT_EQ(bh->raw_size, 0u);
         EXPECT_GT(d.raw_size, 0u);
@@ -184,9 +191,11 @@ TEST(EncryptedArchive, AKeyRecordOpensOnlyItsOwnArchive) {
     // Moving b's key record into a: the record's checksum is seeded with b's
     // identifier, so fix it up the way a forger would; the wrapped key is
     // still bound to b.
-    std::copy_n(b.begin() + archive::kHeaderSize, archive::kEncryptionRecordSize, a.begin() + archive::kHeaderSize);
-    auto rec = archive::decode_encryption_record(ByteSpan(b).subspan(archive::kHeaderSize, archive::kEncryptionRecordSize),
-                                                 archive::uuid_seed(*reinterpret_cast<const std::array<std::uint8_t, 16>*>(b.data() + 36)));
+    std::copy_n(b.begin() + archive::kHeaderSize, archive::kEncryptionRecordSize,
+                a.begin() + archive::kHeaderSize);
+    auto rec = archive::decode_encryption_record(
+        ByteSpan(b).subspan(archive::kHeaderSize, archive::kEncryptionRecordSize),
+        archive::uuid_seed(*reinterpret_cast<const std::array<std::uint8_t, 16>*>(b.data() + 36)));
     ASSERT_TRUE(rec) << rec.error().message;
     std::array<std::uint8_t, 16> uuid_a;
     std::copy_n(a.begin() + 36, 16, uuid_a.begin());

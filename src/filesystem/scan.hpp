@@ -18,11 +18,11 @@
 namespace packer::fs {
 
 struct ScanOptions {
-    bool capture_security = true;    // Windows security descriptor (owner, group, DACL)
-    bool capture_ownership = true;   // POSIX uid/gid and names; off for privacy
-    bool capture_alt_streams = true; // Windows alternate data streams
-    bool capture_xattrs = true;      // POSIX extended attributes
-    bool capture_atime = false;      // access time changes on every read; off by default
+    bool capture_security = true;     // Windows security descriptor (owner, group, DACL)
+    bool capture_ownership = true;    // POSIX uid/gid and names; off for privacy
+    bool capture_alt_streams = true;  // Windows alternate data streams
+    bool capture_xattrs = true;       // POSIX extended attributes
+    bool capture_atime = false;       // access time changes on every read; off by default
     std::vector<std::string> exclude; // case-insensitive globs matched against names
     // Format policy exclusion (Section 15.5): called with each item's path in
     // the archive ('/' separators); a non-empty result excludes the item, a

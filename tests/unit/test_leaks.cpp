@@ -2,12 +2,11 @@
 // with MSVC; the test is registered only there). After a warm-up round fills
 // every lazily created table and cache, more rounds of the same jobs must
 // leave no allocation behind.
-#include "fault_support.hpp"
-
 #include "archive/reader.hpp"
 #include "engine/analyze.hpp"
 #include "engine/inspect.hpp"
 #include "engine/verify.hpp"
+#include "fault_support.hpp"
 
 #include <crtdbg.h>
 
@@ -60,13 +59,15 @@ TEST(Leaks, RepeatedJobsLeaveNoAllocationBehind) {
     TempDir t;
     make_inputs(t / "in");
     put(t / "in/copy/a.bin", get(t / "in/a.bin")); // whole-file deduplication
-    stdfs::copy_file(stdfs::path(PACKER_TEST_SOURCE_DIR) / "tests/data/jpeg/progressive.jpg", t / "in/photo.jpg");
+    stdfs::copy_file(stdfs::path(PACKER_TEST_SOURCE_DIR) / "tests/data/jpeg/progressive.jpg",
+                     t / "in/photo.jpg");
     round(t); // warm-up
     _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
     _CrtMemState before{}, after{}, diff{};
     _CrtMemCheckpoint(&before);
-    for (int i = 0; i < 3; ++i) round(t);
+    for (int i = 0; i < 3; ++i)
+        round(t);
     _CrtMemCheckpoint(&after);
     if (_CrtMemDifference(&diff, &before, &after)) {
         _CrtMemDumpStatistics(&diff);

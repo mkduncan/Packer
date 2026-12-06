@@ -28,8 +28,8 @@ struct HintedRaster {
     bool big_endian = false;
 };
 
-Bytes make_raster_hint(std::uint32_t width, std::uint32_t height, std::uint8_t channels, std::uint8_t depth = 8,
-                       bool big_endian = false);
+Bytes make_raster_hint(std::uint32_t width, std::uint32_t height, std::uint8_t channels,
+                       std::uint8_t depth = 8, bool big_endian = false);
 std::optional<HintedRaster> parse_raster_hint(ByteSpan hint);
 
 // Encodes 8-bit 3-channel (RGB) or 4-channel (RGBA) pixels into a single-frame
@@ -42,8 +42,8 @@ Bytes webp_lossless_encode(ByteSpan pixels, std::uint32_t width, std::uint32_t h
 // Decodes a lossless WebP (VP8L) stream into `expected_bytes` of 8-bit RGB
 // (`channels == 3`) or RGBA (`channels == 4`) pixels after checking dimensions
 // and format before allocation.
-Result<Bytes> webp_lossless_decode(ByteSpan stream, std::uint32_t width, std::uint32_t height, std::uint8_t channels,
-                                   std::uint64_t expected_bytes);
+Result<Bytes> webp_lossless_decode(ByteSpan stream, std::uint32_t width, std::uint32_t height,
+                                   std::uint8_t channels, std::uint64_t expected_bytes);
 
 // Encodes 8-bit or 16-bit 1/2/3/4-channel integer pixels into a lossless
 // JPEG XL (ISO/IEC 18181 Modular) stream at effort 1..9 (bare FF 0A codestream
@@ -58,7 +58,8 @@ ByteSpan jxl_codestream_of(ByteSpan stream);
 
 // Decodes a lossless JPEG XL stream into `expected_bytes` of 8-bit or
 // 16-bit 1/2/3/4-channel integer pixels under a bounded memory manager.
-Result<Bytes> jxl_lossless_decode(ByteSpan stream, std::uint32_t width, std::uint32_t height, std::uint8_t channels,
-                                  std::uint8_t depth, bool big_endian, std::uint64_t expected_bytes);
+Result<Bytes> jxl_lossless_decode(ByteSpan stream, std::uint32_t width, std::uint32_t height,
+                                  std::uint8_t channels, std::uint8_t depth, bool big_endian,
+                                  std::uint64_t expected_bytes);
 
 } // namespace packer::transforms

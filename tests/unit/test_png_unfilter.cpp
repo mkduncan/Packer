@@ -14,16 +14,15 @@
 #include "registry/registry.hpp"
 #include "transforms/transforms.hpp"
 
-#include <charls/charls.h>
-#include <gtest/gtest.h>
-
 #include <algorithm>
+#include <charls/charls.h>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <functional>
+#include <gtest/gtest.h>
 #include <random>
 #include <string>
 #include <tuple>
@@ -34,33 +33,41 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-const StreamTransform& tf() { return transforms::png_unfilter(); }
+const StreamTransform& tf() {
+    return transforms::png_unfilter();
+}
 
 struct Geometry {
     std::uint32_t width = 0, height = 0;
     std::uint8_t depth = 8, color = 2, interlace = 0;
 };
 
-int channels(std::uint8_t color) { return color == 2 ? 3 : color == 4 ? 2 : color == 6 ? 4 : 1; }
+int channels(std::uint8_t color) {
+    return color == 2 ? 3 : color == 4 ? 2 : color == 6 ? 4 : 1;
+}
 
 struct PassSize {
     std::uint32_t w, h;
 };
 
 std::vector<PassSize> pass_sizes(const Geometry& g) {
-    if (!g.interlace) return {{g.width, g.height}};
+    if (!g.interlace)
+        return {{g.width, g.height}};
     const int x0[] = {0, 4, 0, 2, 0, 1, 0}, y0[] = {0, 0, 4, 0, 2, 0, 1}, dx[] = {8, 8, 4, 4, 2, 2, 1},
               dy[] = {8, 8, 8, 4, 4, 2, 2};
     std::vector<PassSize> v;
     for (int p = 0; p < 7; ++p) {
         const std::uint32_t w = g.width > std::uint32_t(x0[p]) ? (g.width - x0[p] + dx[p] - 1) / dx[p] : 0;
         const std::uint32_t h = g.height > std::uint32_t(y0[p]) ? (g.height - y0[p] + dy[p] - 1) / dy[p] : 0;
-        if (w && h) v.push_back({w, h});
+        if (w && h)
+            v.push_back({w, h});
     }
     return v;
 }
 
-std::size_t row_bytes(const Geometry& g, std::uint32_t w) { return (std::size_t(w) * channels(g.color) * g.depth + 7) / 8; }
+std::size_t row_bytes(const Geometry& g, std::uint32_t w) {
+    return (std::size_t(w) * channels(g.color) * g.depth + 7) / 8;
+}
 
 Bytes ihdr(const Geometry& g) {
     Bytes b;
@@ -94,12 +101,14 @@ Image make_image(const Geometry& g, const std::function<std::uint8_t(int, std::u
         const std::size_t rb = row_bytes(g, ps.w);
         Bytes prev(rb, 0), cur(rb);
         for (std::uint32_t y = 0; y < ps.h; ++y) {
-            for (std::size_t x = 0; x < rb; ++x) cur[x] = pixel(p, y, x);
+            for (std::size_t x = 0; x < rb; ++x)
+                cur[x] = pixel(p, y, x);
             const int t = filter(p, y);
             im.filters.push_back(static_cast<std::uint8_t>(t));
             im.filtered.push_back(static_cast<std::uint8_t>(t));
             for (std::size_t x = 0; x < rb; ++x) {
-                const int a = x >= stride ? cur[x - stride] : 0, b = prev[x], c = x >= stride ? prev[x - stride] : 0;
+                const int a = x >= stride ? cur[x - stride] : 0, b = prev[x],
+                          c = x >= stride ? prev[x - stride] : 0;
                 const int pr = t == 1 ? a : t == 2 ? b : t == 3 ? (a + b) / 2 : t == 4 ? paeth(a, b, c) : 0;
                 im.filtered.push_back(static_cast<std::uint8_t>(cur[x] - pr));
             }
@@ -127,21 +136,25 @@ Bytes residuals(const Image& im) {
     std::size_t at = 0;
     for (const auto& ps : pass_sizes(g)) {
         auto s = [&](std::int64_t y, std::int64_t x, int c) -> int {
-            if (y < 0 || x < 0) return 0;
-            const std::size_t i = at + (std::size_t(y) * ps.w + std::size_t(x)) * ch * bytes + std::size_t(c) * bytes;
+            if (y < 0 || x < 0)
+                return 0;
+            const std::size_t i =
+                at + (std::size_t(y) * ps.w + std::size_t(x)) * ch * bytes + std::size_t(c) * bytes;
             return bytes == 2 ? (im.pixels[i] << 8) | im.pixels[i + 1] : im.pixels[i];
         };
         for (std::int64_t y = 0; y < ps.h; ++y)
             for (std::int64_t x = 0; x < ps.w; ++x) {
                 std::vector<int> e(ch);
-                for (int c = 0; c < ch; ++c) e[c] = s(y, x, c) - med(s(y, x - 1, c), s(y - 1, x, c), s(y - 1, x - 1, c));
+                for (int c = 0; c < ch; ++c)
+                    e[c] = s(y, x, c) - med(s(y, x - 1, c), s(y - 1, x, c), s(y - 1, x - 1, c));
                 if (g.color == 2 || g.color == 6) {
                     e[0] -= e[1];
                     e[2] -= e[1];
                 }
                 for (int c = 0; c < ch; ++c) {
                     const unsigned v = static_cast<unsigned>(e[c] + int(mod) * 4) % mod;
-                    if (bytes == 2) out.push_back(static_cast<std::uint8_t>(v >> 8));
+                    if (bytes == 2)
+                        out.push_back(static_cast<std::uint8_t>(v >> 8));
                     out.push_back(static_cast<std::uint8_t>(v));
                 }
             }
@@ -182,9 +195,9 @@ std::uint8_t noise(std::uint64_t k) {
 }
 
 const Geometry kLayouts[] = {
-    {0, 0, 1, 0, 0},  {0, 0, 2, 0, 0}, {0, 0, 4, 0, 0}, {0, 0, 8, 0, 0}, {0, 0, 16, 0, 0},
-    {0, 0, 8, 2, 0},  {0, 0, 16, 2, 0}, {0, 0, 1, 3, 0}, {0, 0, 2, 3, 0}, {0, 0, 4, 3, 0},
-    {0, 0, 8, 3, 0},  {0, 0, 8, 4, 0}, {0, 0, 16, 4, 0}, {0, 0, 8, 6, 0}, {0, 0, 16, 6, 0},
+    {0, 0, 1, 0, 0}, {0, 0, 2, 0, 0},  {0, 0, 4, 0, 0},  {0, 0, 8, 0, 0}, {0, 0, 16, 0, 0},
+    {0, 0, 8, 2, 0}, {0, 0, 16, 2, 0}, {0, 0, 1, 3, 0},  {0, 0, 2, 3, 0}, {0, 0, 4, 3, 0},
+    {0, 0, 8, 3, 0}, {0, 0, 8, 4, 0},  {0, 0, 16, 4, 0}, {0, 0, 8, 6, 0}, {0, 0, 16, 6, 0},
 };
 
 void write_file(const stdfs::path& p, ByteSpan b) {
@@ -213,7 +226,8 @@ Bytes png_file(const Image& im, bool text) {
     if (text) {
         Bytes t{'C', 'o', 'm', 'm', 'e', 'n', 't', 0, 0};
         std::string words;
-        for (int i = 0; i < 2000; ++i) words += "word" + std::to_string(i % 37) + " ";
+        for (int i = 0; i < 2000; ++i)
+            words += "word" + std::to_string(i % 37) + " ";
         const Bytes z = zlib_stream(Bytes(words.begin(), words.end()), 9);
         t.insert(t.end(), z.begin(), z.end());
         chunk(png, "zTXt", t);
@@ -227,7 +241,10 @@ Bytes png_file(const Image& im, bool text) {
 // unfiltered, every row repeats the first.
 Image repeated_rows(const Geometry& g, std::uint64_t seed = 0) {
     return make_image(
-        g, [seed](int p, std::uint32_t, std::size_t x) { return noise(seed * 1000003 + x * 8 + std::size_t(p)); },
+        g,
+        [seed](int p, std::uint32_t, std::size_t x) {
+            return noise(seed * 1000003 + x * 8 + std::size_t(p));
+        },
         [](int, std::uint32_t y) { return int(y % 5); });
 }
 
@@ -237,7 +254,8 @@ Image smooth(const Geometry& g, std::uint64_t seed = 0) {
     return make_image(
         g,
         [seed](int, std::uint32_t y, std::size_t x) {
-            return static_cast<std::uint8_t>((x / 3) * 2 + y * (1 + x % 3) / 2 + (noise(seed * 7919 + y * 100003 + x) & 3));
+            return static_cast<std::uint8_t>((x / 3) * 2 + y * (1 + x % 3) / 2 +
+                                             (noise(seed * 7919 + y * 100003 + x) & 3));
         },
         [](int, std::uint32_t) { return 0; });
 }
@@ -268,7 +286,8 @@ Image photo(const Geometry& g, std::uint64_t seed = 0) {
 // follows it).
 std::size_t near_byte(const Bytes& jls) {
     for (std::size_t i = 2; i + 5 < jls.size(); ++i)
-        if (jls[i] == 0xFF && jls[i + 1] == 0xDA) return i + 5 + 2 * std::size_t(jls[i + 4]);
+        if (jls[i] == 0xFF && jls[i + 1] == 0xDA)
+            return i + 5 + 2 * std::size_t(jls[i + 4]);
     return 0;
 }
 
@@ -314,7 +333,10 @@ TEST(PngUnfilter, EveryLayoutIsRebuiltExactlyFromIndependentParts) {
                 g.interlace = static_cast<std::uint8_t>(il);
                 SCOPED_TRACE(std::format("{}x{} depth {} color {} interlace {}", w, h, g.depth, g.color, il));
                 const Image im = make_image(
-                    g, [](int p, std::uint32_t y, std::size_t x) { return noise(y * 977 + x * 7 + std::size_t(p)); },
+                    g,
+                    [](int p, std::uint32_t y, std::size_t x) {
+                        return noise(y * 977 + x * 7 + std::size_t(p));
+                    },
                     [](int p, std::uint32_t y) { return int((y + std::uint32_t(p)) % 5); });
                 ASSERT_EQ(im.filtered.size(), im.filters.size() + im.pixels.size());
                 auto back = inverse({im.filters, im.pixels}, params(g, 0), im.filtered.size());
@@ -331,14 +353,19 @@ TEST(PngUnfilter, EveryLayoutIsRebuiltExactlyFromIndependentParts) {
                 // When the forward transform applies, its parts are the same.
                 auto f = forward(im);
                 ASSERT_TRUE(f) << f.error().message;
-                if (!*f) continue;
+                if (!*f)
+                    continue;
                 const TransformOutput& o = **f;
                 ASSERT_EQ(o.parts.size(), 2u);
                 EXPECT_EQ(o.parts[0], im.filters);
                 ASSERT_FALSE(o.params.empty());
-                if (o.params.back() == 0) { EXPECT_EQ(o.parts[1], im.pixels); }
-                else if (o.params.back() == 1) { EXPECT_EQ(o.parts[1], residuals(im)); }
-                else { EXPECT_EQ(*inverse(o.parts, o.params, im.filtered.size()), im.filtered); }
+                if (o.params.back() == 0) {
+                    EXPECT_EQ(o.parts[1], im.pixels);
+                } else if (o.params.back() == 1) {
+                    EXPECT_EQ(o.parts[1], residuals(im));
+                } else {
+                    EXPECT_EQ(*inverse(o.parts, o.params, im.filtered.size()), im.filtered);
+                }
                 EXPECT_EQ(o.params, params(g, o.params.back()));
             }
 }
@@ -402,7 +429,8 @@ TEST(PngUnfilter, ChoosesTheFormTheEstimateFavors) {
     // nothing but ones: the filtered data stays as it is.
     {
         const Image im = make_image(
-            {256, 64, 8, 0, 0}, [](int, std::uint32_t y, std::size_t x) { return static_cast<std::uint8_t>(noise(x) + y); },
+            {256, 64, 8, 0, 0},
+            [](int, std::uint32_t y, std::size_t x) { return static_cast<std::uint8_t>(noise(x) + y); },
             [](int, std::uint32_t y) { return y ? 2 : 0; });
         auto f = forward(im);
         ASSERT_TRUE(f);
@@ -424,7 +452,8 @@ TEST(PngUnfilter, InverseRejectsMalformedInput) {
     EXPECT_TRUE(fails({im.filters, im.pixels, {}}, prm, im.filtered.size()));
     EXPECT_TRUE(fails(good, prm, im.filtered.size() + 1));
     EXPECT_TRUE(fails(good, prm, im.filtered.size() - 1));
-    EXPECT_TRUE(fails({Bytes(im.filters.begin() + 1, im.filters.end()), im.pixels}, prm, im.filtered.size() - 1));
+    EXPECT_TRUE(
+        fails({Bytes(im.filters.begin() + 1, im.filters.end()), im.pixels}, prm, im.filtered.size() - 1));
     {
         Bytes f = im.filters;
         f[3] = 5;
@@ -438,7 +467,8 @@ TEST(PngUnfilter, InverseRejectsMalformedInput) {
         p.push_back(0);
         EXPECT_TRUE(fails(good, p, im.filtered.size()));
     }
-    for (auto [depth, color] : {std::pair{4, 2}, std::pair{16, 3}, std::pair{3, 0}, std::pair{8, 1}, std::pair{8, 7}}) {
+    for (auto [depth, color] :
+         {std::pair{4, 2}, std::pair{16, 3}, std::pair{3, 0}, std::pair{8, 1}, std::pair{8, 7}}) {
         Geometry b = g;
         b.depth = static_cast<std::uint8_t>(depth);
         b.color = static_cast<std::uint8_t>(color);
@@ -475,8 +505,11 @@ TEST(PngUnfilter, InverseRejectsMalformedInput) {
         Bytes& m = p[rng() % 2];
         m[rng() % m.size()] ^= static_cast<std::uint8_t>(1u << (rng() % 8));
         auto r = inverse(p, params(g, static_cast<std::uint8_t>(i & 1)), im.filtered.size());
-        if (r) { EXPECT_EQ(r->size(), im.filtered.size()); }
-        else { EXPECT_EQ(r.error().code, ErrorCode::corrupt); }
+        if (r) {
+            EXPECT_EQ(r->size(), im.filtered.size());
+        } else {
+            EXPECT_EQ(r.error().code, ErrorCode::corrupt);
+        }
     }
 }
 
@@ -485,7 +518,8 @@ TEST(PngUnfilter, EveryJpegLsLayoutIsRebuiltFromAnIndependentStream) {
     // CharLS's C++ interface: any lossless JPEG-LS stream of the recorded
     // frame, also one with its own coding parameters (an LSE segment).
     for (Geometry g : kLayouts) {
-        if (g.depth < 8 || g.color == 3) continue;
+        if (g.depth < 8 || g.color == 3)
+            continue;
         for (auto [w, h] : {std::pair{1u, 1u}, std::pair{13u, 7u}, std::pair{37u, 29u}}) {
             g.width = w;
             g.height = h;
@@ -504,21 +538,25 @@ TEST(PngUnfilter, EveryJpegLsLayoutIsRebuiltFromAnIndependentStream) {
             for (std::size_t p = 0; p < px; ++p)
                 for (int c = 0; c < ch; ++c) {
                     unsigned v = sample(p, c);
-                    if ((g.color == 2 || g.color == 6) && (c == 0 || c == 2)) v = (v - sample(p, 1) + half) & mask;
+                    if ((g.color == 2 || g.color == 6) && (c == 0 || c == 2))
+                        v = (v - sample(p, 1) + half) & mask;
                     const std::size_t at = (ch == 2 ? std::size_t(c) * px + p : p * ch + c) * bytes;
                     coder[at] = static_cast<std::uint8_t>(v);
-                    if (bytes == 2) coder[at + 1] = static_cast<std::uint8_t>(v >> 8);
+                    if (bytes == 2)
+                        coder[at + 1] = static_cast<std::uint8_t>(v >> 8);
                 }
             const charls::frame_info fi{w, h, g.depth, ch};
             const auto mode = ch >= 3 ? charls::interleave_mode::line : charls::interleave_mode::none;
             for (bool own_parameters : {false, true}) {
                 charls::jpegls_encoder e;
                 e.frame_info(fi).interleave_mode(mode);
-                if (own_parameters) e.preset_coding_parameters({int32_t(mask), 2, 5, 9, 32});
+                if (own_parameters)
+                    e.preset_coding_parameters({int32_t(mask), 2, 5, 9, 32});
                 std::vector<std::uint8_t> stream(e.estimated_destination_size());
                 e.destination(stream);
                 stream.resize(e.encode(coder));
-                auto back = inverse({im.filters, Bytes(stream.begin(), stream.end())}, params(g, 2), im.filtered.size());
+                auto back = inverse({im.filters, Bytes(stream.begin(), stream.end())}, params(g, 2),
+                                    im.filtered.size());
                 ASSERT_TRUE(back) << back.error().message;
                 EXPECT_EQ(*back, im.filtered);
             }
@@ -550,7 +588,9 @@ TEST(PngUnfilter, PhotographsAreStoredAsJpegLs) {
         il.interlace = 1;
         auto fi = forward(photo(il));
         ASSERT_TRUE(fi);
-        if (*fi) { EXPECT_NE((*fi)->params.back(), 2); }
+        if (*fi) {
+            EXPECT_NE((*fi)->params.back(), 2);
+        }
     }
 }
 
@@ -611,8 +651,11 @@ TEST(PngUnfilter, InverseRejectsMalformedJpegLs) {
         Bytes s = jls;
         s[rng() % s.size()] ^= static_cast<std::uint8_t>(1u << (rng() % 8));
         auto r = inverse({im.filters, s}, prm, size);
-        if (r) { EXPECT_EQ(r->size(), size); }
-        else { EXPECT_EQ(r.error().code, ErrorCode::corrupt); }
+        if (r) {
+            EXPECT_EQ(r->size(), size);
+        } else {
+            EXPECT_EQ(r.error().code, ErrorCode::corrupt);
+        }
     }
 }
 
@@ -665,7 +708,8 @@ TEST(PngUnfilter, ArchivesUnfilterPngFilesAndExtractThemExactly) {
         std::size_t applied = 0;
         std::string notes;
         for (const auto& r : c->transforms) {
-            if (r.method == "png-unfilter" && r.applied) ++applied;
+            if (r.method == "png-unfilter" && r.applied)
+                ++applied;
             notes += r.item + " " + r.method + ": " + r.note + "\n";
         }
         EXPECT_EQ(applied, on ? 2u : 0u) << notes;

@@ -3,9 +3,8 @@
 // refused or reported by verification, or restores bit-exactly; extraction
 // never restores different content under a final name. Damage to the index
 // copy is reported too (it was not before this test: D-0051).
-#include "fault_support.hpp"
-
 #include "engine/verify.hpp"
+#include "fault_support.hpp"
 
 #include <cstdint>
 #include <format>
@@ -18,7 +17,8 @@ namespace {
 
 std::uint64_t u64_at(const std::string& b, std::size_t o) {
     std::uint64_t v = 0;
-    for (std::size_t k = 8; k-- > 0;) v = (v << 8) | static_cast<unsigned char>(b[o + k]);
+    for (std::size_t k = 8; k-- > 0;)
+        v = (v << 8) | static_cast<unsigned char>(b[o + k]);
     return v;
 }
 
@@ -40,7 +40,9 @@ TEST(Corruption, EveryFlippedBitAndTruncationIsDetectedOrHarmless) {
     std::size_t detected = 0, harmless = 0;
     auto check = [&](const std::string& damaged, const std::string& what, std::size_t byte) {
         const auto p = t.path() / "d.pkra";
-        { std::ofstream(p, std::ios::binary | std::ios::trunc) << damaged; }
+        {
+            std::ofstream(p, std::ios::binary | std::ios::trunc) << damaged;
+        }
         Progress vp;
         auto v = verify_archive(p, {}, vp);
         const bool reported = !v || !v->ok() || !v->index_warning.empty();
@@ -48,14 +50,17 @@ TEST(Corruption, EveryFlippedBitAndTruncationIsDetectedOrHarmless) {
         std::error_code ec;
         stdfs::remove_all(out, ec);
         auto x = extract(p, out, true);
-        if (x) { EXPECT_EQ(complete_files(t.path(), out), x->files) << what; }
+        if (x) {
+            EXPECT_EQ(complete_files(t.path(), out), x->files) << what;
+        }
         if (reported) {
             ++detected;
             return;
         }
         // Unreported damage must be harmless: everything restores exactly.
         ++harmless;
-        EXPECT_FALSE(byte >= copy && byte < copy + record) << what << ": damage to the index copy not reported";
+        EXPECT_FALSE(byte >= copy && byte < copy + record)
+            << what << ": damage to the index copy not reported";
         ASSERT_TRUE(x) << what << ": verified but did not extract: " << x.error().message;
         EXPECT_TRUE(x->ok()) << what;
         EXPECT_EQ(x->files, 3u) << what;

@@ -5,18 +5,17 @@
 #include "archive/format.hpp"
 #include "archive/reader.hpp"
 #include "archive_builders.hpp"
-#include "engine/analyze.hpp"
 #include "config/profile.hpp"
+#include "engine/analyze.hpp"
 #include "engine/create.hpp"
 #include "engine/dedup.hpp"
 #include "engine/extract.hpp"
 #include "engine/inspect.hpp"
 #include "engine/verify.hpp"
 
-#include <gtest/gtest.h>
-
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <set>
 #include <string>
@@ -31,13 +30,15 @@ namespace {
 Bytes random_bytes(std::size_t n, std::uint64_t seed) {
     std::mt19937_64 g(seed);
     Bytes b(n);
-    for (auto& c : b) c = static_cast<std::uint8_t>(g());
+    for (auto& c : b)
+        c = static_cast<std::uint8_t>(g());
     return b;
 }
 
 Bytes concat(std::initializer_list<ByteSpan> parts) {
     Bytes out;
-    for (const auto p : parts) out.insert(out.end(), p.begin(), p.end());
+    for (const auto p : parts)
+        out.insert(out.end(), p.begin(), p.end());
     return out;
 }
 
@@ -46,7 +47,9 @@ Bytes read_file(const stdfs::path& p) {
     return Bytes(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
 
-Bytes jpeg() { return read_file(stdfs::path(PACKER_TEST_SOURCE_DIR) / "tests/data/jpeg/baseline-444.jpg"); }
+Bytes jpeg() {
+    return read_file(stdfs::path(PACKER_TEST_SOURCE_DIR) / "tests/data/jpeg/baseline-444.jpg");
+}
 
 class TempDir {
 public:
@@ -67,10 +70,13 @@ private:
 
 void put(const stdfs::path& p, const Bytes& b) {
     stdfs::create_directories(p.parent_path());
-    std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+    std::ofstream(p, std::ios::binary)
+        .write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
 }
 
-config::Profile builtin(std::string_view name) { return *config::find_builtin(name); }
+config::Profile builtin(std::string_view name) {
+    return *config::find_builtin(name);
+}
 
 // Balanced without compression, so archive sizes show what deduplication stores.
 config::Profile stored(std::string chunking, std::uint32_t avg_kib = 16, std::string scope = "archive") {
@@ -105,7 +111,8 @@ void restores(const stdfs::path& archive, const stdfs::path& in, const stdfs::pa
     auto x = extract_archive(eo, pr);
     ASSERT_TRUE(x) << x.error().message;
     for (const auto& e : stdfs::recursive_directory_iterator(in)) {
-        if (!e.is_regular_file()) continue;
+        if (!e.is_regular_file())
+            continue;
         const auto rel = stdfs::relative(e.path(), in.parent_path());
         EXPECT_EQ(read_file(out / rel), read_file(e.path())) << rel.string();
     }
@@ -141,15 +148,18 @@ TEST(Chunking, BoundariesDoNotDependOnHowTheStreamIsFed) {
         std::vector<std::size_t> fed;
         std::size_t at = 0;
         while (at < data.size()) {
-            ByteSpan piece = ByteSpan(data).subspan(at, std::min<std::size_t>(data.size() - at, 1 + g() % 70000));
+            ByteSpan piece =
+                ByteSpan(data).subspan(at, std::min<std::size_t>(data.size() - at, 1 + g() % 70000));
             while (!piece.empty()) {
                 const auto s = c.scan(piece);
                 at += s.consumed;
                 piece = piece.subspan(s.consumed);
-                if (s.cut) fed.push_back(at);
+                if (s.cut)
+                    fed.push_back(at);
             }
         }
-        if (fed.empty() || fed.back() != data.size()) fed.push_back(data.size());
+        if (fed.empty() || fed.back() != data.size())
+            fed.push_back(data.size());
         EXPECT_EQ(fed, whole) << chunking_name(kind);
     }
 }
@@ -161,7 +171,9 @@ TEST(Chunking, FastCdcSizesStayWithinBoundsNearTheAverage) {
     for (std::size_t i = 0; i < ends.size(); ++i) {
         const std::size_t len = ends[i] - at;
         EXPECT_LE(len, kCdc16.max);
-        if (i + 1 < ends.size()) { EXPECT_GE(len, kCdc16.min); }
+        if (i + 1 < ends.size()) {
+            EXPECT_GE(len, kCdc16.min);
+        }
         at = ends[i];
     }
     const double mean = static_cast<double>(data.size()) / static_cast<double>(ends.size());
@@ -178,7 +190,8 @@ TEST(Chunking, FastCdcResynchronizesAfterAnInsertionFixedDoesNot) {
     auto shared_fraction = [&](Chunking kind, ChunkSizes sizes) {
         const auto x = chunk_digests(a, kind, sizes), y = chunk_digests(b, kind, sizes);
         std::size_t common = 0;
-        for (const auto& d : y) common += x.contains(d) ? 1 : 0;
+        for (const auto& d : y)
+            common += x.contains(d) ? 1 : 0;
         return static_cast<double>(common) / static_cast<double>(y.size());
     };
     EXPECT_GT(shared_fraction(Chunking::fastcdc, kCdc16), 0.95);
@@ -204,7 +217,8 @@ TEST(Dedup, IdenticalFilesShareOneStream) {
         ASSERT_TRUE(r);
         std::set<std::uint64_t> streams;
         for (const auto& e : r->index().entries)
-            if (e.type == archive::EntryType::file) streams.insert(e.stream);
+            if (e.type == archive::EntryType::file)
+                streams.insert(e.stream);
         EXPECT_EQ(streams.size(), 2u);
         EXPECT_EQ(summary(out).shared_stream_refs, 2u);
         restores(out, t / "in", t / (std::string("out-") + chunking).c_str());
@@ -216,7 +230,8 @@ TEST(Dedup, ShiftedContentIsStoredOnceWithContentDefinedChunks) {
     const Bytes a = random_bytes(2u << 20, 7);
     const ByteSpan as(a);
     put(t / "in/a.bin", a);
-    put(t / "in/b.bin", concat({random_bytes(1000, 8), as.first(1u << 20), random_bytes(333, 9), as.subspan(1u << 20)}));
+    put(t / "in/b.bin",
+        concat({random_bytes(1000, 8), as.first(1u << 20), random_bytes(333, 9), as.subspan(1u << 20)}));
     auto cdc = create(stored("fastcdc"), t / "in", t / "cdc.pkra");
     auto fixed = create(stored("fixed"), t / "in", t / "fixed.pkra");
     config::Profile off = stored("fastcdc");
@@ -244,10 +259,12 @@ TEST(Dedup, AnalyzeEstimatesRepeatedChunks) {
     // lane sharing content, so the repeat is between blocks).
     TempDir t;
     Bytes a = random_bytes(1u << 20, 31);
-    for (auto& c : a) c = static_cast<std::uint8_t>('a' + (c & 15));
+    for (auto& c : a)
+        c = static_cast<std::uint8_t>('a' + (c & 15));
     const ByteSpan as(a);
     put(t / "in/a.txt", a);
-    put(t / "in/b.txt", concat({random_bytes(700, 32), as.first(600000), random_bytes(900, 33), as.subspan(600000)}));
+    put(t / "in/b.txt",
+        concat({random_bytes(700, 32), as.first(600000), random_bytes(900, 33), as.subspan(600000)}));
     put(t / "in/c.bin", concat({Bytes{0x7f, 'E', 'L', 'F', 2, 1, 1, 0}, as.first(300000)}));
     config::Profile p = builtin("Balanced");
     p.deduplication.average_chunk_kib = 16;
@@ -323,10 +340,12 @@ TEST(Dedup, DuplicateDocumentsAndEmbeddedResourcesAreStoredOnce) {
     // not run again); a different document embedding the same image shares
     // the image's part.
     TempDir t;
-    const Bytes doc = zip_file({{"word/document.xml", random_bytes(3000, 12), true}, {"media/a.jpeg", jpeg(), true}});
+    const Bytes doc =
+        zip_file({{"word/document.xml", random_bytes(3000, 12), true}, {"media/a.jpeg", jpeg(), true}});
     put(t / "in/one.docx", doc);
     put(t / "in/copy.docx", doc);
-    put(t / "in/other.docx", zip_file({{"word/document.xml", random_bytes(4000, 13), true}, {"img.jpeg", jpeg(), true}}));
+    put(t / "in/other.docx",
+        zip_file({{"word/document.xml", random_bytes(4000, 13), true}, {"img.jpeg", jpeg(), true}}));
     const config::Profile p = builtin("Balanced");
     auto c = create(p, t / "in", t / "d.pkra");
     ASSERT_TRUE(c) << c.error().message;
@@ -336,8 +355,10 @@ TEST(Dedup, DuplicateDocumentsAndEmbeddedResourcesAreStoredOnce) {
     ASSERT_TRUE(n) << n.error().message;
     EXPECT_GE(c->dedup.shared_streams, 2u); // the copy, and the image inside the other document
     std::size_t applied_with = 0, applied_without = 0;
-    for (const auto& r : c->transforms) applied_with += r.applied ? 1 : 0;
-    for (const auto& r : n->transforms) applied_without += r.applied ? 1 : 0;
+    for (const auto& r : c->transforms)
+        applied_with += r.applied ? 1 : 0;
+    for (const auto& r : n->transforms)
+        applied_without += r.applied ? 1 : 0;
     EXPECT_LT(applied_with, applied_without);
     EXPECT_LT(c->archive_bytes, n->archive_bytes);
     restores(t / "d.pkra", t / "in", t / "out");
@@ -347,7 +368,8 @@ TEST(Dedup, InBlockRepeatsTheCodecReachesAreLeftToIt) {
     TempDir t;
     // 4 bits per byte: compressible, so the block is given to the codec.
     Bytes a = random_bytes(1u << 20, 21);
-    for (auto& c : a) c = static_cast<std::uint8_t>('a' + (c & 15));
+    for (auto& c : a)
+        c = static_cast<std::uint8_t>('a' + (c & 15));
     put(t / "in/a.txt", concat({a, random_bytes(1000, 22), a}));
     // Incompressible bytes are referenced whatever the reach: the optimizer
     // stores such blocks without trying a codec.
@@ -432,12 +454,18 @@ TEST(DedupProfile, EveryKeyRoundTripsAndInvalidValuesAreRejected) {
             return i.path == key && i.severity == config::Severity::error;
         });
     };
-    EXPECT_TRUE(rejected([](config::Profile& q) { q.deduplication.chunking = "rabin"; }, "deduplication.chunking"));
-    EXPECT_TRUE(rejected([](config::Profile& q) { q.deduplication.scope = "volume"; }, "deduplication.scope"));
-    EXPECT_TRUE(rejected([](config::Profile& q) { q.deduplication.average_chunk_kib = 2; }, "deduplication.average_chunk_kib"));
+    EXPECT_TRUE(
+        rejected([](config::Profile& q) { q.deduplication.chunking = "rabin"; }, "deduplication.chunking"));
+    EXPECT_TRUE(
+        rejected([](config::Profile& q) { q.deduplication.scope = "volume"; }, "deduplication.scope"));
+    EXPECT_TRUE(rejected([](config::Profile& q) { q.deduplication.average_chunk_kib = 2; },
+                         "deduplication.average_chunk_kib"));
     EXPECT_TRUE(rejected([](config::Profile& q) { q.deduplication.similarity_threshold = 0; },
                          "deduplication.similarity_threshold"));
-    EXPECT_TRUE(rejected([](config::Profile& q) { q.deduplication.max_delta_depth = 9; }, "deduplication.max_delta_depth"));
-    EXPECT_TRUE(rejected([](config::Profile& q) { q.dictionaries.size_kib = 2048; }, "dictionaries.size_kib"));
-    EXPECT_TRUE(rejected([](config::Profile& q) { q.dictionaries.training_effort = 0; }, "dictionaries.training_effort"));
+    EXPECT_TRUE(rejected([](config::Profile& q) { q.deduplication.max_delta_depth = 9; },
+                         "deduplication.max_delta_depth"));
+    EXPECT_TRUE(
+        rejected([](config::Profile& q) { q.dictionaries.size_kib = 2048; }, "dictionaries.size_kib"));
+    EXPECT_TRUE(rejected([](config::Profile& q) { q.dictionaries.training_effort = 0; },
+                         "dictionaries.training_effort"));
 }

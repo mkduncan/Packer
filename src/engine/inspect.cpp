@@ -6,11 +6,10 @@
 #include "engine/verify.hpp"
 #include "registry/registry.hpp"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <format>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <set>
 
 namespace packer::engine {
@@ -43,9 +42,11 @@ DecomposedFile decomposition(const archive::Index& x, std::uint64_t entry) {
         const auto& st = x.streams[static_cast<std::size_t>(it.id)];
         const bool derived = st.kind == archive::StreamKind::derived;
         f.nodes.push_back({it.part, it.level, derived ? method_key(st.method) : "stored", st.size});
-        if (!derived) continue;
+        if (!derived)
+            continue;
         for (std::size_t k = st.inputs.size(); k-- > 0;)
-            stack.push_back({st.inputs[k], it.part.empty() ? std::to_string(k + 1) : it.part + "/" + std::to_string(k + 1),
+            stack.push_back({st.inputs[k],
+                             it.part.empty() ? std::to_string(k + 1) : it.part + "/" + std::to_string(k + 1),
                              it.level + 1});
     }
     return f;
@@ -72,10 +73,18 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
             ++s.files;
             s.content_bytes += e.size;
             break;
-        case EntryType::directory: ++s.directories; break;
-        case EntryType::symlink: ++s.symlinks; break;
-        case EntryType::hardlink: ++s.hardlinks; break;
-        case EntryType::special: ++s.specials; break;
+        case EntryType::directory:
+            ++s.directories;
+            break;
+        case EntryType::symlink:
+            ++s.symlinks;
+            break;
+        case EntryType::hardlink:
+            ++s.hardlinks;
+            break;
+        case EntryType::special:
+            ++s.specials;
+            break;
         }
     }
     s.blocks = x.blocks.size();
@@ -84,31 +93,38 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
     std::map<std::pair<std::uint16_t, std::uint16_t>, MethodUse> uses;
     std::set<std::uint64_t> dep_streams;
     for (const auto& b : x.blocks) {
-        if (!b.dependencies.empty()) ++s.dependent_blocks;
+        if (!b.dependencies.empty())
+            ++s.dependent_blocks;
         for (const auto dep : b.dependencies)
             if (dep < x.streams.size() && dep_streams.insert(dep).second)
                 s.dependency_bytes += x.streams[static_cast<std::size_t>(dep)].size;
         s.raw_block_bytes += b.raw_size;
         s.stored_block_bytes += b.stored_size;
-        if (auto m = block_decode_memory(b)) s.max_block_decode_memory = std::max(s.max_block_decode_memory, *m);
-        for (const auto& st : b.stages) ++uses[{st.method.id, st.method.version}].blocks;
+        if (auto m = block_decode_memory(b))
+            s.max_block_decode_memory = std::max(s.max_block_decode_memory, *m);
+        for (const auto& st : b.stages)
+            ++uses[{st.method.id, st.method.version}].blocks;
     }
     s.dependency_streams = dep_streams.size();
     std::vector<std::uint32_t> chunk_refs(x.chunks.size(), 0), stream_refs(x.streams.size(), 0);
     auto ref_stream = [&](std::uint64_t id) {
-        if (id >= x.streams.size()) return;
+        if (id >= x.streams.size())
+            return;
         if (stream_refs[static_cast<std::size_t>(id)]++ > 0) {
             ++s.shared_stream_refs;
             s.shared_stream_bytes += x.streams[static_cast<std::size_t>(id)].size;
         }
     };
     for (const auto& e : x.entries) {
-        if (e.type == EntryType::file) ref_stream(e.stream);
-        for (const auto& a : e.meta.alt_streams) ref_stream(a.stream);
+        if (e.type == EntryType::file)
+            ref_stream(e.stream);
+        for (const auto& a : e.meta.alt_streams)
+            ref_stream(a.stream);
     }
     for (const auto& st : x.streams) {
         if (st.kind == StreamKind::derived) {
-            for (const auto in : st.inputs) ref_stream(in);
+            for (const auto in : st.inputs)
+                ref_stream(in);
             continue;
         }
         for (const auto& rg : st.chunks)
@@ -117,10 +133,12 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
     }
     // Block bytes referenced more than once: a chunk referenced again, or a
     // chunk descriptor over bytes another descriptor covers (D-0034).
-    std::map<std::uint64_t, std::vector<std::pair<std::uint64_t, std::uint64_t>>> regions; // block -> [offset, end)
+    std::map<std::uint64_t, std::vector<std::pair<std::uint64_t, std::uint64_t>>>
+        regions; // block -> [offset, end)
     std::uint64_t referenced = 0;
     for (std::size_t c = 0; c < x.chunks.size(); ++c) {
-        if (!chunk_refs[c]) continue;
+        if (!chunk_refs[c])
+            continue;
         const auto& ch = x.chunks[c];
         referenced += chunk_refs[c] * ch.length;
         s.duplicate_chunk_refs += chunk_refs[c] - 1;
@@ -145,7 +163,8 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
     s.duplicate_chunk_bytes = referenced - distinct;
     for (std::uint64_t i = 0; i < x.streams.size(); ++i) {
         const auto& st = x.streams[static_cast<std::size_t>(i)];
-        if (st.kind != StreamKind::derived) continue;
+        if (st.kind != StreamKind::derived)
+            continue;
         ++s.derived_streams;
         ++uses[{st.method.id, st.method.version}].streams;
         s.max_nesting = std::max(s.max_nesting, r.graph().depth(i));
@@ -165,24 +184,35 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
         u.key = e ? std::string(e->info.key) : std::format("unknown-{:#06x}", u.id);
         u.available = reg.can_decode(u.id, u.version);
         if (!u.available) {
-            if (!e) u.reason = "method identifier unknown to this build";
-            else if (e->availability != Availability::available) u.reason = std::string(e->unavailable_reason);
-            else u.reason = std::format("archive uses method version {}, this build decodes up to {}", u.version,
-                                        e->info.version);
+            if (!e)
+                u.reason = "method identifier unknown to this build";
+            else if (e->availability != Availability::available)
+                u.reason = std::string(e->unavailable_reason);
+            else
+                u.reason = std::format("archive uses method version {}, this build decodes up to {}",
+                                       u.version, e->info.version);
             s.decodable = false;
         }
         s.methods.push_back(u);
     }
     const auto mf = x.mandatory_features;
-    if (mf & mandatory::shared_chunks) s.mandatory_features.push_back("shared_chunks");
-    if (mf & mandatory::derived_streams) s.mandatory_features.push_back("derived_streams");
-    if (mf & mandatory::block_dependencies) s.mandatory_features.push_back("block_dependencies");
-    if (mf & mandatory::compact_index) s.mandatory_features.push_back("compact_index");
-    if (mf & mandatory::encryption) s.mandatory_features.push_back("encryption");
+    if (mf & mandatory::shared_chunks)
+        s.mandatory_features.push_back("shared_chunks");
+    if (mf & mandatory::derived_streams)
+        s.mandatory_features.push_back("derived_streams");
+    if (mf & mandatory::block_dependencies)
+        s.mandatory_features.push_back("block_dependencies");
+    if (mf & mandatory::compact_index)
+        s.mandatory_features.push_back("compact_index");
+    if (mf & mandatory::encryption)
+        s.mandatory_features.push_back("encryption");
     const auto of = x.optional_features;
-    if (of & optional_feature::redundant_index) s.optional_features.push_back("redundant_index");
-    if (of & optional_feature::deterministic) s.optional_features.push_back("deterministic");
-    if (of & optional_feature::statistics) s.optional_features.push_back("statistics");
+    if (of & optional_feature::redundant_index)
+        s.optional_features.push_back("redundant_index");
+    if (of & optional_feature::deterministic)
+        s.optional_features.push_back("deterministic");
+    if (of & optional_feature::statistics)
+        s.optional_features.push_back("statistics");
     return s;
 }
 
@@ -194,10 +224,11 @@ std::string summary_to_json(const ArchiveSummary& s) {
     j["writer"] = s.writer;
     j["archive_size"] = s.archive_size;
     j["encryption_overhead_bytes"] = s.encryption_overhead_bytes;
-    j["entries"] = {{"total", s.entries}, {"files", s.files}, {"directories", s.directories},
+    j["entries"] = {{"total", s.entries},     {"files", s.files},         {"directories", s.directories},
                     {"symlinks", s.symlinks}, {"hardlinks", s.hardlinks}, {"special", s.specials}};
     j["content_bytes"] = s.content_bytes;
-    j["expansion"] = s.archive_size ? static_cast<double>(s.content_bytes) / static_cast<double>(s.archive_size) : 0.0;
+    j["expansion"] =
+        s.archive_size ? static_cast<double>(s.content_bytes) / static_cast<double>(s.archive_size) : 0.0;
     j["blocks"] = s.blocks;
     j["chunks"] = s.chunks;
     j["streams"] = s.streams;
@@ -217,20 +248,24 @@ std::string summary_to_json(const ArchiveSummary& s) {
     j["optional_features"] = s.optional_features;
     nlohmann::json m = nlohmann::json::array();
     for (const auto& u : s.methods) {
-        nlohmann::json o = {{"id", u.id}, {"version", u.version}, {"key", u.key}, {"available", u.available},
+        nlohmann::json o = {{"id", u.id},         {"version", u.version},
+                            {"key", u.key},       {"available", u.available},
                             {"blocks", u.blocks}, {"streams", u.streams}};
-        if (!u.available) o["reason"] = u.reason;
+        if (!u.available)
+            o["reason"] = u.reason;
         m.push_back(std::move(o));
     }
     j["methods"] = std::move(m);
     j["decodable"] = s.decodable;
-    if (!s.index_warning.empty()) j["index_warning"] = s.index_warning;
+    if (!s.index_warning.empty())
+        j["index_warning"] = s.index_warning;
     if (!s.decompositions.empty()) {
         nlohmann::json d = nlohmann::json::array();
         for (const auto& f : s.decompositions) {
             nlohmann::json nodes = nlohmann::json::array();
             for (const auto& n : f.nodes)
-                nodes.push_back({{"part", n.part}, {"level", n.level}, {"method", n.method}, {"size", n.size}});
+                nodes.push_back(
+                    {{"part", n.part}, {"level", n.level}, {"method", n.method}, {"size", n.size}});
             d.push_back({{"path", f.path}, {"nodes", std::move(nodes)}, {"truncated", f.truncated}});
         }
         j["decompositions"] = std::move(d);
@@ -245,45 +280,53 @@ std::string summary_to_text(const ArchiveSummary& s) {
     t += std::format("Written by:      {}\n", s.writer);
     t += std::format("Size:            {} bytes\n", s.archive_size);
     if (s.encryption_overhead_bytes)
-        t += std::format("Encryption:      XChaCha20-Poly1305, key from Argon2id; {} bytes of key record and tags\n",
-                         s.encryption_overhead_bytes);
-    t += std::format("Entries:         {} ({} files, {} directories, {} symlinks, {} hard links, {} special)\n",
-                     s.entries, s.files, s.directories, s.symlinks, s.hardlinks, s.specials);
-    t += std::format("Content:         {} bytes ({:.2f} times the archive)\n", s.content_bytes,
-                     s.archive_size ? static_cast<double>(s.content_bytes) / static_cast<double>(s.archive_size) : 0.0);
+        t += std::format(
+            "Encryption:      XChaCha20-Poly1305, key from Argon2id; {} bytes of key record and tags\n",
+            s.encryption_overhead_bytes);
+    t += std::format(
+        "Entries:         {} ({} files, {} directories, {} symlinks, {} hard links, {} special)\n", s.entries,
+        s.files, s.directories, s.symlinks, s.hardlinks, s.specials);
+    t += std::format(
+        "Content:         {} bytes ({:.2f} times the archive)\n", s.content_bytes,
+        s.archive_size ? static_cast<double>(s.content_bytes) / static_cast<double>(s.archive_size) : 0.0);
     t += std::format("Blocks:          {} ({} raw -> {} stored bytes)\n", s.blocks, s.raw_block_bytes,
                      s.stored_block_bytes);
     t += std::format("Chunks/streams:  {} / {} ({} derived{})\n", s.chunks, s.streams, s.derived_streams,
                      s.max_nesting > 1 ? std::format(", nested {} levels deep", s.max_nesting) : "");
     t += std::format("Decode memory:   up to {} bytes per block\n", s.max_block_decode_memory);
     if (s.duplicate_chunk_refs || s.shared_stream_refs)
-        t += std::format("Deduplication:   {} repeated chunk references ({} bytes), {} shared stream references "
-                         "({} bytes)\n",
-                         s.duplicate_chunk_refs, s.duplicate_chunk_bytes, s.shared_stream_refs, s.shared_stream_bytes);
+        t += std::format(
+            "Deduplication:   {} repeated chunk references ({} bytes), {} shared stream references "
+            "({} bytes)\n",
+            s.duplicate_chunk_refs, s.duplicate_chunk_bytes, s.shared_stream_refs, s.shared_stream_bytes);
     if (s.dependent_blocks)
-        t += std::format("Dependencies:    {} streams ({} bytes) read by {} blocks (dictionaries, delta bases)\n",
-                         s.dependency_streams, s.dependency_bytes, s.dependent_blocks);
+        t += std::format(
+            "Dependencies:    {} streams ({} bytes) read by {} blocks (dictionaries, delta bases)\n",
+            s.dependency_streams, s.dependency_bytes, s.dependent_blocks);
     auto list = [](const std::vector<std::string>& v) {
         std::string r;
-        for (const auto& x : v) r += (r.empty() ? "" : ", ") + x;
+        for (const auto& x : v)
+            r += (r.empty() ? "" : ", ") + x;
         return r.empty() ? std::string("none") : r;
     };
     t += std::format("Mandatory:       {}\n", list(s.mandatory_features));
     t += std::format("Optional:        {}\n", list(s.optional_features));
     t += "Methods:\n";
     for (const auto& u : s.methods)
-        t += std::format("  {:<16} id {:#06x} v{}  blocks {}  streams {}  {}\n", u.key, u.id, u.version, u.blocks,
-                         u.streams, u.available ? "available" : "UNAVAILABLE: " + u.reason);
+        t += std::format("  {:<16} id {:#06x} v{}  blocks {}  streams {}  {}\n", u.key, u.id, u.version,
+                         u.blocks, u.streams, u.available ? "available" : "UNAVAILABLE: " + u.reason);
     t += std::format("Decodable here:  {}\n", s.decodable ? "yes" : "no");
-    if (!s.index_warning.empty()) t += "Warning:         " + s.index_warning + "\n";
+    if (!s.index_warning.empty())
+        t += "Warning:         " + s.index_warning + "\n";
     if (!s.decompositions.empty()) {
         t += "Decomposition trees:\n";
         for (const auto& f : s.decompositions) {
             t += "  " + f.path + "\n";
             for (const auto& n : f.nodes)
-                t += std::format("{:{}}{}{} ({} bytes)\n", "", 4 + 2 * n.level, n.part.empty() ? "" : n.part + ": ",
-                                 n.method, n.size);
-            if (f.truncated) t += std::format("    ... more than {} streams; listing stopped\n", kMaxTreeNodes);
+                t += std::format("{:{}}{}{} ({} bytes)\n", "", 4 + 2 * n.level,
+                                 n.part.empty() ? "" : n.part + ": ", n.method, n.size);
+            if (f.truncated)
+                t += std::format("    ... more than {} streams; listing stopped\n", kMaxTreeNodes);
         }
     }
     return t;

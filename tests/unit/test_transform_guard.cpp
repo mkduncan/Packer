@@ -7,11 +7,10 @@
 #include "engine/create.hpp"
 #include "engine/extract.hpp"
 
-#include <gtest/gtest.h>
-
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <string>
 
@@ -36,7 +35,8 @@ class TempDir {
 public:
     TempDir() {
         std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-guard-" + std::to_string(rd()) + std::to_string(rd()));
+        path_ =
+            stdfs::temp_directory_path() / ("packer-guard-" + std::to_string(rd()) + std::to_string(rd()));
         stdfs::create_directories(path_);
     }
     ~TempDir() {
@@ -52,13 +52,16 @@ private:
 // Log lines: timestamps, levels, and messages with numbers.
 Bytes log_text(std::size_t n) {
     static const char* levels[] = {"INFO", "WARN", "DEBUG", "ERROR"};
-    static const char* words[] = {"request", "served", "cache", "miss", "user", "session", "opened", "closed",
-                                  "timeout", "retry", "queue", "worker", "started", "finished", "bytes", "ms"};
+    static const char* words[] = {"request", "served",   "cache",   "miss",  "user",  "session",
+                                  "opened",  "closed",   "timeout", "retry", "queue", "worker",
+                                  "started", "finished", "bytes",   "ms"};
     std::mt19937 g(7);
     std::string s;
     for (std::uint32_t line = 0; s.size() < n; ++line) {
-        s += std::format("2026-11-24 12:{:02}:{:02}.{:03} {} ", line / 60 % 60, line % 60, g() % 1000, levels[g() % 4]);
-        for (int w = 0, k = 3 + static_cast<int>(g() % 6); w < k; ++w) s += std::string(words[g() % 16]) + ' ';
+        s += std::format("2026-11-24 12:{:02}:{:02}.{:03} {} ", line / 60 % 60, line % 60, g() % 1000,
+                         levels[g() % 4]);
+        for (int w = 0, k = 3 + static_cast<int>(g() % 6); w < k; ++w)
+            s += std::string(words[g() % 16]) + ' ';
         s += std::format("id={} took={}\n", g() % 100000, g() % 5000);
     }
     s.resize(n);
@@ -77,7 +80,8 @@ Result<engine::CreateReport> create(const config::Profile& p, const stdfs::path&
 
 const engine::TransformRecord* top_record(const engine::CreateReport& r, std::string_view method) {
     for (const auto& t : r.transforms)
-        if (t.method == method && t.depth == 1) return &t;
+        if (t.method == method && t.depth == 1)
+            return &t;
     return nullptr;
 }
 
@@ -95,7 +99,8 @@ TEST(TransformGuard, KeepsATransformOnlyWhenItsPartsAreSmaller) {
     TempDir t;
     const Bytes part = log_text(96u << 10);
     Bytes text;
-    for (int i = 0; i < 8; ++i) text.insert(text.end(), part.begin(), part.end());
+    for (int i = 0; i < 8; ++i)
+        text.insert(text.end(), part.begin(), part.end());
     const Bytes gz = gzip_member(text, 9, "service.log");
     write_file(t / "in/service.log.gz", gz);
     const config::Profile balanced = *config::find_builtin("Balanced");

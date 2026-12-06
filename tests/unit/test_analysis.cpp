@@ -1,9 +1,7 @@
 #include "analysis/identify.hpp"
-
 #include "identify_samples.hpp"
 
 #include <gtest/gtest.h>
-
 #include <random>
 #include <set>
 
@@ -22,10 +20,12 @@ TEST(Identify, EverySampleGetsItsFormat) {
 
 TEST(Identify, SamplesCoverEveryCategory) {
     std::set<Category> seen;
-    for (const auto& s : fuzz::identify_samples()) seen.insert(classify(s.bytes, s.bytes.size(), s.name).category);
+    for (const auto& s : fuzz::identify_samples())
+        seen.insert(classify(s.bytes, s.bytes.size(), s.name).category);
     Bytes noise(4096);
     std::mt19937 rng(7);
-    for (auto& b : noise) b = static_cast<std::uint8_t>(rng());
+    for (auto& b : noise)
+        b = static_cast<std::uint8_t>(rng());
     seen.insert(classify(noise, noise.size(), "blob").category);
     for (int c = 0; c <= static_cast<int>(Category::binary); ++c)
         EXPECT_TRUE(seen.contains(static_cast<Category>(c))) << category_name(static_cast<Category>(c));
@@ -52,7 +52,8 @@ TEST(Identify, ContentWinsOverExtension) {
 
 TEST(Identify, ExtensionIsOnlyAHintWhenContentIsInconclusive) {
     Bytes b(512);
-    for (std::size_t i = 0; i < b.size(); ++i) b[i] = static_cast<std::uint8_t>(0x80 + i % 16); // not text, no signature
+    for (std::size_t i = 0; i < b.size(); ++i)
+        b[i] = static_cast<std::uint8_t>(0x80 + i % 16); // not text, no signature
     const auto hinted = classify(b, b.size(), "track.mp3");
     EXPECT_EQ(hinted.format, "mp3");
     EXPECT_EQ(hinted.confidence, Confidence::hint);
@@ -66,12 +67,14 @@ TEST(Identify, EntropyAndCompressibility) {
     Bytes zeros(1000, 0);
     EXPECT_EQ(entropy(zeros), 0.0);
     Bytes ramp(256 * 16);
-    for (std::size_t i = 0; i < ramp.size(); ++i) ramp[i] = static_cast<std::uint8_t>(i);
+    for (std::size_t i = 0; i < ramp.size(); ++i)
+        ramp[i] = static_cast<std::uint8_t>(i);
     EXPECT_NEAR(entropy(ramp), 8.0, 1e-9);
 
     Bytes noise(65536);
     std::mt19937 rng(11);
-    for (auto& b : noise) b = static_cast<std::uint8_t>(rng());
+    for (auto& b : noise)
+        b = static_cast<std::uint8_t>(rng());
     const auto n = classify(noise, noise.size(), "random.bin");
     EXPECT_GT(n.entropy, 7.9);
     EXPECT_EQ(n.compressibility, Compressibility::none);
@@ -80,7 +83,8 @@ TEST(Identify, EntropyAndCompressibility) {
     EXPECT_EQ(n.candidate_codecs.front(), "store");
 
     std::string words;
-    while (words.size() < 20000) words += "lorem ipsum dolor sit amet consectetur ";
+    while (words.size() < 20000)
+        words += "lorem ipsum dolor sit amet consectetur ";
     const Bytes t = fuzz::bytes_of(words);
     const auto c = classify(t, t.size(), "a.txt");
     EXPECT_EQ(c.compressibility, Compressibility::high);
@@ -98,7 +102,8 @@ TEST(Identify, ReadsAtMostTheHeadBound) {
 TEST(Identify, GroupsAndTransformRecommendations) {
     auto find = [](std::string_view key) {
         for (auto& s : fuzz::identify_samples())
-            if (s.expected == key) return classify(s.bytes, s.bytes.size(), s.name);
+            if (s.expected == key)
+                return classify(s.bytes, s.bytes.size(), s.name);
         ADD_FAILURE() << key;
         return Classification{};
     };
@@ -108,8 +113,8 @@ TEST(Identify, GroupsAndTransformRecommendations) {
     EXPECT_EQ(find("jpeg").recommended_transforms, (std::vector<std::string>{"jpeg-recompress", "jpeg-jxl"}));
     EXPECT_TRUE(find("webp").recommended_transforms.empty()); // lossy VP8 sample
     {
-        const Bytes vp8l{'R', 'I', 'F', 'F', 16, 0, 0, 0, 'W', 'E', 'B', 'P', 'V', 'P', '8', 'L',
-                         4,   0,   0,   0,   0x2F, 0, 0, 0};
+        const Bytes vp8l{'R', 'I', 'F', 'F', 16, 0, 0, 0, 'W',  'E', 'B', 'P',
+                         'V', 'P', '8', 'L', 4,  0, 0, 0, 0x2F, 0,   0,   0};
         EXPECT_EQ(classify(vp8l, vp8l.size(), "sprite.webp").recommended_transforms,
                   std::vector<std::string>{"webp-recompress"});
         const Bytes jxl_cs{0xFF, 0x0A, 0x00, 0x10, 0x00, 0x00};
@@ -139,8 +144,10 @@ TEST(Identify, GroupsAndTransformRecommendations) {
     EXPECT_EQ(transform_status("bcj2-x86"), "available (BCJ2 x86 branch conversion)");
     EXPECT_EQ(transform_status("jpeg-recompress"), "available (Brunsli JPEG repacking)");
     EXPECT_EQ(transform_status("container-decompose"), "available (Container decomposition)");
-    EXPECT_TRUE(transform_status("stream-recompress").starts_with("not implemented")) << transform_status("stream-recompress");
-    EXPECT_EQ(find("zip").recommended_transforms, (std::vector<std::string>{"container-decompose", "deflate-recompress"}));
+    EXPECT_TRUE(transform_status("stream-recompress").starts_with("not implemented"))
+        << transform_status("stream-recompress");
+    EXPECT_EQ(find("zip").recommended_transforms,
+              (std::vector<std::string>{"container-decompose", "deflate-recompress"}));
 }
 
 TEST(Identify, Utf16ByteOrderMarkIsNotMpegAudio) {
@@ -151,7 +158,8 @@ TEST(Identify, Utf16ByteOrderMarkIsNotMpegAudio) {
 namespace {
 Bytes utf16le(std::string_view s) {
     Bytes b{0xff, 0xfe};
-    for (const char c : s) b.insert(b.end(), {static_cast<std::uint8_t>(c), 0});
+    for (const char c : s)
+        b.insert(b.end(), {static_cast<std::uint8_t>(c), 0});
     return b;
 }
 } // namespace
@@ -175,7 +183,8 @@ TEST(Identify, Utf16TextIsClassifiedLike8BitText) {
 
 TEST(Identify, DelimitedTextIsRefinedAndTakesItsTextFormat) {
     // One comma on every line, so the delimiter heuristic calls it csv.
-    const Bytes inf = fuzz::bytes_of("; driver, setup\r\n[Version],\r\nSignature=\"$Windows NT$\",\r\nA=1,2\r\n");
+    const Bytes inf =
+        fuzz::bytes_of("; driver, setup\r\n[Version],\r\nSignature=\"$Windows NT$\",\r\nA=1,2\r\n");
     EXPECT_EQ(classify(inf, inf.size(), "driver").format, "windows-inf");
     EXPECT_EQ(classify(inf, inf.size(), "driver.inf").format, "windows-inf");
     const Bytes rows = fuzz::bytes_of("a,b,c\n1,2,3\n4,5,6\n");
@@ -199,7 +208,8 @@ TEST(Identify, MarkupWithoutDeclarationIsXmlAndHtmlWithSvgIsHtml) {
     EXPECT_EQ(classify(plain, plain.size(), "a.unknownext").format, "xml");
     // The text refinements that match such markup still apply (D-0080): an
     // SDK-style project is not just a .csproj text format.
-    const Bytes proj = fuzz::bytes_of("<Project Sdk=\"Microsoft.NET.Sdk\">\r\n  <PropertyGroup/>\r\n</Project>\r\n");
+    const Bytes proj =
+        fuzz::bytes_of("<Project Sdk=\"Microsoft.NET.Sdk\">\r\n  <PropertyGroup/>\r\n</Project>\r\n");
     EXPECT_EQ(classify(proj, proj.size(), "a.unknownext").format, "msbuild-sdk-project");
     EXPECT_EQ(classify(proj, proj.size(), "a.csproj").format, "msbuild-sdk-project");
     const Bytes tmpl = fuzz::bytes_of("<VSTemplate Version=\"3.0.0\" Type=\"Item\" "

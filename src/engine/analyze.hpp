@@ -72,13 +72,13 @@ struct Estimate {
     std::uint64_t input_bytes = 0;
     std::uint64_t sampled_bytes = 0;
     std::uint64_t size_low = 0, size_expected = 0, size_high = 0; // archive bytes
-    std::string confidence;          // low | medium | high
-    std::string basis;               // how the range was obtained
-    double compress_seconds = 0;     // measured on samples, extrapolated, divided by threads
-    double extract_seconds = 0;      // modeled from the chosen methods' decode speed
-    std::string time_basis;          // how both times were obtained
-    std::uint64_t peak_memory = 0;   // modeled from block size, threads, and lanes
-    std::uint64_t temp_storage = 0;  // the archive's temporary file (upper estimate)
+    std::string confidence;                                       // low | medium | high
+    std::string basis;                                            // how the range was obtained
+    double compress_seconds = 0;         // measured on samples, extrapolated, divided by threads
+    double extract_seconds = 0;          // modeled from the chosen methods' decode speed
+    std::string time_basis;              // how both times were obtained
+    std::uint64_t peak_memory = 0;       // modeled from block size, threads, and lanes
+    std::uint64_t temp_storage = 0;      // the archive's temporary file (upper estimate)
     std::uint64_t max_decode_memory = 0; // largest per-block decoder memory seen in samples
     std::vector<LaneEstimate> lanes;
     std::vector<std::pair<std::string, std::uint64_t>> methods; // chosen method -> sampled bytes
@@ -100,6 +100,7 @@ struct AnalysisReport {
     double seconds = 0;
 };
 
-Result<AnalysisReport> analyze_inputs(const AnalyzeOptions& options, Progress& progress, std::stop_token stop = {});
+Result<AnalysisReport> analyze_inputs(const AnalyzeOptions& options, Progress& progress,
+                                      std::stop_token stop = {});
 
 } // namespace packer::engine

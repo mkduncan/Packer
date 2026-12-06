@@ -8,8 +8,10 @@
 #include <thread>
 
 #if defined(_WIN32)
+// clang-format off
 #include <windows.h>
 #include <psapi.h>
+// clang-format on
 #else
 #include <cerrno>
 #include <sys/resource.h>
@@ -35,20 +37,24 @@ std::string processor_brand() {
 #if defined(_MSC_VER)
         int r[4];
         __cpuid(r, static_cast<int>(leaf));
-        for (int i = 0; i < 4; ++i) out[i] = static_cast<unsigned>(r[i]);
+        for (int i = 0; i < 4; ++i)
+            out[i] = static_cast<unsigned>(r[i]);
 #else
         __cpuid(leaf, out[0], out[1], out[2], out[3]);
 #endif
     };
     unsigned top[4];
     cpuid(0x80000000u, top);
-    if (top[0] < 0x80000004u) return "unknown";
-    for (unsigned i = 0; i < 3; ++i) cpuid(0x80000002u + i, words.data() + 4 * i);
+    if (top[0] < 0x80000004u)
+        return "unknown";
+    for (unsigned i = 0; i < 3; ++i)
+        cpuid(0x80000002u + i, words.data() + 4 * i);
     char text[49] = {};
     std::memcpy(text, words.data(), 48);
     std::string s(text);
     s.erase(0, s.find_first_not_of(' '));
-    while (!s.empty() && s.back() == ' ') s.pop_back();
+    while (!s.empty() && s.back() == ' ')
+        s.pop_back();
     return s.empty() ? "unknown" : s;
 #else
     return "unknown";
@@ -62,16 +68,19 @@ std::vector<std::string> cpu_features() {
 #if defined(_MSC_VER)
         int r[4];
         __cpuidex(r, static_cast<int>(leaf), static_cast<int>(sub));
-        for (int i = 0; i < 4; ++i) out[i] = static_cast<unsigned>(r[i]);
+        for (int i = 0; i < 4; ++i)
+            out[i] = static_cast<unsigned>(r[i]);
 #else
         __cpuid_count(leaf, sub, out[0], out[1], out[2], out[3]);
 #endif
     };
     unsigned r0[4], r1[4], r7[4] = {};
     cpuid(0, 0, r0);
-    if (r0[0] < 1) return f;
+    if (r0[0] < 1)
+        return f;
     cpuid(1, 0, r1);
-    if (r0[0] >= 7) cpuid(7, 0, r7);
+    if (r0[0] >= 7)
+        cpuid(7, 0, r7);
     const auto bit = [](unsigned reg, int b) { return ((reg >> b) & 1u) != 0; };
     // AVX and AVX-512 also need the operating system to save their registers
     // (XCR0 through XGETBV).
@@ -86,18 +95,30 @@ std::vector<std::string> cpu_features() {
 #endif
     }
     const bool avx_os = (xcr0 & 0x6) == 0x6, avx512_os = (xcr0 & 0xE6) == 0xE6;
-    if (bit(r1[3], 26)) f.emplace_back("SSE2");
-    if (bit(r1[2], 9)) f.emplace_back("SSSE3");
-    if (bit(r1[2], 19)) f.emplace_back("SSE4.1");
-    if (bit(r1[2], 20)) f.emplace_back("SSE4.2");
-    if (bit(r1[2], 1)) f.emplace_back("PCLMULQDQ");
-    if (bit(r1[2], 28) && avx_os) f.emplace_back("AVX");
-    if (bit(r7[1], 5) && avx_os) f.emplace_back("AVX2");
-    if (bit(r7[1], 3)) f.emplace_back("BMI1");
-    if (bit(r7[1], 8)) f.emplace_back("BMI2");
-    if (bit(r7[1], 16) && avx512_os) f.emplace_back("AVX-512F");
-    if (bit(r7[1], 31) && avx512_os) f.emplace_back("AVX-512VL");
-    if (bit(r7[1], 30) && avx512_os) f.emplace_back("AVX-512BW");
+    if (bit(r1[3], 26))
+        f.emplace_back("SSE2");
+    if (bit(r1[2], 9))
+        f.emplace_back("SSSE3");
+    if (bit(r1[2], 19))
+        f.emplace_back("SSE4.1");
+    if (bit(r1[2], 20))
+        f.emplace_back("SSE4.2");
+    if (bit(r1[2], 1))
+        f.emplace_back("PCLMULQDQ");
+    if (bit(r1[2], 28) && avx_os)
+        f.emplace_back("AVX");
+    if (bit(r7[1], 5) && avx_os)
+        f.emplace_back("AVX2");
+    if (bit(r7[1], 3))
+        f.emplace_back("BMI1");
+    if (bit(r7[1], 8))
+        f.emplace_back("BMI2");
+    if (bit(r7[1], 16) && avx512_os)
+        f.emplace_back("AVX-512F");
+    if (bit(r7[1], 31) && avx512_os)
+        f.emplace_back("AVX-512VL");
+    if (bit(r7[1], 30) && avx512_os)
+        f.emplace_back("AVX-512BW");
 #elif defined(__aarch64__) || defined(_M_ARM64)
     f.emplace_back("NEON"); // part of every AArch64 processor
 #endif
@@ -114,7 +135,8 @@ SystemInfo system_info() {
 #if defined(_WIN32)
     MEMORYSTATUSEX ms{};
     ms.dwLength = sizeof ms;
-    if (GlobalMemoryStatusEx(&ms)) s.memory_bytes = ms.ullTotalPhys;
+    if (GlobalMemoryStatusEx(&ms))
+        s.memory_bytes = ms.ullTotalPhys;
     // GetVersionEx reports the version the manifest declares; RtlGetVersion
     // reports the running system.
     struct OsVersion {
@@ -125,13 +147,16 @@ SystemInfo system_info() {
     using RtlGetVersionFn = LONG(WINAPI*)(OsVersion*);
     if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll")) {
         if (auto fn = reinterpret_cast<RtlGetVersionFn>(
-                reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlGetVersion"))); fn && fn(&v) == 0)
+                reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlGetVersion")));
+            fn && fn(&v) == 0)
             s.os = std::format("Windows {}.{}.{}", v.major, v.minor, v.build);
     }
-    if (s.os.empty()) s.os = "Windows";
+    if (s.os.empty())
+        s.os = "Windows";
 #else
     const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGESIZE);
-    if (pages > 0 && page > 0) s.memory_bytes = static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(page);
+    if (pages > 0 && page > 0)
+        s.memory_bytes = static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(page);
     utsname u{};
     s.os = uname(&u) == 0 ? std::format("{} {}", u.sysname, u.release) : "unknown";
 #endif
@@ -141,12 +166,14 @@ SystemInfo system_info() {
 std::uint64_t process_resident_bytes() {
 #if defined(_WIN32)
     PROCESS_MEMORY_COUNTERS pmc{};
-    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc)) return pmc.WorkingSetSize;
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc))
+        return pmc.WorkingSetSize;
     return 0;
 #else
     std::ifstream statm("/proc/self/statm");
     std::uint64_t size = 0, resident = 0;
-    if (statm >> size >> resident) return resident * static_cast<std::uint64_t>(sysconf(_SC_PAGESIZE));
+    if (statm >> size >> resident)
+        return resident * static_cast<std::uint64_t>(sysconf(_SC_PAGESIZE));
     return 0;
 #endif
 }
@@ -154,15 +181,19 @@ std::uint64_t process_resident_bytes() {
 double process_cpu_seconds() {
 #if defined(_WIN32)
     FILETIME c, e, k, u;
-    if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return 0;
+    if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u))
+        return 0;
     auto ticks = [](const FILETIME& f) {
         return (static_cast<std::uint64_t>(f.dwHighDateTime) << 32) | f.dwLowDateTime;
     };
     return static_cast<double>(ticks(k) + ticks(u)) / 1e7;
 #else
     rusage r{};
-    if (getrusage(RUSAGE_SELF, &r) != 0) return 0;
-    auto sec = [](const timeval& t) { return static_cast<double>(t.tv_sec) + static_cast<double>(t.tv_usec) / 1e6; };
+    if (getrusage(RUSAGE_SELF, &r) != 0)
+        return 0;
+    auto sec = [](const timeval& t) {
+        return static_cast<double>(t.tv_sec) + static_cast<double>(t.tv_usec) / 1e6;
+    };
     return sec(r.ru_utime) + sec(r.ru_stime);
 #endif
 }
@@ -176,7 +207,8 @@ Status set_process_priority(Priority p) {
             return make_error(ErrorCode::io, "cannot enter background processing mode");
         return {};
     }
-    if (!SetPriorityClass(process, PROCESS_MODE_BACKGROUND_END) && GetLastError() != ERROR_PROCESS_MODE_NOT_BACKGROUND)
+    if (!SetPriorityClass(process, PROCESS_MODE_BACKGROUND_END) &&
+        GetLastError() != ERROR_PROCESS_MODE_NOT_BACKGROUND)
         return make_error(ErrorCode::io, "cannot leave background processing mode");
     const bool jobs = p == Priority::background_jobs;
     if (!SetPriorityClass(process, jobs ? BELOW_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS) ||
@@ -186,8 +218,9 @@ Status set_process_priority(Priority p) {
 #else
     errno = 0;
     if (setpriority(PRIO_PROCESS, 0, p == Priority::normal ? 0 : 10) != 0)
-        return make_error(p == Priority::normal ? ErrorCode::access_denied : ErrorCode::io, p == Priority::normal ? "cannot raise the process priority again"
-                                                                      : "cannot lower the process priority");
+        return make_error(p == Priority::normal ? ErrorCode::access_denied : ErrorCode::io,
+                          p == Priority::normal ? "cannot raise the process priority again"
+                                                : "cannot lower the process priority");
     return {};
 #endif
 }

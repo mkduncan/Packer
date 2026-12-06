@@ -12,8 +12,10 @@ void finalize_index_metadata(Index& x) {
     std::vector<MethodRef> methods;
     std::uint64_t mand = 0;
     for (const auto& b : x.blocks) {
-        for (const auto& st : b.stages) methods.push_back(st.method);
-        if (!b.dependencies.empty()) mand |= mandatory::block_dependencies;
+        for (const auto& st : b.stages)
+            methods.push_back(st.method);
+        if (!b.dependencies.empty())
+            mand |= mandatory::block_dependencies;
     }
     std::vector<std::uint32_t> refs(x.chunks.size(), 0);
     for (const auto& s : x.streams) {
@@ -24,7 +26,8 @@ void finalize_index_metadata(Index& x) {
         }
         for (const auto& r : s.chunks)
             for (std::uint64_t c = r.first; c < r.first + r.count && c < refs.size(); ++c)
-                if (++refs[static_cast<std::size_t>(c)] > 1) mand |= mandatory::shared_chunks;
+                if (++refs[static_cast<std::size_t>(c)] > 1)
+                    mand |= mandatory::shared_chunks;
     }
     mand |= mandatory::compact_index;
     std::sort(methods.begin(), methods.end());
@@ -40,11 +43,13 @@ Result<ArchiveWriter> ArchiveWriter::create(const std::filesystem::path& path, W
         w.header_.uuid = *options.uuid;
     } else {
         if (options.deterministic)
-            return make_error(ErrorCode::invalid_argument, "deterministic archives require a derived identifier");
+            return make_error(ErrorCode::invalid_argument,
+                              "deterministic archives require a derived identifier");
         std::random_device rd; // cryptographic source on all supported platforms
         for (std::size_t i = 0; i < 16; i += 4) {
             const std::uint32_t v = rd();
-            for (std::size_t k = 0; k < 4; ++k) w.header_.uuid[i + k] = static_cast<std::uint8_t>(v >> (8 * k));
+            for (std::size_t k = 0; k < 4; ++k)
+                w.header_.uuid[i + k] = static_cast<std::uint8_t>(v >> (8 * k));
         }
     }
     Bytes key_record;
@@ -53,8 +58,9 @@ Result<ArchiveWriter> ArchiveWriter::create(const std::filesystem::path& path, W
             return make_error(ErrorCode::invalid_argument,
                               "an encrypted archive cannot be deterministic: its key and salt are random");
         EncryptionRecord rec;
-        PACKER_TRY_ASSIGN(ArchiveKeys k, ArchiveKeys::create(options.encryption->password, options.encryption->opslimit,
-                                                             options.encryption->memlimit, w.header_.uuid, rec));
+        PACKER_TRY_ASSIGN(ArchiveKeys k,
+                          ArchiveKeys::create(options.encryption->password, options.encryption->opslimit,
+                                              options.encryption->memlimit, w.header_.uuid, rec));
         w.keys_.emplace(std::move(k));
         options.encryption->password = {};
         w.header_.mandatory_features = mandatory::encryption;
@@ -70,9 +76,12 @@ Result<ArchiveWriter> ArchiveWriter::create(const std::filesystem::path& path, W
     return w;
 }
 
-std::uint64_t ArchiveWriter::seed() const noexcept { return uuid_seed(header_.uuid); }
+std::uint64_t ArchiveWriter::seed() const noexcept {
+    return uuid_seed(header_.uuid);
+}
 
-Result<std::uint64_t> ArchiveWriter::add_block(const EncodedBlock& block, std::vector<std::uint64_t> dependencies) {
+Result<std::uint64_t> ArchiveWriter::add_block(const EncodedBlock& block,
+                                               std::vector<std::uint64_t> dependencies) {
     if (dependencies.size() > limits::max_dependencies)
         return make_error(ErrorCode::invalid_argument, "too many block dependencies");
     const std::uint64_t id = index_.blocks.size();
@@ -99,7 +108,8 @@ Result<std::uint64_t> ArchiveWriter::add_block(const EncodedBlock& block, std::v
 
 Result<std::uint64_t> ArchiveWriter::finish(const std::function<Status(std::uint64_t)>& before_commit) {
     finalize_index_metadata(index_);
-    if (keys_) index_.mandatory_features |= mandatory::encryption;
+    if (keys_)
+        index_.mandatory_features |= mandatory::encryption;
     index_.optional_features = (options_.redundant_index ? optional_feature::redundant_index : 0) |
                                (options_.deterministic ? optional_feature::deterministic : 0);
     const std::uint64_t data_end = out_.position();
@@ -115,14 +125,16 @@ Result<std::uint64_t> ArchiveWriter::finish(const std::function<Status(std::uint
     }
     t.archive_size = out_.position() + kTrailerSize;
     t.uuid = header_.uuid;
-    if (keys_) encryption_overhead_ = archive::encryption_overhead(index_, t, kSegmentLog);
+    if (keys_)
+        encryption_overhead_ = archive::encryption_overhead(index_, t, kSegmentLog);
     PACKER_TRY_STATUS(out_.write(encode_trailer(t)));
     header_.mandatory_features = index_.mandatory_features;
     header_.optional_features = index_.optional_features;
     header_.min_reader_minor =
         (index_.mandatory_features & (mandatory::compact_index | mandatory::encryption)) ? 1 : 0;
     PACKER_TRY_STATUS(out_.write_at(0, encode_header(header_)));
-    if (before_commit) PACKER_TRY_STATUS(before_commit(t.archive_size));
+    if (before_commit)
+        PACKER_TRY_STATUS(before_commit(t.archive_size));
     PACKER_TRY_STATUS(out_.sync());
     PACKER_TRY_STATUS(out_.commit(options_.overwrite));
     return t.archive_size;

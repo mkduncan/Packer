@@ -27,9 +27,10 @@ enum : std::size_t { p_preset, p_extreme, p_dict_log, p_lc, p_lp, p_pb, p_mf, p_
 
 constexpr std::int64_t kMaxNiceLen = 273;
 
-constexpr std::string_view kMatchFinders[] = {"preset default", "hc3 (hash chain)", "hc4 (hash chain)",
+constexpr std::string_view kMatchFinders[] = {"preset default",    "hc3 (hash chain)",  "hc4 (hash chain)",
                                               "bt2 (binary tree)", "bt3 (binary tree)", "bt4 (binary tree)"};
-constexpr lzma_match_finder kMf[] = {LZMA_MF_BT4, LZMA_MF_HC3, LZMA_MF_HC4, LZMA_MF_BT2, LZMA_MF_BT3, LZMA_MF_BT4};
+constexpr lzma_match_finder kMf[] = {LZMA_MF_BT4, LZMA_MF_HC3, LZMA_MF_HC4,
+                                     LZMA_MF_BT2, LZMA_MF_BT3, LZMA_MF_BT4};
 constexpr std::string_view kEncoders[] = {"liblzma (XZ Utils)", "LZMA SDK (7-Zip)"};
 
 constexpr ParamSpec kParams[] = {
@@ -56,7 +57,8 @@ constexpr ParamSpec kParams[] = {
      .stored = true},
     {.key = "lc",
      .label = "Literal context bits (lc)",
-     .help = "High bits of the previous byte used to predict literals (0-4, with lc + lp <= 4). 3 suits text and x86; "
+     .help = "High bits of the previous byte used to predict literals (0-4, with lc + lp <= 4). 3 suits text "
+             "and x86; "
              "0 with lp=2 suits 4-byte-aligned tables and RISC code.",
      .min = 0,
      .max = 4,
@@ -78,7 +80,8 @@ constexpr ParamSpec kParams[] = {
      .stored = true},
     {.key = "match_finder",
      .label = "Match finder",
-     .help = "Hash chains are faster; binary trees find better matches. 'preset default' keeps the preset's choice.",
+     .help = "Hash chains are faster; binary trees find better matches. 'preset default' keeps the preset's "
+             "choice.",
      .min = 0,
      .max = 5,
      .def = 0,
@@ -100,8 +103,9 @@ constexpr ParamSpec kParams[] = {
      .stored = false},
     {.key = "encoder",
      .label = "Encoder",
-     .help = "Which encoder writes the stream: liblzma, or 7-Zip's from the LZMA SDK. Both write the same 5-byte "
-             "properties + LZMA1 bitstream and liblzma decodes either.",
+     .help =
+         "Which encoder writes the stream: liblzma, or 7-Zip's from the LZMA SDK. Both write the same 5-byte "
+         "properties + LZMA1 bitstream and liblzma decodes either.",
      .min = 0,
      .max = 1,
      .def = 0,
@@ -114,15 +118,20 @@ constexpr std::uint32_t kMinDict = LZMA_DICT_SIZE_MIN;
 lzma_options_lzma options_for(const ParamValues& p) {
     lzma_options_lzma o{};
     std::uint32_t preset = static_cast<std::uint32_t>(p[p_preset]);
-    if (p[p_extreme]) preset |= LZMA_PRESET_EXTREME;
+    if (p[p_extreme])
+        preset |= LZMA_PRESET_EXTREME;
     lzma_lzma_preset(&o, preset);
-    if (p[p_dict_log]) o.dict_size = 1u << p[p_dict_log];
+    if (p[p_dict_log])
+        o.dict_size = 1u << p[p_dict_log];
     o.lc = static_cast<std::uint32_t>(p[p_lc]);
     o.lp = static_cast<std::uint32_t>(p[p_lp]);
     o.pb = static_cast<std::uint32_t>(p[p_pb]);
-    if (p[p_mf]) o.mf = kMf[p[p_mf]];
-    if (p[p_depth]) o.depth = static_cast<std::uint32_t>(p[p_depth]);
-    if (p[p_nice]) o.nice_len = static_cast<std::uint32_t>(p[p_nice]);
+    if (p[p_mf])
+        o.mf = kMf[p[p_mf]];
+    if (p[p_depth])
+        o.depth = static_cast<std::uint32_t>(p[p_depth]);
+    if (p[p_nice])
+        o.nice_len = static_cast<std::uint32_t>(p[p_nice]);
     return o;
 }
 
@@ -132,8 +141,12 @@ std::uint32_t effective_dict(const ParamValues& p, std::uint64_t raw_size) {
     return static_cast<std::uint32_t>(std::min<std::uint64_t>(d, std::min<std::uint64_t>(fit, 1ull << 30)));
 }
 
-void* sdk_alloc(ISzAllocPtr, std::size_t n) { return std::malloc(n); }
-void sdk_free(ISzAllocPtr, void* p) { std::free(p); }
+void* sdk_alloc(ISzAllocPtr, std::size_t n) {
+    return std::malloc(n);
+}
+void sdk_free(ISzAllocPtr, void* p) {
+    std::free(p);
+}
 const ISzAlloc kSdkAlloc = {sdk_alloc, sdk_free};
 
 Result<Bytes> sdk_encode(ByteSpan in, const lzma_options_lzma& o) {
@@ -154,11 +167,14 @@ Result<Bytes> sdk_encode(ByteSpan in, const lzma_options_lzma& o) {
     SizeT props_size = LZMA_PROPS_SIZE;
     SizeT dest_len = out.size() - LZMA_PROPS_SIZE;
     const Byte none = 0;
-    const SRes r = LzmaEncode(out.data() + LZMA_PROPS_SIZE, &dest_len, in.empty() ? &none : in.data(), in.size(),
-                              &props, out.data(), &props_size, /*writeEndMark=*/1, nullptr, &kSdkAlloc, &kSdkAlloc);
-    if (r == SZ_ERROR_MEM) return make_error(ErrorCode::out_of_memory, "lzma: out of memory");
+    const SRes r =
+        LzmaEncode(out.data() + LZMA_PROPS_SIZE, &dest_len, in.empty() ? &none : in.data(), in.size(), &props,
+                   out.data(), &props_size, /*writeEndMark=*/1, nullptr, &kSdkAlloc, &kSdkAlloc);
+    if (r == SZ_ERROR_MEM)
+        return make_error(ErrorCode::out_of_memory, "lzma: out of memory");
     if (r != SZ_OK || props_size != LZMA_PROPS_SIZE)
-        return make_error(ErrorCode::internal, "lzma: compression failed (LZMA SDK " + std::to_string(r) + ")");
+        return make_error(ErrorCode::internal,
+                          "lzma: compression failed (LZMA SDK " + std::to_string(r) + ")");
     out.resize(LZMA_PROPS_SIZE + dest_len);
     return out;
 }
@@ -185,8 +201,10 @@ public:
             .params = kParams,
             .speed_note = "decode ~50-140 MB/s; encode from ~20 MB/s (preset 0) to ~1-3 MB/s (preset 9e)",
             .memory_note = "decoder: dictionary size (up to 2^dict_log, at most the block) plus ~128 KiB",
-            .suitable_for = "structured binary assets, RISC machine code, tables (with lc=0, lp=2), general high-ratio blocks",
-            .decoder_note = "5-byte LZMA properties header (lc/lp/pb + 32-bit LE dictionary size) + raw LZMA1 with EOPM",
+            .suitable_for = "structured binary assets, RISC machine code, tables (with lc=0, lp=2), general "
+                            "high-ratio blocks",
+            .decoder_note =
+                "5-byte LZMA properties header (lc/lp/pb + 32-bit LE dictionary size) + raw LZMA1 with EOPM",
             .stable_public_format = true,
             .max_input = 1ull << 30,
         };
@@ -197,25 +215,31 @@ public:
         if (p[p_dict_log] != 0 && p[p_dict_log] < 12)
             return make_error(ErrorCode::invalid_argument, "dict_log must be 0 (from the preset) or 12..30");
         if (p[p_lc] + p[p_lp] > 4)
-            return make_error(ErrorCode::invalid_argument, "lc + lp must be at most 4 (liblzma decoder limit)");
-        if (p[p_nice] == 1) return make_error(ErrorCode::invalid_argument, "nice_len must be 0 (from the preset) or 2..273");
-        const lzma_options_lzma o = options_for(p);
-        const std::uint32_t need = o.mf == LZMA_MF_HC3 || o.mf == LZMA_MF_BT3 ? 3 : o.mf == LZMA_MF_BT2 ? 2 : 4;
-        if (o.nice_len < need)
             return make_error(ErrorCode::invalid_argument,
-                              "nice_len " + std::to_string(o.nice_len) + " is below the match finder's minimum of " +
-                                  std::to_string(need));
+                              "lc + lp must be at most 4 (liblzma decoder limit)");
+        if (p[p_nice] == 1)
+            return make_error(ErrorCode::invalid_argument, "nice_len must be 0 (from the preset) or 2..273");
+        const lzma_options_lzma o = options_for(p);
+        const std::uint32_t need = o.mf == LZMA_MF_HC3 || o.mf == LZMA_MF_BT3 ? 3
+                                   : o.mf == LZMA_MF_BT2                      ? 2
+                                                                              : 4;
+        if (o.nice_len < need)
+            return make_error(ErrorCode::invalid_argument, "nice_len " + std::to_string(o.nice_len) +
+                                                               " is below the match finder's minimum of " +
+                                                               std::to_string(need));
         if (p[p_encoder] == 1 && o.nice_len < 5)
             return make_error(ErrorCode::invalid_argument, "the LZMA SDK encoder needs nice_len 5..273");
         return {};
     }
 
     Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::invalid_argument, "lzma: dictionaries are not supported");
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::invalid_argument, "lzma: dictionaries are not supported");
         PACKER_TRY_STATUS(check_params(p));
         lzma_options_lzma o = options_for(p);
         o.dict_size = effective_dict(p, in.size());
-        if (p[p_encoder] == 1) return sdk_encode(in, o);
+        if (p[p_encoder] == 1)
+            return sdk_encode(in, o);
         lzma_filter filters[] = {{LZMA_FILTER_LZMA1, &o}, {LZMA_VLI_UNKNOWN, nullptr}};
         std::uint32_t props_size = 0;
         if (lzma_properties_size(&props_size, filters) != LZMA_OK || props_size != 5)
@@ -225,27 +249,34 @@ public:
             return make_error(ErrorCode::internal, "lzma: cannot encode properties");
         std::size_t pos = 5;
         const std::uint8_t none = 0;
-        const lzma_ret r =
-            lzma_raw_buffer_encode(filters, nullptr, in.empty() ? &none : in.data(), in.size(), out.data(), &pos, out.size());
-        if (r != LZMA_OK) return make_error(ErrorCode::internal, "lzma: compression failed (" + std::to_string(r) + ")");
+        const lzma_ret r = lzma_raw_buffer_encode(filters, nullptr, in.empty() ? &none : in.data(), in.size(),
+                                                  out.data(), &pos, out.size());
+        if (r != LZMA_OK)
+            return make_error(ErrorCode::internal, "lzma: compression failed (" + std::to_string(r) + ")");
         out.resize(pos);
         return out;
     }
 
-    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::corrupt, "lzma: unexpected dictionary reference");
-        if (in.size() < 5) return make_error(ErrorCode::corrupt, "lzma: missing 5-byte property header");
-        if (in[0] >= 9 * 5 * 5) return make_error(ErrorCode::corrupt, "lzma: invalid lc/lp/pb property byte");
+    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p,
+                  const BlockContext& ctx) const override {
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::corrupt, "lzma: unexpected dictionary reference");
+        if (in.size() < 5)
+            return make_error(ErrorCode::corrupt, "lzma: missing 5-byte property header");
+        if (in[0] >= 9 * 5 * 5)
+            return make_error(ErrorCode::corrupt, "lzma: invalid lc/lp/pb property byte");
         const unsigned lc = in[0] % 9;
         const unsigned lp = (in[0] / 9) % 5;
         const unsigned pb = in[0] / 45;
         if (lc + lp > 4 || lc != static_cast<unsigned>(p[p_lc]) || lp != static_cast<unsigned>(p[p_lp]) ||
             pb != static_cast<unsigned>(p[p_pb]))
-            return make_error(ErrorCode::corrupt, "lzma: lc/lp/pb properties differ from the recorded parameters");
+            return make_error(ErrorCode::corrupt,
+                              "lzma: lc/lp/pb properties differ from the recorded parameters");
         const std::uint32_t dict = read_le32(in.data() + 1);
         const std::uint32_t expected = effective_dict(p, out.size());
         if (dict < kMinDict || dict < expected || dict > (static_cast<std::uint64_t>(expected) * 3) / 2 + 1)
-            return make_error(ErrorCode::corrupt, "lzma: dictionary size differs from the recorded parameters");
+            return make_error(ErrorCode::corrupt,
+                              "lzma: dictionary size differs from the recorded parameters");
         CappedAllocator cap(decode_memory(p, out.size()) - out.size());
         const lzma_allocator alloc{&CappedAllocator::calloc_cb, &CappedAllocator::free_cb, &cap};
         lzma_filter filters[] = {{LZMA_FILTER_LZMA1, nullptr}, {LZMA_VLI_UNKNOWN, nullptr}};
@@ -257,13 +288,18 @@ public:
         const lzma_ret r = lzma_raw_buffer_decode(filters, &alloc, in.data(), &in_pos, in.size(),
                                                   out.empty() ? &none : out.data(), &out_pos, out.size());
         alloc.free(alloc.opaque, opts);
-        if (cap.exceeded()) return make_error(ErrorCode::corrupt, "lzma: stream needs more memory than recorded");
-        if (cap.out_of_memory()) return make_error(ErrorCode::out_of_memory, "lzma: out of memory");
+        if (cap.exceeded())
+            return make_error(ErrorCode::corrupt, "lzma: stream needs more memory than recorded");
+        if (cap.out_of_memory())
+            return make_error(ErrorCode::out_of_memory, "lzma: out of memory");
         if (r == LZMA_BUF_ERROR && out_pos == out.size())
             return make_error(ErrorCode::corrupt, "lzma: stream larger than the recorded size");
-        if (r != LZMA_OK) return make_error(ErrorCode::corrupt, "lzma: malformed stream (" + std::to_string(r) + ")");
-        if (out_pos != out.size()) return make_error(ErrorCode::corrupt, "lzma: stream smaller than the recorded size");
-        if (in_pos != in.size()) return make_error(ErrorCode::corrupt, "lzma: trailing data after the stream");
+        if (r != LZMA_OK)
+            return make_error(ErrorCode::corrupt, "lzma: malformed stream (" + std::to_string(r) + ")");
+        if (out_pos != out.size())
+            return make_error(ErrorCode::corrupt, "lzma: stream smaller than the recorded size");
+        if (in_pos != in.size())
+            return make_error(ErrorCode::corrupt, "lzma: trailing data after the stream");
         return {};
     }
 
@@ -277,7 +313,8 @@ public:
 
     std::optional<ParamValues> limit_dictionary(const ParamValues& p, std::uint64_t raw_size,
                                                 std::uint64_t max_bytes) const override {
-        if (dictionary_size(p, raw_size) <= max_bytes) return p;
+        if (dictionary_size(p, raw_size) <= max_bytes)
+            return p;
         ParamValues q = p;
         q[p_dict_log] = std::clamp<std::int64_t>(std::bit_width(max_bytes) - 1, 12, 30);
         return q;
@@ -287,7 +324,8 @@ public:
         std::vector<ParamValues> out;
         ParamValues sdk = p;
         sdk[p_encoder] = 1 - p[p_encoder];
-        if (sdk[p_encoder] == 1) sdk[p_extreme] = 1;
+        if (sdk[p_encoder] == 1)
+            sdk[p_extreme] = 1;
         out.push_back(std::move(sdk));
         // Word-aligned literal position coding (lc=0, lp=2, pb=2) often beats
         // byte-context (lc=3, lp=0) on 4-byte-aligned RISC instructions, floats,

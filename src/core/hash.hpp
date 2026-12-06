@@ -15,7 +15,9 @@ namespace packer {
 using Digest256 = std::array<std::uint8_t, 32>;
 
 std::string to_hex(ByteSpan b);
-inline std::string to_hex(const Digest256& d) { return to_hex(ByteSpan(d.data(), d.size())); }
+inline std::string to_hex(const Digest256& d) {
+    return to_hex(ByteSpan(d.data(), d.size()));
+}
 
 class Blake3 {
 public:

@@ -57,7 +57,8 @@ const StreamTransform& snappy_rebuild();
 // LZMA1 / lzip / ZIP-14 stream reconstruction on the pinned liblzma 5.8.4 (lzma_rebuild.cpp).
 const StreamTransform& lzma_rebuild();
 
-// Lossless 2D MED + green spatial decorrelation, JPEG-LS, WebP VP8L, or JPEG XL Modular for BMP/TGA/PNM/hinted rasters (image_filter.cpp).
+// Lossless 2D MED + green spatial decorrelation, JPEG-LS, WebP VP8L, or JPEG XL Modular for
+// BMP/TGA/PNM/hinted rasters (image_filter.cpp).
 const StreamTransform& image_filter();
 
 // Lossless WebP (VP8L) stream reconstruction on the pinned libwebp 1.6.0 (webp_rebuild.cpp).
@@ -76,8 +77,9 @@ struct Piece {
 struct ContainerLayout {
     std::string kind; // "TAR", "ZIP", "deb", or "ar"
     std::vector<Piece> pieces;
-    bool deflated_entries = false;       // ZIP: entries compressed with DEFLATE remain in the skeleton
-    std::string_view skeleton_transform; // ZIP: transform to try on compressed entries remaining in the skeleton
+    bool deflated_entries = false; // ZIP: entries compressed with DEFLATE remain in the skeleton
+    std::string_view
+        skeleton_transform; // ZIP: transform to try on compressed entries remaining in the skeleton
     // ar: the members are separated for sharing with identical streams (the
     // object files a library was built from), not for a transformation.
     bool for_deduplication = false;
@@ -97,18 +99,19 @@ Result<Bytes> pinned_deflate(ByteSpan data, int level, int mem_level, int window
 Result<Bytes> pinned_zstd_frame(ByteSpan data, int level, bool content_size = true, bool checksum = false,
                                 bool one_shot = true);
 Result<Bytes> pinned_lz4_frame(ByteSpan data, int level, std::uint8_t bd = 0x70, bool linked = false,
-                               bool block_checksum = false, bool content_size = false, bool content_checksum = true);
+                               bool block_checksum = false, bool content_size = false,
+                               bool content_checksum = true);
 Result<Bytes> pinned_xz_stream(ByteSpan data, int preset, bool extreme = false, std::uint8_t check = 4);
-Result<Bytes> pinned_brotli_stream(ByteSpan data, int quality = 6, std::uint8_t lgwin = 22, std::uint8_t mode = 0,
-                                   bool large_window = false, bool streamed = false);
+Result<Bytes> pinned_brotli_stream(ByteSpan data, int quality = 6, std::uint8_t lgwin = 22,
+                                   std::uint8_t mode = 0, bool large_window = false, bool streamed = false);
 Result<Bytes> pinned_snappy_framed(ByteSpan data, int level = 1, bool always_compressed = false);
 Result<Bytes> pinned_lzip_member(ByteSpan data, int preset = 6, bool extreme = false);
 Result<Bytes> pinned_lzma_alone(ByteSpan data, int preset = 6, bool extreme = false, bool known_size = false,
                                 bool with_eopm = true);
-Result<Bytes> pinned_webp_lossless(ByteSpan pixels, std::uint32_t width, std::uint32_t height, std::uint8_t channels,
-                                   int preset = 6, bool exact = true);
-Result<Bytes> pinned_jxl_lossless(ByteSpan pixels, std::uint32_t width, std::uint32_t height, std::uint8_t channels,
-                                  std::uint8_t depth = 8, int effort = 7);
+Result<Bytes> pinned_webp_lossless(ByteSpan pixels, std::uint32_t width, std::uint32_t height,
+                                   std::uint8_t channels, int preset = 6, bool exact = true);
+Result<Bytes> pinned_jxl_lossless(ByteSpan pixels, std::uint32_t width, std::uint32_t height,
+                                  std::uint8_t channels, std::uint8_t depth = 8, int effort = 7);
 
 // Content fidelity (D-0069): `input`, a well-formed PNG file (signature,
 // IHDR first, valid CRCs, one run of IDAT chunks holding a complete zlib

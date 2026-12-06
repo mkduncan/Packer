@@ -7,22 +7,20 @@
 // switch LIBDEFLATE_DISABLE_CPU_FEATURES and compares the digests it prints.
 // libdeflate is also checked against zlib, an independent implementation, in
 // both directions.
-#include <blake3.h>
-#include <libdeflate.h>
-#include <zlib.h>
-
-#include <gtest/gtest.h>
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
+#include <blake3.h>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <gtest/gtest.h>
+#include <libdeflate.h>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <utility>
 #include <vector>
+#include <zlib.h>
 
 extern "C" {
 int packer_test_blake3_detect(void);
@@ -34,7 +32,8 @@ namespace {
 
 std::vector<std::string> inputs() {
     std::string text;
-    for (int i = 0; text.size() < 300000; ++i) text += std::format("line {} of a log, value {}\n", i, (i * 7919) % 1000);
+    for (int i = 0; text.size() < 300000; ++i)
+        text += std::format("line {} of a log, value {}\n", i, (i * 7919) % 1000);
     std::string noise(200000, '\0');
     std::uint32_t x = 12345;
     for (auto& c : noise) {
@@ -42,14 +41,24 @@ std::vector<std::string> inputs() {
         c = static_cast<char>(x >> 24);
     }
     std::string mixed;
-    for (std::size_t i = 0; i < 40; ++i) mixed += i % 2 ? noise.substr(i * 1000, 3000) : text.substr(i * 500, 5000);
-    return {"", "a", std::string(1, '\0'), text.substr(0, 100), text.substr(0, 1 << 16), noise.substr(0, 65537),
-            std::string(150000, '\0'), mixed, text, noise};
+    for (std::size_t i = 0; i < 40; ++i)
+        mixed += i % 2 ? noise.substr(i * 1000, 3000) : text.substr(i * 500, 5000);
+    return {"",
+            "a",
+            std::string(1, '\0'),
+            text.substr(0, 100),
+            text.substr(0, 1 << 16),
+            noise.substr(0, 65537),
+            std::string(150000, '\0'),
+            mixed,
+            text,
+            noise};
 }
 
 std::string hex(const std::uint8_t* p, std::size_t n) {
     std::string s;
-    for (std::size_t i = 0; i < n; ++i) s += std::format("{:02x}", p[i]);
+    for (std::size_t i = 0; i < n; ++i)
+        s += std::format("{:02x}", p[i]);
     return s;
 }
 
@@ -70,7 +79,8 @@ std::string blake3_hex(const std::string& in, std::size_t out_len) {
 
 std::string zlib_inflate(const std::string& in, int window_bits, std::size_t size) {
     z_stream s{};
-    if (inflateInit2(&s, window_bits) != Z_OK) return "inflateInit2 failed";
+    if (inflateInit2(&s, window_bits) != Z_OK)
+        return "inflateInit2 failed";
     std::string out(size + 1, '\0'); // a spare byte shows any output beyond the expected size
     s.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(in.data()));
     s.avail_in = static_cast<uInt>(in.size());
@@ -84,7 +94,8 @@ std::string zlib_inflate(const std::string& in, int window_bits, std::size_t siz
 
 std::string zlib_deflate(const std::string& in, int level) {
     z_stream s{};
-    if (deflateInit2(&s, level, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK) return {};
+    if (deflateInit2(&s, level, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+        return {};
     std::string out(deflateBound(&s, static_cast<uLong>(in.size())), '\0');
     s.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(in.data()));
     s.avail_in = static_cast<uInt>(in.size());
@@ -119,12 +130,14 @@ TEST(SimdPaths, EveryBlake3ImplementationMatchesTheUpstreamVectors) {
         for (const auto& c : doc.at("cases")) {
             const auto n = c.at("input_len").get<std::size_t>();
             std::string in(n, '\0');
-            for (std::size_t i = 0; i < n; ++i) in[i] = static_cast<char>(i % 251);
+            for (std::size_t i = 0; i < n; ++i)
+                in[i] = static_cast<char>(i % 251);
             const auto want = c.at("hash").get<std::string>();
             EXPECT_EQ(blake3_hex(in, want.size() / 2), want) << name << ", input_len " << n;
         }
         std::vector<std::string> digests;
-        for (const auto& in : inputs()) digests.push_back(blake3_hex(in, 32));
+        for (const auto& in : inputs())
+            digests.push_back(blake3_hex(in, 32));
         if (reference.empty())
             reference = digests;
         else
@@ -140,14 +153,16 @@ TEST(SimdPaths, EveryBlake3ImplementationMatchesTheUpstreamVectors) {
 TEST(SimdPaths, LibdeflateAndZlibAgreeInBothDirections) {
     std::uint32_t digest = 0; // over every libdeflate output, compared across processor paths
     auto fold = [&](const void* p, std::size_t n) {
-        digest = static_cast<std::uint32_t>(crc32(digest, static_cast<const Bytef*>(p), static_cast<uInt>(n)));
+        digest =
+            static_cast<std::uint32_t>(crc32(digest, static_cast<const Bytef*>(p), static_cast<uInt>(n)));
     };
     libdeflate_decompressor* d = libdeflate_alloc_decompressor();
     ASSERT_NE(d, nullptr);
     for (const auto& in : inputs()) {
         const auto* p = reinterpret_cast<const Bytef*>(in.data());
         for (const std::size_t off : {0, 1, 3, 7}) {
-            if (off > in.size()) continue;
+            if (off > in.size())
+                continue;
             const auto n = in.size() - off;
             const auto c = libdeflate_crc32(0, p + off, n);
             const auto a = libdeflate_adler32(1, p + off, n);

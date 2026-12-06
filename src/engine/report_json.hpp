@@ -24,7 +24,8 @@ std::string analysis_report_json(const AnalysisReport& r, bool records);
 std::string selftest_report_json(const SelftestReport& r);
 // "items" lists every selected entry when `all_items`, else those not
 // restored exactly as recorded; "outcomes" counts all of them.
-std::string extract_report_json(const ExtractReport& r, const std::filesystem::path& archive, bool all_items = false);
+std::string extract_report_json(const ExtractReport& r, const std::filesystem::path& archive,
+                                bool all_items = false);
 std::string verify_report_json(const VerifyReport& r, bool structure_only);
 // `settings` adds each candidate's complete profile.
 std::string bench_report_json(const BenchReport& r, bool settings);

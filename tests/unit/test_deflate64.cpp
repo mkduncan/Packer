@@ -11,7 +11,6 @@
 #include <zlib.h>
 // infback9.h uses zlib.h's types.
 #include <infback9.h>
-
 #include <optional>
 #include <random>
 #include <string>
@@ -21,20 +20,25 @@ using namespace packer;
 
 namespace {
 
-const BlockMethod& codec() { return codecs::deflate64(); }
+const BlockMethod& codec() {
+    return codecs::deflate64();
+}
 // Through the registry: zlib.h's Z_PREFIX macros rename `deflate`.
-const BlockMethod& deflate_codec() { return *Registry::instance().find("deflate")->block; }
+const BlockMethod& deflate_codec() {
+    return *Registry::instance().find("deflate")->block;
+}
 
 Bytes random_bytes(std::size_t n, std::uint32_t seed) {
     std::mt19937 g(seed);
     Bytes b(n);
-    for (auto& x : b) x = static_cast<std::uint8_t>(g());
+    for (auto& x : b)
+        x = static_cast<std::uint8_t>(g());
     return b;
 }
 
 Bytes text_bytes(std::size_t n, std::uint32_t seed) {
-    static const char* words[] = {"archive ", "packer ", "deflate ", "window ", "entropy ", "block ", "stream ",
-                                  "lossless ", "codec ", "match "};
+    static const char* words[] = {"archive ", "packer ", "deflate ",  "window ", "entropy ",
+                                  "block ",   "stream ", "lossless ", "codec ",  "match "};
     std::mt19937 g(seed);
     Bytes b;
     while (b.size() < n) {
@@ -45,13 +49,21 @@ Bytes text_bytes(std::size_t n, std::uint32_t seed) {
     return b;
 }
 
-ParamValues level(std::int64_t l) { return {l}; }
+ParamValues level(std::int64_t l) {
+    return {l};
+}
 
-Result<Bytes> encode(ByteSpan in, std::int64_t l = 6) { return codec().encode(in, level(l), {}); }
+Result<Bytes> encode(ByteSpan in, std::int64_t l = 6) {
+    return codec().encode(in, level(l), {});
+}
 
-Status decode(ByteSpan enc, Bytes& out) { return codec().decode(enc, out, level(6), {}); }
+Status decode(ByteSpan enc, Bytes& out) {
+    return codec().decode(enc, out, level(6), {});
+}
 
-unsigned no_input(void*, unsigned char**) { return 0; }
+unsigned no_input(void*, unsigned char**) {
+    return 0;
+}
 int append(void* d, unsigned char* b, unsigned n) {
     static_cast<Bytes*>(d)->insert(static_cast<Bytes*>(d)->end(), b, b + n);
     return 0;
@@ -61,14 +73,16 @@ int append(void* d, unsigned char* b, unsigned n) {
 std::optional<Bytes> infback9_inflate(ByteSpan in) {
     z_stream s{};
     std::vector<unsigned char> window(65536);
-    if (inflateBack9Init(&s, window.data()) != Z_OK) return std::nullopt;
+    if (inflateBack9Init(&s, window.data()) != Z_OK)
+        return std::nullopt;
     s.next_in = const_cast<unsigned char*>(in.data());
     s.avail_in = static_cast<unsigned>(in.size());
     Bytes out;
     const int r = inflateBack9(&s, no_input, nullptr, append, &out);
     const unsigned left = s.next_in ? s.avail_in : 0;
     inflateBack9End(&s);
-    if (r != Z_STREAM_END || left != 0) return std::nullopt;
+    if (r != Z_STREAM_END || left != 0)
+        return std::nullopt;
     return out;
 }
 
@@ -88,17 +102,23 @@ struct Bits {
     }
     void code(std::uint32_t c, unsigned k) {
         std::uint32_t r = 0;
-        for (unsigned i = 0; i < k; ++i) r |= ((c >> i) & 1u) << (k - 1 - i);
+        for (unsigned i = 0; i < k; ++i)
+            r |= ((c >> i) & 1u) << (k - 1 - i);
         put(r, k);
     }
     void fixed_symbol(unsigned s) {
-        if (s < 144) code(0x30 + s, 8);
-        else if (s < 256) code(0x190 + (s - 144), 9);
-        else if (s < 280) code(s - 256, 7);
-        else code(0xC0 + (s - 280), 8);
+        if (s < 144)
+            code(0x30 + s, 8);
+        else if (s < 256)
+            code(0x190 + (s - 144), 9);
+        else if (s < 280)
+            code(s - 256, 7);
+        else
+            code(0xC0 + (s - 280), 8);
     }
     Bytes done() {
-        if (n) put(0, 8 - n);
+        if (n)
+            put(0, 8 - n);
         return b;
     }
 };
@@ -184,13 +204,16 @@ TEST(Deflate64, HandBuiltStreamWithLongLengthsAndFarDistances) {
     Bits w;
     w.put(1, 1);
     w.put(1, 2);
-    for (char c = '0'; c <= '9'; ++c) w.fixed_symbol(static_cast<unsigned>(c));
-    auto match = [&](unsigned sym, std::uint32_t extra, unsigned extra_bits, unsigned dcode, std::uint32_t dextra,
-                     unsigned dextra_bits) {
+    for (char c = '0'; c <= '9'; ++c)
+        w.fixed_symbol(static_cast<unsigned>(c));
+    auto match = [&](unsigned sym, std::uint32_t extra, unsigned extra_bits, unsigned dcode,
+                     std::uint32_t dextra, unsigned dextra_bits) {
         w.fixed_symbol(sym);
-        if (extra_bits) w.put(extra, extra_bits);
+        if (extra_bits)
+            w.put(extra, extra_bits);
         w.code(dcode, 5);
-        if (dextra_bits) w.put(dextra, dextra_bits);
+        if (dextra_bits)
+            w.put(dextra, dextra_bits);
     };
     match(285, 64997, 16, 6, 1, 2);
     match(261, 0, 0, 31, 5, 14);
@@ -199,9 +222,11 @@ TEST(Deflate64, HandBuiltStreamWithLongLengthsAndFarDistances) {
     const Bytes stream = w.done();
 
     Bytes expected;
-    for (char c = '0'; c <= '9'; ++c) expected.push_back(static_cast<std::uint8_t>(c));
+    for (char c = '0'; c <= '9'; ++c)
+        expected.push_back(static_cast<std::uint8_t>(c));
     auto copy = [&](std::size_t len, std::size_t dist) {
-        for (std::size_t i = 0; i < len; ++i) expected.push_back(expected[expected.size() - dist]);
+        for (std::size_t i = 0; i < len; ++i)
+            expected.push_back(expected[expected.size() - dist]);
     };
     copy(65000, 10);
     copy(7, 49158);
@@ -221,9 +246,12 @@ TEST(Deflate64, MalformedStreamsAreRejected) {
     auto rejected = [](const Bytes& stream, std::size_t size, std::string_view why) {
         Bytes out(size);
         auto st = codec().decode(stream, out, {6}, {});
-        if (st) return ::testing::AssertionFailure() << "accepted";
-        if (st.error().code != ErrorCode::corrupt) return ::testing::AssertionFailure() << st.error().message;
-        if (st.error().message.find(why) == std::string::npos) return ::testing::AssertionFailure() << st.error().message;
+        if (st)
+            return ::testing::AssertionFailure() << "accepted";
+        if (st.error().code != ErrorCode::corrupt)
+            return ::testing::AssertionFailure() << st.error().message;
+        if (st.error().message.find(why) == std::string::npos)
+            return ::testing::AssertionFailure() << st.error().message;
         return ::testing::AssertionSuccess();
     };
     {
@@ -282,7 +310,8 @@ TEST(Deflate64, MalformedStreamsAreRejected) {
         w.put(0, 5);  // HDIST 1
         w.put(15, 4); // HCLEN 19
         // Code-length code: symbols 18 and 0 of length 1.
-        for (unsigned i = 0; i < 19; ++i) w.put(i == 2 || i == 3 ? 1 : 0, 3);
+        for (unsigned i = 0; i < 19; ++i)
+            w.put(i == 2 || i == 3 ? 1 : 0, 3);
         // 258 zero lengths: 18 (138 zeros) + 18 (120 zeros); symbol 0 = code 0, 18 = code 1.
         w.code(1, 1);
         w.put(127, 7);

@@ -42,7 +42,8 @@ int main(int argc, char** argv) {
     engine::Progress create_progress; // another thread may read it for live statistics
     const Result<engine::CreateReport> created = engine::create_archive(create, create_progress);
     if (!created) {
-        std::fprintf(stderr, "create failed (%s): %s\n", std::string(error_code_name(created.error().code)).c_str(),
+        std::fprintf(stderr, "create failed (%s): %s\n",
+                     std::string(error_code_name(created.error().code)).c_str(),
                      created.error().message.c_str());
         return 1;
     }

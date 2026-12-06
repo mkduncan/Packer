@@ -18,10 +18,10 @@ namespace packer::fs {
 // Identity and change-detection stamp of an open file.
 struct FileStamp {
     std::uint64_t size = 0;
-    std::int64_t mtime_ns = 0;     // last write time, ns since Unix epoch
-    std::int64_t change_ns = 0;    // metadata change time where available
-    std::uint64_t volume = 0;      // volume serial / st_dev
-    std::uint64_t file_id_lo = 0;  // file index / st_ino
+    std::int64_t mtime_ns = 0;    // last write time, ns since Unix epoch
+    std::int64_t change_ns = 0;   // metadata change time where available
+    std::uint64_t volume = 0;     // volume serial / st_dev
+    std::uint64_t file_id_lo = 0; // file index / st_ino
     std::uint64_t file_id_hi = 0;
     std::uint32_t link_count = 1;
     friend bool operator==(const FileStamp&, const FileStamp&) = default;
@@ -130,7 +130,8 @@ enum class IoOp : std::uint8_t { open, read, create, write };
 // Returns the error code (Windows: a system error; POSIX: an errno value) to
 // fail the operation with, or 0 to run it. `offset` and `size` are 0 for
 // open and create.
-using FaultHook = std::function<int(IoOp op, const std::filesystem::path& file, std::uint64_t offset, std::size_t size)>;
+using FaultHook =
+    std::function<int(IoOp op, const std::filesystem::path& file, std::uint64_t offset, std::size_t size)>;
 void set_fault_hook(FaultHook hook); // an empty hook removes it
 } // namespace testing
 

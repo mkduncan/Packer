@@ -1,22 +1,22 @@
 // Phase 1 static-link feasibility probe: calls one entry point of every
 // integrated engine library so the linker must resolve each one statically.
+#include <FLAC/stream_encoder.h>
+#include <Ppmd7.h>
 #include <blake3.h>
 #include <brotli/decode.h>
 #include <brotli/encode.h>
 #include <brunsli/decode.h>
-#include <FLAC/stream_encoder.h>
 #include <bzlib.h>
+#include <charls/charls.h>
+#include <jxl/decode.h>
+#include <jxl/encode.h>
+#include <kanzi/transform/TransformFactory.hpp>
 #include <libbsc/libbsc.h>
 #include <libdeflate.h>
 #include <libzpaq.h>
 #include <lz4.h>
-#include <kanzi/transform/TransformFactory.hpp>
 #include <lzfse/lzfse.h>
 #include <lzma.h>
-#include <Ppmd7.h>
-#include <charls/charls.h>
-#include <jxl/decode.h>
-#include <jxl/encode.h>
 #include <snappy.h>
 #include <sodium.h>
 #include <webp/decode.h>
@@ -25,15 +25,18 @@
 #include <zopfli/zopfli.h>
 #include <zstd.h>
 #define XXH_INLINE_ALL
-#include <xxhash.h>
-#include <nlohmann/json.hpp>
-
 #include <cstdio>
 #include <cstdlib>
+#include <nlohmann/json.hpp>
 #include <stdexcept>
+#include <xxhash.h>
 
-void libzpaq::error(const char* msg) { throw std::runtime_error(msg); }
-extern "C" void bz_internal_error(int) { std::abort(); }
+void libzpaq::error(const char* msg) {
+    throw std::runtime_error(msg);
+}
+extern "C" void bz_internal_error(int) {
+    std::abort();
+}
 
 int main() {
     int ok = 0;

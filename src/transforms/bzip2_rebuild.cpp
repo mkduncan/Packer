@@ -6,17 +6,15 @@
 // input without those streams' bytes) and the concatenated decompressed data;
 // its parameters are the stream table (docs/format/methods.md). Method
 // version 1 is bound to libbzip2 1.0.8 (Section 2.8).
-#include "transforms/transforms.hpp"
-
 #include "codecs/codecs.hpp"
 #include "core/checked.hpp"
 #include "core/serialize.hpp"
 #include "registry/method_ids.hpp"
-
-#include <bzlib.h>
+#include "transforms/transforms.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bzlib.h>
 #include <cstring>
 #include <format>
 #include <optional>
@@ -35,7 +33,7 @@ constexpr std::uint8_t kBlockMagic[] = {0x31, 0x41, 0x59, 0x26, 0x53, 0x59};
 
 struct Stream {
     std::uint64_t offset = 0, length = 0; // in the input
-    int level = 9;                         // block size digit of the header
+    int level = 9;                        // block size digit of the header
     Bytes data;
 };
 
@@ -50,7 +48,8 @@ struct Unpacked {
 // way.
 std::optional<Unpacked> decompress(ByteSpan in, std::uint64_t max_out, std::uint64_t& produced) {
     bz_stream s{};
-    if (BZ2_bzDecompressInit(&s, 0, 0) != BZ_OK) return std::nullopt;
+    if (BZ2_bzDecompressInit(&s, 0, 0) != BZ_OK)
+        return std::nullopt;
     codecs::bzip2_take_internal_error();
     Unpacked r;
     std::array<char, kChunk> buf;
@@ -73,13 +72,16 @@ std::optional<Unpacked> decompress(ByteSpan in, std::uint64_t max_out, std::uint
             break;
         }
         r.data.insert(r.data.end(), buf.data(), buf.data() + got);
-        if (ret != BZ_OK) break; // BZ_STREAM_END or an error
-        if (got == 0 && s.avail_in == in_before && fed == in.size()) break; // truncated
+        if (ret != BZ_OK)
+            break; // BZ_STREAM_END or an error
+        if (got == 0 && s.avail_in == in_before && fed == in.size())
+            break; // truncated
     }
     const std::size_t left = s.avail_in;
     produced = r.data.size();
     BZ2_bzDecompressEnd(&s);
-    if (ret != BZ_STREAM_END || codecs::bzip2_take_internal_error()) return std::nullopt;
+    if (ret != BZ_STREAM_END || codecs::bzip2_take_internal_error())
+        return std::nullopt;
     r.body = fed - left;
     return r;
 }
@@ -91,7 +93,8 @@ std::optional<Unpacked> decompress(ByteSpan in, std::uint64_t max_out, std::uint
 template <typename Sink>
 bool run_bzip2(ByteSpan data, int level, Sink&& sink) {
     bz_stream s{};
-    if (BZ2_bzCompressInit(&s, level, 0, kWorkFactor) != BZ_OK) return false;
+    if (BZ2_bzCompressInit(&s, level, 0, kWorkFactor) != BZ_OK)
+        return false;
     codecs::bzip2_take_internal_error();
     std::array<char, kChunk> buf;
     std::size_t fed = 0;
@@ -107,8 +110,10 @@ bool run_bzip2(ByteSpan data, int level, Sink&& sink) {
         s.avail_out = static_cast<unsigned>(buf.size());
         const int ret = BZ2_bzCompress(&s, fed == data.size() ? BZ_FINISH : BZ_RUN);
         const std::size_t got = buf.size() - s.avail_out;
-        if (ret != BZ_RUN_OK && ret != BZ_FINISH_OK && ret != BZ_STREAM_END) break;
-        if (got && !sink(ByteSpan(reinterpret_cast<const std::uint8_t*>(buf.data()), got))) break;
+        if (ret != BZ_RUN_OK && ret != BZ_FINISH_OK && ret != BZ_STREAM_END)
+            break;
+        if (got && !sink(ByteSpan(reinterpret_cast<const std::uint8_t*>(buf.data()), got)))
+            break;
         if (ret == BZ_STREAM_END) {
             ok = true;
             break;
@@ -121,8 +126,10 @@ bool run_bzip2(ByteSpan data, int level, Sink&& sink) {
 bool reproduces(ByteSpan data, ByteSpan body, int level, const std::stop_token& stop) {
     std::size_t pos = 0;
     const bool done = run_bzip2(data, level, [&](ByteSpan out) {
-        if (stop.stop_requested()) return false;
-        if (out.size() > body.size() - pos || std::memcmp(out.data(), body.data() + pos, out.size()) != 0) return false;
+        if (stop.stop_requested())
+            return false;
+        if (out.size() > body.size() - pos || std::memcmp(out.data(), body.data() + pos, out.size()) != 0)
+            return false;
         pos += out.size();
         return true;
     });
@@ -130,21 +137,25 @@ bool reproduces(ByteSpan data, ByteSpan body, int level, const std::stop_token& 
 }
 
 bool stream_header(ByteSpan in, std::size_t pos) {
-    return in.size() - pos >= 10 && in[pos] == 'B' && in[pos + 1] == 'Z' && in[pos + 2] == 'h' && in[pos + 3] >= '1' &&
-           in[pos + 3] <= '9' && std::memcmp(in.data() + pos + 4, kBlockMagic, sizeof kBlockMagic) == 0;
+    return in.size() - pos >= 10 && in[pos] == 'B' && in[pos + 1] == 'Z' && in[pos + 2] == 'h' &&
+           in[pos + 3] >= '1' && in[pos + 3] <= '9' &&
+           std::memcmp(in.data() + pos + 4, kBlockMagic, sizeof kBlockMagic) == 0;
 }
 
 class Finder {
 public:
     Finder(ByteSpan in, const TransformContext& ctx) : in_(in), stop_(ctx.stop) {
-        budget_ = ctx.max_expansion > in.size() ? ctx.max_expansion - in.size() : (ctx.max_expansion ? 0 : ~0ull);
+        budget_ =
+            ctx.max_expansion > in.size() ? ctx.max_expansion - in.size() : (ctx.max_expansion ? 0 : ~0ull);
     }
 
     void run() {
         for (std::size_t pos = 0; pos + 10 <= in_.size() && streams.size() < kMaxStreams;) {
-            if (stop_.stop_requested()) return;
+            if (stop_.stop_requested())
+                return;
             const void* b = std::memchr(in_.data() + pos, 'B', in_.size() - pos);
-            if (!b) return;
+            if (!b)
+                return;
             pos = static_cast<std::size_t>(static_cast<const std::uint8_t*>(b) - in_.data());
             if (!stream_header(in_, pos)) {
                 ++pos;
@@ -161,7 +172,8 @@ public:
             }
             const ByteSpan body = in_.subspan(pos, u->body);
             const int level = in_[pos + 3] - '0';
-            if (body.size() >= kMinBody && table_bytes_ + 32 <= kMaxParams && reproduces(u->data, body, level, stop_)) {
+            if (body.size() >= kMinBody && table_bytes_ + 32 <= kMaxParams &&
+                reproduces(u->data, body, level, stop_)) {
                 table_bytes_ += 32;
                 streams.push_back({pos, body.size(), level, std::move(u->data)});
             } else if (!stop_.stop_requested() && body.size() >= kMinBody) {
@@ -196,11 +208,14 @@ public:
             m.library_version = "1.0.8";
             m.license = "bzip2-1.0.6";
             m.tier = Tier::core;
-            m.speed_note = "forward: decompress plus one re-compression that stops at the first differing byte; "
-                           "inverse: one compression per stream";
+            m.speed_note =
+                "forward: decompress plus one re-compression that stops at the first differing byte; "
+                "inverse: one compression per stream";
             m.memory_note = "whole stream in memory: input, residual, and decompressed data";
-            m.suitable_for = "bzip2 files and bzip2 streams inside files, written by bzip2/libbzip2 or pbzip2";
-            m.decoder_note = "re-runs the pinned libbzip2 1.0.8 compressor; stream table in docs/format/methods.md";
+            m.suitable_for =
+                "bzip2 files and bzip2 streams inside files, written by bzip2/libbzip2 or pbzip2";
+            m.decoder_note =
+                "re-runs the pinned libbzip2 1.0.8 compressor; stream table in docs/format/methods.md";
             m.whole_buffer = true;
             m.safe_for_untrusted = true;
             m.pinned_encoder = true;
@@ -211,12 +226,16 @@ public:
         return i;
     }
 
-    Result<std::optional<TransformOutput>> forward(ByteSpan input, const TransformContext& ctx) const override {
-        if (input.size() > info().max_input) return std::optional<TransformOutput>{};
+    Result<std::optional<TransformOutput>> forward(ByteSpan input,
+                                                   const TransformContext& ctx) const override {
+        if (input.size() > info().max_input)
+            return std::optional<TransformOutput>{};
         Finder f(input, ctx);
         f.run();
-        if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
-        if (f.streams.empty()) return std::optional<TransformOutput>{};
+        if (ctx.stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
+        if (f.streams.empty())
+            return std::optional<TransformOutput>{};
         TransformOutput out;
         Writer w;
         w.varint(f.streams.size());
@@ -236,65 +255,81 @@ public:
             data.insert(data.end(), s.data.begin(), s.data.end());
         }
         residual.insert(residual.end(), input.begin() + static_cast<std::ptrdiff_t>(at), input.end());
-        out.note = std::format("{} bzip2 stream{} rebuilt with libbzip2 1.0.8: {} compressed bytes, {} decompressed",
-                               f.streams.size(), f.streams.size() == 1 ? "" : "s", body, data.size());
+        out.note =
+            std::format("{} bzip2 stream{} rebuilt with libbzip2 1.0.8: {} compressed bytes, {} decompressed",
+                        f.streams.size(), f.streams.size() == 1 ? "" : "s", body, data.size());
         if (f.unmatched)
-            out.note += std::format("; {} stream{} not reproducible by libbzip2 1.0.8 kept as is", f.unmatched,
-                                    f.unmatched == 1 ? "" : "s");
+            out.note += std::format("; {} stream{} not reproducible by libbzip2 1.0.8 kept as is",
+                                    f.unmatched, f.unmatched == 1 ? "" : "s");
         out.params = w.take();
         out.parts.push_back(std::move(residual));
         out.parts.push_back(std::move(data));
-        if (starts.size() > 1) out.part_boundaries = {{}, std::move(starts)};
+        if (starts.size() > 1)
+            out.part_boundaries = {{}, std::move(starts)};
         return std::optional<TransformOutput>(std::move(out));
     }
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "bzip2-rebuild: " + what); };
-        if (parts.size() != 2) return corrupt("expected 2 parts");
+        auto corrupt = [](std::string what) {
+            return make_error(ErrorCode::corrupt, "bzip2-rebuild: " + what);
+        };
+        if (parts.size() != 2)
+            return corrupt("expected 2 parts");
         const ByteSpan residual = parts[0], data = parts[1];
         Reader r(params, "bzip2-rebuild parameters");
         PACKER_TRY_ASSIGN(const std::uint64_t count, r.varint_max(kMaxStreams, "stream count"));
-        if (count == 0) return corrupt("empty stream table");
+        if (count == 0)
+            return corrupt("empty stream table");
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
         std::uint64_t rp = 0, dp = 0, total_blk = 0;
         const std::uint64_t max_total_blk = std::max<std::uint64_t>(128ull << 20, data.size() * 32);
         auto copy_residual = [&](std::uint64_t n) -> Status {
-            if (n > residual.size() - rp || n > expected_size - out.size()) return corrupt("residual out of range");
+            if (n > residual.size() - rp || n > expected_size - out.size())
+                return corrupt("residual out of range");
             out.insert(out.end(), residual.begin() + static_cast<std::ptrdiff_t>(rp),
                        residual.begin() + static_cast<std::ptrdiff_t>(rp + n));
             rp += n;
             return {};
         };
         for (std::uint64_t k = 0; k < count; ++k) {
-            if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+            if (ctx.stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
             PACKER_TRY_ASSIGN(const std::uint8_t level, r.u8());
-            if (level < 1 || level > 9) return corrupt("invalid block size");
+            if (level < 1 || level > 9)
+                return corrupt("invalid block size");
             const std::uint64_t blk_cost = std::uint64_t{level} * 900000ull;
-            if (blk_cost > max_total_blk - total_blk) return corrupt("cumulative bzip2 block budget exceeded");
+            if (blk_cost > max_total_blk - total_blk)
+                return corrupt("cumulative bzip2 block budget exceeded");
             total_blk += blk_cost;
             PACKER_TRY_ASSIGN(const std::uint64_t dsize, r.varint());
-            if (dsize > data.size() - dp) return corrupt("decompressed data out of range");
+            if (dsize > data.size() - dp)
+                return corrupt("decompressed data out of range");
             PACKER_TRY_ASSIGN(const std::uint64_t gap, r.varint());
             PACKER_TRY_ASSIGN(const std::uint64_t len, r.varint());
             PACKER_TRY_STATUS(copy_residual(gap));
-            if (len == 0 || len > expected_size - out.size()) return corrupt("stream out of range");
+            if (len == 0 || len > expected_size - out.size())
+                return corrupt("stream out of range");
             const std::size_t start = out.size();
-            const bool done = run_bzip2(data.subspan(static_cast<std::size_t>(dp), static_cast<std::size_t>(dsize)), level,
-                                        [&](ByteSpan c) {
-                                            if (c.size() > len - (out.size() - start)) return false;
-                                            out.insert(out.end(), c.begin(), c.end());
-                                            return true;
-                                        });
+            const bool done =
+                run_bzip2(data.subspan(static_cast<std::size_t>(dp), static_cast<std::size_t>(dsize)), level,
+                          [&](ByteSpan c) {
+                              if (c.size() > len - (out.size() - start))
+                                  return false;
+                              out.insert(out.end(), c.begin(), c.end());
+                              return true;
+                          });
             if (!done || out.size() - start != len)
                 return corrupt("re-compressed stream differs in size from the recorded stream");
             dp += dsize;
         }
         PACKER_TRY_STATUS(r.expect_end());
-        if (dp != data.size()) return corrupt("unused decompressed data");
+        if (dp != data.size())
+            return corrupt("unused decompressed data");
         PACKER_TRY_STATUS(copy_residual(residual.size() - rp));
-        if (out.size() != expected_size) return corrupt("reconstructed size differs from the recorded size");
+        if (out.size() != expected_size)
+            return corrupt("reconstructed size differs from the recorded size");
         return out;
     }
 };

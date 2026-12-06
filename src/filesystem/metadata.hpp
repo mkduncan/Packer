@@ -14,8 +14,8 @@ namespace packer::fs {
 
 struct RestorePolicy {
     bool timestamps = true;
-    bool attributes = true;  // Windows attributes / POSIX mode bits (without setuid/setgid/sticky)
-    bool security = false;   // Windows security descriptor / POSIX ownership: explicit opt-in
+    bool attributes = true;    // Windows attributes / POSIX mode bits (without setuid/setgid/sticky)
+    bool security = false;     // Windows security descriptor / POSIX ownership: explicit opt-in
     bool special_bits = false; // POSIX setuid/setgid/sticky: explicit opt-in
 };
 

@@ -33,13 +33,13 @@ enum class Category : std::uint8_t {
     image,
     audio,
     video,
-    archive,     // multi-file containers (ZIP, 7z, TAR, ...)
-    compressed,  // single-stream compression (gzip, xz, zstd, ...)
-    executable,  // programs, libraries, object and byte code
+    archive,    // multi-file containers (ZIP, 7z, TAR, ...)
+    compressed, // single-stream compression (gzip, xz, zstd, ...)
+    executable, // programs, libraries, object and byte code
     database,
-    scientific,  // numerical and scientific data formats
-    firmware,    // firmware images and binary resources (fonts, device trees)
-    binary,      // unidentified binary data
+    scientific, // numerical and scientific data formats
+    firmware,   // firmware images and binary resources (fonts, device trees)
+    binary,     // unidentified binary data
 };
 std::string_view category_name(Category c) noexcept;
 
@@ -64,12 +64,12 @@ struct Classification {
     std::string mime = "application/octet-stream";
     Category category = Category::binary;
     Confidence confidence = Confidence::low;
-    std::string evidence;              // what matched, e.g. "signature at 0; IHDR CRC valid"
-    std::string structure;             // structural composition, e.g. "PNG chunks"
-    std::string existing_compression;  // "none", "deflate", "lossy (JPEG)", ...
+    std::string evidence;                            // what matched, e.g. "signature at 0; IHDR CRC valid"
+    std::string structure;                           // structural composition, e.g. "PNG chunks"
+    std::string existing_compression;                // "none", "deflate", "lossy (JPEG)", ...
     std::vector<std::string> recommended_transforms; // transformation names (see transform_status)
     std::vector<std::string> candidate_codecs;       // codec keys in suggested order
-    double entropy = 0;                // order-0 bits per byte over the inspected bytes
+    double entropy = 0;                              // order-0 bits per byte over the inspected bytes
     std::uint64_t inspected_bytes = 0;
     Compressibility compressibility = Compressibility::medium;
     double estimated_ratio = 1.0; // heuristic compressed/raw for general-purpose coding

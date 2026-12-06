@@ -16,16 +16,15 @@
 #include "registry/registry.hpp"
 #include "transforms/transforms.hpp"
 
-#include <gtest/gtest.h>
-#include <zlib.h>
-
 #include <array>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <set>
 #include <string>
+#include <zlib.h>
 
 using namespace packer;
 using namespace packer::testdata;
@@ -33,18 +32,22 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-const StreamTransform& tf() { return transforms::deflate_rebuild(); }
+const StreamTransform& tf() {
+    return transforms::deflate_rebuild();
+}
 
 // Same generator as the Python script that produced the reference values.
 Bytes kat_input() {
-    static const char* words[] = {"alpha ", "beta ", "gamma ", "delta ", "epsilon ", "zeta ", "eta ", "theta "};
+    static const char* words[] = {"alpha ",   "beta ", "gamma ", "delta ",
+                                  "epsilon ", "zeta ", "eta ",   "theta "};
     Bytes out;
     std::uint32_t s = 12345;
     for (int i = 0; i < 40000; ++i) {
         s = (s * 1103515245u + 12345u) & 0x7fffffffu;
         const std::string_view w = words[(s >> 16) & 7];
         out.insert(out.end(), w.begin(), w.end());
-        if (((s >> 8) & 15) == 0) out.push_back('\n');
+        if (((s >> 8) & 15) == 0)
+            out.push_back('\n');
     }
     return out;
 }
@@ -63,7 +66,8 @@ Bytes png_file(std::size_t split, int level = 6, int strategy = 1) {
     Bytes raw;
     for (std::uint32_t y = 0; y < h; ++y) {
         raw.push_back(1); // Sub filter
-        for (std::uint32_t x = 0; x < w * 3; ++x) raw.push_back(static_cast<std::uint8_t>((x * 7 + y * 3) % 251 < 9 ? 5 : 1));
+        for (std::uint32_t x = 0; x < w * 3; ++x)
+            raw.push_back(static_cast<std::uint8_t>((x * 7 + y * 3) % 251 < 9 ? 5 : 1));
     }
     Bytes png{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
     Bytes ihdr;
@@ -77,8 +81,9 @@ Bytes png_file(std::size_t split, int level = 6, int strategy = 1) {
     chunk(png, "zTXt", text);
     const Bytes z = zlib_stream(raw, level, 15, 8, strategy);
     for (std::size_t i = 0; i < z.size(); i += split)
-        chunk(png, "IDAT", Bytes(z.begin() + static_cast<std::ptrdiff_t>(i),
-                                 z.begin() + static_cast<std::ptrdiff_t>(std::min(z.size(), i + split))));
+        chunk(png, "IDAT",
+              Bytes(z.begin() + static_cast<std::ptrdiff_t>(i),
+                    z.begin() + static_cast<std::ptrdiff_t>(std::min(z.size(), i + split))));
     chunk(png, "IEND", {});
     return png;
 }
@@ -94,16 +99,20 @@ std::optional<Applied> round_trip(const Bytes& in, std::uint64_t max_expansion =
     ctx.max_expansion = max_expansion;
     auto f = tf().forward(in, ctx);
     EXPECT_TRUE(f) << f.error().message;
-    if (!f || !*f) return std::nullopt;
+    if (!f || !*f)
+        return std::nullopt;
     const std::vector<ByteSpan> parts((*f)->parts.begin(), (*f)->parts.end());
     auto back = tf().inverse(parts, (*f)->params, in.size(), ctx);
     EXPECT_TRUE(back) << back.error().message;
-    if (!back) return std::nullopt;
+    if (!back)
+        return std::nullopt;
     EXPECT_EQ(*back, in);
     return Applied{std::move(**f), std::move(*back)};
 }
 
-std::size_t rebuilt(const TransformOutput& o) { return static_cast<std::size_t>(std::stoul(o.note)); }
+std::size_t rebuilt(const TransformOutput& o) {
+    return static_cast<std::size_t>(std::stoul(o.note));
+}
 
 } // namespace
 
@@ -140,7 +149,8 @@ TEST(DeflateRebuild, PinnedEncoderMatchesReferenceZlib) {
                 {9, 9, 15, 2, 104177, 0x8f6227c5u}, {6, 8, 15, 3, 104330, 0xc7553b15u},
                 {6, 8, 15, 4, 38432, 0xd2b15439u}};
     for (const auto& k : kats) {
-        SCOPED_TRACE(std::format("level {} mem {} wbits {} strategy {}", k.level, k.mem, k.wbits, k.strategy));
+        SCOPED_TRACE(
+            std::format("level {} mem {} wbits {} strategy {}", k.level, k.mem, k.wbits, k.strategy));
         const Bytes z = body(in, k.level, k.mem, k.wbits, k.strategy);
         EXPECT_EQ(z.size(), k.size);
         EXPECT_EQ(crc(z), k.crc);
@@ -156,7 +166,8 @@ TEST(DeflateRebuild, EverySearchedSettingIsFoundInZlibStreams) {
         for (int mem : {8, 9})
             for (int strategy : {0, 1})
                 for (int wbits : {15, 11}) {
-                    SCOPED_TRACE(std::format("level {} mem {} strategy {} wbits {}", level, mem, strategy, wbits));
+                    SCOPED_TRACE(
+                        std::format("level {} mem {} strategy {} wbits {}", level, mem, strategy, wbits));
                     Bytes file{'h', 'd', 'r'};
                     const Bytes z = zlib_stream(in, level, wbits, mem, strategy);
                     file.insert(file.end(), z.begin(), z.end());
@@ -165,7 +176,7 @@ TEST(DeflateRebuild, EverySearchedSettingIsFoundInZlibStreams) {
                     ASSERT_TRUE(r);
                     EXPECT_EQ(rebuilt(r->out), 1u) << r->out.note;
                     ASSERT_EQ(r->out.parts.size(), 2u);
-                    EXPECT_EQ(r->out.parts[1], in);               // the inflated data
+                    EXPECT_EQ(r->out.parts[1], in);                    // the inflated data
                     EXPECT_EQ(r->out.parts[0].size(), 3 + 2 + 4 + 4u); // prefix, zlib header, adler, tail
                 }
 }
@@ -179,8 +190,8 @@ TEST(DeflateRebuild, SearchingOnSeveralThreadsChoosesTheSameSettings) {
     for (const auto& [level, mem, strategy] :
          {std::array{4, 9, 1}, std::array{2, 9, 0}, std::array{8, 8, 1}, std::array{6, 8, 0}}) {
         for (const std::size_t n : {50000u, 600u}) {
-            const Bytes z = zlib_stream(Bytes(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(n)), level, 15, mem,
-                                        strategy);
+            const Bytes z = zlib_stream(Bytes(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(n)),
+                                        level, 15, mem, strategy);
             file.insert(file.end(), z.begin(), z.end());
             file.insert(file.end(), {'-', '-'});
         }
@@ -324,7 +335,8 @@ TEST(DeflateRebuild, DamagedTinyAndIncompressibleStreamsAreNotApplied) {
 
     std::mt19937 g(1);
     Bytes noise(300000);
-    for (auto& x : noise) x = static_cast<std::uint8_t>(g());
+    for (auto& x : noise)
+        x = static_cast<std::uint8_t>(g());
     auto n = tf().forward(noise, {}); // stray zlib-like headers in random data
     ASSERT_TRUE(n);
     EXPECT_FALSE(*n);
@@ -369,9 +381,12 @@ TEST(DeflateRebuild, InverseRejectsMalformedInput) {
     Bytes other_level = o.params;
     other_level[1] = other_level[1] == 6 ? 9 : 6; // valid, but a different stream comes out
     auto wrong = inv(parts, other_level, file.size());
-    if (wrong) { EXPECT_NE(*wrong, file); }
+    if (wrong) {
+        EXPECT_NE(*wrong, file);
+    }
     // Every truncation and many random mutations fail cleanly.
-    for (std::size_t n = 0; n < o.params.size(); ++n) EXPECT_FALSE(inv(parts, ByteSpan(o.params).first(n), file.size()));
+    for (std::size_t n = 0; n < o.params.size(); ++n)
+        EXPECT_FALSE(inv(parts, ByteSpan(o.params).first(n), file.size()));
     std::mt19937 g(7);
     for (int i = 0; i < 300; ++i) { // the transform fuzz target covers this in depth
         Bytes p = o.params;
@@ -401,7 +416,8 @@ private:
 
 void put(const stdfs::path& p, const Bytes& b) {
     stdfs::create_directories(p.parent_path());
-    std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+    std::ofstream(p, std::ios::binary)
+        .write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
 }
 
 Bytes read_file(const stdfs::path& p) {
@@ -426,7 +442,8 @@ void deflate_corpus(const stdfs::path& dir) {
     gz.insert(gz.end(), second.begin(), second.end());
     put(dir / "data.gz", gz);
     put(dir / "image.png", png_file(3000));
-    put(dir / "docs.zip", zip_file({{"a.txt", text, true, 6}, {"b.txt", Bytes(text.begin(), text.begin() + 5000), false}}));
+    put(dir / "docs.zip",
+        zip_file({{"a.txt", text, true, 6}, {"b.txt", Bytes(text.begin(), text.begin() + 5000), false}}));
     put(dir / "plain.txt", Bytes(text.begin(), text.begin() + 60000));
 }
 
@@ -445,7 +462,8 @@ Result<engine::CreateReport> create(const config::Profile& p, const stdfs::path&
 std::set<std::string> applied(const engine::CreateReport& r) {
     std::set<std::string> s;
     for (const auto& t : r.transforms)
-        if (t.applied) s.insert(stdfs::path(t.item).filename().string());
+        if (t.applied)
+            s.insert(stdfs::path(t.item).filename().string());
     return s;
 }
 
@@ -470,7 +488,9 @@ TEST(DeflateRebuildArchive, TransformedFilesExtractAndVerifyBitExactly) {
         // Sub-filtered rows are smaller than the unfiltered pixels, so the
         // image data is not separated from the text chunk's stream either.
         const bool image = stdfs::path(r.item).filename() == "image.png";
-        EXPECT_EQ(r.method, r.applied ? "deflate-rebuild" : image ? "png-unfilter" : "container-split")
+        EXPECT_EQ(r.method, r.applied ? "deflate-rebuild"
+                            : image   ? "png-unfilter"
+                                      : "container-split")
             << r.item << ": " << r.note;
     }
     EXPECT_EQ(derived_streams(t / "x.pkra"), 3u);
@@ -512,7 +532,8 @@ TEST(DeflateRebuildArchive, ReconstructionIsRefusedBeforeExceedingReaderLimits) 
     ASSERT_EQ(applied(*c).size(), 1u);
     auto find_derived = [](const archive::ArchiveReader& r) -> std::uint64_t {
         for (std::uint64_t i = 0; i < r.index().streams.size(); ++i)
-            if (r.index().streams[i].kind == archive::StreamKind::derived) return i;
+            if (r.index().streams[i].kind == archive::StreamKind::derived)
+                return i;
         return ~std::uint64_t{0};
     };
     auto r = archive::ArchiveReader::open(t / "x.pkra");
@@ -596,7 +617,8 @@ TEST(DeflateRebuildArchive, ProfilesAndFormatRulesControlTheTransform) {
     auto c = create(p, t / "in", t / "rules.pkra");
     ASSERT_TRUE(c) << c.error().message;
     EXPECT_EQ(applied(*c), (std::set<std::string>{"docs.zip"}));
-    for (const auto& r : c->transforms) EXPECT_EQ(stdfs::path(r.item).filename(), "docs.zip");
+    for (const auto& r : c->transforms)
+        EXPECT_EQ(stdfs::path(r.item).filename(), "docs.zip");
     EXPECT_EQ(derived_streams(t / "rules.pkra"), 1u);
     engine::ExtractOptions eo;
     eo.archive = t / "rules.pkra";

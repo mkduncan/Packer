@@ -14,9 +14,9 @@
 #include "engine/extract.hpp"
 #include "engine/inspect.hpp"
 #include "engine/progress.hpp"
-#include "gui/diagnostic_log.hpp"
 #include "engine/selftest.hpp"
 #include "engine/verify.hpp"
+#include "gui/diagnostic_log.hpp"
 #include "registry/registry.hpp"
 
 #include <atomic>
@@ -111,7 +111,7 @@ struct JobStatus {
     std::uint64_t id = 0;
     JobKind kind = JobKind::none;
     engine::JobPhase phase = engine::JobPhase::idle;
-    double fraction = 0;    // 0..1, or -1 when unknown
+    double fraction = 0; // 0..1, or -1 when unknown
     std::uint64_t done_bytes = 0, total_bytes = 0, output_bytes = 0;
     std::uint64_t done_items = 0, total_items = 0, warnings = 0, errors = 0;
     double elapsed = 0, throughput = 0; // bytes per second
@@ -123,10 +123,10 @@ struct JobStatus {
 
 // One sample of the live monitor (Section 15.8), taken a few times a second.
 struct MonitorSample {
-    double t = 0;              // seconds on the caller's clock
-    double compress_bps = 0;   // input bytes per second read by creations
-    double decompress_bps = 0; // bytes per second decoded by extractions and verifications
-    double cpu_percent = 0;    // of all logical processors
+    double t = 0;                     // seconds on the caller's clock
+    double compress_bps = 0;          // input bytes per second read by creations
+    double decompress_bps = 0;        // bytes per second decoded by extractions and verifications
+    double cpu_percent = 0;           // of all logical processors
     std::uint64_t resident_bytes = 0; // process working set
     std::uint64_t engine_bytes = 0;   // engine buffers of running jobs
     std::uint64_t output_bytes = 0;   // archive bytes written by running creations
@@ -157,7 +157,7 @@ struct Dashboard {
     std::string estimate_confidence;
     std::string profile, objective;
     std::vector<std::pair<std::string, std::string>> budgets; // the job profile's resource budgets
-    std::string profile_problem;                             // when the job profile is not valid
+    std::string profile_problem;                              // when the job profile is not valid
     std::filesystem::path output;
     JobStatus status; // the first running job; kind none when idle
     std::size_t running = 0, queued = 0;
@@ -183,7 +183,17 @@ struct Notification {
 
 // Columns of the benchmark results (Section 15.11).
 enum class BenchColumn : std::uint8_t {
-    candidate, kind, archive, ratio, overhead, compress, compress_speed, extract, extract_speed, memory, cpu
+    candidate,
+    kind,
+    archive,
+    ratio,
+    overhead,
+    compress,
+    compress_speed,
+    extract,
+    extract_speed,
+    memory,
+    cpu
 };
 // The value a column sorts by (seconds, bytes, MiB/s, percent; 0 for text columns).
 double bench_value(const engine::BenchResult& x, BenchColumn c);
@@ -358,7 +368,8 @@ public:
     void select_codec(std::string key);
     // The profile the job will use (selected profile + codec override), with
     // validation issues.
-    [[nodiscard]] Result<config::Profile> effective_profile(std::vector<config::Issue>* issues = nullptr) const;
+    [[nodiscard]] Result<config::Profile>
+    effective_profile(std::vector<config::Issue>* issues = nullptr) const;
     // The effective profile with the format rules it inherits (format_rules_from)
     // appended and the settings' resource ceilings applied: what jobs and the
     // rule tester use; saved profiles keep their own rules and limits.
@@ -367,13 +378,17 @@ public:
     [[nodiscard]] CreateReadiness create_readiness() const;
     // Starts creation; `overwrite_confirmed` must be true when the output exists.
     bool start_create(bool overwrite_confirmed);
-    [[nodiscard]] const std::optional<engine::CreateReport>& last_create() const noexcept { return last_create_; }
+    [[nodiscard]] const std::optional<engine::CreateReport>& last_create() const noexcept {
+        return last_create_;
+    }
 
     // ---- strategy planner (Section 15.7)
     std::vector<std::string> compare_profiles; // estimated alongside the working profile
     std::uint32_t sample_mib = 32;
     bool start_analyze();
-    [[nodiscard]] const std::optional<engine::AnalysisReport>& last_analysis() const noexcept { return last_analysis_; }
+    [[nodiscard]] const std::optional<engine::AnalysisReport>& last_analysis() const noexcept {
+        return last_analysis_;
+    }
     // True when the working settings or inputs changed since the last analysis.
     [[nodiscard]] bool analysis_stale() const;
     // Overrides the strategy for one detected format with a leading format
@@ -401,7 +416,7 @@ public:
     // ---- algorithm comparison (Section 15.11, D-0042)
     struct BenchSetup {
         std::vector<std::filesystem::path> inputs; // empty: the archive inputs
-        std::vector<std::string> codecs;   // "key[:param=value]...", each alone on the working profile's blocks
+        std::vector<std::string> codecs; // "key[:param=value]...", each alone on the working profile's blocks
         std::vector<std::string> profiles; // complete profiles by name
         std::vector<std::string> ablate;   // features turned off one at a time in the working profile
         std::uint32_t repetitions = 3;
@@ -409,21 +424,27 @@ public:
     } bench;
     // The candidates `bench` names, built on the job profile; features the
     // working profile already has off are added to `notes`.
-    [[nodiscard]] Result<std::vector<engine::BenchCandidate>> bench_candidates(std::vector<std::string>* notes = nullptr) const;
+    [[nodiscard]] Result<std::vector<engine::BenchCandidate>>
+    bench_candidates(std::vector<std::string>* notes = nullptr) const;
     bool start_bench();
-    [[nodiscard]] const std::optional<engine::BenchReport>& last_bench() const noexcept { return last_bench_; }
+    [[nodiscard]] const std::optional<engine::BenchReport>& last_bench() const noexcept {
+        return last_bench_;
+    }
     // Writes the last results: CSV when the file name ends in ".csv", else
     // JSON with each candidate's settings.
     Status export_bench(const std::filesystem::path& file) const;
 
     // ---- self-test
     bool start_selftest();
-    [[nodiscard]] const std::optional<engine::SelftestReport>& last_selftest() const noexcept { return last_selftest_; }
+    [[nodiscard]] const std::optional<engine::SelftestReport>& last_selftest() const noexcept {
+        return last_selftest_;
+    }
 
     // ---- archives
     // `secret` opens an encrypted archive. Without it, or with a wrong one,
     // the archive waits in password_wanted() for submit_archive_password().
-    void open_archive(const std::filesystem::path& path, std::shared_ptr<const archive::SecretBytes> secret = {});
+    void open_archive(const std::filesystem::path& path,
+                      std::shared_ptr<const archive::SecretBytes> secret = {});
     [[nodiscard]] const std::filesystem::path& password_wanted() const noexcept { return password_wanted_; }
     PasswordField archive_password_input;
     void submit_archive_password(); // opens password_wanted() with archive_password_input, then clears it
@@ -448,12 +469,16 @@ public:
     engine::ExtractOptions extract_options; // archive/select are filled in by start_extract
     bool start_extract(bool selection_only);
     bool start_verify(bool structure_only);
-    [[nodiscard]] const std::optional<engine::ExtractReport>& last_extract() const noexcept { return last_extract_; }
+    [[nodiscard]] const std::optional<engine::ExtractReport>& last_extract() const noexcept {
+        return last_extract_;
+    }
     // engine::item_notes of the last extraction, each item's joined by "; ".
     [[nodiscard]] const std::vector<std::string>& extract_notes() const noexcept { return extract_notes_; }
     // Counts the extraction results received (each new last_extract()).
     [[nodiscard]] std::uint64_t extract_generation() const noexcept { return extract_generation_; }
-    [[nodiscard]] const std::optional<engine::VerifyReport>& last_verify() const noexcept { return last_verify_; }
+    [[nodiscard]] const std::optional<engine::VerifyReport>& last_verify() const noexcept {
+        return last_verify_;
+    }
     // Writes the last extraction report as JSON.
     Status export_extract_report(const std::filesystem::path& file) const;
 
@@ -474,12 +499,12 @@ public:
     // running at least settings().gui.notify_after_seconds, oldest first;
     // each is returned once.
     [[nodiscard]] std::vector<Notification> take_notifications() { return std::exchange(notifications_, {}); }
-    int next_priority = 0; // given to jobs queued from now on
+    int next_priority = 0;                             // given to jobs queued from now on
     bool set_priority(std::uint64_t id, int priority); // queued jobs only
     // A queued job is dropped; a running one stops at its next safe point
     // (partial output is removed by the engine).
     bool cancel_job(std::uint64_t id);
-    void cancel(); // every queued and running job
+    void cancel();                     // every queued and running job
     bool retry_job(std::uint64_t id);  // queues a finished job of this session again
     bool resume_job(std::uint64_t id); // continues an interrupted extraction (ExistingPolicy::resume)
     // Paused: running jobs finish, queued ones wait. A failed job pauses the
@@ -525,8 +550,8 @@ private:
     struct Job {
         JobInfo info;
         Work work;
-        Work resume;              // extraction: the same job with the resume policy
-        bool interactive = false; // starts at once and is not kept in the history
+        Work resume;                  // extraction: the same job with the resume policy
+        bool interactive = false;     // starts at once and is not kept in the history
         std::filesystem::path writes; // creation: the archive it writes
         std::unique_ptr<engine::Progress> progress = std::make_unique<engine::Progress>();
         std::jthread worker;

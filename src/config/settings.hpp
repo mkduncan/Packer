@@ -81,7 +81,8 @@ std::string settings_to_json(const Settings& s);
 // global ceilings: a ceiling of 0 imposes nothing, and a profile's 0
 // (all processors, automatic 2 GiB, unlimited) takes the ceiling only when
 // the ceiling is lower than what 0 stands for.
-void apply_resource_ceilings(Profile::Resources& r, const Profile::Resources& ceilings, unsigned logical_processors);
+void apply_resource_ceilings(Profile::Resources& r, const Profile::Resources& ceilings,
+                             unsigned logical_processors);
 // Never fails: problems become notices and defaults are used.
 LoadResult parse_settings(std::string_view json_text);
 std::vector<Issue> validate_settings(const Settings& s);
@@ -104,11 +105,14 @@ std::filesystem::path profile_path(const std::filesystem::path& config_dir, std:
 Result<ProfileParse> load_profile_file(const std::filesystem::path& file);
 // Validates and writes atomically; refuses a profile with errors.
 Status save_profile_file(const std::filesystem::path& file, const Profile& p, bool overwrite);
-std::vector<Profile> load_user_profiles(const std::filesystem::path& config_dir, std::vector<std::string>& notices);
+std::vector<Profile> load_user_profiles(const std::filesystem::path& config_dir,
+                                        std::vector<std::string>& notices);
 // The file holding user profile `name` (a profile file may have any name).
-std::optional<std::filesystem::path> find_user_profile_file(const std::filesystem::path& config_dir, std::string_view name);
+std::optional<std::filesystem::path> find_user_profile_file(const std::filesystem::path& config_dir,
+                                                            std::string_view name);
 // Renames a user profile (its name and file); built-in names are refused.
-Status rename_user_profile(const std::filesystem::path& config_dir, std::string_view from, std::string_view to);
+Status rename_user_profile(const std::filesystem::path& config_dir, std::string_view from,
+                           std::string_view to);
 // Deletes a user profile's file.
 Status delete_user_profile(const std::filesystem::path& config_dir, std::string_view name);
 

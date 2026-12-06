@@ -138,7 +138,7 @@ struct BlockDedup {
     Bytes kept;
     std::uint64_t runs = 0;
 };
-BlockDedup dedup_block(ByteSpan data, std::span<const std::uint64_t> starts, const DedupSettings& s, bool codec_lane,
-                       DigestSet& earlier);
+BlockDedup dedup_block(ByteSpan data, std::span<const std::uint64_t> starts, const DedupSettings& s,
+                       bool codec_lane, DigestSet& earlier);
 
 } // namespace packer::engine

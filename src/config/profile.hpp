@@ -104,8 +104,8 @@ struct Profile {
     } optimization;
 
     struct Resources {
-        std::uint64_t max_memory_mib = 0; // 0 = automatic (2 GiB)
-        std::uint32_t max_threads = 0;    // 0 = all logical processors
+        std::uint64_t max_memory_mib = 0;        // 0 = automatic (2 GiB)
+        std::uint32_t max_threads = 0;           // 0 = all logical processors
         std::uint64_t max_temp_storage_mib = 0;  // 0 = unlimited (the archive's temporary file)
         std::uint64_t max_task_memory_mib = 0;   // per block task; 0 = automatic
         std::uint64_t max_decode_memory_mib = 0; // decoder memory any block may require; 0 = unlimited
@@ -124,8 +124,8 @@ struct Profile {
         friend bool operator==(const Resources&, const Resources&) = default;
     } resources;
 
-    std::map<std::string, MethodSetting> codecs;  // codecs and block filters
-    std::map<std::string, bool> transforms;       // stream transforms
+    std::map<std::string, MethodSetting> codecs; // codecs and block filters
+    std::map<std::string, bool> transforms;      // stream transforms
 
     // Deduplication and delta coding (Section 12, D-0034). chunking:
     // fastcdc | fixed | whole-file; scope: archive | group (content group) |
@@ -190,7 +190,7 @@ struct Issue {
 
 struct ProfileParse {
     Profile profile;
-    std::vector<Issue> issues; // parse problems (unknown keys, wrong types)
+    std::vector<Issue> issues;           // parse problems (unknown keys, wrong types)
     std::vector<std::string> migrations; // applied schema migrations, human readable
 };
 

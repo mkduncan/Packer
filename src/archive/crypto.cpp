@@ -3,11 +3,10 @@
 #include "core/hash.hpp"
 #include "core/serialize.hpp"
 
-#include <sodium.h>
-
 #include <algorithm>
 #include <cstring>
 #include <format>
+#include <sodium.h>
 #include <utility>
 
 namespace packer::archive {
@@ -23,12 +22,14 @@ constexpr char kIndexDomain[9] = "PKRAidx1";
 
 Status ready() {
     static const int r = sodium_init();
-    if (r < 0) return make_error(ErrorCode::internal, "libsodium could not be initialized");
+    if (r < 0)
+        return make_error(ErrorCode::internal, "libsodium could not be initialized");
     return {};
 }
 
 void put_le(std::uint8_t* p, std::uint64_t v) {
-    for (int k = 0; k < 8; ++k) p[k] = static_cast<std::uint8_t>(v >> (8 * k));
+    for (int k = 0; k < 8; ++k)
+        p[k] = static_cast<std::uint8_t>(v >> (8 * k));
 }
 
 // Associated data of one segment: what it belongs to and where it sits, so a
@@ -66,21 +67,23 @@ Bytes seal(const SecretBytes& key, const char (&domain)[9], const std::array<std
         const SegmentAd ad = segment_ad(domain, uuid, id, i, i + 1 == count);
         const auto nonce = segment_nonce(id, i);
         unsigned long long written = 0;
-        crypto_aead_xchacha20poly1305_ietf_encrypt(out.data() + at, &written, plain.data() + in, n, ad.data(), ad.size(),
-                                                   nullptr, nonce.data(), key.data());
+        crypto_aead_xchacha20poly1305_ietf_encrypt(out.data() + at, &written, plain.data() + in, n, ad.data(),
+                                                   ad.size(), nullptr, nonce.data(), key.data());
         in += n;
         at += static_cast<std::size_t>(written);
     }
     return out;
 }
 
-Result<Bytes> unseal(const SecretBytes& key, const char (&domain)[9], const std::array<std::uint8_t, 16>& uuid,
-                     std::uint64_t id, ByteSpan sealed, std::uint32_t log, std::string_view what) {
+Result<Bytes> unseal(const SecretBytes& key, const char (&domain)[9],
+                     const std::array<std::uint8_t, 16>& uuid, std::uint64_t id, ByteSpan sealed,
+                     std::uint32_t log, std::string_view what) {
     const std::size_t full = (std::size_t{1} << log) + kTagSize;
     const std::size_t rest = sealed.size() % full;
     if (sealed.size() < kTagSize || (rest != 0 && rest < kTagSize))
-        return make_error(ErrorCode::corrupt,
-                          std::format("{}: sealed size {} is not a whole number of segments", what, sealed.size()));
+        return make_error(
+            ErrorCode::corrupt,
+            std::format("{}: sealed size {} is not a whole number of segments", what, sealed.size()));
     const std::size_t count = sealed.size() / full + (rest != 0 ? 1 : 0);
     Bytes out(sealed.size() - count * kTagSize);
     std::size_t in = 0, at = 0;
@@ -89,10 +92,12 @@ Result<Bytes> unseal(const SecretBytes& key, const char (&domain)[9], const std:
         const SegmentAd ad = segment_ad(domain, uuid, id, i, i + 1 == count);
         const auto nonce = segment_nonce(id, i);
         unsigned long long written = 0;
-        if (crypto_aead_xchacha20poly1305_ietf_decrypt(out.data() + at, &written, nullptr, sealed.data() + in, n,
-                                                       ad.data(), ad.size(), nonce.data(), key.data()) != 0)
+        if (crypto_aead_xchacha20poly1305_ietf_decrypt(out.data() + at, &written, nullptr, sealed.data() + in,
+                                                       n, ad.data(), ad.size(), nonce.data(),
+                                                       key.data()) != 0)
             return make_error(ErrorCode::corrupt,
-                              std::format("{}: segment {} of {} fails authentication (damaged or altered)", what, i, count));
+                              std::format("{}: segment {} of {} fails authentication (damaged or altered)",
+                                          what, i, count));
         in += n;
         at += static_cast<std::size_t>(written);
     }
@@ -118,8 +123,9 @@ Result<SecretBytes> password_key(std::string_view password, const EncryptionReco
     PACKER_TRY_ASSIGN(SecretBytes k, SecretBytes::allocate(kKeyBytes));
     if (crypto_pwhash(k.data(), k.size(), password.data(), password.size(), r.salt.data(), r.opslimit,
                       static_cast<std::size_t>(r.memlimit), crypto_pwhash_ALG_ARGON2ID13) != 0)
-        return make_error(ErrorCode::out_of_memory,
-                          std::format("Argon2id could not allocate {} bytes for the key derivation", r.memlimit));
+        return make_error(
+            ErrorCode::out_of_memory,
+            std::format("Argon2id could not allocate {} bytes for the key derivation", r.memlimit));
     return k;
 }
 
@@ -135,7 +141,8 @@ Result<SecretBytes> SecretBytes::allocate(std::size_t n) {
     PACKER_TRY_STATUS(ready());
     SecretBytes s;
     s.p_ = static_cast<std::uint8_t*>(sodium_malloc(n));
-    if (!s.p_) return make_error(ErrorCode::out_of_memory, "cannot allocate protected memory for key material");
+    if (!s.p_)
+        return make_error(ErrorCode::out_of_memory, "cannot allocate protected memory for key material");
     s.n_ = n;
     return s;
 }
@@ -147,14 +154,17 @@ Result<SecretBytes> SecretBytes::copy(std::string_view s) {
 }
 
 SecretBytes::~SecretBytes() {
-    if (p_) sodium_free(p_); // zeroes before releasing
+    if (p_)
+        sodium_free(p_); // zeroes before releasing
 }
 
-SecretBytes::SecretBytes(SecretBytes&& o) noexcept : p_(std::exchange(o.p_, nullptr)), n_(std::exchange(o.n_, 0)) {}
+SecretBytes::SecretBytes(SecretBytes&& o) noexcept
+    : p_(std::exchange(o.p_, nullptr)), n_(std::exchange(o.n_, 0)) {}
 
 SecretBytes& SecretBytes::operator=(SecretBytes&& o) noexcept {
     if (this != &o) {
-        if (p_) sodium_free(p_);
+        if (p_)
+            sodium_free(p_);
         p_ = std::exchange(o.p_, nullptr);
         n_ = std::exchange(o.n_, 0);
     }
@@ -184,11 +194,13 @@ Bytes encode_encryption_record(const EncryptionRecord& r, std::uint64_t seed) {
 }
 
 Result<EncryptionRecord> decode_encryption_record(ByteSpan bytes, std::uint64_t seed) {
-    if (bytes.size() != kEncryptionRecordSize) return make_error(ErrorCode::corrupt, "encryption record: truncated");
+    if (bytes.size() != kEncryptionRecordSize)
+        return make_error(ErrorCode::corrupt, "encryption record: truncated");
     Reader r(bytes, "encryption record");
     PACKER_TRY_ASSIGN(const std::uint32_t magic, r.u32());
     PACKER_TRY_ASSIGN(const std::uint32_t size, r.u32());
-    if (magic != kEncryptionMagic || size != kEncryptionRecordSize) return r.fail("bad magic or size");
+    if (magic != kEncryptionMagic || size != kEncryptionRecordSize)
+        return r.fail("bad magic or size");
     EncryptionRecord e;
     PACKER_TRY_ASSIGN(e.kdf, r.u8());
     PACKER_TRY_ASSIGN(e.cipher, r.u8());
@@ -202,19 +214,22 @@ Result<EncryptionRecord> decode_encryption_record(ByteSpan bytes, std::uint64_t 
     PACKER_TRY_ASSIGN(const auto zero, r.fixed<24>());
     PACKER_TRY_ASSIGN(const std::uint64_t checksum, r.u64());
     PACKER_TRY_STATUS(r.expect_end());
-    if (checksum != xxh3_64(bytes.first(kEncryptionRecordSize - 8), seed)) return r.fail("checksum mismatch");
+    if (checksum != xxh3_64(bytes.first(kEncryptionRecordSize - 8), seed))
+        return r.fail("checksum mismatch");
     if (e.kdf != 1 || e.cipher != 1)
-        return make_error(ErrorCode::unsupported,
-                          std::format("encryption record: key derivation {} or cipher {} is unknown to this build", e.kdf,
-                                      e.cipher));
+        return make_error(
+            ErrorCode::unsupported,
+            std::format("encryption record: key derivation {} or cipher {} is unknown to this build", e.kdf,
+                        e.cipher));
     if (flags != 0 || reserved != 0 || zero != std::array<std::uint8_t, 24>{} || log < 12 || log > 24)
         return r.fail("invalid flags, reserved bytes, or segment size");
     e.segment_log = log;
     return e;
 }
 
-Result<ArchiveKeys> ArchiveKeys::create(std::string_view password, std::uint64_t opslimit, std::uint64_t memlimit,
-                                        const std::array<std::uint8_t, 16>& uuid, EncryptionRecord& record) {
+Result<ArchiveKeys> ArchiveKeys::create(std::string_view password, std::uint64_t opslimit,
+                                        std::uint64_t memlimit, const std::array<std::uint8_t, 16>& uuid,
+                                        EncryptionRecord& record) {
     PACKER_TRY_STATUS(ready());
     record = {};
     record.opslimit = opslimit;
@@ -226,8 +241,9 @@ Result<ArchiveKeys> ArchiveKeys::create(std::string_view password, std::uint64_t
     const Bytes ad = key_ad(record, uuid);
     const std::array<std::uint8_t, kNonceBytes> nonce{}; // the key-encryption key is used once (fresh salt)
     unsigned long long written = 0;
-    crypto_aead_xchacha20poly1305_ietf_encrypt(record.wrapped_key.data(), &written, data_key.data(), data_key.size(),
-                                               ad.data(), ad.size(), nullptr, nonce.data(), kek.data());
+    crypto_aead_xchacha20poly1305_ietf_encrypt(record.wrapped_key.data(), &written, data_key.data(),
+                                               data_key.size(), ad.data(), ad.size(), nullptr, nonce.data(),
+                                               kek.data());
     ArchiveKeys k;
     PACKER_TRY_ASSIGN(k.block_key_, subkey(data_key, 1));
     PACKER_TRY_ASSIGN(k.index_key_, subkey(data_key, 2));
@@ -243,17 +259,18 @@ Result<ArchiveKeys> ArchiveKeys::open(std::string_view password, const Encryptio
         record.memlimit < crypto_pwhash_argon2id_MEMLIMIT_MIN)
         return make_error(ErrorCode::corrupt, "encryption record: Argon2id parameters out of range");
     if (record.memlimit > max_memlimit)
-        return make_error(ErrorCode::limit_exceeded,
-                          std::format("the archive's key derivation needs {} bytes of memory, more than the limit of {}",
-                                      record.memlimit, max_memlimit));
+        return make_error(
+            ErrorCode::limit_exceeded,
+            std::format("the archive's key derivation needs {} bytes of memory, more than the limit of {}",
+                        record.memlimit, max_memlimit));
     PACKER_TRY_ASSIGN(const SecretBytes kek, password_key(password, record));
     PACKER_TRY_ASSIGN(SecretBytes data_key, SecretBytes::allocate(kKeyBytes));
     const Bytes ad = key_ad(record, uuid);
     const std::array<std::uint8_t, kNonceBytes> nonce{};
     unsigned long long written = 0;
-    if (crypto_aead_xchacha20poly1305_ietf_decrypt(data_key.data(), &written, nullptr, record.wrapped_key.data(),
-                                                   record.wrapped_key.size(), ad.data(), ad.size(), nonce.data(),
-                                                   kek.data()) != 0)
+    if (crypto_aead_xchacha20poly1305_ietf_decrypt(data_key.data(), &written, nullptr,
+                                                   record.wrapped_key.data(), record.wrapped_key.size(),
+                                                   ad.data(), ad.size(), nonce.data(), kek.data()) != 0)
         return make_error(ErrorCode::authentication_failed,
                           "the password is wrong, or the archive's key record was altered");
     ArchiveKeys k;
@@ -269,10 +286,13 @@ Bytes ArchiveKeys::seal_block(std::uint64_t block_id, ByteSpan plain) const {
 }
 
 Result<Bytes> ArchiveKeys::open_block(std::uint64_t block_id, ByteSpan sealed) const {
-    return unseal(block_key_, kBlockDomain, uuid_, block_id, sealed, segment_log_, "block " + std::to_string(block_id));
+    return unseal(block_key_, kBlockDomain, uuid_, block_id, sealed, segment_log_,
+                  "block " + std::to_string(block_id));
 }
 
-Bytes ArchiveKeys::seal_index(ByteSpan plain) const { return seal(index_key_, kIndexDomain, uuid_, 0, plain, segment_log_); }
+Bytes ArchiveKeys::seal_index(ByteSpan plain) const {
+    return seal(index_key_, kIndexDomain, uuid_, 0, plain, segment_log_);
+}
 
 Result<Bytes> ArchiveKeys::open_index(ByteSpan sealed) const {
     return unseal(index_key_, kIndexDomain, uuid_, 0, sealed, segment_log_, "index");

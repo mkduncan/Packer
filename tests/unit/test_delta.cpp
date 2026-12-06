@@ -11,12 +11,11 @@
 #include "engine/inspect.hpp"
 #include "engine/verify.hpp"
 
-#include <gtest/gtest.h>
-
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <gtest/gtest.h>
 #include <random>
 #include <string>
 
@@ -35,7 +34,8 @@ class TempDir {
 public:
     TempDir() {
         std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-delta-" + std::to_string(rd()) + std::to_string(rd()));
+        path_ =
+            stdfs::temp_directory_path() / ("packer-delta-" + std::to_string(rd()) + std::to_string(rd()));
         stdfs::create_directories(path_);
     }
     ~TempDir() {
@@ -61,7 +61,8 @@ std::string records(std::size_t bytes, std::uint64_t seed) {
     std::string s;
     for (std::uint64_t n = 0; s.size() < bytes; ++n) {
         s += "record " + std::to_string(n) + " id=";
-        for (int i = 0; i < 16; ++i) s += kAlnum[g() % 36];
+        for (int i = 0; i < 16; ++i)
+            s += kAlnum[g() % 36];
         s += " value=" + std::to_string(g() % 100000) + "\n";
     }
     s.resize(bytes);
@@ -72,11 +73,14 @@ std::string records(std::size_t bytes, std::uint64_t seed) {
 // content-defined chunk of 8 KiB on average differs from the original.
 std::string edited(std::string s, std::size_t every, std::uint64_t seed) {
     std::mt19937_64 g(seed);
-    for (std::size_t at = 0; at + every <= s.size(); at += every) s[at + g() % every] = static_cast<char>('#' + g() % 8);
+    for (std::size_t at = 0; at + every <= s.size(); at += every)
+        s[at + g() % every] = static_cast<char>('#' + g() % 8);
     return s;
 }
 
-ByteSpan span(const std::string& s) { return ByteSpan(reinterpret_cast<const std::uint8_t*>(s.data()), s.size()); }
+ByteSpan span(const std::string& s) {
+    return ByteSpan(reinterpret_cast<const std::uint8_t*>(s.data()), s.size());
+}
 
 // Balanced in 1 MiB blocks (solid compression off), similarity on or off.
 config::Profile delta_profile(bool similarity) {
@@ -100,7 +104,8 @@ Result<CreateReport> create(const config::Profile& p, const stdfs::path& in, con
 
 std::string notes(const CreateReport& r) {
     std::string s;
-    for (const auto& n : r.deltas.notes) s += n + "\n";
+    for (const auto& n : r.deltas.notes)
+        s += n + "\n";
     return s;
 }
 
@@ -109,7 +114,8 @@ std::string notes(const CreateReport& r) {
 std::uint32_t longest_chain(const stdfs::path& archive) {
     auto r = archive::ArchiveReader::open(archive);
     EXPECT_TRUE(r) << r.error().message;
-    if (!r) return 0;
+    if (!r)
+        return 0;
     const archive::Index& x = r->index();
     std::function<std::uint32_t(std::uint64_t)> block_depth = [&](std::uint64_t b) -> std::uint32_t {
         std::uint32_t d = 0;
@@ -120,7 +126,8 @@ std::uint32_t longest_chain(const stdfs::path& archive) {
         return d;
     };
     std::uint32_t best = 0;
-    for (std::uint64_t b = 0; b < x.blocks.size(); ++b) best = std::max(best, block_depth(b));
+    for (std::uint64_t b = 0; b < x.blocks.size(); ++b)
+        best = std::max(best, block_depth(b));
     return best;
 }
 
@@ -182,7 +189,8 @@ TEST(Similarity, ScatteredEditsAreDeltaCoded) {
     EXPECT_LT(on->archive_bytes * 2, off->archive_bytes) << on->archive_bytes << " vs " << off->archive_bytes;
     std::size_t delta_decisions = 0;
     for (const auto& d : on->decisions) {
-        if (d.chosen.find("+ delta base") == std::string::npos) continue;
+        if (d.chosen.find("+ delta base") == std::string::npos)
+            continue;
         ++delta_decisions;
         EXPECT_EQ(d.lane.rfind("delta (", 0), 0u) << d.lane;
     }

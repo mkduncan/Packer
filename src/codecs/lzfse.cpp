@@ -5,12 +5,12 @@
 #include "codecs/codecs.hpp"
 #include "registry/method_ids.hpp"
 
+#include <limits>
 #include <lzfse/lzfse.h>
 
-#include <limits>
-
 extern "C" int packer_lzfse_decode(std::uint8_t* dst, std::size_t dst_size, const std::uint8_t* src,
-                                   std::size_t src_size, void* scratch, std::size_t* written, std::size_t* read);
+                                   std::size_t src_size, void* scratch, std::size_t* written,
+                                   std::size_t* read);
 
 namespace packer::codecs {
 namespace {
@@ -47,7 +47,8 @@ public:
     }
 
     Result<Bytes> encode(ByteSpan in, const ParamValues&, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::invalid_argument, "lzfse: dictionaries are not supported");
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::invalid_argument, "lzfse: dictionaries are not supported");
         if (in.size() >= std::numeric_limits<std::uint32_t>::max())
             return make_error(ErrorCode::limit_exceeded, "lzfse: block too large");
         Bytes scratch(lzfse_encode_scratch_size());
@@ -55,29 +56,35 @@ public:
         // the data, and the 4-byte end-of-stream marker.
         Bytes out(in.size() + 12);
         const std::uint8_t none = 0;
-        const std::size_t n =
-            lzfse_encode_buffer(out.data(), out.size(), in.empty() ? &none : in.data(), in.size(), scratch.data());
-        if (n == 0) return make_error(ErrorCode::internal, "lzfse: compression failed");
+        const std::size_t n = lzfse_encode_buffer(out.data(), out.size(), in.empty() ? &none : in.data(),
+                                                  in.size(), scratch.data());
+        if (n == 0)
+            return make_error(ErrorCode::internal, "lzfse: compression failed");
         out.resize(n);
         return out;
     }
 
-    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues&, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::corrupt, "lzfse: unexpected dictionary reference");
+    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues&,
+                  const BlockContext& ctx) const override {
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::corrupt, "lzfse: unexpected dictionary reference");
         Bytes scratch(lzfse_decode_scratch_size());
         // Never null pointers, which the library would offset.
         std::uint8_t none_out = 0;
         const std::uint8_t none_in = 0;
         std::size_t written = 0, read = 0;
         const int status = packer_lzfse_decode(out.empty() ? &none_out : out.data(), out.size(),
-                                               in.empty() ? &none_in : in.data(), in.size(), scratch.data(), &written,
-                                               &read);
+                                               in.empty() ? &none_in : in.data(), in.size(), scratch.data(),
+                                               &written, &read);
         if (status != kDecodedToTheEnd) {
-            if (written == out.size()) return make_error(ErrorCode::corrupt, "lzfse: stream larger than the recorded size");
+            if (written == out.size())
+                return make_error(ErrorCode::corrupt, "lzfse: stream larger than the recorded size");
             return make_error(ErrorCode::corrupt, "lzfse: malformed or truncated stream");
         }
-        if (written != out.size()) return make_error(ErrorCode::corrupt, "lzfse: stream smaller than the recorded size");
-        if (read != in.size()) return make_error(ErrorCode::corrupt, "lzfse: trailing data after the stream");
+        if (written != out.size())
+            return make_error(ErrorCode::corrupt, "lzfse: stream smaller than the recorded size");
+        if (read != in.size())
+            return make_error(ErrorCode::corrupt, "lzfse: trailing data after the stream");
         return {};
     }
 

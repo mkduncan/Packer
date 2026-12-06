@@ -107,7 +107,8 @@ constexpr DetectorFormat kDetectorFormats[] = {
     {"opus", "Opus audio (Ogg)", Category::audio, "opus"},
     {"parquet", "Apache Parquet data", Category::database, "parquet"},
     {"pdf", "PDF document", Category::document, "pdf"},
-    {"pe", "Windows executable or DLL (PE)", Category::executable, "exe dll sys mui winmd pyd rll node tlb olb iltoc ildll"},
+    {"pe", "Windows executable or DLL (PE)", Category::executable,
+     "exe dll sys mui winmd pyd rll node tlb olb iltoc ildll"},
     {"pkra", "Packer archive", Category::archive, "pkra"},
     {"png", "PNG image", Category::image, "png"},
     {"postscript", "PostScript document", Category::document, "ps"},
@@ -152,8 +153,10 @@ constexpr DetectorFormat kDetectorFormats[] = {
 };
 
 int hex_digit(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
     return -1;
 }
 
@@ -169,14 +172,17 @@ std::optional<std::vector<Clause>> parse(std::string_view pattern) {
         const std::string_view c = pattern.substr(0, semi);
         pattern = semi == std::string_view::npos ? std::string_view{} : pattern.substr(semi + 1);
         const auto eq = c.find('=');
-        if (eq == std::string_view::npos || eq == 0) return std::nullopt;
+        if (eq == std::string_view::npos || eq == 0)
+            return std::nullopt;
         Clause cl;
         std::string_view where = c.substr(0, eq), hex = c.substr(eq + 1);
         auto number = [](std::string_view s, std::uint32_t& v) {
-            if (s.empty() || s.size() > 5) return false;
+            if (s.empty() || s.size() > 5)
+                return false;
             v = 0;
             for (char ch : s) {
-                if (ch < '0' || ch > '9') return false;
+                if (ch < '0' || ch > '9')
+                    return false;
                 v = v * 10 + static_cast<std::uint32_t>(ch - '0');
             }
             return true;
@@ -188,7 +194,8 @@ std::optional<std::vector<Clause>> parse(std::string_view pattern) {
         } else if (!number(where, cl.offset)) {
             return std::nullopt;
         }
-        if (hex.empty() || hex.size() % 2) return std::nullopt;
+        if (hex.empty() || hex.size() % 2)
+            return std::nullopt;
         for (std::size_t i = 0; i < hex.size(); i += 2) {
             if (hex[i] == '?' && hex[i + 1] == '?') {
                 cl.bytes.push_back(0);
@@ -196,39 +203,51 @@ std::optional<std::vector<Clause>> parse(std::string_view pattern) {
                 continue;
             }
             const int hi = hex_digit(hex[i]), lo = hex_digit(hex[i + 1]);
-            if (hi < 0 || lo < 0) return std::nullopt;
+            if (hi < 0 || lo < 0)
+                return std::nullopt;
             cl.bytes.push_back(static_cast<std::uint8_t>(hi * 16 + lo));
             cl.mask.push_back(0xff);
         }
         const std::uint32_t last = std::max(cl.offset, cl.end ? cl.end - 1 : cl.offset);
-        if (std::uint64_t{last} + cl.bytes.size() > kHeadBytes) return std::nullopt;
-        if (cl.end && cl.end - cl.offset < cl.bytes.size()) return std::nullopt;
-        if (std::find(cl.mask.begin(), cl.mask.end(), 0xff) == cl.mask.end()) return std::nullopt;
+        if (std::uint64_t{last} + cl.bytes.size() > kHeadBytes)
+            return std::nullopt;
+        if (cl.end && cl.end - cl.offset < cl.bytes.size())
+            return std::nullopt;
+        if (std::find(cl.mask.begin(), cl.mask.end(), 0xff) == cl.mask.end())
+            return std::nullopt;
         out.push_back(std::move(cl));
     }
-    if (out.empty()) return std::nullopt;
+    if (out.empty())
+        return std::nullopt;
     return out;
 }
 
 bool at(ByteSpan h, std::size_t off, const Clause& c) {
-    if (off > h.size() || c.bytes.size() > h.size() - off) return false;
+    if (off > h.size() || c.bytes.size() > h.size() - off)
+        return false;
     for (std::size_t i = 0; i < c.bytes.size(); ++i)
-        if ((h[off + i] & c.mask[i]) != c.bytes[i]) return false;
+        if ((h[off + i] & c.mask[i]) != c.bytes[i])
+            return false;
     return true;
 }
 
 bool matches(ByteSpan h, const Clause& c) {
-    if (!c.end) return at(h, c.offset, c);
+    if (!c.end)
+        return at(h, c.offset, c);
     const std::size_t last = std::min<std::size_t>(c.end, h.size());
-    if (last < c.bytes.size()) return false;
+    if (last < c.bytes.size())
+        return false;
     // Candidates are the positions of the first fixed byte.
-    const std::size_t j = static_cast<std::size_t>(std::find(c.mask.begin(), c.mask.end(), 0xff) - c.mask.begin());
+    const std::size_t j =
+        static_cast<std::size_t>(std::find(c.mask.begin(), c.mask.end(), 0xff) - c.mask.begin());
     for (std::size_t off = c.offset; off + c.bytes.size() <= last;) {
         const auto* p = static_cast<const std::uint8_t*>(
             std::memchr(h.data() + off + j, c.bytes[j], last - c.bytes.size() - off + 1));
-        if (!p) return false;
+        if (!p)
+            return false;
         off = static_cast<std::size_t>(p - h.data()) - j;
-        if (at(h, off, c)) return true;
+        if (at(h, off, c))
+            return true;
         ++off;
     }
     return false;
@@ -239,10 +258,12 @@ bool textual(const std::vector<Clause>& clauses) {
     std::size_t fixed = 0;
     for (const auto& cl : clauses)
         for (std::size_t i = 0; i < cl.bytes.size(); ++i) {
-            if (!cl.mask[i]) continue;
+            if (!cl.mask[i])
+                continue;
             ++fixed;
             const std::uint8_t b = cl.bytes[i];
-            if (!((b >= 0x20 && b < 0x7f) || b == '\t' || b == '\n' || b == '\r')) return false;
+            if (!((b >= 0x20 && b < 0x7f) || b == '\t' || b == '\n' || b == '\r'))
+                return false;
         }
     return fixed < 8;
 }
@@ -264,8 +285,10 @@ std::vector<std::string_view> words(std::string_view s) {
     std::vector<std::string_view> v;
     while (!s.empty()) {
         const auto sp = s.find(' ');
-        if (sp != 0) v.push_back(s.substr(0, sp));
-        if (sp == std::string_view::npos) break;
+        if (sp != 0)
+            v.push_back(s.substr(0, sp));
+        if (sp == std::string_view::npos)
+            break;
         s = s.substr(sp + 1);
     }
     return v;
@@ -276,28 +299,35 @@ const Index& index() {
         Index x;
         for (const auto& s : kSignatures) {
             auto clauses = parse(s.pattern);
-            if (!clauses) continue;
+            if (!clauses)
+                continue;
             Compiled c{&s, std::move(*clauses)};
             for (const auto& cl : c.clauses)
                 c.fixed += static_cast<std::size_t>(std::count(cl.mask.begin(), cl.mask.end(), 0xff));
             c.textual = textual(c.clauses);
             // Exact clauses first: they reject most heads at once.
-            std::stable_partition(c.clauses.begin(), c.clauses.end(), [](const Clause& cl) { return cl.end == 0; });
+            std::stable_partition(c.clauses.begin(), c.clauses.end(),
+                                  [](const Clause& cl) { return cl.end == 0; });
             x.by_parent[s.refines].push_back(std::move(c));
         }
         for (auto& [parent, v] : x.by_parent)
-            std::stable_sort(v.begin(), v.end(), [](const Compiled& a, const Compiled& b) { return a.fixed > b.fixed; });
+            std::stable_sort(v.begin(), v.end(),
+                             [](const Compiled& a, const Compiled& b) { return a.fixed > b.fixed; });
         // An extension hint only when exactly one format claims the extension.
         std::set<std::string_view> taken, ambiguous;
         for (const auto& d : kDetectorFormats)
-            for (auto e : words(d.extensions)) taken.insert(e);
+            for (auto e : words(d.extensions))
+                taken.insert(e);
         for (const auto& t : kTextFormats)
-            for (auto e : words(t.extensions)) taken.insert(e);
+            for (auto e : words(t.extensions))
+                taken.insert(e);
         std::map<std::string_view, const Signature*> one;
         for (const auto& s : kSignatures) {
-            if (!s.refines.empty()) continue;
+            if (!s.refines.empty())
+                continue;
             for (auto e : words(s.extensions)) {
-                if (taken.contains(e) || ambiguous.contains(e)) continue;
+                if (taken.contains(e) || ambiguous.contains(e))
+                    continue;
                 if (one.contains(e)) {
                     one.erase(e);
                     ambiguous.insert(e);
@@ -306,9 +336,11 @@ const Index& index() {
                 }
             }
         }
-        for (const auto& [e, s] : one) x.by_extension.emplace(std::string(e), s);
+        for (const auto& [e, s] : one)
+            x.by_extension.emplace(std::string(e), s);
         for (const auto& t : kTextFormats)
-            for (auto e : words(t.extensions)) x.text.emplace(std::pair{std::string(e), t.content}, &t);
+            for (auto e : words(t.extensions))
+                x.text.emplace(std::pair{std::string(e), t.content}, &t);
         return x;
     }();
     return ix;
@@ -316,17 +348,25 @@ const Index& index() {
 
 } // namespace
 
-std::span<const Signature> signatures() noexcept { return kSignatures; }
-std::span<const TextFormat> text_formats() noexcept { return kTextFormats; }
+std::span<const Signature> signatures() noexcept {
+    return kSignatures;
+}
+std::span<const TextFormat> text_formats() noexcept {
+    return kTextFormats;
+}
 
-bool pattern_valid(std::string_view pattern) { return parse(pattern).has_value(); }
+bool pattern_valid(std::string_view pattern) {
+    return parse(pattern).has_value();
+}
 
 const Signature* match_signature(ByteSpan head, std::string_view parent, bool head_is_text) {
     const auto& ix = index();
     const auto it = ix.by_parent.find(parent);
-    if (it == ix.by_parent.end()) return nullptr;
+    if (it == ix.by_parent.end())
+        return nullptr;
     for (const auto& c : it->second)
-        if (!(head_is_text && c.textual) && std::all_of(c.clauses.begin(), c.clauses.end(), [&](const Clause& cl) { return matches(head, cl); }))
+        if (!(head_is_text && c.textual) && std::all_of(c.clauses.begin(), c.clauses.end(),
+                                                        [&](const Clause& cl) { return matches(head, cl); }))
             return c.s;
     return nullptr;
 }
@@ -350,11 +390,14 @@ const Signature* signature_for_extension(std::string_view ext) {
 
 Bytes apply_pattern(Bytes base, std::string_view pattern, std::uint8_t fill) {
     const auto clauses = parse(pattern);
-    if (!clauses) return base;
+    if (!clauses)
+        return base;
     for (const auto& c : *clauses) {
-        if (base.size() < c.offset + c.bytes.size()) base.resize(c.offset + c.bytes.size(), fill);
+        if (base.size() < c.offset + c.bytes.size())
+            base.resize(c.offset + c.bytes.size(), fill);
         for (std::size_t i = 0; i < c.bytes.size(); ++i)
-            if (c.mask[i]) base[c.offset + i] = c.bytes[i];
+            if (c.mask[i])
+                base[c.offset + i] = c.bytes[i];
     }
     return base;
 }
@@ -367,7 +410,8 @@ std::vector<FormatInfo> known_formats() {
     auto add = [&](std::string_view key, std::string_view description, Category category, std::string basis,
                    std::string_view extensions) {
         auto [it, inserted] = row.try_emplace(key, v.size());
-        if (inserted) v.push_back({std::string(key), std::string(description), category, std::move(basis), ""});
+        if (inserted)
+            v.push_back({std::string(key), std::string(description), category, std::move(basis), ""});
         std::string& exts = v[it->second].extensions;
         for (std::size_t i = 0; i < extensions.size();) {
             const std::size_t j = std::min(extensions.find(' ', i), extensions.size());
@@ -377,10 +421,11 @@ std::vector<FormatInfo> known_formats() {
             i = j + 1;
         }
     };
-    for (const auto& d : kDetectorFormats) add(d.key, d.description, d.category, "detector", d.extensions);
+    for (const auto& d : kDetectorFormats)
+        add(d.key, d.description, d.category, "detector", d.extensions);
     for (const auto& s : kSignatures)
-        add(s.key, s.description, s.category, s.refines.empty() ? "signature" : "refinement of " + std::string(s.refines),
-            s.extensions);
+        add(s.key, s.description, s.category,
+            s.refines.empty() ? "signature" : "refinement of " + std::string(s.refines), s.extensions);
     for (const auto& t : kTextFormats)
         add(t.key, t.description, t.category, "text by extension (" + std::string(t.content) + " content)",
             t.extensions);

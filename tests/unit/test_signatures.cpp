@@ -1,11 +1,9 @@
 #include "analysis/identify.hpp"
 #include "analysis/signatures.hpp"
-
 #include "identify_samples.hpp"
 
-#include <gtest/gtest.h>
-
 #include <algorithm>
+#include <gtest/gtest.h>
 #include <map>
 #include <set>
 #include <string>
@@ -31,10 +29,12 @@ std::vector<Clause> clauses(std::string_view pattern) {
         const auto tilde = c.find('~');
         Clause k;
         k.offset = std::stoul(c.substr(0, tilde < eq ? tilde : eq));
-        if (tilde < eq) k.end = std::stoul(c.substr(tilde + 1, eq - tilde - 1));
+        if (tilde < eq)
+            k.end = std::stoul(c.substr(tilde + 1, eq - tilde - 1));
         for (std::size_t i = eq + 1; i + 1 < c.size(); i += 2) {
             k.wild.push_back(c[i] == '?');
-            k.bytes.push_back(c[i] == '?' ? 0 : static_cast<std::uint8_t>(std::stoul(c.substr(i, 2), nullptr, 16)));
+            k.bytes.push_back(
+                c[i] == '?' ? 0 : static_cast<std::uint8_t>(std::stoul(c.substr(i, 2), nullptr, 16)));
         }
         out.push_back(std::move(k));
     }
@@ -50,15 +50,18 @@ Bytes sample_for(Bytes base, std::string_view pattern, std::uint8_t fill) {
     for (const auto& k : clauses(pattern)) {
         if (k.end != 0) { // already in the window (a parent base built around it)
             const auto last = base.begin() + static_cast<std::ptrdiff_t>(std::min(k.end, base.size()));
-            if (k.offset < base.size() &&
-                std::search(base.begin() + static_cast<std::ptrdiff_t>(k.offset), last, k.bytes.begin(), k.bytes.end()) != last)
+            if (k.offset < base.size() && std::search(base.begin() + static_cast<std::ptrdiff_t>(k.offset),
+                                                      last, k.bytes.begin(), k.bytes.end()) != last)
                 continue;
         }
         std::size_t at = k.offset;
-        if (k.end != 0 && std::max(cursor, k.offset) + k.bytes.size() <= k.end) at = std::max(cursor, k.offset);
+        if (k.end != 0 && std::max(cursor, k.offset) + k.bytes.size() <= k.end)
+            at = std::max(cursor, k.offset);
         cursor = std::max(cursor, at + k.bytes.size() + 1);
-        if (base.size() < at + k.bytes.size()) base.resize(at + k.bytes.size(), fill);
-        for (std::size_t i = 0; i < k.bytes.size(); ++i) base[at + i] = k.wild[i] ? fill : k.bytes[i];
+        if (base.size() < at + k.bytes.size())
+            base.resize(at + k.bytes.size(), fill);
+        for (std::size_t i = 0; i < k.bytes.size(); ++i)
+            base[at + i] = k.wild[i] ? fill : k.bytes[i];
     }
     return base;
 }
@@ -69,12 +72,18 @@ bool is_text_parent(std::string_view parent) {
 
 // A parent sample carrying nothing a more specific refinement could match.
 Bytes parent_base(std::string_view parent, std::string_view pattern) {
-    if (parent == "text") return {};
-    if (parent == "script") return fuzz::bytes_of("#!");
-    if (parent == "json") return fuzz::bytes_of("{\"k\": 0}");
-    if (parent == "xml") return fuzz::bytes_of("<?xml version=\"1.0\"?>");
-    if (parent == "ooxml") return fuzz::zip_with_first_member("[Content_Types].xml", "<Types/>");
-    if (parent == "apk") return fuzz::zip_with_first_member("AndroidManifest.xml", "manifest");
+    if (parent == "text")
+        return {};
+    if (parent == "script")
+        return fuzz::bytes_of("#!");
+    if (parent == "json")
+        return fuzz::bytes_of("{\"k\": 0}");
+    if (parent == "xml")
+        return fuzz::bytes_of("<?xml version=\"1.0\"?>");
+    if (parent == "ooxml")
+        return fuzz::zip_with_first_member("[Content_Types].xml", "<Types/>");
+    if (parent == "apk")
+        return fuzz::zip_with_first_member("AndroidManifest.xml", "manifest");
     if (parent == "odf") { // the container type is the first member's content
         const Bytes type = clauses(pattern).front().bytes;
         return fuzz::zip_with_first_member("mimetype", std::string(type.begin(), type.end()));
@@ -82,20 +91,23 @@ Bytes parent_base(std::string_view parent, std::string_view pattern) {
     if (parent == "tiff" && pattern.starts_with("0=4d4d"))
         return fuzz::with_size(Bytes{'M', 'M', 0, 42, 0, 0, 0, 8}, 64);
     for (auto& s : fuzz::identify_samples())
-        if (s.expected == parent) return s.bytes;
+        if (s.expected == parent)
+            return s.bytes;
     return {};
 }
 
 std::string parent_name(std::string_view parent) {
     for (auto& s : fuzz::identify_samples())
-        if (s.expected == parent) return s.name;
+        if (s.expected == parent)
+            return s.name;
     return parent == "apk" ? "a.apk" : "sample";
 }
 
 } // namespace
 
 TEST(Signatures, EveryPatternIsWellFormed) {
-    for (const auto& s : signatures()) EXPECT_TRUE(pattern_valid(s.pattern)) << s.key << ": " << s.pattern;
+    for (const auto& s : signatures())
+        EXPECT_TRUE(pattern_valid(s.pattern)) << s.key << ": " << s.pattern;
     EXPECT_FALSE(pattern_valid(""));
     EXPECT_FALSE(pattern_valid("0=4"));
     EXPECT_FALSE(pattern_valid("0=????"));
@@ -107,7 +119,8 @@ TEST(Signatures, EveryPatternIsWellFormed) {
 
 TEST(Signatures, EveryStandaloneSignatureIdentifiesItsSample) {
     for (const auto& s : signatures()) {
-        if (!s.refines.empty()) continue;
+        if (!s.refines.empty())
+            continue;
         const Bytes b = sample_for(Bytes(64, 0), s.pattern, 0);
         const auto c = classify(b, b.size(), "sample");
         EXPECT_EQ(c.format, s.key) << s.pattern << " -> " << c.description << " [" << c.evidence << "]";
@@ -117,7 +130,8 @@ TEST(Signatures, EveryStandaloneSignatureIdentifiesItsSample) {
 
 TEST(Signatures, EveryRefinementIdentifiesItsSample) {
     for (const auto& s : signatures()) {
-        if (s.refines.empty()) continue;
+        if (s.refines.empty())
+            continue;
         const bool text = is_text_parent(s.refines);
         const Bytes base = parent_base(s.refines, s.pattern);
         ASSERT_TRUE(text || !base.empty()) << s.key << " refines " << s.refines << ", which has no sample";
@@ -150,7 +164,8 @@ TEST(Signatures, EveryTextFormatIsChosenByItsExtensions) {
 
 TEST(Signatures, ExtensionsOfStandaloneSignaturesAreHints) {
     Bytes b(512);
-    for (std::size_t i = 0; i < b.size(); ++i) b[i] = static_cast<std::uint8_t>(0x80 + i % 16);
+    for (std::size_t i = 0; i < b.size(); ++i)
+        b[i] = static_cast<std::uint8_t>(0x80 + i % 16);
     std::size_t hinted = 0;
     for (const auto& s : signatures()) {
         std::string_view exts = s.extensions;
@@ -158,7 +173,8 @@ TEST(Signatures, ExtensionsOfStandaloneSignaturesAreHints) {
             const auto sp = exts.find(' ');
             const std::string ext(exts.substr(0, sp));
             exts = sp == std::string_view::npos ? std::string_view{} : exts.substr(sp + 1);
-            if (signature_for_extension(ext) != &s) continue;
+            if (signature_for_extension(ext) != &s)
+                continue;
             const auto c = classify(b, b.size(), "sample." + ext);
             EXPECT_EQ(c.format, s.key) << "." << ext;
             EXPECT_EQ(c.confidence, Confidence::hint) << "." << ext;
@@ -169,8 +185,9 @@ TEST(Signatures, ExtensionsOfStandaloneSignaturesAreHints) {
 }
 
 TEST(Signatures, TextBeginningWithAShortPrintableMagicStaysText) {
-    for (const std::string_view s : {"DOS commands are listed below.\n", "MAC addresses of the lab machines\n",
-                                     "ORC battle notes, chapter one\n"}) {
+    for (const std::string_view s :
+         {"DOS commands are listed below.\n", "MAC addresses of the lab machines\n",
+          "ORC battle notes, chapter one\n"}) {
         const Bytes b = fuzz::bytes_of(s);
         EXPECT_EQ(classify(b, b.size(), "notes").format, "text") << s;
     }
@@ -187,5 +204,6 @@ TEST(Signatures, OverAThousandDistinctFormats) {
         EXPECT_FALSE(f.description.empty()) << f.key;
     }
     EXPECT_GE(keys.size(), 1000u);
-    for (const auto& s : fuzz::identify_samples()) EXPECT_TRUE(keys.contains(s.expected)) << s.expected;
+    for (const auto& s : fuzz::identify_samples())
+        EXPECT_TRUE(keys.contains(s.expected)) << s.expected;
 }

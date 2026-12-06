@@ -53,7 +53,9 @@ long decode_one(std::string_view s, std::size_t& i) noexcept {
     return cp;
 }
 
-bool is_surrogate(long cp) noexcept { return cp >= 0xD800 && cp <= 0xDFFF; }
+bool is_surrogate(long cp) noexcept {
+    return cp >= 0xD800 && cp <= 0xDFFF;
+}
 
 void append_utf8(std::string& out, long cp) {
     if (cp < 0x80) {
@@ -79,7 +81,8 @@ bool is_valid_utf8(std::string_view s) noexcept {
     std::size_t i = 0;
     while (i < s.size()) {
         const long cp = decode_one(s, i);
-        if (cp < 0 || is_surrogate(cp)) return false;
+        if (cp < 0 || is_surrogate(cp))
+            return false;
     }
     return true;
 }
@@ -89,9 +92,11 @@ bool is_valid_wtf8(std::string_view s) noexcept {
     long prev = -1;
     while (i < s.size()) {
         const long cp = decode_one(s, i);
-        if (cp < 0) return false;
+        if (cp < 0)
+            return false;
         // WTF-8 forbids an encoded surrogate pair (it must be a 4-byte sequence).
-        if (prev >= 0xD800 && prev <= 0xDBFF && cp >= 0xDC00 && cp <= 0xDFFF) return false;
+        if (prev >= 0xD800 && prev <= 0xDBFF && cp >= 0xDC00 && cp <= 0xDFFF)
+            return false;
         prev = cp;
     }
     return true;
@@ -114,7 +119,8 @@ std::wstring wtf8_to_wide(std::string_view s) {
     std::size_t i = 0;
     while (i < s.size()) {
         long cp = decode_one(s, i);
-        if (cp < 0) cp = 0xFFFD;
+        if (cp < 0)
+            cp = 0xFFFD;
         if constexpr (sizeof(wchar_t) == 2) {
             if (cp >= 0x10000) {
                 cp -= 0x10000;
@@ -166,13 +172,15 @@ bool has_unpaired_surrogate(std::wstring_view w) noexcept {
                 }
                 return true;
             }
-            if (c >= 0xDC00 && c <= 0xDFFF) return true;
+            if (c >= 0xDC00 && c <= 0xDFFF)
+                return true;
         }
         return false;
     } else {
         for (const wchar_t wc : w) {
             const auto u = static_cast<std::uint32_t>(wc);
-            if (u >= 0xD800u && u <= 0xDFFFu) return true;
+            if (u >= 0xD800u && u <= 0xDFFFu)
+                return true;
         }
         return false;
     }

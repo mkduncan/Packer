@@ -31,7 +31,8 @@ inline const std::vector<const MethodEntry*>& transform_list() {
     static const std::vector<const MethodEntry*> list = [] {
         std::vector<const MethodEntry*> v;
         for (const auto& e : Registry::instance().methods())
-            if (e.transform && e.info.kind == MethodKind::transform && e.availability == Availability::available)
+            if (e.transform && e.info.kind == MethodKind::transform &&
+                e.availability == Availability::available)
                 v.push_back(&e);
         return v;
     }();
@@ -42,20 +43,25 @@ inline Bytes make_inverse_input(std::size_t index, std::uint32_t expected, ByteS
                                 const std::vector<Bytes>& parts) {
     Bytes b;
     b.push_back(static_cast<std::uint8_t>(index));
-    for (int i = 0; i < 3; ++i) b.push_back(static_cast<std::uint8_t>(expected >> (8 * i)));
+    for (int i = 0; i < 3; ++i)
+        b.push_back(static_cast<std::uint8_t>(expected >> (8 * i)));
     b.push_back(static_cast<std::uint8_t>(parts.size()));
     b.push_back(static_cast<std::uint8_t>(params.size()));
     b.push_back(static_cast<std::uint8_t>(params.size() >> 8));
     for (std::size_t p = 0; p + 1 < parts.size(); ++p)
-        for (int i = 0; i < 3; ++i) b.push_back(static_cast<std::uint8_t>(parts[p].size() >> (8 * i)));
+        for (int i = 0; i < 3; ++i)
+            b.push_back(static_cast<std::uint8_t>(parts[p].size() >> (8 * i)));
     b.insert(b.end(), params.begin(), params.end());
-    for (const auto& p : parts) b.insert(b.end(), p.begin(), p.end());
+    for (const auto& p : parts)
+        b.insert(b.end(), p.begin(), p.end());
     return b;
 }
 
 // Hint bytes forward mode passes to `e`: png-unfilter's image header (IHDR
 // data, D-0058); none for the other transforms.
-inline std::size_t hint_bytes(const MethodEntry& e) { return e.info.key == "png-unfilter" ? 13 : 0; }
+inline std::size_t hint_bytes(const MethodEntry& e) {
+    return e.info.key == "png-unfilter" ? 13 : 0;
+}
 
 inline Bytes make_forward_input(std::size_t index, ByteSpan stream, ByteSpan hint = {}) {
     Bytes b{static_cast<std::uint8_t>(index | 0x80u)};

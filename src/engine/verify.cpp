@@ -22,7 +22,8 @@ std::string entry_display_path(const archive::Index& x, std::uint64_t i) {
     }
     std::string s;
     for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
-        if (!s.empty()) s += '/';
+        if (!s.empty())
+            s += '/';
         s += unicode::to_display_utf8(*it);
     }
     return s;
@@ -35,18 +36,20 @@ Result<VerifyReport> verify_archive(const std::filesystem::path& path, const Ver
     pr.reset(JobPhase::verifying);
     PACKER_TRY_ASSIGN(ArchiveReader r, ArchiveReader::open(path, o.limits, o.password));
     rep.index_warning = r.index_warning();
-    if (auto copy = r.check_index_copy(); !copy) rep.index_warning = copy.error().message;
+    if (auto copy = r.check_index_copy(); !copy)
+        rep.index_warning = copy.error().message;
     const Index& x = r.index();
     rep.missing_methods = r.missing_methods();
     if (!rep.missing_methods.empty()) {
         // Report every missing capability before decoding anything (Section 19.1).
         for (const auto& m : rep.missing_methods) {
             const auto* e = Registry::instance().find(m.id);
-            rep.problems.push_back({std::format("method {} v{}", e ? std::string(e->info.key) : std::format("{:#06x}", m.id),
-                                                m.version),
-                                    e && e->availability != Availability::available ? std::string(e->unavailable_reason)
-                                                                                     : "not available in this build",
-                                    true});
+            rep.problems.push_back(
+                {std::format("method {} v{}", e ? std::string(e->info.key) : std::format("{:#06x}", m.id),
+                             m.version),
+                 e && e->availability != Availability::available ? std::string(e->unavailable_reason)
+                                                                 : "not available in this build",
+                 true});
         }
         pr.phase = JobPhase::failed;
         return rep;
@@ -56,10 +59,12 @@ Result<VerifyReport> verify_archive(const std::filesystem::path& path, const Ver
         std::vector<std::uint64_t> damaged;
         for (std::uint64_t b = 0; b < x.blocks.size(); ++b) {
             pr.pause_point(stop);
-            if (stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+            if (stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
             const auto t0 = std::chrono::steady_clock::now();
             if (auto s = r.check_block_payload(b); !s) {
-                if (s.error().code == ErrorCode::out_of_memory) return std::unexpected(s.error());
+                if (s.error().code == ErrorCode::out_of_memory)
+                    return std::unexpected(s.error());
                 rep.problems.push_back({std::format("block {}", b), s.error().message, false});
                 damaged.push_back(b);
             }
@@ -73,15 +78,18 @@ Result<VerifyReport> verify_archive(const std::filesystem::path& path, const Ver
             const ContentMap map(x);
             const auto hit = map.affected_entries(damaged);
             std::string blocks;
-            for (const auto b : damaged) blocks += (blocks.empty() ? "" : ", ") + std::to_string(b);
+            for (const auto b : damaged)
+                blocks += (blocks.empty() ? "" : ", ") + std::to_string(b);
             for (std::size_t k = 0; k < hit.size() && k < kMaxAffectedListed; ++k)
-                rep.problems.push_back({entry_display_path(x, hit[k]),
-                                        std::format("content unreadable: stored in or read through damaged block{} {}",
-                                                    damaged.size() == 1 ? "" : "s", blocks),
-                                        false});
+                rep.problems.push_back(
+                    {entry_display_path(x, hit[k]),
+                     std::format("content unreadable: stored in or read through damaged block{} {}",
+                                 damaged.size() == 1 ? "" : "s", blocks),
+                     false});
             if (hit.size() > kMaxAffectedListed)
                 rep.problems.push_back({std::format("{} more entries", hit.size() - kMaxAffectedListed),
-                                        "content unreadable: stored in or read through the damaged blocks", false});
+                                        "content unreadable: stored in or read through the damaged blocks",
+                                        false});
             rep.affected_entries = hit.size();
         }
         rep.seconds = pr.elapsed_seconds();
@@ -90,20 +98,25 @@ Result<VerifyReport> verify_archive(const std::filesystem::path& path, const Ver
     }
     std::uint64_t total = 0;
     for (const auto& e : x.entries) {
-        if (e.type == EntryType::file) total += e.size;
-        for (const auto& a : e.meta.alt_streams) total += a.size;
+        if (e.type == EntryType::file)
+            total += e.size;
+        for (const auto& a : e.meta.alt_streams)
+            total += a.size;
     }
     pr.total_bytes = total;
     pr.total_items = x.entries.size();
     const auto stream_pos = archive::stream_positions(x);
     auto entry_pos = [&](std::size_t idx) -> std::pair<std::uint64_t, std::uint64_t> {
         const Entry& e = x.entries[idx];
-        if (e.type == EntryType::file) return stream_pos[static_cast<std::size_t>(e.stream)];
-        if (!e.meta.alt_streams.empty()) return stream_pos[static_cast<std::size_t>(e.meta.alt_streams[0].stream)];
+        if (e.type == EntryType::file)
+            return stream_pos[static_cast<std::size_t>(e.stream)];
+        if (!e.meta.alt_streams.empty())
+            return stream_pos[static_cast<std::size_t>(e.meta.alt_streams[0].stream)];
         return {0, 0};
     };
     std::vector<std::size_t> order(x.entries.size());
-    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    for (std::size_t i = 0; i < order.size(); ++i)
+        order[i] = i;
     std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
         const auto pa = entry_pos(a), pb = entry_pos(b);
         return pa != pb ? pa < pb : a < b;
@@ -113,28 +126,35 @@ Result<VerifyReport> verify_archive(const std::filesystem::path& path, const Ver
     for (std::size_t k = 0; k < order.size(); ++k) {
         entry_step_start[k] = streams.size();
         const Entry& e = x.entries[order[k]];
-        if (e.type == EntryType::file) streams.push_back(e.stream);
-        for (const auto& a : e.meta.alt_streams) streams.push_back(a.stream);
+        if (e.type == EntryType::file)
+            streams.push_back(e.stream);
+        for (const auto& a : e.meta.alt_streams)
+            streams.push_back(a.stream);
     }
     r.plan_streams(streams);
-    if (const unsigned threads = o.threads ? o.threads : std::max(1u, std::thread::hardware_concurrency()); threads > 1) {
+    if (const unsigned threads = o.threads ? o.threads : std::max(1u, std::thread::hardware_concurrency());
+        threads > 1) {
         r.decode_ahead(r.read_order(streams), threads, o.decode_ahead_bytes, stop);
     }
-    auto check_stream = [&](std::uint64_t entry, std::uint64_t stream, std::uint64_t size, const Digest256& digest,
-                            const std::string& what) -> Status {
+    auto check_stream = [&](std::uint64_t entry, std::uint64_t stream, std::uint64_t size,
+                            const Digest256& digest, const std::string& what) -> Status {
         Blake3 h;
         std::uint64_t n = 0;
-        auto s = r.read_stream(stream, [&](ByteSpan b) -> Status {
-            pr.pause_point(stop);
-            h.update(b);
-            n += b.size();
-            pr.done_bytes += b.size();
-            rep.bytes_checked += b.size();
-            return {};
-        }, stop);
+        auto s = r.read_stream(
+            stream,
+            [&](ByteSpan b) -> Status {
+                pr.pause_point(stop);
+                h.update(b);
+                n += b.size();
+                pr.done_bytes += b.size();
+                rep.bytes_checked += b.size();
+                return {};
+            },
+            stop);
         if (!s) {
             // Running out of memory leaves the content unchecked, not damaged.
-            if (s.error().code == ErrorCode::cancelled || s.error().code == ErrorCode::out_of_memory) return s;
+            if (s.error().code == ErrorCode::cancelled || s.error().code == ErrorCode::out_of_memory)
+                return s;
             rep.problems.push_back({entry_display_path(x, entry) + what, s.error().message, false});
             return {};
         }
@@ -147,7 +167,8 @@ Result<VerifyReport> verify_archive(const std::filesystem::path& path, const Ver
         const std::size_t idx = order[k];
         const auto i = static_cast<std::uint64_t>(idx);
         pr.pause_point(stop);
-        if (stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+        if (stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
         const Entry& e = x.entries[idx];
         pr.set_item(entry_display_path(x, i));
         const double at = pr.elapsed_seconds(); // without time paused
@@ -158,7 +179,8 @@ Result<VerifyReport> verify_archive(const std::filesystem::path& path, const Ver
         }
         for (const auto& a : e.meta.alt_streams) {
             r.set_stream_step(step++);
-            PACKER_TRY_STATUS(check_stream(i, a.stream, a.size, a.digest, ":" + unicode::to_display_utf8(a.name)));
+            PACKER_TRY_STATUS(
+                check_stream(i, a.stream, a.size, a.digest, ":" + unicode::to_display_utf8(a.name)));
         }
         pr.add_stage_time("decode and check", pr.elapsed_seconds() - at);
         ++rep.entries_checked;

@@ -15,15 +15,18 @@
 namespace packer::fuzz {
 
 struct IdentifySample {
-    std::string name;     // file name given to the classifier
+    std::string name; // file name given to the classifier
     Bytes bytes;
     std::string expected; // expected format key
 };
 
-inline Bytes bytes_of(std::string_view s) { return Bytes(s.begin(), s.end()); }
+inline Bytes bytes_of(std::string_view s) {
+    return Bytes(s.begin(), s.end());
+}
 
 inline Bytes with_size(Bytes b, std::size_t n, std::uint8_t fill = 0) {
-    if (b.size() < n) b.resize(n, fill);
+    if (b.size() < n)
+        b.resize(n, fill);
     return b;
 }
 
@@ -58,7 +61,8 @@ inline Bytes tar_header(std::string_view name) {
     std::memcpy(b.data() + 257, "ustar", 5);
     b[156] = '0';
     std::uint32_t sum = 0;
-    for (std::size_t i = 0; i < 512; ++i) sum += (i >= 148 && i < 156) ? ' ' : b[i];
+    for (std::size_t i = 0; i < 512; ++i)
+        sum += (i >= 148 && i < 156) ? ' ' : b[i];
     char field[8];
     std::snprintf(field, sizeof field, "%06o", static_cast<unsigned>(sum));
     std::memcpy(b.data() + 148, field, 6);
@@ -69,11 +73,12 @@ inline Bytes tar_header(std::string_view name) {
 
 inline std::vector<IdentifySample> identify_samples() {
     std::vector<IdentifySample> v;
-    auto add = [&](std::string name, Bytes b, std::string key) { v.push_back({std::move(name), std::move(b), std::move(key)}); };
+    auto add = [&](std::string name, Bytes b, std::string key) {
+        v.push_back({std::move(name), std::move(b), std::move(key)});
+    };
     // images
-    add("a.png",
-        Bytes{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 'I', 'H', 'D', 'R', 0, 0, 0, 1, 0, 0, 0, 1,
-              8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89},
+    add("a.png", Bytes{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 'I',  'H',  'D',  'R', 0,
+                       0,    0,   1,   0,   0,    0,    1,    8,    6, 0, 0, 0,    0x1f, 0x15, 0xc4, 0x89},
         "png");
     {
         Bytes j{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0};
@@ -98,7 +103,8 @@ inline std::vector<IdentifySample> identify_samples() {
     add("a.tif", with_size(Bytes{'I', 'I', 42, 0, 8, 0, 0, 0}, 64), "tiff");
     add("a.webp", with_size(bytes_of(std::string_view("RIFF\x10\0\0\0WEBPVP8 ", 16)), 24), "webp");
     add("a.psd", with_size(Bytes{'8', 'B', 'P', 'S', 0, 1}, 32), "psd");
-    add("a.svg", bytes_of("<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>\n"), "svg");
+    add("a.svg", bytes_of("<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>\n"),
+        "svg");
     // audio / video
     {
         Bytes b = bytes_of("RIFF");
@@ -114,7 +120,10 @@ inline std::vector<IdentifySample> identify_samples() {
     add("a.mp3", with_size(Bytes{'I', 'D', '3', 3, 0, 0, 0, 0, 0, 0}, 32), "mp3");
     add("a.mid", with_size(Bytes{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 1}, 14), "midi");
     add("a.mp4", with_size(Bytes{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'}, 64), "mp4");
-    add("a.mkv", with_size(Bytes{0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x88, 'm', 'a', 't', 'r', 'o', 's', 'k', 'a'}, 64),
+    add("a.mkv",
+        with_size(
+            Bytes{0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x88, 'm', 'a', 't', 'r', 'o', 's', 'k', 'a'},
+            64),
         "mkv");
     // archives and compression
     add("a.zip", zip_with_first_member("readme.txt", "hello"), "zip");
@@ -178,7 +187,8 @@ inline std::vector<IdentifySample> identify_samples() {
     add("a.h5", with_size(Bytes{0x89, 'H', 'D', 'F', 0x0d, 0x0a, 0x1a, 0x0a}, 64), "hdf5");
     add("a.nc", with_size(Bytes{'C', 'D', 'F', 1}, 32), "netcdf");
     add("a.npy", with_size(bytes_of(std::string_view("\x93NUMPY\x01\x00", 8)), 64), "npy");
-    add("a.fits", with_size(bytes_of("SIMPLE  =                    T / conforms to FITS standard"), 80, ' '), "fits");
+    add("a.fits", with_size(bytes_of("SIMPLE  =                    T / conforms to FITS standard"), 80, ' '),
+        "fits");
     {
         Bytes b(64, 0);
         b[0] = 0xd0, b[1] = 0x0d, b[2] = 0xfe, b[3] = 0xed;

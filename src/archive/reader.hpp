@@ -23,13 +23,13 @@
 namespace packer::archive {
 
 struct ReadLimits {
-    std::uint64_t max_index_raw = 1ull << 30;        // decoded index size
-    std::uint64_t max_block_memory = 4ull << 30;     // per-block decode memory
-    std::uint64_t max_whole_stream = 2ull << 30;     // bytes held at once to reconstruct a derived stream
+    std::uint64_t max_index_raw = 1ull << 30;            // decoded index size
+    std::uint64_t max_block_memory = 4ull << 30;         // per-block decode memory
+    std::uint64_t max_whole_stream = 2ull << 30;         // bytes held at once to reconstruct a derived stream
     std::uint64_t max_reconstruction_bytes = 8ull << 30; // bytes inverse transforms produce for one stream
-    std::uint64_t block_cache_bytes = 256ull << 20;  // decoded-block cache
-    std::uint64_t max_chunk_references = 1ull << 28; // chunk references the index implies (D-0064)
-    std::uint64_t max_kdf_memory = 1ull << 30;       // Argon2id memory an encrypted archive may ask for
+    std::uint64_t block_cache_bytes = 256ull << 20;      // decoded-block cache
+    std::uint64_t max_chunk_references = 1ull << 28;     // chunk references the index implies (D-0064)
+    std::uint64_t max_kdf_memory = 1ull << 30;           // Argon2id memory an encrypted archive may ask for
 };
 
 // Supplies the password of an encrypted archive; called once, when such an
@@ -130,7 +130,9 @@ private:
     std::uint64_t encryption_overhead_ = 0;
 
     std::list<std::uint64_t> lru_; // most recent first
-    std::unordered_map<std::uint64_t, std::pair<std::shared_ptr<const Bytes>, std::list<std::uint64_t>::iterator>> cache_;
+    std::unordered_map<std::uint64_t,
+                       std::pair<std::shared_ptr<const Bytes>, std::list<std::uint64_t>::iterator>>
+        cache_;
     std::uint64_t cache_used_ = 0;
     std::uint64_t blocks_decoded_ = 0;
     std::vector<std::size_t> last_step_; // per block: 1 + last planned stream step reading it (0 = never)

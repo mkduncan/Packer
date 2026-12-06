@@ -27,13 +27,15 @@ public:
     virtual Result<std::uint64_t> store(const Bytes& data, const analysis::Classification& c) = 0;
     // A derived stream: `tf` applied to the inputs reproduces `size` bytes
     // with BLAKE3-256 `digest`.
-    virtual Result<std::uint64_t> derive(const StreamTransform& tf, Bytes params, std::vector<std::uint64_t> inputs,
-                                         std::uint64_t size, const Digest256& digest) = 0;
+    virtual Result<std::uint64_t> derive(const StreamTransform& tf, Bytes params,
+                                         std::vector<std::uint64_t> inputs, std::uint64_t size,
+                                         const Digest256& digest) = 0;
     // Deduplication (D-0034): whether parts are looked up before they are
     // decomposed; an identical part stored earlier (stream or derived
     // stream) is reused as it is.
     virtual bool shares_parts() const { return false; }
-    virtual std::optional<std::uint64_t> find(const Digest256&, std::uint64_t, const analysis::Classification&) {
+    virtual std::optional<std::uint64_t> find(const Digest256&, std::uint64_t,
+                                              const analysis::Classification&) {
         return std::nullopt;
     }
     virtual void remember(const Digest256&, std::uint64_t, const analysis::Classification&, std::uint64_t) {}
@@ -95,7 +97,9 @@ public:
         Bytes data;
         Digest256 digest{};
     };
-    void allow_reencoding(std::function<std::optional<Bytes>(std::uint64_t)> make) { reencode_ = std::move(make); }
+    void allow_reencoding(std::function<std::optional<Bytes>(std::uint64_t)> make) {
+        reencode_ = std::move(make);
+    }
     const std::optional<Reencoded>& reencoded() const { return reencoded_; }
 
 private:
@@ -113,17 +117,20 @@ private:
     bool worth_separating(ByteSpan piece) const;
     bool room_below(std::uint32_t depth) const;
     TransformRecord record(const StreamTransform& tf, std::uint32_t depth, const std::string& part) const;
-    Result<std::optional<std::uint64_t>> split_substreams(const Bytes& data, const std::vector<std::uint64_t>& at,
+    Result<std::optional<std::uint64_t>> split_substreams(const Bytes& data,
+                                                          const std::vector<std::uint64_t>& at,
                                                           const std::vector<const PartHint*>& hints,
                                                           const Digest256* digest, std::uint32_t depth,
                                                           const std::string& part);
     Result<std::optional<TransformOutput>> run(const StreamTransform& tf, ByteSpan data, ByteSpan context,
                                                TransformRecord& rec) const;
-    Result<std::optional<std::uint64_t>> attempt(const StreamTransform& tf, const Bytes& data, const Digest256* digest,
-                                                 std::uint32_t depth, const std::string& part, ByteSpan context,
+    Result<std::optional<std::uint64_t>> attempt(const StreamTransform& tf, const Bytes& data,
+                                                 const Digest256* digest, std::uint32_t depth,
+                                                 const std::string& part, ByteSpan context,
                                                  TransformOutput* ready);
-    Result<std::optional<std::uint64_t>> apply(const StreamTransform& tf, const Bytes& data, TransformOutput out,
-                                               const Digest256* digest, std::uint32_t depth, const std::string& part,
+    Result<std::optional<std::uint64_t>> apply(const StreamTransform& tf, const Bytes& data,
+                                               TransformOutput out, const Digest256* digest,
+                                               std::uint32_t depth, const std::string& part,
                                                std::string_view skeleton_hint,
                                                std::vector<std::optional<TransformOutput>>* ready = nullptr);
 

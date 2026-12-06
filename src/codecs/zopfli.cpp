@@ -5,12 +5,11 @@
 #include "codecs/codecs.hpp"
 #include "registry/method_ids.hpp"
 
-#include <libdeflate.h>
-#include <zopfli/deflate.h>
-
 #include <cstdlib>
+#include <libdeflate.h>
 #include <limits>
 #include <memory>
+#include <zopfli/deflate.h>
 
 namespace packer::codecs {
 namespace {
@@ -60,7 +59,8 @@ public:
     }
 
     Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::invalid_argument, "zopfli: dictionaries are not supported");
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::invalid_argument, "zopfli: dictionaries are not supported");
         ZopfliOptions o;
         ZopfliInitOptions(&o);
         o.numiterations = static_cast<int>(p[0]);
@@ -70,21 +70,29 @@ public:
         std::size_t size = 0;
         ZopfliDeflate(&o, 2, 1, in.data(), in.size(), &bp, &out, &size);
         const std::unique_ptr<unsigned char, decltype(&std::free)> owned(out, &std::free);
-        if (!out) return make_error(ErrorCode::internal, "zopfli: compression failed");
+        if (!out)
+            return make_error(ErrorCode::internal, "zopfli: compression failed");
         return Bytes(out, out + size);
     }
 
-    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues&, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::corrupt, "zopfli: unexpected dictionary reference");
+    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues&,
+                  const BlockContext& ctx) const override {
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::corrupt, "zopfli: unexpected dictionary reference");
         std::unique_ptr<libdeflate_decompressor, DecompressorDeleter> d(libdeflate_alloc_decompressor());
-        if (!d) return make_error(ErrorCode::out_of_memory, "zopfli: cannot create decompressor");
+        if (!d)
+            return make_error(ErrorCode::out_of_memory, "zopfli: cannot create decompressor");
         std::size_t used = 0, produced = 0;
-        const auto r =
-            libdeflate_deflate_decompress_ex(d.get(), in.data(), in.size(), out.data(), out.size(), &used, &produced);
-        if (r == LIBDEFLATE_INSUFFICIENT_SPACE) return make_error(ErrorCode::corrupt, "zopfli: stream larger than the recorded size");
-        if (r != LIBDEFLATE_SUCCESS) return make_error(ErrorCode::corrupt, "zopfli: malformed stream");
-        if (produced != out.size()) return make_error(ErrorCode::corrupt, "zopfli: stream smaller than the recorded size");
-        if (used != in.size()) return make_error(ErrorCode::corrupt, "zopfli: trailing data after the stream");
+        const auto r = libdeflate_deflate_decompress_ex(d.get(), in.data(), in.size(), out.data(), out.size(),
+                                                        &used, &produced);
+        if (r == LIBDEFLATE_INSUFFICIENT_SPACE)
+            return make_error(ErrorCode::corrupt, "zopfli: stream larger than the recorded size");
+        if (r != LIBDEFLATE_SUCCESS)
+            return make_error(ErrorCode::corrupt, "zopfli: malformed stream");
+        if (produced != out.size())
+            return make_error(ErrorCode::corrupt, "zopfli: stream smaller than the recorded size");
+        if (used != in.size())
+            return make_error(ErrorCode::corrupt, "zopfli: trailing data after the stream");
         return {};
     }
 

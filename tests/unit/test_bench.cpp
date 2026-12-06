@@ -5,12 +5,11 @@
 #include "engine/bench.hpp"
 #include "engine/report_json.hpp"
 
-#include <gtest/gtest.h>
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 #include <random>
 #include <set>
 
@@ -24,7 +23,8 @@ class TempDir {
 public:
     TempDir() {
         std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-bench-test-" + std::to_string(rd()) + std::to_string(rd()));
+        path_ = stdfs::temp_directory_path() /
+                ("packer-bench-test-" + std::to_string(rd()) + std::to_string(rd()));
         stdfs::create_directories(path_);
     }
     ~TempDir() {
@@ -46,7 +46,8 @@ std::string words(std::size_t n, unsigned seed) {
     static const char* w[] = {"archive", "block", "codec", "data", "entropy", "format", "header", "index"};
     std::mt19937 g(seed);
     std::string s;
-    while (s.size() < n) s += std::string(w[g() % 8]) + (g() % 7 ? " " : "\n");
+    while (s.size() < n)
+        s += std::string(w[g() % 8]) + (g() % 7 ? " " : "\n");
     s.resize(n);
     return s;
 }
@@ -54,15 +55,19 @@ std::string words(std::size_t n, unsigned seed) {
 std::string noise(std::size_t n) {
     std::mt19937 g(5);
     std::string s(n, '\0');
-    for (auto& c : s) c = static_cast<char>(g());
+    for (auto& c : s)
+        c = static_cast<char>(g());
     return s;
 }
 
-config::Profile builtin(std::string_view name) { return *config::find_builtin(name); }
+config::Profile builtin(std::string_view name) {
+    return *config::find_builtin(name);
+}
 
 const BenchCandidate* by_label(const std::vector<BenchCandidate>& v, std::string_view label) {
     for (const auto& c : v)
-        if (c.label == label) return &c;
+        if (c.label == label)
+            return &c;
     return nullptr;
 }
 
@@ -85,7 +90,8 @@ TEST(Bench, CandidatesFromSpecsProfilesAndAblation) {
 
     // Rules choosing a method are dropped; inclusion and solid-group rules stay.
     auto ruled = base;
-    ruled.format_rules = {{"*.txt", "codec:lzma2"}, {"dir:tmp", "exclude"}, {"*.c", "solid:sources"}, {"*.bin", "store"}};
+    ruled.format_rules = {
+        {"*.txt", "codec:lzma2"}, {"dir:tmp", "exclude"}, {"*.c", "solid:sources"}, {"*.bin", "store"}};
     auto zr = codec_candidate(ruled, "zstd");
     ASSERT_TRUE(zr) << zr.error().message;
     ASSERT_EQ(zr->profile.format_rules.size(), 2u);
@@ -99,7 +105,8 @@ TEST(Bench, CandidatesFromSpecsProfilesAndAblation) {
     EXPECT_EQ(msg("zstd:levl=3"), "codec 'zstd' has no parameter 'levl'");
     EXPECT_EQ(msg("zstd:level=x"), "'zstd:level=x': 'level' needs an integer");
     EXPECT_EQ(msg("zstd:level"), "'zstd:level': parameters are written name=value");
-    EXPECT_NE(msg("zstd:level=99").find("zstd level=99: codecs.zstd"), std::string::npos) << msg("zstd:level=99");
+    EXPECT_NE(msg("zstd:level=99").find("zstd level=99: codecs.zstd"), std::string::npos)
+        << msg("zstd:level=99");
     EXPECT_EQ(msg("nope"), "unknown codec 'nope'");
 
     std::vector<std::string> skipped;
@@ -130,8 +137,8 @@ TEST(Bench, CandidatesFromSpecsProfilesAndAblation) {
     const std::vector<std::string> bad = {"colour"};
     auto e = ablation_candidates(base, bad, skipped);
     ASSERT_FALSE(e);
-    EXPECT_EQ(e.error().message,
-              "unknown feature 'colour' (features: deduplication, dictionaries, deltas, filters, transforms, solid)");
+    EXPECT_EQ(e.error().message, "unknown feature 'colour' (features: deduplication, dictionaries, deltas, "
+                                 "filters, transforms, solid)");
 
     const auto pc = profile_candidate(builtin("Maximum"));
     EXPECT_EQ(pc.label, "profile Maximum");

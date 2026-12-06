@@ -9,30 +9,28 @@
 // apply. The inverse rebuilds the pixels and filters every row again with
 // its recorded type, which reproduces the input exactly
 // (docs/format/methods.md).
-#include "transforms/transforms.hpp"
-
 #include "core/checked.hpp"
 #include "core/serialize.hpp"
 #include "registry/method_ids.hpp"
-
-#include <charls/charls.h>
-#include <lzma.h>
-#include <zlib.h>
+#include "transforms/transforms.hpp"
 
 #include <algorithm>
 #include <array>
+#include <charls/charls.h>
 #include <cstdlib>
 #include <format>
+#include <lzma.h>
 #include <memory>
 #include <optional>
+#include <zlib.h>
 
 namespace packer::transforms {
 namespace {
 
-constexpr std::uint64_t kMaxDimension = 0x7FFFFFFF;    // PNG's limit for width and height
-constexpr std::size_t kEstimateBands = 16;            // row bands sampled by the estimate
-constexpr std::size_t kEstimateBytes = 4u << 20;      // filtered bytes the estimate samples at most
-constexpr std::uint64_t kJlsMaxDimension = 100000;    // CharLS's limit for width and height
+constexpr std::uint64_t kMaxDimension = 0x7FFFFFFF; // PNG's limit for width and height
+constexpr std::size_t kEstimateBands = 16;          // row bands sampled by the estimate
+constexpr std::size_t kEstimateBytes = 4u << 20;    // filtered bytes the estimate samples at most
+constexpr std::uint64_t kJlsMaxDimension = 100000;  // CharLS's limit for width and height
 
 enum Predictor : std::uint8_t { raw_samples = 0, med_green = 1, jpeg_ls = 2 };
 
@@ -43,31 +41,44 @@ struct Header {
 
 int channels(std::uint8_t color) {
     switch (color) {
-    case 0: return 1;
-    case 2: return 3;
-    case 3: return 1;
-    case 4: return 2;
-    case 6: return 4;
-    default: return 0;
+    case 0:
+        return 1;
+    case 2:
+        return 3;
+    case 3:
+        return 1;
+    case 4:
+        return 2;
+    case 6:
+        return 4;
+    default:
+        return 0;
     }
 }
 
 bool valid(const Header& h) {
-    if (h.width == 0 || h.height == 0 || h.width > kMaxDimension || h.height > kMaxDimension || h.interlace > 1)
+    if (h.width == 0 || h.height == 0 || h.width > kMaxDimension || h.height > kMaxDimension ||
+        h.interlace > 1)
         return false;
     switch (h.color) {
-    case 0: return h.depth == 1 || h.depth == 2 || h.depth == 4 || h.depth == 8 || h.depth == 16;
-    case 3: return h.depth == 1 || h.depth == 2 || h.depth == 4 || h.depth == 8;
+    case 0:
+        return h.depth == 1 || h.depth == 2 || h.depth == 4 || h.depth == 8 || h.depth == 16;
+    case 3:
+        return h.depth == 1 || h.depth == 2 || h.depth == 4 || h.depth == 8;
     case 2:
     case 4:
-    case 6: return h.depth == 8 || h.depth == 16;
-    default: return false;
+    case 6:
+        return h.depth == 8 || h.depth == 16;
+    default:
+        return false;
     }
 }
 
 // Whether the predictor applies: samples of 8 or 16 bits that are not
 // palette indices.
-bool predictable(const Header& h) { return h.depth >= 8 && h.color != 3; }
+bool predictable(const Header& h) {
+    return h.depth >= 8 && h.color != 3;
+}
 
 // Whether the JPEG-LS form applies: the predictor's samples, without
 // interlacing, within CharLS's dimensions.
@@ -81,14 +92,16 @@ struct Pass {
 
 // The non-empty passes: the whole image, or the Adam7 sub-images.
 std::vector<Pass> passes(const Header& h) {
-    if (!h.interlace) return {{h.width, h.height}};
+    if (!h.interlace)
+        return {{h.width, h.height}};
     static constexpr int x0[] = {0, 4, 0, 2, 0, 1, 0}, y0[] = {0, 0, 4, 0, 2, 0, 1};
     static constexpr int dx[] = {8, 8, 4, 4, 2, 2, 1}, dy[] = {8, 8, 8, 4, 4, 2, 2};
     std::vector<Pass> v;
     for (int p = 0; p < 7; ++p) {
         const std::uint64_t w = h.width > std::uint64_t(x0[p]) ? (h.width - x0[p] + dx[p] - 1) / dx[p] : 0;
         const std::uint64_t r = h.height > std::uint64_t(y0[p]) ? (h.height - y0[p] + dy[p] - 1) / dy[p] : 0;
-        if (w && r) v.push_back({w, r});
+        if (w && r)
+            v.push_back({w, r});
     }
     return v;
 }
@@ -102,7 +115,8 @@ struct Layout {
 };
 
 std::optional<Layout> layout(const Header& h) {
-    if (!valid(h)) return std::nullopt;
+    if (!valid(h))
+        return std::nullopt;
     Layout l;
     l.passes = passes(h);
     l.bits = static_cast<std::size_t>(channels(h.color)) * h.depth;
@@ -110,11 +124,13 @@ std::optional<Layout> layout(const Header& h) {
     for (const auto& p : l.passes) {
         const auto n = checked_mul(p.height, l.row_bytes(p));
         const auto b = n ? checked_add(l.pixel_bytes, *n) : std::nullopt;
-        if (!b) return std::nullopt;
+        if (!b)
+            return std::nullopt;
         l.pixel_bytes = *b;
         l.rows += p.height;
     }
-    if (!checked_add(l.rows, l.pixel_bytes)) return std::nullopt;
+    if (!checked_add(l.rows, l.pixel_bytes))
+        return std::nullopt;
     return l;
 }
 
@@ -127,11 +143,16 @@ int paeth(int a, int b, int c) {
 // bytes.
 int filter_prediction(int t, int a, int b, int c) {
     switch (t) {
-    case 1: return a;
-    case 2: return b;
-    case 3: return (a + b) >> 1;
-    case 4: return paeth(a, b, c);
-    default: return 0;
+    case 1:
+        return a;
+    case 2:
+        return b;
+    case 3:
+        return (a + b) >> 1;
+    case 4:
+        return paeth(a, b, c);
+    default:
+        return 0;
     }
 }
 
@@ -179,7 +200,8 @@ void predict(const Header& h, const Layout& l, const Pass& p, std::uint8_t* pix,
                 set(r, i, static_cast<unsigned>(e[i] - g) & mask);
             }
         } else {
-            for (std::size_t i = 0; i < n; ++i) e[i] = get(r, i);
+            for (std::size_t i = 0; i < n; ++i)
+                e[i] = get(r, i);
             for (std::size_t i = 0; i < n; ++i) {
                 const int g = green && i % ch != 1 && i % ch != 3 ? e[i - i % ch + 1] : 0;
                 const int a = i >= std::size_t(ch) ? get(r, i - ch) : 0, b = u ? get(u, i) : 0,
@@ -236,7 +258,8 @@ charls::interleave_mode jls_interleave(const Header& h) {
 Bytes jls_encode(const Header& h, ByteSpan samples, std::uint64_t rows) {
     const std::unique_ptr<charls_jpegls_encoder, decltype(&charls_jpegls_encoder_destroy)> e(
         charls_jpegls_encoder_create(), &charls_jpegls_encoder_destroy);
-    if (!e) return {};
+    if (!e)
+        return {};
     const charls_frame_info fi{static_cast<std::uint32_t>(h.width), static_cast<std::uint32_t>(rows), h.depth,
                                channels(h.color)};
     constexpr auto ok = charls::jpegls_errc::success;
@@ -259,10 +282,12 @@ Bytes jls_encode(const Header& h, ByteSpan samples, std::uint64_t rows) {
 // depth, and channels, its interleave mode, lossless, no color transform.
 Result<Bytes> jls_decode(const Header& h, ByteSpan stream, std::uint64_t size) {
     auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "png-unfilter: " + what); };
-    if (stream.empty()) return corrupt("the JPEG-LS stream is empty");
+    if (stream.empty())
+        return corrupt("the JPEG-LS stream is empty");
     const std::unique_ptr<charls_jpegls_decoder, decltype(&charls_jpegls_decoder_destroy)> d(
         charls_jpegls_decoder_create(), &charls_jpegls_decoder_destroy);
-    if (!d) return make_error(ErrorCode::out_of_memory, "png-unfilter: no memory for the JPEG-LS decoder");
+    if (!d)
+        return make_error(ErrorCode::out_of_memory, "png-unfilter: no memory for the JPEG-LS decoder");
     constexpr auto ok = charls::jpegls_errc::success;
     charls_frame_info fi{};
     std::int32_t near_lossless = 0;
@@ -270,7 +295,8 @@ Result<Bytes> jls_decode(const Header& h, ByteSpan stream, std::uint64_t size) {
     charls::color_transformation transform{};
     std::size_t need = 0;
     if (charls_jpegls_decoder_set_source_buffer(d.get(), stream.data(), stream.size()) != ok ||
-        charls_jpegls_decoder_read_header(d.get()) != ok || charls_jpegls_decoder_get_frame_info(d.get(), &fi) != ok ||
+        charls_jpegls_decoder_read_header(d.get()) != ok ||
+        charls_jpegls_decoder_get_frame_info(d.get(), &fi) != ok ||
         charls_jpegls_decoder_get_near_lossless(d.get(), 0, &near_lossless) != ok ||
         charls_jpegls_decoder_get_interleave_mode(d.get(), &mode) != ok ||
         charls_jpegls_decoder_get_color_transformation(d.get(), &transform) != ok)
@@ -291,7 +317,8 @@ Result<Bytes> jls_decode(const Header& h, ByteSpan stream, std::uint64_t size) {
 // JPEG-LS is weighed against.
 std::uint64_t lzma_fast(ByteSpan in) {
     lzma_options_lzma opt;
-    if (lzma_lzma_preset(&opt, 0)) return ~0ull;
+    if (lzma_lzma_preset(&opt, 0))
+        return ~0ull;
     const lzma_filter filters[] = {{LZMA_FILTER_LZMA2, &opt}, {LZMA_VLI_UNKNOWN, nullptr}};
     Bytes out(lzma_stream_buffer_bound(in.size()));
     std::size_t n = 0;
@@ -303,20 +330,23 @@ std::uint64_t lzma_fast(ByteSpan in) {
 // Deflate (level 1) size of `parts` concatenated, the estimate's measure.
 std::uint64_t deflated(std::initializer_list<ByteSpan> parts) {
     Bytes in;
-    for (const auto& p : parts) in.insert(in.end(), p.begin(), p.end());
+    for (const auto& p : parts)
+        in.insert(in.end(), p.begin(), p.end());
     uLongf n = compressBound(static_cast<uLong>(in.size()));
     Bytes out(n);
-    if (compress2(out.data(), &n, in.data(), static_cast<uLong>(in.size()), 1) != Z_OK) return ~0ull;
+    if (compress2(out.data(), &n, in.data(), static_cast<uLong>(in.size()), 1) != Z_OK)
+        return ~0ull;
     return n;
 }
 
 // The IHDR chunk's data: width, height, bit depth, color type, compression
 // method, filter method, interlace method.
 std::optional<Header> parse_header(ByteSpan ihdr) {
-    if (ihdr.size() != 13 || ihdr[10] != 0 || ihdr[11] != 0) return std::nullopt;
+    if (ihdr.size() != 13 || ihdr[10] != 0 || ihdr[11] != 0)
+        return std::nullopt;
     auto be32 = [&](std::size_t at) {
-        return (std::uint64_t{ihdr[at]} << 24) | (std::uint64_t{ihdr[at + 1]} << 16) | (std::uint64_t{ihdr[at + 2]} << 8) |
-               ihdr[at + 3];
+        return (std::uint64_t{ihdr[at]} << 24) | (std::uint64_t{ihdr[at + 1]} << 16) |
+               (std::uint64_t{ihdr[at + 2]} << 8) | ihdr[at + 3];
     };
     return Header{be32(0), be32(4), ihdr[8], ihdr[9], ihdr[12]};
 }
@@ -336,9 +366,10 @@ public:
             m.library_version = "2.4.5";
             m.license = "LicenseRef-Packer-First-Party";
             m.tier = Tier::core;
-            m.speed_note = "forward: one pass over the pixels plus a deflate estimate of at most 4 MiB per form, "
-                           "and for photographs JPEG-LS and xz estimates and coding (tens of MB/s); inverse: one "
-                           "pass, or JPEG-LS decoding";
+            m.speed_note =
+                "forward: one pass over the pixels plus a deflate estimate of at most 4 MiB per form, "
+                "and for photographs JPEG-LS and xz estimates and coding (tens of MB/s); inverse: one "
+                "pass, or JPEG-LS decoding";
             m.memory_note = "whole image data in memory: input, filter types, and pixels";
             m.suitable_for = "PNG image data that deflate-rebuild inflated (it passes the image header)";
             m.decoder_note = "built-in, and any JPEG-LS decoder (ISO/IEC 14495-1) for the JPEG-LS form; "
@@ -353,12 +384,16 @@ public:
         return i;
     }
 
-    Result<std::optional<TransformOutput>> forward(ByteSpan input, const TransformContext& ctx) const override {
-        if (input.size() > info().max_input) return std::optional<TransformOutput>{};
+    Result<std::optional<TransformOutput>> forward(ByteSpan input,
+                                                   const TransformContext& ctx) const override {
+        if (input.size() > info().max_input)
+            return std::optional<TransformOutput>{};
         const auto h = parse_header(ctx.hint);
-        if (!h) return std::optional<TransformOutput>{};
+        if (!h)
+            return std::optional<TransformOutput>{};
         const auto l = layout(*h);
-        if (!l || l->rows + l->pixel_bytes != input.size()) return std::optional<TransformOutput>{};
+        if (!l || l->rows + l->pixel_bytes != input.size())
+            return std::optional<TransformOutput>{};
         Bytes filters, pixels(static_cast<std::size_t>(l->pixel_bytes));
         filters.reserve(static_cast<std::size_t>(l->rows));
         std::array<std::uint64_t, 5> counts{};
@@ -367,19 +402,22 @@ public:
             const std::size_t rb = static_cast<std::size_t>(l->row_bytes(p)), s = l->stride;
             for (std::uint64_t y = 0; y < p.height; ++y) {
                 const int t = input[ip++];
-                if (t > 4) return std::optional<TransformOutput>{};
+                if (t > 4)
+                    return std::optional<TransformOutput>{};
                 filters.push_back(static_cast<std::uint8_t>(t));
                 ++counts[static_cast<std::size_t>(t)];
                 std::uint8_t* cur = pixels.data() + op;
                 const std::uint8_t* prev = y ? cur - rb : nullptr;
                 for (std::size_t x = 0; x < rb; ++x) {
-                    const int a = x >= s ? cur[x - s] : 0, b = prev ? prev[x] : 0, c = prev && x >= s ? prev[x - s] : 0;
+                    const int a = x >= s ? cur[x - s] : 0, b = prev ? prev[x] : 0,
+                              c = prev && x >= s ? prev[x - s] : 0;
                     cur[x] = static_cast<std::uint8_t>(input[ip + x] + filter_prediction(t, a, b, c));
                 }
                 ip += rb;
                 op += rb;
             }
-            if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+            if (ctx.stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
         }
         Bytes residuals;
         if (predictable(*h)) {
@@ -394,26 +432,31 @@ public:
         const Pass& p0 = l->passes.front();
         const std::size_t rb = static_cast<std::size_t>(l->row_bytes(p0));
         const std::uint64_t want = std::max<std::uint64_t>(1, kEstimateBytes / ((rb + 1) * kEstimateBands));
-        const std::uint64_t band = std::min<std::uint64_t>(want, (p0.height + kEstimateBands - 1) / kEstimateBands);
+        const std::uint64_t band =
+            std::min<std::uint64_t>(want, (p0.height + kEstimateBands - 1) / kEstimateBands);
         std::uint64_t est_filtered = 0, est_raw = 0, est_pred = 0;
         Bytes band_filtered, band_pixels, band_residuals;
         std::uint64_t band_rows = 0;
         for (std::size_t k = 0; k < kEstimateBands; ++k) {
             const std::uint64_t y0 = p0.height * k / kEstimateBands;
             const std::uint64_t y1 = std::min(p0.height, y0 + band);
-            if (y0 >= y1 || (k && y0 == p0.height * (k - 1) / kEstimateBands)) continue;
+            if (y0 >= y1 || (k && y0 == p0.height * (k - 1) / kEstimateBands))
+                continue;
             const auto rows = static_cast<std::size_t>(y1 - y0);
             const ByteSpan f = input.subspan(static_cast<std::size_t>(y0) * (rb + 1), rows * (rb + 1));
             const ByteSpan t = ByteSpan(filters).subspan(static_cast<std::size_t>(y0), rows);
             est_filtered += deflated({f});
             est_raw += deflated({t, ByteSpan(pixels).subspan(static_cast<std::size_t>(y0) * rb, rows * rb)});
             if (!residuals.empty())
-                est_pred += deflated({t, ByteSpan(residuals).subspan(static_cast<std::size_t>(y0) * rb, rows * rb)});
+                est_pred +=
+                    deflated({t, ByteSpan(residuals).subspan(static_cast<std::size_t>(y0) * rb, rows * rb)});
             if (jls_codable(*h)) {
-                const auto at = static_cast<std::ptrdiff_t>(y0 * rb), n = static_cast<std::ptrdiff_t>(rows * rb);
+                const auto at = static_cast<std::ptrdiff_t>(y0 * rb),
+                           n = static_cast<std::ptrdiff_t>(rows * rb);
                 band_filtered.insert(band_filtered.end(), f.begin(), f.end());
                 band_pixels.insert(band_pixels.end(), pixels.begin() + at, pixels.begin() + at + n);
-                band_residuals.insert(band_residuals.end(), residuals.begin() + at, residuals.begin() + at + n);
+                band_residuals.insert(band_residuals.end(), residuals.begin() + at,
+                                      residuals.begin() + at + n);
                 band_rows += rows;
             }
         }
@@ -429,18 +472,23 @@ public:
         if (band_rows) {
             est_jls = jls_encode(*h, jls_samples(*h, band_pixels, band_rows, true), band_rows).size();
             if (est_jls && 5 * est_jls < 4 * std::min(best, est_filtered)) {
-                est_xz = std::min({lzma_fast(band_filtered), lzma_fast(band_pixels), lzma_fast(band_residuals)});
-                if (5 * est_jls < 4 * est_xz) jls = jls_encode(*h, jls_samples(*h, pixels, h->height, true), h->height);
+                est_xz =
+                    std::min({lzma_fast(band_filtered), lzma_fast(band_pixels), lzma_fast(band_residuals)});
+                if (5 * est_jls < 4 * est_xz)
+                    jls = jls_encode(*h, jls_samples(*h, pixels, h->height, true), h->height);
             }
             // A stream that does not decode to the pixels again is not used.
             if (!jls.empty()) {
                 auto back = jls_decode(*h, jls, pixels.size());
-                if (!back || jls_samples(*h, *back, h->height, false) != pixels) jls.clear();
+                if (!back || jls_samples(*h, *back, h->height, false) != pixels)
+                    jls.clear();
             }
-            if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+            if (ctx.stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
         }
         const bool use_jls = !jls.empty();
-        if (!use_jls && best >= est_filtered) return std::optional<TransformOutput>{};
+        if (!use_jls && best >= est_filtered)
+            return std::optional<TransformOutput>{};
         Writer w;
         w.varint(h->width);
         w.varint(h->height);
@@ -450,16 +498,17 @@ public:
         w.u8(use_jls ? jpeg_ls : use_pred ? med_green : raw_samples);
         TransformOutput out;
         out.params = w.take();
-        out.note = std::format("PNG {}x{}, color type {}, {}-bit{}: {} rows unfiltered (filter types 0-4: {}/{}/{}/{}/{}); "
-                               "pixels stored {} (deflate estimate: filtered {}, raw {}, predicted {}; JPEG-LS {}, xz {})",
-                               h->width, h->height, h->color, h->depth, h->interlace ? ", Adam7" : "", l->rows, counts[0],
-                               counts[1], counts[2], counts[3], counts[4],
-                               use_jls    ? std::format("as JPEG-LS ({} bytes)", jls.size())
-                               : use_pred ? std::string("as median-predictor residuals")
-                                          : std::string("as raw samples"),
-                               est_filtered, est_raw, residuals.empty() ? std::string("-") : std::to_string(est_pred),
-                               est_jls ? std::to_string(est_jls) : std::string("-"),
-                               est_xz ? std::to_string(est_xz) : std::string("-"));
+        out.note = std::format(
+            "PNG {}x{}, color type {}, {}-bit{}: {} rows unfiltered (filter types 0-4: {}/{}/{}/{}/{}); "
+            "pixels stored {} (deflate estimate: filtered {}, raw {}, predicted {}; JPEG-LS {}, xz {})",
+            h->width, h->height, h->color, h->depth, h->interlace ? ", Adam7" : "", l->rows, counts[0],
+            counts[1], counts[2], counts[3], counts[4],
+            use_jls    ? std::format("as JPEG-LS ({} bytes)", jls.size())
+            : use_pred ? std::string("as median-predictor residuals")
+                       : std::string("as raw samples"),
+            est_filtered, est_raw, residuals.empty() ? std::string("-") : std::to_string(est_pred),
+            est_jls ? std::to_string(est_jls) : std::string("-"),
+            est_xz ? std::to_string(est_xz) : std::string("-"));
         out.parts.push_back(std::move(filters));
         out.parts.push_back(use_jls ? std::move(jls) : use_pred ? std::move(residuals) : std::move(pixels));
         return std::optional<TransformOutput>(std::move(out));
@@ -467,8 +516,11 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "png-unfilter: " + what); };
-        if (parts.size() != 2) return corrupt("expected 2 parts");
+        auto corrupt = [](std::string what) {
+            return make_error(ErrorCode::corrupt, "png-unfilter: " + what);
+        };
+        if (parts.size() != 2)
+            return corrupt("expected 2 parts");
         Reader r(params, "png-unfilter parameters");
         Header h;
         PACKER_TRY_ASSIGN(h.width, r.varint());
@@ -479,7 +531,8 @@ public:
         PACKER_TRY_ASSIGN(const std::uint8_t pred, r.u8());
         PACKER_TRY_STATUS(r.expect_end());
         const auto l = layout(h);
-        if (!l) return corrupt("invalid image header");
+        if (!l)
+            return corrupt("invalid image header");
         if (pred > jpeg_ls || (pred == med_green && !predictable(h)) || (pred == jpeg_ls && !jls_codable(h)))
             return corrupt("invalid predictor");
         if (parts[0].size() != l->rows || (pred != jpeg_ls && parts[1].size() != l->pixel_bytes) ||
@@ -495,17 +548,21 @@ public:
         Bytes out(static_cast<std::size_t>(expected_size));
         std::size_t ip = 0, op = 0, fp = 0;
         for (const auto& p : l->passes) {
-            if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
-            if (pred == med_green) predict(h, *l, p, pixels.data() + ip, false);
+            if (ctx.stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
+            if (pred == med_green)
+                predict(h, *l, p, pixels.data() + ip, false);
             const std::size_t rb = static_cast<std::size_t>(l->row_bytes(p)), s = l->stride;
             for (std::uint64_t y = 0; y < p.height; ++y) {
                 const int t = parts[0][fp++];
-                if (t > 4) return corrupt("invalid filter type");
+                if (t > 4)
+                    return corrupt("invalid filter type");
                 out[op++] = static_cast<std::uint8_t>(t);
                 const std::uint8_t* cur = pixels.data() + ip;
                 const std::uint8_t* prev = y ? cur - rb : nullptr;
                 for (std::size_t x = 0; x < rb; ++x) {
-                    const int a = x >= s ? cur[x - s] : 0, b = prev ? prev[x] : 0, c = prev && x >= s ? prev[x - s] : 0;
+                    const int a = x >= s ? cur[x - s] : 0, b = prev ? prev[x] : 0,
+                              c = prev && x >= s ? prev[x - s] : 0;
                     out[op + x] = static_cast<std::uint8_t>(cur[x] - filter_prediction(t, a, b, c));
                 }
                 ip += rb;

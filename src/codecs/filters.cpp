@@ -49,17 +49,23 @@ MethodInfo filter_info(std::uint16_t id, std::string_view key, std::string_view 
 class SameSizeFilter : public BlockMethod {
 public:
     Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const final {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::invalid_argument, std::string(info().key) + ": block dependencies are not supported");
-        if (in.size() > kMaxFilterInput) return make_error(ErrorCode::limit_exceeded, std::string(info().key) + ": block too large");
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::invalid_argument,
+                              std::string(info().key) + ": block dependencies are not supported");
+        if (in.size() > kMaxFilterInput)
+            return make_error(ErrorCode::limit_exceeded, std::string(info().key) + ": block too large");
         PACKER_TRY_STATUS(check_params(p));
         Bytes out(in.size());
         forward(in, out, p);
         return out;
     }
-    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p, const BlockContext& ctx) const final {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::corrupt, std::string(info().key) + ": unexpected block dependency");
+    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p,
+                  const BlockContext& ctx) const final {
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::corrupt, std::string(info().key) + ": unexpected block dependency");
         if (in.size() != out.size())
-            return make_error(ErrorCode::corrupt, std::string(info().key) + ": size differs from the recorded size");
+            return make_error(ErrorCode::corrupt,
+                              std::string(info().key) + ": size differs from the recorded size");
         PACKER_TRY_STATUS(check_params(p));
         inverse(in, out, p);
         return {};
@@ -74,16 +80,18 @@ protected:
 // ---- delta (LZMA SDK Delta.c; xz/7z "Delta" filter semantics)
 
 constexpr ParamSpec kDeltaParams[] = {
-    {"distance", "Distance", "Bytes between the values that are subtracted (the record or sample width).", 1, 256, 1, true},
+    {"distance", "Distance", "Bytes between the values that are subtracted (the record or sample width).", 1,
+     256, 1, true},
 };
 
 class DeltaFilter final : public SameSizeFilter {
 public:
     const MethodInfo& info() const override {
-        static const MethodInfo i = filter_info(
-            method_id::delta, "delta", "Delta", "byte-wise difference at a fixed distance", "LZMA SDK (Igor Pavlov)", "LicenseRef-Public-Domain",
-            kDeltaParams, "fixed-width samples and records: PCM audio, raw images, tables of integers",
-            "same as the xz/7z Delta filter with the given distance", true);
+        static const MethodInfo i =
+            filter_info(method_id::delta, "delta", "Delta", "byte-wise difference at a fixed distance",
+                        "LZMA SDK (Igor Pavlov)", "LicenseRef-Public-Domain", kDeltaParams,
+                        "fixed-width samples and records: PCM audio, raw images, tables of integers",
+                        "same as the xz/7z Delta filter with the given distance", true);
         return i;
     }
 
@@ -108,19 +116,22 @@ constexpr ParamSpec kWidthParams[] = {
 
 std::uint64_t load_le(const std::uint8_t* p, unsigned w) {
     std::uint64_t v = 0;
-    for (unsigned i = 0; i < w; ++i) v |= std::uint64_t{p[i]} << (8 * i);
+    for (unsigned i = 0; i < w; ++i)
+        v |= std::uint64_t{p[i]} << (8 * i);
     return v;
 }
 void store_le(std::uint8_t* p, unsigned w, std::uint64_t v) {
-    for (unsigned i = 0; i < w; ++i) p[i] = static_cast<std::uint8_t>(v >> (8 * i));
+    for (unsigned i = 0; i < w; ++i)
+        p[i] = static_cast<std::uint8_t>(v >> (8 * i));
 }
 
 class DeltaOfDeltaFilter final : public SameSizeFilter {
 public:
     const MethodInfo& info() const override {
         static const MethodInfo i = filter_info(
-            method_id::delta_of_delta, "delta-of-delta", "Delta of delta", "second difference of fixed-width integers",
-            "built-in", "LicenseRef-Packer-First-Party", kWidthParams, "timestamps, counters, and other steadily increasing integer series",
+            method_id::delta_of_delta, "delta-of-delta", "Delta of delta",
+            "second difference of fixed-width integers", "built-in", "LicenseRef-Packer-First-Party",
+            kWidthParams, "timestamps, counters, and other steadily increasing integer series",
             "docs/format/methods.md (delta-of-delta)", false);
         return i;
     }
@@ -164,15 +175,17 @@ protected:
 // ---- byte shuffle: byte k of every element is grouped together
 
 constexpr ParamSpec kByteShuffleParams[] = {
-    {"element", "Element size", "Bytes per element (field or number) whose bytes are grouped by position.", 2, 16, 4, true},
+    {"element", "Element size", "Bytes per element (field or number) whose bytes are grouped by position.", 2,
+     16, 4, true},
 };
 
 class ByteShuffleFilter final : public SameSizeFilter {
 public:
     const MethodInfo& info() const override {
         static const MethodInfo i = filter_info(
-            method_id::byte_shuffle, "byte-shuffle", "Byte shuffle", "byte transposition of fixed-size elements", "built-in",
-            "LicenseRef-Packer-First-Party", kByteShuffleParams, "arrays of integers and floating-point numbers",
+            method_id::byte_shuffle, "byte-shuffle", "Byte shuffle",
+            "byte transposition of fixed-size elements", "built-in", "LicenseRef-Packer-First-Party",
+            kByteShuffleParams, "arrays of integers and floating-point numbers",
             "docs/format/methods.md (byte-shuffle); same layout as Blosc's shuffle", false);
         return i;
     }
@@ -181,13 +194,15 @@ protected:
     void forward(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
         const std::size_t e = static_cast<std::size_t>(p[0]), n = in.size() / e;
         for (std::size_t b = 0; b < e; ++b)
-            for (std::size_t i = 0; i < n; ++i) out[b * n + i] = in[i * e + b];
+            for (std::size_t i = 0; i < n; ++i)
+                out[b * n + i] = in[i * e + b];
         std::memcpy(out.data() + n * e, in.data() + n * e, in.size() - n * e);
     }
     void inverse(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
         const std::size_t e = static_cast<std::size_t>(p[0]), n = in.size() / e;
         for (std::size_t b = 0; b < e; ++b)
-            for (std::size_t i = 0; i < n; ++i) out[i * e + b] = in[b * n + i];
+            for (std::size_t i = 0; i < n; ++i)
+                out[i * e + b] = in[b * n + i];
         std::memcpy(out.data() + n * e, in.data() + n * e, in.size() - n * e);
     }
 };
@@ -201,7 +216,8 @@ constexpr ParamSpec kBitShuffleParams[] = {
 // Transposes an 8x8 bit matrix: bit c of input byte r becomes bit r of output byte c.
 std::array<std::uint8_t, 8> transpose8(const std::array<std::uint8_t, 8>& x) {
     std::uint64_t v = 0;
-    for (int r = 0; r < 8; ++r) v |= std::uint64_t{x[static_cast<std::size_t>(r)]} << (8 * r);
+    for (int r = 0; r < 8; ++r)
+        v |= std::uint64_t{x[static_cast<std::size_t>(r)]} << (8 * r);
     std::uint64_t t = (v ^ (v >> 7)) & 0x00AA00AA00AA00AAull;
     v ^= t ^ (t << 7);
     t = (v ^ (v >> 14)) & 0x0000CCCC0000CCCCull;
@@ -209,17 +225,19 @@ std::array<std::uint8_t, 8> transpose8(const std::array<std::uint8_t, 8>& x) {
     t = (v ^ (v >> 28)) & 0x00000000F0F0F0F0ull;
     v ^= t ^ (t << 28);
     std::array<std::uint8_t, 8> o{};
-    for (int c = 0; c < 8; ++c) o[static_cast<std::size_t>(c)] = static_cast<std::uint8_t>(v >> (8 * c));
+    for (int c = 0; c < 8; ++c)
+        o[static_cast<std::size_t>(c)] = static_cast<std::uint8_t>(v >> (8 * c));
     return o;
 }
 
 class BitShuffleFilter final : public SameSizeFilter {
 public:
     const MethodInfo& info() const override {
-        static const MethodInfo i = filter_info(
-            method_id::bit_shuffle, "bit-shuffle", "Bit shuffle", "bit transposition of fixed-size elements", "built-in",
-            "LicenseRef-Packer-First-Party", kBitShuffleParams, "numerical arrays whose values use few significant bits",
-            "docs/format/methods.md (bit-shuffle)", false);
+        static const MethodInfo i = filter_info(method_id::bit_shuffle, "bit-shuffle", "Bit shuffle",
+                                                "bit transposition of fixed-size elements", "built-in",
+                                                "LicenseRef-Packer-First-Party", kBitShuffleParams,
+                                                "numerical arrays whose values use few significant bits",
+                                                "docs/format/methods.md (bit-shuffle)", false);
         return i;
     }
 
@@ -233,9 +251,11 @@ protected:
         std::array<std::uint8_t, 8> x{};
         for (std::size_t g = 0; g < groups; ++g)
             for (std::size_t b = 0; b < e; ++b) {
-                for (std::size_t r = 0; r < 8; ++r) x[r] = in[(g * 8 + r) * e + b];
+                for (std::size_t r = 0; r < 8; ++r)
+                    x[r] = in[(g * 8 + r) * e + b];
                 const auto t = transpose8(x);
-                for (std::size_t c = 0; c < 8; ++c) out[(b * 8 + c) * groups + g] = t[c];
+                for (std::size_t c = 0; c < 8; ++c)
+                    out[(b * 8 + c) * groups + g] = t[c];
             }
         std::memcpy(out.data() + done, in.data() + done, in.size() - done);
     }
@@ -245,9 +265,11 @@ protected:
         std::array<std::uint8_t, 8> x{};
         for (std::size_t g = 0; g < groups; ++g)
             for (std::size_t b = 0; b < e; ++b) {
-                for (std::size_t c = 0; c < 8; ++c) x[c] = in[(b * 8 + c) * groups + g];
+                for (std::size_t c = 0; c < 8; ++c)
+                    x[c] = in[(b * 8 + c) * groups + g];
                 const auto t = transpose8(x); // the transpose is its own inverse
-                for (std::size_t r = 0; r < 8; ++r) out[(g * 8 + r) * e + b] = t[r];
+                for (std::size_t r = 0; r < 8; ++r)
+                    out[(g * 8 + r) * e + b] = t[r];
             }
         std::memcpy(out.data() + done, in.data() + done, in.size() - done);
     }
@@ -268,11 +290,11 @@ Byte* x86_dec(Byte* d, SizeT n, UInt32 pc) {
 
 class BranchFilter final : public SameSizeFilter {
 public:
-    BranchFilter(std::uint16_t id, std::string_view key, std::string_view name, std::string_view arch, BranchFn enc,
-                 BranchFn dec)
-        : info_(filter_info(id, key, name, "branch target conversion (relative to absolute)", "LZMA SDK (Igor Pavlov)",
-                            "LicenseRef-Public-Domain", {}, arch, "same as the xz/7z BCJ filter for this architecture (start offset 0)",
-                            true)),
+    BranchFilter(std::uint16_t id, std::string_view key, std::string_view name, std::string_view arch,
+                 BranchFn enc, BranchFn dec)
+        : info_(filter_info(id, key, name, "branch target conversion (relative to absolute)",
+                            "LZMA SDK (Igor Pavlov)", "LicenseRef-Public-Domain", {}, arch,
+                            "same as the xz/7z BCJ filter for this architecture (start offset 0)", true)),
           enc_(enc), dec_(dec) {}
     const MethodInfo& info() const override { return info_; }
 
@@ -281,11 +303,13 @@ protected:
     // partial instruction, which stays unchanged in both directions.
     void forward(ByteSpan in, MutableByteSpan out, const ParamValues&) const override {
         std::memcpy(out.data(), in.data(), in.size());
-        if (!out.empty()) enc_(out.data(), out.size(), 0);
+        if (!out.empty())
+            enc_(out.data(), out.size(), 0);
     }
     void inverse(ByteSpan in, MutableByteSpan out, const ParamValues&) const override {
         std::memcpy(out.data(), in.data(), in.size());
-        if (!out.empty()) dec_(out.data(), out.size(), 0);
+        if (!out.empty())
+            dec_(out.data(), out.size(), 0);
     }
 
 private:
@@ -299,14 +323,17 @@ private:
 class RleFilter final : public BlockMethod {
 public:
     const MethodInfo& info() const override {
-        static const MethodInfo i = filter_info(method_id::rle, "rle", "Run-length encoding", "byte runs (PackBits-style packets)",
-                                                "built-in", "LicenseRef-Packer-First-Party", {}, "bitmaps and sparse data with long byte runs",
-                                                "docs/format/methods.md (rle)", false);
+        static const MethodInfo i =
+            filter_info(method_id::rle, "rle", "Run-length encoding", "byte runs (PackBits-style packets)",
+                        "built-in", "LicenseRef-Packer-First-Party", {},
+                        "bitmaps and sparse data with long byte runs", "docs/format/methods.md (rle)", false);
         return i;
     }
     Result<Bytes> encode(ByteSpan in, const ParamValues&, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::invalid_argument, "rle: block dependencies are not supported");
-        if (in.size() > kMaxFilterInput) return make_error(ErrorCode::limit_exceeded, "rle: block too large");
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::invalid_argument, "rle: block dependencies are not supported");
+        if (in.size() > kMaxFilterInput)
+            return make_error(ErrorCode::limit_exceeded, "rle: block too large");
         Bytes out;
         out.reserve(in.size() + in.size() / 128 + 1);
         std::size_t i = 0, lit = 0; // lit: start of pending literals
@@ -314,13 +341,15 @@ public:
             while (lit < end) {
                 const std::size_t n = std::min<std::size_t>(128, end - lit);
                 out.push_back(static_cast<std::uint8_t>(n - 1));
-                out.insert(out.end(), in.begin() + static_cast<std::ptrdiff_t>(lit), in.begin() + static_cast<std::ptrdiff_t>(lit + n));
+                out.insert(out.end(), in.begin() + static_cast<std::ptrdiff_t>(lit),
+                           in.begin() + static_cast<std::ptrdiff_t>(lit + n));
                 lit += n;
             }
         };
         while (i < in.size()) {
             std::size_t run = 1;
-            while (i + run < in.size() && run < 130 && in[i + run] == in[i]) ++run;
+            while (i + run < in.size() && run < 130 && in[i + run] == in[i])
+                ++run;
             if (run >= 3) {
                 flush(i);
                 out.push_back(static_cast<std::uint8_t>(128 + run - 3));
@@ -334,25 +363,30 @@ public:
         flush(in.size());
         return out;
     }
-    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues&, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::corrupt, "rle: unexpected block dependency");
+    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues&,
+                  const BlockContext& ctx) const override {
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::corrupt, "rle: unexpected block dependency");
         std::size_t i = 0, o = 0;
         while (i < in.size()) {
             const std::uint8_t c = in[i++];
             if (c < 128) {
                 const std::size_t n = std::size_t{c} + 1;
-                if (in.size() - i < n || out.size() - o < n) return make_error(ErrorCode::corrupt, "rle: literal packet overruns the block");
+                if (in.size() - i < n || out.size() - o < n)
+                    return make_error(ErrorCode::corrupt, "rle: literal packet overruns the block");
                 std::memcpy(out.data() + o, in.data() + i, n);
                 i += n;
                 o += n;
             } else {
                 const std::size_t n = std::size_t{c} - 128 + 3;
-                if (i >= in.size() || out.size() - o < n) return make_error(ErrorCode::corrupt, "rle: run packet overruns the block");
+                if (i >= in.size() || out.size() - o < n)
+                    return make_error(ErrorCode::corrupt, "rle: run packet overruns the block");
                 std::memset(out.data() + o, in[i++], n);
                 o += n;
             }
         }
-        if (o != out.size()) return make_error(ErrorCode::corrupt, "rle: decoded size differs from the recorded size");
+        if (o != out.size())
+            return make_error(ErrorCode::corrupt, "rle: decoded size differs from the recorded size");
         return {};
     }
     std::uint64_t decode_memory(const ParamValues&, std::uint64_t) const override { return 4096; }
@@ -361,15 +395,16 @@ public:
 // ---- XOR delta: byte-wise XOR difference at a fixed stride (records, IEEE-754 floats)
 
 constexpr ParamSpec kXorDeltaParams[] = {
-    {"distance", "Distance", "Bytes between the values that are XORed (the record or element width).", 1, 64, 4, true},
+    {"distance", "Distance", "Bytes between the values that are XORed (the record or element width).", 1, 64,
+     4, true},
 };
 
 class XorDeltaFilter final : public SameSizeFilter {
 public:
     const MethodInfo& info() const override {
         static const MethodInfo i = filter_info(
-            method_id::xor_delta, "xor-delta", "XOR delta", "byte-wise XOR difference at a fixed distance", "built-in",
-            "LicenseRef-Packer-First-Party", kXorDeltaParams,
+            method_id::xor_delta, "xor-delta", "XOR delta", "byte-wise XOR difference at a fixed distance",
+            "built-in", "LicenseRef-Packer-First-Party", kXorDeltaParams,
             "floating-point arrays, vertex buffers, and fixed-stride binary structs",
             "docs/format/methods.md (xor-delta)", false);
         return i;
@@ -380,13 +415,15 @@ protected:
         const std::size_t d = static_cast<std::size_t>(p[0]);
         const std::size_t head = std::min(d, in.size());
         std::memcpy(out.data(), in.data(), head);
-        for (std::size_t i = head; i < in.size(); ++i) out[i] = static_cast<std::uint8_t>(in[i] ^ in[i - d]);
+        for (std::size_t i = head; i < in.size(); ++i)
+            out[i] = static_cast<std::uint8_t>(in[i] ^ in[i - d]);
     }
     void inverse(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
         const std::size_t d = static_cast<std::size_t>(p[0]);
         const std::size_t head = std::min(d, in.size());
         std::memcpy(out.data(), in.data(), head);
-        for (std::size_t i = head; i < in.size(); ++i) out[i] = static_cast<std::uint8_t>(in[i] ^ out[i - d]);
+        for (std::size_t i = head; i < in.size(); ++i)
+            out[i] = static_cast<std::uint8_t>(in[i] ^ out[i - d]);
     }
 };
 
@@ -469,15 +506,20 @@ public:
     }
 
 protected:
-    void forward(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override { swap_words(in, out, p); }
-    void inverse(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override { swap_words(in, out, p); }
+    void forward(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
+        swap_words(in, out, p);
+    }
+    void inverse(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
+        swap_words(in, out, p);
+    }
 
 private:
     static void swap_words(ByteSpan in, MutableByteSpan out, const ParamValues& p) {
         const std::size_t w = static_cast<std::size_t>(p[0]);
         const std::size_t n = in.size() / w;
         for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t b = 0; b < w; ++b) out[i * w + b] = in[i * w + (w - 1 - b)];
+            for (std::size_t b = 0; b < w; ++b)
+                out[i * w + b] = in[i * w + (w - 1 - b)];
         std::memcpy(out.data() + n * w, in.data() + n * w, in.size() - n * w);
     }
 };
@@ -505,28 +547,32 @@ const BlockMethod& rle() {
     return f;
 }
 const BlockMethod& bcj_x86() {
-    static const BranchFilter f(method_id::bcj_x86, "bcj-x86", "BCJ x86", "x86 and x86-64 executables (E8/E9 calls and jumps)",
-                                x86_enc, x86_dec);
+    static const BranchFilter f(method_id::bcj_x86, "bcj-x86", "BCJ x86",
+                                "x86 and x86-64 executables (E8/E9 calls and jumps)", x86_enc, x86_dec);
     return f;
 }
 const BlockMethod& bcj_arm() {
-    static const BranchFilter f(method_id::bcj_arm, "bcj-arm", "BCJ ARM", "32-bit ARM executables (BL instructions)",
-                                z7_BranchConv_ARM_Enc, z7_BranchConv_ARM_Dec);
+    static const BranchFilter f(method_id::bcj_arm, "bcj-arm", "BCJ ARM",
+                                "32-bit ARM executables (BL instructions)", z7_BranchConv_ARM_Enc,
+                                z7_BranchConv_ARM_Dec);
     return f;
 }
 const BlockMethod& bcj_armthumb() {
     static const BranchFilter f(method_id::bcj_armthumb, "bcj-armthumb", "BCJ ARM-Thumb",
-                                "ARM Thumb executables (BL instruction pairs)", z7_BranchConv_ARMT_Enc, z7_BranchConv_ARMT_Dec);
+                                "ARM Thumb executables (BL instruction pairs)", z7_BranchConv_ARMT_Enc,
+                                z7_BranchConv_ARMT_Dec);
     return f;
 }
 const BlockMethod& bcj_arm64() {
-    static const BranchFilter f(method_id::bcj_arm64, "bcj-arm64", "BCJ ARM64", "AArch64 executables (BL and ADRP)",
-                                z7_BranchConv_ARM64_Enc, z7_BranchConv_ARM64_Dec);
+    static const BranchFilter f(method_id::bcj_arm64, "bcj-arm64", "BCJ ARM64",
+                                "AArch64 executables (BL and ADRP)", z7_BranchConv_ARM64_Enc,
+                                z7_BranchConv_ARM64_Dec);
     return f;
 }
 const BlockMethod& bcj_riscv() {
-    static const BranchFilter f(method_id::bcj_riscv, "bcj-riscv", "BCJ RISC-V", "RISC-V executables (JAL and AUIPC pairs)",
-                                z7_BranchConv_RISCV_Enc, z7_BranchConv_RISCV_Dec);
+    static const BranchFilter f(method_id::bcj_riscv, "bcj-riscv", "BCJ RISC-V",
+                                "RISC-V executables (JAL and AUIPC pairs)", z7_BranchConv_RISCV_Enc,
+                                z7_BranchConv_RISCV_Dec);
     return f;
 }
 const BlockMethod& xor_delta() {
@@ -539,8 +585,8 @@ const BlockMethod& int_delta() {
 }
 const BlockMethod& bcj_ppc() {
     static const BranchFilter f(method_id::bcj_ppc, "bcj-ppc", "BCJ PowerPC",
-                                "PowerPC big-endian executables (B and BL instructions)", z7_BranchConv_PPC_Enc,
-                                z7_BranchConv_PPC_Dec);
+                                "PowerPC big-endian executables (B and BL instructions)",
+                                z7_BranchConv_PPC_Enc, z7_BranchConv_PPC_Dec);
     return f;
 }
 const BlockMethod& bcj_sparc() {
@@ -551,8 +597,8 @@ const BlockMethod& bcj_sparc() {
 }
 const BlockMethod& bcj_ia64() {
     static const BranchFilter f(method_id::bcj_ia64, "bcj-ia64", "BCJ IA-64",
-                                "IA-64 executables (branch instructions in 16-byte bundles)", z7_BranchConv_IA64_Enc,
-                                z7_BranchConv_IA64_Dec);
+                                "IA-64 executables (branch instructions in 16-byte bundles)",
+                                z7_BranchConv_IA64_Enc, z7_BranchConv_IA64_Dec);
     return f;
 }
 const BlockMethod& endian_swap() {

@@ -9,7 +9,9 @@ using namespace packer::archive;
 
 namespace {
 
-Digest256 digest_of(std::string_view s) { return Blake3::hash(as_bytes(s)); }
+Digest256 digest_of(std::string_view s) {
+    return Blake3::hash(as_bytes(s));
+}
 
 // A small but feature-complete index: two blocks, shared chunk, a derived
 // stream, every entry type, and every metadata record kind.
@@ -99,7 +101,8 @@ Index sample_index() {
     raw.size = 50;
     raw.stream = 1;
     x.entries = {dir, file, wtf, link, hard, fifo, raw};
-    x.mandatory_features = mandatory::shared_chunks | mandatory::derived_streams | mandatory::block_dependencies;
+    x.mandatory_features =
+        mandatory::shared_chunks | mandatory::derived_streams | mandatory::block_dependencies;
     return x;
 }
 
@@ -121,7 +124,8 @@ TEST(Format, HeaderRoundTripAndCorruption) {
     Header h;
     h.mandatory_features = mandatory::shared_chunks;
     h.optional_features = optional_feature::redundant_index;
-    for (int i = 0; i < 16; ++i) h.uuid[i] = static_cast<std::uint8_t>(i * 7);
+    for (int i = 0; i < 16; ++i)
+        h.uuid[i] = static_cast<std::uint8_t>(i * 7);
     const Bytes enc = encode_header(h);
     ASSERT_EQ(enc.size(), kHeaderSize);
     auto dec = decode_header(enc);
@@ -193,9 +197,12 @@ TEST(Format, CompactIndexImpliesSizesOffsetsAndDigests) {
     auto dec = decode_index_body(body);
     ASSERT_TRUE(dec.has_value()) << dec.error().message;
     ASSERT_EQ(dec->chunks.size(), x.chunks.size());
-    for (std::size_t i = 0; i < x.chunks.size(); ++i) EXPECT_EQ(dec->chunks[i].offset, x.chunks[i].offset) << i;
-    for (std::size_t i = 0; i < x.streams.size(); ++i) EXPECT_EQ(dec->streams[i].size, x.streams[i].size) << i;
-    for (std::size_t i = 0; i < x.entries.size(); ++i) EXPECT_EQ(dec->entries[i].size, x.entries[i].size) << i;
+    for (std::size_t i = 0; i < x.chunks.size(); ++i)
+        EXPECT_EQ(dec->chunks[i].offset, x.chunks[i].offset) << i;
+    for (std::size_t i = 0; i < x.streams.size(); ++i)
+        EXPECT_EQ(dec->streams[i].size, x.streams[i].size) << i;
+    for (std::size_t i = 0; i < x.entries.size(); ++i)
+        EXPECT_EQ(dec->entries[i].size, x.entries[i].size) << i;
     EXPECT_EQ(dec->entries[1].digest, x.entries[1].digest);
     EXPECT_EQ(dec->entries[2].digest, x.streams[3].digest);
     EXPECT_EQ(dec->entries[6].digest, x.chunks[2].digest);
@@ -304,7 +311,8 @@ TEST(Format, DependencyChainsAreBoundedInDepth) {
             b.raw_size = 10;
             b.decode_memory = 10;
             b.stages = {{{method_id::store, 1}, {0x00}, 10}};
-            if (i > 0) b.dependencies = {i - 1};
+            if (i > 0)
+                b.dependencies = {i - 1};
             x.blocks.push_back(b);
             x.chunks.push_back({i, 0, 10, digest_of("c")});
             StreamDesc s;
@@ -376,7 +384,8 @@ TEST(Format, RepeatedChunkRangesValidateInTimeOfTheirCount) {
     b.decode_memory = n;
     b.stages = {{{method_id::store, 1}, {0x00}, n}};
     x.blocks = {b};
-    for (std::uint64_t i = 0; i < n; ++i) x.chunks.push_back({0, i, 1, {}});
+    for (std::uint64_t i = 0; i < n; ++i)
+        x.chunks.push_back({0, i, 1, {}});
     StreamDesc s;
     s.size = n * n;
     s.chunks.assign(n, ChunkRange{0, n});

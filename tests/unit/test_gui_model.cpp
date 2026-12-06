@@ -2,29 +2,27 @@
 // handling, readiness checks, codec overrides, settings persistence, and the
 // full create -> open -> verify -> extract job cycle driven as the interface
 // thread drives it (start, then apply completion events in poll()).
-#include "gui/model.hpp"
-
-#include "archive_builders.hpp"
 #include "archive/reader.hpp"
+#include "archive_builders.hpp"
 #include "config/layout.hpp"
 #include "config/settings.hpp"
 #include "engine/content_map.hpp"
 #include "engine/selftest.hpp"
 #include "engine/verify.hpp"
+#include "gui/model.hpp"
 #include "transforms/transforms.hpp"
-
-#include <gtest/gtest.h>
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <atomic>
-#include <filesystem>
 #include <chrono>
-#include <thread>
-#include <functional>
+#include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
+#include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 #include <random>
+#include <thread>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -66,7 +64,8 @@ std::string get(const stdfs::path& p) {
 
 bool has_message(const Model& m, std::string_view needle, Level level) {
     for (const auto& msg : m.messages())
-        if (msg.level == level && msg.text.find(needle) != std::string::npos) return true;
+        if (msg.level == level && msg.text.find(needle) != std::string::npos)
+            return true;
     return false;
 }
 
@@ -163,7 +162,9 @@ TEST(GuiModel, CodecOverrideUsesOnlyThatCodecAndValidatesParameters) {
     EXPECT_TRUE(config::method_enabled(*p, "zstd"));
     // "store" stays enabled: it is the raw fallback for blocks that do not shrink.
     for (const auto& [key, c] : p->codecs)
-        if (key != "zstd" && key != "store") { EXPECT_FALSE(config::method_enabled(*p, key)) << key; }
+        if (key != "zstd" && key != "store") {
+            EXPECT_FALSE(config::method_enabled(*p, key)) << key;
+        }
     zstd[0] = 19;
     p = m.effective_profile();
     ASSERT_TRUE(p);
@@ -178,7 +179,9 @@ TEST(GuiModel, CodecOverrideUsesOnlyThatCodecAndValidatesParameters) {
     p = m.effective_profile();
     ASSERT_TRUE(p);
     for (const auto& [key, c] : p->codecs)
-        if (key != "store") { EXPECT_FALSE(config::method_enabled(*p, key)) << key; }
+        if (key != "store") {
+            EXPECT_FALSE(config::method_enabled(*p, key)) << key;
+        }
 }
 
 TEST(GuiModel, AlgorithmManagerListsSearchesAndGroupsEveryCodec) {
@@ -188,9 +191,11 @@ TEST(GuiModel, AlgorithmManagerListsSearchesAndGroupsEveryCodec) {
     // every registry codec except store.
     std::vector<std::string> unavailable;
     for (const auto& e : reg.methods()) {
-        if (e.info.kind != MethodKind::codec || e.info.key == "store") continue;
+        if (e.info.kind != MethodKind::codec || e.info.key == "store")
+            continue;
         ++codecs;
-        if (e.availability != Availability::available) unavailable.emplace_back(e.info.key);
+        if (e.availability != Availability::available)
+            unavailable.emplace_back(e.info.key);
     }
     const auto all = codec_keys("", CodecGroup::all);
     EXPECT_EQ(all.size(), codecs);
@@ -200,7 +205,8 @@ TEST(GuiModel, AlgorithmManagerListsSearchesAndGroupsEveryCodec) {
     EXPECT_EQ(m.codecs.size(), codecs);
     // A codec this build cannot run can never be enabled.
     m.set_codecs_enabled(unavailable, true);
-    for (const auto& k : unavailable) EXPECT_FALSE(m.codecs.at(k).enabled) << k;
+    for (const auto& k : unavailable)
+        EXPECT_FALSE(m.codecs.at(k).enabled) << k;
     EXPECT_TRUE(m.effective_profile().has_value());
     // Search covers key, display name, family, library, license, and use.
     EXPECT_EQ(codec_keys("ZSTANDARD", CodecGroup::all), std::vector<std::string>{"zstd"});
@@ -208,8 +214,10 @@ TEST(GuiModel, AlgorithmManagerListsSearchesAndGroupsEveryCodec) {
     EXPECT_EQ(codec_keys("0BSD", CodecGroup::all), (std::vector<std::string>{"lzma2", "lzma"}));
     EXPECT_TRUE(codec_keys("no such codec anywhere", CodecGroup::all).empty());
     // Groups come from registry metadata.
-    for (const auto& k : codec_keys("", CodecGroup::core)) EXPECT_EQ(reg.find(k)->info.tier, Tier::core) << k;
-    for (const auto& k : codec_keys("", CodecGroup::extended)) EXPECT_EQ(reg.find(k)->info.tier, Tier::extended) << k;
+    for (const auto& k : codec_keys("", CodecGroup::core))
+        EXPECT_EQ(reg.find(k)->info.tier, Tier::core) << k;
+    for (const auto& k : codec_keys("", CodecGroup::extended))
+        EXPECT_EQ(reg.find(k)->info.tier, Tier::extended) << k;
     const auto stable = codec_keys("", CodecGroup::stable_format);
     EXPECT_EQ(std::count(stable.begin(), stable.end(), "bsc"), 0); // libbsc's format is not frozen
     EXPECT_EQ(std::count(stable.begin(), stable.end(), "zstd"), 1);
@@ -239,7 +247,8 @@ TEST(GuiModel, AlgorithmManagerEditsTheProfileCodecSettings) {
     EXPECT_TRUE(m.codecs_modified());
     auto p = m.effective_profile();
     ASSERT_TRUE(p);
-    for (const auto& [key, c] : m.codecs) EXPECT_FALSE(config::method_enabled(*p, key)) << key;
+    for (const auto& [key, c] : m.codecs)
+        EXPECT_FALSE(config::method_enabled(*p, key)) << key;
     EXPECT_TRUE(m.create_readiness().ready()); // stores raw, which is valid
     m.set_codecs_enabled({"lzma2", "no-such-codec"}, true);
     p = m.effective_profile();
@@ -259,7 +268,8 @@ TEST(GuiModel, AlgorithmManagerEditsTheProfileCodecSettings) {
     m.poll();
     ASSERT_TRUE(m.last_create());
     ASSERT_EQ(m.last_create()->methods.size(), 1u);
-    EXPECT_EQ(m.last_create()->methods.front().rfind("lzma2(preset=2", 0), 0u) << m.last_create()->methods.front();
+    EXPECT_EQ(m.last_create()->methods.front().rfind("lzma2(preset=2", 0), 0u)
+        << m.last_create()->methods.front();
     // Choosing another profile, or reverting, discards the edits.
     m.reset_codecs();
     EXPECT_FALSE(m.codecs_modified());
@@ -272,20 +282,23 @@ TEST(GuiModel, AlgorithmManagerEditsTheProfileCodecSettings) {
 TEST(GuiModel, TransformationManagerEditsFiltersAndStreamTransforms) {
     TempDir t;
     stdfs::create_directories(t / "data");
-    stdfs::copy_file(stdfs::path(PACKER_TEST_SOURCE_DIR) / "tests/data/jpeg/progressive.jpg", t / "data/photo.jpg");
+    stdfs::copy_file(stdfs::path(PACKER_TEST_SOURCE_DIR) / "tests/data/jpeg/progressive.jpg",
+                     t / "data/photo.jpg");
     Model m(t / "cfg");
     m.add_inputs({t / "data"});
     m.wait_idle();
     m.output = t / "out.pkra";
     // One entry per filter and stream transform, starting as the profile's settings.
     std::vector<std::string> keys;
-    for (const auto& [k, on] : m.transforms) keys.push_back(k);
+    for (const auto& [k, on] : m.transforms)
+        keys.push_back(k);
     auto expected = transform_keys();
     std::sort(expected.begin(), expected.end());
     EXPECT_EQ(keys, expected);
     auto base = m.effective_profile();
     ASSERT_TRUE(base);
-    for (const auto& [k, on] : m.transforms) EXPECT_EQ(on, config::method_enabled(*base, k)) << k;
+    for (const auto& [k, on] : m.transforms)
+        EXPECT_EQ(on, config::method_enabled(*base, k)) << k;
     EXPECT_TRUE(m.transforms.at("jpeg-brunsli"));
     EXPECT_TRUE(m.transforms.at("bcj-x86"));
     EXPECT_FALSE(m.transforms_modified());
@@ -358,7 +371,8 @@ TEST(GuiModel, TransformationManagerEditsFiltersAndStreamTransforms) {
     // The Section 15.4 list names only methods the registry knows.
     EXPECT_EQ(transform_categories().size(), 16u);
     for (const auto& c : transform_categories()) {
-        for (const auto k : c.methods) EXPECT_NE(Registry::instance().find(k), nullptr) << c.name << ": " << k;
+        for (const auto k : c.methods)
+            EXPECT_NE(Registry::instance().find(k), nullptr) << c.name << ": " << k;
         bool available = false;
         for (const auto k : c.methods)
             available = available || Registry::instance().find(k)->availability == Availability::available;
@@ -400,7 +414,8 @@ TEST(GuiModel, CreateOpenVerifyExtractCycle) {
     // Selective extraction of one file.
     m.extract_options.destination = t / "out-one";
     EXPECT_FALSE(m.start_extract(true)); // nothing selected
-    for (std::size_t i = 0; i < m.entries().size(); ++i) m.selected[i] = m.entries()[i].path == "data/sub/c.bin";
+    for (std::size_t i = 0; i < m.entries().size(); ++i)
+        m.selected[i] = m.entries()[i].path == "data/sub/c.bin";
     ASSERT_TRUE(m.start_extract(true));
     m.wait_idle();
     ASSERT_TRUE(m.last_extract());
@@ -434,10 +449,12 @@ TEST(GuiModel, CreateOpenVerifyExtractCycle) {
 TEST(GuiModel, ExplorerTreeDetailsAndDamagedEntries) {
     TempDir t;
     std::string text;
-    for (int i = 0; i < 5000; ++i) text += "line " + std::to_string(i) + " of a\n";
+    for (int i = 0; i < 5000; ++i)
+        text += "line " + std::to_string(i) + " of a\n";
     std::mt19937 rng(9);
     std::string noise(70000, '\0');
-    for (auto& c : noise) c = static_cast<char>(rng());
+    for (auto& c : noise)
+        c = static_cast<char>(rng());
     put(t / "in/a.txt", text);
     put(t / "in/Sub/copy.txt", text);
     put(t / "in/Sub/deeper/b.bin", noise);
@@ -456,7 +473,8 @@ TEST(GuiModel, ExplorerTreeDetailsAndDamagedEntries) {
     const auto& es = m.entries();
     auto find = [&](std::string_view path) {
         for (std::size_t i = 0; i < es.size(); ++i)
-            if (es[i].path == path) return i;
+            if (es[i].path == path)
+                return i;
         ADD_FAILURE() << path;
         return std::size_t{0};
     };
@@ -480,10 +498,13 @@ TEST(GuiModel, ExplorerTreeDetailsAndDamagedEntries) {
     {
         auto r = archive::ArchiveReader::open(t / "x.pkra");
         ASSERT_TRUE(r);
-        for (const auto& blk : r->index().blocks) blocks += blk.stored_size;
+        for (const auto& blk : r->index().blocks)
+            blocks += blk.stored_size;
     }
-    EXPECT_NEAR(static_cast<double>(es[in].stored + m.unattributed_bytes()), static_cast<double>(blocks), 7.0);
-    EXPECT_NEAR(static_cast<double>(es[a].stored), static_cast<double>(es[copy].stored), 1.0); // one stream, shared
+    EXPECT_NEAR(static_cast<double>(es[in].stored + m.unattributed_bytes()), static_cast<double>(blocks),
+                7.0);
+    EXPECT_NEAR(static_cast<double>(es[a].stored), static_cast<double>(es[copy].stored),
+                1.0); // one stream, shared
     EXPECT_GE(es[b].stored, noise.size() / 2);
     EXPECT_NE(es[b].codecs, "-");
     EXPECT_EQ(es[empty].codecs, "-");
@@ -511,11 +532,14 @@ TEST(GuiModel, ExplorerTreeDetailsAndDamagedEntries) {
         const auto& x = r->index();
         ASSERT_GE(x.blocks.size(), 2u);
         std::vector<std::uint64_t> order(x.blocks.size());
-        for (std::uint64_t i = 0; i < order.size(); ++i) order[i] = i;
-        std::sort(order.begin(), order.end(), [&](auto p, auto q) { return x.blocks[p].offset < x.blocks[q].offset; });
+        for (std::uint64_t i = 0; i < order.size(); ++i)
+            order[i] = i;
+        std::sort(order.begin(), order.end(),
+                  [&](auto p, auto q) { return x.blocks[p].offset < x.blocks[q].offset; });
         flip = x.blocks[order[1]].offset - 1;
         const engine::ContentMap map(x);
-        for (const auto e : map.affected_entries({order[0]})) expected.push_back(engine::entry_display_path(x, e));
+        for (const auto e : map.affected_entries({order[0]}))
+            expected.push_back(engine::entry_display_path(x, e));
     }
     ASSERT_FALSE(expected.empty());
     {
@@ -542,14 +566,16 @@ TEST(GuiModel, ExplorerTreeDetailsAndDamagedEntries) {
     ASSERT_TRUE(m.start_verify(false));
     m.wait_idle();
     EXPECT_EQ(m.problem_entries(), expected.size());
-    for (const auto& p : expected) EXPECT_FALSE(es[find(p)].problem.empty()) << p;
+    for (const auto& p : expected)
+        EXPECT_FALSE(es[find(p)].problem.empty()) << p;
 
     // Opening an archive again starts without marks.
     m.open_archive(t / "x.pkra");
     m.wait_idle();
     EXPECT_NE(m.archive_generation(), generation);
     EXPECT_EQ(m.problem_entries(), 0u);
-    for (const auto& row : m.entries()) EXPECT_EQ(row.problems, 0u);
+    for (const auto& row : m.entries())
+        EXPECT_EQ(row.problems, 0u);
 }
 
 // D-0051: the GUI's verification warns about a damaged index copy.
@@ -569,7 +595,8 @@ TEST(GuiModel, VerifyWarnsAboutADamagedIndexCopy) {
     }
     ASSERT_GT(b.size(), 64u);
     std::uint64_t copy = 0; // trailer field secondary_index_offset (format Section 11)
-    for (std::size_t k = 8; k-- > 0;) copy = (copy << 8) | static_cast<unsigned char>(b[b.size() - 64 + 16 + k]);
+    for (std::size_t k = 8; k-- > 0;)
+        copy = (copy << 8) | static_cast<unsigned char>(b[b.size() - 64 + 16 + k]);
     ASSERT_NE(copy, 0u);
     b[static_cast<std::size_t>(copy) + 50] ^= 0x01;
     {
@@ -614,8 +641,9 @@ TEST(GuiModel, PolicyRulesInheritOverrideExplainAndReportExclusions) {
     EXPECT_TRUE(has(tmp, "rule 3 (*.tmp -> exclude, from profile 'Base rules'): applies (inclusion)"));
     EXPECT_TRUE(has(tmp, "outcome: excluded from the archive"));
     const auto keep = m.explain_rules("data/build/keep.txt", false);
-    EXPECT_TRUE(has(keep, "rule 1 (dir:build -> exclude): overridden: rule 2 (path:data/build/keep* -> include, "
-                          "priority 5) decides the inclusion first"));
+    EXPECT_TRUE(has(keep,
+                    "rule 1 (dir:build -> exclude): overridden: rule 2 (path:data/build/keep* -> include, "
+                    "priority 5) decides the inclusion first"));
     EXPECT_TRUE(has(keep, "inclusion: archived"));
 
     // A per-format override is a rule of the highest priority.
@@ -659,7 +687,8 @@ TEST(GuiModel, PolicyRulesInheritOverrideExplainAndReportExclusions) {
     m.update_settings(s);
     ASSERT_TRUE(m.export_report(m.history().back().id, t / "no-names.json"));
     const std::string shared = get(t / "no-names.json");
-    for (const std::string& leak : {std::string("x.tmp"), std::string("data/build"), t.path().filename().string()})
+    for (const std::string& leak :
+         {std::string("x.tmp"), std::string("data/build"), t.path().filename().string()})
         EXPECT_EQ(shared.find(leak), std::string::npos) << leak;
     const auto sj = nlohmann::json::parse(shared);
     ASSERT_EQ(sj.at("excluded").size(), 2u);
@@ -709,7 +738,8 @@ TEST(GuiModel, BenchmarkComparesCandidatesInTheQueueSortsFiltersAndExports) {
     ASSERT_TRUE(m.last_bench());
     const auto& r = *m.last_bench();
     ASSERT_EQ(r.results.size(), 5u);
-    for (const auto& x : r.results) EXPECT_TRUE(x.ok()) << x.label << ": " << x.error << x.round_trip_note;
+    for (const auto& x : r.results)
+        EXPECT_TRUE(x.ok()) << x.label << ": " << x.error << x.round_trip_note;
     EXPECT_EQ(r.notes, std::vector<std::string>{"delta coding: already off in Balanced"});
     ASSERT_FALSE(m.history().empty());
     const auto& h = m.history().back();
@@ -723,7 +753,8 @@ TEST(GuiModel, BenchmarkComparesCandidatesInTheQueueSortsFiltersAndExports) {
     constexpr unsigned all = 7;
     auto labels = [&](const std::vector<std::size_t>& rows) {
         std::vector<std::string> v;
-        for (auto i : rows) v.push_back(r.results[i].label);
+        for (auto i : rows)
+            v.push_back(r.results[i].label);
         return v;
     };
     const auto by_size = bench_rows(r, "", all, BenchColumn::archive, true);
@@ -732,11 +763,13 @@ TEST(GuiModel, BenchmarkComparesCandidatesInTheQueueSortsFiltersAndExports) {
     for (std::size_t i = 1; i < by_size.size(); ++i)
         EXPECT_LE(r.results[by_size[i - 1]].archive_bytes.mean, r.results[by_size[i]].archive_bytes.mean);
     EXPECT_EQ(r.results[bench_rows(r, "", all, BenchColumn::archive, false).front()].label, "store");
-    EXPECT_EQ(labels(bench_rows(r, "ZSTD", all, BenchColumn::archive, true)), std::vector<std::string>{"zstd level=3"});
-    EXPECT_EQ(labels(bench_rows(r, "", 1u << 1, BenchColumn::archive, true)), std::vector<std::string>{"profile Quick"});
+    EXPECT_EQ(labels(bench_rows(r, "ZSTD", all, BenchColumn::archive, true)),
+              std::vector<std::string>{"zstd level=3"});
+    EXPECT_EQ(labels(bench_rows(r, "", 1u << 1, BenchColumn::archive, true)),
+              std::vector<std::string>{"profile Quick"});
     EXPECT_EQ(labels(bench_rows(r, "", all, BenchColumn::candidate, true)),
-              (std::vector<std::string>{"Balanced (reference)", "Balanced without deduplication", "profile Quick",
-                                        "store", "zstd level=3"}));
+              (std::vector<std::string>{"Balanced (reference)", "Balanced without deduplication",
+                                        "profile Quick", "store", "zstd level=3"}));
     EXPECT_EQ(labels(bench_rows(r, "", 1u << 2, BenchColumn::kind, true)).size(), 2u);
     EXPECT_DOUBLE_EQ(bench_value(r.results[0], BenchColumn::ratio), r.results[0].ratio);
 
@@ -786,7 +819,8 @@ TEST(GuiModel, JobQueuePrioritiesLimitsHistoryRetryResumeAndReports) {
         a_id = q[1].id;
         b_id = q[0].id;
         c_id = q[2].id;
-        for (const auto& j : q) EXPECT_EQ(j.state, JobState::queued);
+        for (const auto& j : q)
+            EXPECT_EQ(j.state, JobState::queued);
         EXPECT_FALSE(m.status().kind != JobKind::none);
         EXPECT_TRUE(m.set_priority(a_id, 9));
         EXPECT_EQ(m.jobs()[0].id, a_id);
@@ -920,7 +954,8 @@ TEST(GuiModel, JobQueuePrioritiesLimitsHistoryRetryResumeAndReports) {
 TEST(GuiModel, MonitorPausesJobsAndSamplesThroughputAndStatistics) {
     TempDir t;
     std::string big;
-    for (int i = 0; i < 400000; ++i) big += "record " + std::to_string(i) + "\n";
+    for (int i = 0; i < 400000; ++i)
+        big += "record " + std::to_string(i) + "\n";
     put(t / "data" / "big.txt", big);
     Model m(t / "cfg");
     m.add_inputs({t / "data"});
@@ -931,7 +966,7 @@ TEST(GuiModel, MonitorPausesJobsAndSamplesThroughputAndStatistics) {
     m.pause_queue(true);
     ASSERT_TRUE(m.start_create(false));
     const std::uint64_t id = m.jobs().at(0).id;
-    ASSERT_TRUE(m.pause_job(id, true)); // holds at its first safe point once started
+    ASSERT_TRUE(m.pause_job(id, true));        // holds at its first safe point once started
     EXPECT_FALSE(m.pause_job(id + 100, true)); // no such job
     m.pause_queue(false);
     auto wait_for = [&](const std::function<bool()>& pred) {
@@ -991,7 +1026,8 @@ TEST(GuiModel, MonitorPausesJobsAndSamplesThroughputAndStatistics) {
     }
     m.sample_monitor(t_s += 0.05, 1000, 50.0);
     decompressed = 0;
-    for (const auto& x : m.monitor()) decompressed += x.decompress_bps * 0.05;
+    for (const auto& x : m.monitor())
+        decompressed += x.decompress_bps * 0.05;
     EXPECT_NEAR(decompressed, static_cast<double>(big.size()), 1.0);
     EXPECT_EQ(m.job_statistics()->kind, JobKind::extract);
 
@@ -1009,7 +1045,8 @@ TEST(GuiModel, MonitorPausesJobsAndSamplesThroughputAndStatistics) {
     EXPECT_FALSE(stdfs::exists(t / "b.pkra"));
 
     // The sample buffer is bounded.
-    for (std::size_t i = 0; i < Model::kMonitorSamples + 50; ++i) m.sample_monitor(t_s += 0.5, 1, 0);
+    for (std::size_t i = 0; i < Model::kMonitorSamples + 50; ++i)
+        m.sample_monitor(t_s += 0.5, 1, 0);
     EXPECT_EQ(m.monitor().size(), Model::kMonitorSamples);
 }
 
@@ -1027,8 +1064,8 @@ TEST(GuiModel, NestedDecompositionIsReportedAndShownInTheArchive) {
     // transform one level deeper, and the opened archive shows the tree.
     TempDir t;
     const std::string jpg = get(stdfs::path(PACKER_TEST_SOURCE_DIR) / "tests/data/jpeg/baseline-444.jpg");
-    const Bytes tar = testdata::tar_file({{"photo.jpg", Bytes(jpg.begin(), jpg.end())},
-                                          {"notes.txt", Bytes(4000, 'n')}});
+    const Bytes tar =
+        testdata::tar_file({{"photo.jpg", Bytes(jpg.begin(), jpg.end())}, {"notes.txt", Bytes(4000, 'n')}});
     put(t / "data/bundle.tar", std::string(tar.begin(), tar.end()));
     Model m(t / "cfg");
     m.add_inputs({t / "data"});
@@ -1090,7 +1127,8 @@ TEST(GuiModel, TuningPresetsAndResetFollowTheSelectedProfile) {
     m.tuning.solid.block_mib = 2048;
     const auto issues = m.tuning_issues();
     auto has = [&](std::string_view path, config::Severity s) {
-        return std::any_of(issues.begin(), issues.end(), [&](const auto& i) { return i.path == path && i.severity == s; });
+        return std::any_of(issues.begin(), issues.end(),
+                           [&](const auto& i) { return i.path == path && i.severity == s; });
     };
     EXPECT_TRUE(has("resources.max_memory_mib", config::Severity::error));
     EXPECT_TRUE(has("resources.max_nesting_depth", config::Severity::error));
@@ -1147,7 +1185,8 @@ TEST(GuiModel, AnalyzeComparesProfilesAndFormatOverridesRouteLanes) {
     const auto& e = m.last_analysis()->estimates.front();
     EXPECT_EQ(e.profile, "Balanced (working)");
     const std::string lane = "rule 1 (type:" + fmt + " -> store)";
-    EXPECT_TRUE(std::any_of(e.lanes.begin(), e.lanes.end(), [&](const auto& l) { return l.lane == lane; })) << lane;
+    EXPECT_TRUE(std::any_of(e.lanes.begin(), e.lanes.end(), [&](const auto& l) { return l.lane == lane; }))
+        << lane;
     EXPECT_FALSE(m.analysis_stale());
     m.sample_mib = 1;
     EXPECT_TRUE(m.analysis_stale());
@@ -1186,7 +1225,8 @@ TEST(GuiModel, ProfileManagerSavesDuplicatesRenamesDeletesImportsAndExports) {
         EXPECT_FALSE(m.rename_profile("Balanced", "B2")); // built-ins have no file
 
         const auto diff = config::diff_profiles(*m.find_profile("Ours"), *m.find_profile("Balanced"));
-        auto it = std::find_if(diff.begin(), diff.end(), [](const auto& d) { return d.path == "solid.block_mib"; });
+        auto it =
+            std::find_if(diff.begin(), diff.end(), [](const auto& d) { return d.path == "solid.block_mib"; });
         ASSERT_NE(it, diff.end());
         EXPECT_EQ(it->a, "9");
 
@@ -1309,7 +1349,8 @@ TEST(GuiModel, DashboardSummarizesInputsSettingsJobsAndSizes) {
     Model m(t / "cfg");
     const auto budget = [](const Dashboard& d, std::string_view label) {
         for (const auto& [l, v] : d.budgets)
-            if (l == label) return v;
+            if (l == label)
+                return v;
         return std::string("(missing)");
     };
     {
@@ -1354,7 +1395,8 @@ TEST(GuiModel, DashboardSummarizesInputsSettingsJobsAndSizes) {
         EXPECT_LE(d.estimate_expected, d.estimate_high);
         EXPECT_FALSE(d.estimate_confidence.empty());
         ASSERT_FALSE(d.formats.empty());
-        for (std::size_t i = 1; i < d.formats.size(); ++i) EXPECT_GE(d.formats[i - 1].second, d.formats[i].second);
+        for (std::size_t i = 1; i < d.formats.size(); ++i)
+            EXPECT_GE(d.formats[i - 1].second, d.formats[i].second);
     }
     m.threads = 2; // the settings changed since the estimate
     EXPECT_TRUE(m.dashboard().estimate_stale);
@@ -1479,7 +1521,8 @@ TEST(GuiModel, TheJobQueueRefusesJobsBeyondItsLimit) {
     {
         Model m(t / "cfg");
         m.pause_queue(true);
-        for (std::size_t i = 0; i < Model::kMaxJobs; ++i) m.start_selftest();
+        for (std::size_t i = 0; i < Model::kMaxJobs; ++i)
+            m.start_selftest();
         EXPECT_EQ(m.jobs().size(), Model::kMaxJobs);
         m.start_selftest();
         EXPECT_EQ(m.jobs().size(), Model::kMaxJobs);
@@ -1535,8 +1578,12 @@ TEST(GuiModel, SettingsCeilingsLimitJobsAndTheTempFolderHoldsBenchmarkFiles) {
     {
         const Dashboard d = m.dashboard();
         for (const auto& [label, value] : d.budgets) {
-            if (label == "Threads") { EXPECT_EQ(value, "2"); }
-            if (label == "Memory") { EXPECT_EQ(value, "512.00 MiB"); }
+            if (label == "Threads") {
+                EXPECT_EQ(value, "2");
+            }
+            if (label == "Memory") {
+                EXPECT_EQ(value, "512.00 MiB");
+            }
         }
     }
     // Saving the working settings keeps the profile's own limits.
@@ -1575,7 +1622,8 @@ TEST(GuiModel, SettingsCeilingsLimitJobsAndTheTempFolderHoldsBenchmarkFiles) {
     }
     ASSERT_TRUE(m.job_status(id).paused);
     std::vector<std::string> names;
-    for (const auto& e : stdfs::directory_iterator(t / "work")) names.push_back(e.path().filename().string());
+    for (const auto& e : stdfs::directory_iterator(t / "work"))
+        names.push_back(e.path().filename().string());
     ASSERT_EQ(names.size(), 1u);
     EXPECT_EQ(names[0].rfind("packer-bench-", 0), 0u);
     ASSERT_TRUE(m.pause_job(id, false));
@@ -1595,7 +1643,8 @@ TEST(GuiLayout, SavedLayoutsRoundTripAndBadOnesAreSetAside) {
     EXPECT_TRUE(none.ini.empty());
     EXPECT_TRUE(none.notice.empty());
 
-    const std::string ini = "[Window][Archive]\nPos=8,8\nSize=300,200\n\n[Docking][Data]\nDockSpace ID=0x1 Pos=0,0\n";
+    const std::string ini =
+        "[Window][Archive]\nPos=8,8\nSize=300,200\n\n[Docking][Data]\nDockSpace ID=0x1 Pos=0,0\n";
     ASSERT_TRUE(save_layout(file, ini));
     EXPECT_EQ(get(file).rfind(std::string(kLayoutHeader) + "\n", 0), 0u);
     auto good = load_layout(file);
@@ -1610,9 +1659,9 @@ TEST(GuiLayout, SavedLayoutsRoundTripAndBadOnesAreSetAside) {
     EXPECT_FALSE(stdfs::exists(file));
     EXPECT_EQ(get(t / "gui-layout.ini.unreadable-1"), ini);
 
-    for (const std::string& body : {std::string("[Window][A]\nPos=1,1\n"),               // no docking section
-                                   std::string("[Docking][Data]\nnot a setting\n"),      // not key=value
-                                   std::string("[Docking][Data]\n\x01\0\xff\xfe", 20)}) { // binary
+    for (const std::string& body : {std::string("[Window][A]\nPos=1,1\n"),           // no docking section
+                                    std::string("[Docking][Data]\nnot a setting\n"), // not key=value
+                                    std::string("[Docking][Data]\n\x01\0\xff\xfe", 20)}) { // binary
         put(file, std::string(kLayoutHeader) + "\n" + body);
         auto bad = load_layout(file);
         EXPECT_TRUE(bad.ini.empty());
@@ -1646,14 +1695,17 @@ TEST(GuiModel, DiagnosticLogRotatesAndFollowsTheLoggingLevel) {
         EXPECT_TRUE(has_message(m, "an info line", Level::info)); // the viewer has every message
         EXPECT_TRUE(has_message(m, "a debug line", Level::debug));
         // 200 lines of about 520 bytes: about 100 KiB through 16 KiB files.
-        for (int i = 0; i < 200; ++i) m.message(Level::warning, std::format("line {:03} {}", i, std::string(500, 'x')));
+        for (int i = 0; i < 200; ++i)
+            m.message(Level::warning, std::format("line {:03} {}", i, std::string(500, 'x')));
         for (unsigned n = 0; n < 3; ++n) {
-            ASSERT_TRUE(stdfs::exists(t / "cfg" / "logs" / (n ? std::format("packer-gui.{}.log", n) : "packer-gui.log")));
-            EXPECT_LE(stdfs::file_size(t / "cfg" / "logs" / (n ? std::format("packer-gui.{}.log", n) : "packer-gui.log")),
+            ASSERT_TRUE(stdfs::exists(t / "cfg" / "logs" /
+                                      (n ? std::format("packer-gui.{}.log", n) : "packer-gui.log")));
+            EXPECT_LE(stdfs::file_size(t / "cfg" / "logs" /
+                                       (n ? std::format("packer-gui.{}.log", n) : "packer-gui.log")),
                       16u << 10);
         }
         EXPECT_FALSE(stdfs::exists(t / "cfg" / "logs" / "packer-gui.3.log"));
-        EXPECT_NE(get(m.log_file()).find("line 199 "), std::string::npos);  // newest in the current file
+        EXPECT_NE(get(m.log_file()).find("line 199 "), std::string::npos); // newest in the current file
         EXPECT_EQ(get(m.log_file()).find("line 000 "), std::string::npos);
         EXPECT_NE(get(t / "cfg" / "logs" / "packer-gui.1.log").find("line "), std::string::npos);
         // Debug level: job events are written.
@@ -1669,7 +1721,8 @@ TEST(GuiModel, DiagnosticLogRotatesAndFollowsTheLoggingLevel) {
         EXPECT_NE(dbg.find(" debug   Job "), std::string::npos);
         EXPECT_NE(dbg.find("stages: "), std::string::npos);
         // One file kept: the older ones are removed at the next rotation.
-        for (int i = 0; i < 40; ++i) m.message(Level::warning, std::string(500, 'y'));
+        for (int i = 0; i < 40; ++i)
+            m.message(Level::warning, std::string(500, 'y'));
         EXPECT_FALSE(stdfs::exists(t / "cfg" / "logs" / "packer-gui.1.log"));
         EXPECT_FALSE(stdfs::exists(t / "cfg" / "logs" / "packer-gui.2.log"));
         s.logging.max_file_kib = 1024; // no rotation below
@@ -1712,13 +1765,15 @@ TEST(GuiModel, ContentFidelityReencodesPngsAndReportsThem) {
     const Bytes img = engine::png_unfilter_median_input();
     const Bytes ihdr = engine::png_unfilter_median_header();
     auto put_be32 = [](Bytes& b, std::uint32_t v) {
-        for (int s = 24; s >= 0; s -= 8) b.push_back(static_cast<std::uint8_t>(v >> s));
+        for (int s = 24; s >= 0; s -= 8)
+            b.push_back(static_cast<std::uint8_t>(v >> s));
     };
     auto crc32_ieee = [](ByteSpan d) {
         std::uint32_t c = 0xFFFFFFFFu;
         for (const std::uint8_t x : d) {
             c ^= x;
-            for (int b = 0; b < 8; ++b) c = (c >> 1) ^ ((c & 1u) ? 0xEDB88320u : 0u);
+            for (int b = 0; b < 8; ++b)
+                c = (c >> 1) ^ ((c & 1u) ? 0xEDB88320u : 0u);
         }
         return ~c;
     };
@@ -1739,9 +1794,13 @@ TEST(GuiModel, ContentFidelityReencodesPngsAndReportsThem) {
     };
     const auto len = static_cast<std::uint16_t>(img.size());
     const auto nlen = static_cast<std::uint16_t>(~len);
-    Bytes z{0x78, 0x01, 0x01,
-            static_cast<std::uint8_t>(len & 0xFF), static_cast<std::uint8_t>(len >> 8),
-            static_cast<std::uint8_t>(nlen & 0xFF), static_cast<std::uint8_t>(nlen >> 8)};
+    Bytes z{0x78,
+            0x01,
+            0x01,
+            static_cast<std::uint8_t>(len & 0xFF),
+            static_cast<std::uint8_t>(len >> 8),
+            static_cast<std::uint8_t>(nlen & 0xFF),
+            static_cast<std::uint8_t>(nlen >> 8)};
     z.insert(z.end(), img.begin(), img.end());
     put_be32(z, adler(img));
     Bytes png{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
@@ -1768,7 +1827,8 @@ TEST(GuiModel, ContentFidelityReencodesPngsAndReportsThem) {
     ASSERT_TRUE(det);
     bool origin_shown = false;
     for (const auto& [k, v] : det->metadata)
-        if (k == "re-encoded" && v.find("PNG image data deflated again") != std::string::npos) origin_shown = true;
+        if (k == "re-encoded" && v.find("PNG image data deflated again") != std::string::npos)
+            origin_shown = true;
     EXPECT_TRUE(origin_shown);
 
     m.extract_options.destination = t / "out";

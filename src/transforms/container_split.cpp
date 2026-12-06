@@ -7,11 +7,10 @@
 // (docs/format/methods.md "container-split"). The inverse only interleaves,
 // so the format depends on no container parser.
 
-#include "transforms/transforms.hpp"
-
 #include "core/checked.hpp"
 #include "core/serialize.hpp"
 #include "registry/method_ids.hpp"
+#include "transforms/transforms.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -31,8 +30,12 @@ std::uint32_t le16(ByteSpan b, std::uint64_t at) {
 std::uint32_t be16(ByteSpan b, std::uint64_t at) {
     return (std::uint32_t{b[static_cast<std::size_t>(at)]} << 8) | b[static_cast<std::size_t>(at + 1)];
 }
-std::uint32_t le32(ByteSpan b, std::uint64_t at) { return le16(b, at) | (le16(b, at + 2) << 16); }
-std::uint32_t be32(ByteSpan b, std::uint64_t at) { return (be16(b, at) << 16) | be16(b, at + 2); }
+std::uint32_t le32(ByteSpan b, std::uint64_t at) {
+    return le16(b, at) | (le16(b, at + 2) << 16);
+}
+std::uint32_t be32(ByteSpan b, std::uint64_t at) {
+    return (be16(b, at) << 16) | be16(b, at + 2);
+}
 std::uint64_t le64(ByteSpan b, std::uint64_t at) {
     return std::uint64_t{le32(b, at)} | (std::uint64_t{le32(b, at + 4)} << 32);
 }
@@ -43,38 +46,45 @@ std::vector<Piece> sort_disjoint(std::vector<Piece> pieces) {
     });
     std::vector<Piece> out;
     for (const auto& pc : pieces)
-        if (out.empty() || pc.offset >= out.back().offset + out.back().length) out.push_back(pc);
+        if (out.empty() || pc.offset >= out.back().offset + out.back().length)
+            out.push_back(pc);
     return out;
 }
 
 // TAR: octal (or base-256) numeric field.
 std::optional<std::uint64_t> tar_number(ByteSpan f) {
     if (f[0] & 0x80) {
-        if (f[0] != 0x80) return std::nullopt; // negative or too large
+        if (f[0] != 0x80)
+            return std::nullopt; // negative or too large
         std::uint64_t v = 0;
         for (std::size_t i = 1; i < f.size(); ++i) {
-            if (v >> 56) return std::nullopt;
+            if (v >> 56)
+                return std::nullopt;
             v = (v << 8) | f[i];
         }
         return v;
     }
     std::uint64_t v = 0;
     std::size_t i = 0;
-    while (i < f.size() && f[i] == ' ') ++i;
+    while (i < f.size() && f[i] == ' ')
+        ++i;
     bool any = false;
     for (; i < f.size() && f[i] >= '0' && f[i] <= '7'; ++i) {
-        if (v >> 60) return std::nullopt;
+        if (v >> 60)
+            return std::nullopt;
         v = v * 8 + (f[i] - '0');
         any = true;
     }
     for (; i < f.size(); ++i)
-        if (f[i] != ' ' && f[i] != 0) return std::nullopt;
+        if (f[i] != ' ' && f[i] != 0)
+            return std::nullopt;
     return any ? std::optional<std::uint64_t>(v) : std::nullopt;
 }
 
 bool tar_header_ok(ByteSpan h) {
     const auto stored = tar_number(h.subspan(148, 8));
-    if (!stored) return false;
+    if (!stored)
+        return false;
     std::uint64_t u = 0;
     std::int64_t s = 0;
     for (std::size_t i = 0; i < 512; ++i) {
@@ -93,13 +103,16 @@ std::optional<std::uint64_t> parse_pax_size(ByteSpan pax) {
         std::uint64_t rec_len = 0;
         std::size_t p = pos;
         while (p < pax.size() && pax[p] >= '0' && pax[p] <= '9') {
-            if (rec_len > pax.size()) return found;
+            if (rec_len > pax.size())
+                return found;
             rec_len = rec_len * 10 + (pax[p] - '0');
             ++p;
         }
-        if (rec_len < 5 || p == pos || p >= pax.size() || pax[p] != ' ' || rec_len > pax.size() - pos) break;
+        if (rec_len < 5 || p == pos || p >= pax.size() || pax[p] != ' ' || rec_len > pax.size() - pos)
+            break;
         const std::size_t end = pos + static_cast<std::size_t>(rec_len);
-        if (pax[end - 1] != '\n') break;
+        if (pax[end - 1] != '\n')
+            break;
         ++p; // skip ' '
         if (end - p > 6 && std::memcmp(pax.data() + p, "size=", 5) == 0) {
             p += 5;
@@ -112,7 +125,8 @@ std::optional<std::uint64_t> parse_pax_size(ByteSpan pax) {
                 }
                 val = val * 10 + (pax[p] - '0');
             }
-            if (ok) found = val;
+            if (ok)
+                found = val;
         }
         pos = end;
     }
@@ -127,37 +141,51 @@ std::optional<ContainerLayout> tar_layout(ByteSpan in) {
     std::optional<std::uint64_t> next_pax_size;
     while (pos + 512 <= in.size()) {
         const ByteSpan h = in.subspan(static_cast<std::size_t>(pos), 512);
-        if (std::all_of(h.begin(), h.end(), [](std::uint8_t c) { return c == 0; })) break; // end of archive
-        if (!tar_header_ok(h)) break;
+        if (std::all_of(h.begin(), h.end(), [](std::uint8_t c) { return c == 0; }))
+            break; // end of archive
+        if (!tar_header_ok(h))
+            break;
         const auto hdr_size = tar_number(h.subspan(124, 12));
-        if (!hdr_size) break;
+        if (!hdr_size)
+            break;
         const std::uint8_t type = h[156];
         const std::uint64_t data = pos + 512;
         if (type == 'x' || type == 'g' || type == 'L' || type == 'K') {
             const std::uint64_t blocks = (*hdr_size + 511) / 512 * 512;
-            if (*hdr_size > in.size() || blocks > in.size() - data) break;
+            if (*hdr_size > in.size() || blocks > in.size() - data)
+                break;
             if (type == 'x' || type == 'g') {
-                const auto ov = parse_pax_size(in.subspan(static_cast<std::size_t>(data), static_cast<std::size_t>(*hdr_size)));
-                if (type == 'x') next_pax_size = ov;
-                else if (ov) global_pax_size = ov;
+                const auto ov = parse_pax_size(
+                    in.subspan(static_cast<std::size_t>(data), static_cast<std::size_t>(*hdr_size)));
+                if (type == 'x')
+                    next_pax_size = ov;
+                else if (ov)
+                    global_pax_size = ov;
             }
             pos = data + blocks;
             continue;
         }
-        const std::uint64_t size = next_pax_size ? *next_pax_size : global_pax_size ? *global_pax_size : *hdr_size;
+        const std::uint64_t size = next_pax_size     ? *next_pax_size
+                                   : global_pax_size ? *global_pax_size
+                                                     : *hdr_size;
         next_pax_size.reset();
-        if (size > (~0ull - 511)) break;
+        if (size > (~0ull - 511))
+            break;
         const std::uint64_t blocks = (size + 511) / 512 * 512;
-        if (size > in.size() || blocks > in.size() - data) break;
-        if ((type == '0' || type == 0 || type == '7') && size >= kMinPiece) l.pieces.push_back({data, size});
+        if (size > in.size() || blocks > in.size() - data)
+            break;
+        if ((type == '0' || type == 0 || type == '7') && size >= kMinPiece)
+            l.pieces.push_back({data, size});
         pos = data + blocks;
     }
-    if (pos == 0) return std::nullopt;
+    if (pos == 0)
+        return std::nullopt;
     return l;
 }
 
 std::optional<ContainerLayout> zip_layout(ByteSpan in) {
-    if (in.size() < 22) return std::nullopt;
+    if (in.size() < 22)
+        return std::nullopt;
     // End of central directory: the last signature within the comment range.
     const std::uint64_t lo = in.size() > 22 + 65535 ? in.size() - 22 - 65535 : 0;
     std::optional<std::uint64_t> eocd;
@@ -166,7 +194,8 @@ std::optional<ContainerLayout> zip_layout(ByteSpan in) {
             eocd = p;
             break;
         }
-    if (!eocd) return std::nullopt;
+    if (!eocd)
+        return std::nullopt;
     std::uint64_t entries = le16(in, *eocd + 10);
     std::uint64_t cd_size = le32(in, *eocd + 12);
     std::uint64_t cd_off = le32(in, *eocd + 16);
@@ -174,92 +203,113 @@ std::optional<ContainerLayout> zip_layout(ByteSpan in) {
     if (cd_size == 0xFFFFFFFF || cd_off == 0xFFFFFFFF || entries == 0xFFFF) {
         // ZIP64: require a valid 20-byte ZIP64 EOCD Locator immediately before EOCD
         // and a matching ZIP64 EOCD record ending at *eocd - 20.
-        if (*eocd < 20 + 56 || le32(in, *eocd - 20) != 0x07064B50u) return std::nullopt;
+        if (*eocd < 20 + 56 || le32(in, *eocd - 20) != 0x07064B50u)
+            return std::nullopt;
         const std::uint64_t loc = *eocd - 20;
         const std::uint64_t z64_rel = le64(in, loc + 8);
         // Support both zero-prefixed and SFX-prefixed ZIP64: the ZIP64 EOCD record
         // ends immediately before the locator (`z64_pos + 12 + rec_size == loc`).
         std::optional<std::uint64_t> z64_pos;
-        if (z64_rel <= loc - 56 && le32(in, z64_rel) == 0x06064B50u &&
-            le64(in, z64_rel + 4) >= 44 && le64(in, z64_rel + 4) <= loc - 12 - z64_rel &&
-            z64_rel + 12 + le64(in, z64_rel + 4) == loc) {
+        if (z64_rel <= loc - 56 && le32(in, z64_rel) == 0x06064B50u && le64(in, z64_rel + 4) >= 44 &&
+            le64(in, z64_rel + 4) <= loc - 12 - z64_rel && z64_rel + 12 + le64(in, z64_rel + 4) == loc) {
             z64_pos = z64_rel;
         }
-        if (!z64_pos) return std::nullopt;
+        if (!z64_pos)
+            return std::nullopt;
         const std::uint64_t z_entries = le64(in, *z64_pos + 32);
         const std::uint64_t z_cd_size = le64(in, *z64_pos + 40);
         const std::uint64_t z_cd_off = le64(in, *z64_pos + 48);
-        if (entries != 0xFFFF && entries != z_entries) return std::nullopt;
-        if (cd_size != 0xFFFFFFFF && cd_size != z_cd_size) return std::nullopt;
-        if (cd_off != 0xFFFFFFFF && cd_off != z_cd_off) return std::nullopt;
+        if (entries != 0xFFFF && entries != z_entries)
+            return std::nullopt;
+        if (cd_size != 0xFFFFFFFF && cd_size != z_cd_size)
+            return std::nullopt;
+        if (cd_off != 0xFFFFFFFF && cd_off != z_cd_off)
+            return std::nullopt;
         entries = z_entries;
         cd_size = z_cd_size;
         cd_off = z_cd_off;
         cd_end = *z64_pos;
     }
-    if (cd_size > cd_end || cd_off > cd_end - cd_size || entries > cd_size / 46) return std::nullopt;
+    if (cd_size > cd_end || cd_off > cd_end - cd_size || entries > cd_size / 46)
+        return std::nullopt;
     const std::uint64_t cd = cd_end - cd_size;
     const std::uint64_t base = cd - cd_off; // bytes prepended to the archive (self-extracting stubs)
     ContainerLayout l;
     l.kind = "ZIP";
     for (std::uint64_t p = cd, n = 0; n < entries; ++n) {
-        if (p + 46 > cd_end || le32(in, p) != 0x02014B50) return std::nullopt;
+        if (p + 46 > cd_end || le32(in, p) != 0x02014B50)
+            return std::nullopt;
         const std::uint32_t flags = le16(in, p + 8), method = le16(in, p + 10);
         std::uint64_t csize = le32(in, p + 20), usize = le32(in, p + 24);
         const std::uint64_t name = le16(in, p + 28), extra = le16(in, p + 30), comment = le16(in, p + 32);
         std::uint64_t local_rel = le32(in, p + 42);
         const std::uint64_t extra_pos = p + 46 + name;
         p += 46 + name + extra + comment;
-        if (p > cd_end) return std::nullopt;
+        if (p > cd_end)
+            return std::nullopt;
         if (usize == 0xFFFFFFFF || csize == 0xFFFFFFFF || local_rel == 0xFFFFFFFF) {
             bool resolved = false;
             for (std::uint64_t ep = extra_pos; ep + 4 <= extra_pos + extra;) {
                 const std::uint32_t hid = le16(in, ep), hlen = le16(in, ep + 2);
                 ep += 4;
-                if (hlen > extra_pos + extra - ep) break;
+                if (hlen > extra_pos + extra - ep)
+                    break;
                 if (hid == 0x0001u) {
                     std::uint64_t fp = ep;
                     bool ok = true;
                     if (usize == 0xFFFFFFFF) {
-                        if (ep + hlen - fp < 8) ok = false;
+                        if (ep + hlen - fp < 8)
+                            ok = false;
                         else {
                             usize = le64(in, fp);
                             fp += 8;
                         }
                     }
                     if (ok && csize == 0xFFFFFFFF) {
-                        if (ep + hlen - fp < 8) ok = false;
+                        if (ep + hlen - fp < 8)
+                            ok = false;
                         else {
                             csize = le64(in, fp);
                             fp += 8;
                         }
                     }
                     if (ok && local_rel == 0xFFFFFFFF) {
-                        if (ep + hlen - fp < 8) ok = false;
-                        else local_rel = le64(in, fp);
+                        if (ep + hlen - fp < 8)
+                            ok = false;
+                        else
+                            local_rel = le64(in, fp);
                     }
                     resolved = ok;
                     break;
                 }
                 ep += hlen;
             }
-            if (!resolved) continue;
+            if (!resolved)
+                continue;
         }
         if (method == 8) {
             l.deflated_entries = true;
             l.skeleton_transform = "deflate-rebuild";
         } else if (l.skeleton_transform.empty()) {
-            if (method == 93) l.skeleton_transform = "zstd-rebuild";
-            else if (method == 12) l.skeleton_transform = "bzip2-rebuild";
-            else if (method == 95) l.skeleton_transform = "xz-rebuild";
-            else if (method == 14) l.skeleton_transform = "lzma-rebuild";
+            if (method == 93)
+                l.skeleton_transform = "zstd-rebuild";
+            else if (method == 12)
+                l.skeleton_transform = "bzip2-rebuild";
+            else if (method == 95)
+                l.skeleton_transform = "xz-rebuild";
+            else if (method == 14)
+                l.skeleton_transform = "lzma-rebuild";
         }
-        if (method != 0 || (flags & 1) || csize != usize || csize < kMinPiece) continue;
-        if (local_rel > cd - base) continue;
+        if (method != 0 || (flags & 1) || csize != usize || csize < kMinPiece)
+            continue;
+        if (local_rel > cd - base)
+            continue;
         const std::uint64_t local = base + local_rel;
-        if (local + 30 > cd || le32(in, local) != 0x04034B50) continue;
+        if (local + 30 > cd || le32(in, local) != 0x04034B50)
+            continue;
         const std::uint64_t data = local + 30 + le16(in, local + 26) + le16(in, local + 28);
-        if (data > cd || csize > cd - data) continue;
+        if (data > cd || csize > cd - data)
+            continue;
         l.pieces.push_back({data, csize});
     }
     l.pieces = sort_disjoint(std::move(l.pieces));
@@ -279,24 +329,32 @@ std::optional<ContainerLayout> ar_layout(ByteSpan in) {
     std::uint64_t pos = 8;
     while (pos + 60 <= in.size()) {
         const ByteSpan h = in.subspan(static_cast<std::size_t>(pos), 60);
-        if (h[58] != '`' || h[59] != '\n') break;
+        if (h[58] != '`' || h[59] != '\n')
+            break;
         std::uint64_t size = 0;
         std::size_t i = 48;
-        while (i < 58 && h[i] == ' ') ++i;
+        while (i < 58 && h[i] == ' ')
+            ++i;
         const std::size_t digits = i;
-        for (; i < 58 && h[i] >= '0' && h[i] <= '9'; ++i) size = size * 10 + (h[i] - '0');
+        for (; i < 58 && h[i] >= '0' && h[i] <= '9'; ++i)
+            size = size * 10 + (h[i] - '0');
         bool ok = i > digits;
-        for (; i < 58; ++i) ok = ok && h[i] == ' ';
-        if (!ok) break;
+        for (; i < 58; ++i)
+            ok = ok && h[i] == ' ';
+        if (!ok)
+            break;
         const std::uint64_t data = pos + 60;
-        if (size > in.size() - data) break;
+        if (size > in.size() - data)
+            break;
         const bool table = h[0] == '/' && !(h[1] >= '0' && h[1] <= '9');
-        const bool import = size >= 6 && le16(in, data) == 0 && le16(in, data + 2) == 0xFFFF &&
-                            le16(in, data + 4) < 2;
-        if (!table && !import && size >= min_member) l.pieces.push_back({data, size});
+        const bool import =
+            size >= 6 && le16(in, data) == 0 && le16(in, data + 2) == 0xFFFF && le16(in, data + 4) < 2;
+        if (!table && !import && size >= min_member)
+            l.pieces.push_back({data, size});
         pos = data + size + (size & 1);
     }
-    if (pos == 8) return std::nullopt;
+    if (pos == 8)
+        return std::nullopt;
     return l;
 }
 
@@ -306,20 +364,27 @@ std::optional<std::uint32_t> cpio_hex8(ByteSpan s) {
     for (std::size_t i = 0; i < 8; ++i) {
         const std::uint8_t c = s[i];
         std::uint32_t d = 0;
-        if (c >= '0' && c <= '9') d = c - '0';
-        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
-        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
-        else return std::nullopt;
+        if (c >= '0' && c <= '9')
+            d = c - '0';
+        else if (c >= 'a' && c <= 'f')
+            d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F')
+            d = c - 'A' + 10;
+        else
+            return std::nullopt;
         v = (v << 4) | d;
     }
     return v;
 }
 
 bool cpio_header_ok(ByteSpan h) {
-    if (h.size() < 110) return false;
-    if (std::memcmp(h.data(), "070701", 6) != 0 && std::memcmp(h.data(), "070702", 6) != 0) return false;
+    if (h.size() < 110)
+        return false;
+    if (std::memcmp(h.data(), "070701", 6) != 0 && std::memcmp(h.data(), "070702", 6) != 0)
+        return false;
     for (std::size_t i = 6; i < 110; i += 8)
-        if (!cpio_hex8(h.subspan(i, 8))) return false;
+        if (!cpio_hex8(h.subspan(i, 8)))
+            return false;
     return true;
 }
 
@@ -330,25 +395,32 @@ std::optional<ContainerLayout> cpio_layout(ByteSpan in) {
     std::size_t members = 0;
     while (pos + 110 <= in.size() && members < kMaxPieces) {
         const ByteSpan h = in.subspan(static_cast<std::size_t>(pos), 110);
-        if (!cpio_header_ok(h)) break;
+        if (!cpio_header_ok(h))
+            break;
         const std::uint32_t mode = *cpio_hex8(h.subspan(14, 8));
         const std::uint32_t filesize = *cpio_hex8(h.subspan(54, 8));
         const std::uint32_t namesize = *cpio_hex8(h.subspan(94, 8));
-        if (namesize == 0 || namesize > 4096 || namesize > in.size() - pos - 110) break;
-        if (in[static_cast<std::size_t>(pos + 110 + namesize - 1)] != 0) break;
+        if (namesize == 0 || namesize > 4096 || namesize > in.size() - pos - 110)
+            break;
+        if (in[static_cast<std::size_t>(pos + 110 + namesize - 1)] != 0)
+            break;
         const std::uint64_t data = (pos + 110 + namesize + 3) & ~std::uint64_t{3};
-        if (data > in.size()) break;
+        if (data > in.size())
+            break;
         if (namesize == 11 && filesize == 0 && std::memcmp(in.data() + pos + 110, "TRAILER!!!\0", 11) == 0) {
             ++members;
             break;
         }
-        if (filesize > in.size() - data) break;
-        if ((mode & 0xF000u) == 0x8000u && filesize >= kMinPiece) l.pieces.push_back({data, filesize});
+        if (filesize > in.size() - data)
+            break;
+        if ((mode & 0xF000u) == 0x8000u && filesize >= kMinPiece)
+            l.pieces.push_back({data, filesize});
         ++members;
         const std::uint64_t next = (data + filesize + 3) & ~std::uint64_t{3};
         pos = next <= in.size() ? next : in.size();
     }
-    if (members == 0) return std::nullopt;
+    if (members == 0)
+        return std::nullopt;
     return l;
 }
 
@@ -357,7 +429,8 @@ std::optional<ContainerLayout> cpio_layout(ByteSpan in) {
 std::optional<ContainerLayout> iso_layout(ByteSpan in) {
     if (in.size() < 0x8800 || in[0x8000] != 0x01 || std::memcmp(in.data() + 0x8001, "CD001\x01", 6) != 0)
         return std::nullopt;
-    if (le16(in, 0x8000 + 128) != 2048 || be16(in, 0x8000 + 130) != 2048) return std::nullopt;
+    if (le16(in, 0x8000 + 128) != 2048 || be16(in, 0x8000 + 130) != 2048)
+        return std::nullopt;
 
     struct DirExtent {
         std::uint32_t lba = 0;
@@ -368,20 +441,28 @@ std::optional<ContainerLayout> iso_layout(ByteSpan in) {
 
     auto push_root = [&](std::uint64_t vd_off) {
         const std::uint64_t r = vd_off + 156;
-        if (in[static_cast<std::size_t>(r)] < 34) return;
+        if (in[static_cast<std::size_t>(r)] < 34)
+            return;
         const std::uint32_t lba = le32(in, r + 2), len = le32(in, r + 10);
-        if (be32(in, r + 6) != lba || be32(in, r + 14) != len || len == 0) return;
-        if (std::uint64_t{lba} * 2048 > in.size() || len > in.size() - std::uint64_t{lba} * 2048) return;
-        if (visited.insert(lba).second) queue.push_back({lba, len});
+        if (be32(in, r + 6) != lba || be32(in, r + 14) != len || len == 0)
+            return;
+        if (std::uint64_t{lba} * 2048 > in.size() || len > in.size() - std::uint64_t{lba} * 2048)
+            return;
+        if (visited.insert(lba).second)
+            queue.push_back({lba, len});
     };
 
     push_root(0x8000);
     for (std::uint64_t vd = 0x8800; vd + 2048 <= in.size() && vd < 0x20000; vd += 2048) {
-        if (std::memcmp(in.data() + vd + 1, "CD001", 5) != 0) break;
-        if (in[static_cast<std::size_t>(vd)] == 0xFF) break;
-        if (in[static_cast<std::size_t>(vd)] == 0x02 && le16(in, vd + 128) == 2048) push_root(vd);
+        if (std::memcmp(in.data() + vd + 1, "CD001", 5) != 0)
+            break;
+        if (in[static_cast<std::size_t>(vd)] == 0xFF)
+            break;
+        if (in[static_cast<std::size_t>(vd)] == 0x02 && le16(in, vd + 128) == 2048)
+            push_root(vd);
     }
-    if (queue.empty()) return std::nullopt;
+    if (queue.empty())
+        return std::nullopt;
 
     ContainerLayout l;
     l.kind = "ISO";
@@ -391,27 +472,36 @@ std::optional<ContainerLayout> iso_layout(ByteSpan in) {
         const auto [dir_lba, dir_len] = queue[qi];
         const std::uint64_t base = std::uint64_t{dir_lba} * 2048;
         const std::uint64_t end = base + dir_len;
-        if (end > in.size()) continue;
-        for (std::uint64_t sec = base; sec < end && scanned_sectors < kMaxDirSectors; sec += 2048, ++scanned_sectors) {
+        if (end > in.size())
+            continue;
+        for (std::uint64_t sec = base; sec < end && scanned_sectors < kMaxDirSectors;
+             sec += 2048, ++scanned_sectors) {
             const std::uint64_t sec_end = std::min<std::uint64_t>(sec + 2048, end);
             for (std::uint64_t p = sec; p < sec_end;) {
                 const std::uint8_t rlen = in[static_cast<std::size_t>(p)];
-                if (rlen == 0) break; // padding to end of 2048-byte sector
-                if (rlen < 34 || rlen > sec_end - p) break;
+                if (rlen == 0)
+                    break; // padding to end of 2048-byte sector
+                if (rlen < 34 || rlen > sec_end - p)
+                    break;
                 const std::uint32_t ext_lba = le32(in, p + 2), data_len = le32(in, p + 10);
                 const std::uint8_t flags = in[static_cast<std::size_t>(p + 25)];
                 const std::uint8_t unit_sz = in[static_cast<std::size_t>(p + 26)];
                 const std::uint8_t gap_sz = in[static_cast<std::size_t>(p + 27)];
                 const std::uint8_t name_len = in[static_cast<std::size_t>(p + 32)];
                 p += rlen;
-                if (name_len == 0 || 33u + name_len > rlen) continue;
-                if (be32(in, p - rlen + 6) != ext_lba || be32(in, p - rlen + 14) != data_len) continue;
-                if (unit_sz != 0 || gap_sz != 0) continue; // skip interleaved extents
+                if (name_len == 0 || 33u + name_len > rlen)
+                    continue;
+                if (be32(in, p - rlen + 6) != ext_lba || be32(in, p - rlen + 14) != data_len)
+                    continue;
+                if (unit_sz != 0 || gap_sz != 0)
+                    continue; // skip interleaved extents
                 const std::uint64_t ext_off = std::uint64_t{ext_lba} * 2048;
-                if (ext_off > in.size() || data_len > in.size() - ext_off) continue;
+                if (ext_off > in.size() || data_len > in.size() - ext_off)
+                    continue;
                 if (flags & 0x02u) {
                     const std::uint8_t id0 = in[static_cast<std::size_t>(p - rlen + 33)];
-                    if (name_len == 1 && (id0 == 0 || id0 == 1)) continue; // "." and ".."
+                    if (name_len == 1 && (id0 == 0 || id0 == 1))
+                        continue; // "." and ".."
                     if (data_len > 0 && visited.size() < kMaxDirSectors && visited.insert(ext_lba).second)
                         queue.push_back({ext_lba, data_len});
                 } else if (data_len >= kMinPiece && ext_off >= 0x8800 && l.pieces.size() < kMaxPieces * 2) {
@@ -426,23 +516,32 @@ std::optional<ContainerLayout> iso_layout(ByteSpan in) {
 
 // Quake / Half-Life PAK ("PACK"): 12-byte header + 64-byte directory entries.
 std::optional<ContainerLayout> pak_layout(ByteSpan in) {
-    if (in.size() < 12 + 64 || std::memcmp(in.data(), "PACK", 4) != 0) return std::nullopt;
+    if (in.size() < 12 + 64 || std::memcmp(in.data(), "PACK", 4) != 0)
+        return std::nullopt;
     const std::uint64_t dir_off = le32(in, 4), dir_len = le32(in, 8);
-    if (dir_off < 12 || dir_len < 64 || dir_len % 64 != 0 || dir_len / 64 > kMaxPieces) return std::nullopt;
-    if (dir_off > in.size() || dir_len > in.size() - dir_off) return std::nullopt;
+    if (dir_off < 12 || dir_len < 64 || dir_len % 64 != 0 || dir_len / 64 > kMaxPieces)
+        return std::nullopt;
+    if (dir_off > in.size() || dir_len > in.size() - dir_off)
+        return std::nullopt;
     const std::uint64_t count = dir_len / 64;
     ContainerLayout l;
     l.kind = "PAK";
     for (std::uint64_t i = 0; i < count; ++i) {
         const std::uint64_t e = dir_off + i * 64;
         const std::uint8_t c0 = in[static_cast<std::size_t>(e)];
-        if (c0 < 0x20 || c0 >= 0x7F) return std::nullopt;
-        if (std::memchr(in.data() + e, 0, 56) == nullptr) return std::nullopt;
+        if (c0 < 0x20 || c0 >= 0x7F)
+            return std::nullopt;
+        if (std::memchr(in.data() + e, 0, 56) == nullptr)
+            return std::nullopt;
         const std::uint64_t f_off = le32(in, e + 56), f_len = le32(in, e + 60);
-        if (f_len == 0) continue;
-        if (f_off < 12 || f_off > in.size() || f_len > in.size() - f_off) return std::nullopt;
-        if (f_off < dir_off + dir_len && dir_off < f_off + f_len) return std::nullopt;
-        if (f_len >= kMinPiece) l.pieces.push_back({f_off, f_len});
+        if (f_len == 0)
+            continue;
+        if (f_off < 12 || f_off > in.size() || f_len > in.size() - f_off)
+            return std::nullopt;
+        if (f_off < dir_off + dir_len && dir_off < f_off + f_len)
+            return std::nullopt;
+        if (f_len >= kMinPiece)
+            l.pieces.push_back({f_off, f_len});
     }
     l.pieces = sort_disjoint(std::move(l.pieces));
     return l;
@@ -450,23 +549,32 @@ std::optional<ContainerLayout> pak_layout(ByteSpan in) {
 
 // Doom / id Tech 1 WAD ("IWAD" / "PWAD"): 12-byte header + 16-byte lump entries.
 std::optional<ContainerLayout> wad_layout(ByteSpan in) {
-    if (in.size() < 12 + 16) return std::nullopt;
-    if (std::memcmp(in.data(), "IWAD", 4) != 0 && std::memcmp(in.data(), "PWAD", 4) != 0) return std::nullopt;
+    if (in.size() < 12 + 16)
+        return std::nullopt;
+    if (std::memcmp(in.data(), "IWAD", 4) != 0 && std::memcmp(in.data(), "PWAD", 4) != 0)
+        return std::nullopt;
     const std::uint64_t numlumps = le32(in, 4), dir_off = le32(in, 8);
-    if (numlumps == 0 || numlumps > kMaxPieces || dir_off < 12) return std::nullopt;
+    if (numlumps == 0 || numlumps > kMaxPieces || dir_off < 12)
+        return std::nullopt;
     const std::uint64_t dir_len = numlumps * 16;
-    if (dir_off > in.size() || dir_len > in.size() - dir_off) return std::nullopt;
+    if (dir_off > in.size() || dir_len > in.size() - dir_off)
+        return std::nullopt;
     ContainerLayout l;
     l.kind = "WAD";
     for (std::uint64_t i = 0; i < numlumps; ++i) {
         const std::uint64_t e = dir_off + i * 16;
         const std::uint64_t f_off = le32(in, e), f_len = le32(in, e + 4);
         const std::uint8_t n0 = in[static_cast<std::size_t>(e + 8)];
-        if (f_len == 0) continue;
-        if (n0 < 0x20 || n0 >= 0x7F) return std::nullopt;
-        if (f_off < 12 || f_off > in.size() || f_len > in.size() - f_off) return std::nullopt;
-        if (f_off < dir_off + dir_len && dir_off < f_off + f_len) return std::nullopt;
-        if (f_len >= kMinPiece) l.pieces.push_back({f_off, f_len});
+        if (f_len == 0)
+            continue;
+        if (n0 < 0x20 || n0 >= 0x7F)
+            return std::nullopt;
+        if (f_off < 12 || f_off > in.size() || f_len > in.size() - f_off)
+            return std::nullopt;
+        if (f_off < dir_off + dir_len && dir_off < f_off + f_len)
+            return std::nullopt;
+        if (f_len >= kMinPiece)
+            l.pieces.push_back({f_off, f_len});
     }
     l.pieces = sort_disjoint(std::move(l.pieces));
     return l;
@@ -474,32 +582,40 @@ std::optional<ContainerLayout> wad_layout(ByteSpan in) {
 
 // Godot Engine resource pack ("GDPC", pack format v1 and v2, unencrypted).
 std::optional<ContainerLayout> pck_layout(ByteSpan in) {
-    if (in.size() < 92 || std::memcmp(in.data(), "GDPC", 4) != 0) return std::nullopt;
+    if (in.size() < 92 || std::memcmp(in.data(), "GDPC", 4) != 0)
+        return std::nullopt;
     const std::uint32_t pack_ver = le32(in, 4);
-    if (pack_ver != 1 && pack_ver != 2) return std::nullopt;
+    if (pack_ver != 1 && pack_ver != 2)
+        return std::nullopt;
     std::uint64_t file_base = 0;
     std::uint64_t pos = 0;
     if (pack_ver == 1) {
         pos = 4 + 4 + 12 + 64; // 84
     } else {
-        if (in.size() < 100) return std::nullopt;
+        if (in.size() < 100)
+            return std::nullopt;
         const std::uint32_t pack_flags = le32(in, 20);
-        if (pack_flags & 1u) return std::nullopt; // encrypted directory
+        if (pack_flags & 1u)
+            return std::nullopt; // encrypted directory
         file_base = le64(in, 24);
         pos = (pack_flags & 2u) ? le64(in, 32) : std::uint64_t{96};
     }
-    if (pos + 4 > in.size()) return std::nullopt;
+    if (pos + 4 > in.size())
+        return std::nullopt;
     const std::uint32_t count = le32(in, pos);
     pos += 4;
-    if (count == 0 || count > kMaxPieces) return std::nullopt;
+    if (count == 0 || count > kMaxPieces)
+        return std::nullopt;
     ContainerLayout l;
     l.kind = "PCK";
     for (std::uint32_t i = 0; i < count; ++i) {
-        if (pos + 4 > in.size()) return std::nullopt;
+        if (pos + 4 > in.size())
+            return std::nullopt;
         const std::uint32_t path_len = le32(in, pos);
         pos += 4;
         const std::uint64_t entry_tail = (pack_ver == 2 ? 36u : 32u);
-        if (path_len == 0 || path_len > 4096 || path_len + entry_tail > in.size() - pos) return std::nullopt;
+        if (path_len == 0 || path_len > 4096 || path_len + entry_tail > in.size() - pos)
+            return std::nullopt;
         pos += path_len;
         const std::uint64_t rel_ofs = le64(in, pos);
         const std::uint64_t f_len = le64(in, pos + 8);
@@ -509,14 +625,18 @@ std::optional<ContainerLayout> pck_layout(ByteSpan in) {
             eflags = le32(in, pos);
             pos += 4;
         }
-        if (eflags & 1u) continue; // encrypted file
+        if (eflags & 1u)
+            continue; // encrypted file
         const auto abs_ofs = checked_add(file_base, rel_ofs);
-        if (!abs_ofs || *abs_ofs > in.size() || f_len > in.size() - *abs_ofs) return std::nullopt;
-        if (f_len >= kMinPiece) l.pieces.push_back({*abs_ofs, f_len});
+        if (!abs_ofs || *abs_ofs > in.size() || f_len > in.size() - *abs_ofs)
+            return std::nullopt;
+        if (f_len >= kMinPiece)
+            l.pieces.push_back({*abs_ofs, f_len});
     }
     for (const auto& pc : l.pieces)
         if (pc.offset < pos && !(pack_ver == 2 && pc.offset >= 96 && pc.offset + pc.length <= pos - 4))
-            if (pack_ver == 1 || pc.offset < 96) return std::nullopt;
+            if (pack_ver == 1 || pc.offset < 96)
+                return std::nullopt;
     l.pieces = sort_disjoint(std::move(l.pieces));
     return l;
 }
@@ -536,8 +656,9 @@ public:
             m.tier = Tier::core;
             m.speed_note = "one pass over the container in each direction";
             m.memory_note = "whole stream in memory: input, skeleton, and pieces";
-            m.suitable_for = "TAR (including PAX/GNU), ZIP/ZIP64, CPIO, ISO 9660, ar/deb, Quake PAK, Doom WAD, "
-                             "Godot PCK, and nested streams";
+            m.suitable_for =
+                "TAR (including PAX/GNU), ZIP/ZIP64, CPIO, ISO 9660, ar/deb, Quake PAK, Doom WAD, "
+                "Godot PCK, and nested streams";
             m.decoder_note = "interleaves the skeleton and the pieces; layout in docs/format/methods.md";
             m.whole_buffer = true;
             m.safe_for_untrusted = true;
@@ -549,12 +670,17 @@ public:
         return i;
     }
 
-    Result<std::optional<TransformOutput>> forward(ByteSpan input, const TransformContext& ctx) const override {
-        if (input.size() > kMaxInput) return std::optional<TransformOutput>{};
+    Result<std::optional<TransformOutput>> forward(ByteSpan input,
+                                                   const TransformContext& ctx) const override {
+        if (input.size() > kMaxInput)
+            return std::optional<TransformOutput>{};
         const auto l = container_layout(input);
-        if (!l || l->pieces.empty()) return std::optional<TransformOutput>{};
-        if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
-        if (ctx.max_expansion && input.size() > ctx.max_expansion) return std::optional<TransformOutput>{};
+        if (!l || l->pieces.empty())
+            return std::optional<TransformOutput>{};
+        if (ctx.stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
+        if (ctx.max_expansion && input.size() > ctx.max_expansion)
+            return std::optional<TransformOutput>{};
         PACKER_TRY_ASSIGN(TransformOutput out, container_split_output(input, l->pieces));
         out.note = l->kind + ": " + out.note;
         return std::optional<TransformOutput>(std::move(out));
@@ -562,26 +688,34 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "container-split: " + what); };
+        auto corrupt = [](std::string what) {
+            return make_error(ErrorCode::corrupt, "container-split: " + what);
+        };
         Reader r(params, "container-split parameters");
         PACKER_TRY_ASSIGN(const std::uint64_t n, r.varint_max(kMaxPieces, "piece count"));
-        if (n == 0) return corrupt("no pieces");
-        if (parts.size() != n + 1) return corrupt("part count differs from the piece count");
+        if (n == 0)
+            return corrupt("no pieces");
+        if (parts.size() != n + 1)
+            return corrupt("part count differs from the piece count");
         std::uint64_t total = parts[0].size();
         for (std::size_t i = 1; i < parts.size(); ++i) {
             const auto t = checked_add(total, parts[i].size());
-            if (!t) return corrupt("size overflow");
+            if (!t)
+                return corrupt("size overflow");
             total = *t;
         }
-        if (total != expected_size) return corrupt("parts do not add up to the recorded size");
+        if (total != expected_size)
+            return corrupt("parts do not add up to the recorded size");
         const ByteSpan skeleton = parts[0];
         Bytes out;
         out.reserve(static_cast<std::size_t>(expected_size));
         std::uint64_t sp = 0;
         for (std::uint64_t i = 1; i <= n; ++i) {
-            if ((i & 1023) == 0 && ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+            if ((i & 1023) == 0 && ctx.stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
             PACKER_TRY_ASSIGN(const std::uint64_t gap, r.varint());
-            if (gap > skeleton.size() - sp) return corrupt("gap beyond the skeleton");
+            if (gap > skeleton.size() - sp)
+                return corrupt("gap beyond the skeleton");
             out.insert(out.end(), skeleton.begin() + static_cast<std::ptrdiff_t>(sp),
                        skeleton.begin() + static_cast<std::ptrdiff_t>(sp + gap));
             sp += gap;
@@ -597,36 +731,48 @@ public:
 } // namespace
 
 std::optional<ContainerLayout> container_layout(ByteSpan input) {
-    if (input.size() >= 4 && le32(input, 0) == 0x04034B50) return zip_layout(input);
-    if (input.size() >= 8 && std::memcmp(input.data(), "!<arch>\n", 8) == 0) return ar_layout(input);
-    if (input.size() >= 110 && cpio_header_ok(input.first(110))) return cpio_layout(input);
-    if (input.size() >= 0x8800 && input[0x8000] == 0x01 && std::memcmp(input.data() + 0x8001, "CD001\x01", 6) == 0)
+    if (input.size() >= 4 && le32(input, 0) == 0x04034B50)
+        return zip_layout(input);
+    if (input.size() >= 8 && std::memcmp(input.data(), "!<arch>\n", 8) == 0)
+        return ar_layout(input);
+    if (input.size() >= 110 && cpio_header_ok(input.first(110)))
+        return cpio_layout(input);
+    if (input.size() >= 0x8800 && input[0x8000] == 0x01 &&
+        std::memcmp(input.data() + 0x8001, "CD001\x01", 6) == 0)
         return iso_layout(input);
     if (input.size() >= 76 && std::memcmp(input.data(), "PACK", 4) == 0) {
-        if (auto p = pak_layout(input)) return p;
+        if (auto p = pak_layout(input))
+            return p;
     }
-    if (input.size() >= 28 && (std::memcmp(input.data(), "IWAD", 4) == 0 || std::memcmp(input.data(), "PWAD", 4) == 0)) {
-        if (auto w = wad_layout(input)) return w;
+    if (input.size() >= 28 &&
+        (std::memcmp(input.data(), "IWAD", 4) == 0 || std::memcmp(input.data(), "PWAD", 4) == 0)) {
+        if (auto w = wad_layout(input))
+            return w;
     }
     if (input.size() >= 92 && std::memcmp(input.data(), "GDPC", 4) == 0) {
-        if (auto g = pck_layout(input)) return g;
+        if (auto g = pck_layout(input))
+            return g;
     }
-    if (input.size() >= 512 && tar_header_ok(input.first(512))) return tar_layout(input);
+    if (input.size() >= 512 && tar_header_ok(input.first(512)))
+        return tar_layout(input);
     return zip_layout(input); // ZIP after a prefix (self-extracting archives)
 }
 
 Result<TransformOutput> container_split_output(ByteSpan input, std::span<const Piece> pieces) {
-    if (pieces.empty()) return make_error(ErrorCode::invalid_argument, "container-split: no pieces");
+    if (pieces.empty())
+        return make_error(ErrorCode::invalid_argument, "container-split: no pieces");
     Bytes skeleton;
     std::vector<Bytes> separated_parts;
     std::uint64_t at = 0, separated = 0;
     Writer gaps;
     for (const auto& p : pieces) {
         if (p.offset < at || p.length > input.size() || p.offset > input.size() - p.length)
-            return make_error(ErrorCode::invalid_argument, "container-split: pieces overlap or exceed the input");
+            return make_error(ErrorCode::invalid_argument,
+                              "container-split: pieces overlap or exceed the input");
         // The parameters stay within the format's 64 KiB; later pieces stay in
         // the skeleton.
-        if (separated_parts.size() == kMaxPieces || gaps.size() + 20 > (64u << 10)) break;
+        if (separated_parts.size() == kMaxPieces || gaps.size() + 20 > (64u << 10))
+            break;
         gaps.varint(p.offset - at);
         skeleton.insert(skeleton.end(), input.begin() + static_cast<std::ptrdiff_t>(at),
                         input.begin() + static_cast<std::ptrdiff_t>(p.offset));
@@ -644,11 +790,12 @@ Result<TransformOutput> container_split_output(ByteSpan input, std::span<const P
     params.insert(params.end(), g.begin(), g.end());
     TransformOutput out;
     out.params = std::move(params);
-    out.note = std::format("{} piece{} separated ({} bytes), skeleton {} bytes", n, n == 1 ? "" : "s", separated,
-                           skeleton.size());
+    out.note = std::format("{} piece{} separated ({} bytes), skeleton {} bytes", n, n == 1 ? "" : "s",
+                           separated, skeleton.size());
     out.parts.reserve(n + 1);
     out.parts.push_back(std::move(skeleton));
-    for (auto& p : separated_parts) out.parts.push_back(std::move(p));
+    for (auto& p : separated_parts)
+        out.parts.push_back(std::move(p));
     return out;
 }
 

@@ -8,12 +8,14 @@
 namespace packer {
 
 constexpr std::optional<std::uint64_t> checked_add(std::uint64_t a, std::uint64_t b) noexcept {
-    if (a > std::numeric_limits<std::uint64_t>::max() - b) return std::nullopt;
+    if (a > std::numeric_limits<std::uint64_t>::max() - b)
+        return std::nullopt;
     return a + b;
 }
 
 constexpr std::optional<std::uint64_t> checked_mul(std::uint64_t a, std::uint64_t b) noexcept {
-    if (a != 0 && b > std::numeric_limits<std::uint64_t>::max() / a) return std::nullopt;
+    if (a != 0 && b > std::numeric_limits<std::uint64_t>::max() / a)
+        return std::nullopt;
     return a * b;
 }
 
@@ -24,7 +26,8 @@ constexpr bool range_within(std::uint64_t offset, std::uint64_t length, std::uin
 
 // Narrowing to size_t for buffer sizes; fails when the value does not fit.
 constexpr std::optional<std::size_t> to_size(std::uint64_t v) noexcept {
-    if (v > std::numeric_limits<std::size_t>::max()) return std::nullopt;
+    if (v > std::numeric_limits<std::size_t>::max())
+        return std::nullopt;
     return static_cast<std::size_t>(v);
 }
 

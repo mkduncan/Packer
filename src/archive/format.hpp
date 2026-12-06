@@ -35,9 +35,10 @@ namespace mandatory {
 inline constexpr std::uint64_t shared_chunks = 1ull << 0;      // chunks referenced by more than one stream
 inline constexpr std::uint64_t derived_streams = 1ull << 1;    // stream transforms (precompression)
 inline constexpr std::uint64_t block_dependencies = 1ull << 2; // dictionaries / delta bases
-inline constexpr std::uint64_t compact_index = 1ull << 3;      // format 1.1: implied sizes, offsets, and digests
-inline constexpr std::uint64_t encryption = 1ull << 32;        // format 1.1: sealed blocks and index (D-0067)
-inline constexpr std::uint64_t known = shared_chunks | derived_streams | block_dependencies | compact_index | encryption;
+inline constexpr std::uint64_t compact_index = 1ull << 3; // format 1.1: implied sizes, offsets, and digests
+inline constexpr std::uint64_t encryption = 1ull << 32;   // format 1.1: sealed blocks and index (D-0067)
+inline constexpr std::uint64_t known =
+    shared_chunks | derived_streams | block_dependencies | compact_index | encryption;
 } // namespace mandatory
 
 // Optional features: informational; unknown bits are ignored.
@@ -49,8 +50,8 @@ inline constexpr std::uint64_t statistics = 1ull << 2;
 
 // Hard format limits (validated before any allocation).
 namespace limits {
-inline constexpr std::uint64_t max_index_raw = 4ull << 30;   // 4 GiB
-inline constexpr std::uint64_t max_block_raw = 4ull << 30;   // 4 GiB per block
+inline constexpr std::uint64_t max_index_raw = 4ull << 30; // 4 GiB
+inline constexpr std::uint64_t max_block_raw = 4ull << 30; // 4 GiB per block
 inline constexpr std::uint64_t max_entries = 1ull << 31;
 inline constexpr std::uint64_t max_blocks = 1ull << 31;
 inline constexpr std::uint64_t max_chunks = 1ull << 32;
@@ -58,7 +59,8 @@ inline constexpr std::uint64_t max_streams = 1ull << 32;
 inline constexpr std::uint64_t max_stages = 8;
 inline constexpr std::uint64_t max_params = 64 * 1024;
 inline constexpr std::uint64_t max_dependencies = 16;
-inline constexpr std::uint64_t max_dependency_depth = 16; // blocks decoded to supply one block's dependencies, nested
+inline constexpr std::uint64_t max_dependency_depth =
+    16; // blocks decoded to supply one block's dependencies, nested
 inline constexpr std::uint64_t max_transform_inputs = 1u << 20;
 inline constexpr std::uint64_t max_derived_depth = 32;
 inline constexpr std::uint64_t max_name = 64 * 1024;
@@ -76,7 +78,7 @@ struct MethodRef {
 
 struct Stage {
     MethodRef method;
-    Bytes params;            // serialized stored parameters
+    Bytes params;                 // serialized stored parameters
     std::uint64_t input_size = 0; // size of the data entering this stage when encoding
 };
 
@@ -85,8 +87,8 @@ struct BlockDesc {
     std::uint64_t stored_size = 0; // payload bytes after the block header
     std::uint64_t raw_size = 0;    // bytes after full decoding (== stages[0].input_size)
     std::uint64_t decode_memory = 0;
-    std::uint64_t payload_checksum = 0; // XXH3-64 of the payload
-    std::vector<Stage> stages;          // encode order: filters..., codec
+    std::uint64_t payload_checksum = 0;      // XXH3-64 of the payload
+    std::vector<Stage> stages;               // encode order: filters..., codec
     std::vector<std::uint64_t> dependencies; // stream ids (dictionary / delta base)
 };
 
@@ -94,7 +96,7 @@ struct ChunkDesc {
     std::uint64_t block = 0;
     std::uint64_t offset = 0; // within the block's raw data
     std::uint64_t length = 0;
-    Digest256 digest{};       // BLAKE3-256 of the chunk
+    Digest256 digest{}; // BLAKE3-256 of the chunk
 };
 
 struct ChunkRange {
@@ -107,11 +109,11 @@ enum class StreamKind : std::uint8_t { stored = 0, derived = 1 };
 struct StreamDesc {
     StreamKind kind = StreamKind::stored;
     std::uint64_t size = 0;
-    std::vector<ChunkRange> chunks; // stored
-    MethodRef method;               // derived
-    Bytes params;                   // derived
+    std::vector<ChunkRange> chunks;    // stored
+    MethodRef method;                  // derived
+    Bytes params;                      // derived
     std::vector<std::uint64_t> inputs; // derived: stream ids, each < this stream id
-    Digest256 digest{};             // derived: BLAKE3-256 of the output
+    Digest256 digest{};                // derived: BLAKE3-256 of the output
 };
 
 enum class EntryType : std::uint8_t { file = 0, directory = 1, symlink = 2, hardlink = 3, special = 4 };
@@ -142,8 +144,8 @@ struct ContentOrigin {
 };
 
 struct Metadata {
-    std::optional<std::int64_t> mtime_ns;  // ns since 1970-01-01T00:00:00Z
-    std::optional<std::int64_t> btime_ns;  // creation (birth) time
+    std::optional<std::int64_t> mtime_ns; // ns since 1970-01-01T00:00:00Z
+    std::optional<std::int64_t> btime_ns; // creation (birth) time
     std::optional<std::int64_t> atime_ns;
     std::optional<std::uint32_t> win_attributes;
     std::optional<std::uint32_t> posix_mode;
@@ -165,7 +167,7 @@ enum class LinkKind : std::uint8_t { symlink_file = 0, symlink_dir = 1, junction
 struct Entry {
     std::uint64_t parent = 0; // 0 = archive root, otherwise (entry index + 1) of a directory
     NameEncoding name_encoding = NameEncoding::utf8;
-    std::string name;         // lossless name component
+    std::string name; // lossless name component
     EntryType type = EntryType::file;
     std::uint64_t size = 0;   // file: content size
     std::uint64_t stream = 0; // file: content stream id
@@ -181,7 +183,7 @@ struct Entry {
 struct Index {
     std::uint64_t mandatory_features = 0;
     std::uint64_t optional_features = 0;
-    std::string writer; // application name/version (diagnostics only)
+    std::string writer;                      // application name/version (diagnostics only)
     std::vector<MethodRef> required_methods; // every (id, version) used
     std::vector<BlockDesc> blocks;
     std::vector<ChunkDesc> chunks;

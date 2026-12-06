@@ -7,7 +7,6 @@
 #include "registry/method_ids.hpp"
 
 #include <libbsc/libbsc.h>
-
 #include <mutex>
 
 namespace packer::codecs {
@@ -25,7 +24,8 @@ constexpr int kCoderIds[] = {LIBBSC_CODER_QLFC_STATIC, LIBBSC_CODER_QLFC_ADAPTIV
 constexpr ParamSpec kParams[] = {
     {.key = "sorter",
      .label = "Block sorter",
-     .help = "BWT sorts whole contexts (best ratio, slower encode); STn sorts by n preceding bytes (faster encode, "
+     .help = "BWT sorts whole contexts (best ratio, slower encode); STn sorts by n preceding bytes (faster "
+             "encode, "
              "slower decode for higher n).",
      .min = 0,
      .max = 4,
@@ -42,8 +42,9 @@ constexpr ParamSpec kParams[] = {
      .choices = kCoders},
     {.key = "lzp_hash",
      .label = "LZP hash size (log2)",
-     .help = "0 disables the LZP preprocessing pass; 10-28 enables it with a 2^n-entry hash table (removes long "
-             "repeats before sorting).",
+     .help =
+         "0 disables the LZP preprocessing pass; 10-28 enables it with a 2^n-entry hash table (removes long "
+         "repeats before sorting).",
      .min = 0,
      .max = 28,
      .def = LIBBSC_DEFAULT_LZPHASHSIZE,
@@ -66,12 +67,18 @@ void init_once() {
 
 std::string bsc_error(int code) {
     switch (code) {
-    case LIBBSC_BAD_PARAMETER: return "bad parameter";
-    case LIBBSC_NOT_ENOUGH_MEMORY: return "not enough memory";
-    case LIBBSC_NOT_SUPPORTED: return "not supported";
-    case LIBBSC_UNEXPECTED_EOB: return "unexpected end of block";
-    case LIBBSC_DATA_CORRUPT: return "data corrupt";
-    default: return "error " + std::to_string(code);
+    case LIBBSC_BAD_PARAMETER:
+        return "bad parameter";
+    case LIBBSC_NOT_ENOUGH_MEMORY:
+        return "not enough memory";
+    case LIBBSC_NOT_SUPPORTED:
+        return "not supported";
+    case LIBBSC_UNEXPECTED_EOB:
+        return "unexpected end of block";
+    case LIBBSC_DATA_CORRUPT:
+        return "data corrupt";
+    default:
+        return "error " + std::to_string(code);
     }
 }
 
@@ -107,10 +114,13 @@ public:
     }
 
     Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::invalid_argument, "bsc: dictionaries are not supported");
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::invalid_argument, "bsc: dictionaries are not supported");
         PACKER_TRY_STATUS(check_params(p));
-        if (in.empty()) return Bytes{};
-        if (in.size() > info().max_input) return make_error(ErrorCode::limit_exceeded, "bsc: block too large");
+        if (in.empty())
+            return Bytes{};
+        if (in.size() > info().max_input)
+            return make_error(ErrorCode::limit_exceeded, "bsc: block too large");
         init_once();
         Bytes out(in.size() + LIBBSC_HEADER_SIZE);
         // libbsc disables LZP only when both values are zero.
@@ -118,16 +128,20 @@ public:
         const int lzp_min = lzp_hash ? static_cast<int>(p[p_lzp_min]) : 0;
         const int n = bsc_compress(in.data(), out.data(), static_cast<int>(in.size()), lzp_hash, lzp_min,
                                    kSorterIds[p[p_sorter]], kCoderIds[p[p_coder]], kFeatures);
-        if (n < 0) return make_error(n == LIBBSC_NOT_ENOUGH_MEMORY ? ErrorCode::out_of_memory : ErrorCode::internal,
-                                     "bsc: " + bsc_error(n));
+        if (n < 0)
+            return make_error(n == LIBBSC_NOT_ENOUGH_MEMORY ? ErrorCode::out_of_memory : ErrorCode::internal,
+                              "bsc: " + bsc_error(n));
         out.resize(static_cast<std::size_t>(n));
         return out;
     }
 
-    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues&, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::corrupt, "bsc: unexpected dictionary reference");
+    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues&,
+                  const BlockContext& ctx) const override {
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::corrupt, "bsc: unexpected dictionary reference");
         if (out.empty()) {
-            if (in.empty()) return {};
+            if (in.empty())
+                return {};
             return make_error(ErrorCode::corrupt, "bsc: data for an empty block");
         }
         if (in.size() < LIBBSC_HEADER_SIZE || in.size() > static_cast<std::size_t>(INT32_MAX) ||
@@ -136,19 +150,24 @@ public:
         init_once();
         int block_size = 0, data_size = 0;
         const int info_r = bsc_block_info(in.data(), LIBBSC_HEADER_SIZE, &block_size, &data_size, kFeatures);
-        if (info_r != LIBBSC_NO_ERROR) return make_error(ErrorCode::corrupt, "bsc: " + bsc_error(info_r));
+        if (info_r != LIBBSC_NO_ERROR)
+            return make_error(ErrorCode::corrupt, "bsc: " + bsc_error(info_r));
         if (static_cast<std::size_t>(block_size) != in.size())
             return make_error(ErrorCode::corrupt, "bsc: block length differs from the payload");
         if (static_cast<std::size_t>(data_size) != out.size())
             return make_error(ErrorCode::corrupt, "bsc: data size differs from the recorded size");
-        const int r = bsc_decompress(in.data(), static_cast<int>(in.size()), out.data(), static_cast<int>(out.size()), kFeatures);
+        const int r = bsc_decompress(in.data(), static_cast<int>(in.size()), out.data(),
+                                     static_cast<int>(out.size()), kFeatures);
         if (r != LIBBSC_NO_ERROR)
-            return make_error(r == LIBBSC_NOT_ENOUGH_MEMORY ? ErrorCode::out_of_memory : ErrorCode::corrupt, "bsc: " + bsc_error(r));
+            return make_error(r == LIBBSC_NOT_ENOUGH_MEMORY ? ErrorCode::out_of_memory : ErrorCode::corrupt,
+                              "bsc: " + bsc_error(r));
         return {};
     }
 
     // The block transform covers the whole block.
-    std::uint64_t dictionary_size(const ParamValues&, std::uint64_t raw_size) const override { return raw_size; }
+    std::uint64_t dictionary_size(const ParamValues&, std::uint64_t raw_size) const override {
+        return raw_size;
+    }
 
     std::uint64_t decode_memory(const ParamValues& p, std::uint64_t raw_size) const override {
         // Inverse transform and coder buffers (~5x block), LZP hash table when enabled.

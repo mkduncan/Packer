@@ -4,15 +4,14 @@
 
 #include "transforms/transforms.hpp"
 
-#include <gtest/gtest.h>
-#include <zlib.h>
-
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <gtest/gtest.h>
 #include <string>
 #include <string_view>
 #include <vector>
+#include <zlib.h>
 
 namespace packer::testdata {
 
@@ -24,14 +23,16 @@ inline std::uint32_t adler(ByteSpan b) {
 }
 
 inline void le32(Bytes& b, std::uint32_t v) {
-    for (int i = 0; i < 4; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    for (int i = 0; i < 4; ++i)
+        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 inline void le16(Bytes& b, std::uint32_t v) {
     b.push_back(static_cast<std::uint8_t>(v));
     b.push_back(static_cast<std::uint8_t>(v >> 8));
 }
 inline void be32(Bytes& b, std::uint32_t v) {
-    for (int i = 3; i >= 0; --i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    for (int i = 3; i >= 0; --i)
+        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
 inline Bytes body(const Bytes& data, int level = 6, int mem = 8, int wbits = 15, int strategy = 0) {
@@ -41,10 +42,21 @@ inline Bytes body(const Bytes& data, int level = 6, int mem = 8, int wbits = 15,
 }
 
 inline Bytes gzip_member(const Bytes& data, int level = 6, std::string_view name = "data.txt") {
-    Bytes g{0x1F, 0x8B, 8, name.empty() ? std::uint8_t{0} : std::uint8_t{0x08}, 0, 0, 0, 0,
-            static_cast<std::uint8_t>(level == 9 ? 2 : level == 1 ? 4 : 0), 3};
+    Bytes g{0x1F,
+            0x8B,
+            8,
+            name.empty() ? std::uint8_t{0} : std::uint8_t{0x08},
+            0,
+            0,
+            0,
+            0,
+            static_cast<std::uint8_t>(level == 9   ? 2
+                                      : level == 1 ? 4
+                                                   : 0),
+            3};
     g.insert(g.end(), name.begin(), name.end());
-    if (!name.empty()) g.push_back(0);
+    if (!name.empty())
+        g.push_back(0);
     const Bytes z = body(data, level);
     g.insert(g.end(), z.begin(), z.end());
     le32(g, crc(data));
@@ -78,7 +90,8 @@ inline Bytes zip_file(const std::vector<ZipEntry>& entries) {
         const std::uint32_t at = static_cast<std::uint32_t>(z.size());
         auto header = [&](Bytes& h, bool local) {
             le32(h, local ? 0x04034B50 : 0x02014B50);
-            if (!local) le16(h, 20);
+            if (!local)
+                le16(h, 20);
             le16(h, 20);
             le16(h, 0);
             le16(h, e.deflate ? 8 : 0);
@@ -125,7 +138,8 @@ struct TarEntry {
 // zero blocks at the end.
 inline Bytes tar_file(const std::vector<TarEntry>& entries) {
     auto octal = [](Bytes& h, std::size_t at, std::size_t digits, std::uint64_t v) {
-        for (std::size_t i = digits; i-- > 0; v >>= 3) h[at + i] = static_cast<std::uint8_t>('0' + (v & 7));
+        for (std::size_t i = digits; i-- > 0; v >>= 3)
+            h[at + i] = static_cast<std::uint8_t>('0' + (v & 7));
         h[at + digits] = 0;
     };
     Bytes t;
@@ -143,7 +157,8 @@ inline Bytes tar_file(const std::vector<TarEntry>& entries) {
         h[264] = '0';
         std::fill(h.begin() + 148, h.begin() + 156, std::uint8_t{' '});
         std::uint32_t sum = 0;
-        for (const std::uint8_t c : h) sum += c;
+        for (const std::uint8_t c : h)
+            sum += c;
         octal(h, 148, 6, sum);
         h[155] = ' ';
         t.insert(t.end(), h.begin(), h.end());

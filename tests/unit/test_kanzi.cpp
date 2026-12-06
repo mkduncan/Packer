@@ -8,7 +8,6 @@
 #include "registry/registry.hpp"
 
 #include <gtest/gtest.h>
-
 #include <random>
 #include <string>
 
@@ -16,16 +15,19 @@ using namespace packer;
 
 namespace {
 
-const BlockMethod& codec() { return codecs::kanzi(); }
+const BlockMethod& codec() {
+    return codecs::kanzi();
+}
 
 Bytes mixed(std::size_t n, std::uint32_t seed) {
-    static const char* words[] = {"archive ", "kanzi ", "transform ", "entropy ", "block ", "\n", "stream ",
-                                  "lossless ", "codec ", "context "};
+    static const char* words[] = {"archive ", "kanzi ",  "transform ", "entropy ", "block ",
+                                  "\n",       "stream ", "lossless ",  "codec ",   "context "};
     std::mt19937 g(seed);
     Bytes b;
     while (b.size() < n) {
         if (g() % 8 == 0) {
-            for (int i = 0; i < 16; ++i) b.push_back(static_cast<std::uint8_t>(g()));
+            for (int i = 0; i < 16; ++i)
+                b.push_back(static_cast<std::uint8_t>(g()));
         } else {
             const std::string w = words[g() % 10];
             b.insert(b.end(), w.begin(), w.end());
@@ -35,7 +37,9 @@ Bytes mixed(std::size_t n, std::uint32_t seed) {
     return b;
 }
 
-ParamValues params(std::int64_t level, std::int64_t block_mib = 0) { return {level, block_mib}; }
+ParamValues params(std::int64_t level, std::int64_t block_mib = 0) {
+    return {level, block_mib};
+}
 
 bool rejected(ByteSpan enc, const ParamValues& p, std::size_t size) {
     Bytes out(size);
@@ -65,7 +69,9 @@ TEST(Kanzi, EveryLevelRoundTripsAndNeedsItsOwnParameters) {
         Bytes out(in.size());
         ASSERT_TRUE(codec().decode(*enc, out, params(level), {}));
         EXPECT_EQ(out, in);
-        if (level > 0) { EXPECT_LT(enc->size(), in.size()); }
+        if (level > 0) {
+            EXPECT_LT(enc->size(), in.size());
+        }
         // Another level's transforms or entropy coder (levels 8 and 9
         // share their transforms, not their entropy coder).
         EXPECT_TRUE(rejected(*enc, params((level + 1) % 10), in.size()));

@@ -35,11 +35,15 @@ public:
         return Bytes(in.begin(), in.end());
     }
     Status decode(ByteSpan in, MutableByteSpan out, const ParamValues&, const BlockContext&) const override {
-        if (in.size() != out.size()) return make_error(ErrorCode::corrupt, "store: size mismatch");
-        if (!in.empty()) std::memcpy(out.data(), in.data(), in.size());
+        if (in.size() != out.size())
+            return make_error(ErrorCode::corrupt, "store: size mismatch");
+        if (!in.empty())
+            std::memcpy(out.data(), in.data(), in.size());
         return {};
     }
-    std::uint64_t decode_memory(const ParamValues&, std::uint64_t raw_size) const override { return raw_size; }
+    std::uint64_t decode_memory(const ParamValues&, std::uint64_t raw_size) const override {
+        return raw_size;
+    }
 };
 
 } // namespace

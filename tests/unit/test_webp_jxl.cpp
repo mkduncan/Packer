@@ -16,19 +16,18 @@
 #include "transforms/pixel_codecs.hpp"
 #include "transforms/transforms.hpp"
 
-#include <gtest/gtest.h>
-#include <jxl/decode.h>
-#include <jxl/encode.h>
-#include <webp/decode.h>
-#include <webp/encode.h>
-
 #include <array>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
+#include <jxl/decode.h>
+#include <jxl/encode.h>
 #include <random>
 #include <string>
 #include <vector>
+#include <webp/decode.h>
+#include <webp/encode.h>
 
 using namespace packer;
 namespace stdfs = std::filesystem;
@@ -39,7 +38,8 @@ class TempDir {
 public:
     TempDir() {
         std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-webp-jxl-" + std::to_string(rd()) + std::to_string(rd()));
+        path_ =
+            stdfs::temp_directory_path() / ("packer-webp-jxl-" + std::to_string(rd()) + std::to_string(rd()));
         stdfs::create_directories(path_);
     }
     ~TempDir() {
@@ -86,15 +86,18 @@ Bytes make_sprite_rgba(std::uint32_t w, std::uint32_t h, bool transparent_hidden
 
 Bytes custom_webp_non_preset(ByteSpan rgba, std::uint32_t w, std::uint32_t h) {
     WebPConfig cfg{};
-    if (!WebPConfigInit(&cfg)) return {};
+    if (!WebPConfigInit(&cfg))
+        return {};
     cfg.lossless = 1;
     cfg.method = 1;
     cfg.quality = 37.0f; // non-preset method/quality combination
     cfg.exact = 1;
-    if (!WebPValidateConfig(&cfg)) return {};
+    if (!WebPValidateConfig(&cfg))
+        return {};
 
     WebPPicture pic{};
-    if (!WebPPictureInit(&pic)) return {};
+    if (!WebPPictureInit(&pic))
+        return {};
     pic.use_argb = 1;
     pic.width = static_cast<int>(w);
     pic.height = static_cast<int>(h);
@@ -108,7 +111,8 @@ Bytes custom_webp_non_preset(ByteSpan rgba, std::uint32_t w, std::uint32_t h) {
     pic.custom_ptr = &mw;
     const int ok = WebPEncode(&cfg, &pic);
     Bytes out;
-    if (ok && mw.mem && mw.size > 0) out.assign(mw.mem, mw.mem + mw.size);
+    if (ok && mw.mem && mw.size > 0)
+        out.assign(mw.mem, mw.mem + mw.size);
     WebPMemoryWriterClear(&mw);
     WebPPictureFree(&pic);
     return out;
@@ -141,9 +145,11 @@ TEST(JpegJxl, TranscodesAndReconstructsJpegBitExactlyAndWorksInPreservation) {
     EXPECT_EQ(*inv, jpg);
 
     // Rejects wrong expected size, extra params, and non-JPEG inputs.
-    EXPECT_FALSE(entry->transform->inverse(std::span(&part0, 1), (*fwd)->params, jpg.size() + 1, tc).has_value());
+    EXPECT_FALSE(
+        entry->transform->inverse(std::span(&part0, 1), (*fwd)->params, jpg.size() + 1, tc).has_value());
     const std::uint8_t extra_param = 1;
-    EXPECT_FALSE(entry->transform->inverse(std::span(&part0, 1), ByteSpan(&extra_param, 1), jpg.size(), tc).has_value());
+    EXPECT_FALSE(entry->transform->inverse(std::span(&part0, 1), ByteSpan(&extra_param, 1), jpg.size(), tc)
+                     .has_value());
     const Bytes not_jpeg{'R', 'I', 'F', 'F', 4, 0, 0, 0, 'W', 'E', 'B', 'P'};
     auto skipped = entry->transform->forward(not_jpeg, tc);
     ASSERT_TRUE(skipped.has_value());
@@ -236,7 +242,8 @@ TEST(WebpRebuild, ReconstructsPresetsExactAlphaMetadataAndShrinksFastWebp) {
     ASSERT_TRUE(cr.has_value()) << cr.error().message;
     bool saw_webp_rebuild = false;
     for (const auto& r : cr->transforms)
-        if (r.method == "webp-rebuild" && r.applied) saw_webp_rebuild = true;
+        if (r.method == "webp-rebuild" && r.applied)
+            saw_webp_rebuild = true;
     EXPECT_TRUE(saw_webp_rebuild);
     EXPECT_LT(stdfs::file_size(co.output), fast_webp->size());
 
@@ -314,7 +321,8 @@ TEST(JxlRebuild, ReconstructsBareAndContainerStreams8And16BitAndShrinksFastJxl) 
     ASSERT_TRUE(cr.has_value()) << cr.error().message;
     bool saw_jxl_rebuild = false;
     for (const auto& r : cr->transforms)
-        if (r.method == "jxl-rebuild" && r.applied) saw_jxl_rebuild = true;
+        if (r.method == "jxl-rebuild" && r.applied)
+            saw_jxl_rebuild = true;
     EXPECT_TRUE(saw_jxl_rebuild);
 
     engine::ExtractOptions eo;

@@ -31,15 +31,19 @@ constexpr std::size_t kWriteRun = 4u << 20;
 bool same_content(const std::filesystem::path& path, std::uint64_t size, const Digest256& digest,
                   std::stop_token stop) {
     auto f = fs::InputFile::open(path);
-    if (!f) return false;
+    if (!f)
+        return false;
     auto st = f->stamp();
-    if (!st || st->size != size) return false;
+    if (!st || st->size != size)
+        return false;
     Blake3 h;
     Bytes buf(static_cast<std::size_t>(std::min<std::uint64_t>(size, kWriteRun)));
     for (std::uint64_t at = 0; at < size;) {
-        if (stop.stop_requested()) return false;
+        if (stop.stop_requested())
+            return false;
         auto n = f->read_at(at, buf);
-        if (!n || *n == 0) return false;
+        if (!n || *n == 0)
+            return false;
         h.update(ByteSpan(buf.data(), *n));
         at += *n;
     }
@@ -50,19 +54,25 @@ bool same_content(const std::filesystem::path& path, std::uint64_t size, const D
 
 // Rewrites a name component so the destination can hold it.
 std::string sanitize_component(std::string n) {
-    if (n.empty()) return "_";
-    if (n == ".") return "_";
-    if (n == "..") return "__";
+    if (n.empty())
+        return "_";
+    if (n == ".")
+        return "_";
+    if (n == "..")
+        return "__";
     for (auto& c : n) {
         const auto u = static_cast<unsigned char>(c);
         bool bad = u == '/' || u == '\\' || u == 0;
 #if defined(_WIN32)
-        bad = bad || u < 0x20 || u == ':' || u == '<' || u == '>' || u == '"' || u == '|' || u == '?' || u == '*';
+        bad = bad || u < 0x20 || u == ':' || u == '<' || u == '>' || u == '"' || u == '|' || u == '?' ||
+              u == '*';
 #endif
-        if (bad) c = '_';
+        if (bad)
+            c = '_';
     }
 #if defined(_WIN32)
-    while (!n.empty() && (n.back() == '.' || n.back() == ' ')) n.back() = '_';
+    while (!n.empty() && (n.back() == '.' || n.back() == ' '))
+        n.back() = '_';
     if (!fs::invalid_component_reason(n).empty()) {
         // Reserved device name: suffix the base name ("CON.txt" -> "CON_.txt").
         const auto dot = n.find('.');
@@ -83,16 +93,20 @@ Native to_native(std::string_view wtf8) {
 // Key under which the destination file system considers two names equal.
 Native collision_key(const Native& n) {
 #if defined(_WIN32)
-    if (n.empty()) return n;
+    if (n.empty())
+        return n;
     Native out(n.size(), L'\0');
-    const int got = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, n.data(), static_cast<int>(n.size()),
-                                  out.data(), static_cast<int>(out.size()), nullptr, nullptr, 0);
-    if (got <= 0) return n;
+    const int got =
+        LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, n.data(), static_cast<int>(n.size()),
+                      out.data(), static_cast<int>(out.size()), nullptr, nullptr, 0);
+    if (got <= 0)
+        return n;
     out.resize(static_cast<std::size_t>(got));
     return out;
 #elif defined(__APPLE__)
     Native out = n;
-    for (auto& c : out) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    for (auto& c : out)
+        c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
     return out;
 #else
     return n;
@@ -102,7 +116,8 @@ Native collision_key(const Native& n) {
 std::string with_counter(const std::string& name, unsigned n, bool is_dir) {
     const auto dot = is_dir ? std::string::npos : name.rfind('.');
     const std::string suffix = " (" + std::to_string(n) + ")";
-    if (dot == std::string::npos || dot == 0) return name + suffix;
+    if (dot == std::string::npos || dot == 0)
+        return name + suffix;
     return name.substr(0, dot) + suffix + name.substr(dot);
 }
 
@@ -112,8 +127,10 @@ std::vector<std::string> split_selection(std::string_view s) {
     while (i <= s.size()) {
         const auto j = s.find_first_of("/\\", i);
         const auto part = s.substr(i, j == std::string_view::npos ? std::string_view::npos : j - i);
-        if (!part.empty() && part != ".") parts.emplace_back(part);
-        if (j == std::string_view::npos) break;
+        if (!part.empty() && part != ".")
+            parts.emplace_back(part);
+        if (j == std::string_view::npos)
+            break;
         i = j + 1;
     }
     return parts;
@@ -128,7 +145,8 @@ struct Item {
 
 class Job {
 public:
-    Job(const ExtractOptions& o, Progress& pr, std::stop_token stop, archive::ArchiveReader& r, ExtractReport& rep)
+    Job(const ExtractOptions& o, Progress& pr, std::stop_token stop, archive::ArchiveReader& r,
+        ExtractReport& rep)
         : o_(o), pr_(pr), stop_(stop), r_(r), x_(r.index()), rep_(rep), items_(x_.entries.size()) {}
 
     Status run();
@@ -145,7 +163,8 @@ private:
         rep_.digest_failure = rep_.digest_failure || digest;
         rep_.resource_failure = rep_.resource_failure || resource;
         ++pr_.errors;
-        if (!o_.continue_on_error) rep_.stopped_early = true;
+        if (!o_.continue_on_error)
+            rep_.stopped_early = true;
         return o_.continue_on_error;
     }
     // `label` replaces the item's path (an alternate stream of it).
@@ -153,13 +172,18 @@ private:
         const std::size_t i = index_of(it);
         marks_[i] |= skipped ? kSkipped : kDiffers;
         rep_.warnings.push_back({label ? *label : it.display, std::move(message), skipped, i + 1});
-        if (skipped) ++rep_.skipped;
+        if (skipped)
+            ++rep_.skipped;
         ++pr_.warnings;
     }
-    bool parent_ok(const Entry& e) const { return e.parent == 0 || items_[static_cast<std::size_t>(e.parent - 1)].ok; }
+    bool parent_ok(const Entry& e) const {
+        return e.parent == 0 || items_[static_cast<std::size_t>(e.parent - 1)].ok;
+    }
     void apply_meta(const Item& it, const Entry& e) {
-        if (o_.dry_run) return;
-        for (auto& d : fs::apply_metadata(it.dest, e.meta, e.type, o_.metadata)) warn(it, d, false);
+        if (o_.dry_run)
+            return;
+        for (auto& d : fs::apply_metadata(it.dest, e.meta, e.type, o_.metadata))
+            warn(it, d, false);
     }
     std::size_t index_of(const Item& it) const { return static_cast<std::size_t>(&it - items_.data()); }
     enum : std::uint8_t { kFailed = 1, kSkipped = 2, kDiffers = 4, kReached = 8 };
@@ -192,12 +216,16 @@ public:
 void Job::record_items() {
     for (std::size_t i = 0; i < items_.size(); ++i) {
         Item& it = items_[i];
-        if (!it.included) continue;
+        if (!it.included)
+            continue;
         const std::uint8_t m = marks_[i];
         ItemOutcome o = ItemOutcome::not_reached;
-        if (m & kFailed) o = ItemOutcome::failed;
-        else if (m & kSkipped) o = ItemOutcome::skipped;
-        else if (it.ok) o = m & kDiffers ? ItemOutcome::differs : ItemOutcome::restored;
+        if (m & kFailed)
+            o = ItemOutcome::failed;
+        else if (m & kSkipped)
+            o = ItemOutcome::skipped;
+        else if (it.ok)
+            o = m & kDiffers ? ItemOutcome::differs : ItemOutcome::restored;
         rep_.items.push_back({i, std::move(it.display), x_.entries[i].type, o});
     }
 }
@@ -205,27 +233,32 @@ void Job::record_items() {
 Status Job::select() {
     const auto n = x_.entries.size();
     if (o_.select.empty() && o_.select_entries.empty()) {
-        for (auto& it : items_) it.included = true;
+        for (auto& it : items_)
+            it.included = true;
     } else {
         for (const auto id : o_.select_entries) {
-            if (id >= n) return make_error(ErrorCode::invalid_argument, "entry index out of range");
+            if (id >= n)
+                return make_error(ErrorCode::invalid_argument, "entry index out of range");
             items_[static_cast<std::size_t>(id)].included = true;
         }
         // Descendants follow their selected ancestors (parents precede children).
         for (std::size_t i = 0; i < n; ++i)
-            if (x_.entries[i].parent != 0 && items_[static_cast<std::size_t>(x_.entries[i].parent - 1)].included)
+            if (x_.entries[i].parent != 0 &&
+                items_[static_cast<std::size_t>(x_.entries[i].parent - 1)].included)
                 items_[i].included = true;
         // Component paths of every entry, compared exactly (names are lossless).
         std::vector<std::vector<std::string_view>> paths(n);
         for (std::size_t i = 0; i < n; ++i) {
             const Entry& e = x_.entries[i];
-            if (e.parent != 0) paths[i] = paths[static_cast<std::size_t>(e.parent - 1)];
+            if (e.parent != 0)
+                paths[i] = paths[static_cast<std::size_t>(e.parent - 1)];
             paths[i].push_back(e.name);
         }
         for (const auto& sel : o_.select) {
             const auto want = split_selection(sel);
             if (want.empty()) {
-                for (auto& it : items_) it.included = true;
+                for (auto& it : items_)
+                    it.included = true;
                 continue;
             }
             bool matched = false;
@@ -236,14 +269,16 @@ Status Job::select() {
                     matched = true;
                 }
             }
-            if (!matched) return make_error(ErrorCode::not_found, "no archive entry matches '" + sel + "'");
+            if (!matched)
+                return make_error(ErrorCode::not_found, "no archive entry matches '" + sel + "'");
         }
         // Ancestors of selected entries are created too (parents precede children).
         for (std::size_t i = n; i-- > 0;)
             if (items_[i].included && x_.entries[i].parent != 0)
                 items_[static_cast<std::size_t>(x_.entries[i].parent - 1)].included = true;
     }
-    for (std::size_t i = 0; i < n; ++i) items_[i].display = entry_display_path(x_, i);
+    for (std::size_t i = 0; i < n; ++i)
+        items_[i].display = entry_display_path(x_, i);
     return {};
 }
 
@@ -252,19 +287,22 @@ Status Job::plan_names() {
     std::map<std::uint64_t, std::map<Native, bool>> taken;
     for (std::size_t i = 0; i < items_.size(); ++i) {
         Item& it = items_[i];
-        if (!it.included) continue;
+        if (!it.included)
+            continue;
         const Entry& e = x_.entries[i];
         std::string name = e.name;
 #if defined(_WIN32)
         if (e.name_encoding == archive::NameEncoding::raw_bytes) {
             name = unicode::bytes_to_escaped_wtf8(e.name);
-            warn(it, "name is not valid UTF-8; invalid bytes are written as escaped UTF-16 code units", false);
+            warn(it, "name is not valid UTF-8; invalid bytes are written as escaped UTF-16 code units",
+                 false);
         }
 #endif
         if (const auto why = fs::invalid_component_reason(name); !why.empty()) {
             if (o_.names == NamePolicy::reject) {
                 it.dest.clear();
-                if (!fail(it, "name cannot be used on this system (" + why + "); use the name-mapping policy to rename"))
+                if (!fail(it, "name cannot be used on this system (" + why +
+                                  "); use the name-mapping policy to rename"))
                     return make_error(ErrorCode::invalid_argument, "stopped");
                 continue;
             }
@@ -284,7 +322,8 @@ Status Job::plan_names() {
             std::string renamed;
             for (unsigned k = 2;; ++k) {
                 renamed = with_counter(name, k, e.type == EntryType::directory);
-                if (!used.contains(collision_key(to_native(renamed)))) break;
+                if (!used.contains(collision_key(to_native(renamed))))
+                    break;
             }
             warn(it, "name collision: written as '" + unicode::to_display_utf8(renamed) + "'", false);
             name = renamed;
@@ -293,7 +332,8 @@ Status Job::plan_names() {
         used.emplace(collision_key(native), true);
         const std::filesystem::path base =
             e.parent == 0 ? o_.destination : items_[static_cast<std::size_t>(e.parent - 1)].dest;
-        if (base.empty()) continue; // parent rejected: the child is reported when processed
+        if (base.empty())
+            continue; // parent rejected: the child is reported when processed
         it.dest = base / std::filesystem::path(native);
     }
     return {};
@@ -342,7 +382,8 @@ bool Job::do_directory(std::size_t i) {
         break;
     }
     if (!o_.dry_run) {
-        if (auto s = fs::create_directory(it.dest); !s) return fail(it, s.error().message);
+        if (auto s = fs::create_directory(it.dest); !s)
+            return fail(it, s.error().message);
     }
     it.ok = true;
     ++rep_.directories;
@@ -360,14 +401,16 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
         return o_.dry_run || do_alt_streams(it, meta_from) || o_.continue_on_error;
     }
     bool skip = false, replace = false;
-    if (!check_existing(it, skip, replace)) return skip || o_.continue_on_error;
+    if (!check_existing(it, skip, replace))
+        return skip || o_.continue_on_error;
     if (o_.dry_run) {
         it.ok = true;
         pr_.done_bytes += size;
         return true;
     }
     auto out = fs::OutputFile::create_temp_for(it.dest);
-    if (!out) return fail(it, out.error().message);
+    if (!out)
+        return fail(it, out.error().message);
     // Sparse files: recorded data ranges are written; elsewhere zero runs
     // are skipped so they become holes. The map is untrusted: anything
     // non-zero outside it is still written, so content never depends on it.
@@ -376,9 +419,12 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
     if (sparse) {
         std::uint64_t prev = 0;
         for (const auto& [off, len] : ranges)
-            if (off < prev || len > size || off > size - len) sparse = false;
-            else prev = off + len;
-        if (!sparse) warn(it, "recorded sparse map is inconsistent; written without holes", false);
+            if (off < prev || len > size || off > size - len)
+                sparse = false;
+            else
+                prev = off + len;
+        if (!sparse)
+            warn(it, "recorded sparse map is inconsistent; written without holes", false);
     }
     // The logical size is set before writing: extending a sparse file by
     // writing past its end makes NTFS allocate beyond the written range.
@@ -398,7 +444,8 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
     const double elapsed_at_start = pr_.elapsed_seconds(); // without time paused
     double write_seconds = 0;
     auto flush = [&]() -> Status {
-        if (run.empty()) return {};
+        if (run.empty())
+            return {};
         const auto t0 = std::chrono::steady_clock::now();
         PACKER_TRY_STATUS(out->write_at(run_at, run));
         write_seconds += seconds_since(t0);
@@ -407,7 +454,8 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
         return {};
     };
     auto emit = [&](std::uint64_t pos, ByteSpan b) -> Status {
-        if (!run.empty() && pos != run_at + run.size()) PACKER_TRY_STATUS(flush());
+        if (!run.empty() && pos != run_at + run.size())
+            PACKER_TRY_STATUS(flush());
         if (run.empty()) {
             run_at = pos;
             run.reserve(kWriteRun);
@@ -417,14 +465,17 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
     };
     std::size_t ri = 0;
     auto put = [&](std::uint64_t pos, ByteSpan b) -> Status {
-        if (!sparse) return emit(pos, b);
+        if (!sparse)
+            return emit(pos, b);
         for (std::size_t off = 0; off < b.size();) {
             const std::uint64_t p = pos + off;
-            while (ri < ranges.size() && ranges[ri].first + ranges[ri].second <= p) ++ri;
+            while (ri < ranges.size() && ranges[ri].first + ranges[ri].second <= p)
+                ++ri;
             const bool data = ri < ranges.size() && ranges[ri].first <= p;
-            const std::uint64_t end = data ? ranges[ri].first + ranges[ri].second
-                                           : (ri < ranges.size() ? ranges[ri].first : ~0ull);
-            const auto part = b.subspan(off, static_cast<std::size_t>(std::min<std::uint64_t>(b.size() - off, end - p)));
+            const std::uint64_t end =
+                data ? ranges[ri].first + ranges[ri].second : (ri < ranges.size() ? ranges[ri].first : ~0ull);
+            const auto part =
+                b.subspan(off, static_cast<std::size_t>(std::min<std::uint64_t>(b.size() - off, end - p)));
             if (data || std::any_of(part.begin(), part.end(), [](std::uint8_t c) { return c != 0; }))
                 PACKER_TRY_STATUS(emit(p, part));
             off += part.size();
@@ -433,20 +484,25 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
     };
     Blake3 h;
     std::uint64_t n = 0;
-    auto s = r_.read_stream(stream, [&](ByteSpan b) -> Status {
-        pr_.pause_point(stop_);
-        PACKER_TRY_STATUS(put(n, b));
-        h.update(b);
-        n += b.size();
-        pr_.done_bytes += b.size();
-        pr_.output_bytes += b.size();
-        return {};
-    }, stop_);
-    if (s) s = flush();
+    auto s = r_.read_stream(
+        stream,
+        [&](ByteSpan b) -> Status {
+            pr_.pause_point(stop_);
+            PACKER_TRY_STATUS(put(n, b));
+            h.update(b);
+            n += b.size();
+            pr_.done_bytes += b.size();
+            pr_.output_bytes += b.size();
+            return {};
+        },
+        stop_);
+    if (s)
+        s = flush();
     pr_.temp_bytes = 0;
     if (!s) {
         out->discard();
-        if (s.error().code == ErrorCode::cancelled) return false;
+        if (s.error().code == ErrorCode::cancelled)
+            return false;
         return fail(it, s.error().message,
                     s.error().code == ErrorCode::verification_failed || s.error().code == ErrorCode::corrupt,
                     s.error().code == ErrorCode::out_of_memory);
@@ -456,7 +512,8 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
         return fail(it, "decoded content does not match the recorded digest; output removed", true);
     }
     const auto commit_start = std::chrono::steady_clock::now();
-    if (auto c = out->commit(replace, o_.durable); !c) return fail(it, c.error().message);
+    if (auto c = out->commit(replace, o_.durable); !c)
+        return fail(it, c.error().message);
     write_seconds += seconds_since(commit_start);
     const double busy = pr_.elapsed_seconds() - elapsed_at_start;
     pr_.add_stage_time("write files", write_seconds);
@@ -467,9 +524,11 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
 }
 
 bool Job::do_alt_streams(const Item& it, const Entry& e) {
-    if (e.meta.alt_streams.empty()) return true;
+    if (e.meta.alt_streams.empty())
+        return true;
     if (!o_.alt_streams) {
-        warn(it, std::to_string(e.meta.alt_streams.size()) + " alternate data stream(s) not restored (disabled)",
+        warn(it,
+             std::to_string(e.meta.alt_streams.size()) + " alternate data stream(s) not restored (disabled)",
              false);
         return true;
     }
@@ -480,25 +539,31 @@ bool Job::do_alt_streams(const Item& it, const Entry& e) {
                               a.name.find('\0') != std::string::npos;
         if (bad_name) {
             marks_[index_of(it)] |= kFailed;
-            rep_.failures.push_back({label, "alternate stream name is not valid on this system", true, index_of(it) + 1});
-            if (!o_.continue_on_error) return rep_.stopped_early = true, false;
+            rep_.failures.push_back(
+                {label, "alternate stream name is not valid on this system", true, index_of(it) + 1});
+            if (!o_.continue_on_error)
+                return rep_.stopped_early = true, false;
             continue;
         }
         Blake3 h;
         std::uint64_t n = 0;
         auto s = fs::write_named_stream(it.dest, a.name, [&](const fs::ByteSinkFn& sink) -> Status {
-            return r_.read_stream(a.stream, [&](ByteSpan b) -> Status {
-                pr_.pause_point(stop_);
-                PACKER_TRY_STATUS(sink(b));
-                h.update(b);
-                n += b.size();
-                pr_.done_bytes += b.size();
-                return {};
-            }, stop_);
+            return r_.read_stream(
+                a.stream,
+                [&](ByteSpan b) -> Status {
+                    pr_.pause_point(stop_);
+                    PACKER_TRY_STATUS(sink(b));
+                    h.update(b);
+                    n += b.size();
+                    pr_.done_bytes += b.size();
+                    return {};
+                },
+                stop_);
         });
         bool digest = false;
         if (s && (n != a.size || h.finalize() != a.digest)) {
-            s = make_error(ErrorCode::verification_failed, "decoded stream does not match the recorded digest; removed");
+            s = make_error(ErrorCode::verification_failed,
+                           "decoded stream does not match the recorded digest; removed");
             digest = true;
         }
         if (!s) {
@@ -515,7 +580,8 @@ bool Job::do_alt_streams(const Item& it, const Entry& e) {
             rep_.digest_failure = rep_.digest_failure || digest;
             rep_.resource_failure = rep_.resource_failure || s.error().code == ErrorCode::out_of_memory;
             ++pr_.errors;
-            if (!o_.continue_on_error) return rep_.stopped_early = true, false;
+            if (!o_.continue_on_error)
+                return rep_.stopped_early = true, false;
             continue;
         }
         ++rep_.alt_streams;
@@ -530,7 +596,8 @@ bool Job::do_hardlink(std::size_t i) {
     const Entry& target = x_.entries[t];
     if (o_.links == LinkPolicy::restore && items_[t].included && items_[t].ok) {
         bool skip = false, replace = false;
-        if (!check_existing(it, skip, replace)) return skip || o_.continue_on_error;
+        if (!check_existing(it, skip, replace))
+            return skip || o_.continue_on_error;
         if (o_.dry_run) {
             it.ok = true;
             return true;
@@ -551,9 +618,12 @@ bool Job::do_hardlink(std::size_t i) {
     } else {
         warn(it, "hard link target was not extracted; writing an independent copy", false);
     }
-    if (!do_file(i, target.stream, target.size, target.digest, target)) return false;
-    if (it.ok) ++rep_.files;
-    if (it.ok && target.meta.content_origin) ++rep_.reencoded;
+    if (!do_file(i, target.stream, target.size, target.digest, target))
+        return false;
+    if (it.ok)
+        ++rep_.files;
+    if (it.ok && target.meta.content_origin)
+        ++rep_.reencoded;
     return true;
 }
 
@@ -561,13 +631,15 @@ bool Job::do_link(std::size_t i) {
     Item& it = items_[i];
     const Entry& e = x_.entries[i];
     if (o_.links == LinkPolicy::skip) {
-        warn(it, std::string(e.link_kind == archive::LinkKind::junction ? "junction" : "symbolic link") +
-                             " not created (link policy: skip)",
+        warn(it,
+             std::string(e.link_kind == archive::LinkKind::junction ? "junction" : "symbolic link") +
+                 " not created (link policy: skip)",
              true);
         return true;
     }
     bool skip = false, replace = false;
-    if (!check_existing(it, skip, replace)) return skip || o_.continue_on_error;
+    if (!check_existing(it, skip, replace))
+        return skip || o_.continue_on_error;
     if (o_.dry_run) {
         it.ok = true;
         return true;
@@ -576,7 +648,8 @@ bool Job::do_link(std::size_t i) {
         std::error_code ec;
         std::filesystem::remove(it.dest, ec);
     }
-    if (auto s = fs::create_link(it.dest, e.link_target, e.link_kind); !s) return fail(it, s.error().message);
+    if (auto s = fs::create_link(it.dest, e.link_target, e.link_kind); !s)
+        return fail(it, s.error().message);
     it.ok = true;
     ++rep_.links;
     apply_meta(it, e);
@@ -591,31 +664,36 @@ Status Job::check_output() {
     auto add = [&](std::uint64_t n) { need = n > ~std::uint64_t{0} - need ? ~std::uint64_t{0} : need + n; };
     for (std::size_t i = 0; i < items_.size(); ++i) {
         const Item& it = items_[i];
-        if (!it.included || it.dest.empty()) continue;
+        if (!it.included || it.dest.empty())
+            continue;
         const Entry& e = x_.entries[i];
         const Entry* content = &e;
         if (e.type == EntryType::hardlink) {
-            if (o_.links == LinkPolicy::restore) continue;
+            if (o_.links == LinkPolicy::restore)
+                continue;
             content = &x_.entries[static_cast<std::size_t>(e.hardlink_target)];
         } else if (e.type != EntryType::file) {
             continue;
         }
-        if (o_.existing == ExistingPolicy::skip && fs::probe(it.dest) != fs::PathKind::none) continue;
+        if (o_.existing == ExistingPolicy::skip && fs::probe(it.dest) != fs::PathKind::none)
+            continue;
         if (o_.existing == ExistingPolicy::resume)
             if (const auto f = fs::InputFile::open(it.dest))
-                if (const auto st = f->stamp(); st && st->size == content->size) continue;
+                if (const auto st = f->stamp(); st && st->size == content->size)
+                    continue;
         add(content->size);
         if (o_.alt_streams)
-            for (const auto& a : content->meta.alt_streams) add(a.size);
+            for (const auto& a : content->meta.alt_streams)
+                add(a.size);
     }
     rep_.planned_bytes = need;
     const std::uint64_t size = r_.archive_size();
-    const std::string what = std::format("the extraction would write {} bytes ({:.0f} times the archive's {} bytes)",
-                                         need, size ? static_cast<double>(need) / static_cast<double>(size) : 0.0,
-                                         size);
+    const std::string what =
+        std::format("the extraction would write {} bytes ({:.0f} times the archive's {} bytes)", need,
+                    size ? static_cast<double>(need) / static_cast<double>(size) : 0.0, size);
     if (o_.max_output_bytes && need > o_.max_output_bytes)
-        return make_error(ErrorCode::limit_exceeded,
-                          std::format("{}, more than the output limit of {} bytes", what, o_.max_output_bytes));
+        return make_error(ErrorCode::limit_exceeded, std::format("{}, more than the output limit of {} bytes",
+                                                                 what, o_.max_output_bytes));
     if (o_.check_free_space)
         if (const auto free = fs::available_bytes(o_.destination); free && need > *free)
             return make_error(ErrorCode::limit_exceeded,
@@ -628,12 +706,14 @@ Status Job::run() {
     PACKER_TRY_STATUS(plan_names());
     const auto n = items_.size();
     for (std::size_t i = 0; i < n; ++i) {
-        if (!items_[i].included) continue;
+        if (!items_[i].included)
+            continue;
         ++pr_.total_items;
         const Entry& e = x_.entries[i];
         if (e.type == EntryType::file) {
             pr_.total_bytes += e.size;
-            for (const auto& a : e.meta.alt_streams) pr_.total_bytes += a.size;
+            for (const auto& a : e.meta.alt_streams)
+                pr_.total_bytes += a.size;
         } else if (e.type == EntryType::hardlink) {
             pr_.total_bytes += x_.entries[static_cast<std::size_t>(e.hardlink_target)].size;
         }
@@ -646,8 +726,9 @@ Status Job::run() {
             return make_error(ErrorCode::io, "cannot create destination '" + fs::os::display(o_.destination) +
                                                  "': " + ec.message());
     }
-    if (const auto k = fs::probe(o_.destination); k != fs::PathKind::directory && k != fs::PathKind::redirect &&
-                                                   !(o_.dry_run && k == fs::PathKind::none))
+    if (const auto k = fs::probe(o_.destination); k != fs::PathKind::directory &&
+                                                  k != fs::PathKind::redirect &&
+                                                  !(o_.dry_run && k == fs::PathKind::none))
         return make_error(ErrorCode::invalid_argument,
                           "destination '" + fs::os::display(o_.destination) + "' is not a directory");
 
@@ -660,7 +741,8 @@ Status Job::run() {
                 names[items_[i].dest.parent_path()].insert(items_[i].dest.filename());
         for (const auto& [dir, files] : names)
             if (fs::probe(dir) == fs::PathKind::directory)
-                for (auto& l : fs::remove_leftover_temporaries(dir, files)) rep_.leftovers.push_back(std::move(l));
+                for (auto& l : fs::remove_leftover_temporaries(dir, files))
+                    rep_.leftovers.push_back(std::move(l));
     }
 
     // Regular files are extracted in the order of their first block and
@@ -688,23 +770,27 @@ Status Job::run() {
             const Entry& e = x_.entries[file_order[k]];
             streams.push_back(e.stream);
             if (o_.alt_streams)
-                for (const auto& a : e.meta.alt_streams) streams.push_back(a.stream);
+                for (const auto& a : e.meta.alt_streams)
+                    streams.push_back(a.stream);
         }
         for (std::size_t i = 0; i < n; ++i) {
             const Entry& e = x_.entries[i];
-            if (!items_[i].included || items_[i].dest.empty() || e.type != EntryType::hardlink) continue;
+            if (!items_[i].included || items_[i].dest.empty() || e.type != EntryType::hardlink)
+                continue;
             const auto t = static_cast<std::size_t>(e.hardlink_target);
             if (o_.links == LinkPolicy::skip || !items_[t].included) {
                 hardlink_step_start[i] = streams.size();
                 const Entry& target = x_.entries[t];
                 streams.push_back(target.stream);
                 if (o_.alt_streams)
-                    for (const auto& a : target.meta.alt_streams) streams.push_back(a.stream);
+                    for (const auto& a : target.meta.alt_streams)
+                        streams.push_back(a.stream);
             }
         }
         r_.plan_streams(streams);
         const unsigned threads = o_.threads ? o_.threads : std::max(1u, std::thread::hardware_concurrency());
-        if (threads > 1) r_.decode_ahead(r_.read_order(streams), threads, o_.decode_ahead_bytes, stop_);
+        if (threads > 1)
+            r_.decode_ahead(r_.read_order(streams), threads, o_.decode_ahead_bytes, stop_);
     }
 
     // Pass 1a: regular files in block order, creating each file's ancestor
@@ -715,13 +801,16 @@ Status Job::run() {
     auto stopped = [&] { return rep_.stopped_early || stop_.stop_requested(); };
     auto ensure_ancestors = [&](std::size_t child) -> bool {
         std::vector<std::size_t> chain;
-        for (std::uint64_t p = x_.entries[child].parent; p != 0; p = x_.entries[static_cast<std::size_t>(p - 1)].parent)
+        for (std::uint64_t p = x_.entries[child].parent; p != 0;
+             p = x_.entries[static_cast<std::size_t>(p - 1)].parent)
             chain.push_back(static_cast<std::size_t>(p - 1));
         for (auto it = chain.rbegin(); it != chain.rend() && !stopped(); ++it) {
             const std::size_t anc = *it;
-            if (!items_[anc].included || (marks_[anc] & kReached)) continue;
+            if (!items_[anc].included || (marks_[anc] & kReached))
+                continue;
             pr_.pause_point(stop_);
-            if (stopped()) return false;
+            if (stopped())
+                return false;
             Item& dit = items_[anc];
             const Entry& de = x_.entries[anc];
             pr_.set_item(dit.display);
@@ -746,9 +835,11 @@ Status Job::run() {
     };
     for (std::size_t k = 0; k < file_order.size(); ++k) {
         const std::size_t i = file_order[k];
-        if (stopped() || !ensure_ancestors(i)) break;
+        if (stopped() || !ensure_ancestors(i))
+            break;
         pr_.pause_point(stop_);
-        if (stopped()) break;
+        if (stopped())
+            break;
         cur_file_step_ = file_step_start[k];
         r_.set_stream_step(cur_file_step_);
         Item& it = items_[i];
@@ -765,7 +856,8 @@ Status Job::run() {
         }
         if (do_file(i, e.stream, e.size, e.digest, e) && it.ok) {
             ++rep_.files;
-            if (e.meta.content_origin) ++rep_.reencoded;
+            if (e.meta.content_origin)
+                ++rep_.reencoded;
             const auto t0 = std::chrono::steady_clock::now();
             apply_meta(it, e);
             pr_.add_stage_time("metadata", seconds_since(t0));
@@ -775,15 +867,18 @@ Status Job::run() {
     for (int pass = 1; pass <= 3 && !stopped(); ++pass) {
         for (std::size_t i = 0; i < n && !stopped(); ++i) {
             Item& it = items_[i];
-            if (!it.included || (marks_[i] & kReached)) continue;
+            if (!it.included || (marks_[i] & kReached))
+                continue;
             pr_.pause_point(stop_);
-            if (stopped()) break;
+            if (stopped())
+                break;
             const Entry& e = x_.entries[i];
             const bool mine = (pass == 1 && (e.type == EntryType::directory || e.type == EntryType::file ||
                                              e.type == EntryType::special)) ||
                               (pass == 2 && e.type == EntryType::hardlink) ||
                               (pass == 3 && e.type == EntryType::symlink);
-            if (!mine) continue;
+            if (!mine)
+                continue;
             pr_.set_item(it.display);
             marks_[i] |= kReached;
             if (it.dest.empty()) { // rejected while planning names
@@ -791,7 +886,8 @@ Status Job::run() {
                 continue;
             }
             if (!parent_ok(e)) {
-                if (!fail(it, "parent directory could not be created")) break;
+                if (!fail(it, "parent directory could not be created"))
+                    break;
                 ++pr_.done_items;
                 continue;
             }
@@ -802,7 +898,8 @@ Status Job::run() {
             case EntryType::file:
                 if (do_file(i, e.stream, e.size, e.digest, e) && it.ok) {
                     ++rep_.files;
-                    if (e.meta.content_origin) ++rep_.reencoded;
+                    if (e.meta.content_origin)
+                        ++rep_.reencoded;
                     const auto t0 = std::chrono::steady_clock::now();
                     apply_meta(it, e);
                     pr_.add_stage_time("metadata", seconds_since(t0));
@@ -813,7 +910,8 @@ Status Job::run() {
                     cur_file_step_ = hs->second;
                     r_.set_stream_step(cur_file_step_);
                 }
-                if (do_hardlink(i) && it.ok) apply_meta(it, x_.entries[static_cast<std::size_t>(e.hardlink_target)]);
+                if (do_hardlink(i) && it.ok)
+                    apply_meta(it, x_.entries[static_cast<std::size_t>(e.hardlink_target)]);
                 break;
             case EntryType::symlink:
                 do_link(i);
@@ -825,10 +923,12 @@ Status Job::run() {
             ++pr_.done_items;
         }
     }
-    if (stop_.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+    if (stop_.stop_requested())
+        return make_error(ErrorCode::cancelled, "cancelled");
     for (std::size_t i = n; i-- > 0;) {
         const Item& it = items_[i];
-        if (it.included && it.ok && x_.entries[i].type == EntryType::directory) apply_meta(it, x_.entries[i]);
+        if (it.included && it.ok && x_.entries[i].type == EntryType::directory)
+            apply_meta(it, x_.entries[i]);
     }
     return {};
 }
@@ -837,22 +937,32 @@ Status Job::run() {
 
 const char* item_outcome_name(ItemOutcome o) noexcept {
     switch (o) {
-    case ItemOutcome::restored: return "restored";
-    case ItemOutcome::differs: return "restored with differences";
-    case ItemOutcome::skipped: return "skipped";
-    case ItemOutcome::failed: return "failed";
-    case ItemOutcome::not_reached: return "not reached";
+    case ItemOutcome::restored:
+        return "restored";
+    case ItemOutcome::differs:
+        return "restored with differences";
+    case ItemOutcome::skipped:
+        return "skipped";
+    case ItemOutcome::failed:
+        return "failed";
+    case ItemOutcome::not_reached:
+        return "not reached";
     }
     return "?";
 }
 
 const char* item_outcome_key(ItemOutcome o) noexcept {
     switch (o) {
-    case ItemOutcome::restored: return "restored";
-    case ItemOutcome::differs: return "restored_with_differences";
-    case ItemOutcome::skipped: return "skipped";
-    case ItemOutcome::failed: return "failed";
-    case ItemOutcome::not_reached: return "not_reached";
+    case ItemOutcome::restored:
+        return "restored";
+    case ItemOutcome::differs:
+        return "restored_with_differences";
+    case ItemOutcome::skipped:
+        return "skipped";
+    case ItemOutcome::failed:
+        return "failed";
+    case ItemOutcome::not_reached:
+        return "not_reached";
     }
     return "?";
 }
@@ -866,11 +976,14 @@ std::vector<std::vector<std::string>> item_notes(const ExtractReport& r) {
     std::vector<std::vector<std::string>> notes(r.items.size());
     for (const auto* v : {&r.failures, &r.warnings})
         for (const auto& i : *v) {
-            if (i.entry == 0) continue;
+            if (i.entry == 0)
+                continue;
             // Items are in archive order, so their entry indices ascend.
-            const auto it = std::lower_bound(r.items.begin(), r.items.end(), i.entry - 1,
-                                             [](const ItemResult& x, std::uint64_t e) { return x.entry < e; });
-            if (it == r.items.end() || it->entry != i.entry - 1) continue;
+            const auto it =
+                std::lower_bound(r.items.begin(), r.items.end(), i.entry - 1,
+                                 [](const ItemResult& x, std::uint64_t e) { return x.entry < e; });
+            if (it == r.items.end() || it->entry != i.entry - 1)
+                continue;
             notes[static_cast<std::size_t>(it - r.items.begin())].push_back(
                 i.path == it->path ? i.message : i.path + ": " + i.message);
         }
@@ -882,7 +995,8 @@ Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, std
     rep.dry_run = o.dry_run;
     rep.destination = o.destination;
     pr.reset(JobPhase::extracting);
-    PACKER_TRY_ASSIGN(archive::ArchiveReader r, archive::ArchiveReader::open(o.archive, o.limits, o.password));
+    PACKER_TRY_ASSIGN(archive::ArchiveReader r,
+                      archive::ArchiveReader::open(o.archive, o.limits, o.password));
     rep.index_warning = r.index_warning();
     const auto& x = r.index();
 
@@ -892,9 +1006,12 @@ Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, std
         std::string list;
         for (const auto& m : missing) {
             const auto* e = Registry::instance().find(m.id);
-            if (!list.empty()) list += ", ";
-            list += (e ? std::string(e->info.key) : "method " + std::to_string(m.id)) + " v" + std::to_string(m.version);
-            if (e && e->availability != Availability::available) list += " (" + std::string(e->unavailable_reason) + ")";
+            if (!list.empty())
+                list += ", ";
+            list += (e ? std::string(e->info.key) : "method " + std::to_string(m.id)) + " v" +
+                    std::to_string(m.version);
+            if (e && e->availability != Availability::available)
+                list += " (" + std::string(e->unavailable_reason) + ")";
         }
         return make_error(ErrorCode::unsupported, "this build cannot decode the archive; missing: " + list);
     }

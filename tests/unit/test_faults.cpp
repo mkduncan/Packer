@@ -4,9 +4,8 @@
 // reports the affected items; no final name ever holds an incomplete file,
 // and no temporary file stays behind. Allocation failure is covered by
 // full.Cli.MemoryCapEndsWithADocumentedExitCode.
-#include "fault_support.hpp"
-
 #include "engine/verify.hpp"
+#include "fault_support.hpp"
 
 using namespace packer;
 using namespace packer::engine;
@@ -17,7 +16,8 @@ TEST(Fault, FullVolumeDuringCreationLeavesNoArchiveAndNoTemporaryFile) {
     make_inputs(t / "in");
     std::uint64_t written = 0;
     FaultGuard g([&](IoOp op, const stdfs::path& f, std::uint64_t, std::size_t n) {
-        if (op != IoOp::write || f.filename() != "x.pkra") return 0;
+        if (op != IoOp::write || f.filename() != "x.pkra")
+            return 0;
         written += n;
         return written > (256u << 10) ? kDiskFull : 0;
     });
@@ -37,7 +37,8 @@ TEST(Fault, FullVolumeDuringExtractionKeepsOnlyCompleteFiles) {
         const auto dest = t.path() / (keep_going ? "all" : "first");
         std::uint64_t written = 0;
         FaultGuard g([&](IoOp op, const stdfs::path&, std::uint64_t, std::size_t n) {
-            if (op != IoOp::write) return 0;
+            if (op != IoOp::write)
+                return 0;
             written += n;
             return written > (600u << 10) ? kDiskFull : 0;
         });
@@ -50,7 +51,9 @@ TEST(Fault, FullVolumeDuringExtractionKeepsOnlyCompleteFiles) {
         EXPECT_GE(complete, 1u);
         EXPECT_LT(complete, 4u);
         EXPECT_EQ(complete, r->files);
-        if (keep_going) { EXPECT_EQ(r->files + r->failures.size(), 4u); }
+        if (keep_going) {
+            EXPECT_EQ(r->files + r->failures.size(), 4u);
+        }
         EXPECT_EQ(temporary_files(dest), 0u);
     }
 }
@@ -80,7 +83,8 @@ TEST(Fault, ReadErrorsAreReportedAndNeverTrusted) {
     ASSERT_TRUE(create(t / "in", t / "x.pkra"));
     const std::uint64_t bad = stdfs::file_size(t / "x.pkra") / 3;
     FaultGuard g([&](IoOp op, const stdfs::path& f, std::uint64_t offset, std::size_t n) {
-        return op == IoOp::read && f.filename() == "x.pkra" && offset <= bad && bad < offset + n ? kReadError : 0;
+        return op == IoOp::read && f.filename() == "x.pkra" && offset <= bad && bad < offset + n ? kReadError
+                                                                                                 : 0;
     });
     auto r = extract(t / "x.pkra", t / "out", true);
     ASSERT_TRUE(r) << r.error().message; // the header and index are intact
@@ -117,7 +121,8 @@ TEST(Fault, PermissionFailuresAreReportedPerItem) {
     ASSERT_TRUE(r) << r.error().message;
     ASSERT_EQ(r->failures.size(), 1u);
     EXPECT_NE(r->failures[0].path.find("c.bin"), std::string::npos);
-    EXPECT_NE(r->failures[0].message.find("cannot create temporary file"), std::string::npos) << r->failures[0].message;
+    EXPECT_NE(r->failures[0].message.find("cannot create temporary file"), std::string::npos)
+        << r->failures[0].message;
     EXPECT_EQ(r->files, 3u);
     EXPECT_EQ(complete_files(t.path(), t / "out"), 3u);
     EXPECT_FALSE(stdfs::exists(t / "out/in/c.bin"));
@@ -133,10 +138,13 @@ TEST(Corruption, VerifyReportsADamagedIndexCopy) {
     ASSERT_TRUE(create(t / "in", t / "x.pkra"));
     std::string b = get(t / "x.pkra");
     std::uint64_t copy = 0;
-    for (std::size_t k = 8; k-- > 0;) copy = (copy << 8) | static_cast<unsigned char>(b[b.size() - 64 + 16 + k]);
+    for (std::size_t k = 8; k-- > 0;)
+        copy = (copy << 8) | static_cast<unsigned char>(b[b.size() - 64 + 16 + k]);
     ASSERT_NE(copy, 0u);
     b[static_cast<std::size_t>(copy) + 60] ^= 0x10;
-    { std::ofstream(t / "d.pkra", std::ios::binary) << b; }
+    {
+        std::ofstream(t / "d.pkra", std::ios::binary) << b;
+    }
     Progress p;
     auto v = verify_archive(t / "d.pkra", {}, p);
     ASSERT_TRUE(v) << v.error().message;

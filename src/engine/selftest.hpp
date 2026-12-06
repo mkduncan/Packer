@@ -3,8 +3,8 @@
 // and a whole-archive round trip, run on the current machine.
 #pragma once
 
-#include "core/error.hpp"
 #include "core/bytes.hpp"
+#include "core/error.hpp"
 #include "engine/progress.hpp"
 
 #include <array>

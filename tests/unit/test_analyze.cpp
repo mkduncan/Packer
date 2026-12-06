@@ -8,11 +8,10 @@
 #include "engine/inspect.hpp"
 #include "engine/report_json.hpp"
 
-#include <gtest/gtest.h>
-
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 
 using namespace packer;
@@ -40,12 +39,14 @@ private:
 
 void put(const stdfs::path& p, const Bytes& b) {
     stdfs::create_directories(p.parent_path());
-    std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+    std::ofstream(p, std::ios::binary)
+        .write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
 }
 
 Bytes text(std::size_t n, unsigned seed = 1) {
-    static const char* words[] = {"archive", "block", "codec", "data", "entropy", "format", "header", "index",
-                                  "lossless", "model", "packer", "ratio", "stream", "verify", "window", "zstd"};
+    static const char* words[] = {"archive", "block",  "codec",    "data",  "entropy", "format",
+                                  "header",  "index",  "lossless", "model", "packer",  "ratio",
+                                  "stream",  "verify", "window",   "zstd"};
     std::mt19937 g(seed);
     Bytes b;
     b.reserve(n);
@@ -61,13 +62,17 @@ Bytes text(std::size_t n, unsigned seed = 1) {
 Bytes noise(std::size_t n, unsigned seed = 2) {
     std::mt19937 g(seed);
     Bytes b(n);
-    for (auto& x : b) x = static_cast<std::uint8_t>(g());
+    for (auto& x : b)
+        x = static_cast<std::uint8_t>(g());
     return b;
 }
 
-config::Profile builtin(std::string_view name) { return *config::find_builtin(name); }
+config::Profile builtin(std::string_view name) {
+    return *config::find_builtin(name);
+}
 
-AnalysisReport analyze(const stdfs::path& in, std::vector<config::Profile> profiles, std::uint64_t budget = 32ull << 20) {
+AnalysisReport analyze(const stdfs::path& in, std::vector<config::Profile> profiles,
+                       std::uint64_t budget = 32ull << 20) {
     AnalyzeOptions o;
     o.inputs = {in};
     o.profiles = std::move(profiles);
@@ -92,7 +97,8 @@ std::uint64_t create_size(const stdfs::path& in, const stdfs::path& out, const c
 
 const FileRecord* record(const AnalysisReport& r, std::string_view suffix) {
     for (const auto& f : r.records)
-        if (f.path.ends_with(suffix)) return &f;
+        if (f.path.ends_with(suffix))
+            return &f;
     return nullptr;
 }
 
@@ -121,11 +127,13 @@ TEST(Analyze, ClassifiesFilesAndFindsPotentialDuplicates) {
     EXPECT_TRUE(r.duplicates[1].exact);
     EXPECT_EQ(r.duplicate_bytes, 305000u);
     std::uint64_t files = 0;
-    for (const auto& b : r.size_distribution) files += b.files;
+    for (const auto& b : r.size_distribution)
+        files += b.files;
     EXPECT_EQ(files, 6u);
     EXPECT_EQ(r.size_distribution[0].files, 1u); // the empty file
     bool text_summary = false;
-    for (const auto& f : r.formats) text_summary |= f.format == "text" && f.files == 1 && f.bytes == 20000;
+    for (const auto& f : r.formats)
+        text_summary |= f.format == "text" && f.files == 1 && f.bytes == 20000;
     EXPECT_TRUE(text_summary);
 }
 
@@ -144,7 +152,8 @@ TEST(Analyze, ReportOfLegacyEncodedContentIsValidJson) {
     put(t / "in/a.mp4", Bytes{0, 0, 0, 16, 'f', 't', 'y', 'p', 'm', 0x91, 'x', 0xff, 0, 0, 0, 0});
     const auto r = analyze(t / "in", {builtin("Quick")});
     ASSERT_NE(record(r, "a.zip"), nullptr);
-    EXPECT_NE(record(r, "a.zip")->classification.structure.find("first member 'caf\xef\xbf\xbd.txt'"), std::string::npos)
+    EXPECT_NE(record(r, "a.zip")->classification.structure.find("first member 'caf\xef\xbf\xbd.txt'"),
+              std::string::npos)
         << record(r, "a.zip")->classification.structure;
     ASSERT_NE(record(r, "a.mp4"), nullptr);
     EXPECT_EQ(record(r, "a.mp4")->classification.format, "mp4");
@@ -208,13 +217,15 @@ TEST(Analyze, FullyCompressedInputsGiveAnExactEstimate) {
         ASSERT_EQ(r.estimates.size(), 1u);
         const auto& e = r.estimates[0];
         EXPECT_EQ(e.confidence, "high") << name;
-        for (const auto& l : e.lanes) EXPECT_TRUE(l.exact) << name << " " << l.lane;
+        for (const auto& l : e.lanes)
+            EXPECT_TRUE(l.exact) << name << " " << l.lane;
         EXPECT_EQ(e.sampled_bytes, e.input_bytes);
         const std::uint64_t actual = create_size(t / "in", t / "a.pkra", p);
         EXPECT_LE(e.size_low, actual) << name;
         EXPECT_GE(e.size_high, actual) << name;
         // Blocks are exact; only the compressed index is modeled.
-        EXPECT_LT(std::abs(static_cast<double>(e.size_expected) - static_cast<double>(actual)), 512.0) << name;
+        EXPECT_LT(std::abs(static_cast<double>(e.size_expected) - static_cast<double>(actual)), 512.0)
+            << name;
         EXPECT_GT(e.compress_seconds, 0.0);
         EXPECT_GT(e.extract_seconds, 0.0);
         EXPECT_GE(e.temp_storage, e.size_high);
@@ -241,7 +252,8 @@ TEST(Analyze, SampledEstimateRangeContainsTheActualArchive) {
     EXPECT_LT(e.sampled_bytes, e.input_bytes);
     EXPECT_NE(e.confidence, "high");
     bool sampled = false;
-    for (const auto& l : e.lanes) sampled |= l.measured && !l.exact && l.samples >= 2;
+    for (const auto& l : e.lanes)
+        sampled |= l.measured && !l.exact && l.samples >= 2;
     EXPECT_TRUE(sampled);
     const std::uint64_t actual = create_size(t / "in", t / "a.pkra", p);
     EXPECT_LE(e.size_low, actual);
@@ -282,7 +294,8 @@ TEST(Analyze, ZeroSampleBudgetUsesHeuristicsWithLowConfidence) {
     const auto& e = r.estimates[0];
     EXPECT_EQ(e.confidence, "low");
     EXPECT_EQ(e.sampled_bytes, 0u);
-    for (const auto& l : e.lanes) EXPECT_FALSE(l.measured);
+    for (const auto& l : e.lanes)
+        EXPECT_FALSE(l.measured);
     EXPECT_LT(e.size_low, e.size_expected);
     EXPECT_LT(e.size_expected, e.size_high);
     EXPECT_NE(e.basis.find("heuristic"), std::string::npos);
@@ -298,7 +311,8 @@ TEST(Analyze, FormatRulesRouteLanesAsCreateDoes) {
     ASSERT_EQ(r.estimates.size(), 1u);
     const LaneEstimate* rule = nullptr;
     for (const auto& l : r.estimates[0].lanes)
-        if (l.lane.starts_with("rule 1 ")) rule = &l;
+        if (l.lane.starts_with("rule 1 "))
+            rule = &l;
     ASSERT_NE(rule, nullptr);
     EXPECT_EQ(rule->bytes, 200000u);
     EXPECT_GE(rule->ratio, 1.0);
@@ -312,7 +326,8 @@ TEST(Analyze, HardLinksAreCountedOnce) {
     put(t / "in/a.txt", text(100000));
     std::error_code ec;
     stdfs::create_hard_link(t / "in/a.txt", t / "in/b.txt", ec);
-    if (ec) GTEST_SKIP() << "hard links unsupported here: " << ec.message();
+    if (ec)
+        GTEST_SKIP() << "hard links unsupported here: " << ec.message();
     const auto r = analyze(t / "in", {builtin("Quick")});
     EXPECT_EQ(r.hardlinks, 1u);
     EXPECT_EQ(r.bytes, 100000u);

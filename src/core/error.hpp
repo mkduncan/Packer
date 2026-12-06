@@ -46,7 +46,9 @@ inline std::unexpected<Error> make_error(ErrorCode code, std::string message) {
     return std::unexpected<Error>(Error{code, std::move(message)});
 }
 
-inline Status ok_status() { return {}; }
+inline Status ok_status() {
+    return {};
+}
 
 } // namespace packer
 
@@ -54,14 +56,16 @@ inline Status ok_status() { return {}; }
 #define PACKER_TRY_STATUS(expr)                                                                              \
     do {                                                                                                     \
         auto&& _packer_r = (expr);                                                                           \
-        if (!_packer_r) return std::unexpected(std::move(_packer_r).error());                                \
+        if (!_packer_r)                                                                                      \
+            return std::unexpected(std::move(_packer_r).error());                                            \
     } while (0)
 
 #define PACKER_CONCAT_INNER(a, b) a##b
 #define PACKER_CONCAT(a, b) PACKER_CONCAT_INNER(a, b)
 #define PACKER_TRY_ASSIGN_IMPL(tmp, lhs, expr)                                                               \
     auto tmp = (expr);                                                                                       \
-    if (!tmp) return std::unexpected(std::move(tmp).error());                                                \
+    if (!tmp)                                                                                                \
+        return std::unexpected(std::move(tmp).error());                                                      \
     lhs = std::move(*tmp)
 // PACKER_TRY_ASSIGN(auto x, f()); declares x from a successful Result.
 #define PACKER_TRY_ASSIGN(lhs, expr) PACKER_TRY_ASSIGN_IMPL(PACKER_CONCAT(_packer_t_, __LINE__), lhs, expr)

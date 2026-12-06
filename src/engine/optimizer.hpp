@@ -44,8 +44,8 @@ SpeedModel modeled_speed(std::string_view codec, const ParamValues& p);
 double typical_size_factor(std::string_view codec, const ParamValues& p);
 
 struct CandidateResult {
-    std::string method;      // e.g. "zstd(level=9,window_log=0,long=0)"
-    std::string stage;       // filtered, modeled, sampled, compressed, selected, failed
+    std::string method; // e.g. "zstd(level=9,window_log=0,long=0)"
+    std::string stage;  // filtered, modeled, sampled, compressed, selected, failed
     std::string note;
     std::uint64_t sample_in = 0, sample_out = 0; // measured on the sample
     std::uint64_t payload = 0;                   // measured full payload (0 when not compressed)
@@ -126,12 +126,12 @@ const StreamTransform* stream_transform_for(const config::Profile& p, const anal
 
 // Why a stream was or was not stored through a transform (decision record).
 struct TransformRecord {
-    std::string item;   // archive path of the stream
-    std::string part;   // empty for the item itself, else the path of part indices ("2", "2/1")
+    std::string item;        // archive path of the stream
+    std::string part;        // empty for the item itself, else the path of part indices ("2", "2/1")
     std::uint32_t depth = 1; // nesting level of the transform: 1 = applied to the item
-    std::string method; // transform key
+    std::string method;      // transform key
     bool applied = false;
-    std::string note;   // what was found, or why it was not applied
+    std::string note; // what was found, or why it was not applied
 };
 
 struct OptimizerConfig {
@@ -139,8 +139,8 @@ struct OptimizerConfig {
         const MethodEntry* method = nullptr;
         ParamValues params;
     };
-    std::vector<Candidate> candidates;             // enabled codecs
-    std::vector<Candidate> filters;                // enabled block filters (stage 6)
+    std::vector<Candidate> candidates;              // enabled codecs
+    std::vector<Candidate> filters;                 // enabled block filters (stage 6)
     std::map<std::string, ParamValues> rule_codecs; // codecs named by format rules
     config::Objective objective = config::Objective::balanced;
     config::Profile::Optimization::Weights weights;
@@ -186,8 +186,9 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
 
 // Archive bytes a block occupies besides its payload: the block header plus
 // its descriptor in both index copies (offset varint counted as 5 bytes).
-std::uint64_t block_overhead(const std::vector<archive::Stage>& stages, std::uint64_t raw_size, std::uint64_t payload,
-                             std::uint64_t decode_memory, std::span<const std::uint64_t> dependencies = {});
+std::uint64_t block_overhead(const std::vector<archive::Stage>& stages, std::uint64_t raw_size,
+                             std::uint64_t payload, std::uint64_t decode_memory,
+                             std::span<const std::uint64_t> dependencies = {});
 
 std::string describe_stages(const std::vector<archive::Stage>& stages);
 

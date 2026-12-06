@@ -27,8 +27,10 @@ std::string error_text(DWORD err) {
                                        FORMAT_MESSAGE_IGNORE_INSERTS,
                                    nullptr, err, 0, reinterpret_cast<wchar_t*>(&msg), 0, nullptr);
     std::string s = n ? unicode::wide_to_wtf8(std::wstring_view(msg, n)) : "error " + std::to_string(err);
-    if (msg) LocalFree(msg);
-    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ' || s.back() == '.')) s.pop_back();
+    if (msg)
+        LocalFree(msg);
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ' || s.back() == '.'))
+        s.pop_back();
     return s;
 }
 
@@ -37,18 +39,24 @@ ErrorCode map_error(DWORD err) {
     case ERROR_FILE_NOT_FOUND:
     case ERROR_PATH_NOT_FOUND:
     case ERROR_INVALID_NAME:
-    case ERROR_BAD_NETPATH: return ErrorCode::not_found;
+    case ERROR_BAD_NETPATH:
+        return ErrorCode::not_found;
     case ERROR_ACCESS_DENIED:
     case ERROR_SHARING_VIOLATION:
     case ERROR_LOCK_VIOLATION:
-    case ERROR_PRIVILEGE_NOT_HELD: return ErrorCode::access_denied;
+    case ERROR_PRIVILEGE_NOT_HELD:
+        return ErrorCode::access_denied;
     case ERROR_FILE_EXISTS:
-    case ERROR_ALREADY_EXISTS: return ErrorCode::already_exists;
+    case ERROR_ALREADY_EXISTS:
+        return ErrorCode::already_exists;
     case ERROR_NOT_ENOUGH_MEMORY:
-    case ERROR_OUTOFMEMORY: return ErrorCode::out_of_memory;
+    case ERROR_OUTOFMEMORY:
+        return ErrorCode::out_of_memory;
     case ERROR_NOT_SUPPORTED:
-    case ERROR_INVALID_FUNCTION: return ErrorCode::unsupported;
-    default: return ErrorCode::io;
+    case ERROR_INVALID_FUNCTION:
+        return ErrorCode::unsupported;
+    default:
+        return ErrorCode::io;
     }
 }
 } // namespace
@@ -65,18 +73,24 @@ std::int64_t filetime_to_unix_ns(std::uint64_t ft) noexcept {
 std::uint64_t unix_ns_to_filetime(std::int64_t ns) noexcept {
     // Floor division keeps pre-1970 times exact to 100 ns.
     std::int64_t q = ns / 100;
-    if (ns % 100 < 0) --q;
+    if (ns % 100 < 0)
+        --q;
     return static_cast<std::uint64_t>(q + 116444736000000000LL);
 }
 #else
 std::unexpected<Error> last_error(std::string_view what, const std::filesystem::path& p) {
     const int e = errno;
     ErrorCode c = ErrorCode::io;
-    if (e == ENOENT || e == ENOTDIR) c = ErrorCode::not_found;
-    else if (e == EACCES || e == EPERM) c = ErrorCode::access_denied;
-    else if (e == EEXIST) c = ErrorCode::already_exists;
-    else if (e == ENOMEM) c = ErrorCode::out_of_memory;
-    else if (e == ENOTSUP || e == EOPNOTSUPP) c = ErrorCode::unsupported;
+    if (e == ENOENT || e == ENOTDIR)
+        c = ErrorCode::not_found;
+    else if (e == EACCES || e == EPERM)
+        c = ErrorCode::access_denied;
+    else if (e == EEXIST)
+        c = ErrorCode::already_exists;
+    else if (e == ENOMEM)
+        c = ErrorCode::out_of_memory;
+    else if (e == ENOTSUP || e == EOPNOTSUPP)
+        c = ErrorCode::unsupported;
     return make_error(c, std::string(what) + " '" + display(p) + "': " + std::strerror(e));
 }
 #endif

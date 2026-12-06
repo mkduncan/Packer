@@ -3,21 +3,21 @@
 // own compress2 at level 6 does, and leaves malformed files alone.
 #include "transforms/transforms.hpp"
 
+#include <cstring>
 #include <gtest/gtest.h>
 #include <libdeflate.h>
-#include <zlib.h>
-
-#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
+#include <zlib.h>
 
 using namespace packer;
 
 namespace {
 
 void put_be32(Bytes& b, std::uint32_t v) {
-    for (int s = 24; s >= 0; s -= 8) b.push_back(static_cast<std::uint8_t>(v >> s));
+    for (int s = 24; s >= 0; s -= 8)
+        b.push_back(static_cast<std::uint8_t>(v >> s));
 }
 
 std::uint32_t be32(const std::uint8_t* p) {
@@ -88,7 +88,8 @@ const Bytes kIhdr{0, 0, 0, 64, 0, 0, 0, 48, 8, 2, 0, 0, 0};
 
 Bytes png_of(const Chunks& chunks) {
     Bytes png{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-    for (const auto& [type, data] : chunks) chunk(png, type, data);
+    for (const auto& [type, data] : chunks)
+        chunk(png, type, data);
     return png;
 }
 
@@ -134,7 +135,8 @@ TEST(PngReencode, ImageDataIsDeflatedAgainAndEveryOtherChunkKept) {
     const Chunks before = chunks_of(png), after = chunks_of(*out);
     ASSERT_EQ(after.size(), 5u);
     const char* types[] = {"IHDR", "tEXt", "IDAT", "tEXt", "IEND"};
-    for (std::size_t i = 0; i < 5; ++i) EXPECT_EQ(after[i].first, types[i]);
+    for (std::size_t i = 0; i < 5; ++i)
+        EXPECT_EQ(after[i].first, types[i]);
     EXPECT_EQ(after[0], before[0]);
     EXPECT_EQ(after[1], before[1]);
     EXPECT_EQ(after[3], before[before.size() - 2]);
@@ -171,7 +173,9 @@ TEST(PngReencode, FilesAlreadyInThatFormOrMalformedAreLeftAlone) {
     EXPECT_FALSE(transforms::png_reencode(*canonical, kMax));
     EXPECT_FALSE(transforms::png_reencode(png_of(layout(zlib_level(image, 6), 1u << 20)), kMax));
 
-    auto fails = [&](Bytes png, const char* what) { EXPECT_FALSE(transforms::png_reencode(png, kMax)) << what; };
+    auto fails = [&](Bytes png, const char* what) {
+        EXPECT_FALSE(transforms::png_reencode(png, kMax)) << what;
+    };
     fails(Bytes(z.begin(), z.end()), "not a PNG file");
     Bytes bad_crc = png_of(good);
     bad_crc[8 + 25 + 9] ^= 1; // a byte of the first text chunk

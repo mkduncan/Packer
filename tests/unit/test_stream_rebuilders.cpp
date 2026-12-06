@@ -15,20 +15,19 @@
 #include "transforms/transforms.hpp"
 
 #include <bzlib.h>
-#include <gtest/gtest.h>
-#include <libdeflate.h>
-#include <lzma.h>
-#include <snappy.h>
-#include <zlib.h>
-#include <zstd.h>
-
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <gtest/gtest.h>
+#include <libdeflate.h>
+#include <lzma.h>
 #include <random>
+#include <snappy.h>
 #include <string>
 #include <vector>
+#include <zlib.h>
+#include <zstd.h>
 
 using namespace packer;
 namespace stdfs = std::filesystem;
@@ -46,7 +45,8 @@ Bytes text_blob(std::size_t n, std::uint32_t seed) {
         s = s * 1664525u + 1013904223u;
         const std::string_view w = words[(s >> 16) & 7];
         out.insert(out.end(), w.begin(), w.end());
-        if (((s >> 8) & 15) == 0) out.push_back('\n');
+        if (((s >> 8) & 15) == 0)
+            out.push_back('\n');
     }
     out.resize(n);
     return out;
@@ -55,13 +55,15 @@ Bytes text_blob(std::size_t n, std::uint32_t seed) {
 Bytes random_blob(std::size_t n, std::uint32_t seed) {
     Bytes out(n);
     std::mt19937 rng(seed);
-    for (auto& b : out) b = static_cast<std::uint8_t>(rng());
+    for (auto& b : out)
+        b = static_cast<std::uint8_t>(rng());
     return out;
 }
 
 Bytes cat(std::initializer_list<Bytes> parts) {
     Bytes out;
-    for (const auto& p : parts) out.insert(out.end(), p.begin(), p.end());
+    for (const auto& p : parts)
+        out.insert(out.end(), p.begin(), p.end());
     return out;
 }
 
@@ -85,7 +87,8 @@ Bytes deb_package(const std::vector<std::pair<std::string, Bytes>>& members) {
     for (const auto& [name, data] : members) {
         out += std::format("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", name, 0, 0, 0, 100644, data.size());
         out.append(reinterpret_cast<const char*>(data.data()), data.size());
-        if (data.size() & 1) out += '\n';
+        if (data.size() & 1)
+            out += '\n';
     }
     return Bytes(out.begin(), out.end());
 }
@@ -150,11 +153,14 @@ Bytes flushed_gzip(ByteSpan data) {
 std::optional<TransformOutput> round_trip(const StreamTransform& tf, const Bytes& in) {
     auto f = tf.forward(in, {});
     EXPECT_TRUE(f) << f.error().message;
-    if (!f || !*f) return std::nullopt;
+    if (!f || !*f)
+        return std::nullopt;
     const std::vector<ByteSpan> spans((*f)->parts.begin(), (*f)->parts.end());
     auto back = tf.inverse(spans, (*f)->params, in.size(), {});
     EXPECT_TRUE(back) << back.error().message;
-    if (back) { EXPECT_EQ(*back, in); }
+    if (back) {
+        EXPECT_EQ(*back, in);
+    }
     return std::move(**f);
 }
 
@@ -233,8 +239,9 @@ TEST(StreamRebuilders, ZstdFramesAcrossLevelsAndModesRebuildAnywhere) {
     ASSERT_TRUE(fa && fb);
     const Bytes pak = cat({head, *fa, mid, *fb, tail});
     const auto cls = analysis::classify(pak, pak.size(), "assets.pak");
-    EXPECT_NE(std::find(cls.recommended_transforms.begin(), cls.recommended_transforms.end(), "zstd-recompress"),
-              cls.recommended_transforms.end());
+    EXPECT_NE(
+        std::find(cls.recommended_transforms.begin(), cls.recommended_transforms.end(), "zstd-recompress"),
+        cls.recommended_transforms.end());
 
     auto o = round_trip(tf, pak);
     ASSERT_TRUE(o);
@@ -285,8 +292,9 @@ TEST(StreamRebuilders, Lz4FramesAcrossFastAndHcLinkedAndChecksumsRebuild) {
     ASSERT_TRUE(f2);
     const Bytes pak = cat({head, *mf, *f2, tail});
     const auto cls = analysis::classify(pak, pak.size(), "chunks.bin");
-    EXPECT_NE(std::find(cls.recommended_transforms.begin(), cls.recommended_transforms.end(), "lz4-recompress"),
-              cls.recommended_transforms.end());
+    EXPECT_NE(
+        std::find(cls.recommended_transforms.begin(), cls.recommended_transforms.end(), "lz4-recompress"),
+        cls.recommended_transforms.end());
     auto po = round_trip(tf, pak);
     ASSERT_TRUE(po);
     EXPECT_EQ(po->parts[0], cat({head, tail}));
@@ -320,8 +328,9 @@ TEST(StreamRebuilders, XzStreamsAcrossPresetsExtremeAndChecksRebuild) {
     ASSERT_TRUE(sa && sb);
     const Bytes embedded = cat({Bytes{'F', 'W', '0', '0'}, *sa, Bytes{0, 0}, *sb});
     const auto cls = analysis::classify(embedded, embedded.size(), "image.fw");
-    EXPECT_NE(std::find(cls.recommended_transforms.begin(), cls.recommended_transforms.end(), "xz-recompress"),
-              cls.recommended_transforms.end());
+    EXPECT_NE(
+        std::find(cls.recommended_transforms.begin(), cls.recommended_transforms.end(), "xz-recompress"),
+        cls.recommended_transforms.end());
     auto o = round_trip(tf, embedded);
     ASSERT_TRUE(o);
     EXPECT_EQ(o->parts[0], (Bytes{'F', 'W', '0', '0', 0, 0}));
@@ -334,7 +343,8 @@ TEST(StreamRebuilders, XzStreamsAcrossPresetsExtremeAndChecksRebuild) {
         lzma_options_lzma lo{};
         lzma_lzma_preset(&lo, 6);
         lo.dict_size = 1u << 16; // custom non-preset dictionary size
-        lzma_filter bcj_chain[] = {{LZMA_FILTER_X86, nullptr}, {LZMA_FILTER_LZMA2, &lo}, {LZMA_VLI_UNKNOWN, nullptr}};
+        lzma_filter bcj_chain[] = {
+            {LZMA_FILTER_X86, nullptr}, {LZMA_FILTER_LZMA2, &lo}, {LZMA_VLI_UNKNOWN, nullptr}};
         Bytes bcj_xz(data.size() + 4096);
         std::size_t bcj_pos = 0;
         ASSERT_EQ(lzma_stream_buffer_encode(bcj_chain, LZMA_CHECK_CRC64, nullptr, data.data(), data.size(),
@@ -348,7 +358,8 @@ TEST(StreamRebuilders, XzStreamsAcrossPresetsExtremeAndChecksRebuild) {
         lzma_options_delta dop{};
         dop.type = LZMA_DELTA_TYPE_BYTE;
         dop.dist = 4;
-        lzma_filter delta_chain[] = {{LZMA_FILTER_DELTA, &dop}, {LZMA_FILTER_LZMA2, &lo}, {LZMA_VLI_UNKNOWN, nullptr}};
+        lzma_filter delta_chain[] = {
+            {LZMA_FILTER_DELTA, &dop}, {LZMA_FILTER_LZMA2, &lo}, {LZMA_VLI_UNKNOWN, nullptr}};
         Bytes delta_xz(data.size() + 4096);
         std::size_t delta_pos = 0;
         ASSERT_EQ(lzma_stream_buffer_encode(delta_chain, LZMA_CHECK_CRC32, nullptr, data.data(), data.size(),
@@ -392,9 +403,9 @@ TEST(StreamRebuilders, ExpansionBudgetsAndMalformedInverseInputsAreRejected) {
     };
     for (const Pair& p : {
              Pair{&transforms::zstd_rebuild(), *zs, std::uint8_t{99}},
-             Pair{&transforms::lz4_rebuild(), *lz, std::uint8_t{1}},   // level 1 is invalid (0 or 2..12)
-             Pair{&transforms::xz_rebuild(), *xz, std::uint8_t{12}},   // preset 12 is invalid (0..9)
-             Pair{&transforms::snappy_rebuild(), *sn, std::uint8_t{9}}, // flag 9 is invalid
+             Pair{&transforms::lz4_rebuild(), *lz, std::uint8_t{1}},     // level 1 is invalid (0 or 2..12)
+             Pair{&transforms::xz_rebuild(), *xz, std::uint8_t{12}},     // preset 12 is invalid (0..9)
+             Pair{&transforms::snappy_rebuild(), *sn, std::uint8_t{9}},  // flag 9 is invalid
              Pair{&transforms::lzma_rebuild(), *lm, std::uint8_t{0xFF}}, // kind 3 is invalid
          }) {
         SCOPED_TRACE(p.tf->info().key);
@@ -486,7 +497,8 @@ TEST(StreamRebuilders, ArchivesRepackNestedContainersAndPakBlobsBitExactly) {
 
     auto saw_applied = [&](std::string_view method) {
         for (const auto& t : cr->transforms)
-            if (t.applied && t.method == method) return true;
+            if (t.applied && t.method == method)
+                return true;
         return false;
     };
     EXPECT_TRUE(saw_applied("zstd-rebuild"));
@@ -554,7 +566,8 @@ TEST(StreamRebuilders, ContentFidelityReencodesForeignGzipAndZstdWithProvenance)
     ASSERT_TRUE(reader) << reader.error().message;
     bool saw_gzip_origin = false, saw_zstd_origin = false;
     for (const auto& e : reader->index().entries) {
-        if (!e.meta.content_origin) continue;
+        if (!e.meta.content_origin)
+            continue;
         if (e.name == "foreign.tar.gz") {
             saw_gzip_origin = true;
             EXPECT_EQ(e.meta.content_origin->kind, 2u);
@@ -579,8 +592,10 @@ TEST(StreamRebuilders, ContentFidelityReencodesForeignGzipAndZstdWithProvenance)
     for (std::size_t i = 0; i < reader->index().entries.size(); ++i) {
         const auto det = cmap.details(i);
         const std::string text = engine::entry_details_to_text(det);
-        if (text.find("gzip stream deflated again") != std::string::npos) saw_gzip_meta = true;
-        if (text.find("Zstandard frame compressed again") != std::string::npos) saw_zstd_meta = true;
+        if (text.find("gzip stream deflated again") != std::string::npos)
+            saw_gzip_meta = true;
+        if (text.find("Zstandard frame compressed again") != std::string::npos)
+            saw_zstd_meta = true;
     }
     EXPECT_TRUE(saw_gzip_meta);
     EXPECT_TRUE(saw_zstd_meta);
@@ -599,14 +614,16 @@ TEST(StreamRebuilders, ContentFidelityReencodesForeignGzipAndZstdWithProvenance)
     std::size_t actual_gz = 0;
     libdeflate_decompressor* d = libdeflate_alloc_decompressor();
     ASSERT_NE(d, nullptr);
-    EXPECT_EQ(libdeflate_gzip_decompress(d, out_tgz.data(), out_tgz.size(), gunzipped.data(), gunzipped.size(), &actual_gz),
+    EXPECT_EQ(libdeflate_gzip_decompress(d, out_tgz.data(), out_tgz.size(), gunzipped.data(),
+                                         gunzipped.size(), &actual_gz),
               LIBDEFLATE_SUCCESS);
     libdeflate_free_decompressor(d);
     EXPECT_EQ(actual_gz, tar.size());
     EXPECT_EQ(gunzipped, tar);
 
     Bytes unzstd(tar.size());
-    const std::size_t actual_zst = ZSTD_decompress(unzstd.data(), unzstd.size(), out_zst.data(), out_zst.size());
+    const std::size_t actual_zst =
+        ZSTD_decompress(unzstd.data(), unzstd.size(), out_zst.data(), out_zst.size());
     ASSERT_FALSE(ZSTD_isError(actual_zst));
     EXPECT_EQ(actual_zst, tar.size());
     EXPECT_EQ(unzstd, tar);
@@ -624,7 +641,8 @@ TEST(StreamRebuilders, BrotliStreamsAcrossQualitiesModesAndLargeWindowsRebuild) 
              std::tuple{11, std::uint8_t{22}, std::uint8_t{1}, false, false},
              std::tuple{9, std::uint8_t{26}, std::uint8_t{0}, true, false},
          }) {
-        SCOPED_TRACE(std::format("q={} lgwin={} mode={} large={} streamed={}", q, lgwin, mode, large, streamed));
+        SCOPED_TRACE(
+            std::format("q={} lgwin={} mode={} large={} streamed={}", q, lgwin, mode, large, streamed));
         auto br = transforms::pinned_brotli_stream(data, q, lgwin, mode, large, streamed);
         ASSERT_TRUE(br) << br.error().message;
         auto o = round_trip(tf, *br);
@@ -686,11 +704,13 @@ TEST(StreamRebuilders, SnappyFramedStreamsAcrossLevelsRawChunksAndCustomFlushesR
     EXPECT_TRUE(co->parts[0].empty());
     EXPECT_EQ(co->parts[1].size(), 20000u);
 
-    // Embedded Snappy framed streams inside a binary container are detected and rebuilt; corrupted CRC-32C stays untouched.
+    // Embedded Snappy framed streams inside a binary container are detected and rebuilt; corrupted CRC-32C
+    // stays untouched.
     const Bytes pak = cat({Bytes{'S', 'P', 'A', 'K'}, custom, Bytes{'E', 'O', 'F'}});
     const auto cls = analysis::classify(pak, pak.size(), "table.bin");
-    EXPECT_NE(std::find(cls.recommended_transforms.begin(), cls.recommended_transforms.end(), "snappy-recompress"),
-              cls.recommended_transforms.end());
+    EXPECT_NE(
+        std::find(cls.recommended_transforms.begin(), cls.recommended_transforms.end(), "snappy-recompress"),
+        cls.recommended_transforms.end());
     auto po = round_trip(tf, pak);
     ASSERT_TRUE(po);
     EXPECT_EQ(po->parts[0], (Bytes{'S', 'P', 'A', 'K', 'E', 'O', 'F'}));
@@ -707,7 +727,8 @@ TEST(StreamRebuilders, LzmaLzipAloneAndZip14StreamsRebuild) {
     const Bytes data = text_blob(48000, 901);
 
     // 1. lzip (.lz) members across presets and extreme, standalone and embedded.
-    for (const auto& [preset, extreme] : {std::pair{1, false}, std::pair{6, false}, std::pair{6, true}, std::pair{9, false}}) {
+    for (const auto& [preset, extreme] :
+         {std::pair{1, false}, std::pair{6, false}, std::pair{6, true}, std::pair{9, false}}) {
         SCOPED_TRACE(std::format("lzip preset={} extreme={}", preset, extreme));
         auto lz = transforms::pinned_lzip_member(data, preset, extreme);
         ASSERT_TRUE(lz) << lz.error().message;
@@ -717,10 +738,12 @@ TEST(StreamRebuilders, LzmaLzipAloneAndZip14StreamsRebuild) {
         EXPECT_EQ(o->parts[1], data);
     }
 
-    // 2. Standalone LZMA_Alone (.lzma) with unknown size (0xFF*8) and known 64-bit size, with and without EOPM.
+    // 2. Standalone LZMA_Alone (.lzma) with unknown size (0xFF*8) and known 64-bit size, with and without
+    // EOPM.
     for (const bool known : {false, true}) {
         for (const bool eopm : {true, false}) {
-            if (!known && !eopm) continue; // unknown size requires EOPM in LZMA_Alone
+            if (!known && !eopm)
+                continue; // unknown size requires EOPM in LZMA_Alone
             SCOPED_TRACE(std::format("lzma_alone known={} eopm={}", known, eopm));
             auto lm = transforms::pinned_lzma_alone(data, 6, false, known, eopm);
             ASSERT_TRUE(lm) << lm.error().message;
@@ -736,8 +759,8 @@ TEST(StreamRebuilders, LzmaLzipAloneAndZip14StreamsRebuild) {
         auto alone = transforms::pinned_lzma_alone(data, 6, false, true, false);
         ASSERT_TRUE(alone);
         Bytes z14{9, 20, 5, 0};
-        z14.insert(z14.end(), alone->begin(), alone->begin() + 5);      // 5-byte LZMA properties
-        z14.insert(z14.end(), alone->begin() + 13, alone->end());       // raw LZMA1 bitstream
+        z14.insert(z14.end(), alone->begin(), alone->begin() + 5); // 5-byte LZMA properties
+        z14.insert(z14.end(), alone->begin() + 13, alone->end());  // raw LZMA1 bitstream
         const std::string name = "asset.bin";
         const std::uint32_t crc = testdata::crc(data);
         Bytes zip, cd;
@@ -788,7 +811,8 @@ TEST(StreamRebuilders, LzmaLzipAloneAndZip14StreamsRebuild) {
         put16(zip, 0);
 
         const auto cls = analysis::classify(zip, zip.size(), "bundle.zip");
-        EXPECT_NE(std::find(cls.recommended_transforms.begin(), cls.recommended_transforms.end(), "lzma-recompress"),
+        EXPECT_NE(std::find(cls.recommended_transforms.begin(), cls.recommended_transforms.end(),
+                            "lzma-recompress"),
                   cls.recommended_transforms.end());
         auto zo = round_trip(tf, zip);
         ASSERT_TRUE(zo);
@@ -802,7 +826,8 @@ TEST(StreamRebuilders, ContentFidelityReencodesBzip2XzAndStreamingZipWithProvena
     const Bytes txt = text_blob(80000, 951);
     const Bytes tar = testdata::tar_file({{"photo.jpg", jpg}, {"notes.txt", txt}});
 
-    // 1. Flushed bzip2 stream (BZ_FLUSH mid-stream -> bzip2-rebuild leaves alone, bzip2_reencode canonicalizes).
+    // 1. Flushed bzip2 stream (BZ_FLUSH mid-stream -> bzip2-rebuild leaves alone, bzip2_reencode
+    // canonicalizes).
     Bytes flushed_bz2(tar.size() + 4096);
     {
         bz_stream bz{};
@@ -812,12 +837,16 @@ TEST(StreamRebuilders, ContentFidelityReencodesBzip2XzAndStreamingZipWithProvena
         bz.avail_in = static_cast<unsigned int>(half);
         bz.next_out = reinterpret_cast<char*>(flushed_bz2.data());
         bz.avail_out = static_cast<unsigned int>(flushed_bz2.size());
-        while (bz.avail_in > 0) ASSERT_EQ(BZ2_bzCompress(&bz, BZ_RUN), BZ_RUN_OK);
-        while (BZ2_bzCompress(&bz, BZ_FLUSH) == BZ_FLUSH_OK) {}
+        while (bz.avail_in > 0)
+            ASSERT_EQ(BZ2_bzCompress(&bz, BZ_RUN), BZ_RUN_OK);
+        while (BZ2_bzCompress(&bz, BZ_FLUSH) == BZ_FLUSH_OK) {
+        }
         bz.next_in = reinterpret_cast<char*>(const_cast<std::uint8_t*>(tar.data() + half));
         bz.avail_in = static_cast<unsigned int>(tar.size() - half);
-        while (bz.avail_in > 0) ASSERT_EQ(BZ2_bzCompress(&bz, BZ_RUN), BZ_RUN_OK);
-        while (BZ2_bzCompress(&bz, BZ_FINISH) != BZ_STREAM_END) {}
+        while (bz.avail_in > 0)
+            ASSERT_EQ(BZ2_bzCompress(&bz, BZ_RUN), BZ_RUN_OK);
+        while (BZ2_bzCompress(&bz, BZ_FINISH) != BZ_STREAM_END) {
+        }
         flushed_bz2.resize(flushed_bz2.size() - bz.avail_out);
         BZ2_bzCompressEnd(&bz);
     }
@@ -942,7 +971,8 @@ TEST(StreamRebuilders, ContentFidelityReencodesBzip2XzAndStreamingZipWithProvena
     ASSERT_TRUE(reader) << reader.error().message;
     bool saw4 = false, saw5 = false, saw6 = false;
     for (const auto& e : reader->index().entries) {
-        if (!e.meta.content_origin) continue;
+        if (!e.meta.content_origin)
+            continue;
         if (e.name == "foreign.tar.bz2") {
             saw4 = true;
             EXPECT_EQ(e.meta.content_origin->kind, 4u);
@@ -960,9 +990,12 @@ TEST(StreamRebuilders, ContentFidelityReencodesBzip2XzAndStreamingZipWithProvena
     bool m4 = false, m5 = false, m6 = false;
     for (std::size_t i = 0; i < reader->index().entries.size(); ++i) {
         const std::string text = engine::entry_details_to_text(cmap.details(i));
-        if (text.find("bzip2 stream compressed again") != std::string::npos) m4 = true;
-        if (text.find("xz stream compressed again") != std::string::npos) m5 = true;
-        if (text.find("ZIP DEFLATE entries deflated again") != std::string::npos) m6 = true;
+        if (text.find("bzip2 stream compressed again") != std::string::npos)
+            m4 = true;
+        if (text.find("xz stream compressed again") != std::string::npos)
+            m5 = true;
+        if (text.find("ZIP DEFLATE entries deflated again") != std::string::npos)
+            m6 = true;
     }
     EXPECT_TRUE(m4 && m5 && m6);
 }

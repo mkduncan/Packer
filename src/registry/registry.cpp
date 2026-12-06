@@ -9,26 +9,40 @@ namespace packer {
 
 std::string_view availability_name(Availability a) noexcept {
     switch (a) {
-    case Availability::available: return "available";
-    case Availability::not_compiled: return "not_compiled";
-    case Availability::excluded_license: return "excluded_license";
+    case Availability::available:
+        return "available";
+    case Availability::not_compiled:
+        return "not_compiled";
+    case Availability::excluded_license:
+        return "excluded_license";
     }
     return "unknown";
 }
 
 std::string_view capability_kind_name(CapabilityKind k) noexcept {
     switch (k) {
-    case CapabilityKind::encoder: return "encoder";
-    case CapabilityKind::decoder: return "decoder";
-    case CapabilityKind::precompressor: return "precompressor";
-    case CapabilityKind::transform: return "transform";
-    case CapabilityKind::parser: return "parser";
-    case CapabilityKind::detector: return "detector";
-    case CapabilityKind::dictionary_trainer: return "dictionary_trainer";
-    case CapabilityKind::chunker: return "chunker";
-    case CapabilityKind::integrity: return "integrity";
-    case CapabilityKind::archive_reader: return "archive_reader";
-    case CapabilityKind::archive_writer: return "archive_writer";
+    case CapabilityKind::encoder:
+        return "encoder";
+    case CapabilityKind::decoder:
+        return "decoder";
+    case CapabilityKind::precompressor:
+        return "precompressor";
+    case CapabilityKind::transform:
+        return "transform";
+    case CapabilityKind::parser:
+        return "parser";
+    case CapabilityKind::detector:
+        return "detector";
+    case CapabilityKind::dictionary_trainer:
+        return "dictionary_trainer";
+    case CapabilityKind::chunker:
+        return "chunker";
+    case CapabilityKind::integrity:
+        return "integrity";
+    case CapabilityKind::archive_reader:
+        return "archive_reader";
+    case CapabilityKind::archive_writer:
+        return "archive_writer";
     }
     return "unknown";
 }
@@ -49,8 +63,8 @@ void add_transform(Registry& r, const StreamTransform& t) {
     r.add(e);
 }
 
-void add_unavailable(Registry& r, std::uint16_t id, std::string_view key, std::string_view name, MethodKind kind,
-                     std::string_view license, Availability a, std::string_view reason) {
+void add_unavailable(Registry& r, std::uint16_t id, std::string_view key, std::string_view name,
+                     MethodKind kind, std::string_view license, Availability a, std::string_view reason) {
     MethodEntry e;
     e.info.id = id;
     e.info.kind = kind;
@@ -122,10 +136,11 @@ const Registry& Registry::instance() {
         add_transform(r, transforms::jxl_rebuild());
         // ---- known, not compiled into this build ----
         add_unavailable(r, method_id::bzip3_reserved, "bzip3", "BZip3", MethodKind::codec, "LGPL-3.0",
-                        Availability::excluded_license, "LGPL-3.0; not part of the permissive distribution (L-004)");
-        add_unavailable(r, method_id::preflate_reserved, "preflate", "Preflate (diff-based DEFLATE reconstruction)",
-                        MethodKind::transform, "Apache-2.0", Availability::not_compiled,
-                        "preflate-rs needs a Rust toolchain (Q-2); see L-003");
+                        Availability::excluded_license,
+                        "LGPL-3.0; not part of the permissive distribution (L-004)");
+        add_unavailable(r, method_id::preflate_reserved, "preflate",
+                        "Preflate (diff-based DEFLATE reconstruction)", MethodKind::transform, "Apache-2.0",
+                        Availability::not_compiled, "preflate-rs needs a Rust toolchain (Q-2); see L-003");
         add_unavailable(r, method_id::mp3_packmp3_reserved, "packmp3", "packMP3", MethodKind::transform,
                         "LGPL-3.0", Availability::excluded_license, "LGPL-3.0 (L-005)");
         add_unavailable(r, method_id::jpeg_packjpg_reserved, "packjpg", "packJPG", MethodKind::transform,
@@ -137,13 +152,15 @@ const Registry& Registry::instance() {
 
 const MethodEntry* Registry::find(std::uint16_t id) const noexcept {
     for (const auto& e : methods_)
-        if (e.info.id == id) return &e;
+        if (e.info.id == id)
+            return &e;
     return nullptr;
 }
 
 const MethodEntry* Registry::find(std::string_view key) const noexcept {
     for (const auto& e : methods_)
-        if (e.info.key == key) return &e;
+        if (e.info.key == key)
+            return &e;
     return nullptr;
 }
 
@@ -171,8 +188,8 @@ std::vector<Capability> Registry::capabilities() const {
         if (e.info.kind == MethodKind::transform) {
             caps.push_back({CapabilityKind::precompressor, e.info.key, e.info.library_version,
                             avail ? e.info.display_name : e.unavailable_reason, avail && e.info.has_encoder});
-            caps.push_back({CapabilityKind::transform, e.info.key, e.info.library_version, e.info.display_name,
-                            avail && e.info.has_decoder});
+            caps.push_back({CapabilityKind::transform, e.info.key, e.info.library_version,
+                            e.info.display_name, avail && e.info.has_decoder});
         } else {
             caps.push_back({CapabilityKind::encoder, e.info.key, e.info.library_version,
                             avail ? e.info.display_name : e.unavailable_reason, avail && e.info.has_encoder});
@@ -180,7 +197,8 @@ std::vector<Capability> Registry::capabilities() const {
                             avail && e.info.has_decoder});
         }
     }
-    caps.push_back({CapabilityKind::chunker, "fastcdc", "native", "content-defined chunks (deduplication.chunking)", true});
+    caps.push_back({CapabilityKind::chunker, "fastcdc", "native",
+                    "content-defined chunks (deduplication.chunking)", true});
     caps.push_back({CapabilityKind::chunker, "fixed", "native", "equal-size chunks", true});
     caps.push_back({CapabilityKind::chunker, "whole-file", "native", "identical streams only", true});
     if (const MethodEntry* z = find("zstd")) {

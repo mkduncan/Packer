@@ -6,18 +6,17 @@
 #include "archive/codec.hpp"
 #include "archive/pipeline.hpp"
 #include "archive/writer.hpp"
+#include "codec_input.hpp"
 #include "codecs/codecs.hpp"
-#include "config/profile.hpp"
 #include "config/layout.hpp"
+#include "config/profile.hpp"
 #include "config/settings.hpp"
 #include "engine/create.hpp"
 #include "engine/selftest.hpp"
 #include "filesystem/file.hpp"
-#include "transforms/transforms.hpp"
-
-#include "codec_input.hpp"
 #include "identify_samples.hpp"
 #include "transform_input.hpp"
+#include "transforms/transforms.hpp"
 
 #include <cstdio>
 #include <filesystem>
@@ -48,11 +47,13 @@ void put(const stdfs::path& p, ByteSpan data) {
 // Builds an archive; `shared` makes a second stream reuse the first chunk;
 // `encrypted` seals it under the password the archive target supplies.
 Status make_archive(const stdfs::path& path, const std::vector<std::string>& contents, bool dirs, bool shared,
-                    bool redundant, std::vector<StageSpec> stages = {{&codecs::store(), {}}}, bool encrypted = false) {
+                    bool redundant, std::vector<StageSpec> stages = {{&codecs::store(), {}}},
+                    bool encrypted = false) {
     WriterOptions o;
     o.uuid = std::array<std::uint8_t, 16>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
     o.deterministic = !encrypted;
-    if (encrypted) o.encryption = EncryptOptions{"fuzz", 1, 8192};
+    if (encrypted)
+        o.encryption = EncryptOptions{"fuzz", 1, 8192};
     o.overwrite = true;
     o.redundant_index = redundant;
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(path, o));
@@ -70,7 +71,8 @@ Status make_archive(const stdfs::path& path, const std::vector<std::string>& con
         x.chunks.push_back({blk, 0, c.size(), Blake3::hash(as_bytes(c))});
         StreamDesc s;
         s.size = c.size();
-        if (!c.empty()) s.chunks = {{x.chunks.size() - 1, 1}};
+        if (!c.empty())
+            s.chunks = {{x.chunks.size() - 1, 1}};
         x.streams.push_back(s);
         Entry e;
         e.parent = dirs ? 1 : 0;
@@ -112,11 +114,13 @@ Status make_archive(const stdfs::path& path, const std::vector<std::string>& con
 // transform `key`, its parts stored.
 Status make_derived_archive(const stdfs::path& path, std::string_view key, ByteSpan original, ByteSpan hint) {
     const MethodEntry* e = Registry::instance().find(key);
-    if (!e || !e->transform) return make_error(ErrorCode::internal, std::string(key) + " is not compiled");
+    if (!e || !e->transform)
+        return make_error(ErrorCode::internal, std::string(key) + " is not compiled");
     TransformContext tc;
     tc.hint = hint;
     PACKER_TRY_ASSIGN(const auto fwd, e->transform->forward(original, tc));
-    if (!fwd) return make_error(ErrorCode::internal, std::string(key) + " did not apply");
+    if (!fwd)
+        return make_error(ErrorCode::internal, std::string(key) + " did not apply");
     WriterOptions o;
     o.uuid = std::array<std::uint8_t, 16>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17};
     o.deterministic = true;
@@ -159,7 +163,8 @@ Status make_derived_archive(const stdfs::path& path, std::string_view key, ByteS
 // that reads the first one's stream (a chain of depth 2).
 Status make_dictionary_archive(const stdfs::path& path, std::string_view codec, std::string_view text) {
     const MethodEntry* e = Registry::instance().find(codec);
-    if (!e || !e->block || !e->info.raw_dictionary) return make_error(ErrorCode::internal, "no dictionary codec");
+    if (!e || !e->block || !e->info.raw_dictionary)
+        return make_error(ErrorCode::internal, "no dictionary codec");
     WriterOptions o;
     o.uuid = std::array<std::uint8_t, 16>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18};
     o.deterministic = true;
@@ -167,8 +172,10 @@ Status make_dictionary_archive(const stdfs::path& path, std::string_view codec, 
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(path, o));
     Index& x = w.index();
     std::string a_text, b_text;
-    for (int i = 0; i < 6; ++i) a_text += std::string(text) + " #" + std::to_string(i) + "\n";
-    for (int i = 0; i < 6; ++i) b_text += std::to_string(i) + ": " + a_text.substr(0, a_text.size() / 2);
+    for (int i = 0; i < 6; ++i)
+        a_text += std::string(text) + " #" + std::to_string(i) + "\n";
+    for (int i = 0; i < 6; ++i)
+        b_text += std::to_string(i) + ": " + a_text.substr(0, a_text.size() / 2);
     const ByteSpan dict = as_bytes(text), a = as_bytes(a_text), b = as_bytes(b_text);
     auto add = [&](ByteSpan data, std::optional<std::uint64_t> dep) -> Result<std::uint64_t> {
         const StageSpec store[] = {{&codecs::store(), {}}};
@@ -181,11 +188,13 @@ Status make_dictionary_archive(const stdfs::path& path, std::string_view codec, 
             dep_span = dep_bytes;
             ctx.dependencies = std::span(&dep_span, 1);
         }
-        PACKER_TRY_ASSIGN(EncodedBlock eb, encode_block(data, dep ? std::span<const StageSpec>(coded)
-                                                                  : std::span<const StageSpec>(store),
-                                                        ctx));
+        PACKER_TRY_ASSIGN(
+            EncodedBlock eb,
+            encode_block(data, dep ? std::span<const StageSpec>(coded) : std::span<const StageSpec>(store),
+                         ctx));
         std::vector<std::uint64_t> deps;
-        if (dep) deps.push_back(*dep);
+        if (dep)
+            deps.push_back(*dep);
         PACKER_TRY_ASSIGN(const std::uint64_t blk, w.add_block(eb, deps));
         x.chunks.push_back({blk, 0, data.size(), Blake3::hash(data)});
         StreamDesc s;
@@ -211,11 +220,13 @@ Status make_dictionary_archive(const stdfs::path& path, std::string_view codec, 
 }
 
 void put_le32(Bytes& b, std::uint32_t v) {
-    for (int i = 0; i < 4; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    for (int i = 0; i < 4; ++i)
+        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
 void put_be32(Bytes& b, std::uint32_t v) {
-    for (int i = 3; i >= 0; --i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    for (int i = 3; i >= 0; --i)
+        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
 std::uint32_t adler32(ByteSpan d) {
@@ -231,7 +242,8 @@ std::uint32_t crc32_ieee(ByteSpan d) {
     std::uint32_t c = 0xFFFFFFFFu;
     for (const std::uint8_t x : d) {
         c ^= x;
-        for (int b = 0; b < 8; ++b) c = (c >> 1) ^ ((c & 1u) ? 0xEDB88320u : 0u);
+        for (int b = 0; b < 8; ++b)
+            c = (c >> 1) ^ ((c & 1u) ? 0xEDB88320u : 0u);
     }
     return ~c;
 }
@@ -247,7 +259,8 @@ void append_png_chunk(Bytes& png, const char* type, ByteSpan c) {
 // A ustar archive of the given members.
 Bytes tar_of(const std::vector<std::pair<std::string, Bytes>>& members) {
     auto octal = [](Bytes& h, std::size_t at, std::size_t digits, std::uint64_t v) {
-        for (std::size_t i = digits; i-- > 0; v >>= 3) h[at + i] = static_cast<std::uint8_t>('0' + (v & 7));
+        for (std::size_t i = digits; i-- > 0; v >>= 3)
+            h[at + i] = static_cast<std::uint8_t>('0' + (v & 7));
     };
     Bytes t;
     for (const auto& [name, data] : members) {
@@ -256,10 +269,13 @@ Bytes tar_of(const std::vector<std::pair<std::string, Bytes>>& members) {
         octal(h, 100, 7, 0644);
         octal(h, 124, 11, data.size());
         h[156] = '0';
-        std::copy_n("ustar\0" "00", 8, h.begin() + 257);
+        std::copy_n("ustar\0"
+                    "00",
+                    8, h.begin() + 257);
         std::fill(h.begin() + 148, h.begin() + 156, std::uint8_t{' '});
         std::uint32_t sum = 0;
-        for (const std::uint8_t c : h) sum += c;
+        for (const std::uint8_t c : h)
+            sum += c;
         octal(h, 148, 6, sum);
         h[154] = 0;
         t.insert(t.end(), h.begin(), h.end());
@@ -274,7 +290,8 @@ Bytes tar_of(const std::vector<std::pair<std::string, Bytes>>& members) {
 // the parser).
 std::optional<Bytes> gzip_of(const Bytes& data) {
     auto body = transforms::pinned_deflate(data, 6, 8, 15, 0);
-    if (!body) return std::nullopt;
+    if (!body)
+        return std::nullopt;
     Bytes g{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3};
     g.insert(g.end(), body->begin(), body->end());
     put_le32(g, 0);
@@ -288,9 +305,10 @@ Bytes zip_of(const std::string& name, const Bytes& raw, const Bytes& body, std::
     const std::uint32_t crc = crc32_ieee(raw);
     auto header = [&](Bytes& h, bool local) {
         put_le32(h, local ? 0x04034B50 : 0x02014B50);
-        if (!local) h.insert(h.end(), {20, 0});
-        h.insert(h.end(), {20, 0, 0, 0, static_cast<std::uint8_t>(method), static_cast<std::uint8_t>(method >> 8), 0, 0,
-                           0x21, 0});
+        if (!local)
+            h.insert(h.end(), {20, 0});
+        h.insert(h.end(), {20, 0, 0, 0, static_cast<std::uint8_t>(method),
+                           static_cast<std::uint8_t>(method >> 8), 0, 0, 0x21, 0});
         put_le32(h, crc);
         put_le32(h, static_cast<std::uint32_t>(body.size()));
         put_le32(h, static_cast<std::uint32_t>(raw.size()));
@@ -314,7 +332,9 @@ Bytes zip_of(const std::string& name, const Bytes& raw, const Bytes& body, std::
     return z;
 }
 
-Bytes stored_zip_of(const std::string& name, const Bytes& data) { return zip_of(name, data, data, 0); }
+Bytes stored_zip_of(const std::string& name, const Bytes& data) {
+    return zip_of(name, data, data, 0);
+}
 
 // Streams the transforms recognise: DEFLATE containers written by the pinned
 // zlib, the JPEG of the jpeg-brunsli known-answer vector, containers that
@@ -325,7 +345,8 @@ Bytes stored_zip_of(const std::string& name, const Bytes& data) { return zip_of(
 std::vector<std::pair<std::string, Bytes>> transform_samples() {
     std::vector<std::pair<std::string, Bytes>> v;
     const Bytes plain = engine::selftest_plaintext();
-    if (auto gz = engine::deflate_rebuild_kat_input()) v.emplace_back("gzip", std::move(*gz));
+    if (auto gz = engine::deflate_rebuild_kat_input())
+        v.emplace_back("gzip", std::move(*gz));
     if (auto body = transforms::pinned_deflate(plain, 9, 8, 15, 0)) {
         Bytes z{0x78, 0xDA};
         z.insert(z.end(), body->begin(), body->end());
@@ -363,27 +384,38 @@ std::vector<std::pair<std::string, Bytes>> transform_samples() {
     if (auto jpg = engine::transform_known_answer_input("jpeg-brunsli")) {
         const Bytes tar = tar_of({{"photo.jpg", *jpg}, {"notes.txt", plain}});
         v.emplace_back("tar", tar);
-        if (auto gz = gzip_of(tar)) v.emplace_back("tar-gz", std::move(*gz));
+        if (auto gz = gzip_of(tar))
+            v.emplace_back("tar-gz", std::move(*gz));
         v.emplace_back("zip-stored", stored_zip_of("photo.jpg", *jpg));
         v.emplace_back("jpeg", std::move(*jpg));
     }
-    if (auto jj = engine::transform_known_answer_input("jpeg-jxl")) v.emplace_back("jpeg-jxl-in", std::move(*jj));
+    if (auto jj = engine::transform_known_answer_input("jpeg-jxl"))
+        v.emplace_back("jpeg-jxl-in", std::move(*jj));
     v.emplace_back("x86", engine::bcj2_kat_input());
     v.emplace_back("png-image", engine::png_unfilter_kat_input());
     v.emplace_back("png-median", engine::png_unfilter_median_input());
-    if (auto bz = engine::bzip2_rebuild_kat_input()) v.emplace_back("bzip2", std::move(*bz));
+    if (auto bz = engine::bzip2_rebuild_kat_input())
+        v.emplace_back("bzip2", std::move(*bz));
     v.emplace_back("wav-audio", engine::wav_flac_kat_input());
-    if (auto zs = engine::zstd_rebuild_kat_input()) v.emplace_back("zstd", std::move(*zs));
-    if (auto lz = engine::lz4_rebuild_kat_input()) v.emplace_back("lz4", std::move(*lz));
-    if (auto xz = engine::xz_rebuild_kat_input()) v.emplace_back("xz", std::move(*xz));
-    if (auto br = engine::brotli_rebuild_kat_input()) v.emplace_back("brotli", std::move(*br));
-    if (auto sn = engine::snappy_rebuild_kat_input()) v.emplace_back("snappy", std::move(*sn));
-    if (auto lm = engine::lzma_rebuild_kat_input()) v.emplace_back("lzip", std::move(*lm));
+    if (auto zs = engine::zstd_rebuild_kat_input())
+        v.emplace_back("zstd", std::move(*zs));
+    if (auto lz = engine::lz4_rebuild_kat_input())
+        v.emplace_back("lz4", std::move(*lz));
+    if (auto xz = engine::xz_rebuild_kat_input())
+        v.emplace_back("xz", std::move(*xz));
+    if (auto br = engine::brotli_rebuild_kat_input())
+        v.emplace_back("brotli", std::move(*br));
+    if (auto sn = engine::snappy_rebuild_kat_input())
+        v.emplace_back("snappy", std::move(*sn));
+    if (auto lm = engine::lzma_rebuild_kat_input())
+        v.emplace_back("lzip", std::move(*lm));
     v.emplace_back("bmp-raster", engine::image_filter_kat_input());
     v.emplace_back("tga-rgba", engine::image_filter_v2_kat_input());
     v.emplace_back("aiff-audio", engine::wav_flac_aiff_kat_input());
-    if (auto wp = engine::webp_rebuild_kat_input()) v.emplace_back("webp", std::move(*wp));
-    if (auto jx = engine::jxl_rebuild_kat_input()) v.emplace_back("jxl", std::move(*jx));
+    if (auto wp = engine::webp_rebuild_kat_input())
+        v.emplace_back("webp", std::move(*wp));
+    if (auto jx = engine::jxl_rebuild_kat_input())
+        v.emplace_back("jxl", std::move(*jx));
     return v;
 }
 
@@ -397,7 +429,8 @@ int main(int argc, char** argv) {
     const stdfs::path out = argv[1];
     std::error_code ec;
     // Emptied first, so seeds an earlier version wrote elsewhere do not stay.
-    for (const char* d : {"index", "archive", "profile", "codec", "identify", "identify-signatures", "transform"}) {
+    for (const char* d :
+         {"index", "archive", "profile", "codec", "identify", "identify-signatures", "transform"}) {
         stdfs::remove_all(out / d, ec);
         stdfs::create_directories(out / d, ec);
     }
@@ -433,20 +466,24 @@ int main(int argc, char** argv) {
         const ByteSpan rec = ByteSpan(bytes).subspan(static_cast<std::size_t>(t->primary_index_offset),
                                                      static_cast<std::size_t>(t->index_record_size));
         const auto hdr = decode_header(ByteSpan(bytes).first(kHeaderSize));
-        auto idx = hdr ? decode_index_record(rec, uuid_seed(hdr->uuid), 1u << 24) : Result<Index>(std::unexpected(hdr.error()));
+        auto idx = hdr ? decode_index_record(rec, uuid_seed(hdr->uuid), 1u << 24)
+                       : Result<Index>(std::unexpected(hdr.error()));
         if (!idx) {
             ++failures;
             continue;
         }
         put(out / "index" / (std::string(s.name) + ".body"), encode_index_body(*idx));
         // Record re-encoded with seed 0, which the index fuzz target uses.
-        if (auto r0 = encode_index_record(*idx, 0)) put(out / "index" / (std::string(s.name) + ".record"), *r0);
+        if (auto r0 = encode_index_record(*idx, 0))
+            put(out / "index" / (std::string(s.name) + ".record"), *r0);
         put(out / "index" / (std::string(s.name) + ".header"), ByteSpan(bytes).first(kHeaderSize));
         put(out / "index" / (std::string(s.name) + ".trailer"), ByteSpan(bytes).last(kTrailerSize));
     }
     for (const auto& s : {specs[1], specs[2]}) {
         const stdfs::path a = out / "archive" / ("encrypted-" + std::string(s.name) + ".pkra");
-        if (auto st = make_archive(a, s.contents, s.dirs, s.shared, s.redundant, {{&codecs::store(), {}}}, true); !st) {
+        if (auto st =
+                make_archive(a, s.contents, s.dirs, s.shared, s.redundant, {{&codecs::store(), {}}}, true);
+            !st) {
             std::fprintf(stderr, "seed encrypted-%s: %s\n", s.name, st.error().message.c_str());
             ++failures;
         }
@@ -454,8 +491,10 @@ int main(int argc, char** argv) {
     // Codec payloads (decode and round-trip inputs) and one archive per codec,
     // all with default parameters.
     std::string sample;
-    for (int i = 0; i < 300; ++i) sample += "codec seed line " + std::to_string(i * 7919 % 1000) + "\n";
-    for (int i = 0; i < 256; ++i) sample += static_cast<char>(i);
+    for (int i = 0; i < 300; ++i)
+        sample += "codec seed line " + std::to_string(i * 7919 % 1000) + "\n";
+    for (int i = 0; i < 256; ++i)
+        sample += static_cast<char>(i);
     const ByteSpan sample_bytes = as_bytes(sample);
     const auto& codec_list = fuzz::codec_list();
     for (std::size_t i = 0; i < codec_list.size(); ++i) {
@@ -476,8 +515,10 @@ int main(int argc, char** argv) {
         put(out / "codec" / (key + ".roundtrip"), fuzz::make_codec_input(i, true, 0, def, sample_bytes));
         // A filter is stored behind the store codec (the last stage is a codec).
         std::vector<StageSpec> stages{{e.block, def}};
-        if (e.info.kind == MethodKind::filter) stages.push_back({&codecs::store(), {}});
-        if (auto st = make_archive(out / "archive" / ("codec-" + key + ".pkra"), {"alpha", sample}, false, false, true, stages);
+        if (e.info.kind == MethodKind::filter)
+            stages.push_back({&codecs::store(), {}});
+        if (auto st = make_archive(out / "archive" / ("codec-" + key + ".pkra"), {"alpha", sample}, false,
+                                   false, true, stages);
             !st) {
             std::fprintf(stderr, "seed archive codec-%s: %s\n", key.c_str(), st.error().message.c_str());
             ++failures;
@@ -490,9 +531,10 @@ int main(int argc, char** argv) {
     }
     const std::string settings = config::settings_to_json(config::Settings{});
     put(out / "profile" / "settings.json", as_bytes(settings));
-    const std::string layout = std::string(config::kLayoutHeader) +
-                               "\n[Window][Archive]\nPos=8,8\nSize=300,200\nDockId=0x00000002,0\n\n"
-                               "[Docking][Data]\nDockSpace ID=0x1 Window=0x2 Pos=0,19 Size=1280,800 Split=X\n";
+    const std::string layout =
+        std::string(config::kLayoutHeader) +
+        "\n[Window][Archive]\nPos=8,8\nSize=300,200\nDockId=0x00000002,0\n\n"
+        "[Docking][Data]\nDockSpace ID=0x1 Window=0x2 Pos=0,19 Size=1280,800 Split=X\n";
     put(out / "profile" / "layout.ini", as_bytes(layout));
     const std::string example = R"({"schema_version":1,"profile_name":"Maximum Compression - Bounded",
 "optimization":{"objective":"minimize_archive_size","time_budget_seconds":7200,"hard_time_limit":false,
@@ -539,16 +581,18 @@ int main(int argc, char** argv) {
         put(out / "transform" / (key + "-text.forward"), fuzz::make_forward_input(i, as_bytes(plain_text)));
         put(out / "transform" / (key + "-empty.inverse"), fuzz::make_inverse_input(i, 0, {}, {}));
         for (const auto& [name, data] : samples) {
-            const Bytes hint = !fuzz::hint_bytes(e) ? Bytes{}
+            const Bytes hint = !fuzz::hint_bytes(e)   ? Bytes{}
                                : name == "png-median" ? engine::png_unfilter_median_header()
                                                       : engine::png_unfilter_kat_header();
             TransformContext tc;
             tc.hint = hint;
             auto fwd = e.transform->forward(data, tc);
-            if (!fwd || !*fwd) continue;
+            if (!fwd || !*fwd)
+                continue;
             put(out / "transform" / (key + "-" + name + ".forward"), fuzz::make_forward_input(i, data, hint));
             put(out / "transform" / (key + "-" + name + ".inverse"),
-                fuzz::make_inverse_input(i, static_cast<std::uint32_t>(data.size()), (*fwd)->params, (*fwd)->parts));
+                fuzz::make_inverse_input(i, static_cast<std::uint32_t>(data.size()), (*fwd)->params,
+                                         (*fwd)->parts));
         }
     }
     put(out / "transform" / "png-reencode-text.forward",
@@ -572,7 +616,8 @@ int main(int argc, char** argv) {
         if (name == "png") {
             put(out / "transform" / ("png-reencode-" + name + ".forward"),
                 fuzz::make_forward_input(transform_list.size(), data));
-            if (transforms::png_reencode(data, fuzz::kMaxExpected)) reencoded_png = true;
+            if (transforms::png_reencode(data, fuzz::kMaxExpected))
+                reencoded_png = true;
         } else if (name == "gzip" || name == "tar-gz") {
             put(out / "transform" / ("gzip-reencode-" + name + ".forward"),
                 fuzz::make_forward_input(transform_list.size() + 1, data));
@@ -591,11 +636,13 @@ int main(int argc, char** argv) {
         } else if (name == "webp") {
             put(out / "transform" / ("webp-reencode-" + name + ".forward"),
                 fuzz::make_forward_input(transform_list.size() + 6, data));
-            if (transforms::webp_reencode(data, fuzz::kMaxExpected)) reencoded_webp = true;
+            if (transforms::webp_reencode(data, fuzz::kMaxExpected))
+                reencoded_webp = true;
         } else if (name == "jxl") {
             put(out / "transform" / ("jxl-reencode-" + name + ".forward"),
                 fuzz::make_forward_input(transform_list.size() + 7, data));
-            if (transforms::jxl_reencode(data, fuzz::kMaxExpected)) reencoded_jxl = true;
+            if (transforms::jxl_reencode(data, fuzz::kMaxExpected))
+                reencoded_jxl = true;
         }
     }
     bool reencoded_gz = false, reencoded_zst = false, reencoded_bz2 = false, reencoded_xz = false,
@@ -609,57 +656,55 @@ int main(int argc, char** argv) {
             put_le32(g, static_cast<std::uint32_t>(plain.size()));
             put(out / "transform" / "gzip-reencode-level9.forward",
                 fuzz::make_forward_input(transform_list.size() + 1, g));
-            if (transforms::gzip_reencode(g, fuzz::kMaxExpected)) reencoded_gz = true;
+            if (transforms::gzip_reencode(g, fuzz::kMaxExpected))
+                reencoded_gz = true;
 
             const Bytes z = zip_of("a.txt", plain, *body, 8);
             put(out / "transform" / "zip-reencode-level9.forward",
                 fuzz::make_forward_input(transform_list.size() + 5, z));
-            if (transforms::zip_reencode(z, fuzz::kMaxExpected)) reencoded_zip = true;
+            if (transforms::zip_reencode(z, fuzz::kMaxExpected))
+                reencoded_zip = true;
         }
         if (auto f = transforms::pinned_zstd_frame(plain, 9, true, true, true)) {
             put(out / "transform" / "zstd-reencode-level9.forward",
                 fuzz::make_forward_input(transform_list.size() + 2, *f));
-            if (transforms::zstd_reencode(*f, fuzz::kMaxExpected)) reencoded_zst = true;
+            if (transforms::zstd_reencode(*f, fuzz::kMaxExpected))
+                reencoded_zst = true;
         }
         if (const MethodEntry* b = Registry::instance().find("bzip2"); b && b->block) {
             if (auto bz = b->block->encode(plain, {1, 0}, {})) {
                 put(out / "transform" / "bzip2-reencode-bs1.forward",
                     fuzz::make_forward_input(transform_list.size() + 3, *bz));
-                if (transforms::bzip2_reencode(*bz, fuzz::kMaxExpected)) reencoded_bz2 = true;
+                if (transforms::bzip2_reencode(*bz, fuzz::kMaxExpected))
+                    reencoded_bz2 = true;
             }
         }
         if (auto xs = transforms::pinned_xz_stream(plain, 1, false, 4)) {
             put(out / "transform" / "xz-reencode-preset1.forward",
                 fuzz::make_forward_input(transform_list.size() + 4, *xs));
-            if (transforms::xz_reencode(*xs, fuzz::kMaxExpected)) reencoded_xz = true;
+            if (transforms::xz_reencode(*xs, fuzz::kMaxExpected))
+                reencoded_xz = true;
         }
     }
-    if (!reencoded_png || !reencoded_gz || !reencoded_zst || !reencoded_bz2 || !reencoded_xz || !reencoded_zip ||
-        !reencoded_webp || !reencoded_jxl) {
-        std::fprintf(stderr, "seed transform: content-fidelity reencode did not apply (%d/%d/%d/%d/%d/%d/%d/%d)\n",
-                     reencoded_png ? 1 : 0, reencoded_gz ? 1 : 0, reencoded_zst ? 1 : 0, reencoded_bz2 ? 1 : 0,
-                     reencoded_xz ? 1 : 0, reencoded_zip ? 1 : 0, reencoded_webp ? 1 : 0, reencoded_jxl ? 1 : 0);
+    if (!reencoded_png || !reencoded_gz || !reencoded_zst || !reencoded_bz2 || !reencoded_xz ||
+        !reencoded_zip || !reencoded_webp || !reencoded_jxl) {
+        std::fprintf(
+            stderr, "seed transform: content-fidelity reencode did not apply (%d/%d/%d/%d/%d/%d/%d/%d)\n",
+            reencoded_png ? 1 : 0, reencoded_gz ? 1 : 0, reencoded_zst ? 1 : 0, reencoded_bz2 ? 1 : 0,
+            reencoded_xz ? 1 : 0, reencoded_zip ? 1 : 0, reencoded_webp ? 1 : 0, reencoded_jxl ? 1 : 0);
         ++failures;
     }
-    const std::pair<std::string_view, std::string_view> derived[] = {{"deflate-rebuild", "gzip"},
-                                                                     {"jpeg-brunsli", "jpeg"},
-                                                                     {"jpeg-jxl", "jpeg-jxl-in"},
-                                                                     {"bcj2-x86", "x86"},
-                                                                     {"png-unfilter", "png-image"},
-                                                                     {"bzip2-rebuild", "bzip2"},
-                                                                     {"wav-flac", "wav-audio"},
-                                                                     {"zstd-rebuild", "zstd"},
-                                                                     {"lz4-rebuild", "lz4"},
-                                                                     {"xz-rebuild", "xz"},
-                                                                     {"brotli-rebuild", "brotli"},
-                                                                     {"snappy-rebuild", "snappy"},
-                                                                     {"lzma-rebuild", "lzip"},
-                                                                     {"image-filter", "tga-rgba"},
-                                                                     {"webp-rebuild", "webp"},
-                                                                     {"jxl-rebuild", "jxl"}};
+    const std::pair<std::string_view, std::string_view> derived[] = {
+        {"deflate-rebuild", "gzip"}, {"jpeg-brunsli", "jpeg"},      {"jpeg-jxl", "jpeg-jxl-in"},
+        {"bcj2-x86", "x86"},         {"png-unfilter", "png-image"}, {"bzip2-rebuild", "bzip2"},
+        {"wav-flac", "wav-audio"},   {"zstd-rebuild", "zstd"},      {"lz4-rebuild", "lz4"},
+        {"xz-rebuild", "xz"},        {"brotli-rebuild", "brotli"},  {"snappy-rebuild", "snappy"},
+        {"lzma-rebuild", "lzip"},    {"image-filter", "tga-rgba"},  {"webp-rebuild", "webp"},
+        {"jxl-rebuild", "jxl"}};
     for (const auto& [key, sample_name] : derived)
         for (const auto& [name, data] : samples) {
-            if (name != sample_name) continue;
+            if (name != sample_name)
+                continue;
             const std::string file = "derived-" + std::string(key) + ".pkra";
             const Bytes hint = key == "png-unfilter" ? engine::png_unfilter_kat_header() : Bytes{};
             if (auto st = make_derived_archive(out / "archive" / file, key, data, hint); !st) {
@@ -667,10 +712,12 @@ int main(int argc, char** argv) {
                 ++failures;
             }
         }
-    if (auto st = make_derived_archive(out / "archive" / "derived-png-unfilter-median.pkra", "png-unfilter",
-                                       engine::png_unfilter_median_input(), engine::png_unfilter_median_header());
+    if (auto st =
+            make_derived_archive(out / "archive" / "derived-png-unfilter-median.pkra", "png-unfilter",
+                                 engine::png_unfilter_median_input(), engine::png_unfilter_median_header());
         !st) {
-        std::fprintf(stderr, "seed archive derived-png-unfilter-median.pkra: %s\n", st.error().message.c_str());
+        std::fprintf(stderr, "seed archive derived-png-unfilter-median.pkra: %s\n",
+                     st.error().message.c_str());
         ++failures;
     }
     for (const char* codec : {"zstd", "lz4", "brotli"}) {
@@ -683,7 +730,8 @@ int main(int argc, char** argv) {
     // Nested derived streams as create writes them: a tar.gz whose JPEG is
     // reached through deflate-rebuild, container-split, and jpeg-brunsli.
     for (const auto& [name, data] : samples) {
-        if (name != "tar-gz") continue;
+        if (name != "tar-gz")
+            continue;
         const stdfs::path in = out / "nested-input";
         stdfs::create_directories(in, ec);
         put(in / "bundle.tar.gz", data);
@@ -698,7 +746,8 @@ int main(int argc, char** argv) {
         auto r = engine::create_archive(o, pr);
         std::size_t applied = 0;
         if (r)
-            for (const auto& t : r->transforms) applied += t.applied ? 1 : 0;
+            for (const auto& t : r->transforms)
+                applied += t.applied ? 1 : 0;
         if (!r || applied != 3) {
             std::fprintf(stderr, "seed archive derived-nested.pkra: %s\n",
                          r ? "expected three nested transforms" : r.error().message.c_str());
@@ -719,7 +768,8 @@ int main(int argc, char** argv) {
             a += "row " + std::to_string(row) + " key=" + std::to_string(x % 1000000007) + "\n";
         }
         std::string b = a;
-        for (std::size_t at = 1000; at < b.size(); at += 3000) b[at] = '#';
+        for (std::size_t at = 1000; at < b.size(); at += 3000)
+            b[at] = '#';
         put(in / "a.txt", Bytes(a.begin(), a.end()));
         put(in / "b.txt", Bytes(b.begin(), b.end()));
         engine::CreateOptions o;
@@ -749,9 +799,13 @@ int main(int argc, char** argv) {
         const Bytes ihdr = engine::png_unfilter_median_header();
         const auto len = static_cast<std::uint16_t>(img.size());
         const auto nlen = static_cast<std::uint16_t>(~len);
-        Bytes z{0x78, 0x01, 0x01,
-                static_cast<std::uint8_t>(len & 0xFF), static_cast<std::uint8_t>(len >> 8),
-                static_cast<std::uint8_t>(nlen & 0xFF), static_cast<std::uint8_t>(nlen >> 8)};
+        Bytes z{0x78,
+                0x01,
+                0x01,
+                static_cast<std::uint8_t>(len & 0xFF),
+                static_cast<std::uint8_t>(len >> 8),
+                static_cast<std::uint8_t>(nlen & 0xFF),
+                static_cast<std::uint8_t>(nlen >> 8)};
         z.insert(z.end(), img.begin(), img.end());
         put_be32(z, adler32(img));
         Bytes png{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
@@ -784,17 +838,18 @@ int main(int argc, char** argv) {
             } else {
                 const auto t = decode_trailer(ByteSpan(bytes).last(kTrailerSize));
                 const auto hdr = decode_header(ByteSpan(bytes).first(kHeaderSize));
-                const auto idx = (t && hdr)
-                                     ? decode_index_record(
-                                           ByteSpan(bytes).subspan(static_cast<std::size_t>(t->primary_index_offset),
-                                                                   static_cast<std::size_t>(t->index_record_size)),
-                                           uuid_seed(hdr->uuid), 1u << 24)
-                                     : Result<Index>(make_error(ErrorCode::corrupt, "bad header/trailer"));
+                const auto idx =
+                    (t && hdr) ? decode_index_record(ByteSpan(bytes).subspan(
+                                                         static_cast<std::size_t>(t->primary_index_offset),
+                                                         static_cast<std::size_t>(t->index_record_size)),
+                                                     uuid_seed(hdr->uuid), 1u << 24)
+                               : Result<Index>(make_error(ErrorCode::corrupt, "bad header/trailer"));
                 if (!idx) {
                     ++failures;
                 } else {
                     put(out / "index" / "content-origin.body", encode_index_body(*idx));
-                    if (auto r0 = encode_index_record(*idx, 0)) put(out / "index" / "content-origin.record", *r0);
+                    if (auto r0 = encode_index_record(*idx, 0))
+                        put(out / "index" / "content-origin.record", *r0);
                 }
             }
         }

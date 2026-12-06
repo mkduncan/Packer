@@ -4,8 +4,10 @@
 #include "blake3_dispatch.c"
 
 int packer_test_blake3_detect(void) {
-  ATOMIC_STORE(g_cpu_features, UNDEFINED);
-  return (int)get_cpu_features();
+    ATOMIC_STORE(g_cpu_features, UNDEFINED);
+    return (int)get_cpu_features();
 }
 
-void packer_test_blake3_select(int features) { ATOMIC_STORE(g_cpu_features, features); }
+void packer_test_blake3_select(int features) {
+    ATOMIC_STORE(g_cpu_features, features);
+}

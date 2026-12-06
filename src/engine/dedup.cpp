@@ -31,7 +31,9 @@ constexpr auto kGear = make_gear();
 
 // The fingerprint's top bits depend on the last 64 bytes; a cut needs the
 // masked top bits to be zero.
-constexpr std::uint64_t top_bits(unsigned n) noexcept { return n == 0 ? 0 : (n >= 64 ? ~0ull : (~0ull << (64 - n))); }
+constexpr std::uint64_t top_bits(unsigned n) noexcept {
+    return n == 0 ? 0 : (n >= 64 ? ~0ull : (~0ull << (64 - n)));
+}
 
 // Index of the first byte after which the fingerprint's masked bits are
 // zero, or n.
@@ -39,7 +41,8 @@ std::size_t find_cut(const std::uint8_t* p, std::size_t n, std::uint64_t& fp, st
     std::uint64_t f = fp;
     for (std::size_t k = 0; k < n; ++k) {
         f = (f << 1) + kGear[p[k]];
-        if ((f & mask) == 0) return k;
+        if ((f & mask) == 0)
+            return k;
     }
     fp = f;
     return n;
@@ -51,32 +54,43 @@ DedupSettings dedup_settings(const config::Profile& p) {
     DedupSettings s;
     const auto& d = p.deduplication;
     s.enabled = d.enabled;
-    s.chunking = d.chunking == "fixed" ? Chunking::fixed : d.chunking == "whole-file" ? Chunking::whole_file
-                                                                                      : Chunking::fastcdc;
-    s.scope = d.scope == "group" ? DedupScope::group : d.scope == "file" ? DedupScope::file : DedupScope::archive;
+    s.chunking = d.chunking == "fixed"        ? Chunking::fixed
+                 : d.chunking == "whole-file" ? Chunking::whole_file
+                                              : Chunking::fastcdc;
+    s.scope = d.scope == "group"  ? DedupScope::group
+              : d.scope == "file" ? DedupScope::file
+                                  : DedupScope::archive;
     s.similarity = d.similarity_detection && s.scope != DedupScope::file;
     s.threshold = d.similarity_threshold;
     s.max_delta_depth = d.max_delta_depth;
     const std::uint32_t avg = d.average_chunk_kib << 10;
-    if (s.chunking == Chunking::fixed) s.sizes = {avg, avg, avg};
-    else s.sizes = {avg / 4, avg, avg * 4};
+    if (s.chunking == Chunking::fixed)
+        s.sizes = {avg, avg, avg};
+    else
+        s.sizes = {avg / 4, avg, avg * 4};
     return s;
 }
 
 std::string_view chunking_name(Chunking c) noexcept {
     switch (c) {
-    case Chunking::whole_file: return "whole-file";
-    case Chunking::fixed: return "fixed";
-    case Chunking::fastcdc: return "fastcdc";
+    case Chunking::whole_file:
+        return "whole-file";
+    case Chunking::fixed:
+        return "fixed";
+    case Chunking::fastcdc:
+        return "fastcdc";
     }
     return "?";
 }
 
 std::string_view scope_name(DedupScope s) noexcept {
     switch (s) {
-    case DedupScope::archive: return "archive";
-    case DedupScope::group: return "group";
-    case DedupScope::file: return "file";
+    case DedupScope::archive:
+        return "archive";
+    case DedupScope::group:
+        return "group";
+    case DedupScope::file:
+        return "file";
     }
     return "?";
 }
@@ -101,10 +115,12 @@ Chunker::Scan Chunker::scan(ByteSpan data) noexcept {
     }
     std::size_t i = 0;
     if (pos_ < s_.min) {
-        const std::size_t skip = static_cast<std::size_t>(std::min<std::uint64_t>(s_.min - pos_, data.size()));
+        const std::size_t skip =
+            static_cast<std::size_t>(std::min<std::uint64_t>(s_.min - pos_, data.size()));
         i = skip;
         pos_ += skip;
-        if (pos_ < s_.min) return {i, false};
+        if (pos_ < s_.min)
+            return {i, false};
     }
     // A byte that leaves the chunk shorter than the average is tested with
     // the harder condition, later ones with the easier one, and the byte at
@@ -112,9 +128,11 @@ Chunker::Scan Chunker::scan(ByteSpan data) noexcept {
     // per-byte work to the fingerprint and one test.
     std::uint64_t fp = fp_;
     const std::size_t n = data.size();
-    for (const auto& [last, mask] : {std::pair<std::uint64_t, std::uint64_t>{std::min(s_.avg, s_.max) - 1, mask_small_},
-                                     std::pair<std::uint64_t, std::uint64_t>{s_.max - 1, mask_large_}}) {
-        if (pos_ >= last) continue;
+    for (const auto& [last, mask] :
+         {std::pair<std::uint64_t, std::uint64_t>{std::min(s_.avg, s_.max) - 1, mask_small_},
+          std::pair<std::uint64_t, std::uint64_t>{s_.max - 1, mask_large_}}) {
+        if (pos_ >= last)
+            continue;
         const std::size_t len = static_cast<std::size_t>(std::min<std::uint64_t>(last - pos_, n - i));
         const std::size_t k = find_cut(data.data() + i, len, fp, mask);
         if (k < len) {
@@ -139,28 +157,32 @@ std::uint64_t codec_reach(const OptimizerConfig& cfg, std::uint64_t block_size, 
     auto take = [&](const BlockMethod& m, ParamValues params) {
         if (cfg.max_dictionary) {
             auto q = m.limit_dictionary(params, block_size, cfg.max_dictionary);
-            if (!q) return; // the optimizer filters it out
+            if (!q)
+                return; // the optimizer filters it out
             params = std::move(*q);
         }
         const std::uint64_t r = m.dictionary_size(params, block_size);
         reach = longest ? std::max(reach.value_or(r), r) : std::min(reach.value_or(r), r);
     };
-    for (const auto& c : cfg.candidates) take(*c.method->block, c.params);
+    for (const auto& c : cfg.candidates)
+        take(*c.method->block, c.params);
     for (const auto& [key, params] : cfg.rule_codecs)
         if (const MethodEntry* e = Registry::instance().find(key); e && e->block && e->info.id != 0)
             take(*e->block, params);
     return reach.value_or(0);
 }
 
-bool codec_lane(const BlockHint& h) noexcept { return !h.force_store && h.lane != "compressed"; }
+bool codec_lane(const BlockHint& h) noexcept {
+    return !h.force_store && h.lane != "compressed";
+}
 
 bool codec_reaches(const DedupSettings& s, std::uint64_t distance, bool codec_lane, ByteSpan chunk) {
     return s.codec_reach != 0 && codec_lane && distance <= s.codec_reach &&
            analysis::entropy(chunk) < kIncompressibleEntropy;
 }
 
-BlockDedup dedup_block(ByteSpan data, std::span<const std::uint64_t> starts, const DedupSettings& s, bool codec_lane,
-                       DigestSet& earlier) {
+BlockDedup dedup_block(ByteSpan data, std::span<const std::uint64_t> starts, const DedupSettings& s,
+                       bool codec_lane, DigestSet& earlier) {
     BlockDedup out;
     const bool cross = s.scope != DedupScope::file; // repeats of earlier blocks count
     out.kept.reserve(data.size());
@@ -168,7 +190,8 @@ BlockDedup dedup_block(ByteSpan data, std::span<const std::uint64_t> starts, con
     Chunker ch(s.chunking, s.sizes);
     for (std::size_t k = 0; k < starts.size(); ++k) {
         const std::size_t end = k + 1 < starts.size() ? static_cast<std::size_t>(starts[k + 1]) : data.size();
-        if (s.scope == DedupScope::file) seen.clear();
+        if (s.scope == DedupScope::file)
+            seen.clear();
         ch.reset();
         std::optional<std::uint64_t> run_end; // just past the in-block copy of the last repeat
         bool earlier_run = false;             // the last chunk repeated an earlier block
@@ -178,32 +201,37 @@ BlockDedup dedup_block(ByteSpan data, std::span<const std::uint64_t> starts, con
             for (;;) {
                 const auto r = ch.scan(data.subspan(cut, end - cut));
                 cut += r.consumed;
-                if (r.cut || cut == end) break;
+                if (r.cut || cut == end)
+                    break;
             }
             const ByteSpan c = data.subspan(at, cut - at);
             at = cut;
             const Digest256 d = Blake3::hash(c);
             const auto it = seen.find(d);
             if (it != seen.end() && !codec_reaches(s, out.kept.size() - it->second, codec_lane, c)) {
-                if (run_end != it->second) ++out.runs;
+                if (run_end != it->second)
+                    ++out.runs;
                 run_end = it->second + c.size();
                 earlier_run = false;
                 continue;
             }
             if (it == seen.end() && cross && earlier.contains(d)) {
-                if (!earlier_run) ++out.runs; // consecutive repeats are assumed to be one run
+                if (!earlier_run)
+                    ++out.runs; // consecutive repeats are assumed to be one run
                 earlier_run = true;
                 run_end.reset();
                 continue;
             }
             run_end.reset();
             earlier_run = false;
-            if (it == seen.end()) seen.emplace(d, out.kept.size());
+            if (it == seen.end())
+                seen.emplace(d, out.kept.size());
             out.kept.insert(out.kept.end(), c.begin(), c.end());
         }
     }
     if (cross)
-        for (const auto& [d, at] : seen) earlier.insert(d);
+        for (const auto& [d, at] : seen)
+            earlier.insert(d);
     return out;
 }
 
@@ -213,16 +241,20 @@ Sketch similarity_sketch(ByteSpan data) {
     Sketch s;
     s.reserve(4 * kSketchSize);
     auto add = [&](std::uint64_t f) {
-        if (s.size() == kSketchSize && f >= s.back()) return;
+        if (s.size() == kSketchSize && f >= s.back())
+            return;
         const auto it = std::lower_bound(s.begin(), s.end(), f);
-        if (it != s.end() && *it == f) return;
-        if (s.size() == kSketchSize) s.pop_back();
+        if (it != s.end() && *it == f)
+            return;
+        if (s.size() == kSketchSize)
+            s.pop_back();
         s.insert(std::lower_bound(s.begin(), s.end(), f), f);
     };
     std::uint64_t fp = 0;
     for (std::size_t i = 0; i < data.size(); ++i) {
         fp = (fp << 1) + kGear[data[i]];
-        if ((fp & kMask) == 0 && i + 1 >= kWindow) add(xxh3_64(data.subspan(i + 1 - kWindow, kWindow)));
+        if ((fp & kMask) == 0 && i + 1 >= kWindow)
+            add(xxh3_64(data.subspan(i + 1 - kWindow, kWindow)));
     }
     return s;
 }
@@ -249,7 +281,8 @@ std::vector<std::size_t> chunk_boundaries(ByteSpan data, Chunking kind, ChunkSiz
     while (at < data.size()) {
         const auto s = c.scan(data.subspan(at));
         at += s.consumed;
-        if (s.cut || at == data.size()) out.push_back(at);
+        if (s.cut || at == data.size())
+            out.push_back(at);
     }
     return out;
 }

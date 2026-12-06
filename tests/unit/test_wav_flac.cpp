@@ -12,13 +12,12 @@
 #include "transforms/transforms.hpp"
 
 #include <FLAC/stream_decoder.h>
-#include <gtest/gtest.h>
-
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <string>
 
@@ -27,37 +26,43 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-const StreamTransform& tf() { return transforms::wav_flac(); }
+const StreamTransform& tf() {
+    return transforms::wav_flac();
+}
 
 void le(Bytes& b, std::uint64_t v, int n) {
-    for (int i = 0; i < n; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    for (int i = 0; i < n; ++i)
+        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
 void be(Bytes& b, std::uint64_t v, int n) {
-    for (int i = n - 1; i >= 0; --i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    for (int i = n - 1; i >= 0; --i)
+        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
 void chunk(Bytes& b, const char* id, const Bytes& body) {
     b.insert(b.end(), id, id + 4);
     le(b, body.size(), 4);
     b.insert(b.end(), body.begin(), body.end());
-    if (body.size() & 1) b.push_back(0);
+    if (body.size() & 1)
+        b.push_back(0);
 }
 
 void aiff_chunk(Bytes& b, const char* id, const Bytes& body) {
     b.insert(b.end(), id, id + 4);
     be(b, body.size(), 4);
     b.insert(b.end(), body.begin(), body.end());
-    if (body.size() & 1) b.push_back(0);
+    if (body.size() & 1)
+        b.push_back(0);
 }
 
 struct Wave {
     unsigned bits = 16, channels = 2;
     std::uint32_t frames = 6000;
-    std::uint16_t tag = 1;         // 1 PCM, 0xFFFE extensible, others not PCM
-    std::size_t partial = 0;       // bytes of an incomplete sample frame at the end of the data chunk
-    bool chunks_around = false;    // LIST chunks before and after the data chunk
-    bool noise = false;            // full-scale random samples instead of tones
+    std::uint16_t tag = 1;      // 1 PCM, 0xFFFE extensible, others not PCM
+    std::size_t partial = 0;    // bytes of an incomplete sample frame at the end of the data chunk
+    bool chunks_around = false; // LIST chunks before and after the data chunk
+    bool noise = false;         // full-scale random samples instead of tones
 };
 
 // The sample value of frame f, channel c for the wave's sample size.
@@ -68,7 +73,8 @@ std::int64_t value(const Wave& w, std::uint32_t f, unsigned c, std::uint32_t& rn
         return static_cast<std::int64_t>(std::llround((rng / 4294967296.0 * 2 - 1) * full));
     }
     const double t = f / 8000.0;
-    const double s = 0.6 * std::sin(2 * 3.141592653589793 * (220 + 110 * c) * t) + 0.2 * std::sin(2 * 3.141592653589793 * 1375 * t);
+    const double s = 0.6 * std::sin(2 * 3.141592653589793 * (220 + 110 * c) * t) +
+                     0.2 * std::sin(2 * 3.141592653589793 * 1375 * t);
     rng = rng * 1664525u + 1013904223u;
     return std::llround(s * full) + static_cast<std::int64_t>(rng >> 29) - 4;
 }
@@ -102,24 +108,28 @@ Built wave(const Wave& w) {
         for (unsigned c = 0; c < w.channels; ++c) {
             const std::int64_t v = value(w, f, c, rng);
             r.samples.push_back(v);
-            le(data, bytes == 1 ? static_cast<std::uint64_t>(v + 128) : static_cast<std::uint64_t>(v), static_cast<int>(bytes));
+            le(data, bytes == 1 ? static_cast<std::uint64_t>(v + 128) : static_cast<std::uint64_t>(v),
+               static_cast<int>(bytes));
         }
-    for (std::size_t i = 0; i < w.partial; ++i) data.push_back(static_cast<std::uint8_t>(0xA0 + i));
+    for (std::size_t i = 0; i < w.partial; ++i)
+        data.push_back(static_cast<std::uint8_t>(0xA0 + i));
     const std::string_view info = "INFOISFT\x07\0\0\0Packer\0";
     Bytes list(info.begin(), info.end());
     Bytes body{'W', 'A', 'V', 'E'};
     chunk(body, "fmt ", fmt);
-    if (w.chunks_around) chunk(body, "LIST", list);
+    if (w.chunks_around)
+        chunk(body, "LIST", list);
     const std::size_t data_at = body.size() + 8 + 8; // RIFF header, data chunk header
     chunk(body, "data", data);
-    if (w.chunks_around) chunk(body, "LIST", list);
+    if (w.chunks_around)
+        chunk(body, "LIST", list);
     r.file = {'R', 'I', 'F', 'F'};
     le(r.file, body.size(), 4);
     r.file.insert(r.file.end(), body.begin(), body.end());
     const std::size_t pcm = std::size_t(w.frames) * w.channels * bytes;
     r.header_and_tail.assign(r.file.begin(), r.file.begin() + static_cast<std::ptrdiff_t>(data_at));
-    r.header_and_tail.insert(r.header_and_tail.end(), r.file.begin() + static_cast<std::ptrdiff_t>(data_at + pcm),
-                             r.file.end());
+    r.header_and_tail.insert(r.header_and_tail.end(),
+                             r.file.begin() + static_cast<std::ptrdiff_t>(data_at + pcm), r.file.end());
     return r;
 }
 
@@ -144,7 +154,8 @@ Built aiff_file(unsigned bits, unsigned channels, std::uint32_t frames, std::str
     Bytes ssnd;
     be(ssnd, 16, 4); // non-zero SSND alignment offset
     be(ssnd, 0, 4);
-    for (int i = 0; i < 16; ++i) ssnd.push_back(static_cast<std::uint8_t>(0x30 + i));
+    for (int i = 0; i < 16; ++i)
+        ssnd.push_back(static_cast<std::uint8_t>(0x30 + i));
     Wave w;
     w.bits = bits;
     w.channels = channels;
@@ -170,15 +181,16 @@ Built aiff_file(unsigned bits, unsigned channels, std::uint32_t frames, std::str
         aiff_chunk(body, "FVER", fver);
     }
     aiff_chunk(body, "COMM", comm);
-    const std::size_t data_at = body.size() + 8 + 8 + 8 + 16; // FORM header + SSND header + offset/blockSize + 16
+    const std::size_t data_at =
+        body.size() + 8 + 8 + 8 + 16; // FORM header + SSND header + offset/blockSize + 16
     aiff_chunk(body, "SSND", ssnd);
     r.file = {'F', 'O', 'R', 'M'};
     be(r.file, body.size(), 4);
     r.file.insert(r.file.end(), body.begin(), body.end());
     const std::size_t pcm = std::size_t(frames) * channels * bytes;
     r.header_and_tail.assign(r.file.begin(), r.file.begin() + static_cast<std::ptrdiff_t>(data_at));
-    r.header_and_tail.insert(r.header_and_tail.end(), r.file.begin() + static_cast<std::ptrdiff_t>(data_at + pcm),
-                             r.file.end());
+    r.header_and_tail.insert(r.header_and_tail.end(),
+                             r.file.begin() + static_cast<std::ptrdiff_t>(data_at + pcm), r.file.end());
     return r;
 }
 
@@ -195,7 +207,9 @@ Bytes params(std::uint64_t offset, std::uint64_t frames, unsigned channels, unsi
     return p;
 }
 
-Result<std::optional<TransformOutput>> forward(const Bytes& in) { return tf().forward(in, {}); }
+Result<std::optional<TransformOutput>> forward(const Bytes& in) {
+    return tf().forward(in, {});
+}
 
 Result<Bytes> inverse(const std::vector<Bytes>& parts, const Bytes& p, std::uint64_t size) {
     std::vector<ByteSpan> spans(parts.begin(), parts.end());
@@ -220,23 +234,29 @@ std::optional<Decoded> flac_decode(const Bytes& flac) {
         *n = std::min(*n, x.in->size() - x.pos);
         std::memcpy(buf, x.in->data() + x.pos, *n);
         x.pos += *n;
-        return *n ? FLAC__STREAM_DECODER_READ_STATUS_CONTINUE : FLAC__STREAM_DECODER_READ_STATUS_END_OF_STREAM;
+        return *n ? FLAC__STREAM_DECODER_READ_STATUS_CONTINUE
+                  : FLAC__STREAM_DECODER_READ_STATUS_END_OF_STREAM;
     };
     auto write = [](const FLAC__StreamDecoder*, const FLAC__Frame* f, const FLAC__int32* const b[], void* c) {
         auto& x = *static_cast<Ctx*>(c);
         x.d.channels = f->header.channels;
         x.d.bits = f->header.bits_per_sample;
         for (std::uint32_t i = 0; i < f->header.blocksize; ++i)
-            for (std::uint32_t ch = 0; ch < f->header.channels; ++ch) x.d.samples.push_back(b[ch][i]);
+            for (std::uint32_t ch = 0; ch < f->header.channels; ++ch)
+                x.d.samples.push_back(b[ch][i]);
         return FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE;
     };
-    auto error = [](const FLAC__StreamDecoder*, FLAC__StreamDecoderErrorStatus, void* c) { static_cast<Ctx*>(c)->d.error = true; };
+    auto error = [](const FLAC__StreamDecoder*, FLAC__StreamDecoderErrorStatus, void* c) {
+        static_cast<Ctx*>(c)->d.error = true;
+    };
     FLAC__StreamDecoder* d = FLAC__stream_decoder_new();
-    const bool ok = FLAC__stream_decoder_init_stream(d, read, nullptr, nullptr, nullptr, nullptr, write, nullptr, error, &ctx) ==
-                        FLAC__STREAM_DECODER_INIT_STATUS_OK &&
-                    FLAC__stream_decoder_process_until_end_of_stream(d);
+    const bool ok =
+        FLAC__stream_decoder_init_stream(d, read, nullptr, nullptr, nullptr, nullptr, write, nullptr, error,
+                                         &ctx) == FLAC__STREAM_DECODER_INIT_STATUS_OK &&
+        FLAC__stream_decoder_process_until_end_of_stream(d);
     FLAC__stream_decoder_delete(d);
-    if (!ok || ctx.d.error) return std::nullopt;
+    if (!ok || ctx.d.error)
+        return std::nullopt;
     return ctx.d;
 }
 
@@ -395,8 +415,9 @@ TEST(WavFlac, MalformedPartsAndParametersFailCleanly) {
     EXPECT_TRUE(fails({o.parts[0], garbage}, o.params, size));
     // STREAMINFO's channel count and sample count, a frame in the middle,
     // and the last frame's CRC.
-    for (const auto& [at, bit] : {std::pair{std::size_t{20}, 0x02}, std::pair{std::size_t{25}, 0x01},
-                                 std::pair{o.parts[1].size() / 2, 0x10}, std::pair{o.parts[1].size() - 1, 0x10}}) {
+    for (const auto& [at, bit] :
+         {std::pair{std::size_t{20}, 0x02}, std::pair{std::size_t{25}, 0x01},
+          std::pair{o.parts[1].size() / 2, 0x10}, std::pair{o.parts[1].size() - 1, 0x10}}) {
         Bytes flipped = o.parts[1];
         flipped[at] ^= static_cast<std::uint8_t>(bit);
         EXPECT_TRUE(fails({o.parts[0], flipped}, o.params, size)) << at;
@@ -433,7 +454,8 @@ TEST(WavFlac, ArchivesWaveFilesAndExtractThemExactly) {
         std::size_t applied = 0;
         std::string notes;
         for (const auto& x : r->transforms) {
-            if (x.method == "wav-flac" && x.applied) ++applied;
+            if (x.method == "wav-flac" && x.applied)
+                ++applied;
             notes += x.item + " " + x.method + ": " + x.note + "\n";
         }
         EXPECT_EQ(applied, on ? 2u : 0u) << notes;
@@ -474,8 +496,9 @@ TEST(WavFlac, AiffAndAifcPcmFormatsAreRebuiltBitExactly) {
         }
     }
 
-    for (const auto& [comp, bits] : {std::pair{std::string_view{"NONE"}, 16u}, std::pair{std::string_view{"twos"}, 24u},
-                                     std::pair{std::string_view{"sowt"}, 16u}, std::pair{std::string_view{"raw "}, 8u}}) {
+    for (const auto& [comp, bits] :
+         {std::pair{std::string_view{"NONE"}, 16u}, std::pair{std::string_view{"twos"}, 24u},
+          std::pair{std::string_view{"sowt"}, 16u}, std::pair{std::string_view{"raw "}, 8u}}) {
         SCOPED_TRACE(std::format("AIFC {} {} bits", comp, bits));
         const Built b = aiff_file(bits, 2, 5000, comp);
         auto f = forward(b.file);
@@ -510,7 +533,8 @@ TEST(WavFlac, AiffAndAifcPcmFormatsAreRebuiltBitExactly) {
     ASSERT_TRUE(cr) << cr.error().message;
     std::size_t applied = 0;
     for (const auto& x : cr->transforms)
-        if (x.method == "wav-flac" && x.applied) ++applied;
+        if (x.method == "wav-flac" && x.applied)
+            ++applied;
     EXPECT_EQ(applied, 2u);
     engine::ExtractOptions eo;
     eo.archive = co.output;

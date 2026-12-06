@@ -28,7 +28,8 @@ Bytes guard_sample(const std::vector<ByteSpan>& pieces, std::uint64_t total) {
     Bytes out;
     auto copy = [&](std::uint64_t at, std::uint64_t n) {
         for (const ByteSpan p : pieces) {
-            if (n == 0) break;
+            if (n == 0)
+                break;
             if (at >= p.size()) {
                 at -= p.size();
                 continue;
@@ -45,7 +46,8 @@ Bytes guard_sample(const std::vector<ByteSpan>& pieces, std::uint64_t total) {
         return out;
     }
     constexpr std::uint64_t w = kGuardSample / 4;
-    for (std::uint64_t k = 0; k < 4; ++k) copy(k * (total - w) / 3, w);
+    for (std::uint64_t k = 0; k < 4; ++k)
+        copy(k * (total - w) / 3, w);
     return out;
 }
 
@@ -56,24 +58,29 @@ constexpr std::uint64_t kChunkEntry = 2 * 44;
 // piece without its chunks that repeat an earlier chunk of the pieces (of
 // the same piece in the file scope); `runs` counts the runs of repeats,
 // each of which takes a chunk descriptor instead.
-std::vector<ByteSpan> deduplicated(const std::vector<ByteSpan>& pieces, const DedupSettings& d, std::uint64_t& runs) {
+std::vector<ByteSpan> deduplicated(const std::vector<ByteSpan>& pieces, const DedupSettings& d,
+                                   std::uint64_t& runs) {
     std::vector<ByteSpan> out;
     std::unordered_set<std::uint64_t> seen;
     for (const ByteSpan p : pieces) {
-        if (d.scope == DedupScope::file) seen.clear();
+        if (d.scope == DedupScope::file)
+            seen.clear();
         std::size_t at = 0, fresh = 0;
         bool repeating = false;
         for (const std::size_t end : chunk_boundaries(p, d.chunking, d.sizes)) {
             const bool repeat = !seen.insert(xxh3_64(p.subspan(at, end - at))).second;
             if (repeat && !repeating) {
-                if (at > fresh) out.push_back(p.subspan(fresh, at - fresh));
+                if (at > fresh)
+                    out.push_back(p.subspan(fresh, at - fresh));
                 ++runs;
             }
-            if (!repeat && repeating) fresh = at;
+            if (!repeat && repeating)
+                fresh = at;
             repeating = repeat;
             at = end;
         }
-        if (!repeating && p.size() > fresh) out.push_back(p.subspan(fresh));
+        if (!repeating && p.size() > fresh)
+            out.push_back(p.subspan(fresh));
     }
     return out;
 }
@@ -122,9 +129,11 @@ public:
 
     std::optional<std::uint64_t> find(const Digest256& d, std::uint64_t size,
                                       const analysis::Classification& c) override {
-        if (const auto it = local_.find({d, size}); it != local_.end()) return it->second;
+        if (const auto it = local_.find({d, size}); it != local_.end())
+            return it->second;
         const auto id = real_.find(d, size, c);
-        if (!id) return std::nullopt;
+        if (!id)
+            return std::nullopt;
         Node n;
         n.outside = *id;
         n.size = size;
@@ -132,7 +141,8 @@ public:
         return nodes.size() - 1;
     }
 
-    void remember(const Digest256& d, std::uint64_t size, const analysis::Classification& c, std::uint64_t id) override {
+    void remember(const Digest256& d, std::uint64_t size, const analysis::Classification& c,
+                  std::uint64_t id) override {
         local_.emplace(std::pair{d, size}, id);
         nodes[static_cast<std::size_t>(id)].remembered.emplace(d, c);
     }
@@ -140,7 +150,8 @@ public:
     // Writes node `id` to the real sink after the nodes it reads, with the
     // calls and lookups the decomposer made, in its order.
     Result<std::uint64_t> replay(std::uint64_t id) {
-        if (const auto it = written_.find(id); it != written_.end()) return it->second;
+        if (const auto it = written_.find(id); it != written_.end())
+            return it->second;
         Node& n = nodes[static_cast<std::size_t>(id)];
         std::uint64_t out = 0;
         if (n.outside) {
@@ -153,9 +164,11 @@ public:
                 PACKER_TRY_ASSIGN(const std::uint64_t r, replay(in));
                 inputs.push_back(r);
             }
-            PACKER_TRY_ASSIGN(out, real_.derive(*n.tf, std::move(n.params), std::move(inputs), n.size, n.digest));
+            PACKER_TRY_ASSIGN(out,
+                              real_.derive(*n.tf, std::move(n.params), std::move(inputs), n.size, n.digest));
         }
-        if (n.remembered) real_.remember(n.remembered->first, n.size, n.remembered->second, out);
+        if (n.remembered)
+            real_.remember(n.remembered->first, n.size, n.remembered->second, out);
         written_.emplace(id, out);
         return out;
     }
@@ -170,30 +183,36 @@ private:
 
 } // namespace
 
-Decomposer::Decomposer(DecompositionSink& sink, std::vector<TransformRecord>& records, const config::Profile& profile,
-                       std::string_view name, std::optional<std::chrono::steady_clock::time_point> deadline,
-                       std::stop_token stop, std::uint64_t item_size, unsigned threads, const OptimizerConfig* guard)
+Decomposer::Decomposer(DecompositionSink& sink, std::vector<TransformRecord>& records,
+                       const config::Profile& profile, std::string_view name,
+                       std::optional<std::chrono::steady_clock::time_point> deadline, std::stop_token stop,
+                       std::uint64_t item_size, unsigned threads, const OptimizerConfig* guard)
     : sink_(&sink), records_(records), profile_(profile), name_(name), deadline_(deadline), stop_(stop),
       threads_(threads), guard_(guard), budget_(decomposition_budget(profile, item_size)),
       limit_(profile.resources.max_nesting_depth) {}
 
-Result<std::uint64_t> Decomposer::put(const Bytes& data, const analysis::Classification& c, const Digest256* digest,
-                                      std::uint32_t depth, const std::string& part, const Hint& hint) {
-    if (depth == 0 && (guard_ || reencode_)) return item(data, c, digest, part, hint);
+Result<std::uint64_t> Decomposer::put(const Bytes& data, const analysis::Classification& c,
+                                      const Digest256* digest, std::uint32_t depth, const std::string& part,
+                                      const Hint& hint) {
+    if (depth == 0 && (guard_ || reencode_))
+        return item(data, c, digest, part, hint);
     // Parts identical to a stream stored earlier are shared, not decomposed
     // again (the item's own stream is looked up by the caller).
     std::optional<Digest256> own;
     if (depth > 0 && sink_->shares_parts()) {
         own = digest ? *digest : Blake3::hash(data);
-        if (const auto id = sink_->find(*own, data.size(), c)) return *id;
+        if (const auto id = sink_->find(*own, data.size(), c))
+            return *id;
     }
     PACKER_TRY_ASSIGN(const std::uint64_t id, place(data, c, digest, depth, part, hint));
-    if (own) sink_->remember(*own, data.size(), c, id);
+    if (own)
+        sink_->remember(*own, data.size(), c, id);
     return id;
 }
 
-Result<std::uint64_t> Decomposer::place(const Bytes& data, const analysis::Classification& c, const Digest256* digest,
-                                        std::uint32_t depth, const std::string& part, const Hint& hint) {
+Result<std::uint64_t> Decomposer::place(const Bytes& data, const analysis::Classification& c,
+                                        const Digest256* digest, std::uint32_t depth, const std::string& part,
+                                        const Hint& hint) {
     // A depth rule matching this stream limits everything below it (e.g.
     // "type:zip -> depth:1" opens archives one level deep wherever they are).
     struct Restore {
@@ -205,29 +224,35 @@ Result<std::uint64_t> Decomposer::place(const Bytes& data, const analysis::Class
         limit_ = static_cast<std::uint32_t>(std::min<std::uint64_t>(limit_, std::uint64_t{depth} + *d));
     if (depth < limit_) {
         if (hint.boundaries && hint.boundaries->size() > 1) {
-            PACKER_TRY_ASSIGN(const auto id, split_substreams(data, *hint.boundaries, hint.substreams, digest, depth, part));
-            if (id) return *id;
+            PACKER_TRY_ASSIGN(const auto id,
+                              split_substreams(data, *hint.boundaries, hint.substreams, digest, depth, part));
+            if (id)
+                return *id;
         }
         for (const StreamTransform* tf : candidates(data, c, hint)) {
             if (deadline_ && std::chrono::steady_clock::now() >= *deadline_) {
                 TransformRecord rec = record(*tf, depth, part);
-                rec.note = "not attempted: the item's processing deadline (resources.item_deadline_seconds) passed";
+                rec.note =
+                    "not attempted: the item's processing deadline (resources.item_deadline_seconds) passed";
                 records_.push_back(std::move(rec));
                 break;
             }
             const bool named = tf->info().key == hint.transform;
-            PACKER_TRY_ASSIGN(const auto id, attempt(*tf, data, digest, depth, part, named ? hint.context : ByteSpan{},
-                                                     named ? hint.ready : nullptr));
-            if (id) return *id;
+            PACKER_TRY_ASSIGN(const auto id,
+                              attempt(*tf, data, digest, depth, part, named ? hint.context : ByteSpan{},
+                                      named ? hint.ready : nullptr));
+            if (id)
+                return *id;
         }
     }
     return sink_->store(data, c);
 }
 
-Result<std::uint64_t> Decomposer::item(const Bytes& data, const analysis::Classification& c, const Digest256* digest,
-                                      const std::string& part, const Hint& hint) {
+Result<std::uint64_t> Decomposer::item(const Bytes& data, const analysis::Classification& c,
+                                       const Digest256* digest, const std::string& part, const Hint& hint) {
     PACKER_TRY_ASSIGN(const auto kept, recorded(data, c, digest, part, hint, data));
-    if (kept) return *kept;
+    if (kept)
+        return *kept;
     if (reencode_) {
         if (auto made = reencode_(decomposition_budget(profile_, data.size()))) {
             Reencoded r{std::move(*made), {}};
@@ -236,9 +261,10 @@ Result<std::uint64_t> Decomposer::item(const Bytes& data, const analysis::Classi
             const std::size_t from = records_.size();
             auto again = recorded(r.data, c, &r.digest, part, hint, data);
             for (std::size_t i = from; i < records_.size(); ++i)
-                records_[i].note = std::format("re-encoded ({} -> {} bytes, fidelity content): {}", data.size(),
-                                               r.data.size(), records_[i].note);
-            if (!again) return std::unexpected(again.error());
+                records_[i].note = std::format("re-encoded ({} -> {} bytes, fidelity content): {}",
+                                               data.size(), r.data.size(), records_[i].note);
+            if (!again)
+                return std::unexpected(again.error());
             if (*again) {
                 reencoded_ = std::move(r);
                 return **again;
@@ -265,7 +291,8 @@ Result<std::uint64_t> Decomposer::item(const Bytes& data, const analysis::Classi
 // itself, or the original of a re-encoding, whose parts are always
 // measured: a re-encoding is kept only when estimated smaller); nothing
 // is written to the sink unless the recording is kept.
-Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data, const analysis::Classification& c,
+Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
+                                                          const analysis::Classification& c,
                                                           const Digest256* digest, const std::string& part,
                                                           const Hint& hint, const Bytes& as_is) {
     Recording rec(*sink_);
@@ -278,14 +305,17 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data, con
     sink_ = &rec;
     PACKER_TRY_ASSIGN(const std::uint64_t root, place(data, c, digest, 0, part, hint));
     sink_ = restore.old;
-    if (!rec.nodes[static_cast<std::size_t>(root)].tf) return std::optional<std::uint64_t>{};
-    if (!guard_) return rec.replay(root);
+    if (!rec.nodes[static_cast<std::size_t>(root)].tf)
+        return std::optional<std::uint64_t>{};
+    if (!guard_)
+        return rec.replay(root);
 
     std::vector<bool> reached(rec.nodes.size());
     for (std::vector<std::uint64_t> todo{root}; !todo.empty();) {
         const auto i = static_cast<std::size_t>(todo.back());
         todo.pop_back();
-        if (reached[i]) continue;
+        if (reached[i])
+            continue;
         reached[i] = true;
         todo.insert(todo.end(), rec.nodes[i].inputs.begin(), rec.nodes[i].inputs.end());
     }
@@ -297,7 +327,8 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data, con
     std::map<std::string, std::pair<BlockHint, std::vector<ByteSpan>>> lanes;
     for (std::size_t i = 0; i < rec.nodes.size(); ++i) {
         const auto& n = rec.nodes[i];
-        if (!reached[i] || n.outside) continue;
+        if (!reached[i] || n.outside)
+            continue;
         if (n.tf) {
             parts += 2 * (11 + 32 + n.params.size() + 5 * n.inputs.size());
             continue;
@@ -325,13 +356,16 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data, con
             parts += e;
         }
     }
-    if (parts < stored) return rec.replay(root);
+    if (parts < stored)
+        return rec.replay(root);
     for (std::size_t i = first; i < records_.size(); ++i) {
-        if (!records_[i].applied) continue;
+        if (!records_[i].applied)
+            continue;
         records_[i].applied = false;
-        records_[i].note = std::format("{}; not kept: its parts would take about {} bytes, the stream as it is "
-                                       "about {}",
-                                       records_[i].note, parts, stored);
+        records_[i].note =
+            std::format("{}; not kept: its parts would take about {} bytes, the stream as it is "
+                        "about {}",
+                        records_[i].note, parts, stored);
     }
     return std::optional<std::uint64_t>{};
 }
@@ -345,28 +379,34 @@ Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, 
     std::uint64_t runs = 0;
     const std::vector<ByteSpan> kept = d.chunked() ? deduplicated(pieces, d, runs) : pieces;
     std::uint64_t total = 0;
-    for (const ByteSpan p : kept) total += p.size();
+    for (const ByteSpan p : kept)
+        total += p.size();
     const std::uint64_t refs = runs * kChunkEntry;
-    if (total == 0) return refs;
+    if (total == 0)
+        return refs;
     const Bytes sample = guard_sample(kept, total);
     PACKER_TRY_ASSIGN(const OptimizedBlock b, optimize_block(sample, hint, *guard_, stop_));
     const std::uint64_t payload = std::min<std::uint64_t>(b.block.payload.size(), sample.size());
     return payload * total / sample.size() + refs;
 }
 
-std::vector<const StreamTransform*> Decomposer::candidates(const Bytes& data, const analysis::Classification& c,
-                                                           const Hint& hint) const {
+std::vector<const StreamTransform*>
+Decomposer::candidates(const Bytes& data, const analysis::Classification& c, const Hint& hint) const {
     std::vector<const StreamTransform*> out;
-    if (const StreamTransform* tf = hinted(hint.transform, data.size())) out.push_back(tf);
-    if (hint.remainder) return out;
+    if (const StreamTransform* tf = hinted(hint.transform, data.size()))
+        out.push_back(tf);
+    if (hint.remainder)
+        return out;
     for (const auto* tf : stream_transform_candidates(profile_, c, name_, data.size()))
-        if (std::find(out.begin(), out.end(), tf) == out.end()) out.push_back(tf);
+        if (std::find(out.begin(), out.end(), tf) == out.end())
+            out.push_back(tf);
     return out;
 }
 
 // The transform a parent names, when it may run on `size` bytes.
 const StreamTransform* Decomposer::hinted(std::string_view key, std::size_t size) const {
-    if (key.empty() || size < kMinTransformInput || size > kMaxTransformInput || !config::method_enabled(profile_, key))
+    if (key.empty() || size < kMinTransformInput || size > kMaxTransformInput ||
+        !config::method_enabled(profile_, key))
         return nullptr;
     const auto* e = Registry::instance().find(key);
     return e && e->transform && e->availability == Availability::available ? e->transform : nullptr;
@@ -375,17 +415,22 @@ const StreamTransform* Decomposer::hinted(std::string_view key, std::size_t size
 // Whether a separated piece would be worth its own stream: identification
 // recommends a transform for it.
 bool Decomposer::worth_separating(ByteSpan piece) const {
-    if (piece.size() < kMinTransformInput || piece.size() > kMaxTransformInput) return false;
+    if (piece.size() < kMinTransformInput || piece.size() > kMaxTransformInput)
+        return false;
     const ByteSpan head = piece.first(std::min<std::size_t>(piece.size(), 64u << 10));
-    return !stream_transform_candidates(profile_, analysis::classify(head, piece.size(), {}), name_, piece.size())
+    return !stream_transform_candidates(profile_, analysis::classify(head, piece.size(), {}), name_,
+                                        piece.size())
                 .empty();
 }
 
 // Whether parts produced at `depth` can still be transformed: splitting a
 // container is worthwhile only for its pieces' transformations.
-bool Decomposer::room_below(std::uint32_t depth) const { return depth + 2 <= limit_; }
+bool Decomposer::room_below(std::uint32_t depth) const {
+    return depth + 2 <= limit_;
+}
 
-TransformRecord Decomposer::record(const StreamTransform& tf, std::uint32_t depth, const std::string& part) const {
+TransformRecord Decomposer::record(const StreamTransform& tf, std::uint32_t depth,
+                                   const std::string& part) const {
     TransformRecord rec;
     rec.item = std::string(name_);
     rec.part = part;
@@ -398,11 +443,10 @@ TransformRecord Decomposer::record(const StreamTransform& tf, std::uint32_t dept
 // boundaries and hints the parent reported); nothing when none is. A hinted
 // sub-stream is separated when its transform applies to it, and its part
 // then uses that transform's output.
-Result<std::optional<std::uint64_t>> Decomposer::split_substreams(const Bytes& data,
-                                                                  const std::vector<std::uint64_t>& at,
-                                                                  const std::vector<const PartHint*>& hints,
-                                                                  const Digest256* digest, std::uint32_t depth,
-                                                                  const std::string& part) {
+Result<std::optional<std::uint64_t>>
+Decomposer::split_substreams(const Bytes& data, const std::vector<std::uint64_t>& at,
+                             const std::vector<const PartHint*>& hints, const Digest256* digest,
+                             std::uint32_t depth, const std::string& part) {
     const StreamTransform& tf = transforms::container_split();
     if (!config::method_enabled(profile_, tf.info().key) || !room_below(depth))
         return std::optional<std::uint64_t>{};
@@ -411,11 +455,14 @@ Result<std::optional<std::uint64_t>> Decomposer::split_substreams(const Bytes& d
     std::vector<std::optional<TransformOutput>> ready(1); // none for the skeleton
     for (std::size_t k = 0; k < at.size(); ++k) {
         const std::uint64_t lo = at[k], hi = k + 1 < at.size() ? at[k + 1] : data.size();
-        if (lo >= hi || hi > data.size()) continue;
-        const ByteSpan piece = ByteSpan(data).subspan(static_cast<std::size_t>(lo), static_cast<std::size_t>(hi - lo));
+        if (lo >= hi || hi > data.size())
+            continue;
+        const ByteSpan piece =
+            ByteSpan(data).subspan(static_cast<std::size_t>(lo), static_cast<std::size_t>(hi - lo));
         const PartHint* h = nullptr;
         for (const PartHint* ph : hints)
-            if (ph->offset == lo) h = ph;
+            if (ph->offset == lo)
+                h = ph;
         std::optional<TransformOutput> pre;
         if (const StreamTransform* named = h ? hinted(h->transform, piece.size()) : nullptr) {
             TransformRecord rec = record(*named, depth, part);
@@ -431,19 +478,21 @@ Result<std::optional<std::uint64_t>> Decomposer::split_substreams(const Bytes& d
             ready.push_back(std::move(pre));
         }
     }
-    if (pieces.empty()) return std::optional<std::uint64_t>{};
+    if (pieces.empty())
+        return std::optional<std::uint64_t>{};
     PACKER_TRY_ASSIGN(TransformOutput out, transforms::container_split_output(data, pieces));
     out.note = std::format("nested streams: {}", out.note);
     // Separated pieces keep their hints; pieces beyond the parameter limit
     // stay in the skeleton.
     for (std::size_t j = 0; j < piece_hints.size() && j + 1 < out.parts.size(); ++j)
-        if (piece_hints[j]) out.hints.push_back({j + 1, 0, piece_hints[j]->transform, piece_hints[j]->context});
+        if (piece_hints[j])
+            out.hints.push_back({j + 1, 0, piece_hints[j]->transform, piece_hints[j]->context});
     return apply(tf, data, std::move(out), digest, depth, part, {}, &ready);
 }
 
 // Runs `tf` forward on `data`; without an output, `rec` says why.
-Result<std::optional<TransformOutput>> Decomposer::run(const StreamTransform& tf, ByteSpan data, ByteSpan context,
-                                                       TransformRecord& rec) const {
+Result<std::optional<TransformOutput>> Decomposer::run(const StreamTransform& tf, ByteSpan data,
+                                                       ByteSpan context, TransformRecord& rec) const {
     if (budget_ == 0) {
         rec.note = "not applied: the item's decomposition budget is used up (resources.max_expansion_ratio, "
                    "max_expanded_mib)";
@@ -456,12 +505,16 @@ Result<std::optional<TransformOutput>> Decomposer::run(const StreamTransform& tf
     tc.hint = context;
     tc.deadline = deadline_;
     auto r = tf.forward(data, tc);
-    if (!r && r.error().code == ErrorCode::cancelled) return std::unexpected(r.error());
-    if (!r) rec.note = "not applied: " + r.error().message;
+    if (!r && r.error().code == ErrorCode::cancelled)
+        return std::unexpected(r.error());
+    if (!r)
+        rec.note = "not applied: " + r.error().message;
     else if (!*r && deadline_ && std::chrono::steady_clock::now() >= *deadline_)
         rec.note = "not applied: the item's processing deadline (resources.item_deadline_seconds) passed";
-    else if (!*r) rec.note = "not applied: the transform found nothing to rebuild or store more compactly";
-    else return std::move(*r);
+    else if (!*r)
+        rec.note = "not applied: the transform found nothing to rebuild or store more compactly";
+    else
+        return std::move(*r);
     return std::optional<TransformOutput>{};
 }
 
@@ -487,8 +540,9 @@ Result<std::optional<std::uint64_t>> Decomposer::attempt(const StreamTransform& 
             o.note = layout->kind + ": " + o.note;
             out = std::move(o);
         } else if (!room_below(depth)) {
-            rec.note = "not applied: the nesting depth limit (resources.max_nesting_depth) leaves no level to "
-                       "transform its pieces";
+            rec.note =
+                "not applied: the nesting depth limit (resources.max_nesting_depth) leaves no level to "
+                "transform its pieces";
         } else {
             std::vector<transforms::Piece> pieces;
             for (const auto& pc : layout->pieces)
@@ -502,8 +556,10 @@ Result<std::optional<std::uint64_t>> Decomposer::attempt(const StreamTransform& 
                 PACKER_TRY_ASSIGN(TransformOutput o, transforms::container_split_output(data, pieces));
                 o.note = layout->kind + ": " + o.note;
                 out = std::move(o);
-                if (!layout->skeleton_transform.empty()) skeleton_hint = layout->skeleton_transform;
-                else if (layout->deflated_entries) skeleton_hint = "deflate-rebuild";
+                if (!layout->skeleton_transform.empty())
+                    skeleton_hint = layout->skeleton_transform;
+                else if (layout->deflated_entries)
+                    skeleton_hint = "deflate-rebuild";
             }
         }
     } else if (ready) {
@@ -528,7 +584,8 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
                                                        std::vector<std::optional<TransformOutput>>* ready) {
     TransformRecord rec = record(tf, depth, part);
     std::uint64_t total = 0;
-    for (const auto& p : out.parts) total += p.size();
+    for (const auto& p : out.parts)
+        total += p.size();
     if (total > budget_) {
         rec.note = std::format("not applied: its parts ({} bytes) exceed the item's remaining decomposition "
                                "budget ({} bytes; resources.max_expansion_ratio, max_expanded_mib)",
@@ -540,7 +597,8 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
     tc.stop = stop_;
     const std::vector<ByteSpan> spans(out.parts.begin(), out.parts.end());
     auto back = tf.inverse(spans, out.params, data.size(), tc);
-    if (!back && back.error().code == ErrorCode::cancelled) return std::unexpected(back.error());
+    if (!back && back.error().code == ErrorCode::cancelled)
+        return std::unexpected(back.error());
     if (!back || *back != data) {
         rec.note = "not applied: the inverse did not reproduce the stream" +
                    (back ? std::string() : ": " + back.error().message);
@@ -555,12 +613,16 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
     for (std::size_t i = 0; i < out.parts.size(); ++i) {
         Hint h;
         h.remainder = i == 0 || out.terminal_parts;
-        if (i == 0) h.transform = skeleton_hint;
-        if (ready && i < ready->size() && (*ready)[i]) h.ready = &*(*ready)[i];
-        if (i < out.part_boundaries.size()) h.boundaries = &out.part_boundaries[i];
+        if (i == 0)
+            h.transform = skeleton_hint;
+        if (ready && i < ready->size() && (*ready)[i])
+            h.ready = &*(*ready)[i];
+        if (i < out.part_boundaries.size())
+            h.boundaries = &out.part_boundaries[i];
         const bool split = h.boundaries && h.boundaries->size() > 1;
         for (const PartHint& ph : out.hints) {
-            if (ph.part != i) continue;
+            if (ph.part != i)
+                continue;
             if (split) {
                 h.substreams.push_back(&ph);
             } else if (ph.offset == 0) {
@@ -569,11 +631,13 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
             }
         }
         const std::string sub = part.empty() ? std::to_string(i + 1) : part + "/" + std::to_string(i + 1);
-        PACKER_TRY_ASSIGN(const std::uint64_t id, put(out.parts[i], classify_part(out.parts[i]), nullptr, depth + 1, sub, h));
+        PACKER_TRY_ASSIGN(const std::uint64_t id,
+                          put(out.parts[i], classify_part(out.parts[i]), nullptr, depth + 1, sub, h));
         inputs.push_back(id);
     }
-    PACKER_TRY_ASSIGN(const std::uint64_t id, sink_->derive(tf, std::move(out.params), std::move(inputs), data.size(),
-                                                           digest ? *digest : Blake3::hash(data)));
+    PACKER_TRY_ASSIGN(const std::uint64_t id,
+                      sink_->derive(tf, std::move(out.params), std::move(inputs), data.size(),
+                                    digest ? *digest : Blake3::hash(data)));
     return std::optional<std::uint64_t>(id);
 }
 

@@ -22,8 +22,8 @@ struct UiState {
     char entry_filter[256] = {};
     // Archive explorer (Section 15.10), reset when another archive opens.
     std::uint64_t explorer_generation = 0;
-    std::uint64_t explorer_dir = 0;     // folder listed: 0 = root, otherwise entry index + 1
-    std::vector<bool> explorer_open;    // per entry: folder expanded in the tree
+    std::uint64_t explorer_dir = 0;            // folder listed: 0 = root, otherwise entry index + 1
+    std::vector<bool> explorer_open;           // per entry: folder expanded in the tree
     std::optional<std::size_t> explorer_entry; // entry whose details are shown
     std::optional<engine::EntryDetails> explorer_details;
     bool explorer_problems_only = false;
@@ -38,7 +38,7 @@ struct UiState {
     // Algorithm manager state.
     char codec_filter[128] = {};
     CodecGroup codec_group = CodecGroup::all;
-    std::string codec_selected; // codec whose details and parameters are shown
+    std::string codec_selected;        // codec whose details and parameters are shown
     bool build_default_layout = false; // set when no saved layout exists
     // Resources, planner, profiles, self-test.
     bool focus_resources = false;
@@ -67,8 +67,8 @@ struct UiState {
     bool bench_level_set = false; // the leading parameter is given (else the default)
     char bench_filter[128] = {};
     bool bench_kinds[3] = {true, true, true}; // codec, profile, ablation
-    int bench_chart = 0;          // metric charted
-    int bench_sort_column = 2;    // BenchColumn
+    int bench_chart = 0;                      // metric charted
+    int bench_sort_column = 2;                // BenchColumn
     bool bench_sort_ascending = true;
     // Completion and failure notices shown in the corner (Section 15.14).
     struct Toast {
@@ -82,8 +82,8 @@ struct UiState {
     std::uint64_t extract_reveal = 0;      // scroll to the result once Model::extract_generation() reaches it
     // Jobs panel.
     bool focus_jobs = false;
-    std::uint64_t job_selected = 0;   // history row whose details are shown
-    std::uint64_t report_loaded = 0;  // job whose saved report is in `report_text`
+    std::uint64_t job_selected = 0;  // history row whose details are shown
+    std::uint64_t report_loaded = 0; // job whose saved report is in `report_text`
     std::string report_text;
     // Monitor.
     bool focus_monitor = false;

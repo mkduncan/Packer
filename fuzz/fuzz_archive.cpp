@@ -35,7 +35,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         // Scratch file: plain truncating write (no sync) keeps executions fast.
         std::ofstream f(path, std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(size));
-        if (!f) return 0;
+        if (!f)
+            return 0;
     }
     ReadLimits lim;
     lim.max_index_raw = 1u << 22;
@@ -48,12 +49,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         std::uint64_t budget = 1u << 26; // total bytes reconstructed per input
         for (std::uint64_t s = 0; s < r->index().streams.size() && budget > 0; ++s) {
             (void)r->read_stream(s, [&](ByteSpan b) -> Status {
-                if (b.size() > budget) return make_error(ErrorCode::limit_exceeded, "fuzz budget");
+                if (b.size() > budget)
+                    return make_error(ErrorCode::limit_exceeded, "fuzz budget");
                 budget -= b.size();
                 return {};
             });
         }
-        for (std::uint64_t b = 0; b < r->index().blocks.size(); ++b) (void)r->check_block(b);
+        for (std::uint64_t b = 0; b < r->index().blocks.size(); ++b)
+            (void)r->check_block(b);
     }
     return 0;
 }

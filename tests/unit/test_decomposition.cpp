@@ -14,13 +14,12 @@
 #include "registry/registry.hpp"
 #include "transforms/transforms.hpp"
 
-#include <gtest/gtest.h>
-
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <string>
 #include <tuple>
@@ -31,7 +30,9 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-const StreamTransform& tf() { return transforms::container_split(); }
+const StreamTransform& tf() {
+    return transforms::container_split();
+}
 
 Bytes pattern(std::size_t n, std::uint8_t seed) {
     Bytes b(n);
@@ -60,7 +61,9 @@ Bytes read_file(const stdfs::path& p) {
     return Bytes(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
 
-Bytes jpeg() { return read_file(stdfs::path(PACKER_TEST_SOURCE_DIR) / "tests/data/jpeg/baseline-444.jpg"); }
+Bytes jpeg() {
+    return read_file(stdfs::path(PACKER_TEST_SOURCE_DIR) / "tests/data/jpeg/baseline-444.jpg");
+}
 
 // An ar archive (static library) of the named members.
 Bytes ar_file(const std::vector<std::pair<std::string, Bytes>>& members) {
@@ -68,7 +71,8 @@ Bytes ar_file(const std::vector<std::pair<std::string, Bytes>>& members) {
     for (const auto& [name, data] : members) {
         out += std::format("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", name, 0, 0, 0, 644, data.size());
         out.append(data.begin(), data.end());
-        if (data.size() & 1) out += '\n';
+        if (data.size() & 1)
+            out += '\n';
     }
     return Bytes(out.begin(), out.end());
 }
@@ -80,7 +84,8 @@ Bytes coff(std::size_t n, std::uint8_t seed) {
     b[0] = 0x64, b[1] = 0x86, b[2] = 1;
     std::memcpy(b.data() + 20, ".text", 5);
     const Bytes body = pattern(n, seed);
-    for (std::size_t i = 0; i < n; ++i) b.push_back(body[i] & 7);
+    for (std::size_t i = 0; i < n; ++i)
+        b.push_back(body[i] & 7);
     return b;
 }
 
@@ -128,7 +133,8 @@ TEST(ContainerSplit, TarMembersAreSeparatedAndRestored) {
     EXPECT_EQ(out->parts[0].size(), tar.size() - 1600);
     EXPECT_EQ(out->parts[1], a);
     EXPECT_EQ(out->parts[2], b);
-    EXPECT_EQ(out->note, "TAR: 2 pieces separated (1600 bytes), skeleton " + std::to_string(tar.size() - 1600) + " bytes");
+    EXPECT_EQ(out->note, "TAR: 2 pieces separated (1600 bytes), skeleton " +
+                             std::to_string(tar.size() - 1600) + " bytes");
     auto back = inverse(out->parts, out->params, tar.size());
     ASSERT_TRUE(back) << back.error().message;
     EXPECT_EQ(*back, tar);
@@ -230,7 +236,8 @@ TEST(ContainerSplit, OtherInputsAreLeftAlone) {
     EXPECT_TRUE(forward(tar, tar.size()));
     // A ZIP64 end record is not followed.
     Bytes zip = zip_file({{"s.bin", pattern(500, 4), false}});
-    for (std::size_t i = zip.size() - 6; i < zip.size() - 2; ++i) zip[i] = 0xFF;
+    for (std::size_t i = zip.size() - 6; i < zip.size() - 2; ++i)
+        zip[i] = 0xFF;
     EXPECT_FALSE(transforms::container_layout(zip));
 }
 
@@ -285,7 +292,8 @@ private:
 
 void put(const stdfs::path& p, const Bytes& b) {
     stdfs::create_directories(p.parent_path());
-    std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+    std::ofstream(p, std::ios::binary)
+        .write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
 }
 
 // These tests check how decomposition works, on inputs too small for the
@@ -304,9 +312,13 @@ Bytes docx() {
                      {"word/media/image1.jpeg", jpeg(), true}});
 }
 
-Bytes tar_gz() { return gzip_member(tar_file({{"photo.jpg", jpeg()}, {"notes.txt", text(5000)}}), 6, "bundle.tar"); }
+Bytes tar_gz() {
+    return gzip_member(tar_file({{"photo.jpg", jpeg()}, {"notes.txt", text(5000)}}), 6, "bundle.tar");
+}
 
-Bytes stored_jpeg_zip() { return zip_file({{"photo.jpg", jpeg(), false}, {"readme.txt", text(5000), true}}); }
+Bytes stored_jpeg_zip() {
+    return zip_file({{"photo.jpg", jpeg(), false}, {"readme.txt", text(5000), true}});
+}
 
 Bytes zip_in_zip() {
     const Bytes inner = zip_file({{"photo.jpg", jpeg(), false}, {"a.txt", text(50), false}});
@@ -330,14 +342,16 @@ using Step = std::tuple<std::string, std::string, std::uint32_t>; // method, par
 std::vector<Step> applied(const engine::CreateReport& r) {
     std::vector<Step> v;
     for (const auto& t : r.transforms)
-        if (t.applied) v.emplace_back(t.method, t.part, t.depth);
+        if (t.applied)
+            v.emplace_back(t.method, t.part, t.depth);
     return v;
 }
 
 std::string notes(const engine::CreateReport& r) {
     std::string s;
     for (const auto& t : r.transforms)
-        s += std::format("{} [{}] d{} {}: {}\n", t.method, t.part, t.depth, t.applied ? "applied" : "-", t.note);
+        s += std::format("{} [{}] d{} {}: {}\n", t.method, t.part, t.depth, t.applied ? "applied" : "-",
+                         t.note);
     return s;
 }
 
@@ -346,7 +360,8 @@ std::uint32_t max_depth(const stdfs::path& archive) {
     EXPECT_TRUE(r) << r.error().message;
     std::uint32_t d = 0;
     if (r)
-        for (std::uint64_t i = 0; i < r->index().streams.size(); ++i) d = std::max(d, r->graph().depth(i));
+        for (std::uint64_t i = 0; i < r->index().streams.size(); ++i)
+            d = std::max(d, r->graph().depth(i));
     return d;
 }
 
@@ -362,7 +377,8 @@ void restores(const stdfs::path& archive, const stdfs::path& in, const stdfs::pa
     auto x = engine::extract_archive(eo, pr);
     ASSERT_TRUE(x) << x.error().message;
     for (const auto& e : stdfs::recursive_directory_iterator(in)) {
-        if (!e.is_regular_file()) continue;
+        if (!e.is_regular_file())
+            continue;
         const auto rel = stdfs::relative(e.path(), in.parent_path());
         EXPECT_EQ(read_file(out / rel), read_file(e.path())) << rel.string();
     }
@@ -380,7 +396,8 @@ std::optional<Run> run(const char* name, const Bytes& file, const config::Profil
     put(t / "in" / name, file);
     auto c = create(p, t / "in", t / "x.pkra");
     EXPECT_TRUE(c) << c.error().message;
-    if (!c) return std::nullopt;
+    if (!c)
+        return std::nullopt;
     restores(t / "x.pkra", t / "in", t / "out");
     return Run{std::move(*c), max_depth(t / "x.pkra")};
 }
@@ -393,9 +410,9 @@ TEST(Decomposition, DocumentImageIsReachedThroughTheDeflateData) {
     // and the image is repacked (jpeg-brunsli), three levels deep.
     const auto r = run("report.docx", docx());
     ASSERT_TRUE(r);
-    EXPECT_EQ(applied(r->report), (std::vector<Step>{{"deflate-rebuild", "", 1},
-                                                     {"container-split", "2", 2},
-                                                     {"jpeg-brunsli", "2/2", 3}}))
+    EXPECT_EQ(applied(r->report),
+              (std::vector<Step>{
+                  {"deflate-rebuild", "", 1}, {"container-split", "2", 2}, {"jpeg-brunsli", "2/2", 3}}))
         << notes(r->report);
     EXPECT_EQ(r->depth, 3u);
     for (const auto& t : r->report.transforms) {
@@ -411,9 +428,9 @@ TEST(Decomposition, DocumentImageIsReachedThroughTheDeflateData) {
 TEST(Decomposition, TarInsideGzipIsSplitAfterInflating) {
     const auto r = run("bundle.tar.gz", tar_gz());
     ASSERT_TRUE(r);
-    EXPECT_EQ(applied(r->report), (std::vector<Step>{{"deflate-rebuild", "", 1},
-                                                     {"container-split", "2", 2},
-                                                     {"jpeg-brunsli", "2/2", 3}}))
+    EXPECT_EQ(applied(r->report),
+              (std::vector<Step>{
+                  {"deflate-rebuild", "", 1}, {"container-split", "2", 2}, {"jpeg-brunsli", "2/2", 3}}))
         << notes(r->report);
     EXPECT_EQ(r->depth, 3u);
 }
@@ -423,9 +440,9 @@ TEST(Decomposition, StoredZipEntriesAreSeparatedAndTheSkeletonRebuilt) {
     // deflated text entry, which deflate-rebuild then inflates.
     const auto r = run("photos.zip", stored_jpeg_zip());
     ASSERT_TRUE(r);
-    EXPECT_EQ(applied(r->report), (std::vector<Step>{{"container-split", "", 1},
-                                                     {"deflate-rebuild", "1", 2},
-                                                     {"jpeg-brunsli", "2", 2}}))
+    EXPECT_EQ(applied(r->report),
+              (std::vector<Step>{
+                  {"container-split", "", 1}, {"deflate-rebuild", "1", 2}, {"jpeg-brunsli", "2", 2}}))
         << notes(r->report);
     EXPECT_EQ(r->depth, 2u);
 }
@@ -447,7 +464,8 @@ TEST(Decomposition, PlainContainersAreStoredAsBefore) {
     ASSERT_TRUE(tar);
     EXPECT_TRUE(applied(tar->report).empty()) << notes(tar->report);
     ASSERT_EQ(tar->report.transforms.size(), 1u);
-    EXPECT_EQ(tar->report.transforms[0].note, "not applied: none of the 2 TAR pieces has a transformation to try");
+    EXPECT_EQ(tar->report.transforms[0].note,
+              "not applied: none of the 2 TAR pieces has a transformation to try");
     EXPECT_EQ(tar->depth, 0u);
 }
 
@@ -466,7 +484,8 @@ TEST(Decomposition, LibraryMembersShareTheObjectFilesStream) {
     EXPECT_EQ(applied(*c), (std::vector<Step>{{"container-split", "", 1}})) << notes(*c);
     EXPECT_EQ(c->dedup.shared_streams, 2u);
     EXPECT_EQ(c->dedup.shared_stream_bytes, a.size() + b.size());
-    for (const auto& d : c->decisions) EXPECT_EQ(d.lane, "object");
+    for (const auto& d : c->decisions)
+        EXPECT_EQ(d.lane, "object");
     restores(t / "x.pkra", t / "in", t / "out");
 }
 
@@ -491,9 +510,10 @@ TEST(Decomposition, DepthLimitEndsTheDescent) {
     p.resources.max_nesting_depth = 1;
     auto zip = run("photos.zip", stored_jpeg_zip(), p);
     ASSERT_TRUE(zip);
-    EXPECT_EQ(zip->report.transforms.front().note,
-              "not applied: the nesting depth limit (resources.max_nesting_depth) leaves no level to transform its "
-              "pieces")
+    EXPECT_EQ(
+        zip->report.transforms.front().note,
+        "not applied: the nesting depth limit (resources.max_nesting_depth) leaves no level to transform its "
+        "pieces")
         << notes(zip->report);
 }
 
@@ -513,7 +533,8 @@ TEST(Decomposition, FormatRulesLimitNestedProcessingPerType) {
     ASSERT_TRUE(two);
     EXPECT_GE(two->depth, 1u) << notes(two->report);
     EXPECT_LE(two->depth, 2u) << notes(two->report);
-    for (const auto& s : applied(two->report)) EXPECT_NE(std::get<0>(s), "jpeg-brunsli") << notes(two->report);
+    for (const auto& s : applied(two->report))
+        EXPECT_NE(std::get<0>(s), "jpeg-brunsli") << notes(two->report);
 }
 
 TEST(Decomposition, BudgetCountsThePartsOfEveryLevel) {
@@ -590,10 +611,12 @@ void put_le16_b(Bytes& b, std::uint16_t v) {
     b.push_back(static_cast<std::uint8_t>(v >> 8));
 }
 void put_le32_b(Bytes& b, std::uint32_t v) {
-    for (int i = 0; i < 4; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    for (int i = 0; i < 4; ++i)
+        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 void put_le64_b(Bytes& b, std::uint64_t v) {
-    for (int i = 0; i < 8; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    for (int i = 0; i < 8; ++i)
+        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 void put_both16(Bytes& b, std::uint16_t v) {
     put_le16_b(b, v);
@@ -602,7 +625,8 @@ void put_both16(Bytes& b, std::uint16_t v) {
 }
 void put_both32(Bytes& b, std::uint32_t v) {
     put_le32_b(b, v);
-    for (int i = 3; i >= 0; --i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    for (int i = 3; i >= 0; --i)
+        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
 Bytes make_bmp(std::uint32_t w, std::uint32_t h, std::uint16_t bpp, bool noisy = false) {
@@ -625,19 +649,22 @@ Bytes make_bmp(std::uint32_t w, std::uint32_t h, std::uint16_t bpp, bool noisy =
     put_le32_b(out, bpp == 8 ? 256 : 0);
     put_le32_b(out, 0);
     for (std::uint32_t i = 0; i < pal / 4; ++i) {
-        out.insert(out.end(), {static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(i), 0});
+        out.insert(out.end(), {static_cast<std::uint8_t>(i), static_cast<std::uint8_t>(i),
+                               static_cast<std::uint8_t>(i), 0});
     }
     std::uint32_t rng = 99991;
     for (std::uint32_t y = 0; y < h; ++y) {
         for (std::uint32_t x = 0; x < w; ++x) {
             for (std::uint32_t c = 0; c < ch; ++c) {
                 rng = rng * 1664525u + 1013904223u;
-                const std::uint8_t v = noisy ? static_cast<std::uint8_t>(rng >> 24)
-                                             : static_cast<std::uint8_t>(25 * c + 4 * x + 3 * y + ((rng >> 24) & 3));
+                const std::uint8_t v =
+                    noisy ? static_cast<std::uint8_t>(rng >> 24)
+                          : static_cast<std::uint8_t>(25 * c + 4 * x + 3 * y + ((rng >> 24) & 3));
                 out.push_back(v);
             }
         }
-        for (std::uint32_t p = rb; p < stride; ++p) out.push_back(static_cast<std::uint8_t>(0xD0u + y + p));
+        for (std::uint32_t p = rb; p < stride; ++p)
+            out.push_back(static_cast<std::uint8_t>(0xD0u + y + p));
     }
     return out;
 }
@@ -681,15 +708,18 @@ Bytes make_cpio(const char* magic, const std::vector<std::pair<std::string, Byte
     std::uint32_t ino = 1;
     auto entry = [&](std::string_view name, ByteSpan data, std::uint32_t mode) {
         out += std::format("{}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}",
-                           magic, ino++, mode, 0u, 0u, 1u, 0u, static_cast<std::uint32_t>(data.size()), 0u, 0u, 0u,
-                           0u, static_cast<std::uint32_t>(name.size() + 1), 0u);
+                           magic, ino++, mode, 0u, 0u, 1u, 0u, static_cast<std::uint32_t>(data.size()), 0u,
+                           0u, 0u, 0u, static_cast<std::uint32_t>(name.size() + 1), 0u);
         out.append(name.data(), name.size());
         out.push_back('\0');
-        while (out.size() & 3) out.push_back('\0');
+        while (out.size() & 3)
+            out.push_back('\0');
         out.append(reinterpret_cast<const char*>(data.data()), data.size());
-        while (out.size() & 3) out.push_back('\0');
+        while (out.size() & 3)
+            out.push_back('\0');
     };
-    for (const auto& [name, data] : files) entry(name, data, 0100644u);
+    for (const auto& [name, data] : files)
+        entry(name, data, 0100644u);
     entry("TRAILER!!!", {}, 0);
     return Bytes(out.begin(), out.end());
 }
@@ -705,9 +735,9 @@ TEST(ImageFilter, DecorrelatesBmpTgaAndPnmRastersBitExactly) {
     EXPECT_FALSE(e->info.pinned_encoder);
 
     const StreamTransform& img_tf = transforms::image_filter();
-    for (const Bytes& img : {make_bmp(33, 24, 24), make_bmp(32, 24, 32), make_bmp(35, 24, 8),
-                             make_tga(32, 24, 24, false), make_tga(32, 24, 32, true),
-                             make_pnm(false, 32, 24), make_pnm(true, 32, 24)}) {
+    for (const Bytes& img :
+         {make_bmp(33, 24, 24), make_bmp(32, 24, 32), make_bmp(35, 24, 8), make_tga(32, 24, 24, false),
+          make_tga(32, 24, 32, true), make_pnm(false, 32, 24), make_pnm(true, 32, 24)}) {
         auto f = img_tf.forward(img, {});
         ASSERT_TRUE(f) << f.error().message;
         ASSERT_TRUE(*f);
@@ -746,7 +776,8 @@ TEST(ImageFilter, DecorrelatesBmpTgaAndPnmRastersBitExactly) {
     ASSERT_TRUE(cr) << cr.error().message;
     std::size_t count = 0;
     for (const auto& x : cr->transforms)
-        if (x.method == "image-filter" && x.applied) ++count;
+        if (x.method == "image-filter" && x.applied)
+            ++count;
     EXPECT_EQ(count, 3u) << notes(*cr);
     restores(t / "img.pkra", t / "in", t / "out");
 }
@@ -856,7 +887,8 @@ TEST(ContainerSplit, Zip64PaxTarCpioIsoPakWadAndPckSplitAndRestoreBitExactly) {
             std::memcpy(h.data() + 257, "ustar", 5);
             std::memset(h.data() + 148, ' ', 8);
             unsigned sum = 0;
-            for (const auto c : h) sum += c;
+            for (const auto c : h)
+                sum += c;
             const std::string csum = std::format("{:06o}", sum);
             std::memcpy(h.data() + 148, csum.data(), 6);
             h[154] = 0;
@@ -1047,7 +1079,8 @@ TEST(ContainerSplit, Zip64PaxTarCpioIsoPakWadAndPckSplitAndRestoreBitExactly) {
     // 8. Multi-level RPM -> XZ -> CPIO -> JPEG decomposition in archive creation!
     {
         TempDir t;
-        const Bytes cpio = make_cpio("070701", {{"usr/share/photo.jpg", a}, {"usr/share/doc.txt", text(3000)}});
+        const Bytes cpio =
+            make_cpio("070701", {{"usr/share/photo.jpg", a}, {"usr/share/doc.txt", text(3000)}});
         const auto xz_cpio = transforms::pinned_xz_stream(cpio, 3, false, 4);
         ASSERT_TRUE(xz_cpio);
         Bytes rpm(96, 0);
@@ -1061,9 +1094,12 @@ TEST(ContainerSplit, Zip64PaxTarCpioIsoPakWadAndPckSplitAndRestoreBitExactly) {
         ASSERT_TRUE(cr) << cr.error().message;
         bool saw_xz = false, saw_split = false, saw_brunsli = false;
         for (const auto& step : applied(*cr)) {
-            if (std::get<0>(step) == "xz-rebuild") saw_xz = true;
-            if (std::get<0>(step) == "container-split") saw_split = true;
-            if (std::get<0>(step) == "jpeg-brunsli") saw_brunsli = true;
+            if (std::get<0>(step) == "xz-rebuild")
+                saw_xz = true;
+            if (std::get<0>(step) == "container-split")
+                saw_split = true;
+            if (std::get<0>(step) == "jpeg-brunsli")
+                saw_brunsli = true;
         }
         EXPECT_TRUE(saw_xz && saw_split && saw_brunsli) << notes(*cr);
         restores(t / "rpm.pkra", t / "in", t / "out");

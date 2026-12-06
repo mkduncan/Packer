@@ -28,21 +28,24 @@ struct Rng {
     std::size_t below(std::size_t n) { return n == 0 ? 0 : static_cast<std::size_t>(next() % n); }
 };
 
-std::vector<std::uint8_t> mutate(const std::vector<std::uint8_t>& in, const std::vector<std::vector<std::uint8_t>>& all,
-                                 Rng& rng) {
+std::vector<std::uint8_t> mutate(const std::vector<std::uint8_t>& in,
+                                 const std::vector<std::vector<std::uint8_t>>& all, Rng& rng) {
     std::vector<std::uint8_t> v = in;
     const int ops = 1 + static_cast<int>(rng.below(4));
     static constexpr std::uint8_t interesting[] = {0x00, 0x01, 0x7F, 0x80, 0xFF, 0xFE, 0x40, 0x10};
     for (int k = 0; k < ops; ++k) {
         switch (rng.below(8)) {
         case 0: // flip a bit
-            if (!v.empty()) v[rng.below(v.size())] ^= static_cast<std::uint8_t>(1u << rng.below(8));
+            if (!v.empty())
+                v[rng.below(v.size())] ^= static_cast<std::uint8_t>(1u << rng.below(8));
             break;
         case 1: // random byte
-            if (!v.empty()) v[rng.below(v.size())] = static_cast<std::uint8_t>(rng.next());
+            if (!v.empty())
+                v[rng.below(v.size())] = static_cast<std::uint8_t>(rng.next());
             break;
         case 2: // interesting byte
-            if (!v.empty()) v[rng.below(v.size())] = interesting[rng.below(std::size(interesting))];
+            if (!v.empty())
+                v[rng.below(v.size())] = interesting[rng.below(std::size(interesting))];
             break;
         case 3: // truncate
             v.resize(rng.below(v.size() + 1));
@@ -55,24 +58,29 @@ std::vector<std::uint8_t> mutate(const std::vector<std::uint8_t>& in, const std:
             break;
         }
         case 5: { // erase a range
-            if (v.empty()) break;
+            if (v.empty())
+                break;
             const std::size_t at = rng.below(v.size());
             const std::size_t n = 1 + rng.below(std::min<std::size_t>(32, v.size() - at));
-            v.erase(v.begin() + static_cast<std::ptrdiff_t>(at), v.begin() + static_cast<std::ptrdiff_t>(at + n));
+            v.erase(v.begin() + static_cast<std::ptrdiff_t>(at),
+                    v.begin() + static_cast<std::ptrdiff_t>(at + n));
             break;
         }
         case 6: { // duplicate a slice
-            if (v.empty() || v.size() > (1u << 20)) break;
+            if (v.empty() || v.size() > (1u << 20))
+                break;
             const std::size_t at = rng.below(v.size());
             const std::size_t n = 1 + rng.below(std::min<std::size_t>(64, v.size() - at));
             std::vector<std::uint8_t> slice(v.begin() + static_cast<std::ptrdiff_t>(at),
                                             v.begin() + static_cast<std::ptrdiff_t>(at + n));
-            v.insert(v.begin() + static_cast<std::ptrdiff_t>(rng.below(v.size() + 1)), slice.begin(), slice.end());
+            v.insert(v.begin() + static_cast<std::ptrdiff_t>(rng.below(v.size() + 1)), slice.begin(),
+                     slice.end());
             break;
         }
         case 7: { // splice with another input
             const auto& o = all[rng.below(all.size())];
-            if (o.empty()) break;
+            if (o.empty())
+                break;
             const std::size_t cut = rng.below(v.size() + 1);
             const std::size_t from = rng.below(o.size());
             v.resize(cut);
@@ -91,16 +99,21 @@ int main(int argc, char** argv) {
     std::uint64_t seed = 0x9E3779B97F4A7C15ull;
     std::vector<std::filesystem::path> dirs;
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--mutations") == 0 && i + 1 < argc) mutations = std::strtoull(argv[++i], nullptr, 10);
-        else if (std::strcmp(argv[i], "--seed") == 0 && i + 1 < argc) seed = std::strtoull(argv[++i], nullptr, 0);
-        else dirs.emplace_back(argv[i]);
+        if (std::strcmp(argv[i], "--mutations") == 0 && i + 1 < argc)
+            mutations = std::strtoull(argv[++i], nullptr, 10);
+        else if (std::strcmp(argv[i], "--seed") == 0 && i + 1 < argc)
+            seed = std::strtoull(argv[++i], nullptr, 0);
+        else
+            dirs.emplace_back(argv[i]);
     }
     std::vector<std::vector<std::uint8_t>> inputs;
     for (const auto& d : dirs) {
         std::error_code ec;
-        if (!std::filesystem::is_directory(d, ec)) continue;
+        if (!std::filesystem::is_directory(d, ec))
+            continue;
         for (const auto& e : std::filesystem::recursive_directory_iterator(d, ec)) {
-            if (!e.is_regular_file()) continue;
+            if (!e.is_regular_file())
+                continue;
             std::ifstream f(e.path(), std::ios::binary);
             inputs.emplace_back(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
         }

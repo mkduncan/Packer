@@ -13,7 +13,18 @@
 
 namespace packer::engine {
 
-enum class JobPhase : int { idle, scanning, analyzing, compressing, writing, verifying, extracting, finished, failed, cancelled };
+enum class JobPhase : int {
+    idle,
+    scanning,
+    analyzing,
+    compressing,
+    writing,
+    verifying,
+    extracting,
+    finished,
+    failed,
+    cancelled
+};
 const char* job_phase_name(JobPhase p) noexcept;
 
 // Statistics for the live monitor (Section 15.8). The engine adds to them as
@@ -32,16 +43,16 @@ struct LiveStats {
     // of each format in it).
     std::map<std::string, Savings, std::less<>> formats;
     std::uint64_t blocks_queued = 0, blocks_done = 0; // blocks given to the optimizer, and finished
-    std::uint64_t candidates = 0;                     // candidate configurations considered in finished blocks
+    std::uint64_t candidates = 0; // candidate configurations considered in finished blocks
     std::uint64_t duplicate_chunks = 0, duplicate_streams = 0;
     std::uint64_t duplicate_bytes = 0; // input bytes deduplication kept from being stored again
 };
 
 struct Progress {
     std::atomic<JobPhase> phase{JobPhase::idle};
-    std::atomic<std::uint64_t> total_bytes{0};   // input bytes to process
-    std::atomic<std::uint64_t> done_bytes{0};    // input bytes processed
-    std::atomic<std::uint64_t> output_bytes{0};  // bytes written so far
+    std::atomic<std::uint64_t> total_bytes{0};  // input bytes to process
+    std::atomic<std::uint64_t> done_bytes{0};   // input bytes processed
+    std::atomic<std::uint64_t> output_bytes{0}; // bytes written so far
     std::atomic<std::uint64_t> total_items{0};
     std::atomic<std::uint64_t> done_items{0};
     std::atomic<std::uint64_t> warnings{0};
@@ -94,8 +105,9 @@ private:
     mutable std::mutex m_;
     std::string item_;
     LiveStats stats_;
-    std::atomic<std::int64_t> paused_ns_{0};    // finished pauses
-    std::atomic<std::int64_t> paused_since_{0}; // steady-clock ticks when the current pause began, 0 when running
+    std::atomic<std::int64_t> paused_ns_{0}; // finished pauses
+    std::atomic<std::int64_t> paused_since_{
+        0}; // steady-clock ticks when the current pause began, 0 when running
 };
 
 // Seconds since `t0` on the steady clock.

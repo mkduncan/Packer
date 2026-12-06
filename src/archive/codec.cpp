@@ -3,18 +3,19 @@
 #include "core/checked.hpp"
 #include "core/serialize.hpp"
 
-#include <zstd.h>
-
 #include <algorithm>
 #include <cstring>
 #include <format>
+#include <zstd.h>
 
 namespace packer::archive {
 namespace {
 
 enum Section : std::uint64_t { s_methods = 1, s_blocks = 2, s_chunks = 3, s_streams = 4, s_entries = 5 };
 constexpr std::uint64_t kOptionalBit = 1;
-constexpr std::uint64_t tag_of(std::uint64_t number, bool optional) { return (number << 1) | (optional ? 1 : 0); }
+constexpr std::uint64_t tag_of(std::uint64_t number, bool optional) {
+    return (number << 1) | (optional ? 1 : 0);
+}
 
 enum MetaTag : std::uint64_t {
     m_mtime = 1,
@@ -33,7 +34,9 @@ enum MetaTag : std::uint64_t {
     m_content_origin = 14,
 };
 
-void put_digest(Writer& w, const Digest256& d) { w.fixed(d); }
+void put_digest(Writer& w, const Digest256& d) {
+    w.fixed(d);
+}
 
 // Every element of a counted list occupies at least `min_bytes` bytes, which
 // bounds the count by the remaining input before anything is allocated.
@@ -44,11 +47,15 @@ std::uint64_t zigzag(std::uint64_t value, std::uint64_t expected) {
     const std::uint64_t d = value - expected;
     return (d << 1) ^ (0 - (d >> 63));
 }
-std::uint64_t unzigzag(std::uint64_t code, std::uint64_t expected) { return expected + ((code >> 1) ^ (0 - (code & 1))); }
+std::uint64_t unzigzag(std::uint64_t code, std::uint64_t expected) {
+    return expected + ((code >> 1) ^ (0 - (code & 1)));
+}
 
-Result<std::uint64_t> read_count(Reader& r, std::uint64_t format_max, std::size_t min_bytes, std::string_view what) {
+Result<std::uint64_t> read_count(Reader& r, std::uint64_t format_max, std::size_t min_bytes,
+                                 std::string_view what) {
     PACKER_TRY_ASSIGN(const std::uint64_t n, r.varint_max(format_max, what));
-    if (min_bytes > 0 && n > r.remaining() / min_bytes) return r.fail(std::string(what) + " larger than input");
+    if (min_bytes > 0 && n > r.remaining() / min_bytes)
+        return r.fail(std::string(what) + " larger than input");
     return n;
 }
 
@@ -71,16 +78,26 @@ void encode_metadata(Writer& w, const Metadata& m) {
         return x.take();
     };
     auto s = [](std::string_view v) { return Bytes(v.begin(), v.end()); };
-    if (m.mtime_ns) rec(m_mtime, true, i64(*m.mtime_ns));
-    if (m.btime_ns) rec(m_btime, true, i64(*m.btime_ns));
-    if (m.atime_ns) rec(m_atime, true, i64(*m.atime_ns));
-    if (m.win_attributes) rec(m_win_attributes, true, u(*m.win_attributes));
-    if (m.posix_mode) rec(m_posix_mode, true, u(*m.posix_mode));
-    if (m.uid) rec(m_uid, true, u(*m.uid));
-    if (m.gid) rec(m_gid, true, u(*m.gid));
-    if (m.owner) rec(m_owner, true, s(*m.owner));
-    if (m.group) rec(m_group, true, s(*m.group));
-    if (m.security_descriptor) rec(m_security_descriptor, true, *m.security_descriptor);
+    if (m.mtime_ns)
+        rec(m_mtime, true, i64(*m.mtime_ns));
+    if (m.btime_ns)
+        rec(m_btime, true, i64(*m.btime_ns));
+    if (m.atime_ns)
+        rec(m_atime, true, i64(*m.atime_ns));
+    if (m.win_attributes)
+        rec(m_win_attributes, true, u(*m.win_attributes));
+    if (m.posix_mode)
+        rec(m_posix_mode, true, u(*m.posix_mode));
+    if (m.uid)
+        rec(m_uid, true, u(*m.uid));
+    if (m.gid)
+        rec(m_gid, true, u(*m.gid));
+    if (m.owner)
+        rec(m_owner, true, s(*m.owner));
+    if (m.group)
+        rec(m_group, true, s(*m.group));
+    if (m.security_descriptor)
+        rec(m_security_descriptor, true, *m.security_descriptor);
     for (const auto& [name, value] : m.xattrs) {
         Writer x;
         x.str(name);
@@ -138,16 +155,36 @@ Status decode_metadata(Reader& r, Metadata& m) {
             return v.expect_end();
         };
         switch (number) {
-        case m_mtime: PACKER_TRY_STATUS(get_i64(m.mtime_ns)); break;
-        case m_btime: PACKER_TRY_STATUS(get_i64(m.btime_ns)); break;
-        case m_atime: PACKER_TRY_STATUS(get_i64(m.atime_ns)); break;
-        case m_win_attributes: PACKER_TRY_STATUS(get_u32(m.win_attributes)); break;
-        case m_posix_mode: PACKER_TRY_STATUS(get_u32(m.posix_mode)); break;
-        case m_uid: PACKER_TRY_STATUS(get_u32(m.uid)); break;
-        case m_gid: PACKER_TRY_STATUS(get_u32(m.gid)); break;
-        case m_owner: m.owner = std::string(as_string_view(value)); break;
-        case m_group: m.group = std::string(as_string_view(value)); break;
-        case m_security_descriptor: m.security_descriptor = Bytes(value.begin(), value.end()); break;
+        case m_mtime:
+            PACKER_TRY_STATUS(get_i64(m.mtime_ns));
+            break;
+        case m_btime:
+            PACKER_TRY_STATUS(get_i64(m.btime_ns));
+            break;
+        case m_atime:
+            PACKER_TRY_STATUS(get_i64(m.atime_ns));
+            break;
+        case m_win_attributes:
+            PACKER_TRY_STATUS(get_u32(m.win_attributes));
+            break;
+        case m_posix_mode:
+            PACKER_TRY_STATUS(get_u32(m.posix_mode));
+            break;
+        case m_uid:
+            PACKER_TRY_STATUS(get_u32(m.uid));
+            break;
+        case m_gid:
+            PACKER_TRY_STATUS(get_u32(m.gid));
+            break;
+        case m_owner:
+            m.owner = std::string(as_string_view(value));
+            break;
+        case m_group:
+            m.group = std::string(as_string_view(value));
+            break;
+        case m_security_descriptor:
+            m.security_descriptor = Bytes(value.begin(), value.end());
+            break;
         case m_xattr: {
             PACKER_TRY_ASSIGN(std::string name, v.str(limits::max_name));
             PACKER_TRY_ASSIGN(const ByteSpan val, v.bytes(limits::max_meta_value));
@@ -185,7 +222,8 @@ Status decode_metadata(Reader& r, Metadata& m) {
             break;
         }
         default:
-            if (!optional) return r.fail("unknown mandatory metadata record " + std::to_string(number));
+            if (!optional)
+                return r.fail("unknown mandatory metadata record " + std::to_string(number));
             m.unknown_optional.emplace_back(tag, Bytes(value.begin(), value.end()));
             break;
         }
@@ -193,7 +231,9 @@ Status decode_metadata(Reader& r, Metadata& m) {
     return {};
 }
 
-std::unexpected<Error> invalid(std::string what) { return make_error(ErrorCode::corrupt, "index: " + what); }
+std::unexpected<Error> invalid(std::string what) {
+    return make_error(ErrorCode::corrupt, "index: " + what);
+}
 
 } // namespace
 
@@ -220,7 +260,8 @@ Bytes encode_header(const Header& h) {
 }
 
 Result<Header> decode_header(ByteSpan bytes) {
-    if (bytes.size() < kHeaderSize) return make_error(ErrorCode::corrupt, "header: file too small");
+    if (bytes.size() < kHeaderSize)
+        return make_error(ErrorCode::corrupt, "header: file too small");
     if (!std::equal(kHeaderMagic.begin(), kHeaderMagic.end(), bytes.begin()))
         return make_error(ErrorCode::corrupt, "header: not a Packer archive (bad signature)");
     if (xxh3_64(bytes.first(56)) != load_le64(bytes.data() + 56))
@@ -236,7 +277,8 @@ Result<Header> decode_header(ByteSpan bytes) {
     PACKER_TRY_ASSIGN(h.min_reader_major, r.u16());
     PACKER_TRY_ASSIGN(h.min_reader_minor, r.u16());
     PACKER_TRY_ASSIGN(h.uuid, r.fixed<16>());
-    if (size != kHeaderSize) return make_error(ErrorCode::corrupt, "header: unexpected header size");
+    if (size != kHeaderSize)
+        return make_error(ErrorCode::corrupt, "header: unexpected header size");
     if (h.min_reader_major > kFormatMajor ||
         (h.min_reader_major == kFormatMajor && h.min_reader_minor > kFormatMinor))
         return make_error(ErrorCode::unsupported,
@@ -265,7 +307,8 @@ Bytes encode_trailer(const Trailer& t) {
 }
 
 Result<Trailer> decode_trailer(ByteSpan bytes) {
-    if (bytes.size() != kTrailerSize) return make_error(ErrorCode::corrupt, "trailer: wrong size");
+    if (bytes.size() != kTrailerSize)
+        return make_error(ErrorCode::corrupt, "trailer: wrong size");
     if (!std::equal(kTrailerMagic.begin(), kTrailerMagic.end(), bytes.begin()))
         return make_error(ErrorCode::corrupt, "trailer: bad signature (archive truncated or not finalized)");
     if (xxh3_64(bytes.first(56)) != load_le64(bytes.data() + 56))
@@ -296,7 +339,8 @@ Bytes encode_block_header(const BlockHeader& b, std::uint64_t seed) {
 }
 
 Result<BlockHeader> decode_block_header(ByteSpan bytes, std::uint64_t seed) {
-    if (bytes.size() != kBlockHeaderSize) return make_error(ErrorCode::corrupt, "block header: wrong size");
+    if (bytes.size() != kBlockHeaderSize)
+        return make_error(ErrorCode::corrupt, "block header: wrong size");
     Reader r(bytes, "block header");
     PACKER_TRY_ASSIGN(const std::uint32_t magic, r.u32());
     PACKER_TRY_ASSIGN(const std::uint32_t size, r.u32());
@@ -332,7 +376,8 @@ Bytes encode_index_header(const IndexHeader& h, std::uint64_t seed) {
 }
 
 Result<IndexHeader> decode_index_header(ByteSpan bytes, std::uint64_t seed) {
-    if (bytes.size() != kIndexHeaderSize) return make_error(ErrorCode::corrupt, "index header: wrong size");
+    if (bytes.size() != kIndexHeaderSize)
+        return make_error(ErrorCode::corrupt, "index header: wrong size");
     Reader r(bytes, "index header");
     PACKER_TRY_ASSIGN(const std::uint32_t magic, r.u32());
     PACKER_TRY_ASSIGN(const std::uint32_t size, r.u32());
@@ -346,17 +391,21 @@ Result<IndexHeader> decode_index_header(ByteSpan bytes, std::uint64_t seed) {
     PACKER_TRY_ASSIGN(h.compression, r.u32());
     PACKER_TRY_ASSIGN(const std::uint32_t reserved, r.u32());
     PACKER_TRY_ASSIGN(h.raw_checksum, r.u64());
-    if (reserved != 0 || h.compression > 1) return make_error(ErrorCode::unsupported, "index header: unknown compression");
+    if (reserved != 0 || h.compression > 1)
+        return make_error(ErrorCode::unsupported, "index header: unknown compression");
     return h;
 }
 
 // --------------------------------------------------------------- index body
 
 const Digest256* stream_digest(const Index& x, std::uint64_t stream) {
-    if (stream >= x.streams.size()) return nullptr;
+    if (stream >= x.streams.size())
+        return nullptr;
     const auto& st = x.streams[static_cast<std::size_t>(stream)];
-    if (st.kind == StreamKind::derived) return &st.digest;
-    if (st.chunks.size() != 1 || st.chunks[0].count != 1 || st.chunks[0].first >= x.chunks.size()) return nullptr;
+    if (st.kind == StreamKind::derived)
+        return &st.digest;
+    if (st.chunks.size() != 1 || st.chunks[0].count != 1 || st.chunks[0].first >= x.chunks.size())
+        return nullptr;
     const auto& c = x.chunks[static_cast<std::size_t>(st.chunks[0].first)];
     return c.length == st.size ? &c.digest : nullptr;
 }
@@ -398,7 +447,8 @@ Bytes encode_index_body(const Index& x) {
                 s.varint(st.input_size);
             }
             s.varint(b.dependencies.size());
-            for (auto d : b.dependencies) s.varint(d);
+            for (auto d : b.dependencies)
+                s.varint(d);
         }
         section(s_blocks, s);
     }
@@ -411,7 +461,8 @@ Bytes encode_index_body(const Index& x) {
             if (compact) {
                 const bool follows = c.block < end.size() && end[c.block] == c.offset;
                 s.varint(follows ? 0 : c.offset + 1);
-                if (c.block < end.size()) end[c.block] = c.offset + c.length;
+                if (c.block < end.size())
+                    end[c.block] = c.offset + c.length;
             } else {
                 s.varint(c.offset);
             }
@@ -426,7 +477,8 @@ Bytes encode_index_body(const Index& x) {
         std::uint64_t next = 0; // compact: where the previous chunk range ended
         for (const auto& st : x.streams) {
             s.u8(static_cast<std::uint8_t>(st.kind));
-            if (!compact || st.kind == StreamKind::derived) s.varint(st.size);
+            if (!compact || st.kind == StreamKind::derived)
+                s.varint(st.size);
             if (st.kind == StreamKind::stored) {
                 s.varint(st.chunks.size());
                 for (const auto& r : st.chunks) {
@@ -439,7 +491,8 @@ Bytes encode_index_body(const Index& x) {
                 s.varint(st.method.version);
                 s.bytes(st.params);
                 s.varint(st.inputs.size());
-                for (auto in : st.inputs) s.varint(in);
+                for (auto in : st.inputs)
+                    s.varint(in);
                 put_digest(s, st.digest);
             }
         }
@@ -466,19 +519,23 @@ Bytes encode_index_body(const Index& x) {
                 const bool from_stream = d && *d == e.digest;
                 s.varint((zigzag(e.stream, next_stream) << 1) | (from_stream ? 1 : 0));
                 next_stream = e.stream + 1;
-                if (!from_stream) put_digest(s, e.digest);
+                if (!from_stream)
+                    put_digest(s, e.digest);
                 break;
             }
             case EntryType::symlink:
                 s.u8(static_cast<std::uint8_t>(e.link_kind));
                 s.str(e.link_target);
                 break;
-            case EntryType::hardlink: s.varint(e.hardlink_target); break;
+            case EntryType::hardlink:
+                s.varint(e.hardlink_target);
+                break;
             case EntryType::special:
                 s.u8(static_cast<std::uint8_t>(e.special));
                 s.varint(e.device);
                 break;
-            case EntryType::directory: break;
+            case EntryType::directory:
+                break;
             }
             encode_metadata(s, e.meta);
         }
@@ -491,7 +548,8 @@ Result<Index> decode_index_body(ByteSpan body) {
     Reader r(body, "index");
     Index x;
     PACKER_TRY_ASSIGN(const std::uint8_t fmt, r.u8());
-    if (fmt != 1) return make_error(ErrorCode::unsupported, "index: unsupported body format " + std::to_string(fmt));
+    if (fmt != 1)
+        return make_error(ErrorCode::unsupported, "index: unsupported body format " + std::to_string(fmt));
     PACKER_TRY_ASSIGN(x.mandatory_features, r.varint());
     PACKER_TRY_ASSIGN(x.optional_features, r.varint());
     PACKER_TRY_ASSIGN(x.writer, r.str(256));
@@ -502,7 +560,8 @@ Result<Index> decode_index_body(ByteSpan body) {
         PACKER_TRY_ASSIGN(const std::uint64_t tag, r.varint());
         PACKER_TRY_ASSIGN(const ByteSpan payload, r.bytes(limits::max_index_raw));
         const std::uint64_t number = tag >> 1;
-        if (number <= last_number) return r.fail("sections out of order");
+        if (number <= last_number)
+            return r.fail("sections out of order");
         last_number = number;
         Reader s(payload, "index section");
         switch (number) {
@@ -529,7 +588,8 @@ Result<Index> decode_index_body(ByteSpan body) {
                 PACKER_TRY_ASSIGN(b.decode_memory, s.varint());
                 PACKER_TRY_ASSIGN(b.payload_checksum, s.u64());
                 PACKER_TRY_ASSIGN(const std::uint64_t ns, s.varint_max(limits::max_stages, "stage count"));
-                if (ns == 0) return s.fail("block without stages");
+                if (ns == 0)
+                    return s.fail("block without stages");
                 b.stages.resize(static_cast<std::size_t>(ns));
                 for (auto& st : b.stages) {
                     PACKER_TRY_ASSIGN(const std::uint64_t id, s.varint_max(0xFFFF, "method id"));
@@ -539,7 +599,8 @@ Result<Index> decode_index_body(ByteSpan body) {
                     st.params.assign(p.begin(), p.end());
                     PACKER_TRY_ASSIGN(st.input_size, s.varint_max(limits::max_block_raw, "stage size"));
                 }
-                PACKER_TRY_ASSIGN(const std::uint64_t nd, s.varint_max(limits::max_dependencies, "dependencies"));
+                PACKER_TRY_ASSIGN(const std::uint64_t nd,
+                                  s.varint_max(limits::max_dependencies, "dependencies"));
                 b.dependencies.resize(static_cast<std::size_t>(nd));
                 for (auto& d : b.dependencies) {
                     PACKER_TRY_ASSIGN(d, s.varint());
@@ -557,10 +618,12 @@ Result<Index> decode_index_body(ByteSpan body) {
                 PACKER_TRY_ASSIGN(c.offset, s.varint());
                 PACKER_TRY_ASSIGN(c.length, s.varint());
                 if (compact) {
-                    if (c.block >= end.size()) return s.fail("chunk block out of range");
+                    if (c.block >= end.size())
+                        return s.fail("chunk block out of range");
                     c.offset = c.offset == 0 ? end[c.block] : c.offset - 1;
                     const auto e = checked_add(c.offset, c.length);
-                    if (!e) return s.fail("chunk extent overflows");
+                    if (!e)
+                        return s.fail("chunk extent overflows");
                     end[c.block] = *e;
                 }
                 PACKER_TRY_ASSIGN(c.digest, s.fixed<32>());
@@ -578,30 +641,36 @@ Result<Index> decode_index_body(ByteSpan body) {
                 before.resize(x.chunks.size() + 1, 0);
                 for (std::size_t i = 0; i < x.chunks.size(); ++i) {
                     const auto t = checked_add(before[i], x.chunks[i].length);
-                    if (!t) return s.fail("chunk lengths overflow");
+                    if (!t)
+                        return s.fail("chunk lengths overflow");
                     before[i + 1] = *t;
                 }
             }
             std::uint64_t next = 0;
             for (auto& st : x.streams) {
                 PACKER_TRY_ASSIGN(const std::uint8_t kind, s.u8());
-                if (kind > 1) return s.fail("unknown stream kind");
+                if (kind > 1)
+                    return s.fail("unknown stream kind");
                 st.kind = static_cast<StreamKind>(kind);
                 if (!compact || st.kind == StreamKind::derived) {
                     PACKER_TRY_ASSIGN(st.size, s.varint());
                 }
                 if (st.kind == StreamKind::stored) {
-                    PACKER_TRY_ASSIGN(const std::uint64_t nr, read_count(s, limits::max_chunks, 2, "chunk ranges"));
+                    PACKER_TRY_ASSIGN(const std::uint64_t nr,
+                                      read_count(s, limits::max_chunks, 2, "chunk ranges"));
                     st.chunks.resize(static_cast<std::size_t>(nr));
                     for (auto& cr : st.chunks) {
                         PACKER_TRY_ASSIGN(cr.first, s.varint());
                         PACKER_TRY_ASSIGN(cr.count, s.varint());
-                        if (!compact) continue;
+                        if (!compact)
+                            continue;
                         cr.first = unzigzag(cr.first, next);
                         const auto last = checked_add(cr.first, cr.count);
-                        if (!last || *last > x.chunks.size()) return s.fail("chunk range out of bounds");
+                        if (!last || *last > x.chunks.size())
+                            return s.fail("chunk range out of bounds");
                         const auto t = checked_add(st.size, before[*last] - before[cr.first]);
-                        if (!t) return s.fail("stream size overflows");
+                        if (!t)
+                            return s.fail("stream size overflows");
                         st.size = *t;
                         next = *last;
                     }
@@ -630,11 +699,13 @@ Result<Index> decode_index_body(ByteSpan body) {
             for (auto& e : x.entries) {
                 PACKER_TRY_ASSIGN(e.parent, s.varint());
                 PACKER_TRY_ASSIGN(const std::uint8_t enc, s.u8());
-                if (enc > 2) return s.fail("unknown name encoding");
+                if (enc > 2)
+                    return s.fail("unknown name encoding");
                 e.name_encoding = static_cast<NameEncoding>(enc);
                 PACKER_TRY_ASSIGN(e.name, s.str(limits::max_name));
                 PACKER_TRY_ASSIGN(const std::uint8_t type, s.u8());
-                if (type > 4) return s.fail("unknown entry type");
+                if (type > 4)
+                    return s.fail("unknown entry type");
                 e.type = static_cast<EntryType>(type);
                 switch (e.type) {
                 case EntryType::file: {
@@ -646,12 +717,14 @@ Result<Index> decode_index_body(ByteSpan body) {
                     }
                     PACKER_TRY_ASSIGN(const std::uint64_t ref, s.varint());
                     e.stream = unzigzag(ref >> 1, next_stream);
-                    if (e.stream >= x.streams.size()) return s.fail("file stream out of range");
+                    if (e.stream >= x.streams.size())
+                        return s.fail("file stream out of range");
                     next_stream = e.stream + 1;
                     e.size = x.streams[static_cast<std::size_t>(e.stream)].size;
                     if ((ref & 1) != 0) {
                         const Digest256* d = stream_digest(x, e.stream);
-                        if (!d) return s.fail("file digest implied by a stream that has none");
+                        if (!d)
+                            return s.fail("file digest implied by a stream that has none");
                         e.digest = *d;
                     } else {
                         PACKER_TRY_ASSIGN(e.digest, s.fixed<32>());
@@ -660,7 +733,8 @@ Result<Index> decode_index_body(ByteSpan body) {
                 }
                 case EntryType::symlink: {
                     PACKER_TRY_ASSIGN(const std::uint8_t lk, s.u8());
-                    if (lk > 2) return s.fail("unknown link kind");
+                    if (lk > 2)
+                        return s.fail("unknown link kind");
                     e.link_kind = static_cast<LinkKind>(lk);
                     PACKER_TRY_ASSIGN(e.link_target, s.str(limits::max_name));
                     break;
@@ -671,12 +745,14 @@ Result<Index> decode_index_body(ByteSpan body) {
                 }
                 case EntryType::special: {
                     PACKER_TRY_ASSIGN(const std::uint8_t sk, s.u8());
-                    if (sk > 3) return s.fail("unknown special file kind");
+                    if (sk > 3)
+                        return s.fail("unknown special file kind");
                     e.special = static_cast<SpecialKind>(sk);
                     PACKER_TRY_ASSIGN(e.device, s.varint());
                     break;
                 }
-                case EntryType::directory: break;
+                case EntryType::directory:
+                    break;
                 }
                 PACKER_TRY_STATUS(decode_metadata(s, e.meta));
             }
@@ -685,31 +761,37 @@ Result<Index> decode_index_body(ByteSpan body) {
         }
         default:
             if ((tag & kOptionalBit) == 0)
-                return make_error(ErrorCode::unsupported, "index: unknown mandatory section " + std::to_string(number));
+                return make_error(ErrorCode::unsupported,
+                                  "index: unknown mandatory section " + std::to_string(number));
             continue; // optional section: skipped as permitted by the specification
         }
         PACKER_TRY_STATUS(s.expect_end());
     }
-    const std::uint32_t required = (1u << s_blocks) | (1u << s_chunks) | (1u << s_streams) | (1u << s_entries);
-    if ((seen & required) != required) return r.fail("missing mandatory section");
+    const std::uint32_t required =
+        (1u << s_blocks) | (1u << s_chunks) | (1u << s_streams) | (1u << s_entries);
+    if ((seen & required) != required)
+        return r.fail("missing mandatory section");
     return x;
 }
 
 std::uint64_t encryption_overhead(const Index& x, const Trailer& t, std::uint32_t segment_log) {
     std::uint64_t n = kEncryptionRecordSize;
-    for (const auto& b : x.blocks) n += ArchiveKeys::tag_bytes(b.stored_size, segment_log);
+    for (const auto& b : x.blocks)
+        n += ArchiveKeys::tag_bytes(b.stored_size, segment_log);
     const std::uint64_t copies = t.secondary_index_offset != 0 ? 2 : 1;
     return n + copies * ArchiveKeys::tag_bytes(t.index_record_size - kIndexHeaderSize, segment_log);
 }
 
 Result<Bytes> encode_index_record(const Index& index, std::uint64_t seed, const ArchiveKeys* keys) {
     const Bytes body = encode_index_body(index);
-    if (body.size() > limits::max_index_raw) return make_error(ErrorCode::limit_exceeded, "index too large");
+    if (body.size() > limits::max_index_raw)
+        return make_error(ErrorCode::limit_exceeded, "index too large");
     Bytes compressed(ZSTD_compressBound(body.size()));
     // Level 19 up to 16 MiB of index (about a second): the index is stored
     // twice and its names and metadata compress far better than at 12 (D-0063).
     const int level = body.size() <= (16u << 20) ? 19 : 15;
-    const std::size_t n = ZSTD_compress(compressed.data(), compressed.size(), body.data(), body.size(), level);
+    const std::size_t n =
+        ZSTD_compress(compressed.data(), compressed.size(), body.data(), body.size(), level);
     IndexHeader h;
     h.raw_size = body.size();
     h.raw_checksum = xxh3_64(body, seed);
@@ -734,8 +816,10 @@ Result<Bytes> encode_index_record(const Index& index, std::uint64_t seed, const 
     return rec;
 }
 
-Result<Index> decode_index_record(ByteSpan record, std::uint64_t seed, std::uint64_t max_raw, const ArchiveKeys* keys) {
-    if (record.size() < kIndexHeaderSize) return make_error(ErrorCode::corrupt, "index: record too small");
+Result<Index> decode_index_record(ByteSpan record, std::uint64_t seed, std::uint64_t max_raw,
+                                  const ArchiveKeys* keys) {
+    if (record.size() < kIndexHeaderSize)
+        return make_error(ErrorCode::corrupt, "index: record too small");
     PACKER_TRY_ASSIGN(const IndexHeader h, decode_index_header(record.first(kIndexHeaderSize), seed));
     if (h.stored_size != record.size() - kIndexHeaderSize)
         return make_error(ErrorCode::corrupt, "index: stored size mismatch");
@@ -747,21 +831,26 @@ Result<Index> decode_index_record(ByteSpan record, std::uint64_t seed, std::uint
             return make_error(ErrorCode::corrupt, "index: checksum mismatch");
         PACKER_TRY_ASSIGN(opened, keys->open_index(payload));
         payload = opened;
-        raw_size = h.compression == 0 ? payload.size() : ZSTD_getFrameContentSize(payload.data(), payload.size());
-        if (raw_size >= ZSTD_CONTENTSIZE_ERROR) return make_error(ErrorCode::corrupt, "index: no frame content size");
+        raw_size =
+            h.compression == 0 ? payload.size() : ZSTD_getFrameContentSize(payload.data(), payload.size());
+        if (raw_size >= ZSTD_CONTENTSIZE_ERROR)
+            return make_error(ErrorCode::corrupt, "index: no frame content size");
     }
     if (raw_size > std::min(max_raw, limits::max_index_raw))
         return make_error(ErrorCode::limit_exceeded, "index: raw size exceeds limit");
     Bytes body;
     if (h.compression == 0) {
-        if (raw_size != payload.size()) return make_error(ErrorCode::corrupt, "index: size mismatch");
+        if (raw_size != payload.size())
+            return make_error(ErrorCode::corrupt, "index: size mismatch");
         body.assign(payload.begin(), payload.end());
     } else {
         const unsigned long long fcs = ZSTD_getFrameContentSize(payload.data(), payload.size());
-        if (fcs != raw_size) return make_error(ErrorCode::corrupt, "index: compressed frame size mismatch");
+        if (fcs != raw_size)
+            return make_error(ErrorCode::corrupt, "index: compressed frame size mismatch");
         body.resize(static_cast<std::size_t>(raw_size));
         const std::size_t n = ZSTD_decompress(body.data(), body.size(), payload.data(), payload.size());
-        if (ZSTD_isError(n) || n != raw_size) return make_error(ErrorCode::corrupt, "index: decompression failed");
+        if (ZSTD_isError(n) || n != raw_size)
+            return make_error(ErrorCode::corrupt, "index: decompression failed");
     }
     if (!keys && xxh3_64(body, seed) != h.raw_checksum)
         return make_error(ErrorCode::corrupt, "index: checksum mismatch");
@@ -774,10 +863,12 @@ std::vector<std::uint32_t> derived_depths(const Index& index) {
     std::vector<std::uint32_t> depth(index.streams.size(), 0);
     for (std::size_t i = 0; i < index.streams.size(); ++i) {
         const auto& s = index.streams[i];
-        if (s.kind != StreamKind::derived) continue;
+        if (s.kind != StreamKind::derived)
+            continue;
         std::uint32_t d = 0;
         for (auto in : s.inputs)
-            if (in < i) d = std::max(d, depth[static_cast<std::size_t>(in)]);
+            if (in < i)
+                d = std::max(d, depth[static_cast<std::size_t>(in)]);
         depth[i] = d + 1;
     }
     return depth;
@@ -791,19 +882,24 @@ std::uint64_t chunk_references(const Index& x) {
     for (std::size_t i = 0; i < x.streams.size(); ++i) {
         const auto& s = x.streams[i];
         if (s.kind == StreamKind::stored) {
-            for (const auto& r : s.chunks) per[i] = add(per[i], r.count);
+            for (const auto& r : s.chunks)
+                per[i] = add(per[i], r.count);
             total = add(total, per[i]);
         } else {
-            for (const auto in : s.inputs) per[i] = add(per[i], per[static_cast<std::size_t>(in)]);
+            for (const auto in : s.inputs)
+                per[i] = add(per[i], per[static_cast<std::size_t>(in)]);
         }
     }
     const auto use = [&](std::uint64_t id) { total = add(total, per[static_cast<std::size_t>(id)]); };
     for (const auto& e : x.entries) {
-        if (e.type == EntryType::file) use(e.stream);
-        for (const auto& a : e.meta.alt_streams) use(a.stream);
+        if (e.type == EntryType::file)
+            use(e.stream);
+        for (const auto& a : e.meta.alt_streams)
+            use(a.stream);
     }
     for (const auto& b : x.blocks)
-        for (const auto d : b.dependencies) use(d);
+        for (const auto d : b.dependencies)
+            use(d);
     return total;
 }
 
@@ -814,15 +910,18 @@ Status validate_index(const Index& x, std::uint64_t data_begin, std::uint64_t da
     std::uint64_t cursor = data_begin;
     for (std::size_t i = 0; i < x.blocks.size(); ++i) {
         const auto& b = x.blocks[i];
-        if (b.offset < cursor) return invalid("block " + std::to_string(i) + " overlaps or is out of order");
+        if (b.offset < cursor)
+            return invalid("block " + std::to_string(i) + " overlaps or is out of order");
         const auto end = checked_add(b.offset, kBlockHeaderSize);
         const auto end2 = end ? checked_add(*end, b.stored_size) : std::nullopt;
-        if (!end2 || *end2 > data_end) return invalid("block " + std::to_string(i) + " outside data region");
+        if (!end2 || *end2 > data_end)
+            return invalid("block " + std::to_string(i) + " outside data region");
         cursor = *end2;
         if (b.stages.empty() || b.stages.front().input_size != b.raw_size)
             return invalid("block " + std::to_string(i) + " stage sizes inconsistent");
         for (auto d : b.dependencies)
-            if (d >= x.streams.size()) return invalid("block " + std::to_string(i) + " dependency out of range");
+            if (d >= x.streams.size())
+                return invalid("block " + std::to_string(i) + " dependency out of range");
         for (const auto& st : b.stages)
             if (!std::binary_search(x.required_methods.begin(), x.required_methods.end(), st.method))
                 return invalid("block method not listed in required methods");
@@ -830,7 +929,8 @@ Status validate_index(const Index& x, std::uint64_t data_begin, std::uint64_t da
     // Chunks lie within their block's raw data.
     for (std::size_t i = 0; i < x.chunks.size(); ++i) {
         const auto& c = x.chunks[i];
-        if (c.block >= x.blocks.size()) return invalid("chunk " + std::to_string(i) + " block out of range");
+        if (c.block >= x.blocks.size())
+            return invalid("chunk " + std::to_string(i) + " block out of range");
         if (!range_within(c.offset, c.length, x.blocks[static_cast<std::size_t>(c.block)].raw_size))
             return invalid("chunk " + std::to_string(i) + " outside its block");
     }
@@ -847,16 +947,20 @@ Status validate_index(const Index& x, std::uint64_t data_begin, std::uint64_t da
     std::vector<std::uint64_t> tree(2 * nc, 0);
     for (std::size_t c = 0; c < nc; ++c) {
         const auto t = checked_add(before[c], x.chunks[c].length);
-        if (!t) return invalid("chunk lengths overflow");
+        if (!t)
+            return invalid("chunk lengths overflow");
         before[c + 1] = *t;
         tree[nc + c] = x.chunks[c].block;
     }
-    for (std::size_t k = nc; k-- > 1;) tree[k] = std::max(tree[2 * k], tree[2 * k + 1]);
+    for (std::size_t k = nc; k-- > 1;)
+        tree[k] = std::max(tree[2 * k], tree[2 * k + 1]);
     auto highest_block = [&](std::size_t l, std::size_t r) {
         std::uint64_t m = 0;
         for (l += nc, r += nc; l < r; l >>= 1, r >>= 1) {
-            if (l & 1) m = std::max(m, tree[l++]);
-            if (r & 1) m = std::max(m, tree[--r]);
+            if (l & 1)
+                m = std::max(m, tree[l++]);
+            if (r & 1)
+                m = std::max(m, tree[--r]);
         }
         return m;
     };
@@ -870,22 +974,29 @@ Status validate_index(const Index& x, std::uint64_t data_begin, std::uint64_t da
                     return invalid("stream " + std::to_string(i) + " chunk range out of bounds");
                 const auto first = static_cast<std::size_t>(r.first), end = static_cast<std::size_t>(*last);
                 const auto t = checked_add(total, before[end] - before[first]);
-                if (!t) return invalid("stream size overflow");
+                if (!t)
+                    return invalid("stream size overflow");
                 total = *t;
                 const std::uint64_t hb = highest_block(first, end);
-                if (!has_block[i] || hb > max_block[i]) max_block[i] = hb;
+                if (!has_block[i] || hb > max_block[i])
+                    max_block[i] = hb;
                 has_block[i] = true;
             }
-            if (total != s.size) return invalid("stream " + std::to_string(i) + " size mismatch");
+            if (total != s.size)
+                return invalid("stream " + std::to_string(i) + " size mismatch");
         } else {
-            if (s.inputs.empty()) return invalid("derived stream without inputs");
+            if (s.inputs.empty())
+                return invalid("derived stream without inputs");
             for (auto in : s.inputs) {
-                if (in >= i) return invalid("derived stream " + std::to_string(i) + " references a later stream");
+                if (in >= i)
+                    return invalid("derived stream " + std::to_string(i) + " references a later stream");
                 const auto j = static_cast<std::size_t>(in);
-                if (has_block[j] && (!has_block[i] || max_block[j] > max_block[i])) max_block[i] = max_block[j];
+                if (has_block[j] && (!has_block[i] || max_block[j] > max_block[i]))
+                    max_block[i] = max_block[j];
                 has_block[i] = has_block[i] || has_block[j];
             }
-            if (depths[i] > limits::max_derived_depth) return invalid("derived stream nesting too deep");
+            if (depths[i] > limits::max_derived_depth)
+                return invalid("derived stream nesting too deep");
             if (!std::binary_search(x.required_methods.begin(), x.required_methods.end(), s.method))
                 return invalid("transform not listed in required methods");
         }
@@ -904,22 +1015,26 @@ Status validate_index(const Index& x, std::uint64_t data_begin, std::uint64_t da
         std::vector<std::uint32_t> block_depth(x.blocks.size(), 0);
         std::vector<std::int64_t> stream_depth(x.streams.size(), -1);
         auto depth_of = [&](auto&& self, std::size_t s) -> std::uint32_t {
-            if (stream_depth[s] >= 0) return static_cast<std::uint32_t>(stream_depth[s]);
+            if (stream_depth[s] >= 0)
+                return static_cast<std::uint32_t>(stream_depth[s]);
             std::uint32_t d = 0;
             const auto& st = x.streams[s];
             if (st.kind == StreamKind::stored) {
                 for (const auto& r : st.chunks)
                     for (std::uint64_t c = r.first; c < r.first + r.count; ++c)
-                        d = std::max(d, block_depth[static_cast<std::size_t>(x.chunks[static_cast<std::size_t>(c)].block)]);
+                        d = std::max(d, block_depth[static_cast<std::size_t>(
+                                            x.chunks[static_cast<std::size_t>(c)].block)]);
             } else {
-                for (auto in : st.inputs) d = std::max(d, self(self, static_cast<std::size_t>(in)));
+                for (auto in : st.inputs)
+                    d = std::max(d, self(self, static_cast<std::size_t>(in)));
             }
             stream_depth[s] = d;
             return d;
         };
         for (std::size_t i = 0; i < x.blocks.size(); ++i) {
             for (auto dep : x.blocks[i].dependencies)
-                block_depth[i] = std::max(block_depth[i], depth_of(depth_of, static_cast<std::size_t>(dep)) + 1);
+                block_depth[i] =
+                    std::max(block_depth[i], depth_of(depth_of, static_cast<std::size_t>(dep)) + 1);
             if (block_depth[i] > limits::max_dependency_depth)
                 return invalid("block " + std::to_string(i) + " dependency chain too deep");
         }
@@ -928,24 +1043,30 @@ Status validate_index(const Index& x, std::uint64_t data_begin, std::uint64_t da
     std::vector<std::uint32_t> path_depth(x.entries.size(), 0);
     for (std::size_t i = 0; i < x.entries.size(); ++i) {
         const auto& e = x.entries[i];
-        if (e.parent > i) return invalid("entry " + std::to_string(i) + " parent is not an earlier entry");
+        if (e.parent > i)
+            return invalid("entry " + std::to_string(i) + " parent is not an earlier entry");
         if (e.parent != 0) {
             const auto p = static_cast<std::size_t>(e.parent - 1);
-            if (x.entries[p].type != EntryType::directory) return invalid("entry parent is not a directory");
+            if (x.entries[p].type != EntryType::directory)
+                return invalid("entry parent is not a directory");
             path_depth[i] = path_depth[p] + 1;
-            if (path_depth[i] > limits::max_path_depth) return invalid("path nesting too deep");
+            if (path_depth[i] > limits::max_path_depth)
+                return invalid("path nesting too deep");
         }
-        if (e.name.empty()) return invalid("entry " + std::to_string(i) + " has an empty name");
+        if (e.name.empty())
+            return invalid("entry " + std::to_string(i) + " has an empty name");
         switch (e.type) {
         case EntryType::file:
             if (e.stream >= x.streams.size() || x.streams[static_cast<std::size_t>(e.stream)].size != e.size)
                 return invalid("entry " + std::to_string(i) + " content stream invalid");
             break;
         case EntryType::hardlink:
-            if (e.hardlink_target >= i || x.entries[static_cast<std::size_t>(e.hardlink_target)].type != EntryType::file)
+            if (e.hardlink_target >= i ||
+                x.entries[static_cast<std::size_t>(e.hardlink_target)].type != EntryType::file)
                 return invalid("entry " + std::to_string(i) + " hard link target invalid");
             break;
-        default: break;
+        default:
+            break;
         }
         for (const auto& a : e.meta.alt_streams)
             if (a.stream >= x.streams.size() || x.streams[static_cast<std::size_t>(a.stream)].size != a.size)

@@ -13,6 +13,13 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 jobs:
+  format:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check clang-format across first-party C/C++ sources
+        shell: pwsh
+        run: ./scripts/check-format.ps1
   windows:
     runs-on: windows-2025
     strategy:

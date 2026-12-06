@@ -2,9 +2,8 @@
 #include "config/settings.hpp"
 #include "filesystem/file.hpp"
 
-#include <gtest/gtest.h>
-
 #include <filesystem>
+#include <gtest/gtest.h>
 #include <random>
 
 #if defined(_WIN32)
@@ -26,7 +25,8 @@ stdfs::path temp_dir() {
 
 bool has_issue_at(const std::vector<Issue>& v, std::string_view path, Severity s = Severity::error) {
     for (const auto& i : v)
-        if (i.path == path && i.severity == s) return true;
+        if (i.path == path && i.severity == s)
+            return true;
     return false;
 }
 
@@ -34,8 +34,8 @@ bool has_issue_at(const std::vector<Issue>& v, std::string_view path, Severity s
 
 TEST(Profiles, BuiltinsExistAndValidateInThisBuild) {
     const auto profiles = builtin_profiles();
-    const char* names[] = {"Quick", "Balanced", "Maximum", "Extreme", "Archive Preservation", "Fast Extraction",
-                           "Custom"};
+    const char* names[] = {"Quick",           "Balanced", "Maximum", "Extreme", "Archive Preservation",
+                           "Fast Extraction", "Custom"};
     ASSERT_EQ(profiles.size(), std::size(names));
     for (std::size_t i = 0; i < profiles.size(); ++i) {
         EXPECT_EQ(profiles[i].name, names[i]);
@@ -58,7 +58,8 @@ TEST(Profiles, StoreAloneTurnsCodecsFiltersAndStreamTransformsOff) {
     EXPECT_FALSE(method_enabled(z, "lzma2"));
     ASSERT_TRUE(select_single_codec(p, "store"));
     EXPECT_FALSE(p.transforms.empty());
-    for (const auto& [key, on] : p.transforms) EXPECT_FALSE(on) << key;
+    for (const auto& [key, on] : p.transforms)
+        EXPECT_FALSE(on) << key;
     EXPECT_FALSE(method_enabled(p, "zstd"));
     EXPECT_TRUE(method_enabled(p, "store"));
 }
@@ -136,11 +137,11 @@ TEST(Profiles, DecompositionLimitsMigrateRoundTripAndAreBounded) {
 TEST(Profiles, ValidationAgainstRegistry) {
     Profile p = *find_builtin("Balanced");
     p.codecs["no-such-codec"] = {true, {}};
-    p.codecs["bzip3"] = {true, {}};                 // excluded by license
-    p.codecs["store"].params["level"] = 3;          // store has no parameters
+    p.codecs["bzip3"] = {true, {}};        // excluded by license
+    p.codecs["store"].params["level"] = 3; // store has no parameters
     p.transforms["no-such-transform"] = true;
-    p.transforms["preflate"] = true;                // not compiled (Rust toolchain absent)
-    p.optimization.hard_time_limit = true;          // contradictory: no budget
+    p.transforms["preflate"] = true;       // not compiled (Rust toolchain absent)
+    p.optimization.hard_time_limit = true; // contradictory: no budget
     p.optimization.time_budget_seconds = 0;
     p.optimization.target_archive_ratio = 1.5;
     p.format_rules = {{"*.x", "codec:no-such"}, {"", "store"}, {"*.y", "explode"}};
@@ -171,7 +172,8 @@ TEST(Profiles, ValidationAgainstRegistry) {
 // Section 15.5: rule priorities, the new patterns and actions, and rule
 // inheritance between profiles.
 TEST(Profiles, FormatRulePrioritiesActionsAndInheritance) {
-    const auto parsed = parse_profile(R"({"schema_version": 4, "profile_name": "Mine", "format_rules_from": "Base",
+    const auto parsed =
+        parse_profile(R"({"schema_version": 4, "profile_name": "Mine", "format_rules_from": "Base",
         "format_rules": [{"pattern": "*.tmp", "action": "exclude", "priority": 5},
                          {"pattern": "dir:vendor", "action": "depth:1"},
                          {"pattern": "*.c", "action": "solid:sources", "priority": -3}]})");
@@ -195,8 +197,9 @@ TEST(Profiles, FormatRulePrioritiesActionsAndInheritance) {
     EXPECT_TRUE(has_issue_at(bad->issues, "format_rules[0].priority"));
 
     Profile v = *find_builtin("Balanced");
-    v.format_rules = {{"type:text", "exclude"}, {"mime:image/*", "include"}, {"*.x", "depth:abc"}, {"*.y", "solid:"},
-                      {"path:", "store"},       {"*.z", "depth:3"},         {"dir:tmp", "exclude"}, {"*.c", "solid:src"}};
+    v.format_rules = {{"type:text", "exclude"}, {"mime:image/*", "include"}, {"*.x", "depth:abc"},
+                      {"*.y", "solid:"},        {"path:", "store"},          {"*.z", "depth:3"},
+                      {"dir:tmp", "exclude"},   {"*.c", "solid:src"}};
     const auto issues = validate_profile(v);
     EXPECT_TRUE(has_issue_at(issues, "format_rules[0].action")); // content type unknown while scanning
     EXPECT_TRUE(has_issue_at(issues, "format_rules[1].action"));
@@ -221,9 +224,12 @@ TEST(Profiles, FormatRulePrioritiesActionsAndInheritance) {
     c.format_rules = {{"*.c", "codec:lz4"}};
     c.format_rules_from.clear();
     auto find = [&](std::string_view n) -> std::optional<Profile> {
-        if (n == "A") return a;
-        if (n == "B") return b;
-        if (n == "C") return c;
+        if (n == "A")
+            return a;
+        if (n == "B")
+            return b;
+        if (n == "C")
+            return c;
         return std::nullopt;
     };
     Profile r = a;
@@ -323,7 +329,8 @@ TEST(Settings, RoundTripAndValidation) {
     auto r = parse_settings(settings_to_json(s));
     EXPECT_TRUE(r.notices.empty());
     EXPECT_EQ(r.settings, s);
-    auto bad = parse_settings(R"({"schema_version":1,"gui":{"theme":"neon","font_scale":9},"queue":{"max_concurrent_jobs":0}})");
+    auto bad = parse_settings(
+        R"({"schema_version":1,"gui":{"theme":"neon","font_scale":9},"queue":{"max_concurrent_jobs":0}})");
     EXPECT_EQ(bad.settings.gui.theme, "dark");
     EXPECT_EQ(bad.settings.gui.font_scale, 1.0);
     EXPECT_EQ(bad.settings.queue.max_concurrent_jobs, 1u);

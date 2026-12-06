@@ -10,14 +10,13 @@
 #include "engine/extract.hpp"
 #include "transforms/transforms.hpp"
 
-#include <gtest/gtest.h>
-#include <zlib.h>
-
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <string>
+#include <zlib.h>
 
 using namespace packer;
 namespace stdfs = std::filesystem;
@@ -39,7 +38,8 @@ class TempDir {
 public:
     TempDir() {
         std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-fidelity-" + std::to_string(rd()) + std::to_string(rd()));
+        path_ =
+            stdfs::temp_directory_path() / ("packer-fidelity-" + std::to_string(rd()) + std::to_string(rd()));
         stdfs::create_directories(path_);
     }
     ~TempDir() {
@@ -53,7 +53,8 @@ private:
 };
 
 void put_be32(Bytes& b, std::uint32_t v) {
-    for (int s = 24; s >= 0; s -= 8) b.push_back(static_cast<std::uint8_t>(v >> s));
+    for (int s = 24; s >= 0; s -= 8)
+        b.push_back(static_cast<std::uint8_t>(v >> s));
 }
 
 void chunk(Bytes& png, const char* type, ByteSpan data) {
@@ -73,8 +74,9 @@ Bytes image_data(std::uint32_t w, std::uint32_t h, bool rings) {
         Bytes row(w * 3);
         for (std::uint32_t i = 0; i < w * 3; ++i) {
             const double r = std::hypot(double(i / 3) - w / 2.0, double(y) - h / 3.0);
-            row[i] = rings ? static_cast<std::uint8_t>(128 + 90 * std::sin(r / 9 + (i % 3)) + int(g() % 3) - 1)
-                           : static_cast<std::uint8_t>(g());
+            row[i] = rings
+                         ? static_cast<std::uint8_t>(128 + 90 * std::sin(r / 9 + (i % 3)) + int(g() % 3) - 1)
+                         : static_cast<std::uint8_t>(g());
         }
         out.push_back(rings ? 1 : 0);
         for (std::uint32_t i = 0; i < w * 3; ++i)
@@ -136,7 +138,8 @@ Result<engine::CreateReport> create(const config::Profile& p, const stdfs::path&
 
 const archive::Entry* entry(const archive::Index& x, std::string_view name) {
     for (const auto& e : x.entries)
-        if (e.name == name) return &e;
+        if (e.name == name)
+            return &e;
     return nullptr;
 }
 
@@ -194,8 +197,9 @@ TEST(ContentFidelity, PngFilesZlibCannotReproduceAreReencoded) {
     }
     bool noted = false;
     for (const auto& rec : rc->transforms)
-        noted = noted || (rec.applied && rec.note.starts_with(std::format("re-encoded ({} -> {} bytes, fidelity content): ",
-                                                                         foreign.size(), canonical->size())));
+        noted = noted || (rec.applied &&
+                          rec.note.starts_with(std::format("re-encoded ({} -> {} bytes, fidelity content): ",
+                                                           foreign.size(), canonical->size())));
     EXPECT_TRUE(noted);
 
     extract(t / "content.pkra", t / "out");
@@ -205,7 +209,8 @@ TEST(ContentFidelity, PngFilesZlibCannotReproduceAreReencoded) {
 
     auto rbytes = archive::ArchiveReader::open(t / "bytes.pkra");
     ASSERT_TRUE(rbytes) << rbytes.error().message;
-    for (const auto& e : rbytes->index().entries) EXPECT_FALSE(e.meta.content_origin) << e.name;
+    for (const auto& e : rbytes->index().entries)
+        EXPECT_FALSE(e.meta.content_origin) << e.name;
     extract(t / "bytes.pkra", t / "out");
     EXPECT_EQ(read_file(t / "out/in/foreign.png"), foreign);
 }
@@ -231,7 +236,8 @@ TEST(ContentFidelity, AReencodingIsKeptOnlyWhenSmallerThanTheOriginal) {
     EXPECT_TRUE(g->meta.content_origin);
     bool noise_noted = false;
     for (const auto& rec : rc->transforms)
-        noise_noted = noise_noted || (rec.item.ends_with("noise.png") && !rec.applied && rec.note.starts_with("re-encoded ("));
+        noise_noted = noise_noted || (rec.item.ends_with("noise.png") && !rec.applied &&
+                                      rec.note.starts_with("re-encoded ("));
     EXPECT_TRUE(noise_noted);
     extract(t / "content.pkra", t / "out");
     EXPECT_EQ(read_file(t / "out/in/noise.png"), noise);

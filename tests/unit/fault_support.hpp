@@ -6,11 +6,10 @@
 #include "engine/extract.hpp"
 #include "filesystem/file.hpp"
 
-#include <gtest/gtest.h>
-
 #include <cerrno>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <string>
 #include <vector>
@@ -39,7 +38,8 @@ class TempDir {
 public:
     TempDir() {
         std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-faults-" + std::to_string(rd()) + std::to_string(rd()));
+        path_ =
+            stdfs::temp_directory_path() / ("packer-faults-" + std::to_string(rd()) + std::to_string(rd()));
         stdfs::create_directories(path_);
     }
     ~TempDir() {
@@ -74,7 +74,8 @@ inline std::string get(const stdfs::path& p) {
 inline std::string noise(std::size_t n, unsigned seed) {
     std::mt19937 rng(seed);
     std::string s(n, '\0');
-    for (auto& c : s) c = static_cast<char>(rng());
+    for (auto& c : s)
+        c = static_cast<char>(rng());
     return s;
 }
 
@@ -84,12 +85,13 @@ inline void make_inputs(const stdfs::path& in) {
     put(in / "b.txt", std::string(200000, 'b'));
     put(in / "c.bin", noise(500000, 2));
     std::string text;
-    for (int i = 0; i < 8000; ++i) text += "record " + std::to_string(i) + "\n";
+    for (int i = 0; i < 8000; ++i)
+        text += "record " + std::to_string(i) + "\n";
     put(in / "d.txt", text);
 }
 
 inline Result<CreateReport> create(const stdfs::path& in, const stdfs::path& out,
-                            UnreadablePolicy unreadable = UnreadablePolicy::skip) {
+                                   UnreadablePolicy unreadable = UnreadablePolicy::skip) {
     CreateOptions o;
     o.inputs = {in};
     o.output = out;
@@ -99,7 +101,8 @@ inline Result<CreateReport> create(const stdfs::path& in, const stdfs::path& out
     return create_archive(o, p);
 }
 
-inline Result<ExtractReport> extract(const stdfs::path& archive, const stdfs::path& dest, bool continue_on_error) {
+inline Result<ExtractReport> extract(const stdfs::path& archive, const stdfs::path& dest,
+                                     bool continue_on_error) {
     ExtractOptions o;
     o.archive = archive;
     o.destination = dest;
@@ -120,7 +123,8 @@ inline std::size_t temporary_files(const stdfs::path& dir) {
 // returns how many there are.
 inline std::size_t complete_files(const stdfs::path& source, const stdfs::path& dest) {
     std::size_t n = 0;
-    if (!stdfs::exists(dest)) return 0;
+    if (!stdfs::exists(dest))
+        return 0;
     for (const auto& e : stdfs::recursive_directory_iterator(dest)) {
         if (!e.is_regular_file() || e.path().filename().string().find(".packer-tmp") != std::string::npos)
             continue;
@@ -133,7 +137,8 @@ inline std::size_t complete_files(const stdfs::path& source, const stdfs::path& 
 
 inline bool mentions(const std::vector<ItemIssue>& issues, std::string_view what) {
     for (const auto& i : issues)
-        if (i.message.find(what) != std::string::npos) return true;
+        if (i.message.find(what) != std::string::npos)
+            return true;
     return false;
 }
 

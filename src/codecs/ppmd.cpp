@@ -24,15 +24,17 @@ enum : std::size_t { p_order, p_mem };
 constexpr ParamSpec kParams[] = {
     {.key = "order",
      .label = "Model order",
-     .help = "How many preceding bytes form a context (2-64). Higher orders model text better and run slower.",
+     .help =
+         "How many preceding bytes form a context (2-64). Higher orders model text better and run slower.",
      .min = PPMD7_MIN_ORDER,
      .max = PPMD7_MAX_ORDER,
      .def = 6,
      .stored = true},
     {.key = "memory_mib",
      .label = "Model memory (MiB)",
-     .help = "Memory for the context model (1-2048 MiB); the decoder needs the same amount. Small blocks use at "
-             "most 4x their size (at least 1 MiB).",
+     .help =
+         "Memory for the context model (1-2048 MiB); the decoder needs the same amount. Small blocks use at "
+         "most 4x their size (at least 1 MiB).",
      .min = 1,
      .max = 2048,
      .def = 16,
@@ -49,7 +51,9 @@ struct Writer {
     IByteOut vt;
     Bytes* out;
 };
-void write_byte(IByteOutPtr p, Byte b) { reinterpret_cast<Writer*>(const_cast<IByteOut*>(p))->out->push_back(b); }
+void write_byte(IByteOutPtr p, Byte b) {
+    reinterpret_cast<Writer*>(const_cast<IByteOut*>(p))->out->push_back(b);
+}
 
 struct Reader {
     IByteIn vt;
@@ -73,7 +77,9 @@ struct Alloc {
 void* alloc_fn(ISzAllocPtr p, size_t n) {
     return reinterpret_cast<const Alloc*>(p)->cap->allocate(n);
 }
-void free_fn(ISzAllocPtr p, void* a) { reinterpret_cast<const Alloc*>(p)->cap->release(a); }
+void free_fn(ISzAllocPtr p, void* a) {
+    reinterpret_cast<const Alloc*>(p)->cap->release(a);
+}
 
 class Model {
 public:
@@ -109,8 +115,9 @@ public:
             .speed_note = "symmetric: encode and decode ~5-30 MB/s depending on order",
             .memory_note = "encoder and decoder: the model memory (up to memory_mib)",
             .suitable_for = "text, source code, and other natural-language or symbolic data",
-            .decoder_note = "PPMdH with the 7z range coder and end marker (7-Zip's PPMd method); decodable with "
-                            "7-Zip's PPMd decoder given order and memory",
+            .decoder_note =
+                "PPMdH with the 7z range coder and end marker (7-Zip's PPMd method); decodable with "
+                "7-Zip's PPMd decoder given order and memory",
             .stable_public_format = true,
             .max_input = 1ull << 32,
         };
@@ -118,10 +125,12 @@ public:
     }
 
     Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::invalid_argument, "ppmd: dictionaries are not supported");
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::invalid_argument, "ppmd: dictionaries are not supported");
         const std::uint32_t mem = model_memory(p, in.size());
         Model m(static_cast<std::uint64_t>(mem) + (1u << 20));
-        if (!m.allocate(mem)) return make_error(ErrorCode::out_of_memory, "ppmd: cannot allocate the model");
+        if (!m.allocate(mem))
+            return make_error(ErrorCode::out_of_memory, "ppmd: cannot allocate the model");
         Bytes out;
         out.reserve(in.size() / 2 + 64);
         Writer w{{write_byte}, &out};
@@ -134,29 +143,38 @@ public:
         return out;
     }
 
-    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p, const BlockContext& ctx) const override {
-        if (!ctx.dependencies.empty()) return make_error(ErrorCode::corrupt, "ppmd: unexpected dictionary reference");
+    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p,
+                  const BlockContext& ctx) const override {
+        if (!ctx.dependencies.empty())
+            return make_error(ErrorCode::corrupt, "ppmd: unexpected dictionary reference");
         const std::uint32_t mem = model_memory(p, out.size());
         Model m(static_cast<std::uint64_t>(mem) + (1u << 20));
-        if (!m.allocate(mem)) return make_error(ErrorCode::out_of_memory, "ppmd: cannot allocate the model");
+        if (!m.allocate(mem))
+            return make_error(ErrorCode::out_of_memory, "ppmd: cannot allocate the model");
         Reader r{{read_byte}, in.data(), in.data() + in.size(), false};
         m.get()->rc.dec.Stream = &r.vt;
         if (!Ppmd7z_RangeDec_Init(&m.get()->rc.dec) || r.overrun)
             return make_error(ErrorCode::corrupt, "ppmd: invalid stream start");
         Ppmd7_Init(m.get(), static_cast<unsigned>(p[p_order]));
         for (std::size_t i = 0; i < out.size(); ++i) {
-            if ((i & 0xFFFF) == 0 && ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+            if ((i & 0xFFFF) == 0 && ctx.stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
             const int c = Ppmd7z_DecodeSymbol(m.get());
-            if (c == PPMD7_SYM_END) return make_error(ErrorCode::corrupt, "ppmd: stream smaller than the recorded size");
-            if (c < 0 || r.overrun) return make_error(ErrorCode::corrupt, "ppmd: malformed or truncated stream");
+            if (c == PPMD7_SYM_END)
+                return make_error(ErrorCode::corrupt, "ppmd: stream smaller than the recorded size");
+            if (c < 0 || r.overrun)
+                return make_error(ErrorCode::corrupt, "ppmd: malformed or truncated stream");
             out[i] = static_cast<std::uint8_t>(c);
         }
         const int end = Ppmd7z_DecodeSymbol(m.get());
-        if (end >= 0) return make_error(ErrorCode::corrupt, "ppmd: stream larger than the recorded size");
-        if (end != PPMD7_SYM_END || r.overrun) return make_error(ErrorCode::corrupt, "ppmd: malformed stream end");
+        if (end >= 0)
+            return make_error(ErrorCode::corrupt, "ppmd: stream larger than the recorded size");
+        if (end != PPMD7_SYM_END || r.overrun)
+            return make_error(ErrorCode::corrupt, "ppmd: malformed stream end");
         if (!Ppmd7z_RangeDec_IsFinishedOK(&m.get()->rc.dec))
             return make_error(ErrorCode::corrupt, "ppmd: stream does not end where the recorded size ends");
-        if (r.cur != r.end) return make_error(ErrorCode::corrupt, "ppmd: trailing data after the stream");
+        if (r.cur != r.end)
+            return make_error(ErrorCode::corrupt, "ppmd: trailing data after the stream");
         return {};
     }
 
@@ -170,8 +188,10 @@ public:
 
     std::optional<ParamValues> limit_dictionary(const ParamValues& p, std::uint64_t raw_size,
                                                 std::uint64_t max_bytes) const override {
-        if (dictionary_size(p, raw_size) <= max_bytes) return p;
-        if (max_bytes < (1u << 20)) return std::nullopt;
+        if (dictionary_size(p, raw_size) <= max_bytes)
+            return p;
+        if (max_bytes < (1u << 20))
+            return std::nullopt;
         ParamValues q = p;
         q[p_mem] = static_cast<std::int64_t>(max_bytes >> 20);
         return q;

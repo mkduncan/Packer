@@ -8,11 +8,10 @@
 #include "registry/registry.hpp"
 
 #include <gtest/gtest.h>
-#include <zlib.h>
-
 #include <optional>
 #include <random>
 #include <string>
+#include <zlib.h>
 
 using namespace packer;
 
@@ -21,13 +20,14 @@ namespace {
 Bytes random_bytes(std::size_t n, std::uint32_t seed) {
     std::mt19937 g(seed);
     Bytes b(n);
-    for (auto& x : b) x = static_cast<std::uint8_t>(g());
+    for (auto& x : b)
+        x = static_cast<std::uint8_t>(g());
     return b;
 }
 
 Bytes text_bytes(std::size_t n, std::uint32_t seed) {
-    static const char* words[] = {"archive ", "packer ", "zopfli ", "window ", "entropy ", "block ", "stream ",
-                                  "lossless ", "codec ", "match ", "\n"};
+    static const char* words[] = {"archive ", "packer ",   "zopfli ", "window ", "entropy ", "block ",
+                                  "stream ",  "lossless ", "codec ",  "match ",  "\n"};
     std::mt19937 g(seed);
     Bytes b;
     while (b.size() < n) {
@@ -41,7 +41,8 @@ Bytes text_bytes(std::size_t n, std::uint32_t seed) {
 // zlib's raw inflater; the whole stream must be used.
 std::optional<Bytes> zlib_inflate(ByteSpan in, std::size_t size) {
     z_stream z{};
-    if (inflateInit2(&z, -15) != Z_OK) return std::nullopt;
+    if (inflateInit2(&z, -15) != Z_OK)
+        return std::nullopt;
     Bytes out(size + 1);
     z.next_in = const_cast<Bytef*>(in.data());
     z.avail_in = static_cast<uInt>(in.size());
@@ -51,17 +52,25 @@ std::optional<Bytes> zlib_inflate(ByteSpan in, std::size_t size) {
     const bool ok = r == Z_STREAM_END && z.avail_in == 0;
     out.resize(z.total_out);
     inflateEnd(&z);
-    if (!ok) return std::nullopt;
+    if (!ok)
+        return std::nullopt;
     return out;
 }
 
-const BlockMethod& zopfli() { return codecs::zopfli(); }
-const BlockMethod& lzfse() { return codecs::lzfse(); }
+const BlockMethod& zopfli() {
+    return codecs::zopfli();
+}
+const BlockMethod& lzfse() {
+    return codecs::lzfse();
+}
 
-std::string magic(ByteSpan b, std::size_t at) { return std::string(b.begin() + at, b.begin() + at + 4); }
+std::string magic(ByteSpan b, std::size_t at) {
+    return std::string(b.begin() + at, b.begin() + at + 4);
+}
 
 void le32(Bytes& b, std::uint32_t v) {
-    for (int i = 0; i < 4; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    for (int i = 0; i < 4; ++i)
+        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
 } // namespace

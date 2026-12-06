@@ -3,11 +3,10 @@
 #include "core/unicode.hpp"
 #include "registry/registry.hpp"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <format>
 #include <functional>
+#include <nlohmann/json.hpp>
 #include <regex>
 #include <unordered_map>
 
@@ -16,11 +15,14 @@ namespace {
 
 using nlohmann::json;
 
-std::string dump(const json& j) { return j.dump(2) + "\n"; }
+std::string dump(const json& j) {
+    return j.dump(2) + "\n";
+}
 
 json issues_json(const std::vector<ItemIssue>& v) {
     json arr = json::array();
-    for (const auto& i : v) arr.push_back({{"path", i.path}, {"message", i.message}, {"skipped", i.skipped}});
+    for (const auto& i : v)
+        arr.push_back({{"path", i.path}, {"message", i.message}, {"skipped", i.skipped}});
     return arr;
 }
 
@@ -33,21 +35,30 @@ json candidate_json(const CandidateResult& c) {
               {"modeled_encode_seconds", c.encode_seconds},
               {"modeled_decode_seconds", c.decode_seconds},
               {"score", c.score}};
-    if (!c.note.empty()) j["note"] = c.note;
+    if (!c.note.empty())
+        j["note"] = c.note;
     if (c.sample_in) {
         j["sample_bytes"] = c.sample_in;
         j["sample_compressed_bytes"] = c.sample_out;
     }
-    if (c.payload) j["payload_bytes"] = c.payload;
+    if (c.payload)
+        j["payload_bytes"] = c.payload;
     return j;
 }
 
 json decision_json(const BlockDecision& d) {
     json cands = json::array();
-    for (const auto& c : d.candidates) cands.push_back(candidate_json(c));
-    return {{"block", d.block},       {"raw_size", d.raw_size}, {"lane", d.lane},
-            {"content", d.content},   {"entropy", d.entropy},   {"chosen", d.chosen},
-            {"stored_cost", d.stored_cost}, {"reason", d.reason}, {"candidates", std::move(cands)}};
+    for (const auto& c : d.candidates)
+        cands.push_back(candidate_json(c));
+    return {{"block", d.block},
+            {"raw_size", d.raw_size},
+            {"lane", d.lane},
+            {"content", d.content},
+            {"entropy", d.entropy},
+            {"chosen", d.chosen},
+            {"stored_cost", d.stored_cost},
+            {"reason", d.reason},
+            {"candidates", std::move(cands)}};
 }
 
 json classification_json(const analysis::Classification& c) {
@@ -66,8 +77,10 @@ json classification_json(const analysis::Classification& c) {
               {"candidate_codecs", c.candidate_codecs},
               {"risk", analysis::risk_name(c.risk)},
               {"extension_mismatch", c.extension_mismatch}};
-    if (!c.structure.empty()) j["structure"] = c.structure;
-    if (!c.risk_reason.empty()) j["risk_reason"] = c.risk_reason;
+    if (!c.structure.empty())
+        j["structure"] = c.structure;
+    if (!c.risk_reason.empty())
+        j["risk_reason"] = c.risk_reason;
     return j;
 }
 
@@ -85,9 +98,11 @@ json estimate_json(const Estimate& e) {
                          {"measured", l.measured},
                          {"exact", l.exact}});
     json methods = json::array();
-    for (const auto& [m, b] : e.methods) methods.push_back({{"method", m}, {"sampled_bytes", b}});
+    for (const auto& [m, b] : e.methods)
+        methods.push_back({{"method", m}, {"sampled_bytes", b}});
     json ds = json::array();
-    for (const auto& d : e.sample_decisions) ds.push_back(decision_json(d));
+    for (const auto& d : e.sample_decisions)
+        ds.push_back(decision_json(d));
     json j = {{"profile", e.profile},
               {"objective", e.objective},
               {"codecs", e.codecs},
@@ -108,7 +123,8 @@ json estimate_json(const Estimate& e) {
               {"methods", std::move(methods)},
               {"sample_decisions", std::move(ds)},
               {"guarantee", false}};
-    if (e.target) j["target"] = *e.target;
+    if (e.target)
+        j["target"] = *e.target;
     return j;
 }
 
@@ -126,7 +142,8 @@ namespace {
 
 json leftovers_json(const std::vector<fs::Leftover>& v) {
     json arr = json::array();
-    for (const auto& l : v) arr.push_back({{"path", path_text(l.path)}, {"removed", l.removed}, {"reason", l.reason}});
+    for (const auto& l : v)
+        arr.push_back({{"path", path_text(l.path)}, {"removed", l.removed}, {"reason", l.reason}});
     return arr;
 }
 
@@ -136,7 +153,8 @@ std::string method_list(const std::vector<archive::MethodRef>& v) {
     std::string s;
     for (const auto& m : v) {
         const auto* e = Registry::instance().find(m.id);
-        if (!s.empty()) s += ", ";
+        if (!s.empty())
+            s += ", ";
         s += std::format("{} v{}", e ? std::string(e->info.key) : std::to_string(m.id), m.version);
     }
     return s;
@@ -144,7 +162,8 @@ std::string method_list(const std::vector<archive::MethodRef>& v) {
 
 static json exclusions_json(const std::vector<fs::ScanExclusion>& v) {
     json a = json::array();
-    for (const auto& x : v) a.push_back({{"path", x.path}, {"rule", x.reason}, {"directory", x.directory}});
+    for (const auto& x : v)
+        a.push_back({{"path", x.path}, {"rule", x.reason}, {"directory", x.directory}});
     return a;
 }
 
@@ -178,12 +197,17 @@ std::string create_report_json(const CreateReport& rep, std::string_view profile
         j["target_met"] = rep.target_met;
     }
     json ds = json::array();
-    for (const auto& d : rep.decisions) ds.push_back(decision_json(d));
+    for (const auto& d : rep.decisions)
+        ds.push_back(decision_json(d));
     j["decisions"] = std::move(ds);
     json ts = json::array();
     for (const auto& t : rep.transforms)
-        ts.push_back({{"item", t.item}, {"part", t.part}, {"depth", t.depth}, {"method", t.method},
-                      {"applied", t.applied}, {"note", t.note}});
+        ts.push_back({{"item", t.item},
+                      {"part", t.part},
+                      {"depth", t.depth},
+                      {"method", t.method},
+                      {"applied", t.applied},
+                      {"note", t.note}});
     j["transforms"] = std::move(ts);
     j["deduplication"] = {{"strategy", rep.dedup.strategy},
                           {"duplicate_chunks", rep.dedup.duplicate_chunks},
@@ -216,11 +240,14 @@ std::string analysis_report_json(const AnalysisReport& rep, bool records) {
                            {"compressibility", f.compressibility},
                            {"transforms", f.transforms}});
     json sizes = json::array();
-    for (const auto& b : rep.size_distribution) sizes.push_back({{"range", b.range}, {"files", b.files}, {"bytes", b.bytes}});
+    for (const auto& b : rep.size_distribution)
+        sizes.push_back({{"range", b.range}, {"files", b.files}, {"bytes", b.bytes}});
     json dups = json::array();
-    for (const auto& d : rep.duplicates) dups.push_back({{"size", d.size}, {"paths", d.paths}, {"exact", d.exact}});
+    for (const auto& d : rep.duplicates)
+        dups.push_back({{"size", d.size}, {"paths", d.paths}, {"exact", d.exact}});
     json ests = json::array();
-    for (const auto& e : rep.estimates) ests.push_back(estimate_json(e));
+    for (const auto& e : rep.estimates)
+        ests.push_back(estimate_json(e));
     json j = {{"files", rep.files},
               {"directories", rep.directories},
               {"hardlinks", rep.hardlinks},
@@ -236,7 +263,9 @@ std::string analysis_report_json(const AnalysisReport& rep, bool records) {
     if (records) {
         json files = json::array();
         for (const auto& f : rep.records)
-            files.push_back({{"path", f.path}, {"size", f.size}, {"classification", classification_json(f.classification)}});
+            files.push_back({{"path", f.path},
+                             {"size", f.size},
+                             {"classification", classification_json(f.classification)}});
         j["records"] = std::move(files);
     }
     return dump(j);
@@ -247,7 +276,9 @@ std::string selftest_report_json(const SelftestReport& rep) {
     for (const auto& c : rep.checks)
         checks.push_back({{"group", c.group},
                           {"name", c.name},
-                          {"result", c.skipped ? "skipped" : c.passed ? "passed" : "failed"},
+                          {"result", c.skipped  ? "skipped"
+                                     : c.passed ? "passed"
+                                                : "failed"},
                           {"detail", c.detail},
                           {"seconds", c.seconds}});
     return dump({{"passed", rep.passed},
@@ -259,16 +290,22 @@ std::string selftest_report_json(const SelftestReport& rep) {
 
 static const char* entry_type_key(archive::EntryType t) {
     switch (t) {
-    case archive::EntryType::file: return "file";
-    case archive::EntryType::directory: return "directory";
-    case archive::EntryType::symlink: return "symlink";
-    case archive::EntryType::hardlink: return "hardlink";
-    case archive::EntryType::special: return "special";
+    case archive::EntryType::file:
+        return "file";
+    case archive::EntryType::directory:
+        return "directory";
+    case archive::EntryType::symlink:
+        return "symlink";
+    case archive::EntryType::hardlink:
+        return "hardlink";
+    case archive::EntryType::special:
+        return "special";
     }
     return "?";
 }
 
-std::string extract_report_json(const ExtractReport& rep, const std::filesystem::path& archive, bool all_items) {
+std::string extract_report_json(const ExtractReport& rep, const std::filesystem::path& archive,
+                                bool all_items) {
     json outcomes = json::object();
     for (std::size_t k = 0; k < kItemOutcomes; ++k) {
         const auto o = static_cast<ItemOutcome>(k);
@@ -278,7 +315,8 @@ std::string extract_report_json(const ExtractReport& rep, const std::filesystem:
     json items = json::array();
     for (std::size_t k = 0; k < rep.items.size(); ++k) {
         const auto& x = rep.items[k];
-        if (!all_items && x.outcome == ItemOutcome::restored) continue;
+        if (!all_items && x.outcome == ItemOutcome::restored)
+            continue;
         items.push_back({{"entry", x.entry},
                          {"path", x.path},
                          {"type", entry_type_key(x.type)},
@@ -367,9 +405,11 @@ std::string bench_report_json(const BenchReport& rep, bool settings) {
                       {"compared_reencoded", r.compared_reencoded},
                       {"compared_bytes", r.compared_bytes},
                       {"runs", runs}});
-            if (!r.round_trip_note.empty()) j["round_trip_note"] = r.round_trip_note;
+            if (!r.round_trip_note.empty())
+                j["round_trip_note"] = r.round_trip_note;
         }
-        if (settings) j["settings"] = json::parse(r.settings_json);
+        if (settings)
+            j["settings"] = json::parse(r.settings_json);
         results.push_back(std::move(j));
     }
     return dump({{"environment",
@@ -395,10 +435,12 @@ bool is_name_key(std::string_view k) {
     return k == "archive" || k == "destination" || k == "item" || k == "path" || k == "paths";
 }
 
-bool before_name(char c) { return c == ' ' || c == '\'' || c == '"' || c == '(' || c == '/' || c == '\\' || c == '='; }
+bool before_name(char c) {
+    return c == ' ' || c == '\'' || c == '"' || c == '(' || c == '/' || c == '\\' || c == '=';
+}
 bool after_name(char c) {
-    return c == ' ' || c == ':' || c == '\'' || c == '"' || c == ')' || c == ',' || c == ';' || c == '/' || c == '\\' ||
-           c == '.'; // a temporary name: "<name>.<suffix>.packer-tmp"
+    return c == ' ' || c == ':' || c == '\'' || c == '"' || c == ')' || c == ',' || c == ';' || c == '/' ||
+           c == '\\' || c == '.'; // a temporary name: "<name>.<suffix>.packer-tmp"
 }
 
 // Replaces each occurrence of `needle` that starts and ends at a path
@@ -419,33 +461,39 @@ void replace_bounded(std::string& s, const std::string& needle, const std::strin
 
 Result<std::string> report_without_names(std::string_view report) {
     json j = json::parse(report, nullptr, false);
-    if (j.is_discarded() || !j.is_object()) return make_error(ErrorCode::invalid_argument, "not a JSON report");
+    if (j.is_discarded() || !j.is_object())
+        return make_error(ErrorCode::invalid_argument, "not a JSON report");
     std::unordered_map<std::string, std::string> placeholder;
     std::vector<std::pair<std::string, std::string>> needles; // longest first
     std::size_t count = 0;
     auto add = [&](const std::string& name) {
-        if (name.empty() || placeholder.contains(name)) return;
+        if (name.empty() || placeholder.contains(name))
+            return;
         const std::string p = std::format("<name {}>", ++count);
         std::string other = name;
         std::replace(other.begin(), other.end(), '/', '\x01');
         std::replace(other.begin(), other.end(), '\\', '/');
         std::replace(other.begin(), other.end(), '\x01', '\\');
         for (const std::string& n : {name, other})
-            if (placeholder.emplace(n, p).second) needles.emplace_back(n, p);
+            if (placeholder.emplace(n, p).second)
+                needles.emplace_back(n, p);
     };
     std::function<void(const json&)> collect = [&](const json& v) {
         if (v.is_object()) {
             for (auto it = v.begin(); it != v.end(); ++it) {
                 if (is_name_key(it.key())) {
-                    if (it->is_string()) add(it->get<std::string>());
+                    if (it->is_string())
+                        add(it->get<std::string>());
                     if (it->is_array())
                         for (const auto& e : *it)
-                            if (e.is_string()) add(e.get<std::string>());
+                            if (e.is_string())
+                                add(e.get<std::string>());
                 }
                 collect(*it);
             }
         } else if (v.is_array()) {
-            for (const auto& e : v) collect(e);
+            for (const auto& e : v)
+                collect(e);
         }
     };
     collect(j);
@@ -453,7 +501,8 @@ Result<std::string> report_without_names(std::string_view report) {
                      [](const auto& a, const auto& b) { return a.first.size() > b.first.size(); });
     std::function<void(json&)> rewrite = [&](json& v) {
         if (v.is_object() || v.is_array()) {
-            for (auto& e : v) rewrite(e);
+            for (auto& e : v)
+                rewrite(e);
         } else if (v.is_string()) {
             std::string s = v.get<std::string>();
             if (const auto it = placeholder.find(s); it != placeholder.end()) {
@@ -461,7 +510,8 @@ Result<std::string> report_without_names(std::string_view report) {
                 return;
             }
             for (const auto& [n, p] : needles)
-                if (n.size() <= s.size()) replace_bounded(s, n, p);
+                if (n.size() <= s.size())
+                    replace_bounded(s, n, p);
             v = message_without_names(s);
         }
     };
@@ -476,7 +526,8 @@ std::string message_without_names(std::string_view message) {
     // or a POSIX path after a boundary.
     static const std::regex quoted(R"((^|[\s(=:])'(?!<name \d+>')[^'\r\n]*'(?=$|[\s),.:;]))");
     static const std::regex absolute(R"([A-Za-z]:[\\/][^:'"\r\n]*|\\\\[^\s:'"]+|(^|[\s"(=])/[^\s:'"()]+)");
-    return std::regex_replace(std::regex_replace(std::string(message), quoted, "$1'<name>'"), absolute, "$1<path>");
+    return std::regex_replace(std::regex_replace(std::string(message), quoted, "$1'<name>'"), absolute,
+                              "$1<path>");
 }
 
 } // namespace packer::engine

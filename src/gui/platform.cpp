@@ -3,15 +3,16 @@
 #include "core/unicode.hpp"
 
 #include <SDL3/SDL.h>
-
 #include <algorithm>
 #include <chrono>
 #include <memory>
 #include <thread>
 
 #if defined(_WIN32)
+// clang-format off
 #include <windows.h>
 #include <psapi.h>
+// clang-format on
 #endif
 
 namespace packer::gui {
@@ -38,21 +39,23 @@ void SDLCALL on_dialog(void* userdata, const char* const* files, int) {
     std::unique_ptr<PathsCallback> cb(static_cast<PathsCallback*>(userdata));
     std::vector<std::filesystem::path> out;
     if (files)
-        for (auto f = files; *f; ++f) out.push_back(path_from_utf8(*f));
+        for (auto f = files; *f; ++f)
+            out.push_back(path_from_utf8(*f));
     (*cb)(std::move(out));
 }
 
 const SDL_DialogFileFilter kArchiveFilter[] = {{"Packer archives", "pkra"}, {"All files", "*"}};
 const SDL_DialogFileFilter kProfileFilter[] = {{"Profiles", "json"}, {"All files", "*"}};
 const SDL_DialogFileFilter kReportFilter[] = {{"Reports (JSON)", "json"}, {"All files", "*"}};
-const SDL_DialogFileFilter kTableFilter[] = {{"Tables (CSV)", "csv"}, {"Reports (JSON)", "json"}, {"All files", "*"}};
+const SDL_DialogFileFilter kTableFilter[] = {
+    {"Tables (CSV)", "csv"}, {"Reports (JSON)", "json"}, {"All files", "*"}};
 
 } // namespace
 
 void Platform::open_files(PathsCallback cb, bool archives_only) {
     auto* ud = new PathsCallback(std::move(cb));
-    SDL_ShowOpenFileDialog(on_dialog, ud, window_, archives_only ? kArchiveFilter : nullptr, archives_only ? 2 : 0,
-                           nullptr, !archives_only);
+    SDL_ShowOpenFileDialog(on_dialog, ud, window_, archives_only ? kArchiveFilter : nullptr,
+                           archives_only ? 2 : 0, nullptr, !archives_only);
 }
 
 void Platform::open_folders(PathsCallback cb) {
@@ -97,7 +100,8 @@ void Platform::attention() {
 void Platform::reveal(const std::filesystem::path& folder) {
     std::string url = "file:///" + utf8_from_path(folder);
     for (auto& c : url)
-        if (c == '\\') c = '/';
+        if (c == '\\')
+            c = '/';
     SDL_OpenURL(url.c_str());
 }
 
@@ -105,7 +109,8 @@ ProcessUsage sample_process_usage() {
     ProcessUsage u;
 #if defined(_WIN32)
     PROCESS_MEMORY_COUNTERS pmc{};
-    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) u.resident_bytes = pmc.WorkingSetSize;
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
+        u.resident_bytes = pmc.WorkingSetSize;
     static ULONGLONG last_cpu = 0;
     static auto last_wall = std::chrono::steady_clock::now();
     FILETIME c, e, k, us;
@@ -115,7 +120,8 @@ ProcessUsage sample_process_usage() {
         const auto now = std::chrono::steady_clock::now();
         const double wall = std::chrono::duration<double>(now - last_wall).count();
         static const unsigned cpus = std::max(1u, std::thread::hardware_concurrency());
-        if (last_cpu && wall > 0) u.cpu_percent = 100.0 * (static_cast<double>(cpu - last_cpu) / 1e7) / wall / cpus;
+        if (last_cpu && wall > 0)
+            u.cpu_percent = 100.0 * (static_cast<double>(cpu - last_cpu) / 1e7) / wall / cpus;
         last_cpu = cpu;
         last_wall = now;
     }

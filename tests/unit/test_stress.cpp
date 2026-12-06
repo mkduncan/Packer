@@ -9,12 +9,11 @@
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
 
-#include <gtest/gtest.h>
-
 #include <atomic>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <string>
 #include <thread>
@@ -34,7 +33,8 @@ class TempDir {
 public:
     TempDir() {
         std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-stress-" + std::to_string(rd()) + std::to_string(rd()));
+        path_ =
+            stdfs::temp_directory_path() / ("packer-stress-" + std::to_string(rd()) + std::to_string(rd()));
         stdfs::create_directories(path_);
     }
     ~TempDir() {
@@ -81,9 +81,15 @@ TEST(Stress, ConcurrentJobsOnManyThreadsAgreeWithOneThread) {
         const std::size_t n = 120000 + (g() % 160000);
         for (std::size_t i = 0; i < n; ++i) {
             switch (f % 3) {
-            case 0: s += static_cast<char>('a' + (g() % 9 == 0 ? g() % 26 : i % 17)); break;
-            case 1: s += static_cast<char>(g()); break;
-            default: s += static_cast<char>("repeated block "[i % 15]); break;
+            case 0:
+                s += static_cast<char>('a' + (g() % 9 == 0 ? g() % 26 : i % 17));
+                break;
+            case 1:
+                s += static_cast<char>(g());
+                break;
+            default:
+                s += static_cast<char>("repeated block "[i % 15]);
+                break;
             }
         }
         files.emplace_back(std::format("in/d{}/f{:02}.dat", f % 4, f), s);
@@ -113,7 +119,8 @@ TEST(Stress, ConcurrentJobsOnManyThreadsAgreeWithOneThread) {
                         fail(std::format("create on {} threads: {}", threads, c.error().message));
                         continue;
                     }
-                    if (get(dir / "a.pkra") != ref) fail(std::format("archive on {} threads differs", threads));
+                    if (get(dir / "a.pkra") != ref)
+                        fail(std::format("archive on {} threads differs", threads));
                     ExtractOptions o;
                     o.archive = (round % 2 ? t.path() / "ref.pkra" : dir / "a.pkra");
                     o.destination = dir / "out";
@@ -132,12 +139,14 @@ TEST(Stress, ConcurrentJobsOnManyThreadsAgreeWithOneThread) {
                     vo.threads = 1 + (j + round) % 8;
                     Progress vp;
                     auto v = verify_archive(o.archive, vo, vp);
-                    if (!v || !v->ok()) fail(std::format("verify on {} threads failed", vo.threads));
+                    if (!v || !v->ok())
+                        fail(std::format("verify on {} threads failed", vo.threads));
                 }
             });
         }
     }
-    for (unsigned j = 0; j < kJobs; ++j) EXPECT_TRUE(errors[j].empty()) << "job " << j << ":\n" << errors[j];
+    for (unsigned j = 0; j < kJobs; ++j)
+        EXPECT_TRUE(errors[j].empty()) << "job " << j << ":\n" << errors[j];
     EXPECT_EQ(failures.load(), 0u);
 }
 
@@ -149,11 +158,16 @@ TEST(Stress, DeeplyNestedDirectoriesAreArchivedAndRestored) {
     TempDir t;
     constexpr int kDepth = 1200;
 #if defined(_WIN32)
-    const auto mkdir = [](const stdfs::path& p) { return CreateDirectoryW(fs::to_native_long_path(p).c_str(), nullptr) != 0; };
+    const auto mkdir = [](const stdfs::path& p) {
+        return CreateDirectoryW(fs::to_native_long_path(p).c_str(), nullptr) != 0;
+    };
     const auto rmdir = [](const stdfs::path& p) { RemoveDirectoryW(fs::to_native_long_path(p).c_str()); };
 #else
     const auto mkdir = [](const stdfs::path& p) { return stdfs::create_directory(p); };
-    const auto rmdir = [](const stdfs::path& p) { std::error_code ec; stdfs::remove(p, ec); };
+    const auto rmdir = [](const stdfs::path& p) {
+        std::error_code ec;
+        stdfs::remove(p, ec);
+    };
 #endif
     const stdfs::path root = t.path();
     std::vector<stdfs::path> in{root / "in"}, out{root / "out" / "in"};
@@ -181,5 +195,6 @@ TEST(Stress, DeeplyNestedDirectoriesAreArchivedAndRestored) {
 
     // Paths beyond MAX_PATH are removed level by level, deepest first.
     for (auto* v : {&in, &out})
-        for (auto it = v->rbegin(); it != v->rend(); ++it) rmdir(*it);
+        for (auto it = v->rbegin(); it != v->rend(); ++it)
+            rmdir(*it);
 }

@@ -1,10 +1,9 @@
 #include "engine/optimizer.hpp"
 
-#include "engine/policy.hpp"
-#include "engine/progress.hpp"
-
 #include "analysis/identify.hpp"
 #include "archive/format.hpp"
+#include "engine/policy.hpp"
+#include "engine/progress.hpp"
 #include "filesystem/scan.hpp"
 
 #include <algorithm>
@@ -21,45 +20,72 @@ using Clock = std::chrono::steady_clock;
 
 SpeedModel modeled_speed(std::string_view k, const ParamValues& p) {
     const std::int64_t lv = p.empty() ? 0 : p[0];
-    if (k == "store") return {4000, 8000};
-    if (k == "bit-shuffle") return {400, 400};
-    if (k == "delta" || k == "xor-delta" || k == "int-delta" || k == "delta-of-delta" || k == "byte-shuffle" ||
-        k == "endian-swap" || k == "rle" || k.starts_with("bcj-"))
+    if (k == "store")
+        return {4000, 8000};
+    if (k == "bit-shuffle")
+        return {400, 400};
+    if (k == "delta" || k == "xor-delta" || k == "int-delta" || k == "delta-of-delta" ||
+        k == "byte-shuffle" || k == "endian-swap" || k == "rle" || k.starts_with("bcj-"))
         return {1500, 1500};
-    if (k == "lz4") return lv >= 3 ? SpeedModel{40, 3500} : SpeedModel{550, 3500};
-    if (k == "snappy") return {450, 1500};
+    if (k == "lz4")
+        return lv >= 3 ? SpeedModel{40, 3500} : SpeedModel{550, 3500};
+    if (k == "snappy")
+        return {450, 1500};
     if (k == "zstd") {
-        if (lv < 0) return {600, 1800};
-        if (lv <= 3) return {320, 1100};
-        if (lv <= 9) return {90, 1100};
-        if (lv <= 15) return {30, 1100};
-        if (lv <= 19) return {7, 1000};
+        if (lv < 0)
+            return {600, 1800};
+        if (lv <= 3)
+            return {320, 1100};
+        if (lv <= 9)
+            return {90, 1100};
+        if (lv <= 15)
+            return {30, 1100};
+        if (lv <= 19)
+            return {7, 1000};
         return {3, 900};
     }
-    if (k == "deflate") return lv <= 6 ? SpeedModel{110, 650} : lv <= 9 ? SpeedModel{35, 650} : SpeedModel{9, 650};
-    if (k == "deflate64") return lv <= 3 ? SpeedModel{130, 380} : lv <= 6 ? SpeedModel{45, 380} : SpeedModel{15, 380};
-    if (k == "zopfli") return {0.35 * 15.0 / static_cast<double>(std::max<std::int64_t>(1, lv)), 650};
-    if (k == "lzfse") return {35, 400};
-    if (k == "brotli") return lv <= 4 ? SpeedModel{120, 400} : lv <= 9 ? SpeedModel{18, 420} : SpeedModel{1, 400};
+    if (k == "deflate")
+        return lv <= 6 ? SpeedModel{110, 650} : lv <= 9 ? SpeedModel{35, 650} : SpeedModel{9, 650};
+    if (k == "deflate64")
+        return lv <= 3 ? SpeedModel{130, 380} : lv <= 6 ? SpeedModel{45, 380} : SpeedModel{15, 380};
+    if (k == "zopfli")
+        return {0.35 * 15.0 / static_cast<double>(std::max<std::int64_t>(1, lv)), 650};
+    if (k == "lzfse")
+        return {35, 400};
+    if (k == "brotli")
+        return lv <= 4 ? SpeedModel{120, 400} : lv <= 9 ? SpeedModel{18, 420} : SpeedModel{1, 400};
     if (k == "lzma2" || k == "lzma")
         return lv <= 3 ? SpeedModel{18, 90} : lv <= 6 ? SpeedModel{3.5, 100} : SpeedModel{2.5, 100};
-    if (k == "bzip2") return {15, 45};
-    if (k == "bsc") return {22, 28};
-    if (k == "ppmd") return {9, 8};
+    if (k == "bzip2")
+        return {15, 45};
+    if (k == "bsc")
+        return {22, 28};
+    if (k == "ppmd")
+        return {9, 8};
     if (k == "kanzi") {
-        if (lv == 0) return {2000, 4000};
-        if (lv <= 2) return {250, 600};
-        if (lv <= 4) return {40, 260};
-        if (lv == 5) return {18, 90};
-        if (lv == 6) return {12, 30};
-        if (lv == 7) return {4.5, 12};
-        if (lv == 8) return {1.4, 2.5};
+        if (lv == 0)
+            return {2000, 4000};
+        if (lv <= 2)
+            return {250, 600};
+        if (lv <= 4)
+            return {40, 260};
+        if (lv == 5)
+            return {18, 90};
+        if (lv == 6)
+            return {12, 30};
+        if (lv == 7)
+            return {4.5, 12};
+        if (lv == 8)
+            return {1.4, 2.5};
         return {0.9, 1.5};
     }
     if (k == "zpaq") {
-        if (lv <= 2) return {1.5, 25};
-        if (lv == 3) return {0.5, 6};
-        if (lv == 4) return {0.25, 0.25};
+        if (lv <= 2)
+            return {1.5, 25};
+        if (lv == 3)
+            return {0.5, 6};
+        if (lv == 4)
+            return {0.25, 0.25};
         return {0.07, 0.07};
     }
     return {50, 200};
@@ -67,20 +93,38 @@ SpeedModel modeled_speed(std::string_view k, const ParamValues& p) {
 
 double typical_size_factor(std::string_view k, const ParamValues& p) {
     const std::int64_t lv = p.empty() ? 0 : p[0];
-    if (k == "store") return 3.0;
-    if (k == "lz4") return lv >= 3 ? 1.25 : 1.45;
-    if (k == "snappy") return 1.5;
-    if (k == "deflate") return 1.12;
-    if (k == "deflate64" || k == "lzfse") return 1.10;
-    if (k == "zopfli") return 1.07;
-    if (k == "zstd") return lv <= 3 ? 1.08 : lv <= 9 ? 1.0 : lv <= 19 ? 0.93 : 0.9;
-    if (k == "brotli") return lv <= 4 ? 1.05 : lv <= 9 ? 0.95 : 0.88;
-    if (k == "lzma2" || k == "lzma") return lv <= 3 ? 0.92 : 0.86;
-    if (k == "bzip2") return 0.92;
-    if (k == "bsc" || k == "ppmd") return 0.8;
+    if (k == "store")
+        return 3.0;
+    if (k == "lz4")
+        return lv >= 3 ? 1.25 : 1.45;
+    if (k == "snappy")
+        return 1.5;
+    if (k == "deflate")
+        return 1.12;
+    if (k == "deflate64" || k == "lzfse")
+        return 1.10;
+    if (k == "zopfli")
+        return 1.07;
+    if (k == "zstd")
+        return lv <= 3 ? 1.08 : lv <= 9 ? 1.0 : lv <= 19 ? 0.93 : 0.9;
+    if (k == "brotli")
+        return lv <= 4 ? 1.05 : lv <= 9 ? 0.95 : 0.88;
+    if (k == "lzma2" || k == "lzma")
+        return lv <= 3 ? 0.92 : 0.86;
+    if (k == "bzip2")
+        return 0.92;
+    if (k == "bsc" || k == "ppmd")
+        return 0.8;
     if (k == "kanzi")
-        return lv == 0 ? 3.0 : lv <= 2 ? 1.25 : lv <= 4 ? 1.05 : lv <= 6 ? 0.85 : lv == 7 ? 0.79 : lv == 8 ? 0.74 : 0.72;
-    if (k == "zpaq") return lv <= 2 ? 1.0 : lv == 3 ? 0.9 : 0.74;
+        return lv == 0   ? 3.0
+               : lv <= 2 ? 1.25
+               : lv <= 4 ? 1.05
+               : lv <= 6 ? 0.85
+               : lv == 7 ? 0.79
+               : lv == 8 ? 0.74
+                         : 0.72;
+    if (k == "zpaq")
+        return lv <= 2 ? 1.0 : lv == 3 ? 0.9 : 0.74;
     return 1.0;
 }
 
@@ -96,9 +140,12 @@ std::uint64_t varint_len(std::uint64_t v) {
 }
 
 std::string size_text(std::uint64_t b) {
-    if (b >= (1ull << 30)) return std::format("{:.1f} GiB", static_cast<double>(b) / (1ull << 30));
-    if (b >= (1ull << 20)) return std::format("{:.1f} MiB", static_cast<double>(b) / (1ull << 20));
-    if (b >= 1024) return std::format("{:.1f} KiB", static_cast<double>(b) / 1024);
+    if (b >= (1ull << 30))
+        return std::format("{:.1f} GiB", static_cast<double>(b) / (1ull << 30));
+    if (b >= (1ull << 20))
+        return std::format("{:.1f} MiB", static_cast<double>(b) / (1ull << 20));
+    if (b >= 1024)
+        return std::format("{:.1f} KiB", static_cast<double>(b) / 1024);
     return std::format("{} B", b);
 }
 
@@ -106,8 +153,10 @@ std::string describe_method(const MethodInfo& info, const ParamValues& p) {
     std::string s(info.key);
     std::string args;
     for (std::size_t i = 0; i < info.params.size() && i < p.size(); ++i) {
-        if (!info.params[i].stored) continue;
-        if (!args.empty()) args += ",";
+        if (!info.params[i].stored)
+            continue;
+        if (!args.empty())
+            args += ",";
         args += std::format("{}={}", info.params[i].key, p[i]);
     }
     return args.empty() ? s : s + "(" + args + ")";
@@ -124,46 +173,60 @@ Stage stage_for(const MethodInfo& info, const ParamValues& p, std::uint64_t raw_
 // Content-group preference: the order in which codecs are tried and kept
 // when max_candidates truncates the list.
 std::span<const std::string_view> preference(std::string_view lane) {
-    static constexpr std::string_view text[] = {"ppmd",    "bsc",       "lzma2",  "lzma",   "kanzi",
-                                                "brotli",  "zstd",      "bzip2",  "zpaq",   "zopfli",
-                                                "deflate64", "deflate", "lzfse",  "lz4",    "snappy"};
-    static constexpr std::string_view exe[] = {"lzma2",   "lzma",      "zstd",   "brotli", "bsc",
-                                               "kanzi",   "zpaq",      "zopfli", "deflate64", "deflate",
-                                               "lzfse",   "lz4",       "snappy", "ppmd",   "bzip2"};
-    static constexpr std::string_view packed[] = {"lz4",     "zstd",   "snappy", "lzfse",     "deflate",
-                                                  "deflate64", "brotli", "lzma2", "lzma",     "bzip2",
-                                                  "bsc",     "ppmd",   "kanzi",  "zpaq",      "zopfli"};
-    static constexpr std::string_view general[] = {"lzma2",   "lzma",      "zstd",   "bsc",    "ppmd",
-                                                   "kanzi",   "brotli",    "zpaq",   "bzip2",  "zopfli",
-                                                   "deflate64", "deflate", "lzfse",  "lz4",    "snappy"};
-    if (lane == "text") return text;
-    if (lane == "executable" || lane == "object") return exe;
-    if (lane == "compressed") return packed;
+    static constexpr std::string_view text[] = {"ppmd",      "bsc",     "lzma2", "lzma", "kanzi",
+                                                "brotli",    "zstd",    "bzip2", "zpaq", "zopfli",
+                                                "deflate64", "deflate", "lzfse", "lz4",  "snappy"};
+    static constexpr std::string_view exe[] = {"lzma2", "lzma", "zstd",   "brotli",    "bsc",
+                                               "kanzi", "zpaq", "zopfli", "deflate64", "deflate",
+                                               "lzfse", "lz4",  "snappy", "ppmd",      "bzip2"};
+    static constexpr std::string_view packed[] = {"lz4",       "zstd",   "snappy", "lzfse", "deflate",
+                                                  "deflate64", "brotli", "lzma2",  "lzma",  "bzip2",
+                                                  "bsc",       "ppmd",   "kanzi",  "zpaq",  "zopfli"};
+    static constexpr std::string_view general[] = {"lzma2",     "lzma",    "zstd",  "bsc",   "ppmd",
+                                                   "kanzi",     "brotli",  "zpaq",  "bzip2", "zopfli",
+                                                   "deflate64", "deflate", "lzfse", "lz4",   "snappy"};
+    if (lane == "text")
+        return text;
+    if (lane == "executable" || lane == "object")
+        return exe;
+    if (lane == "compressed")
+        return packed;
     return general;
 }
 
-bool is_level_key(std::string_view k) { return k == "level" || k == "quality" || k == "preset" || k == "order"; }
+bool is_level_key(std::string_view k) {
+    return k == "level" || k == "quality" || k == "preset" || k == "order";
+}
 
 bool size_leaning(const OptimizerConfig& c) {
     using O = config::Objective;
-    if (c.objective == O::minimize_size) return true;
+    if (c.objective == O::minimize_size)
+        return true;
     if (c.objective == O::custom)
-        return c.weights.size >= c.weights.compression_speed + c.weights.decompression_speed + c.weights.memory;
+        return c.weights.size >=
+               c.weights.compression_speed + c.weights.decompression_speed + c.weights.memory;
     return false;
 }
 
 double cost(const OptimizerConfig& c, double payload, double enc_s, double dec_s, double mem) {
     using O = config::Objective;
     switch (c.objective) {
-    case O::minimize_size: return payload + dec_s * 1e-3;
-    case O::minimize_memory: return std::ceil(mem / (1 << 20)) * 1e15 + payload;
-    case O::balanced: return payload / 10e6 + 0.5 * enc_s + dec_s;
-    case O::maximize_speed: return payload / 500e6 + enc_s + 0.2 * dec_s;
-    case O::fast_extraction: return payload / 100e6 + 0.05 * enc_s + dec_s;
-    case O::constrained_size: return enc_s + dec_s;
+    case O::minimize_size:
+        return payload + dec_s * 1e-3;
+    case O::minimize_memory:
+        return std::ceil(mem / (1 << 20)) * 1e15 + payload;
+    case O::balanced:
+        return payload / 10e6 + 0.5 * enc_s + dec_s;
+    case O::maximize_speed:
+        return payload / 500e6 + enc_s + 0.2 * dec_s;
+    case O::fast_extraction:
+        return payload / 100e6 + 0.05 * enc_s + dec_s;
+    case O::constrained_size:
+        return enc_s + dec_s;
     case O::custom: {
         const auto& w = c.weights;
-        const double sum = std::max(1.0, static_cast<double>(w.size + w.compression_speed + w.decompression_speed + w.memory));
+        const double sum = std::max(
+            1.0, static_cast<double>(w.size + w.compression_speed + w.decompression_speed + w.memory));
         return (w.size * payload / 10e6 + w.compression_speed * enc_s + w.decompression_speed * dec_s +
                 w.memory * mem / static_cast<double>(64u << 20)) /
                sum;
@@ -185,7 +248,8 @@ struct Trial {
 
 std::vector<StageSpec> stage_specs(const Trial& t) {
     std::vector<StageSpec> v;
-    if (t.filter) v.push_back({t.filter->block, t.filter_params});
+    if (t.filter)
+        v.push_back({t.filter->block, t.filter_params});
     v.push_back({t.method->block, t.params});
     return v;
 }
@@ -206,29 +270,38 @@ struct FilterChoice {
 //   identification recommends "delta" (PCM audio, bitmaps, arrays);
 // - RLE when at least half the bytes repeat their predecessor (tried only
 //   before context-model and BWT codecs; LZ matches cover runs already).
-std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hint, const OptimizerConfig& cfg) {
+std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hint,
+                                       const OptimizerConfig& cfg) {
     std::vector<FilterChoice> out;
     auto enabled = [&](std::string_view key) -> const OptimizerConfig::Candidate* {
         for (const auto& f : cfg.filters)
-            if (f.method->info.key == key) return &f;
+            if (f.method->info.key == key)
+                return &f;
         return nullptr;
     };
     std::uint64_t total = 0;
-    for (const auto& [k, n] : hint.formats) total += n;
+    for (const auto& [k, n] : hint.formats)
+        total += n;
     std::vector<std::pair<std::uint64_t, std::string>> machine;
     for (const auto& [k, n] : hint.filters)
-        if (k.starts_with("bcj-") && enabled(k) && n * 4 >= total) machine.emplace_back(n, k);
-    std::sort(machine.begin(), machine.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+        if (k.starts_with("bcj-") && enabled(k) && n * 4 >= total)
+            machine.emplace_back(n, k);
+    std::sort(machine.begin(), machine.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first > b.first : a.second < b.second;
+    });
     for (std::size_t i = 0; i < machine.size() && out.size() < 2; ++i) {
         const auto* f = enabled(machine[i].second);
-        out.push_back({f->method, f->params,
-                       std::format("identification found {:.0f}% of the block is {} machine code",
-                                   total ? 100.0 * static_cast<double>(machine[i].first) / static_cast<double>(total) : 0.0,
-                                   machine[i].second.substr(4))});
+        out.push_back(
+            {f->method, f->params,
+             std::format("identification found {:.0f}% of the block is {} machine code",
+                         total ? 100.0 * static_cast<double>(machine[i].first) / static_cast<double>(total)
+                               : 0.0,
+                         machine[i].second.substr(4))});
     }
 
     const ByteSpan slice = ByteSpan(sample).first(std::min<std::size_t>(sample.size(), 256u << 10));
-    if (slice.size() < 4096) return out;
+    if (slice.size() < 4096)
+        return out;
     const bool recommended = hint.filters.contains("delta");
     if (recommended || (hint.lane != "text" && hint.lane != "compressed")) {
         const double h0 = analysis::entropy(slice);
@@ -239,51 +312,63 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
         std::vector<Scored> scored;
         auto consider = [&](std::string_view key, std::initializer_list<std::int64_t> widths) {
             const auto* f = enabled(key);
-            if (!f) return;
+            if (!f)
+                return;
             std::optional<Scored> best;
             for (const std::int64_t w : widths) {
                 ParamValues p = f->params;
                 p[0] = w;
-                if (!f->method->block->check_params(p)) continue;
+                if (!f->method->block->check_params(p))
+                    continue;
                 auto enc = f->method->block->encode(slice, p, {});
-                if (!enc) continue;
+                if (!enc)
+                    continue;
                 double h = 0;
                 if (key == "byte-shuffle") {
                     const std::size_t plane = enc->size() / static_cast<std::size_t>(w);
                     for (std::int64_t k = 0; k < w; ++k)
-                        h += analysis::entropy(ByteSpan(*enc).subspan(static_cast<std::size_t>(k) * plane, plane));
+                        h += analysis::entropy(
+                            ByteSpan(*enc).subspan(static_cast<std::size_t>(k) * plane, plane));
                     h /= static_cast<double>(w);
                 } else {
                     h = analysis::entropy(*enc);
                 }
                 if (!best || h0 - h > best->gain)
-                    best = Scored{h0 - h, {f->method, p,
-                                          std::format("{:.2f} bits/byte of order-0 entropy instead of {:.2f}", h, h0)}};
+                    best =
+                        Scored{h0 - h,
+                               {f->method, p,
+                                std::format("{:.2f} bits/byte of order-0 entropy instead of {:.2f}", h, h0)}};
             }
-            if (best && best->gain >= 0.3) scored.push_back(std::move(*best));
+            if (best && best->gain >= 0.3)
+                scored.push_back(std::move(*best));
         };
         consider("delta", {1, 2, 3, 4, 8});
         consider("xor-delta", {4, 8, 16});
         consider("int-delta", {2, 4, 8});
         consider("delta-of-delta", {1, 2, 4, 8});
         consider("byte-shuffle", {2, 4, 8});
-        std::stable_sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.gain > b.gain; });
-        for (std::size_t i = 0; i < scored.size() && i < 2 && out.size() < 3; ++i) out.push_back(std::move(scored[i].c));
+        std::stable_sort(scored.begin(), scored.end(),
+                         [](const Scored& a, const Scored& b) { return a.gain > b.gain; });
+        for (std::size_t i = 0; i < scored.size() && i < 2 && out.size() < 3; ++i)
+            out.push_back(std::move(scored[i].c));
     }
     if (const auto* f = enabled("rle"); f && out.size() < 3) {
         std::size_t repeats = 0;
-        for (std::size_t i = 1; i < slice.size(); ++i) repeats += slice[i] == slice[i - 1];
+        for (std::size_t i = 1; i < slice.size(); ++i)
+            repeats += slice[i] == slice[i - 1];
         if (repeats * 2 >= slice.size())
-            out.push_back({f->method, f->params,
-                           std::format("{:.0f}% of the bytes repeat their predecessor",
-                                       100.0 * static_cast<double>(repeats) / static_cast<double>(slice.size()))});
+            out.push_back(
+                {f->method, f->params,
+                 std::format("{:.0f}% of the bytes repeat their predecessor",
+                             100.0 * static_cast<double>(repeats) / static_cast<double>(slice.size()))});
     }
     return out;
 }
 
 Bytes make_sample(const Bytes& raw) {
     constexpr std::size_t kSlice = 256u << 10, kSlices = 4;
-    if (raw.size() <= kSlice * kSlices) return raw;
+    if (raw.size() <= kSlice * kSlices)
+        return raw;
     Bytes s;
     s.reserve(kSlice * kSlices);
     for (std::size_t i = 0; i < kSlices; ++i) {
@@ -302,7 +387,8 @@ Status verify_encoded(const Bytes& raw, const EncodedBlock& eb, const BlockConte
     d.dependencies.assign(ctx.dependencies.size(), 0);
     Bytes check(raw.size());
     PACKER_TRY_STATUS(decode_block(eb.payload, d, check, ctx));
-    if (check != raw) return make_error(ErrorCode::verification_failed, "decoded block differs from the input");
+    if (check != raw)
+        return make_error(ErrorCode::verification_failed, "decoded block differs from the input");
     return {};
 }
 
@@ -313,13 +399,18 @@ std::string summarize_formats(const std::map<std::string, std::uint64_t>& f) {
         v.emplace_back(n, k);
         total += n;
     }
-    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first > b.first : a.second < b.second;
+    });
     std::string s;
     for (std::size_t i = 0; i < v.size() && i < 3; ++i) {
-        if (!s.empty()) s += ", ";
-        s += std::format("{} {:.0f}%", v[i].second, total ? 100.0 * static_cast<double>(v[i].first) / static_cast<double>(total) : 0.0);
+        if (!s.empty())
+            s += ", ";
+        s += std::format("{} {:.0f}%", v[i].second,
+                         total ? 100.0 * static_cast<double>(v[i].first) / static_cast<double>(total) : 0.0);
     }
-    if (v.size() > 3) s += std::format(", {} more", v.size() - 3);
+    if (v.size() > 3)
+        s += std::format(", {} more", v.size() - 3);
     return s;
 }
 
@@ -336,7 +427,8 @@ std::uint64_t block_overhead(const std::vector<Stage>& stages, std::uint64_t raw
                              std::uint64_t decode_memory, std::span<const std::uint64_t> dependencies) {
     std::uint64_t desc = 5 + varint_len(payload) + varint_len(raw_size) + varint_len(decode_memory) + 8 +
                          varint_len(stages.size()) + varint_len(dependencies.size());
-    for (const auto dep : dependencies) desc += varint_len(dep);
+    for (const auto dep : dependencies)
+        desc += varint_len(dep);
     for (const auto& st : stages)
         desc += varint_len(st.method.id) + varint_len(st.method.version) + varint_len(st.params.size()) +
                 st.params.size() + varint_len(st.input_size);
@@ -347,14 +439,17 @@ std::string describe_stages(const std::vector<Stage>& stages) {
     std::string s;
     const auto& reg = Registry::instance();
     for (const auto& st : stages) {
-        if (!s.empty()) s += " + ";
+        if (!s.empty())
+            s += " + ";
         const auto* e = reg.find(st.method.id);
         if (!e) {
             s += std::to_string(st.method.id);
             continue;
         }
-        if (auto p = parse_params(e->info, st.params); p && e->block) s += describe_method(e->info, *p);
-        else s += std::string(e->info.key);
+        if (auto p = parse_params(e->info, st.params); p && e->block)
+            s += describe_method(e->info, *p);
+        else
+            s += std::string(e->info.key);
     }
     return s;
 }
@@ -368,11 +463,15 @@ BlockHint route_for(const config::Profile& p, const analysis::Classification& c,
         h.lane = (group.empty() ? "" : "solid " + group + ", ") +
                  std::format("rule {} ({} -> {})", *pol.method + 1, r.pattern, r.action);
         h.rule = r.pattern;
-        if (m == "store") h.force_store = true;
-        else h.force_codec = m.substr(6);
+        if (m == "store")
+            h.force_store = true;
+        else
+            h.force_codec = m.substr(6);
         return h;
     }
-    h.lane = !group.empty() ? "solid " + group : p.solid.group_by_type ? std::string(analysis::content_group(c)) : "all";
+    h.lane = !group.empty()          ? "solid " + group
+             : p.solid.group_by_type ? std::string(analysis::content_group(c))
+                                     : "all";
     return h;
 }
 
@@ -386,14 +485,16 @@ std::vector<const StreamTransform*> stream_transform_candidates(const config::Pr
                                                                 const analysis::Classification& c,
                                                                 std::string_view path, std::uint64_t size) {
     std::vector<const StreamTransform*> out;
-    if (size < kMinTransformInput || size > kMaxTransformInput || p.resources.max_nesting_depth == 0) return out;
-    if (const auto d = resolve_policy(p, {path, &c}).depth_limit(p); d && *d == 0) return out;
+    if (size < kMinTransformInput || size > kMaxTransformInput || p.resources.max_nesting_depth == 0)
+        return out;
+    if (const auto d = resolve_policy(p, {path, &c}).depth_limit(p); d && *d == 0)
+        return out;
     const auto& reg = Registry::instance();
     for (const auto& rec : c.recommended_transforms) {
         const std::string_view key = analysis::transform_method(rec);
         const MethodEntry* e = reg.find(key);
-        if (e && e->transform && e->availability == Availability::available && config::method_enabled(p, key) &&
-            std::find(out.begin(), out.end(), e->transform) == out.end())
+        if (e && e->transform && e->availability == Availability::available &&
+            config::method_enabled(p, key) && std::find(out.begin(), out.end(), e->transform) == out.end())
             out.push_back(e->transform);
     }
     return out;
@@ -439,12 +540,14 @@ OptimizerConfig make_optimizer_config(const config::Profile& p, bool determinist
     c.dictionary_effort = p.dictionaries.training_effort;
     c.deterministic = deterministic;
     if (!deterministic && o.time_budget_seconds)
-        c.soft_deadline = start + std::chrono::milliseconds(static_cast<std::int64_t>(o.time_budget_seconds) * 800);
+        c.soft_deadline =
+            start + std::chrono::milliseconds(static_cast<std::int64_t>(o.time_budget_seconds) * 800);
     return c;
 }
 
 bool soft_deadline_passed(const OptimizerConfig& cfg) noexcept {
-    if (cfg.deterministic || !cfg.soft_deadline) return false;
+    if (cfg.deterministic || !cfg.soft_deadline)
+        return false;
     const auto paused = cfg.progress ? cfg.progress->paused_duration() : std::chrono::nanoseconds{0};
     return Clock::now() - paused >= *cfg.soft_deadline;
 }
@@ -452,20 +555,26 @@ bool soft_deadline_passed(const OptimizerConfig& cfg) noexcept {
 std::string objective_formula(const OptimizerConfig& c) {
     using O = config::Objective;
     switch (c.objective) {
-    case O::minimize_size: return "smallest stored size (ties: faster decoding)";
-    case O::minimize_memory: return "least decoder memory, then smallest size";
+    case O::minimize_size:
+        return "smallest stored size (ties: faster decoding)";
+    case O::minimize_memory:
+        return "least decoder memory, then smallest size";
     case O::balanced:
-        return "size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the "
+        return "size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x "
+               "the "
                "smallest candidate modeled at 20 MB/s or faster ranks last";
-    case O::maximize_speed: return "size/(500 MB/s) + compression time + 0.2 x decompression time";
-    case O::fast_extraction: return "size/(100 MB/s) + 0.05 x compression time + decompression time";
+    case O::maximize_speed:
+        return "size/(500 MB/s) + compression time + 0.2 x decompression time";
+    case O::fast_extraction:
+        return "size/(100 MB/s) + 0.05 x compression time + decompression time";
     case O::constrained_size:
         return std::format("least compression + decompression time with ratio <= {:.3f}; otherwise smallest",
                            c.target_ratio.value_or(1.0));
     case O::custom:
-        return std::format("weights size {} (per 10 MB/s), compression time {}, decompression time {}, memory {} (per "
-                           "64 MiB)",
-                           c.weights.size, c.weights.compression_speed, c.weights.decompression_speed, c.weights.memory);
+        return std::format(
+            "weights size {} (per 10 MB/s), compression time {}, decompression time {}, memory {} (per "
+            "64 MiB)",
+            c.weights.size, c.weights.compression_speed, c.weights.decompression_speed, c.weights.memory);
     }
     return {};
 }
@@ -485,7 +594,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     BlockContext dict_ctx = ctx;
     const ByteSpan dict_bytes = hint.dictionary ? ByteSpan(*hint.dictionary->content) : ByteSpan();
     const std::uint64_t dict_stream = hint.dictionary ? hint.dictionary->stream : 0;
-    if (hint.dictionary) dict_ctx.dependencies = std::span(&dict_bytes, 1);
+    if (hint.dictionary)
+        dict_ctx.dependencies = std::span(&dict_bytes, 1);
     auto ctx_for = [&](const Trial& t) -> const BlockContext& { return t.dict ? dict_ctx : ctx; };
     auto deps_of = [&](const Trial& t) {
         return t.dict ? std::span<const std::uint64_t>(&dict_stream, 1) : std::span<const std::uint64_t>();
@@ -496,8 +606,10 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     std::vector<CandidateResult> filtered;
 
     auto record = [&] {
-        for (auto& f : filtered) d.candidates.push_back(std::move(f));
-        for (auto& t : trials) d.candidates.push_back(std::move(t.r));
+        for (auto& f : filtered)
+            d.candidates.push_back(std::move(f));
+        for (auto& t : trials)
+            d.candidates.push_back(std::move(t.r));
         filtered.clear();
         trials.clear();
     };
@@ -508,20 +620,25 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         record();
         out.stored_raw = true;
         d.chosen = describe_stages(eb.stages);
-        d.stored_cost = eb.payload.size() + block_overhead(eb.stages, raw.size(), eb.payload.size(), eb.decode_memory);
+        d.stored_cost =
+            eb.payload.size() + block_overhead(eb.stages, raw.size(), eb.payload.size(), eb.decode_memory);
         d.reason = std::move(reason);
         out.block = std::move(eb);
         return std::move(out);
     };
     auto deadline_passed = [&] {
-        if (cfg.deterministic) return false;
-        if (soft_deadline_passed(cfg)) return true;
+        if (cfg.deterministic)
+            return false;
+        if (soft_deadline_passed(cfg))
+            return true;
         const auto now = Clock::now();
-        return cfg.candidate_deadline_ms != 0 && now - t0 >= std::chrono::milliseconds(cfg.candidate_deadline_ms);
+        return cfg.candidate_deadline_ms != 0 &&
+               now - t0 >= std::chrono::milliseconds(cfg.candidate_deadline_ms);
     };
     auto estimate = [&](Trial& t) {
         std::vector<Stage> stages;
-        if (t.filter) stages.push_back(stage_for(t.filter->info, t.filter_params, raw.size()));
+        if (t.filter)
+            stages.push_back(stage_for(t.filter->info, t.filter_params, raw.size()));
         stages.push_back(stage_for(t.method->info, t.params, raw.size()));
         t.r.stored_cost = static_cast<std::uint64_t>(t.estimated_payload) +
                           block_overhead(stages, raw.size(), static_cast<std::uint64_t>(t.estimated_payload),
@@ -537,18 +654,21 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     auto reference_cost = [&]() -> std::optional<std::uint64_t> {
         std::optional<std::uint64_t> s;
         for (const auto& t : trials)
-            if (t.r.stage != "failed" && is_reference(t) && (!s || t.r.stored_cost < *s)) s = t.r.stored_cost;
+            if (t.r.stage != "failed" && is_reference(t) && (!s || t.r.stored_cost < *s))
+                s = t.r.stored_cost;
         return s;
     };
     auto over_guard = [&](const Trial& t) {
-        if (!size_guard) return false;
+        if (!size_guard)
+            return false;
         const auto s = reference_cost();
         return s && static_cast<double>(t.r.stored_cost) > 1.10 * static_cast<double>(*s);
     };
     // Rank: lower is better. constrained_size prefers candidates meeting the target.
     auto rank = [&](const Trial& t) {
         if (cfg.objective == config::Objective::constrained_size) {
-            const bool meets = t.estimated_payload <= cfg.target_ratio.value_or(1.0) * static_cast<double>(raw.size());
+            const bool meets =
+                t.estimated_payload <= cfg.target_ratio.value_or(1.0) * static_cast<double>(raw.size());
             return std::pair<int, double>{meets ? 0 : 1, meets ? t.r.score : t.estimated_payload};
         }
         return std::pair<int, double>{over_guard(t) ? 1 : 0, t.r.score};
@@ -561,29 +681,33 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         if (e->info.key == "zstd" && params.size() >= 2 && params[1] >= 18 && raw.size() <= (256u << 10)) {
             params[1] = 0;
         } else if (e->info.key == "brotli" && params.size() >= 2 && params[1] > 22) {
-            const std::int64_t fit = raw.size() <= (1ull << 22)
-                                         ? 22
-                                         : static_cast<std::int64_t>(std::bit_width(raw.size() - 1));
-            if (fit < params[1]) params[1] = fit;
-        } else if (e->info.key == "ppmd" && params.size() >= 2 && params[1] > 16 && raw.size() <= (4u << 20)) {
+            const std::int64_t fit =
+                raw.size() <= (1ull << 22) ? 22 : static_cast<std::int64_t>(std::bit_width(raw.size() - 1));
+            if (fit < params[1])
+                params[1] = fit;
+        } else if (e->info.key == "ppmd" && params.size() >= 2 && params[1] > 16 &&
+                   raw.size() <= (4u << 20)) {
             params[1] = 16;
         }
         CandidateResult r;
-        const std::string prefix = filter ? describe_method(filter->method->info, filter->params) + " + " : "";
+        const std::string prefix =
+            filter ? describe_method(filter->method->info, filter->params) + " + " : "";
         r.method = prefix + describe_method(e->info, params);
         r.stage = "filtered";
         if (cfg.max_dictionary) {
             const std::uint64_t before = m.dictionary_size(params, raw.size());
             auto q = m.limit_dictionary(params, raw.size(), cfg.max_dictionary);
             if (!q) {
-                r.note = std::format("dictionary {} exceeds the {} limit", size_text(before), size_text(cfg.max_dictionary));
+                r.note = std::format("dictionary {} exceeds the {} limit", size_text(before),
+                                     size_text(cfg.max_dictionary));
                 filtered.push_back(std::move(r));
                 return std::nullopt;
             }
             if (*q != params) {
                 params = std::move(*q);
-                note += (note.empty() ? "" : "; ") + std::format("dictionary limited from {} to {}", size_text(before),
-                                                                 size_text(m.dictionary_size(params, raw.size())));
+                note += (note.empty() ? "" : "; ") +
+                        std::format("dictionary limited from {} to {}", size_text(before),
+                                    size_text(m.dictionary_size(params, raw.size())));
                 r.method = prefix + describe_method(e->info, params);
             }
         }
@@ -600,7 +724,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             }
         r.decode_memory = m.decode_memory(params, raw.size());
         if (filter)
-            r.decode_memory = std::max(r.decode_memory, filter->method->block->decode_memory(filter->params, raw.size()));
+            r.decode_memory =
+                std::max(r.decode_memory, filter->method->block->decode_memory(filter->params, raw.size()));
         if (cfg.max_decode_memory && r.decode_memory > cfg.max_decode_memory) {
             r.note = std::format("decoder memory {} exceeds the {} limit", size_text(r.decode_memory),
                                  size_text(cfg.max_decode_memory));
@@ -627,10 +752,12 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         t.r = std::move(r);
         // Heuristic size until measured: zstd-like ratio of 1/3 scaled per codec.
         double factor = typical_size_factor(e->info.key, t.params);
-        const bool context_model =
-            e->info.key == "ppmd" || e->info.key == "bsc" || (e->info.key == "kanzi" && !t.params.empty() && t.params[0] >= 6);
-        if (context_model && hint.lane == "text") factor *= 0.9;
-        if (context_model && hint.lane == "executable") factor *= 1.15;
+        const bool context_model = e->info.key == "ppmd" || e->info.key == "bsc" ||
+                                   (e->info.key == "kanzi" && !t.params.empty() && t.params[0] >= 6);
+        if (context_model && hint.lane == "text")
+            factor *= 0.9;
+        if (context_model && hint.lane == "executable")
+            factor *= 1.15;
         t.estimated_payload = static_cast<double>(raw.size()) / 3.0 * factor;
         estimate(t);
         return t;
@@ -639,32 +766,36 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     // base; the decoder holds the dependency besides its own memory.
     const bool delta = hint.dictionary && hint.dictionary->delta;
     auto with_dictionary = [&](Trial t) -> std::optional<Trial> {
-        if (cfg.max_decode_memory && t.r.decode_memory + dict_bytes.size() > cfg.max_decode_memory) return std::nullopt;
+        if (cfg.max_decode_memory && t.r.decode_memory + dict_bytes.size() > cfg.max_decode_memory)
+            return std::nullopt;
         t.dict = true;
         std::string note;
         if (delta || t.method->info.key == "brotli") {
             const BlockMethod& m = *t.method->block;
             ParamValues q = m.reach_dependency(t.params, raw.size(), dict_bytes.size());
             if (q != t.params &&
-                (!cfg.max_dictionary || m.dictionary_size(q, raw.size() + dict_bytes.size()) <= cfg.max_dictionary)) {
+                (!cfg.max_dictionary ||
+                 m.dictionary_size(q, raw.size() + dict_bytes.size()) <= cfg.max_dictionary)) {
                 const std::uint64_t mem = m.decode_memory(q, raw.size());
                 if (!cfg.max_decode_memory || mem + dict_bytes.size() <= cfg.max_decode_memory) {
                     t.params = std::move(q);
                     t.r.decode_memory = mem;
                     t.r.method = describe_method(t.method->info, t.params);
-                    if (delta) note = "; window widened to reach it";
+                    if (delta)
+                        note = "; window widened to reach it";
                 }
             }
         }
         t.r.method += delta ? " + delta base" : " + dictionary";
         t.r.note += (t.r.note.empty() ? "" : "; ") +
-                    std::format("reads the {} (stream {}, {}){}", delta ? "delta base" : "lane dictionary", dict_stream,
-                                size_text(dict_bytes.size()), note);
+                    std::format("reads the {} (stream {}, {}){}", delta ? "delta base" : "lane dictionary",
+                                dict_stream, size_text(dict_bytes.size()), note);
         estimate(t);
         return t;
     };
 
-    if (hint.force_store) return store("format rule '" + hint.rule + "' selects store");
+    if (hint.force_store)
+        return store("format rule '" + hint.rule + "' selects store");
 
     // Stage 3: candidate filtering.
     std::vector<OptimizerConfig::Candidate> base;
@@ -678,19 +809,23 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         auto pos = [&](const OptimizerConfig::Candidate& c) {
             return std::find(pref.begin(), pref.end(), c.method->info.key) - pref.begin();
         };
-        std::stable_sort(base.begin(), base.end(), [&](const auto& a, const auto& b) { return pos(a) < pos(b); });
+        std::stable_sort(base.begin(), base.end(),
+                         [&](const auto& a, const auto& b) { return pos(a) < pos(b); });
     }
     for (const auto& c : base)
-        if (auto t = admit(c.method, c.params, {})) trials.push_back(std::move(*t));
+        if (auto t = admit(c.method, c.params, {}))
+            trials.push_back(std::move(*t));
     // A delta block tries every admitted codec that can read its base, kept
     // below or not (the base is why the block exists).
     std::vector<Trial> readers;
     if (delta)
         for (const auto& t : trials)
-            if (t.method->info.raw_dictionary) readers.push_back(t);
+            if (t.method->info.raw_dictionary)
+                readers.push_back(t);
     // Keep the max_candidates most promising by modeled cost for the
     // objective (lane preference breaks ties; the sort is stable).
-    std::stable_sort(trials.begin(), trials.end(), [&](const Trial& a, const Trial& b) { return rank(a) < rank(b); });
+    std::stable_sort(trials.begin(), trials.end(),
+                     [&](const Trial& a, const Trial& b) { return rank(a) < rank(b); });
     while (trials.size() > cfg.max_candidates) {
         trials.back().r.stage = "filtered";
         trials.back().r.note = "beyond optimization.max_candidates (lower modeled score)";
@@ -698,16 +833,19 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         trials.pop_back();
     }
     if (trials.empty())
-        return store(base.empty() ? "no codec enabled" : "every enabled codec was excluded by a resource limit");
+        return store(base.empty() ? "no codec enabled"
+                                  : "every enabled codec was excluded by a resource limit");
     // Each kept codec that reads a raw dictionary is also tried with the
     // lane's (D-0035); filters never read dependencies, so codec-only.
     if (delta) {
         for (auto& t : readers)
-            if (auto v = with_dictionary(std::move(t))) trials.push_back(std::move(*v));
+            if (auto v = with_dictionary(std::move(t)))
+                trials.push_back(std::move(*v));
     } else if (hint.dictionary) {
         for (std::size_t i = 0, n = trials.size(); i < n; ++i)
             if (!trials[i].filter && trials[i].method->info.raw_dictionary)
-                if (auto v = with_dictionary(trials[i])) trials.push_back(std::move(*v));
+                if (auto v = with_dictionary(trials[i]))
+                    trials.push_back(std::move(*v));
     }
 
     // Stage 2: compressibility estimation.
@@ -720,23 +858,28 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         if (probe && probe->block) {
             auto pr = probe->block->encode(bytes, default_params(probe->info), ctx);
             if (pr && pr->size() * 100 >= bytes.size() * 99)
-                return store(std::format("incompressible: entropy {:.2f} bits/byte, fast probe saved {:.1f}%", d.entropy,
-                                         100.0 * (1.0 - static_cast<double>(pr->size()) / static_cast<double>(bytes.size()))));
+                return store(std::format(
+                    "incompressible: entropy {:.2f} bits/byte, fast probe saved {:.1f}%", d.entropy,
+                    100.0 * (1.0 - static_cast<double>(pr->size()) / static_cast<double>(bytes.size()))));
         }
     }
 
     // Stage 6 candidates are chosen from the sample before sampling starts:
     // trying a filter needs the codec's own sample size to compare with.
-    const std::vector<FilterChoice> filter_choices =
-        hint.force_codec.empty() && cfg.depth >= 1 ? pick_filters(sample, hint, cfg) : std::vector<FilterChoice>{};
+    const std::vector<FilterChoice> filter_choices = hint.force_codec.empty() && cfg.depth >= 1
+                                                         ? pick_filters(sample, hint, cfg)
+                                                         : std::vector<FilterChoice>{};
 
     // Runs trials, `concurrency` at a time; once a deadline passes no new
     // ones start (stage 4 and 5 are low-priority experiments).
     auto run = [&](std::vector<std::size_t> todo, auto&& fn) {
         for (std::size_t i = 0; i < todo.size();) {
-            if (stop.stop_requested()) return;
+            if (stop.stop_requested())
+                return;
             if (i > 0 && deadline_passed()) {
-                for (; i < todo.size(); ++i) trials[todo[i]].r.note += (trials[todo[i]].r.note.empty() ? "" : "; ") + std::string("not sampled: deadline");
+                for (; i < todo.size(); ++i)
+                    trials[todo[i]].r.note +=
+                        (trials[todo[i]].r.note.empty() ? "" : "; ") + std::string("not sampled: deadline");
                 return;
             }
             const std::size_t n = std::min<std::size_t>(cfg.concurrency, todo.size() - i);
@@ -746,7 +889,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 std::vector<std::future<void>> fs;
                 for (std::size_t k = 0; k < n; ++k)
                     fs.push_back(std::async(std::launch::async, [&fn, &t = trials[todo[i + k]]] { fn(t); }));
-                for (auto& f : fs) f.get();
+                for (auto& f : fs)
+                    f.get();
             }
             i += n;
         }
@@ -763,20 +907,24 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         t.r.stage = "sampled";
         t.estimated_payload = static_cast<double>(enc->payload.size()) / static_cast<double>(sample.size()) *
                               static_cast<double>(raw.size());
-        if (whole) t.full = std::move(*enc); // the sample is the block: reuse it
+        if (whole)
+            t.full = std::move(*enc); // the sample is the block: reuse it
         estimate(t);
     };
 
     // Stage 4: representative sampling.
     // With one candidate, sampling only serves parameter exploration
     // (depth >= 2) and block filters.
-    const bool want_sampling = cfg.depth >= 1 && (trials.size() > 1 || cfg.depth >= 2 || !filter_choices.empty());
+    const bool want_sampling =
+        cfg.depth >= 1 && (trials.size() > 1 || cfg.depth >= 2 || !filter_choices.empty());
     const bool sampling = want_sampling && !deadline_passed();
     if (want_sampling && !sampling)
-        for (auto& t : trials) t.r.note += (t.r.note.empty() ? "" : "; ") + std::string("not sampled: deadline");
+        for (auto& t : trials)
+            t.r.note += (t.r.note.empty() ? "" : "; ") + std::string("not sampled: deadline");
     if (sampling) {
         std::vector<std::size_t> todo(trials.size());
-        for (std::size_t i = 0; i < todo.size(); ++i) todo[i] = i;
+        for (std::size_t i = 0; i < todo.size(); ++i)
+            todo[i] = i;
         if (cfg.objective == config::Objective::constrained_size) {
             run(todo, sample_one);
         } else {
@@ -792,7 +940,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             // the size guard every reference candidate is sampled first as
             // well, and only sampled candidates within the guard set the bar.
             auto floor_of = [&](const Trial& t) {
-                return cost(cfg, 0.0, t.r.encode_seconds, t.r.decode_seconds, static_cast<double>(t.r.decode_memory));
+                return cost(cfg, 0.0, t.r.encode_seconds, t.r.decode_seconds,
+                            static_cast<double>(t.r.decode_memory));
             };
             const std::size_t k = whole ? 1 : cfg.max_full;
             std::stable_sort(todo.begin(), todo.end(),
@@ -802,13 +951,16 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 early[todo[i]] = i < k || (size_guard && is_reference(trials[todo[i]]));
             std::stable_partition(todo.begin(), todo.end(), [&](std::size_t i) { return early[i] != 0; });
             const std::size_t first = static_cast<std::size_t>(std::count(early.begin(), early.end(), 1));
-            std::stable_sort(todo.begin() + static_cast<std::ptrdiff_t>(first), todo.end(),
-                             [&](std::size_t a, std::size_t b) { return floor_of(trials[a]) < floor_of(trials[b]); });
+            std::stable_sort(
+                todo.begin() + static_cast<std::ptrdiff_t>(first), todo.end(),
+                [&](std::size_t a, std::size_t b) { return floor_of(trials[a]) < floor_of(trials[b]); });
             auto bar = [&]() -> std::optional<double> {
                 std::vector<double> s;
                 for (const auto& t : trials)
-                    if (t.r.stage == "sampled" && !over_guard(t)) s.push_back(t.r.score);
-                if (s.size() < k) return std::nullopt;
+                    if (t.r.stage == "sampled" && !over_guard(t))
+                        s.push_back(t.r.score);
+                if (s.size() < k)
+                    return std::nullopt;
                 std::nth_element(s.begin(), s.begin() + static_cast<std::ptrdiff_t>(k - 1), s.end());
                 return s[k - 1];
             };
@@ -817,7 +969,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             for (std::size_t i = first; i < todo.size() && !stop.stop_requested();) {
                 if (deadline_passed()) {
                     for (; i < todo.size(); ++i)
-                        trials[todo[i]].r.note += (trials[todo[i]].r.note.empty() ? "" : "; ") + std::string("not sampled: deadline");
+                        trials[todo[i]].r.note += (trials[todo[i]].r.note.empty() ? "" : "; ") +
+                                                  std::string("not sampled: deadline");
                     break;
                 }
                 const auto b = bar();
@@ -825,9 +978,10 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 for (; i < todo.size() && batch.size() < cfg.concurrency; ++i) {
                     Trial& t = trials[todo[i]];
                     if (const double f = floor_of(t); b && f > *b) {
-                        t.r.note += std::format("{}cannot be selected under {}: its modeled time alone scores {:.4g}, "
-                                                "a sampled candidate {:.4g}",
-                                                t.r.note.empty() ? "" : "; ", config::objective_name(cfg.objective), f, *b);
+                        t.r.note += std::format(
+                            "{}cannot be selected under {}: its modeled time alone scores {:.4g}, "
+                            "a sampled candidate {:.4g}",
+                            t.r.note.empty() ? "" : "; ", config::objective_name(cfg.objective), f, *b);
                         pruned.push_back(todo[i]);
                         continue;
                     }
@@ -842,13 +996,15 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 trials.erase(trials.begin() + static_cast<std::ptrdiff_t>(i));
             }
         }
-        if (stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+        if (stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
     }
     auto usable = [](const Trial& t) { return t.r.stage != "failed"; };
     auto best_index = [&](auto&& pred) {
         std::optional<std::size_t> b;
         for (std::size_t i = 0; i < trials.size(); ++i)
-            if (usable(trials[i]) && pred(trials[i]) && (!b || rank(trials[i]) < rank(trials[*b]))) b = i;
+            if (usable(trials[i]) && pred(trials[i]) && (!b || rank(trials[i]) < rank(trials[*b])))
+                b = i;
         return b;
     };
 
@@ -864,7 +1020,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 std::vector<std::int64_t> values;
                 if (size_leaning(cfg)) {
                     values.push_back(v + (spec.max - v + 1) / 2);
-                    if (cfg.depth >= 3) values.push_back(spec.max);
+                    if (cfg.depth >= 3)
+                        values.push_back(spec.max);
                 } else {
                     values.push_back(spec.min + (v - spec.min) / 2);
                 }
@@ -872,31 +1029,38 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 values.erase(std::unique(values.begin(), values.end()), values.end());
                 std::vector<std::size_t> added;
                 for (const auto nv : values) {
-                    if (nv == v || nv < spec.min || nv > spec.max) continue;
+                    if (nv == v || nv < spec.min || nv > spec.max)
+                        continue;
                     ParamValues q = base_params;
                     q[0] = nv;
                     if (auto t = admit(e, q, "explored variant of " + base_desc)) {
-                        if (trials[*b].dict) t = with_dictionary(std::move(*t));
-                        if (!t) continue;
+                        if (trials[*b].dict)
+                            t = with_dictionary(std::move(*t));
+                        if (!t)
+                            continue;
                         trials.push_back(std::move(*t));
                         added.push_back(trials.size() - 1);
                     }
                 }
                 run(added, sample_one);
-                if (stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+                if (stop.stop_requested())
+                    return make_error(ErrorCode::cancelled, "cancelled");
             }
             // The same stream format written another way (D-0066).
             std::vector<std::size_t> added;
             for (ParamValues q : e->block->alternatives(base_params)) {
                 if (auto t = admit(e, std::move(q), "alternative to " + base_desc)) {
-                    if (trials[*b].dict) t = with_dictionary(std::move(*t));
-                    if (!t) continue;
+                    if (trials[*b].dict)
+                        t = with_dictionary(std::move(*t));
+                    if (!t)
+                        continue;
                     trials.push_back(std::move(*t));
                     added.push_back(trials.size() - 1);
                 }
             }
             run(added, sample_one);
-            if (stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+            if (stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
         }
     }
 
@@ -913,21 +1077,25 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             const bool context_codec = family == "bzip2" || family == "bsc" || family == "ppmd";
             std::vector<std::size_t> added;
             for (const auto& f : filter_choices) {
-                if (f.method->info.key == "rle" && !context_codec) continue;
+                if (f.method->info.key == "rle" && !context_codec)
+                    continue;
                 if (auto t = admit(e, base_params, "block filter: " + f.why, &f)) {
                     trials.push_back(std::move(*t));
                     added.push_back(trials.size() - 1);
                 }
             }
             run(added, sample_one);
-            if (stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+            if (stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
             for (auto it = added.rbegin(); it != added.rend(); ++it) {
                 Trial& t = trials[*it];
-                if (t.r.stage == "sampled" && t.r.sample_out * 100 <= base_out * 99) continue;
+                if (t.r.stage == "sampled" && t.r.sample_out * 100 <= base_out * 99)
+                    continue;
                 if (t.r.stage == "sampled")
                     t.r.note += std::format("; sample {} vs {} for {} alone (a filter must save at least 1%)",
                                             size_text(t.r.sample_out), size_text(base_out), base_desc);
-                if (t.r.stage != "failed") t.r.stage = "filtered";
+                if (t.r.stage != "failed")
+                    t.r.stage = "filtered";
                 filtered.push_back(std::move(t.r));
                 trials.erase(trials.begin() + static_cast<std::ptrdiff_t>(*it));
             }
@@ -941,22 +1109,27 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         const std::uint64_t fit = cfg.max_task_memory / raw.size();
         max_full = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(fit > 2 ? fit - 2 : 1, 1, max_full));
     }
-    if (deadline_passed()) max_full = 1;
+    if (deadline_passed())
+        max_full = 1;
     std::vector<std::size_t> order;
     for (std::size_t i = 0; i < trials.size(); ++i)
-        if (usable(trials[i])) order.push_back(i);
-    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return rank(trials[a]) < rank(trials[b]); });
+        if (usable(trials[i]))
+            order.push_back(i);
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::size_t a, std::size_t b) { return rank(trials[a]) < rank(trials[b]); });
     // The top candidates, plus any whose sample was the whole block (already measured).
-    std::vector<std::size_t> contenders(order.begin(), order.begin() + std::min<std::size_t>(order.size(), max_full));
+    std::vector<std::size_t> contenders(order.begin(),
+                                        order.begin() + std::min<std::size_t>(order.size(), max_full));
     for (std::size_t i = 0; i < trials.size(); ++i)
         if (trials[i].full && std::find(contenders.begin(), contenders.end(), i) == contenders.end())
             contenders.push_back(i);
     std::vector<std::size_t> need_full;
     for (const std::size_t i : contenders)
-        if (!trials[i].full) need_full.push_back(i);
-    const std::size_t full_par = std::min<std::size_t>(std::max(1u, threads), std::max<std::size_t>(1, need_full.size()));
-    const unsigned sub_threads =
-        (!cfg.deterministic && need_full.size() == 1) ? std::max(1u, threads) : 1u;
+        if (!trials[i].full)
+            need_full.push_back(i);
+    const std::size_t full_par =
+        std::min<std::size_t>(std::max(1u, threads), std::max<std::size_t>(1, need_full.size()));
+    const unsigned sub_threads = (!cfg.deterministic && need_full.size() == 1) ? std::max(1u, threads) : 1u;
     auto full_ctx_for = [&](const Trial& t) -> BlockContext {
         BlockContext bc = ctx_for(t);
         unsigned sub = sub_threads;
@@ -964,7 +1137,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             const std::uint64_t per_job =
                 t.r.decode_memory > raw.size() ? t.r.decode_memory - raw.size() : (std::uint64_t{16} << 20);
             if (cfg.max_task_memory) {
-                const std::uint64_t cap = std::max<std::uint64_t>(1, cfg.max_task_memory / std::max<std::uint64_t>(1, per_job));
+                const std::uint64_t cap =
+                    std::max<std::uint64_t>(1, cfg.max_task_memory / std::max<std::uint64_t>(1, per_job));
                 sub = static_cast<unsigned>(std::min<std::uint64_t>(sub, cap));
             }
         }
@@ -972,7 +1146,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         return bc;
     };
     for (std::size_t pos = 0; pos < need_full.size();) {
-        if (stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+        if (stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
         const std::size_t batch = std::min(full_par, need_full.size() - pos);
         std::vector<Result<EncodedBlock>> encoded;
         encoded.reserve(batch);
@@ -984,20 +1159,22 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             fs.reserve(batch - 1);
             for (std::size_t k = 1; k < batch; ++k) {
                 const Trial& tk = trials[need_full[pos + k]];
-                fs.push_back(std::async(std::launch::async,
-                                        [&raw, specs = stage_specs(tk), bc = full_ctx_for(tk)]() {
-                                            return encode_block(raw, specs, bc);
-                                        }));
+                fs.push_back(
+                    std::async(std::launch::async, [&raw, specs = stage_specs(tk), bc = full_ctx_for(tk)]() {
+                        return encode_block(raw, specs, bc);
+                    }));
             }
             const Trial& first_trial = trials[need_full[pos]];
             encoded.push_back(encode_block(raw, stage_specs(first_trial), full_ctx_for(first_trial)));
-            for (auto& f : fs) encoded.push_back(f.get());
+            for (auto& f : fs)
+                encoded.push_back(f.get());
         }
         for (std::size_t k = 0; k < batch; ++k) {
             Trial& t = trials[need_full[pos + k]];
             auto& enc = encoded[k];
             if (!enc) {
-                if (enc.error().code == ErrorCode::cancelled) return std::unexpected(enc.error());
+                if (enc.error().code == ErrorCode::cancelled)
+                    return std::unexpected(enc.error());
                 t.r.stage = "failed";
                 t.r.note += (t.r.note.empty() ? "" : "; ") + enc.error().message;
                 out.fallback_note = t.r.method + " failed: " + enc.error().message;
@@ -1009,11 +1186,12 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     }
     for (const std::size_t i : contenders) {
         Trial& t = trials[i];
-        if (!t.full) continue;
+        if (!t.full)
+            continue;
         // Stage 8: actual archive cost.
         t.r.payload = t.full->payload.size();
-        t.r.stored_cost =
-            t.r.payload + block_overhead(t.full->stages, raw.size(), t.r.payload, t.full->decode_memory, deps_of(t));
+        t.r.stored_cost = t.r.payload + block_overhead(t.full->stages, raw.size(), t.r.payload,
+                                                       t.full->decode_memory, deps_of(t));
         t.r.measured = true;
         t.r.stage = "compressed";
         t.estimated_payload = static_cast<double>(t.r.payload);
@@ -1024,9 +1202,10 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     if (const auto s = reference_cost(); size_guard && s)
         for (auto& t : trials)
             if (usable(t) && over_guard(t))
-                t.r.note += std::format("{}ranked last: {} is more than 1.10 x {}, the smallest candidate modeled at "
-                                        "20 MB/s or faster",
-                                        t.r.note.empty() ? "" : "; ", size_text(t.r.stored_cost), size_text(*s));
+                t.r.note +=
+                    std::format("{}ranked last: {} is more than 1.10 x {}, the smallest candidate modeled at "
+                                "20 MB/s or faster",
+                                t.r.note.empty() ? "" : "; ", size_text(t.r.stored_cost), size_text(*s));
 
     // Stages 9-10: verify the best measured candidate and commit to it.
     const std::size_t sampled = static_cast<std::size_t>(
@@ -1039,22 +1218,28 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                                     reg.block_method(0)->decode_memory({}, raw.size()));
     while (true) {
         auto b = best_index([](const Trial& t) { return t.r.measured && t.full; });
-        if (!b) return store(out.fallback_note.empty() ? "no candidate could be compressed" : out.fallback_note);
+        if (!b)
+            return store(out.fallback_note.empty() ? "no candidate could be compressed" : out.fallback_note);
         Trial& t = trials[*b];
         const std::uint64_t payload = t.full->payload.size();
         if (t.r.stored_cost >= raw_cost || payload * 100 > raw.size() * (100 - cfg.min_savings_percent)) {
-            const double saved = 100.0 * (1.0 - static_cast<double>(payload) / static_cast<double>(raw.size()));
-            return store(t.r.stored_cost < raw_cost && cfg.min_savings_percent
-                             ? std::format("best candidate {} saved {:.1f}%, below the required {}%", t.r.method, saved,
-                                           cfg.min_savings_percent)
-                             : std::format("no candidate stores the block in fewer bytes than storing it raw (best: {}, "
-                                           "{} vs {})",
-                                           t.r.method, size_text(t.r.stored_cost), size_text(raw_cost)));
+            const double saved =
+                100.0 * (1.0 - static_cast<double>(payload) / static_cast<double>(raw.size()));
+            return store(
+                t.r.stored_cost < raw_cost && cfg.min_savings_percent
+                    ? std::format("best candidate {} saved {:.1f}%, below the required {}%", t.r.method,
+                                  saved, cfg.min_savings_percent)
+                    : std::format(
+                          "no candidate stores the block in fewer bytes than storing it raw (best: {}, "
+                          "{} vs {})",
+                          t.r.method, size_text(t.r.stored_cost), size_text(raw_cost)));
         }
         if (auto v = verify_encoded(raw, *t.full, ctx_for(t)); !v) {
-            if (v.error().code == ErrorCode::cancelled) return std::unexpected(v.error());
+            if (v.error().code == ErrorCode::cancelled)
+                return std::unexpected(v.error());
             t.r.stage = "failed";
-            t.r.note += (t.r.note.empty() ? "" : "; ") + std::string("failed verification: ") + v.error().message;
+            t.r.note +=
+                (t.r.note.empty() ? "" : "; ") + std::string("failed verification: ") + v.error().message;
             out.fallback_note = t.r.method + " output failed verification: " + v.error().message;
             t.full.reset();
             continue;
@@ -1068,16 +1253,18 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         d.stored_cost = t.r.stored_cost;
         const std::size_t measured = static_cast<std::size_t>(
             std::count_if(trials.begin(), trials.end(), [](const Trial& x) { return x.r.measured; }));
-        d.reason = std::format("{} under {}: stored {} (ratio {:.3f}); {} candidates, {} sampled, {} compressed in full",
-                               cfg.objective == config::Objective::minimize_size ? "smallest measured size"
-                                                                                  : "lowest measured cost",
-                               config::objective_name(cfg.objective), size_text(d.stored_cost),
-                               static_cast<double>(payload) / static_cast<double>(raw.size()), trials.size(), sampled,
-                               measured);
-        if (!hint.force_codec.empty()) d.reason = "format rule '" + hint.rule + "' selects " + t.r.method + "; " + d.reason;
+        d.reason = std::format(
+            "{} under {}: stored {} (ratio {:.3f}); {} candidates, {} sampled, {} compressed in full",
+            cfg.objective == config::Objective::minimize_size ? "smallest measured size"
+                                                              : "lowest measured cost",
+            config::objective_name(cfg.objective), size_text(d.stored_cost),
+            static_cast<double>(payload) / static_cast<double>(raw.size()), trials.size(), sampled, measured);
+        if (!hint.force_codec.empty())
+            d.reason = "format rule '" + hint.rule + "' selects " + t.r.method + "; " + d.reason;
         out.block = std::move(*t.full);
         record();
-        if (!out.fallback_note.empty()) d.reason += "; " + out.fallback_note;
+        if (!out.fallback_note.empty())
+            d.reason += "; " + out.fallback_note;
         return out;
     }
 }

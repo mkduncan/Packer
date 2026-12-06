@@ -6,13 +6,12 @@
 #include "codecs/codecs.hpp"
 #include "registry/registry.hpp"
 
+#include <algorithm>
 #include <brotli/decode.h>
 #include <brotli/encode.h>
-#include <gtest/gtest.h>
-
-#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <gtest/gtest.h>
 #include <random>
 #include <string>
 #include <vector>
@@ -24,7 +23,8 @@ namespace {
 Bytes random_bytes(std::size_t n, std::uint32_t seed) {
     Bytes b(n);
     std::mt19937 g(seed);
-    for (auto& x : b) x = static_cast<std::uint8_t>(g());
+    for (auto& x : b)
+        x = static_cast<std::uint8_t>(g());
     return b;
 }
 
@@ -44,7 +44,8 @@ ParamValues zparams(std::int64_t level, std::int64_t window_log = 0, std::int64_
     return {level, window_log, lng};
 }
 
-void expect_round_trip(const BlockMethod& m, const Bytes& in, const ParamValues& p, const BlockContext& ctx = {}) {
+void expect_round_trip(const BlockMethod& m, const Bytes& in, const ParamValues& p,
+                       const BlockContext& ctx = {}) {
     auto enc = m.encode(in, p, ctx);
     ASSERT_TRUE(enc) << enc.error().message;
     Bytes out(in.size());
@@ -77,7 +78,8 @@ TEST(Zstd, EmptySingleByteAndBoundarySizes) {
     const auto& z = codecs::zstd();
     std::vector<std::size_t> sizes = {0, 1, 2, 127, 128, 129};
     for (int bits : {10, 12, 17, 20}) // block, window, and internal buffer boundaries
-        for (int d : {-1, 0, 1}) sizes.push_back((std::size_t{1} << bits) + static_cast<std::size_t>(d));
+        for (int d : {-1, 0, 1})
+            sizes.push_back((std::size_t{1} << bits) + static_cast<std::size_t>(d));
     sizes.push_back((std::size_t{128} << 10) + 3); // zstd's 128 KiB block size boundary
     for (auto n : sizes) {
         SCOPED_TRACE("size " + std::to_string(n));
@@ -201,7 +203,8 @@ TEST(Zstd, CorruptTruncatedAndMismatchedInputIsRejected) {
     const Bytes& f = *enc;
     Bytes out(in.size());
     // Truncation at many points.
-    for (std::size_t cut : {std::size_t{0}, std::size_t{1}, std::size_t{4}, std::size_t{9}, f.size() / 2, f.size() - 1}) {
+    for (std::size_t cut :
+         {std::size_t{0}, std::size_t{1}, std::size_t{4}, std::size_t{9}, f.size() / 2, f.size() - 1}) {
         SCOPED_TRACE("cut " + std::to_string(cut));
         EXPECT_FALSE(z.decode(ByteSpan(f).first(cut), out, zparams(5), {}));
     }
@@ -274,14 +277,16 @@ std::vector<ParamValues> param_sets(const BlockMethod& m) {
         for (std::int64_t x : {info.params[i].min, info.params[i].max}) {
             ParamValues p = default_params(info);
             p[i] = x;
-            if (m.check_params(p) && std::find(v.begin(), v.end(), p) == v.end()) v.push_back(p);
+            if (m.check_params(p) && std::find(v.begin(), v.end(), p) == v.end())
+                v.push_back(p);
         }
     return v;
 }
 
 std::string describe(const ParamValues& p) {
     std::string s;
-    for (auto x : p) s += (s.empty() ? "" : ",") + std::to_string(x);
+    for (auto x : p)
+        s += (s.empty() ? "" : ",") + std::to_string(x);
     return "params [" + s + "]";
 }
 
@@ -426,7 +431,8 @@ ZpaqBlock zpaq_block(const BlockMethod& c, ByteSpan raw, std::int64_t level) {
     ZpaqBlock z;
     auto enc = c.encode(raw, ParamValues{level}, {});
     EXPECT_TRUE(enc);
-    if (!enc) return z;
+    if (!enc)
+        return z;
     z.bytes = *enc;
     const Bytes& b = z.bytes;
     // 13-byte locator tag, "zPQ", level 2, type 1, then the header: size
@@ -446,9 +452,11 @@ ZpaqBlock zpaq_block(const BlockMethod& c, ByteSpan raw, std::int64_t level) {
     pos = h + 2 + hsize;
     EXPECT_EQ(b[pos], 1) << "segment start";
     ++pos;
-    while (b[pos] != 0) ++pos;
+    while (b[pos] != 0)
+        ++pos;
     ++pos;
-    while (b[pos] != 0) ++pos;
+    while (b[pos] != 0)
+        ++pos;
     pos += 2;
     z.data = pos;
     return z;
@@ -456,7 +464,8 @@ ZpaqBlock zpaq_block(const BlockMethod& c, ByteSpan raw, std::int64_t level) {
 
 std::string zpaq_text() {
     std::string text;
-    for (int i = 0; i < 2000; ++i) text += "model program test line " + std::to_string(i) + "\n";
+    for (int i = 0; i < 2000; ++i)
+        text += "model program test line " + std::to_string(i) + "\n";
     return text;
 }
 
@@ -470,7 +479,8 @@ TEST(Zpaq, BlockWithAForeignModelProgramIsRejectedBeforeItRuns) {
     int checked = 0;
     for (std::int64_t level = 1; level <= 5; ++level) {
         ZpaqBlock z = zpaq_block(*e->block, raw, level);
-        if (z.components == 0) continue; // HCOMP never runs at this level
+        if (z.components == 0)
+            continue;               // HCOMP never runs at this level
         z.bytes[z.hcomp_code] = 63; // JMP, offset -1 from its operand
         z.bytes[z.hcomp_code + 1] = 254;
         Bytes out(raw.size());
@@ -536,19 +546,23 @@ TEST(Brotli, EncoderReturnsAndFreesEverythingWhenAnAllocationFails) {
     const auto alloc = [](void* opaque, std::size_t n) -> void* {
         auto& b = *static_cast<Budget*>(opaque);
         void* p = b.left-- > 0 ? std::malloc(n) : nullptr;
-        if (p) ++b.live;
-        else ++b.refused;
+        if (p)
+            ++b.live;
+        else
+            ++b.refused;
         return p;
     };
     const auto release = [](void* opaque, void* p) {
-        if (!p) return;
+        if (!p)
+            return;
         --static_cast<Budget*>(opaque)->live;
         std::free(p);
     };
     std::mt19937 rng(7);
     std::string text;
     const char* words[] = {"block ", "archive ", "stream ", "index ", "codec ", "the ", "of ", "\n"};
-    while (text.size() < (16u << 10)) text += words[rng() % 8];
+    while (text.size() < (16u << 10))
+        text += words[rng() % 8];
     for (const std::uint32_t quality : {5u, 11u}) {
         int refused_inside = 0;
         bool clean = false;
@@ -633,7 +647,8 @@ TEST(Lzma, LiblzmaAndSdkEncodersAndWordAlignedContextRoundTrip) {
     p[enc] = 1;
     auto by_sdk = e->block->encode(in, p, {});
     ASSERT_TRUE(by_liblzma && by_sdk);
-    EXPECT_EQ(Bytes(by_liblzma->begin(), by_liblzma->begin() + 5), Bytes(by_sdk->begin(), by_sdk->begin() + 5));
+    EXPECT_EQ(Bytes(by_liblzma->begin(), by_liblzma->begin() + 5),
+              Bytes(by_sdk->begin(), by_sdk->begin() + 5));
     for (const std::int64_t recorded : {0, 1}) {
         p[enc] = recorded;
         Bytes out(in.size());
@@ -674,7 +689,9 @@ TEST(Brotli, RawDictionaryAndLargeWindowRoundTrip) {
     EXPECT_EQ(out, in);
     // Without the dictionary the stream fails verification/decoding.
     Bytes bad(in.size(), 0);
-    if (br.decode(*enc, bad, p, {})) { EXPECT_NE(bad, in); }
+    if (br.decode(*enc, bad, p, {})) {
+        EXPECT_NE(bad, in);
+    }
 
     // Large Window Brotli (lgwin = 26 > 24).
     const Bytes large_in = text_bytes(120000, 42);

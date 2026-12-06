@@ -13,9 +13,6 @@
 #include "filesystem/file.hpp"
 #include "registry/method_ids.hpp"
 
-#include <gtest/gtest.h>
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -23,6 +20,8 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 #include <random>
 #include <thread>
 
@@ -40,7 +39,8 @@ class TempDir {
 public:
     TempDir() {
         std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-engine-" + std::to_string(rd()) + std::to_string(rd()));
+        path_ =
+            stdfs::temp_directory_path() / ("packer-engine-" + std::to_string(rd()) + std::to_string(rd()));
         stdfs::create_directories(path_);
     }
     ~TempDir() {
@@ -66,7 +66,9 @@ std::string get(const stdfs::path& p) {
     return {std::istreambuf_iterator<char>(f), {}};
 }
 
-config::Profile profile() { return *config::find_builtin("Balanced"); }
+config::Profile profile() {
+    return *config::find_builtin("Balanced");
+}
 
 Result<CreateReport> make(const std::vector<stdfs::path>& inputs, const stdfs::path& out) {
     CreateOptions o;
@@ -98,13 +100,16 @@ void craft(const stdfs::path& path, const std::vector<Spec>& specs, const BlockM
     auto w = ArchiveWriter::create(path, wo);
     ASSERT_TRUE(w) << w.error().message;
     Bytes block;
-    for (const auto& s : specs) block.insert(block.end(), s.content.begin(), s.content.end());
+    for (const auto& s : specs)
+        block.insert(block.end(), s.content.begin(), s.content.end());
     std::uint64_t block_id = 0;
     if (!block.empty()) {
-        const StageSpec spec{method ? method : &codecs::store(), method ? default_params(method->info()) : ParamValues{}};
+        const StageSpec spec{method ? method : &codecs::store(),
+                             method ? default_params(method->info()) : ParamValues{}};
         auto eb = encode_block(block, std::span(&spec, 1), {});
         ASSERT_TRUE(eb);
-        if (fake_method) eb->stages[0].method = {fake_method, 1};
+        if (fake_method)
+            eb->stages[0].method = {fake_method, 1};
         auto id = w->add_block(*eb);
         ASSERT_TRUE(id) << id.error().message;
         block_id = *id;
@@ -141,7 +146,8 @@ void craft(const stdfs::path& path, const std::vector<Spec>& specs, const BlockM
 
 bool contains(const std::vector<ItemIssue>& v, std::string_view text) {
     for (const auto& i : v)
-        if (i.message.find(text) != std::string::npos || i.path.find(text) != std::string::npos) return true;
+        if (i.message.find(text) != std::string::npos || i.path.find(text) != std::string::npos)
+            return true;
     return false;
 }
 
@@ -177,7 +183,8 @@ TEST(Engine, CreateVerifyExtractRoundTrip) {
 
 TEST(Engine, TheSecondIndexCopyCanBeLeftOut) {
     TempDir t;
-    for (int i = 0; i < 50; ++i) put(t / "in" / ("f" + std::to_string(i) + ".txt"), "file " + std::to_string(i));
+    for (int i = 0; i < 50; ++i)
+        put(t / "in" / ("f" + std::to_string(i) + ".txt"), "file " + std::to_string(i));
     CreateOptions o;
     o.inputs = {t / "in"};
     o.output = t / "two.pkra";
@@ -195,7 +202,8 @@ TEST(Engine, TheSecondIndexCopyCanBeLeftOut) {
     ASSERT_TRUE(r2 && r1);
     EXPECT_NE(r2->trailer().secondary_index_offset, 0u);
     EXPECT_EQ(r1->trailer().secondary_index_offset, 0u);
-    EXPECT_EQ(stdfs::file_size(t / "two.pkra") - stdfs::file_size(t / "one.pkra"), r2->trailer().index_record_size);
+    EXPECT_EQ(stdfs::file_size(t / "two.pkra") - stdfs::file_size(t / "one.pkra"),
+              r2->trailer().index_record_size);
     ExtractOptions x;
     x.archive = t / "one.pkra";
     x.destination = t / "out";
@@ -333,7 +341,8 @@ TEST(Engine, UnsafeNamesAreRejectedOrMappedNeverEscape) {
     // Nothing was written outside the destination.
     EXPECT_FALSE(stdfs::exists(t.path() / "dotdot"));
     std::size_t n = 0;
-    for (auto& e : stdfs::recursive_directory_iterator(t / "out")) n += e.is_regular_file();
+    for (auto& e : stdfs::recursive_directory_iterator(t / "out"))
+        n += e.is_regular_file();
     EXPECT_EQ(n, 1u);
 
     // Mapping can itself create collisions ("a/b" and "a\b" both become
@@ -424,9 +433,11 @@ TEST(Engine, EveryExtractedItemHasAnOutcome) {
     x = unpack(o);
     ASSERT_TRUE(x);
     EXPECT_TRUE(x->stopped_early);
-    const std::vector<ItemOutcome> stopped = {restored, failed, not_reached, not_reached, not_reached, not_reached};
+    const std::vector<ItemOutcome> stopped = {restored,    failed,      not_reached,
+                                              not_reached, not_reached, not_reached};
     ASSERT_EQ(x->items.size(), 6u);
-    for (std::size_t i = 0; i < stopped.size(); ++i) EXPECT_EQ(x->items[i].outcome, stopped[i]) << x->items[i].path;
+    for (std::size_t i = 0; i < stopped.size(); ++i)
+        EXPECT_EQ(x->items[i].outcome, stopped[i]) << x->items[i].path;
     EXPECT_EQ(x->count(not_reached), 4u);
 
     // A selection reports only the selected entries (and their folders).
@@ -473,8 +484,8 @@ TEST(Engine, NeverWritesThroughAnExistingJunction) {
     // Destination already holds "in" as a junction pointing elsewhere.
     stdfs::create_directories(t / "elsewhere");
     stdfs::create_directories(t / "out");
-    const std::wstring cmd = L"cmd /c mklink /J \"" + (t / "out/in").wstring() + L"\" \"" + (t / "elsewhere").wstring() +
-                             L"\" >nul";
+    const std::wstring cmd = L"cmd /c mklink /J \"" + (t / "out/in").wstring() + L"\" \"" +
+                             (t / "elsewhere").wstring() + L"\" >nul";
     ASSERT_EQ(_wsystem(cmd.c_str()), 0);
     ExtractOptions o;
     o.archive = t / "x.pkra";
@@ -550,7 +561,8 @@ TEST(Engine, LockedInputIsSkippedAndReportedOrAborts) {
     TempDir t;
     put(t / "in/ok.txt", "ok");
     put(t / "in/locked.txt", "locked");
-    HANDLE h = CreateFileW((t / "in/locked.txt").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    HANDLE h =
+        CreateFileW((t / "in/locked.txt").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     ASSERT_NE(h, INVALID_HANDLE_VALUE);
     CreateOptions o;
     o.inputs = {t / "in"};
@@ -576,11 +588,13 @@ TEST(Engine, LiveStatisticsAgreeWithTheCreationReport) {
     TempDir t;
     std::mt19937 rng(7);
     std::string noise(300000, '\0');
-    for (auto& c : noise) c = static_cast<char>(rng());
+    for (auto& c : noise)
+        c = static_cast<char>(rng());
     put(t / "in/a.bin", noise);
     put(t / "in/copy/a.bin", noise); // stored once (whole-file deduplication)
     std::string text;
-    for (int i = 0; i < 20000; ++i) text += "line " + std::to_string(i % 97) + " of a log\n";
+    for (int i = 0; i < 20000; ++i)
+        text += "line " + std::to_string(i % 97) + " of a log\n";
     put(t / "in/log.txt", text);
     CreateOptions o;
     o.inputs = {t / "in"};
@@ -598,7 +612,9 @@ TEST(Engine, LiveStatisticsAgreeWithTheCreationReport) {
     std::uint64_t counted = 0;
     for (const auto& [m, n] : st.methods) {
         counted += n;
-        EXPECT_NE(std::find(r->methods.begin(), r->methods.end(), std::format("{} x{}", m, n)), r->methods.end()) << m;
+        EXPECT_NE(std::find(r->methods.begin(), r->methods.end(), std::format("{} x{}", m, n)),
+                  r->methods.end())
+            << m;
     }
     EXPECT_EQ(counted, r->blocks);
 
@@ -619,8 +635,8 @@ TEST(Engine, LiveStatisticsAgreeWithTheCreationReport) {
     EXPECT_GT(out, 0u);
     EXPECT_LT(out, r->archive_bytes); // block bytes, without headers and the index
 
-    for (const char* stage : {"scan", "read, identify, and deduplicate", "optimize and encode", "wait for encoders",
-                              "write blocks", "index and finish"})
+    for (const char* stage : {"scan", "read, identify, and deduplicate", "optimize and encode",
+                              "wait for encoders", "write blocks", "index and finish"})
         EXPECT_TRUE(st.stage_seconds.contains(stage)) << stage;
     EXPECT_EQ(st.stage_seconds.contains("verify"), r->post_write_verified);
     EXPECT_EQ(p.temp_limit, 512ull << 20);
@@ -640,7 +656,8 @@ TEST(Engine, LiveStatisticsAgreeWithTheCreationReport) {
 }
 
 static bool wait_until(const std::function<bool()>& pred) {
-    for (int i = 0; i < 800 && !pred(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    for (int i = 0; i < 800 && !pred(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
     return pred();
 }
 
@@ -743,10 +760,12 @@ TEST(Engine, InnerProgressFollowsTheJobsPauseControl) {
 TEST(Engine, ContentMapAttributesArchiveBytesAndFindsSharedContent) {
     TempDir t;
     std::string text;
-    for (int i = 0; i < 5000; ++i) text += "line " + std::to_string(i) + " of a\n";
+    for (int i = 0; i < 5000; ++i)
+        text += "line " + std::to_string(i) + " of a\n";
     std::mt19937 rng(3);
     std::string noise(70000, '\0');
-    for (auto& c : noise) c = static_cast<char>(rng());
+    for (auto& c : noise)
+        c = static_cast<char>(rng());
     put(t / "in/a.txt", text);
     put(t / "in/sub/copy.txt", text);
     put(t / "in/b.bin", noise);
@@ -758,15 +777,19 @@ TEST(Engine, ContentMapAttributesArchiveBytesAndFindsSharedContent) {
     const ContentMap map(x);
     auto find = [&](std::string_view path) {
         for (std::uint64_t i = 0; i < x.entries.size(); ++i)
-            if (entry_display_path(x, i) == path) return i;
+            if (entry_display_path(x, i) == path)
+                return i;
         ADD_FAILURE() << path;
         return std::uint64_t{0};
     };
     // Attribution covers every block's archive bytes.
     std::uint64_t stored = 0, attributed = map.unattributed();
-    for (const auto& b : x.blocks) stored += b.stored_size;
-    for (std::uint64_t i = 0; i < x.entries.size(); ++i) attributed += map.attributed(i);
-    EXPECT_NEAR(static_cast<double>(attributed), static_cast<double>(stored), static_cast<double>(x.entries.size()));
+    for (const auto& b : x.blocks)
+        stored += b.stored_size;
+    for (std::uint64_t i = 0; i < x.entries.size(); ++i)
+        attributed += map.attributed(i);
+    EXPECT_NEAR(static_cast<double>(attributed), static_cast<double>(stored),
+                static_cast<double>(x.entries.size()));
 
     const auto a = map.details(find("in/a.txt"));
     EXPECT_EQ(a.type, archive::EntryType::file);
@@ -782,8 +805,10 @@ TEST(Engine, ContentMapAttributesArchiveBytesAndFindsSharedContent) {
     EXPECT_EQ(a.shared_refs, a.chunk_refs); // the copy reads every chunk too
     EXPECT_EQ(a.attributed, map.attributed(find("in/a.txt")));
     // The copy and the original share their block's bytes equally.
-    EXPECT_NEAR(static_cast<double>(a.attributed), static_cast<double>(map.attributed(find("in/sub/copy.txt"))), 1.0);
-    EXPECT_TRUE(std::any_of(a.metadata.begin(), a.metadata.end(), [](const auto& m) { return m.first == "modified"; }));
+    EXPECT_NEAR(static_cast<double>(a.attributed),
+                static_cast<double>(map.attributed(find("in/sub/copy.txt"))), 1.0);
+    EXPECT_TRUE(std::any_of(a.metadata.begin(), a.metadata.end(),
+                            [](const auto& m) { return m.first == "modified"; }));
 
     const auto b = map.details(find("in/b.bin"));
     EXPECT_EQ(b.shared_refs, 0u);
@@ -811,10 +836,12 @@ TEST(Engine, ContentMapAttributesArchiveBytesAndFindsSharedContent) {
 TEST(Engine, StructureCheckNamesTheEntriesOfADamagedBlock) {
     TempDir t;
     std::string text;
-    for (int i = 0; i < 5000; ++i) text += "line " + std::to_string(i) + "\n";
+    for (int i = 0; i < 5000; ++i)
+        text += "line " + std::to_string(i) + "\n";
     std::mt19937 rng(5);
     std::string noise(70000, '\0');
-    for (auto& c : noise) c = static_cast<char>(rng());
+    for (auto& c : noise)
+        c = static_cast<char>(rng());
     put(t / "in/a.txt", text);
     put(t / "in/b.bin", noise); // another lane: a block of its own
     ASSERT_TRUE(make({t / "in"}, t / "x.pkra"));
@@ -827,8 +854,10 @@ TEST(Engine, StructureCheckNamesTheEntriesOfADamagedBlock) {
         ASSERT_GE(x.blocks.size(), 2u);
         // The last payload byte of the block that comes first in the file.
         std::vector<std::uint64_t> order(x.blocks.size());
-        for (std::uint64_t i = 0; i < order.size(); ++i) order[i] = i;
-        std::sort(order.begin(), order.end(), [&](auto p, auto q) { return x.blocks[p].offset < x.blocks[q].offset; });
+        for (std::uint64_t i = 0; i < order.size(); ++i)
+            order[i] = i;
+        std::sort(order.begin(), order.end(),
+                  [&](auto p, auto q) { return x.blocks[p].offset < x.blocks[q].offset; });
         damaged = order[0];
         flip = x.blocks[order[1]].offset - 1;
         const ContentMap map(x);
@@ -869,7 +898,8 @@ TEST(Report, NamesAreLeftOutConsistentlyAndMessagesLoseTheirPaths) {
                   {"path": "a", "outcome": "restored"}]})";
     auto out = report_without_names(in);
     ASSERT_TRUE(out) << out.error().message;
-    for (const char* leak : {"someone", "plan", "y.bin", "a.pkra", "\"a\""}) EXPECT_EQ(out->find(leak), std::string::npos) << leak;
+    for (const char* leak : {"someone", "plan", "y.bin", "a.pkra", "\"a\""})
+        EXPECT_EQ(out->find(leak), std::string::npos) << leak;
     const auto j = nlohmann::json::parse(*out);
     EXPECT_EQ(j["archive"], "<name 1>");
     EXPECT_EQ(j["destination"], "<name 2>");
@@ -902,12 +932,13 @@ TEST(Report, RealCreationAndExtractionReportsKeepNoNames) {
     o.destination = t / "restored-here";
     auto x = unpack(o);
     ASSERT_TRUE(x) << x.error().message;
-    for (const std::string& report : {create_report_json(*c, "Balanced"), extract_report_json(*x, o.archive, true)}) {
+    for (const std::string& report :
+         {create_report_json(*c, "Balanced"), extract_report_json(*x, o.archive, true)}) {
         auto out = report_without_names(report);
         ASSERT_TRUE(out);
-        for (const std::string& leak : {std::string("secret-folder"), std::string("private-notes"), std::string("diary"),
-                                       std::string("hidden-archive"), std::string("restored-here"),
-                                       t.path().filename().string()})
+        for (const std::string& leak :
+             {std::string("secret-folder"), std::string("private-notes"), std::string("diary"),
+              std::string("hidden-archive"), std::string("restored-here"), t.path().filename().string()})
             EXPECT_EQ(out->find(leak), std::string::npos) << leak << " in " << *out;
         EXPECT_NO_THROW({
             const auto parsed = nlohmann::json::parse(*out);
@@ -942,7 +973,8 @@ TEST(Engine, AFileThatKeepsChangingIsReportedOrArchivedConsistently) {
     put(t / "in/stable.txt", "stable");
     std::string start(8u << 20, '\0');
     std::mt19937 g(3);
-    for (auto& ch : start) ch = static_cast<char>(g() | 1); // non-zero, so growth is seen
+    for (auto& ch : start)
+        ch = static_cast<char>(g() | 1); // non-zero, so growth is seen
     put(t / "in/growing.bin", start);
     std::atomic<bool> done{false};
     std::thread writer([&] {
@@ -950,7 +982,8 @@ TEST(Engine, AFileThatKeepsChangingIsReportedOrArchivedConsistently) {
         std::string chunk(4096, '\0');
         std::uint32_t n = 0;
         while (!done.load()) {
-            for (auto& ch : chunk) ch = static_cast<char>(++n % 255 + 1);
+            for (auto& ch : chunk)
+                ch = static_cast<char>(++n % 255 + 1);
             f.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
             f.flush();
             const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(100);
@@ -962,8 +995,9 @@ TEST(Engine, AFileThatKeepsChangingIsReportedOrArchivedConsistently) {
     done = true;
     writer.join();
     ASSERT_TRUE(c) << c.error().message;
-    const bool reported = std::ranges::any_of(
-        c->issues, [](const ItemIssue& i) { return i.path.find("growing.bin") != std::string::npos && i.skipped; });
+    const bool reported = std::ranges::any_of(c->issues, [](const ItemIssue& i) {
+        return i.path.find("growing.bin") != std::string::npos && i.skipped;
+    });
     RecordProperty("outcome", reported ? "reported" : "archived");
     EXPECT_EQ(c->files, reported ? 1u : 2u);
     Progress p;
@@ -991,7 +1025,8 @@ TEST(Engine, IncompressibleBlocksAreStoredRaw) {
     TempDir t;
     std::string rnd(1u << 20, '\0');
     std::mt19937 g(1);
-    for (auto& ch : rnd) ch = static_cast<char>(g());
+    for (auto& ch : rnd)
+        ch = static_cast<char>(g());
     put(t / "in/r.bin", rnd);
     auto c = make({t / "in"}, t / "x.pkra");
     ASSERT_TRUE(c);
@@ -1008,7 +1043,8 @@ TEST(Engine, ParallelDecodingRestoresAndReportsLikeSequential) {
     std::vector<std::string> contents;
     for (int f = 0; f < 12; ++f) {
         std::string s;
-        for (int i = 0; i < 300000; ++i) s += static_cast<char>('a' + (g() % 7 == 0 ? g() % 26 : i % 13));
+        for (int i = 0; i < 300000; ++i)
+            s += static_cast<char>('a' + (g() % 7 == 0 ? g() % 26 : i % 13));
         contents.push_back(s);
         put(dir / "in" / std::format("f{:02}.txt", f).c_str(), s);
     }
@@ -1037,17 +1073,20 @@ TEST(Engine, ParallelDecodingRestoresAndReportsLikeSequential) {
         EXPECT_EQ(a.bytes_written, b.bytes_written);
         EXPECT_EQ(a.skipped, b.skipped);
         ASSERT_EQ(a.items.size(), b.items.size());
-        for (std::size_t i = 0; i < a.items.size(); ++i) EXPECT_EQ(a.items[i].outcome, b.items[i].outcome) << i;
+        for (std::size_t i = 0; i < a.items.size(); ++i)
+            EXPECT_EQ(a.items[i].outcome, b.items[i].outcome) << i;
     };
     auto one = run(1, "one", ExistingPolicy::fail);
     auto four = run(4, "four", ExistingPolicy::fail);
     ASSERT_TRUE(one) << one.error().message;
     ASSERT_TRUE(four) << four.error().message;
     same(*one, *four);
-    for (int f = 0; f < 12; ++f) EXPECT_EQ(get(dir / "four" / "in" / std::format("f{:02}.txt", f).c_str()), contents[f]) << f;
+    for (int f = 0; f < 12; ++f)
+        EXPECT_EQ(get(dir / "four" / "in" / std::format("f{:02}.txt", f).c_str()), contents[f]) << f;
 
     for (const char* out : {"skip1", "skip4"})
-        for (int f = 0; f < 12; f += 3) put(dir / out / "in" / std::format("f{:02}.txt", f).c_str(), "kept");
+        for (int f = 0; f < 12; f += 3)
+            put(dir / out / "in" / std::format("f{:02}.txt", f).c_str(), "kept");
     auto skip1 = run(1, "skip1", ExistingPolicy::skip);
     auto skip4 = run(4, "skip4", ExistingPolicy::skip);
     ASSERT_TRUE(skip1) << skip1.error().message;
@@ -1055,7 +1094,9 @@ TEST(Engine, ParallelDecodingRestoresAndReportsLikeSequential) {
     same(*skip1, *skip4);
     EXPECT_EQ(skip4->skipped, 4u);
     for (int f = 0; f < 12; ++f)
-        EXPECT_EQ(get(dir / "skip4" / "in" / std::format("f{:02}.txt", f).c_str()), f % 3 ? contents[f] : "kept") << f;
+        EXPECT_EQ(get(dir / "skip4" / "in" / std::format("f{:02}.txt", f).c_str()),
+                  f % 3 ? contents[f] : "kept")
+            << f;
 
     VerifyOptions vo;
     vo.threads = 4;
@@ -1077,14 +1118,17 @@ TEST(Engine, MultiLaneExtractionAndVerificationReadEachBlockOnce) {
     for (int i = 0; i < 16; ++i) {
         std::string txt;
         txt.reserve(350u << 10);
-        while (txt.size() < (350u << 10)) txt += std::format("row {} lane text value {}\n", i, g() % 100000);
+        while (txt.size() < (350u << 10))
+            txt += std::format("row {} lane text value {}\n", i, g() % 100000);
         std::string bin(350u << 10, '\0');
-        for (char& c : bin) c = static_cast<char>(g() & 0xFF);
+        for (char& c : bin)
+            c = static_cast<char>(g() & 0xFF);
         const std::string sub = std::format("sub{:02}", i % 4);
         files.emplace_back(std::format("{}/item_{:02}_a.txt", sub, i), std::move(txt));
         files.emplace_back(std::format("{}/item_{:02}_b.bin", sub, i), std::move(bin));
     }
-    for (const auto& [rel, data] : files) put(dir / "in" / rel.c_str(), data);
+    for (const auto& [rel, data] : files)
+        put(dir / "in" / rel.c_str(), data);
 
     CreateOptions co;
     co.inputs = {dir / "in"};
@@ -1110,7 +1154,8 @@ TEST(Engine, MultiLaneExtractionAndVerificationReadEachBlockOnce) {
     EXPECT_TRUE(xr->ok());
     EXPECT_EQ(xr->files, files.size());
     EXPECT_EQ(xr->blocks_decoded, cr->blocks);
-    for (const auto& [rel, data] : files) EXPECT_EQ(get(dir / "out/in" / rel.c_str()), data) << rel;
+    for (const auto& [rel, data] : files)
+        EXPECT_EQ(get(dir / "out/in" / rel.c_str()), data) << rel;
 
     VerifyOptions vo;
     vo.threads = 4;
@@ -1125,7 +1170,8 @@ TEST(Engine, MultiLaneExtractionAndVerificationReadEachBlockOnce) {
 TEST(Engine, DeterministicArchiveBytesRepeatIdenticallyAcrossManyRuns) {
     TempDir dir;
     std::string body;
-    for (int i = 0; i < 400; ++i) body += std::format("deterministic line {:04} payload {}\n", i, (i * 37) % 997);
+    for (int i = 0; i < 400; ++i)
+        body += std::format("deterministic line {:04} payload {}\n", i, (i * 37) % 997);
     put(dir / "in/a.txt", body);
     put(dir / "in/b.txt", body);
     put(dir / "in/c.bin", std::string(16384, '\x5A'));

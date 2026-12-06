@@ -1,10 +1,9 @@
 #include "filesystem/file.hpp"
 
-#include "filesystem/metadata.hpp"
-#include "filesystem/os.hpp"
-
 #include "core/platform.hpp"
 #include "core/unicode.hpp"
+#include "filesystem/metadata.hpp"
+#include "filesystem/os.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -31,12 +30,14 @@ namespace {
 std::string random_suffix() {
     static std::atomic<std::uint64_t> counter{0};
     std::random_device rd;
-    const std::uint64_t r = (static_cast<std::uint64_t>(rd()) << 32) ^ rd() ^
-                            static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
-                            (counter.fetch_add(1) * 0x9E3779B97F4A7C15ULL);
+    const std::uint64_t r =
+        (static_cast<std::uint64_t>(rd()) << 32) ^ rd() ^
+        static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
+        (counter.fetch_add(1) * 0x9E3779B97F4A7C15ULL);
     static constexpr char hex[] = "0123456789abcdef";
     std::string s;
-    for (int i = 0; i < 12; ++i) s.push_back(hex[(r >> (4 * i)) & 15]);
+    for (int i = 0; i < 12; ++i)
+        s.push_back(hex[(r >> (4 * i)) & 15]);
     return s;
 }
 
@@ -49,7 +50,8 @@ testing::FaultHook& fault_hook() {
 
 // The error code a test's fault hook chooses for this operation (0: none).
 int injected(testing::IoOp op, const std::filesystem::path& p, std::uint64_t offset, std::size_t size) {
-    if (!g_fault_enabled.load(std::memory_order_acquire)) return 0;
+    if (!g_fault_enabled.load(std::memory_order_acquire))
+        return 0;
     std::lock_guard lock(g_fault_mutex);
     return fault_hook() ? fault_hook()(op, p, offset, size) : 0;
 }
@@ -75,12 +77,16 @@ std::wstring to_native_long_path(const std::filesystem::path& p) {
 #if defined(PACKER_OS_WINDOWS)
     std::error_code ec;
     std::filesystem::path abs = p.is_absolute() ? p : std::filesystem::absolute(p, ec);
-    if (ec) abs = p;
+    if (ec)
+        abs = p;
     std::wstring w = abs.lexically_normal().native();
     for (auto& c : w)
-        if (c == L'/') c = L'\\';
-    if (w.rfind(L"\\\\?\\", 0) == 0) return w;
-    if (w.rfind(L"\\\\", 0) == 0) return L"\\\\?\\UNC\\" + w.substr(2);
+        if (c == L'/')
+            c = L'\\';
+    if (w.rfind(L"\\\\?\\", 0) == 0)
+        return w;
+    if (w.rfind(L"\\\\", 0) == 0)
+        return L"\\\\?\\UNC\\" + w.substr(2);
     return L"\\\\?\\" + w;
 #else
     return p.wstring();
@@ -90,9 +96,10 @@ std::wstring to_native_long_path(const std::filesystem::path& p) {
 Result<std::uint64_t> available_bytes(const std::filesystem::path& p) {
     std::error_code ec;
     std::filesystem::path q = std::filesystem::absolute(p, ec);
-    if (ec) q = p;
-    for (PathKind k = probe(q); k != PathKind::directory && k != PathKind::redirect && q.has_parent_path() &&
-                                q.parent_path() != q;
+    if (ec)
+        q = p;
+    for (PathKind k = probe(q);
+         k != PathKind::directory && k != PathKind::redirect && q.has_parent_path() && q.parent_path() != q;
          k = probe(q))
         q = q.parent_path();
 #if defined(PACKER_OS_WINDOWS)
@@ -101,16 +108,20 @@ Result<std::uint64_t> available_bytes(const std::filesystem::path& p) {
         return os::last_error("cannot query the free space of", q);
     return static_cast<std::uint64_t>(avail.QuadPart);
 #else
-    struct statvfs s {};
-    if (statvfs(q.c_str(), &s) != 0) return os::last_error("cannot query the free space of", q);
+    struct statvfs s{};
+    if (statvfs(q.c_str(), &s) != 0)
+        return os::last_error("cannot query the free space of", q);
     return static_cast<std::uint64_t>(s.f_bavail) * s.f_frsize;
 #endif
 }
 
 // ---------------------------------------------------------------- InputFile
 
-InputFile::~InputFile() { close(); }
-InputFile::InputFile(InputFile&& o) noexcept : handle_(std::exchange(o.handle_, -1)), path_(std::move(o.path_)) {}
+InputFile::~InputFile() {
+    close();
+}
+InputFile::InputFile(InputFile&& o) noexcept
+    : handle_(std::exchange(o.handle_, -1)), path_(std::move(o.path_)) {}
 InputFile& InputFile::operator=(InputFile&& o) noexcept {
     if (this != &o) {
         close();
@@ -119,10 +130,13 @@ InputFile& InputFile::operator=(InputFile&& o) noexcept {
     }
     return *this;
 }
-bool InputFile::is_open() const noexcept { return handle_ != -1; }
+bool InputFile::is_open() const noexcept {
+    return handle_ != -1;
+}
 
 void InputFile::close() noexcept {
-    if (handle_ == -1) return;
+    if (handle_ == -1)
+        return;
 #if defined(PACKER_OS_WINDOWS)
     CloseHandle(reinterpret_cast<HANDLE>(handle_));
 #else
@@ -134,7 +148,8 @@ void InputFile::close() noexcept {
 Result<InputFile> InputFile::open(const std::filesystem::path& path) {
     InputFile f;
     f.path_ = path;
-    if (const int e = injected(testing::IoOp::open, path, 0, 0)) return fail_with(e, "cannot open", path);
+    if (const int e = injected(testing::IoOp::open, path, 0, 0))
+        return fail_with(e, "cannot open", path);
 #if defined(PACKER_OS_WINDOWS)
     // Read-only; other processes may keep reading and writing (changes are
     // detected by stamp comparison). FILE_FLAG_OPEN_REPARSE_POINT is not used:
@@ -142,18 +157,21 @@ Result<InputFile> InputFile::open(const std::filesystem::path& path) {
     HANDLE h = CreateFileW(to_native_long_path(path).c_str(), GENERIC_READ,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return os::last_error("cannot open", path);
+    if (h == INVALID_HANDLE_VALUE)
+        return os::last_error("cannot open", path);
     f.handle_ = reinterpret_cast<std::intptr_t>(h);
 #else
     const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOCTTY);
-    if (fd < 0) return os::last_error("cannot open", path);
+    if (fd < 0)
+        return os::last_error("cannot open", path);
     f.handle_ = fd;
 #endif
     return f;
 }
 
 Result<std::size_t> InputFile::read_at(std::uint64_t offset, MutableByteSpan out) const {
-    if (const int e = injected(testing::IoOp::read, path_, offset, out.size())) return fail_with(e, "read failed", path_);
+    if (const int e = injected(testing::IoOp::read, path_, offset, out.size()))
+        return fail_with(e, "read failed", path_);
     std::size_t done = 0;
     while (done < out.size()) {
 #if defined(PACKER_OS_WINDOWS)
@@ -164,18 +182,21 @@ Result<std::size_t> InputFile::read_at(std::uint64_t offset, MutableByteSpan out
         const DWORD want = static_cast<DWORD>(std::min<std::size_t>(out.size() - done, 1u << 30));
         DWORD got = 0;
         if (!ReadFile(reinterpret_cast<HANDLE>(handle_), out.data() + done, want, &got, &ov)) {
-            if (GetLastError() == ERROR_HANDLE_EOF) break;
+            if (GetLastError() == ERROR_HANDLE_EOF)
+                break;
             return os::last_error("read failed", path_);
         }
 #else
         const ssize_t got = ::pread(static_cast<int>(handle_), out.data() + done, out.size() - done,
                                     static_cast<off_t>(offset + done));
         if (got < 0) {
-            if (errno == EINTR) continue;
+            if (errno == EINTR)
+                continue;
             return os::last_error("read failed", path_);
         }
 #endif
-        if (got == 0) break;
+        if (got == 0)
+            break;
         done += static_cast<std::size_t>(got);
     }
     return done;
@@ -183,7 +204,8 @@ Result<std::size_t> InputFile::read_at(std::uint64_t offset, MutableByteSpan out
 
 Status InputFile::read_exact_at(std::uint64_t offset, MutableByteSpan out) const {
     auto n = read_at(offset, out);
-    if (!n) return std::unexpected(n.error());
+    if (!n)
+        return std::unexpected(n.error());
     if (*n != out.size())
         return make_error(ErrorCode::corrupt, "unexpected end of file in '" + path_.generic_string() + "'");
     return {};
@@ -193,10 +215,12 @@ Result<FileStamp> InputFile::stamp() const {
     FileStamp s;
 #if defined(PACKER_OS_WINDOWS)
     BY_HANDLE_FILE_INFORMATION info{};
-    if (!GetFileInformationByHandle(reinterpret_cast<HANDLE>(handle_), &info)) return os::last_error("stat failed", path_);
+    if (!GetFileInformationByHandle(reinterpret_cast<HANDLE>(handle_), &info))
+        return os::last_error("stat failed", path_);
     s.size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
-    s.mtime_ns = os::filetime_to_unix_ns((static_cast<std::uint64_t>(info.ftLastWriteTime.dwHighDateTime) << 32) |
-                                         info.ftLastWriteTime.dwLowDateTime);
+    s.mtime_ns =
+        os::filetime_to_unix_ns((static_cast<std::uint64_t>(info.ftLastWriteTime.dwHighDateTime) << 32) |
+                                info.ftLastWriteTime.dwLowDateTime);
     FILE_BASIC_INFO basic{};
     if (GetFileInformationByHandleEx(reinterpret_cast<HANDLE>(handle_), FileBasicInfo, &basic, sizeof(basic)))
         s.change_ns = (basic.ChangeTime.QuadPart - 116444736000000000LL) * 100;
@@ -204,8 +228,9 @@ Result<FileStamp> InputFile::stamp() const {
     s.file_id_lo = (static_cast<std::uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
     s.link_count = info.nNumberOfLinks;
 #else
-    struct stat st {};
-    if (::fstat(static_cast<int>(handle_), &st) != 0) return os::last_error("stat failed", path_);
+    struct stat st{};
+    if (::fstat(static_cast<int>(handle_), &st) != 0)
+        return os::last_error("stat failed", path_);
     s.size = static_cast<std::uint64_t>(st.st_size);
 #if defined(PACKER_OS_MACOS)
     s.mtime_ns = st.st_mtimespec.tv_sec * 1000000000LL + st.st_mtimespec.tv_nsec;
@@ -224,14 +249,16 @@ Result<FileStamp> InputFile::stamp() const {
 // --------------------------------------------------------------- OutputFile
 
 OutputFile::~OutputFile() {
-    if (!committed_) discard();
+    if (!committed_)
+        discard();
 }
 OutputFile::OutputFile(OutputFile&& o) noexcept
-    : handle_(std::exchange(o.handle_, -1)), pos_(o.pos_), temp_(std::move(o.temp_)), final_(std::move(o.final_)),
-      committed_(std::exchange(o.committed_, true)) {}
+    : handle_(std::exchange(o.handle_, -1)), pos_(o.pos_), temp_(std::move(o.temp_)),
+      final_(std::move(o.final_)), committed_(std::exchange(o.committed_, true)) {}
 OutputFile& OutputFile::operator=(OutputFile&& o) noexcept {
     if (this != &o) {
-        if (!committed_) discard();
+        if (!committed_)
+            discard();
         handle_ = std::exchange(o.handle_, -1);
         pos_ = o.pos_;
         temp_ = std::move(o.temp_);
@@ -242,7 +269,8 @@ OutputFile& OutputFile::operator=(OutputFile&& o) noexcept {
 }
 
 void OutputFile::close() noexcept {
-    if (handle_ == -1) return;
+    if (handle_ == -1)
+        return;
 #if defined(PACKER_OS_WINDOWS)
     CloseHandle(reinterpret_cast<HANDLE>(handle_));
 #else
@@ -261,17 +289,19 @@ Result<OutputFile> OutputFile::create_temp_for(const std::filesystem::path& fina
         if (const int e = injected(testing::IoOp::create, final_path, 0, 0))
             return fail_with(e, "cannot create temporary file", tmp);
 #if defined(PACKER_OS_WINDOWS)
-        HANDLE h = CreateFileW(to_native_long_path(tmp).c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
-                               FILE_ATTRIBUTE_NORMAL, nullptr);
+        HANDLE h = CreateFileW(to_native_long_path(tmp).c_str(), GENERIC_WRITE | DELETE, 0, nullptr,
+                               CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (h == INVALID_HANDLE_VALUE) {
-            if (GetLastError() == ERROR_FILE_EXISTS) continue;
+            if (GetLastError() == ERROR_FILE_EXISTS)
+                continue;
             return os::last_error("cannot create temporary file", tmp);
         }
         f.handle_ = reinterpret_cast<std::intptr_t>(h);
 #else
         const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (fd < 0) {
-            if (errno == EEXIST) continue;
+            if (errno == EEXIST)
+                continue;
             return os::last_error("cannot create temporary file", tmp);
         }
         // Marks the file as in use for remove_leftover_temporaries; the
@@ -282,12 +312,13 @@ Result<OutputFile> OutputFile::create_temp_for(const std::filesystem::path& fina
         f.temp_ = tmp;
         return f;
     }
-    return make_error(ErrorCode::io, "cannot create a unique temporary file next to '" +
-                                         final_path.generic_string() + "'");
+    return make_error(ErrorCode::io,
+                      "cannot create a unique temporary file next to '" + final_path.generic_string() + "'");
 }
 
 Status OutputFile::write_at(std::uint64_t offset, ByteSpan data) {
-    if (const int e = injected(testing::IoOp::write, final_, offset, data.size())) return fail_with(e, "write failed", temp_);
+    if (const int e = injected(testing::IoOp::write, final_, offset, data.size()))
+        return fail_with(e, "write failed", temp_);
     std::size_t done = 0;
     while (done < data.size()) {
 #if defined(PACKER_OS_WINDOWS)
@@ -303,11 +334,13 @@ Status OutputFile::write_at(std::uint64_t offset, ByteSpan data) {
         const ssize_t put = ::pwrite(static_cast<int>(handle_), data.data() + done, data.size() - done,
                                      static_cast<off_t>(offset + done));
         if (put < 0) {
-            if (errno == EINTR) continue;
+            if (errno == EINTR)
+                continue;
             return os::last_error("write failed", temp_);
         }
 #endif
-        if (put == 0) return make_error(ErrorCode::io, "write made no progress");
+        if (put == 0)
+            return make_error(ErrorCode::io, "write made no progress");
         done += static_cast<std::size_t>(put);
     }
     return {};
@@ -321,9 +354,11 @@ Status OutputFile::write(ByteSpan data) {
 
 Status OutputFile::sync() {
 #if defined(PACKER_OS_WINDOWS)
-    if (!FlushFileBuffers(reinterpret_cast<HANDLE>(handle_))) return os::last_error("flush failed", temp_);
+    if (!FlushFileBuffers(reinterpret_cast<HANDLE>(handle_)))
+        return os::last_error("flush failed", temp_);
 #else
-    if (::fsync(static_cast<int>(handle_)) != 0) return os::last_error("fsync failed", temp_);
+    if (::fsync(static_cast<int>(handle_)) != 0)
+        return os::last_error("fsync failed", temp_);
 #endif
     return {};
 }
@@ -331,7 +366,8 @@ Status OutputFile::sync() {
 Status OutputFile::set_sparse() {
 #if defined(PACKER_OS_WINDOWS)
     DWORD got = 0;
-    if (!DeviceIoControl(reinterpret_cast<HANDLE>(handle_), FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &got, nullptr))
+    if (!DeviceIoControl(reinterpret_cast<HANDLE>(handle_), FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &got,
+                         nullptr))
         return os::last_error("cannot mark sparse", temp_);
 #endif
     return {};
@@ -351,7 +387,8 @@ Status OutputFile::set_size(std::uint64_t size) {
 }
 
 Status OutputFile::commit(bool overwrite, bool durable) {
-    if (durable) PACKER_TRY_STATUS(sync());
+    if (durable)
+        PACKER_TRY_STATUS(sync());
     close();
 #if defined(PACKER_OS_WINDOWS)
     // Write-through waits for the rename to reach the disk; only a durable
@@ -362,7 +399,8 @@ Status OutputFile::commit(bool overwrite, bool durable) {
 #else
     if (!overwrite) {
         // link() fails atomically if the target exists.
-        if (::link(temp_.c_str(), final_.c_str()) != 0) return os::last_error("cannot move into place", final_);
+        if (::link(temp_.c_str(), final_.c_str()) != 0)
+            return os::last_error("cannot move into place", final_);
         ::unlink(temp_.c_str());
     } else if (::rename(temp_.c_str(), final_.c_str()) != 0) {
         return os::last_error("cannot move into place", final_);
@@ -395,18 +433,20 @@ std::vector<Leftover> remove_leftover_temporaries(const std::filesystem::path& d
 #else
     const std::filesystem::path& root = dir;
 #endif
-    for (auto it = std::filesystem::directory_iterator(root, ec); !ec && it != std::filesystem::directory_iterator();
-         it.increment(ec)) {
+    for (auto it = std::filesystem::directory_iterator(root, ec);
+         !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
         // "<name>.<12 hex digits>.packer-tmp"
         const string_type n = it->path().filename().native();
         if (n.size() < marker.size() + 13 || n.compare(n.size() - marker.size(), marker.size(), marker) != 0)
             continue;
         const std::size_t dot = n.size() - marker.size() - 13;
-        if (n[dot] != '.') continue;
+        if (n[dot] != '.')
+            continue;
         bool hex = true;
         for (std::size_t i = dot + 1; i < dot + 13; ++i)
             hex = hex && ((n[i] >= '0' && n[i] <= '9') || (n[i] >= 'a' && n[i] <= 'f'));
-        if (!hex || !names.contains(std::filesystem::path(n.substr(0, dot)))) continue;
+        if (!hex || !names.contains(std::filesystem::path(n.substr(0, dot))))
+            continue;
         Leftover l;
         l.path = (dir / std::filesystem::path(n)).generic_string<std::filesystem::path::value_type>();
 #if defined(PACKER_OS_WINDOWS)
@@ -439,7 +479,8 @@ Status read_whole_file(const std::filesystem::path& path, Bytes& out, std::uint6
     PACKER_TRY_ASSIGN(InputFile f, InputFile::open(path));
     PACKER_TRY_ASSIGN(FileStamp st, f.stamp());
     if (st.size > max_size)
-        return make_error(ErrorCode::limit_exceeded, "file '" + path.generic_string() + "' exceeds size limit");
+        return make_error(ErrorCode::limit_exceeded,
+                          "file '" + path.generic_string() + "' exceeds size limit");
     out.resize(static_cast<std::size_t>(st.size));
     return f.read_exact_at(0, out);
 }

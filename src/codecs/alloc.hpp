@@ -31,13 +31,16 @@ public:
         return p + kHeader;
     }
     void* allocate_zeroed(std::size_t count, std::size_t size) noexcept {
-        if (size != 0 && count > SIZE_MAX / size) return nullptr;
+        if (size != 0 && count > SIZE_MAX / size)
+            return nullptr;
         void* p = allocate(count * size);
-        if (p) std::memset(p, 0, count * size);
+        if (p)
+            std::memset(p, 0, count * size);
         return p;
     }
     void release(void* q) noexcept {
-        if (!q) return;
+        if (!q)
+            return;
         auto* p = static_cast<unsigned char*>(q) - kHeader;
         std::size_t n = 0;
         std::memcpy(&n, p, sizeof n);
@@ -48,7 +51,9 @@ public:
     [[nodiscard]] bool out_of_memory() const noexcept { return out_of_memory_; }
 
     // C callback shapes used by the libraries.
-    static void* alloc_cb(void* self, std::size_t n) noexcept { return static_cast<CappedAllocator*>(self)->allocate(n); }
+    static void* alloc_cb(void* self, std::size_t n) noexcept {
+        return static_cast<CappedAllocator*>(self)->allocate(n);
+    }
     static void* calloc_cb(void* self, std::size_t c, std::size_t n) noexcept {
         return static_cast<CappedAllocator*>(self)->allocate_zeroed(c, n);
     }

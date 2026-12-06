@@ -7,15 +7,11 @@
 // holds the RGBA pixels with a raster hint for image-filter v2 (so fast/weak
 // WebP files can be re-coded with JPEG XL Modular or MED + solid codecs while
 // restoring the original .webp byte-for-byte on extraction).
-#include "transforms/transforms.hpp"
-
 #include "core/checked.hpp"
 #include "core/serialize.hpp"
 #include "registry/method_ids.hpp"
 #include "transforms/pixel_codecs.hpp"
-
-#include <webp/decode.h>
-#include <webp/encode.h>
+#include "transforms/transforms.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,6 +20,8 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <webp/decode.h>
+#include <webp/encode.h>
 
 namespace packer::transforms {
 namespace {
@@ -45,33 +43,42 @@ struct WebpLayout {
 };
 
 std::optional<WebpLayout> parse_lossless_webp(ByteSpan in) {
-    if (in.size() < 20 || in.size() > kMaxInput) return std::nullopt;
-    if (std::memcmp(in.data(), "RIFF", 4) != 0 || std::memcmp(in.data() + 8, "WEBP", 4) != 0) return std::nullopt;
+    if (in.size() < 20 || in.size() > kMaxInput)
+        return std::nullopt;
+    if (std::memcmp(in.data(), "RIFF", 4) != 0 || std::memcmp(in.data() + 8, "WEBP", 4) != 0)
+        return std::nullopt;
     const std::uint64_t riff_size = le32(in, 4);
-    if (8ull + riff_size != in.size()) return std::nullopt;
+    if (8ull + riff_size != in.size())
+        return std::nullopt;
 
     WebpLayout l;
     bool saw_vp8l = false;
     std::size_t pos = 12;
     while (pos < in.size()) {
-        if (in.size() - pos < 8) return std::nullopt;
+        if (in.size() - pos < 8)
+            return std::nullopt;
         const char* tag = reinterpret_cast<const char*>(in.data() + pos);
         const std::uint32_t clen = le32(in, pos + 4);
         pos += 8;
-        if (clen > in.size() - pos) return std::nullopt;
+        if (clen > in.size() - pos)
+            return std::nullopt;
         const bool odd = (clen & 1u) != 0;
-        if (odd && clen == in.size() - pos) return std::nullopt; // missing RIFF pad byte
+        if (odd && clen == in.size() - pos)
+            return std::nullopt; // missing RIFF pad byte
 
         if (std::memcmp(tag, "VP8L", 4) == 0) {
-            if (saw_vp8l || clen < 5) return std::nullopt;
+            if (saw_vp8l || clen < 5)
+                return std::nullopt;
             saw_vp8l = true;
             l.vp8l_offset = pos;
             l.vp8l_size = clen;
             l.has_pad = odd;
             l.pad_byte = odd ? in[pos + clen] : 0;
         } else if (std::memcmp(tag, "VP8X", 4) == 0) {
-            if (pos != 20 || clen != 10) return std::nullopt;
-            if ((in[pos] & 0x02u) != 0) return std::nullopt; // animation flag
+            if (pos != 20 || clen != 10)
+                return std::nullopt;
+            if ((in[pos] & 0x02u) != 0)
+                return std::nullopt; // animation flag
         } else if (std::memcmp(tag, "ICCP", 4) == 0 || std::memcmp(tag, "EXIF", 4) == 0 ||
                    std::memcmp(tag, "XMP ", 4) == 0) {
             // Preserved verbatim in the container skeleton.
@@ -80,17 +87,20 @@ std::optional<WebpLayout> parse_lossless_webp(ByteSpan in) {
         }
         pos += static_cast<std::size_t>(clen) + (odd ? 1u : 0u);
     }
-    if (!saw_vp8l || pos != in.size()) return std::nullopt;
+    if (!saw_vp8l || pos != in.size())
+        return std::nullopt;
     return l;
 }
 
 // Extracts the VP8L payload from a simple RIFF WEBP VP8L buffer written by webp_lossless_encode.
 ByteSpan vp8l_payload_of(ByteSpan riff_webp) {
     if (riff_webp.size() < 20 || std::memcmp(riff_webp.data(), "RIFF", 4) != 0 ||
-        std::memcmp(riff_webp.data() + 8, "WEBP", 4) != 0 || std::memcmp(riff_webp.data() + 12, "VP8L", 4) != 0)
+        std::memcmp(riff_webp.data() + 8, "WEBP", 4) != 0 ||
+        std::memcmp(riff_webp.data() + 12, "VP8L", 4) != 0)
         return {};
     const std::uint32_t sz = le32(riff_webp, 16);
-    if (sz > riff_webp.size() - 20) return {};
+    if (sz > riff_webp.size() - 20)
+        return {};
     return riff_webp.subspan(20, sz);
 }
 
@@ -116,9 +126,11 @@ public:
             m.library_version = ver;
             m.license = "BSD-3-Clause";
             m.tier = Tier::extended;
-            m.speed_note = "forward: RGBA decode plus libwebp lossless preset search; inverse: single VP8L encode";
+            m.speed_note =
+                "forward: RGBA decode plus libwebp lossless preset search; inverse: single VP8L encode";
             m.memory_note = "whole WebP file plus decoded RGBA buffer (up to 128 MiB)";
-            m.suitable_for = "lossless WebP (.webp) images, including VP8X containers with ICC/Exif/XMP metadata";
+            m.suitable_for =
+                "lossless WebP (.webp) images, including VP8X containers with ICC/Exif/XMP metadata";
             m.decoder_note = dec_note;
             m.whole_buffer = true;
             m.safe_for_untrusted = true;
@@ -130,27 +142,35 @@ public:
         return i;
     }
 
-    Result<std::optional<TransformOutput>> forward(ByteSpan input, const TransformContext& ctx) const override {
-        if (ctx.expired()) return std::optional<TransformOutput>{};
+    Result<std::optional<TransformOutput>> forward(ByteSpan input,
+                                                   const TransformContext& ctx) const override {
+        if (ctx.expired())
+            return std::optional<TransformOutput>{};
         const auto layout = parse_lossless_webp(input);
-        if (!layout) return std::optional<TransformOutput>{};
+        if (!layout)
+            return std::optional<TransformOutput>{};
 
         WebPBitstreamFeatures feat{};
         if (WebPGetFeatures(input.data(), input.size(), &feat) != VP8_STATUS_OK)
             return std::optional<TransformOutput>{};
         if (feat.format != 2 || feat.has_animation != 0 || feat.width <= 0 || feat.height <= 0 ||
-            static_cast<std::uint32_t>(feat.width) > kMaxDim || static_cast<std::uint32_t>(feat.height) > kMaxDim)
+            static_cast<std::uint32_t>(feat.width) > kMaxDim ||
+            static_cast<std::uint32_t>(feat.height) > kMaxDim)
             return std::optional<TransformOutput>{};
 
         const auto width = static_cast<std::uint32_t>(feat.width);
         const auto height = static_cast<std::uint32_t>(feat.height);
         const auto rgba_bytes = checked_mul(std::uint64_t{width} * 4u, height);
-        if (!rgba_bytes || *rgba_bytes > kMaxPixelBytes) return std::optional<TransformOutput>{};
-        if (ctx.max_expansion && *rgba_bytes > ctx.max_expansion) return std::optional<TransformOutput>{};
-        if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+        if (!rgba_bytes || *rgba_bytes > kMaxPixelBytes)
+            return std::optional<TransformOutput>{};
+        if (ctx.max_expansion && *rgba_bytes > ctx.max_expansion)
+            return std::optional<TransformOutput>{};
+        if (ctx.stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
 
         Bytes rgba(static_cast<std::size_t>(*rgba_bytes));
-        if (!WebPDecodeRGBAInto(input.data(), input.size(), rgba.data(), rgba.size(), static_cast<int>(width * 4u)))
+        if (!WebPDecodeRGBAInto(input.data(), input.size(), rgba.data(), rgba.size(),
+                                static_cast<int>(width * 4u)))
             return std::optional<TransformOutput>{};
 
         bool has_zero_alpha = false;
@@ -173,10 +193,14 @@ public:
             for (const bool exact : {false, true}) {
                 // When no pixel has alpha == 0, exact=false and exact=true are identical;
                 // when any alpha == 0 pixel carries non-zero RGB, exact=false could not have written it.
-                if (!has_zero_alpha && exact) continue;
-                if (has_nonzero_rgb_under_zero_alpha && !exact) continue;
-                if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
-                if (ctx.expired()) return std::optional<TransformOutput>{};
+                if (!has_zero_alpha && exact)
+                    continue;
+                if (has_nonzero_rgb_under_zero_alpha && !exact)
+                    continue;
+                if (ctx.stop.stop_requested())
+                    return make_error(ErrorCode::cancelled, "cancelled");
+                if (ctx.expired())
+                    return std::optional<TransformOutput>{};
 
                 const Bytes cand = webp_lossless_encode(rgba, width, height, 4, preset, exact);
                 const ByteSpan cand_vp8l = vp8l_payload_of(cand);
@@ -186,14 +210,17 @@ public:
                     break;
                 }
             }
-            if (matched) break;
+            if (matched)
+                break;
         }
-        if (!matched) return std::optional<TransformOutput>{};
+        if (!matched)
+            return std::optional<TransformOutput>{};
 
         const std::size_t after_vp8l = layout->vp8l_offset + layout->vp8l_size + (layout->has_pad ? 1u : 0u);
         Bytes skeleton;
         skeleton.reserve(input.size() - layout->vp8l_size);
-        skeleton.insert(skeleton.end(), input.begin(), input.begin() + static_cast<std::ptrdiff_t>(layout->vp8l_offset));
+        skeleton.insert(skeleton.end(), input.begin(),
+                        input.begin() + static_cast<std::ptrdiff_t>(layout->vp8l_offset));
         skeleton.insert(skeleton.end(), input.begin() + static_cast<std::ptrdiff_t>(after_vp8l), input.end());
 
         const std::uint8_t flags =
@@ -205,7 +232,8 @@ public:
         w.varint(height);
         w.u8(matched->first);
         w.u8(flags);
-        if (layout->has_pad) w.u8(layout->pad_byte);
+        if (layout->has_pad)
+            w.u8(layout->pad_byte);
 
         TransformOutput out;
         out.params = w.take();
@@ -224,9 +252,13 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "webp-rebuild: " + what); };
-        if (parts.size() != 2) return corrupt("expected 2 parts");
-        if (expected_size < 20 || expected_size > kMaxInput) return corrupt("expected size out of bounds");
+        auto corrupt = [](std::string what) {
+            return make_error(ErrorCode::corrupt, "webp-rebuild: " + what);
+        };
+        if (parts.size() != 2)
+            return corrupt("expected 2 parts");
+        if (expected_size < 20 || expected_size > kMaxInput)
+            return corrupt("expected size out of bounds");
 
         Reader r(params, "webp-rebuild parameters");
         std::uint64_t vp8l_offset = 0, vp8l_size = 0, width = 0, height = 0;
@@ -239,8 +271,11 @@ public:
         std::uint8_t pad_byte = 0;
         const bool exact = (flags & 1u) != 0;
         const bool has_pad = (flags & 2u) != 0;
-        if ((flags & ~3u) != 0 || preset > 10) return corrupt("invalid preset or flags");
-        if (has_pad) { PACKER_TRY_ASSIGN(pad_byte, r.u8()); }
+        if ((flags & ~3u) != 0 || preset > 10)
+            return corrupt("invalid preset or flags");
+        if (has_pad) {
+            PACKER_TRY_ASSIGN(pad_byte, r.u8());
+        }
         PACKER_TRY_STATUS(r.expect_end());
 
         if (width == 0 || height == 0 || width > kMaxDim || height > kMaxDim)
@@ -254,20 +289,24 @@ public:
             return corrupt("VP8L chunk range exceeds expected size");
         if (parts[0].size() != expected_size - span || vp8l_offset > parts[0].size())
             return corrupt("skeleton size mismatch");
-        if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+        if (ctx.stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
 
         const Bytes encoded = webp_lossless_encode(parts[1], static_cast<std::uint32_t>(width),
                                                    static_cast<std::uint32_t>(height), 4, preset, exact);
         const ByteSpan vp8l = vp8l_payload_of(encoded);
-        if (vp8l.size() != vp8l_size) return corrupt("re-encoded VP8L chunk size differs from recorded size");
+        if (vp8l.size() != vp8l_size)
+            return corrupt("re-encoded VP8L chunk size differs from recorded size");
 
         Bytes out;
         out.reserve(static_cast<std::size_t>(expected_size));
         out.insert(out.end(), parts[0].begin(), parts[0].begin() + static_cast<std::ptrdiff_t>(vp8l_offset));
         out.insert(out.end(), vp8l.begin(), vp8l.end());
-        if (has_pad) out.push_back(pad_byte);
+        if (has_pad)
+            out.push_back(pad_byte);
         out.insert(out.end(), parts[0].begin() + static_cast<std::ptrdiff_t>(vp8l_offset), parts[0].end());
-        if (out.size() != expected_size) return corrupt("reconstructed WebP size mismatch");
+        if (out.size() != expected_size)
+            return corrupt("reconstructed WebP size mismatch");
         return out;
     }
 };

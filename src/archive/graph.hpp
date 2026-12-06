@@ -8,11 +8,11 @@
 // the resources that takes, so a reader can refuse a reconstruction before
 // starting it.
 
-#include <cstdint>
-#include <vector>
-
 #include "archive/format.hpp"
 #include "core/error.hpp"
+
+#include <cstdint>
+#include <vector>
 
 namespace packer::archive {
 
@@ -22,11 +22,15 @@ public:
 
     // Derived streams on the longest path from `id` to stored data (0 for a
     // stored stream).
-    [[nodiscard]] std::uint32_t depth(std::uint64_t id) const { return nodes_[static_cast<std::size_t>(id)].depth; }
+    [[nodiscard]] std::uint32_t depth(std::uint64_t id) const {
+        return nodes_[static_cast<std::size_t>(id)].depth;
+    }
     // Most bytes held at once while `id` is reconstructed whole in memory the
     // way ArchiveReader::stream_bytes does it: the inputs already rebuilt
     // while the next one is rebuilt, then all inputs plus the output.
-    [[nodiscard]] std::uint64_t peak_memory(std::uint64_t id) const { return nodes_[static_cast<std::size_t>(id)].peak; }
+    [[nodiscard]] std::uint64_t peak_memory(std::uint64_t id) const {
+        return nodes_[static_cast<std::size_t>(id)].peak;
+    }
     // Bytes the inverse transforms produce while reconstructing `id`: the
     // size of every derived stream on the way, counted once per use.
     [[nodiscard]] std::uint64_t expanded_bytes(std::uint64_t id) const {
@@ -34,7 +38,8 @@ public:
     }
     // `id` and every stream it depends on, each once, every stream after all
     // of its inputs (`index` is the one the graph was built from).
-    [[nodiscard]] static std::vector<std::uint64_t> reconstruction_order(const Index& index, std::uint64_t id);
+    [[nodiscard]] static std::vector<std::uint64_t> reconstruction_order(const Index& index,
+                                                                         std::uint64_t id);
 
 private:
     struct Node {

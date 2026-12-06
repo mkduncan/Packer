@@ -19,17 +19,22 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (auto ini = parse_layout(text)) {
         const auto eol = text.find('\n');
         const auto body = eol == std::string_view::npos ? std::string_view() : text.substr(eol + 1);
-        if (*ini != body) std::abort();
+        if (*ini != body)
+            std::abort();
     }
     auto p = parse_profile(text);
-    if (!p) return 0;
+    if (!p)
+        return 0;
     (void)validate_profile(p->profile);
     auto again = parse_profile(profile_to_json(p->profile));
-    if (!again) std::abort();
+    if (!again)
+        std::abort();
     Profile a = p->profile, b = again->profile;
     a.builtin = b.builtin = false;
     // JSON cannot represent non-finite numbers; validation reports them.
-    if (a.optimization.target_archive_ratio && !std::isfinite(*a.optimization.target_archive_ratio)) return 0;
-    if (!(a == b)) std::abort();
+    if (a.optimization.target_archive_ratio && !std::isfinite(*a.optimization.target_archive_ratio))
+        return 0;
+    if (!(a == b))
+        std::abort();
     return 0;
 }

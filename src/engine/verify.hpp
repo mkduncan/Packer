@@ -42,8 +42,8 @@ struct VerifyReport {
 
 // Fails only when the archive cannot be opened; content problems are listed
 // in the report (callers map a non-ok report to a verification failure).
-Result<VerifyReport> verify_archive(const std::filesystem::path& path, const VerifyOptions& options, Progress& progress,
-                                    std::stop_token stop = {});
+Result<VerifyReport> verify_archive(const std::filesystem::path& path, const VerifyOptions& options,
+                                    Progress& progress, std::stop_token stop = {});
 
 // Archive-relative path of an entry, components joined with '/', for display
 // (lossless names are rendered with U+FFFD where not valid UTF-8).

@@ -1,7 +1,6 @@
 #include "archive/graph.hpp"
 
 #include <gtest/gtest.h>
-
 #include <limits>
 
 using namespace packer;
@@ -61,7 +60,8 @@ TEST(StreamGraph, SharedInputsAreCountedPerUseWithoutOverflow) {
     // level and saturates instead of wrapping.
     Index x;
     x.streams = {stored(1ull << 40)};
-    for (std::uint64_t i = 1; i <= 30; ++i) x.streams.push_back(derived(1ull << 40, {i - 1, i - 1}));
+    for (std::uint64_t i = 1; i <= 30; ++i)
+        x.streams.push_back(derived(1ull << 40, {i - 1, i - 1}));
     auto g = StreamGraph::build(x);
     ASSERT_TRUE(g) << g.error().message;
     EXPECT_EQ(g->depth(30), 30u);
@@ -103,7 +103,8 @@ TEST(StreamGraph, CyclesMissingInputsAndDeepNestingAreRejected) {
     {
         Index x;
         x.streams = {stored(5)};
-        for (std::uint64_t i = 1; i <= 5; ++i) x.streams.push_back(derived(5, {i - 1}));
+        for (std::uint64_t i = 1; i <= 5; ++i)
+            x.streams.push_back(derived(5, {i - 1}));
         EXPECT_TRUE(StreamGraph::build(x, 5));
         auto g = StreamGraph::build(x, 4);
         ASSERT_FALSE(g);

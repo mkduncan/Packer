@@ -39,11 +39,12 @@ struct BenchCandidate {
 Result<BenchCandidate> codec_candidate(const config::Profile& base, std::string_view spec);
 // Every available codec (and store) the base profile accepts alone; the
 // others are added to `skipped` with the reason.
-std::vector<BenchCandidate> default_codec_candidates(const config::Profile& base, std::vector<std::string>& skipped);
+std::vector<BenchCandidate> default_codec_candidates(const config::Profile& base,
+                                                     std::vector<std::string>& skipped);
 BenchCandidate profile_candidate(const config::Profile& p);
 
-inline constexpr std::array<std::string_view, 6> kAblationFeatures = {"deduplication", "dictionaries", "deltas",
-                                                                       "filters",       "transforms",   "solid"};
+inline constexpr std::array<std::string_view, 6> kAblationFeatures = {
+    "deduplication", "dictionaries", "deltas", "filters", "transforms", "solid"};
 // The base profile as the reference, then one variant per feature with only
 // that feature off. A feature the base already has off is added to `skipped`.
 Result<std::vector<BenchCandidate>> ablation_candidates(const config::Profile& base,
@@ -92,15 +93,15 @@ struct BenchResult {
     std::uint64_t overhead_bytes = 0; // the rest of that archive: headers, index, metadata, descriptors
     std::vector<std::string> methods; // chosen methods in the first run
     BenchStat archive_bytes, compress_seconds, extract_seconds, compress_memory, extract_memory, cpu_percent;
-    std::uint64_t temp_bytes = 0; // largest over the runs
-    double ratio = 0;             // mean archive bytes / input bytes
+    std::uint64_t temp_bytes = 0;                 // largest over the runs
+    double ratio = 0;                             // mean archive bytes / input bytes
     double compress_mib_s = 0, extract_mib_s = 0; // input bytes / mean time
     // Every run extracted with every file's digest verified, and the first
     // run's extraction compared with the inputs byte for byte.
     bool round_trip_ok = false;
     std::uint64_t compared_files = 0, compared_bytes = 0;
     std::uint64_t compared_reencoded = 0; // of compared_files, restored as re-encodings (D-0069)
-    std::string round_trip_note; // why the round trip failed
+    std::string round_trip_note;          // why the round trip failed
     [[nodiscard]] bool ok() const noexcept { return error.empty() && round_trip_ok; }
 };
 

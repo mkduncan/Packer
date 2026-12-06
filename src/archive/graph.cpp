@@ -9,7 +9,8 @@ namespace packer::archive {
 namespace {
 
 std::uint64_t sat_add(std::uint64_t a, std::uint64_t b) {
-    return a > std::numeric_limits<std::uint64_t>::max() - b ? std::numeric_limits<std::uint64_t>::max() : a + b;
+    return a > std::numeric_limits<std::uint64_t>::max() - b ? std::numeric_limits<std::uint64_t>::max()
+                                                             : a + b;
 }
 
 Error graph_error(std::uint64_t id, const std::string& what) {
@@ -28,7 +29,8 @@ Result<StreamGraph> StreamGraph::build(const Index& index, std::uint64_t max_dep
     std::vector<std::uint8_t> state(streams.size(), fresh);
     std::vector<std::pair<std::size_t, std::size_t>> stack; // node, next input
     for (std::size_t root = 0; root < streams.size(); ++root) {
-        if (state[root] != fresh) continue;
+        if (state[root] != fresh)
+            continue;
         stack.emplace_back(root, 0);
         state[root] = open;
         while (!stack.empty()) {
@@ -42,7 +44,8 @@ Result<StreamGraph> StreamGraph::build(const Index& index, std::uint64_t max_dep
                     return std::unexpected(graph_error(n, "input " + std::to_string(in) + " does not exist"));
                 const auto j = static_cast<std::size_t>(in);
                 if (state[j] == open)
-                    return std::unexpected(graph_error(n, "dependency cycle through stream " + std::to_string(in)));
+                    return std::unexpected(
+                        graph_error(n, "dependency cycle through stream " + std::to_string(in)));
                 if (state[j] == fresh) {
                     state[j] = open;
                     stack.emplace_back(j, 0);
@@ -64,7 +67,8 @@ Result<StreamGraph> StreamGraph::build(const Index& index, std::uint64_t max_dep
                 node.peak = std::max(peak, sat_add(held, s.size));
                 node.expanded = expanded;
                 if (depth + 1 > max_depth)
-                    return std::unexpected(graph_error(n, "nesting depth exceeds " + std::to_string(max_depth)));
+                    return std::unexpected(
+                        graph_error(n, "nesting depth exceeds " + std::to_string(max_depth)));
                 node.depth = static_cast<std::uint32_t>(depth + 1);
             }
             state[n] = done;

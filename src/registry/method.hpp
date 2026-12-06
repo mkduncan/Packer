@@ -52,7 +52,7 @@ struct MethodInfo {
     std::string_view family;       // e.g. "LZ77 + FSE/Huffman"
     std::string_view library;      // implementing library
     std::string_view library_version;
-    std::string_view license;      // SPDX expression of the linked code
+    std::string_view license; // SPDX expression of the linked code
     Tier tier = Tier::core;
     std::span<const ParamSpec> params{};
     std::string_view speed_note;
@@ -61,11 +61,11 @@ struct MethodInfo {
     std::string_view decoder_note;
     bool has_encoder = true;
     bool has_decoder = true;
-    bool whole_buffer = true;          // requires whole-buffer access (blocks are size-bounded)
-    bool safe_for_untrusted = true;    // decoder hardened against malformed input
-    bool pinned_encoder = false;       // inverse re-runs a pinned encoder (Section 2.8)
-    bool stable_public_format = false; // eligible for the Archive Preservation profile
-    bool raw_dictionary = false;       // codec reads one dependency as raw dictionary content
+    bool whole_buffer = true;             // requires whole-buffer access (blocks are size-bounded)
+    bool safe_for_untrusted = true;       // decoder hardened against malformed input
+    bool pinned_encoder = false;          // inverse re-runs a pinned encoder (Section 2.8)
+    bool stable_public_format = false;    // eligible for the Archive Preservation profile
+    bool raw_dictionary = false;          // codec reads one dependency as raw dictionary content
     std::uint64_t max_input = 1ull << 32; // largest supported raw block / stream size
 };
 
@@ -95,7 +95,8 @@ public:
     virtual Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const = 0;
     // Decodes into `out`, whose size is the exact expected output size taken
     // from the archive; any mismatch is reported as corrupt.
-    virtual Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p, const BlockContext& ctx) const = 0;
+    virtual Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p,
+                          const BlockContext& ctx) const = 0;
     // Memory the decoder needs for this configuration (recorded per block).
     [[nodiscard]] virtual std::uint64_t decode_memory(const ParamValues& p, std::uint64_t raw_size) const;
     // Rejects in-range values the codec still cannot use (e.g. gaps in a
@@ -107,9 +108,10 @@ public:
     [[nodiscard]] virtual std::uint64_t dictionary_size(const ParamValues&, std::uint64_t) const { return 0; }
     // Parameters adjusted so dictionary_size() <= max_bytes, or std::nullopt
     // when the codec cannot meet the limit for this input size.
-    [[nodiscard]] virtual std::optional<ParamValues> limit_dictionary(const ParamValues& p, std::uint64_t raw_size,
-                                                                      std::uint64_t max_bytes) const {
-        if (dictionary_size(p, raw_size) <= max_bytes) return p;
+    [[nodiscard]] virtual std::optional<ParamValues>
+    limit_dictionary(const ParamValues& p, std::uint64_t raw_size, std::uint64_t max_bytes) const {
+        if (dictionary_size(p, raw_size) <= max_bytes)
+            return p;
         return std::nullopt;
     }
     // Parameters whose match window spans a `dependency_size`-byte raw
@@ -153,9 +155,9 @@ struct TransformOutput {
 
 struct TransformContext {
     std::stop_token stop{};
-    std::uint64_t max_expansion = 0; // total bytes the parts may occupy
-    unsigned threads = 1;            // for independent work; the output does not depend on it
-    ByteSpan hint{};                 // the parent's PartHint::context when this transform is the hinted one
+    std::uint64_t max_expansion = 0;  // total bytes the parts may occupy
+    unsigned threads = 1;             // for independent work; the output does not depend on it
+    ByteSpan hint{};                  // the parent's PartHint::context when this transform is the hinted one
     std::uint16_t method_version = 0; // stored method version during inverse() (0 = latest)
     std::optional<std::chrono::steady_clock::time_point> deadline{}; // soft per-item deadline for forward()
 
@@ -169,11 +171,12 @@ public:
     virtual ~StreamTransform() = default;
     [[nodiscard]] virtual const MethodInfo& info() const = 0;
     // Returns std::nullopt when the transform does not apply to this input.
-    virtual Result<std::optional<TransformOutput>> forward(ByteSpan input, const TransformContext& ctx) const = 0;
+    virtual Result<std::optional<TransformOutput>> forward(ByteSpan input,
+                                                           const TransformContext& ctx) const = 0;
     // Reconstructs the original bytes from the parts; `expected_size` is the
     // recorded output size.
-    virtual Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
-                                  const TransformContext& ctx) const = 0;
+    virtual Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params,
+                                  std::uint64_t expected_size, const TransformContext& ctx) const = 0;
 };
 
 } // namespace packer

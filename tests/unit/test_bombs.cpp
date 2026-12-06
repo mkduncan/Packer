@@ -15,12 +15,11 @@
 #include "transforms/transforms.hpp"
 
 #include <bzlib.h>
-#include <gtest/gtest.h>
-#include <libdeflate.h>
-
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <gtest/gtest.h>
+#include <libdeflate.h>
 #include <random>
 #include <string>
 
@@ -45,7 +44,8 @@ class TempDir {
 public:
     TempDir() {
         std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-bombs-" + std::to_string(rd()) + std::to_string(rd()));
+        path_ =
+            stdfs::temp_directory_path() / ("packer-bombs-" + std::to_string(rd()) + std::to_string(rd()));
         stdfs::create_directories(path_);
     }
     ~TempDir() {
@@ -61,11 +61,12 @@ private:
 // Words in lines: DEFLATE stores it in about a fifth of its size.
 Bytes text(std::size_t n, unsigned seed) {
     static const char* words[] = {"archive", "block", "stream", "chunk", "index", "entry", "codec", "filter",
-                                  "budget", "limit", "bytes", "file", "data", "check", "write", "read"};
+                                  "budget",  "limit", "bytes",  "file",  "data",  "check", "write", "read"};
     std::mt19937 g(seed);
     std::string s;
     while (s.size() < n) {
-        for (int w = 0, k = 4 + static_cast<int>(g() % 8); w < k; ++w) s += std::string(words[g() % 16]) + ' ';
+        for (int w = 0, k = 4 + static_cast<int>(g() % 8); w < k; ++w)
+            s += std::string(words[g() % 16]) + ' ';
         s += std::to_string(g() % 100000) + '\n';
     }
     s.resize(n);
@@ -75,7 +76,8 @@ Bytes text(std::size_t n, unsigned seed) {
 // Zeros with a marker, so each copy differs and none is shared with another.
 Bytes zeros(std::size_t n, std::uint32_t marker) {
     Bytes b(n, 0);
-    for (int i = 0; i < 4; ++i) b[n / 2 + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(marker >> (8 * i));
+    for (int i = 0; i < 4; ++i)
+        b[n / 2 + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(marker >> (8 * i));
     return b;
 }
 
@@ -121,9 +123,11 @@ Bytes flushed_bz2(const Bytes& data) {
     const std::size_t half = data.size() / 2;
     s.next_in = const_cast<char*>(reinterpret_cast<const char*>(data.data()));
     s.avail_in = static_cast<unsigned>(half);
-    while (BZ2_bzCompress(&s, BZ_FLUSH) == BZ_FLUSH_OK) {}
+    while (BZ2_bzCompress(&s, BZ_FLUSH) == BZ_FLUSH_OK) {
+    }
     s.avail_in = static_cast<unsigned>(data.size() - half);
-    while (BZ2_bzCompress(&s, BZ_FINISH) == BZ_FINISH_OK) {}
+    while (BZ2_bzCompress(&s, BZ_FINISH) == BZ_FINISH_OK) {
+    }
     out.resize(out.size() - s.avail_out);
     BZ2_bzCompressEnd(&s);
     return out;
@@ -131,7 +135,8 @@ Bytes flushed_bz2(const Bytes& data) {
 
 Bytes cat(const std::vector<Bytes>& parts) {
     Bytes out;
-    for (const auto& p : parts) out.insert(out.end(), p.begin(), p.end());
+    for (const auto& p : parts)
+        out.insert(out.end(), p.begin(), p.end());
     return out;
 }
 
@@ -155,20 +160,22 @@ Result<engine::ExtractReport> extract(const stdfs::path& archive, const stdfs::p
 
 std::size_t count(const engine::CreateReport& r, std::string_view method, bool applied) {
     std::size_t n = 0;
-    for (const auto& t : r.transforms) n += t.method == method && t.applied == applied;
+    for (const auto& t : r.transforms)
+        n += t.method == method && t.applied == applied;
     return n;
 }
 
 std::string notes(const engine::CreateReport& r) {
     std::string s;
-    for (const auto& t : r.transforms) s += std::format("{} {} {}: {}\n", t.part, t.method, t.applied, t.note);
+    for (const auto& t : r.transforms)
+        s += std::format("{} {} {}: {}\n", t.part, t.method, t.applied, t.note);
     return s;
 }
 
 // The item's file is archived and extracted exactly; the archive takes at
 // most `slack` bytes more than the file.
-void archives_exactly(const config::Profile& p, const std::string& name, const Bytes& file, std::uint64_t slack,
-                      engine::CreateReport* report = nullptr) {
+void archives_exactly(const config::Profile& p, const std::string& name, const Bytes& file,
+                      std::uint64_t slack, engine::CreateReport* report = nullptr) {
     TempDir t;
     write_file(t / "in" / name.c_str(), file);
     auto c = create(p, t / "in", t / "a.pkra");
@@ -178,7 +185,8 @@ void archives_exactly(const config::Profile& p, const std::string& name, const B
     ASSERT_TRUE(x) << x.error().message;
     EXPECT_TRUE(x->ok());
     EXPECT_EQ(read_file(t / "out/in" / name.c_str()), file);
-    if (report) *report = std::move(*c);
+    if (report)
+        *report = std::move(*c);
 }
 
 } // namespace
@@ -223,7 +231,8 @@ TEST(Bombs, NestedZipBombStaysWithinTheBudget) {
     archives_exactly(p, "layers.zip", zip, 64u << 10, &r);
     EXPECT_LE(count(r, "deflate-rebuild", true), 4u) << notes(r);
     bool refused = false;
-    for (const auto& t : r.transforms) refused |= t.note.find("remaining decomposition budget") != std::string::npos;
+    for (const auto& t : r.transforms)
+        refused |= t.note.find("remaining decomposition budget") != std::string::npos;
     EXPECT_TRUE(refused) << notes(r);
 }
 
@@ -236,9 +245,11 @@ TEST(Bombs, OverlappingZipEntriesAreInflatedOnce) {
     Bytes zip = zip_file({{"kernel.txt", data, true, 6}});
     const std::size_t eocd = zip.size() - 22, cd = eocd - (46 + 10);
     const Bytes local(zip.begin(), zip.begin() + static_cast<std::ptrdiff_t>(cd));
-    const Bytes entry(zip.begin() + static_cast<std::ptrdiff_t>(cd), zip.begin() + static_cast<std::ptrdiff_t>(eocd));
+    const Bytes entry(zip.begin() + static_cast<std::ptrdiff_t>(cd),
+                      zip.begin() + static_cast<std::ptrdiff_t>(eocd));
     Bytes central;
-    for (int i = 0; i < 64; ++i) central.insert(central.end(), entry.begin(), entry.end());
+    for (int i = 0; i < 64; ++i)
+        central.insert(central.end(), entry.begin(), entry.end());
     zip = local;
     zip.insert(zip.end(), central.begin(), central.end());
     le32(zip, 0x06054B50);
@@ -256,10 +267,11 @@ TEST(Bombs, OverlappingZipEntriesAreInflatedOnce) {
     ASSERT_EQ(count(r, "deflate-rebuild", true), 1u) << notes(r);
     for (const auto& t : r.transforms)
         if (t.method == "deflate-rebuild" && t.applied) {
-            EXPECT_NE(t.note.find(std::format("1 DEFLATE stream rebuilt with zlib 1.3.1: {} compressed bytes, {} "
-                                              "inflated",
-                                              local.size() - 30 - 10, data.size())),
-                      std::string::npos)
+            EXPECT_NE(
+                t.note.find(std::format("1 DEFLATE stream rebuilt with zlib 1.3.1: {} compressed bytes, {} "
+                                        "inflated",
+                                        local.size() - 30 - 10, data.size())),
+                std::string::npos)
                 << t.note;
         }
 }
@@ -269,7 +281,8 @@ TEST(Bombs, OverlappingZipEntriesAreInflatedOnce) {
 // the first, and the scan ends at the fourth.
 TEST(Bombs, StreamsKeptAsTheyAreUseTheDeflateBudget) {
     std::vector<Bytes> members{gzip_member(text(64u << 10, 4), 6)};
-    for (std::uint32_t i = 0; i < 16; ++i) members.push_back(foreign_gzip(zeros(1u << 20, i)));
+    for (std::uint32_t i = 0; i < 16; ++i)
+        members.push_back(foreign_gzip(zeros(1u << 20, i)));
     const Bytes in = cat(members);
     TransformContext ctx;
     ctx.max_expansion = in.size() + (4u << 20);
@@ -282,7 +295,8 @@ TEST(Bombs, StreamsKeptAsTheyAreUseTheDeflateBudget) {
 
 TEST(Bombs, StreamsKeptAsTheyAreUseTheBzip2Budget) {
     std::vector<Bytes> members{bz2(text(64u << 10, 5))};
-    for (std::uint32_t i = 0; i < 16; ++i) members.push_back(flushed_bz2(zeros(1u << 20, i)));
+    for (std::uint32_t i = 0; i < 16; ++i)
+        members.push_back(flushed_bz2(zeros(1u << 20, i)));
     const Bytes in = cat(members);
     TransformContext ctx;
     ctx.max_expansion = in.size() + (4u << 20);

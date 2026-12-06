@@ -2,7 +2,6 @@
 #include "archive/crypto.hpp"
 
 #include <gtest/gtest.h>
-
 #include <random>
 
 using namespace packer;
@@ -16,7 +15,8 @@ constexpr std::array<std::uint8_t, 16> kUuid{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 
 Bytes random_bytes(std::size_t n, unsigned seed) {
     std::mt19937 g(seed);
     Bytes b(n);
-    for (auto& c : b) c = static_cast<std::uint8_t>(g());
+    for (auto& c : b)
+        c = static_cast<std::uint8_t>(g());
     return b;
 }
 
@@ -68,7 +68,8 @@ TEST(Crypto, TheSamePasswordOpensTheArchiveAndAWrongOneIsRefused) {
     EXPECT_EQ(moved.error().code, ErrorCode::authentication_failed);
     EncryptionRecord bigger = rec;
     bigger.segment_log = 21;
-    EXPECT_EQ(ArchiveKeys::open("correct horse", bigger, kUuid, kMem).error().code, ErrorCode::authentication_failed);
+    EXPECT_EQ(ArchiveKeys::open("correct horse", bigger, kUuid, kMem).error().code,
+              ErrorCode::authentication_failed);
 }
 
 TEST(Crypto, AlteredMovedReorderedOrTruncatedSegmentsFailAuthentication) {
@@ -89,7 +90,8 @@ TEST(Crypto, AlteredMovedReorderedOrTruncatedSegmentsFailAuthentication) {
     std::swap_ranges(swapped.begin(), swapped.begin() + static_cast<std::ptrdiff_t>(full),
                      swapped.begin() + static_cast<std::ptrdiff_t>(full));
     EXPECT_TRUE(fails(5, swapped));
-    EXPECT_TRUE(fails(5, Bytes(sealed.begin(), sealed.begin() + static_cast<std::ptrdiff_t>(2 * full)))); // cut at a boundary
+    EXPECT_TRUE(fails(5, Bytes(sealed.begin(),
+                               sealed.begin() + static_cast<std::ptrdiff_t>(2 * full)))); // cut at a boundary
     EXPECT_TRUE(fails(5, Bytes(sealed.begin(), sealed.end() - 1)));
     EXPECT_TRUE(fails(5, Bytes(kTagSize - 1)));
     EXPECT_TRUE(fails(5, Bytes(sealed.begin(), sealed.begin() + static_cast<std::ptrdiff_t>(full + 3))));
@@ -115,7 +117,8 @@ TEST(Crypto, TheKeyRecordIsCheckedBeforeItIsUsed) {
     // A record asking for more memory than allowed is refused before Argon2id runs.
     EncryptionRecord greedy = rec;
     greedy.memlimit = 1ull << 40;
-    EXPECT_EQ(ArchiveKeys::open("correct horse", greedy, kUuid, 1ull << 30).error().code, ErrorCode::limit_exceeded);
+    EXPECT_EQ(ArchiveKeys::open("correct horse", greedy, kUuid, 1ull << 30).error().code,
+              ErrorCode::limit_exceeded);
     EncryptionRecord slow = rec;
     slow.opslimit = kMaxOpslimit + 1;
     EXPECT_EQ(ArchiveKeys::open("correct horse", slow, kUuid, 1ull << 30).error().code, ErrorCode::corrupt);

@@ -7,11 +7,10 @@
 #include "codecs/codecs.hpp"
 #include "registry/method_ids.hpp"
 
-#include <zstd.h> // ZSTD_STATIC_LINKING_ONLY comes from the build (ZSTD_getCParams)
-
 #include <algorithm>
 #include <bit>
 #include <memory>
+#include <zstd.h> // ZSTD_STATIC_LINKING_ONLY comes from the build (ZSTD_getCParams)
 
 namespace packer::codecs {
 namespace {
@@ -21,14 +20,16 @@ enum : std::size_t { p_level, p_window_log, p_long };
 constexpr ParamSpec kParams[] = {
     {.key = "level",
      .label = "Level",
-     .help = "Compression level: negative = fastest, 1-19 normal, 20-22 ultra (more memory). Higher is smaller and slower.",
+     .help = "Compression level: negative = fastest, 1-19 normal, 20-22 ultra (more memory). Higher is "
+             "smaller and slower.",
      .min = -7,
      .max = 22,
      .def = 3,
      .stored = true},
     {.key = "window_log",
      .label = "Window log",
-     .help = "Match window as a power of two (10-31); 0 picks it from the level and block size. Larger windows find "
+     .help = "Match window as a power of two (10-31); 0 picks it from the level and block size. Larger "
+             "windows find "
              "distant matches but need more memory to decode.",
      .min = 0,
      .max = 31,
@@ -50,7 +51,9 @@ struct DCtxDeleter {
     void operator()(ZSTD_DCtx* d) const noexcept { ZSTD_freeDCtx(d); }
 };
 
-std::string zerr(std::size_t code) { return ZSTD_getErrorName(code); }
+std::string zerr(std::size_t code) {
+    return ZSTD_getErrorName(code);
+}
 
 class ZstdCodec final : public BlockMethod {
 public:
@@ -67,7 +70,8 @@ public:
             .license = "BSD-3-Clause",
             .tier = Tier::core,
             .params = kParams,
-            .speed_note = "very fast decode (>1 GB/s); encode from >500 MB/s (level 1) to a few MB/s (level 22)",
+            .speed_note =
+                "very fast decode (>1 GB/s); encode from >500 MB/s (level 1) to a few MB/s (level 22)",
             .memory_note = "decoder: window size (up to 2^window_log) + ~200 KiB",
             .suitable_for = "general-purpose default; text, binaries, mixed data",
             .decoder_note = "RFC 8878 frames; any conforming decoder (zstd >= 1.4) reads the payload",
@@ -79,64 +83,84 @@ public:
 
     Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const override {
         std::unique_ptr<ZSTD_CCtx, CCtxDeleter> c(ZSTD_createCCtx());
-        if (!c) return make_error(ErrorCode::out_of_memory, "zstd: cannot create context");
+        if (!c)
+            return make_error(ErrorCode::out_of_memory, "zstd: cannot create context");
         auto set = [&](ZSTD_cParameter k, int v) -> Status {
             const std::size_t r = ZSTD_CCtx_setParameter(c.get(), k, v);
-            if (ZSTD_isError(r)) return make_error(ErrorCode::invalid_argument, "zstd: " + zerr(r));
+            if (ZSTD_isError(r))
+                return make_error(ErrorCode::invalid_argument, "zstd: " + zerr(r));
             return {};
         };
         PACKER_TRY_STATUS(set(ZSTD_c_compressionLevel, static_cast<int>(p[p_level])));
-        if (p[p_window_log] != 0) PACKER_TRY_STATUS(set(ZSTD_c_windowLog, static_cast<int>(p[p_window_log])));
-        if (p[p_long] != 0) PACKER_TRY_STATUS(set(ZSTD_c_enableLongDistanceMatching, 1));
+        if (p[p_window_log] != 0)
+            PACKER_TRY_STATUS(set(ZSTD_c_windowLog, static_cast<int>(p[p_window_log])));
+        if (p[p_long] != 0)
+            PACKER_TRY_STATUS(set(ZSTD_c_enableLongDistanceMatching, 1));
         // Content size is recorded; no frame checksum (the archive carries digests).
         PACKER_TRY_STATUS(set(ZSTD_c_contentSizeFlag, 1));
         PACKER_TRY_STATUS(set(ZSTD_c_checksumFlag, 0));
         if (!ctx.dependencies.empty()) {
-            const std::size_t r = ZSTD_CCtx_refPrefix(c.get(), ctx.dependencies[0].data(), ctx.dependencies[0].size());
-            if (ZSTD_isError(r)) return make_error(ErrorCode::invalid_argument, "zstd: " + zerr(r));
+            const std::size_t r =
+                ZSTD_CCtx_refPrefix(c.get(), ctx.dependencies[0].data(), ctx.dependencies[0].size());
+            if (ZSTD_isError(r))
+                return make_error(ErrorCode::invalid_argument, "zstd: " + zerr(r));
         }
         Bytes out(ZSTD_compressBound(in.size()));
         const std::size_t n = ZSTD_compress2(c.get(), out.data(), out.size(), in.data(), in.size());
-        if (ZSTD_isError(n)) return make_error(ErrorCode::internal, "zstd: " + zerr(n));
+        if (ZSTD_isError(n))
+            return make_error(ErrorCode::internal, "zstd: " + zerr(n));
         out.resize(n);
         return out;
     }
 
-    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p, const BlockContext& ctx) const override {
+    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p,
+                  const BlockContext& ctx) const override {
         const unsigned long long fcs = ZSTD_getFrameContentSize(in.data(), in.size());
-        if (fcs == ZSTD_CONTENTSIZE_ERROR) return make_error(ErrorCode::corrupt, "zstd: not a zstd frame");
+        if (fcs == ZSTD_CONTENTSIZE_ERROR)
+            return make_error(ErrorCode::corrupt, "zstd: not a zstd frame");
         if (fcs != ZSTD_CONTENTSIZE_UNKNOWN && fcs != out.size())
             return make_error(ErrorCode::corrupt, "zstd: frame size differs from the recorded size");
         std::unique_ptr<ZSTD_DCtx, DCtxDeleter> d(ZSTD_createDCtx());
-        if (!d) return make_error(ErrorCode::out_of_memory, "zstd: cannot create context");
+        if (!d)
+            return make_error(ErrorCode::out_of_memory, "zstd: cannot create context");
         // Bound decoder memory by the recorded window (or the format maximum).
-        const int wmax = p[p_window_log] != 0 ? static_cast<int>(p[p_window_log]) : ZSTD_WINDOWLOG_LIMIT_DEFAULT + 4;
+        const int wmax =
+            p[p_window_log] != 0 ? static_cast<int>(p[p_window_log]) : ZSTD_WINDOWLOG_LIMIT_DEFAULT + 4;
         (void)ZSTD_DCtx_setParameter(d.get(), ZSTD_d_windowLogMax, std::min(wmax, 31));
         if (!ctx.dependencies.empty()) {
-            const std::size_t r = ZSTD_DCtx_refPrefix(d.get(), ctx.dependencies[0].data(), ctx.dependencies[0].size());
-            if (ZSTD_isError(r)) return make_error(ErrorCode::corrupt, "zstd: " + zerr(r));
+            const std::size_t r =
+                ZSTD_DCtx_refPrefix(d.get(), ctx.dependencies[0].data(), ctx.dependencies[0].size());
+            if (ZSTD_isError(r))
+                return make_error(ErrorCode::corrupt, "zstd: " + zerr(r));
         }
         ZSTD_inBuffer ib{in.data(), in.size(), 0};
         ZSTD_outBuffer ob{out.data(), out.size(), 0};
         for (;;) {
-            if (ctx.stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
+            if (ctx.stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
             const std::size_t in_before = ib.pos, out_before = ob.pos;
             const std::size_t r = ZSTD_decompressStream(d.get(), &ob, &ib);
-            if (ZSTD_isError(r)) return make_error(ErrorCode::corrupt, "zstd: " + zerr(r));
-            if (r == 0) break; // frame complete and flushed
-            if (ib.pos == ib.size && ob.pos < ob.size) return make_error(ErrorCode::corrupt, "zstd: truncated frame");
+            if (ZSTD_isError(r))
+                return make_error(ErrorCode::corrupt, "zstd: " + zerr(r));
+            if (r == 0)
+                break; // frame complete and flushed
+            if (ib.pos == ib.size && ob.pos < ob.size)
+                return make_error(ErrorCode::corrupt, "zstd: truncated frame");
             // With the output full, the decoder may still consume trailing
             // frame bytes (e.g. a checksum); no progress means more content.
             if (ib.pos == in_before && ob.pos == out_before)
                 return make_error(ErrorCode::corrupt, "zstd: frame larger than the recorded size");
         }
-        if (ob.pos != out.size()) return make_error(ErrorCode::corrupt, "zstd: frame smaller than the recorded size");
-        if (ib.pos != ib.size) return make_error(ErrorCode::corrupt, "zstd: trailing data after the frame");
+        if (ob.pos != out.size())
+            return make_error(ErrorCode::corrupt, "zstd: frame smaller than the recorded size");
+        if (ib.pos != ib.size)
+            return make_error(ErrorCode::corrupt, "zstd: trailing data after the frame");
         return {};
     }
 
     Status check_params(const ParamValues& p) const override {
-        if (p[p_window_log] != 0 && (p[p_window_log] < ZSTD_WINDOWLOG_MIN || p[p_window_log] > ZSTD_WINDOWLOG_MAX_64))
+        if (p[p_window_log] != 0 &&
+            (p[p_window_log] < ZSTD_WINDOWLOG_MIN || p[p_window_log] > ZSTD_WINDOWLOG_MAX_64))
             return make_error(ErrorCode::invalid_argument, "window_log must be 0 (automatic) or " +
                                                                std::to_string(ZSTD_WINDOWLOG_MIN) + ".." +
                                                                std::to_string(ZSTD_WINDOWLOG_MAX_64));
@@ -152,15 +176,18 @@ public:
         // Automatic: the window zstd picks for the level and input size
         // (long-distance matching raises it to 2^27).
         unsigned log = static_cast<unsigned>(p[p_window_log]);
-        if (log == 0) log = p[p_long] ? 27u : ZSTD_getCParams(static_cast<int>(p[p_level]), raw_size, 0).windowLog;
+        if (log == 0)
+            log = p[p_long] ? 27u : ZSTD_getCParams(static_cast<int>(p[p_level]), raw_size, 0).windowLog;
         return std::min<std::uint64_t>(std::uint64_t{1} << log, std::max<std::uint64_t>(raw_size, 1));
     }
 
     std::optional<ParamValues> limit_dictionary(const ParamValues& p, std::uint64_t raw_size,
                                                 std::uint64_t max_bytes) const override {
-        if (dictionary_size(p, raw_size) <= max_bytes) return p;
+        if (dictionary_size(p, raw_size) <= max_bytes)
+            return p;
         ParamValues q = p;
-        q[p_window_log] = std::clamp<std::int64_t>(std::bit_width(max_bytes) - 1, ZSTD_WINDOWLOG_MIN, ZSTD_WINDOWLOG_MAX_64);
+        q[p_window_log] = std::clamp<std::int64_t>(std::bit_width(max_bytes) - 1, ZSTD_WINDOWLOG_MIN,
+                                                   ZSTD_WINDOWLOG_MAX_64);
         return q;
     }
 
@@ -171,11 +198,13 @@ public:
                                  std::uint64_t dependency_size) const override {
         const std::uint64_t need = raw_size + dependency_size;
         ParamValues q = p;
-        if (need > (1u << 20)) q[p_long] = 1;
+        if (need > (1u << 20))
+            q[p_long] = 1;
         unsigned log = static_cast<unsigned>(q[p_window_log]);
         if (log == 0)
             log = q[p_long] ? 27u
-                            : ZSTD_getCParams(static_cast<int>(q[p_level]), raw_size, static_cast<std::size_t>(dependency_size))
+                            : ZSTD_getCParams(static_cast<int>(q[p_level]), raw_size,
+                                              static_cast<std::size_t>(dependency_size))
                                   .windowLog;
         if (need > (1ull << log) && log < ZSTD_WINDOWLOG_MAX_64)
             q[p_window_log] = std::min<std::int64_t>(std::bit_width(need - 1), ZSTD_WINDOWLOG_MAX_64);

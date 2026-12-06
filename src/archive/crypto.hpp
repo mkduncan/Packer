@@ -66,8 +66,9 @@ Result<EncryptionRecord> decode_encryption_record(ByteSpan bytes, std::uint64_t 
 class ArchiveKeys {
 public:
     // A new archive: a random data key and salt, wrapped under the password.
-    static Result<ArchiveKeys> create(std::string_view password, std::uint64_t opslimit, std::uint64_t memlimit,
-                                      const std::array<std::uint8_t, 16>& uuid, EncryptionRecord& record);
+    static Result<ArchiveKeys> create(std::string_view password, std::uint64_t opslimit,
+                                      std::uint64_t memlimit, const std::array<std::uint8_t, 16>& uuid,
+                                      EncryptionRecord& record);
     // An existing archive. A wrong password and an altered key record are
     // indistinguishable and both fail with `ErrorCode::authentication_failed`.
     // A record asking for more Argon2id memory than `max_memlimit` is refused

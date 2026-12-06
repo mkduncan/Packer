@@ -38,7 +38,8 @@ struct ExtractOptions {
     std::filesystem::path archive;
     std::filesystem::path destination;
     std::vector<std::string> select; // archive paths ('/'-separated); empty = everything
-    std::vector<std::uint64_t> select_entries; // entry indices (with their descendants), in addition to `select`
+    std::vector<std::uint64_t>
+        select_entries; // entry indices (with their descendants), in addition to `select`
     ExistingPolicy existing = ExistingPolicy::fail;
     NamePolicy names = NamePolicy::reject;
     CollisionPolicy collisions = CollisionPolicy::reject;
@@ -67,10 +68,10 @@ struct ExtractOptions {
 
 // What happened to a selected entry (Section 15.13).
 enum class ItemOutcome : std::uint8_t {
-    restored,    // written as recorded (in a dry run: would be)
-    differs,     // written, with a reported difference: metadata not restored, renamed, written as a copy, ...
-    skipped,     // left out by a policy: existing file, link or special-file policy
-    failed,      // could not be restored
+    restored, // written as recorded (in a dry run: would be)
+    differs,  // written, with a reported difference: metadata not restored, renamed, written as a copy, ...
+    skipped,  // left out by a policy: existing file, link or special-file policy
+    failed,   // could not be restored
     not_reached, // the extraction stopped before it
 };
 inline constexpr std::size_t kItemOutcomes = 5;
@@ -92,16 +93,17 @@ struct ExtractReport {
     std::uint64_t bytes_written = 0;
     std::uint64_t planned_bytes = 0; // what the run declared it would write (D-0062)
     std::uint64_t skipped = 0;
-    std::uint64_t resumed = 0; // files kept by the resume policy (counted in `files`)
-    std::uint64_t reencoded = 0; // files restored as re-encodings (counted in `files`; D-0069)
+    std::uint64_t resumed = 0;        // files kept by the resume policy (counted in `files`)
+    std::uint64_t reencoded = 0;      // files restored as re-encodings (counted in `files`; D-0069)
     std::uint64_t blocks_decoded = 0; // block decodes performed during extraction (D-0084)
-    std::vector<ItemIssue> failures; // items that could not be restored as requested
-    std::vector<ItemIssue> warnings; // policy decisions and metadata discrepancies
-    std::vector<ItemResult> items;   // every selected entry, in archive order (failures and warnings give the reasons)
+    std::vector<ItemIssue> failures;  // items that could not be restored as requested
+    std::vector<ItemIssue> warnings;  // policy decisions and metadata discrepancies
+    std::vector<ItemResult>
+        items; // every selected entry, in archive order (failures and warnings give the reasons)
     std::vector<fs::Leftover> leftovers; // temporary files a killed earlier run left for these files
-    bool digest_failure = false;     // at least one failure was a content verification failure
-    bool resource_failure = false;   // at least one failure was running out of memory
-    bool stopped_early = false;      // stopped at the first failure (continue_on_error off)
+    bool digest_failure = false;         // at least one failure was a content verification failure
+    bool resource_failure = false;       // at least one failure was running out of memory
+    bool stopped_early = false;          // stopped at the first failure (continue_on_error off)
     bool dry_run = false;
     std::string index_warning;
     double seconds = 0;
@@ -116,6 +118,7 @@ std::vector<std::vector<std::string>> item_notes(const ExtractReport& r);
 // Fails (without writing anything) when the archive cannot be opened, a
 // required decoder is missing, a block needs more decode memory than the
 // limit, or a selection matches nothing. Per-item problems are in the report.
-Result<ExtractReport> extract_archive(const ExtractOptions& options, Progress& progress, std::stop_token stop = {});
+Result<ExtractReport> extract_archive(const ExtractOptions& options, Progress& progress,
+                                      std::stop_token stop = {});
 
 } // namespace packer::engine

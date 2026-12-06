@@ -38,7 +38,8 @@ namespace packer::engine {
 
 unsigned effective_threads(const config::Profile& p, unsigned requested) noexcept {
     unsigned n = requested ? requested : p.resources.max_threads;
-    if (n == 0) n = std::max(1u, std::thread::hardware_concurrency());
+    if (n == 0)
+        n = std::max(1u, std::thread::hardware_concurrency());
     return std::min(n, 256u);
 }
 
@@ -52,8 +53,9 @@ public:
             std::uint64_t inflight_budget, std::uint64_t open_budget, std::uint64_t temp_limit,
             const DedupSettings& dedup, std::size_t max_dedup_entries, Progress& pr, std::stop_token stop)
         : w_(w), cfg_(cfg), block_size_(block_size), threads_(std::max(1u, threads)),
-          inflight_budget_(inflight_budget), open_budget_(open_budget), temp_limit_(temp_limit), dedup_(dedup),
-          max_dedup_entries_(max_dedup_entries), chunker_(dedup.chunking, dedup.sizes), pr_(pr), stop_(stop) {}
+          inflight_budget_(inflight_budget), open_budget_(open_budget), temp_limit_(temp_limit),
+          dedup_(dedup), max_dedup_entries_(max_dedup_entries), chunker_(dedup.chunking, dedup.sizes),
+          pr_(pr), stop_(stop) {}
 
     // Whether repeated content chunks are recognized inside streams.
     bool chunked() const noexcept { return dedup_.chunked(); }
@@ -68,7 +70,8 @@ public:
     void begin_stream(const BlockHint& route, analysis::Classification c) {
         close_current();
         auto [it, inserted] = lanes_.try_emplace(route.lane);
-        if (inserted) it->second.hint = route;
+        if (inserted)
+            it->second.hint = route;
         cur_ = &it->second;
         class_ = std::move(c);
         ranges_.clear();
@@ -123,9 +126,11 @@ public:
         std::uint32_t h = 0;
         for (const auto& r : w_.index().streams[static_cast<std::size_t>(stream)].chunks)
             for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
-                if (owner_[static_cast<std::size_t>(c)]) continue;
+                if (owner_[static_cast<std::size_t>(c)])
+                    continue;
                 const auto it = delta_hops_.find(all_chunks_[static_cast<std::size_t>(c)].block);
-                if (it != delta_hops_.end()) h = std::max(h, it->second);
+                if (it != delta_hops_.end())
+                    h = std::max(h, it->second);
             }
         return h;
     }
@@ -137,7 +142,8 @@ public:
     // optimizer keeps whichever measures smaller, with the base or without).
     // Returns the stream's chunks, or nothing when it is to be stored as usual.
     Result<std::optional<std::vector<ChunkRange>>> try_delta(const std::shared_ptr<const Bytes>& data,
-                                                             const BlockHint& route, const analysis::Classification& c,
+                                                             const BlockHint& route,
+                                                             const analysis::Classification& c,
                                                              std::uint64_t base_stream,
                                                              std::shared_ptr<const Bytes> base) {
         ++similar_streams;
@@ -151,7 +157,8 @@ public:
         std::set<const Lane*> open;
         for (const auto& r : w_.index().streams[static_cast<std::size_t>(base_stream)].chunks)
             for (std::uint64_t k = r.first; k < r.first + r.count; ++k)
-                if (const Lane* L = owner_[static_cast<std::size_t>(k)]) open.insert(L);
+                if (const Lane* L = owner_[static_cast<std::size_t>(k)])
+                    open.insert(L);
         // Sealing an open solid block early breaks its context for later
         // streams; require at least ~3% net savings beyond block overhead in
         // that case (L-021).
@@ -192,24 +199,28 @@ public:
         close_current();
         finishing_ = true;
         for (auto& [key, lane] : lanes_)
-            if (!lane.buf.empty()) PACKER_TRY_STATUS(seal(lane));
+            if (!lane.buf.empty())
+                PACKER_TRY_STATUS(seal(lane));
         for (auto& [key, lane] : lanes_) {
             if (lane.dict_state == Lane::DictState::training) {
                 const double seconds = lane.training.get().second;
                 pr_.add_stage_time("dictionary training", seconds);
                 pr_.memory_in_use -= lane.training_bytes;
-                dictionary_notes.push_back(std::format("lane {}: dictionary trained ({:.2f} s) but the lane had no "
-                                                       "further block",
-                                                       lane.hint.lane, seconds));
+                dictionary_notes.push_back(
+                    std::format("lane {}: dictionary trained ({:.2f} s) but the lane had no "
+                                "further block",
+                                lane.hint.lane, seconds));
             }
             if (lane.dict_state == Lane::DictState::testing)
-                dictionary_notes.push_back(std::format(
-                    "lane {}: dictionary not stored: estimated savings {} bytes over the lane's {} later blocks < its "
-                    "cost {} bytes (trained on {} bytes in {:.2f} s)",
-                    lane.hint.lane, lane.dict_gain, lane.dict_tests, lane.dict_cost, lane.training_bytes,
-                    lane.training_seconds));
+                dictionary_notes.push_back(std::format("lane {}: dictionary not stored: estimated savings {} "
+                                                       "bytes over the lane's {} later blocks < its "
+                                                       "cost {} bytes (trained on {} bytes in {:.2f} s)",
+                                                       lane.hint.lane, lane.dict_gain, lane.dict_tests,
+                                                       lane.dict_cost, lane.training_bytes,
+                                                       lane.training_seconds));
         }
-        while (!inflight_.empty()) PACKER_TRY_STATUS(write_front());
+        while (!inflight_.empty())
+            PACKER_TRY_STATUS(write_front());
         w_.index().chunks = std::move(all_chunks_);
         return {};
     }
@@ -232,7 +243,8 @@ public:
     // delta blocks reading their base, similar streams left to the codec or
     // whose test showed no savings, and the savings the tests estimated.
     std::uint64_t similar_streams = 0, delta_blocks = 0, delta_bytes = 0, delta_reading_base = 0;
-    std::uint64_t delta_left_to_codec = 0, delta_not_paying = 0, delta_estimated_savings = 0, delta_early_seals = 0;
+    std::uint64_t delta_left_to_codec = 0, delta_not_paying = 0, delta_estimated_savings = 0,
+                  delta_early_seals = 0;
 
 private:
     // A content chunk's bytes inside an earlier chunk (its id, the offset
@@ -272,7 +284,7 @@ private:
         std::future<Result<OptimizedBlock>> result;
         std::uint64_t id = 0;
         std::uint64_t raw_size = 0;
-        bool delta = false; // its dependency is a delta base, not a lane dictionary
+        bool delta = false;                           // its dependency is a delta base, not a lane dictionary
         std::map<std::string, std::uint64_t> formats; // format key -> bytes in the block
     };
 
@@ -282,13 +294,16 @@ private:
     // history among the enabled codecs.
     bool codec_sees(std::uint64_t stream, const BlockHint& route, std::uint64_t size) const {
         const auto it = lanes_.find(route.lane);
-        if (it == lanes_.end() || !dedup_.longest_reach || !codec_lane(route)) return false;
+        if (it == lanes_.end() || !dedup_.longest_reach || !codec_lane(route))
+            return false;
         const Lane& L = it->second;
-        if (L.buf.size() + size > block_size_) return false;
+        if (L.buf.size() + size > block_size_)
+            return false;
         std::uint64_t first = std::numeric_limits<std::uint64_t>::max();
         for (const auto& r : w_.index().streams[static_cast<std::size_t>(stream)].chunks)
             for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
-                if (owner_[static_cast<std::size_t>(c)] != &L) return false;
+                if (owner_[static_cast<std::size_t>(c)] != &L)
+                    return false;
                 first = std::min(first, all_chunks_[static_cast<std::size_t>(c)].offset);
             }
         return first <= L.buf.size() && L.buf.size() + size - first <= dedup_.longest_reach;
@@ -297,7 +312,8 @@ private:
     // The bytes of `data` chunk deduplication would store: its chunks the
     // scope does not hold yet (repeats within `data` are not looked for).
     Bytes fresh_bytes(ByteSpan data, const BlockHint& route) const {
-        if (!chunked()) return Bytes(data.begin(), data.end());
+        if (!chunked())
+            return Bytes(data.begin(), data.end());
         const ChunkMap* m = &seen_;
         if (dedup_.scope == DedupScope::group) {
             const auto it = lanes_.find(route.lane);
@@ -307,7 +323,8 @@ private:
         std::size_t at = 0;
         for (const auto end : chunk_boundaries(data, dedup_.chunking, dedup_.sizes)) {
             const ByteSpan c = data.subspan(at, end - at);
-            if (!m || !m->contains(Blake3::hash(c))) out.insert(out.end(), c.begin(), c.end());
+            if (!m || !m->contains(Blake3::hash(c)))
+                out.insert(out.end(), c.begin(), c.end());
             at = end;
         }
         return out;
@@ -315,9 +332,12 @@ private:
 
     ChunkMap& scope_map() {
         switch (dedup_.scope) {
-        case DedupScope::group: return cur_->seen;
-        case DedupScope::file: return file_seen_;
-        case DedupScope::archive: break;
+        case DedupScope::group:
+            return cur_->seen;
+        case DedupScope::file:
+            return file_seen_;
+        case DedupScope::archive:
+            break;
         }
         return seen_;
     }
@@ -342,7 +362,8 @@ private:
         }
         end_run();
         PACKER_TRY_ASSIGN(const std::optional<Where> at, append_new(chunk));
-        if (!at || it != m.end()) return {}; // crossed a block boundary, or already indexed
+        if (!at || it != m.end())
+            return {}; // crossed a block boundary, or already indexed
         if (dedup_entries_ < max_dedup_entries_) {
             m.emplace(d, *at);
             ++dedup_entries_;
@@ -356,7 +377,8 @@ private:
     // codec's reach, and the block will be given to a codec: not a lane the
     // optimizer stores or probes as compressed, not high-entropy bytes.
     bool codec_reaches(const Where& w, ByteSpan chunk) const {
-        if (owner_[static_cast<std::size_t>(w.chunk)] != cur_) return false;
+        if (owner_[static_cast<std::size_t>(w.chunk)] != cur_)
+            return false;
         const std::uint64_t from = all_chunks_[static_cast<std::size_t>(w.chunk)].offset + w.delta;
         return engine::codec_reaches(dedup_, cur_->buf.size() - from, codec_lane(cur_->hint), chunk);
     }
@@ -376,7 +398,8 @@ private:
     // References the run: the earlier chunk itself when the run covers all
     // of it, else a new descriptor over that part of its block.
     void end_run() {
-        if (!run_) return;
+        if (!run_)
+            return;
         const Where w = run_->where;
         const ChunkDesc p = all_chunks_[static_cast<std::size_t>(w.chunk)];
         if (w.delta == 0 && w.length == p.length) {
@@ -391,15 +414,18 @@ private:
             const std::uint64_t id = all_chunks_.size();
             all_chunks_.push_back(r);
             owner_.push_back(owner);
-            if (owner) owner->chunk_ids.push_back(id); // the block is still open
+            if (owner)
+                owner->chunk_ids.push_back(id); // the block is still open
             add_ref(id);
         }
         run_.reset();
     }
 
     void add_ref(std::uint64_t id) {
-        if (!ranges_.empty() && ranges_.back().first + ranges_.back().count == id) ++ranges_.back().count;
-        else ranges_.push_back({id, 1});
+        if (!ranges_.empty() && ranges_.back().first + ranges_.back().count == id)
+            ++ranges_.back().count;
+        else
+            ranges_.push_back({id, 1});
     }
 
     // Appends new bytes of the current stream to its lane; returns where
@@ -409,19 +435,23 @@ private:
         bool first = true;
         while (!data.empty()) {
             Lane& L = *cur_;
-            if (!L.open) open_chunk(L);
+            if (!L.open)
+                open_chunk(L);
             const std::uint64_t id = *L.open;
             ChunkDesc& c = all_chunks_[static_cast<std::size_t>(id)];
             const std::size_t take = std::min(block_size_ - L.buf.size(), data.size());
-            if (first && take == data.size()) at = Where{id, c.length, take};
+            if (first && take == data.size())
+                at = Where{id, c.length, take};
             first = false;
             L.buf.insert(L.buf.end(), data.begin(), data.begin() + static_cast<std::ptrdiff_t>(take));
             c.length += take;
             L.hint.add(class_, take);
             open_bytes_ += take;
             data = data.subspan(take);
-            if (L.buf.size() == block_size_) PACKER_TRY_STATUS(seal(L));
-            else if (open_bytes_ > open_budget_) PACKER_TRY_STATUS(seal(fullest()));
+            if (L.buf.size() == block_size_)
+                PACKER_TRY_STATUS(seal(L));
+            else if (open_bytes_ > open_budget_)
+                PACKER_TRY_STATUS(seal(fullest()));
         }
         return at;
     }
@@ -438,19 +468,23 @@ private:
     }
 
     void close_chunk(Lane& L) {
-        if (!L.open) return;
+        if (!L.open)
+            return;
         ChunkDesc& c = all_chunks_[static_cast<std::size_t>(*L.open)];
-        c.digest = Blake3::hash(ByteSpan(L.buf).subspan(static_cast<std::size_t>(c.offset), static_cast<std::size_t>(c.length)));
+        c.digest = Blake3::hash(
+            ByteSpan(L.buf).subspan(static_cast<std::size_t>(c.offset), static_cast<std::size_t>(c.length)));
         L.open.reset();
     }
     void close_current() {
-        if (cur_) close_chunk(*cur_);
+        if (cur_)
+            close_chunk(*cur_);
     }
 
     Lane& fullest() {
         Lane* best = nullptr;
         for (auto& [key, lane] : lanes_)
-            if (!best || lane.buf.size() > best->buf.size()) best = &lane;
+            if (!best || lane.buf.size() > best->buf.size())
+                best = &lane;
         return *best;
     }
 
@@ -458,16 +492,19 @@ private:
     // 128 KiB), every k-th piece when the block exceeds the budget.
     void start_training(Lane& L) {
         std::vector<std::uint64_t> cuts{0, L.buf.size()};
-        for (const auto c : L.chunk_ids) cuts.push_back(all_chunks_[static_cast<std::size_t>(c)].offset);
+        for (const auto c : L.chunk_ids)
+            cuts.push_back(all_chunks_[static_cast<std::size_t>(c)].offset);
         std::sort(cuts.begin(), cuts.end());
         cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
         std::vector<std::pair<std::size_t, std::size_t>> pieces; // offset, length
         for (std::size_t i = 0; i + 1 < cuts.size(); ++i)
             for (std::uint64_t o = cuts[i]; o < cuts[i + 1]; o += 128u << 10)
-                pieces.emplace_back(static_cast<std::size_t>(o),
-                                    static_cast<std::size_t>(std::min<std::uint64_t>(128u << 10, cuts[i + 1] - o)));
+                pieces.emplace_back(
+                    static_cast<std::size_t>(o),
+                    static_cast<std::size_t>(std::min<std::uint64_t>(128u << 10, cuts[i + 1] - o)));
         const std::uint64_t budget = training_budget(cfg_.dictionary_size);
-        const std::size_t stride = std::max<std::size_t>(1, static_cast<std::size_t>((L.buf.size() + budget - 1) / budget));
+        const std::size_t stride =
+            std::max<std::size_t>(1, static_cast<std::size_t>((L.buf.size() + budget - 1) / budget));
         auto data = std::make_shared<Bytes>();
         auto sizes = std::make_shared<std::vector<std::size_t>>();
         for (std::size_t i = 0; i < pieces.size() && data->size() < budget; i += stride) {
@@ -479,10 +516,12 @@ private:
         L.training_bytes = data->size();
         pr_.memory_in_use += L.training_bytes;
         L.training = std::async(std::launch::async, [data, sizes, size = cfg_.dictionary_size,
-                                                     effort = cfg_.dictionary_effort, text = L.hint.lane == "text"] {
+                                                     effort = cfg_.dictionary_effort,
+                                                     text = L.hint.lane == "text"] {
             const auto t0 = std::chrono::steady_clock::now();
             auto r = train_dictionary(*data, *sizes, size, effort, text);
-            return std::pair{std::move(r), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()};
+            return std::pair{std::move(r),
+                             std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()};
         });
         L.dict_state = Lane::DictState::training;
         ++dictionaries_trained;
@@ -495,7 +534,8 @@ private:
         const std::uint64_t n = L.sealed++;
         using S = Lane::DictState;
         if (L.dict_state == S::none) {
-            if (n == 0 && !finishing_ && dictionary_lane(cfg_, L.hint)) start_training(L);
+            if (n == 0 && !finishing_ && dictionary_lane(cfg_, L.hint))
+                start_training(L);
             return {};
         }
         if (L.dict_state == S::training) {
@@ -506,14 +546,16 @@ private:
             if (!r || r->empty()) {
                 L.dict_state = S::done;
                 dictionary_notes.push_back(std::format("lane {}: no dictionary ({}; {:.2f} s)", L.hint.lane,
-                                                       r ? std::string("empty") : r.error().message, seconds));
+                                                       r ? std::string("empty") : r.error().message,
+                                                       seconds));
                 return {};
             }
             L.dict = std::make_shared<const Bytes>(std::move(*r));
             L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint);
             L.dict_state = S::testing;
         }
-        if (L.dict_state != S::testing) return {};
+        if (L.dict_state != S::testing)
+            return {};
         L.dict_gain += dictionary_gain(L.buf, *L.dict, cfg_, L.hint);
         ++L.dict_tests;
         if (L.dict_gain >= L.dict_cost) {
@@ -526,10 +568,11 @@ private:
             return seal_dictionary(L);
         }
         if (L.dict_tests >= kMaxDictionaryTests) {
-            dictionary_notes.push_back(std::format(
-                "lane {}: dictionary not stored: estimated savings {} bytes over {} blocks < its cost {} bytes "
-                "(trained on {} bytes in {:.2f} s)",
-                L.hint.lane, L.dict_gain, L.dict_tests, L.dict_cost, L.training_bytes, L.training_seconds));
+            dictionary_notes.push_back(std::format("lane {}: dictionary not stored: estimated savings {} "
+                                                   "bytes over {} blocks < its cost {} bytes "
+                                                   "(trained on {} bytes in {:.2f} s)",
+                                                   L.hint.lane, L.dict_gain, L.dict_tests, L.dict_cost,
+                                                   L.training_bytes, L.training_seconds));
             L.dict_state = S::done;
             L.dict.reset();
         }
@@ -587,7 +630,8 @@ private:
     // exceed the thread limit or the byte budget (at least one block may
     // always run).
     Status throttle_for(std::uint64_t need) {
-        while (!inflight_.empty() && (inflight_.size() >= threads_ || inflight_bytes_ + need > inflight_budget_))
+        while (!inflight_.empty() &&
+               (inflight_.size() >= threads_ || inflight_bytes_ + need > inflight_budget_))
             PACKER_TRY_STATUS(write_front());
         return {};
     }
@@ -598,11 +642,13 @@ private:
         const std::uint64_t raw_bytes = raw->size();
         const std::uint64_t need = raw_bytes * 3;
         const std::size_t active = inflight_.size() + 1;
-        const std::uint64_t rem_mem = inflight_budget_ > inflight_bytes_ + need ? inflight_budget_ - (inflight_bytes_ + need) : 0;
+        const std::uint64_t rem_mem =
+            inflight_budget_ > inflight_bytes_ + need ? inflight_budget_ - (inflight_bytes_ + need) : 0;
         const std::uint64_t per_extra = std::max<std::uint64_t>(raw_bytes * 2, 64ull << 20);
         const unsigned mem_threads =
             1u + static_cast<unsigned>(std::min<std::uint64_t>(threads_ - 1, rem_mem / per_extra));
-        const unsigned block_threads = std::min(std::max(1u, threads_ / static_cast<unsigned>(active)), mem_threads);
+        const unsigned block_threads =
+            std::min(std::max(1u, threads_ / static_cast<unsigned>(active)), mem_threads);
         inflight_bytes_ += need;
         pr_.memory_in_use += need;
         Pending p;
@@ -610,15 +656,14 @@ private:
         p.raw_size = raw_bytes;
         p.delta = delta;
         p.formats = hint.formats;
-        p.result = std::async(std::launch::async,
-                              [raw = std::move(raw), hint = std::move(hint), &cfg = cfg_, stop = stop_, &pr = pr_,
-                               block_threads]() mutable {
-                                  const auto t0 = std::chrono::steady_clock::now();
-                                  auto r = optimize_block(*raw, hint, cfg, stop, block_threads);
-                                  raw.reset();
-                                  pr.add_stage_time("optimize and encode", seconds_since(t0));
-                                  return r;
-                              });
+        p.result = std::async(std::launch::async, [raw = std::move(raw), hint = std::move(hint), &cfg = cfg_,
+                                                   stop = stop_, &pr = pr_, block_threads]() mutable {
+            const auto t0 = std::chrono::steady_clock::now();
+            auto r = optimize_block(*raw, hint, cfg, stop, block_threads);
+            raw.reset();
+            pr.add_stage_time("optimize and encode", seconds_since(t0));
+            return r;
+        });
         inflight_.push_back(std::move(p));
         pr_.update_stats([](LiveStats& st) { ++st.blocks_queued; });
     }
@@ -634,19 +679,25 @@ private:
         const std::uint64_t released = p.raw_size * 3;
         inflight_bytes_ -= std::min(inflight_bytes_, released);
         pr_.memory_in_use -= released;
-        if (!r) return std::unexpected(r.error());
+        if (!r)
+            return std::unexpected(r.error());
         const auto t1 = std::chrono::steady_clock::now();
         const std::uint64_t before = w_.position();
         PACKER_TRY_ASSIGN(const std::uint64_t id, w_.add_block(r->block, r->dependencies));
         const double wrote = seconds_since(t1);
         pr_.add_stage_time("write blocks", wrote);
         blocked_seconds += wrote;
-        if (id != p.id) return make_error(ErrorCode::internal, "block written out of order");
-        record_block(p, describe_stages(r->block.stages), r->decision.candidates.size(), w_.position() - before);
+        if (id != p.id)
+            return make_error(ErrorCode::internal, "block written out of order");
+        record_block(p, describe_stages(r->block.stages), r->decision.candidates.size(),
+                     w_.position() - before);
         ++blocks;
-        if (!r->dependencies.empty()) ++(p.delta ? delta_reading_base : dictionary_blocks);
-        if (r->stored_raw) ++stored_blocks;
-        if (!r->fallback_note.empty()) notes.push_back(std::format("block {}: {}", id, r->fallback_note));
+        if (!r->dependencies.empty())
+            ++(p.delta ? delta_reading_base : dictionary_blocks);
+        if (r->stored_raw)
+            ++stored_blocks;
+        if (!r->fallback_note.empty())
+            notes.push_back(std::format("block {}: {}", id, r->fallback_note));
         ++methods[describe_stages(r->block.stages)];
         r->decision.block = id;
         decisions.push_back(std::move(r->decision));
@@ -662,13 +713,15 @@ private:
 
     // Live statistics of a written block (Section 15.8): its method, the
     // candidates considered, and its archive bytes shared among its formats.
-    void record_block(const Pending& p, const std::string& method, std::size_t candidates, std::uint64_t stored) {
+    void record_block(const Pending& p, const std::string& method, std::size_t candidates,
+                      std::uint64_t stored) {
         pr_.update_stats([&](LiveStats& st) {
             ++st.blocks_done;
             ++st.methods[method];
             st.candidates += candidates;
             std::uint64_t total = 0;
-            for (const auto& [f, n] : p.formats) total += n;
+            for (const auto& [f, n] : p.formats)
+                total += n;
             if (total == 0) {
                 auto& sv = st.formats["unidentified"];
                 sv.in += p.raw_size;
@@ -679,8 +732,9 @@ private:
             for (const auto& [f, n] : p.formats) {
                 seen += n;
                 // Cumulative shares, so the parts add up to the block's size.
-                const auto upto = static_cast<std::uint64_t>(
-                    static_cast<long double>(stored) * static_cast<long double>(seen) / static_cast<long double>(total));
+                const auto upto = static_cast<std::uint64_t>(static_cast<long double>(stored) *
+                                                             static_cast<long double>(seen) /
+                                                             static_cast<long double>(total));
                 auto& sv = st.formats[f];
                 sv.in += n;
                 sv.out += upto - given;
@@ -700,11 +754,11 @@ private:
     DedupSettings dedup_;
     std::size_t max_dedup_entries_;
     Chunker chunker_;
-    Bytes pending_;                   // the current content chunk until its boundary is found
-    std::optional<Run> run_;          // repeats being collected
-    std::vector<ChunkRange> ranges_;  // the current stream's chunks
-    ChunkMap seen_;                   // archive-scope deduplication
-    ChunkMap file_seen_;              // file-scope deduplication
+    Bytes pending_;                  // the current content chunk until its boundary is found
+    std::optional<Run> run_;         // repeats being collected
+    std::vector<ChunkRange> ranges_; // the current stream's chunks
+    ChunkMap seen_;                  // archive-scope deduplication
+    ChunkMap file_seen_;             // file-scope deduplication
     std::size_t dedup_entries_ = 0;
     Progress& pr_;
     std::stop_token stop_;
@@ -724,7 +778,7 @@ struct ReadOutcome {
     std::uint64_t stream = 0;
     std::uint64_t size = 0;
     Digest256 digest{};
-    bool fresh = true; // a new stream (false: an identical earlier one is shared)
+    bool fresh = true;                            // a new stream (false: an identical earlier one is shared)
     std::optional<archive::ContentOrigin> origin; // the stream is a re-encoding of the file (D-0069)
 };
 
@@ -740,9 +794,11 @@ public:
     bool active() const noexcept { return on_; }
     bool size_seen(std::uint64_t size) const { return on_ && sizes_.contains(size); }
     std::optional<std::uint64_t> find(const Digest256& d, std::uint64_t size, std::string_view lane) {
-        if (!on_) return std::nullopt;
+        if (!on_)
+            return std::nullopt;
         const auto it = map_.find(key(d, size, lane));
-        if (it == map_.end()) return std::nullopt;
+        if (it == map_.end())
+            return std::nullopt;
         ++shared;
         shared_bytes += size;
         pr_.update_stats([&](LiveStats& st) {
@@ -752,7 +808,8 @@ public:
         return it->second;
     }
     void add(const Digest256& d, std::uint64_t size, std::string_view lane, std::uint64_t stream) {
-        if (!on_) return;
+        if (!on_)
+            return;
         map_.try_emplace(key(d, size, lane), stream);
         sizes_.insert(size);
     }
@@ -779,7 +836,8 @@ private:
 class SimilarStreams {
 public:
     SimilarStreams(const DedupSettings& s, std::uint64_t budget, Progress& pr)
-        : on_(s.similarity), group_(s.scope == DedupScope::group), threshold_(s.threshold), budget_(budget), pr_(pr) {}
+        : on_(s.similarity), group_(s.scope == DedupScope::group), threshold_(s.threshold), budget_(budget),
+          pr_(pr) {}
     ~SimilarStreams() { pr_.memory_in_use -= held_; }
 
     // Streams too small gain little that a solid block does not already
@@ -798,18 +856,22 @@ public:
         std::unordered_map<std::uint64_t, std::uint32_t> hits; // item id -> shared features
         for (const auto f : s)
             if (const auto it = inv_.find(f); it != inv_.end())
-                for (const auto id : it->second) ++hits[id];
+                for (const auto id : it->second)
+                    ++hits[id];
         std::vector<std::pair<std::uint32_t, std::uint64_t>> order; // (shared, id)
         order.reserve(hits.size());
-        for (const auto& [id, n] : hits) order.emplace_back(n, id);
+        for (const auto& [id, n] : hits)
+            order.emplace_back(n, id);
         std::sort(order.begin(), order.end(), std::greater<>());
         std::optional<Base> best;
         std::uint32_t best_r = 0;
         for (std::size_t k = 0; k < std::min<std::size_t>(order.size(), 16); ++k) {
             const Item& it = items_[static_cast<std::size_t>(order[k].second - first_)];
-            if (group_ && it.lane != lane) continue;
+            if (group_ && it.lane != lane)
+                continue;
             const std::uint32_t r = resemblance(s, it.sketch);
-            if (r < threshold_ || (best && r <= best_r) || !usable(it.stream)) continue;
+            if (r < threshold_ || (best && r <= best_r) || !usable(it.stream))
+                continue;
             best = Base{it.stream, it.content};
             best_r = r;
         }
@@ -817,7 +879,8 @@ public:
     }
     void add(Sketch s, std::uint64_t stream, std::shared_ptr<const Bytes> content, std::string_view lane) {
         const std::uint64_t id = first_ + items_.size();
-        for (const auto f : s) inv_[f].push_back(id);
+        for (const auto f : s)
+            inv_[f].push_back(id);
         held_ += content->size();
         pr_.memory_in_use += content->size();
         items_.push_back({std::move(s), stream, std::move(content), std::string(lane)});
@@ -829,7 +892,8 @@ public:
     }
     // A stream removed again (a later name of a hard link) is the last added.
     void forget(std::uint64_t stream) {
-        if (items_.empty() || items_.back().stream != stream) return;
+        if (items_.empty() || items_.back().stream != stream)
+            return;
         drop(items_.back(), first_ + items_.size() - 1);
         items_.pop_back();
     }
@@ -847,7 +911,8 @@ private:
         for (const auto f : it.sketch) {
             auto& v = inv_[f];
             std::erase(v, id);
-            if (v.empty()) inv_.erase(f);
+            if (v.empty())
+                inv_.erase(f);
         }
         held_ -= it.content->size();
         pr_.memory_in_use -= it.content->size();
@@ -879,7 +944,8 @@ Result<std::uint64_t> put_stream(Builder& b, Index& index, ByteSpan bytes, const
 // share one stream (or derived stream).
 class BuilderSink final : public DecompositionSink {
 public:
-    BuilderSink(Builder& b, SharedStreams& shared, Index& index, const config::Profile& profile, std::string_view name)
+    BuilderSink(Builder& b, SharedStreams& shared, Index& index, const config::Profile& profile,
+                std::string_view name)
         : b_(b), shared_(shared), index_(index), profile_(profile), name_(name) {}
 
     Result<std::uint64_t> store(const Bytes& data, const analysis::Classification& c) override {
@@ -887,10 +953,12 @@ public:
     }
 
     bool shares_parts() const override { return shared_.active(); }
-    std::optional<std::uint64_t> find(const Digest256& d, std::uint64_t size, const analysis::Classification& c) override {
+    std::optional<std::uint64_t> find(const Digest256& d, std::uint64_t size,
+                                      const analysis::Classification& c) override {
         return shared_.find(d, size, route_for(profile_, c, name_).lane);
     }
-    void remember(const Digest256& d, std::uint64_t size, const analysis::Classification& c, std::uint64_t id) override {
+    void remember(const Digest256& d, std::uint64_t size, const analysis::Classification& c,
+                  std::uint64_t id) override {
         shared_.add(d, size, route_for(profile_, c, name_).lane, id);
     }
 
@@ -926,13 +994,15 @@ private:
 Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarStreams& similar, Index& index,
                                      const std::filesystem::path& path, std::string_view name,
                                      const config::Profile& profile, bool deterministic, bool reencode,
-                                     fs::FileStamp* stamp_out, Progress& pr, std::stop_token stop, unsigned threads) {
+                                     fs::FileStamp* stamp_out, Progress& pr, std::stop_token stop,
+                                     unsigned threads) {
     for (int attempt = 0; attempt < 3; ++attempt) {
         const auto item_start = std::chrono::steady_clock::now();
         const auto item_paused0 = pr.paused_duration();
         PACKER_TRY_ASSIGN(fs::InputFile f, fs::InputFile::open(path));
         PACKER_TRY_ASSIGN(const fs::FileStamp before, f.stamp());
-        if (stamp_out) *stamp_out = before;
+        if (stamp_out)
+            *stamp_out = before;
         // A byte beyond the recorded size means the file grew.
         auto unchanged = [&]() -> Result<bool> {
             PACKER_TRY_ASSIGN(const fs::FileStamp after, f.stamp());
@@ -951,17 +1021,22 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
             std::uint64_t off = 0;
             while (off < before.size) {
                 pr.pause_point(stop);
-                if (stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
-                const std::size_t want = static_cast<std::size_t>(std::min<std::uint64_t>(buf.size(), before.size - off));
+                if (stop.stop_requested())
+                    return make_error(ErrorCode::cancelled, "cancelled");
+                const std::size_t want =
+                    static_cast<std::size_t>(std::min<std::uint64_t>(buf.size(), before.size - off));
                 PACKER_TRY_ASSIGN(const std::size_t got, f.read_at(off, MutableByteSpan(buf).first(want)));
-                if (got == 0) break; // file shrank while reading
+                if (got == 0)
+                    break; // file shrank while reading
                 const ByteSpan part = ByteSpan(buf).first(got);
-                if (off == 0) pre_cls = analysis::classify(part, before.size, name);
+                if (off == 0)
+                    pre_cls = analysis::classify(part, before.size, name);
                 pre.update(part);
                 off += got;
             }
             PACKER_TRY_ASSIGN(const bool same, unchanged());
-            if (off != before.size || !same) continue;
+            if (off != before.size || !same)
+                continue;
             const Digest256 digest = pre.finalize();
             if (const auto id = shared.find(digest, before.size, route_for(profile, pre_cls, name).lane)) {
                 pr.done_bytes += before.size;
@@ -979,8 +1054,10 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
             route = route_for(profile, cls, name);
             tf = stream_transform_for(profile, cls, name, before.size);
             sim = !tf && similar.eligible(before.size) && b.delta_lane(route);
-            if (tf || sim) whole.reserve(static_cast<std::size_t>(before.size));
-            else b.begin_stream(route, cls);
+            if (tf || sim)
+                whole.reserve(static_cast<std::size_t>(before.size));
+            else
+                b.begin_stream(route, cls);
             begun = true;
         };
         Blake3 h;
@@ -988,22 +1065,28 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
         bool changed = false;
         while (off < before.size) {
             pr.pause_point(stop);
-            if (stop.stop_requested()) return make_error(ErrorCode::cancelled, "cancelled");
-            const std::size_t want = static_cast<std::size_t>(std::min<std::uint64_t>(buf.size(), before.size - off));
+            if (stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
+            const std::size_t want =
+                static_cast<std::size_t>(std::min<std::uint64_t>(buf.size(), before.size - off));
             PACKER_TRY_ASSIGN(const std::size_t got, f.read_at(off, MutableByteSpan(buf).first(want)));
             if (got == 0) {
                 changed = true; // file shrank while reading
                 break;
             }
             const ByteSpan part = ByteSpan(buf).first(got);
-            if (!begun) begin(part);
+            if (!begun)
+                begin(part);
             h.update(part);
-            if (tf || sim) whole.insert(whole.end(), part.begin(), part.end());
-            else PACKER_TRY_STATUS(b.append(part));
+            if (tf || sim)
+                whole.insert(whole.end(), part.begin(), part.end());
+            else
+                PACKER_TRY_STATUS(b.append(part));
             off += got;
             pr.done_bytes += got;
         }
-        if (!begun) begin({});
+        if (!begun)
+            begin({});
         std::vector<ChunkRange> ranges;
         if (!tf && !sim) {
             PACKER_TRY_ASSIGN(ranges, b.end_stream());
@@ -1030,29 +1113,37 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
             if (reencode) {
                 if (cls.format == "png") {
                     origin_kind = 1;
-                    d.allow_reencoding([&](std::uint64_t max) { return transforms::png_reencode(whole, max); });
+                    d.allow_reencoding(
+                        [&](std::uint64_t max) { return transforms::png_reencode(whole, max); });
                 } else if (cls.format == "gzip") {
                     origin_kind = 2;
-                    d.allow_reencoding([&](std::uint64_t max) { return transforms::gzip_reencode(whole, max); });
+                    d.allow_reencoding(
+                        [&](std::uint64_t max) { return transforms::gzip_reencode(whole, max); });
                 } else if (cls.format == "zstd") {
                     origin_kind = 3;
-                    d.allow_reencoding([&](std::uint64_t max) { return transforms::zstd_reencode(whole, max); });
+                    d.allow_reencoding(
+                        [&](std::uint64_t max) { return transforms::zstd_reencode(whole, max); });
                 } else if (cls.format == "bzip2") {
                     origin_kind = 4;
-                    d.allow_reencoding([&](std::uint64_t max) { return transforms::bzip2_reencode(whole, max); });
+                    d.allow_reencoding(
+                        [&](std::uint64_t max) { return transforms::bzip2_reencode(whole, max); });
                 } else if (cls.format == "xz") {
                     origin_kind = 5;
-                    d.allow_reencoding([&](std::uint64_t max) { return transforms::xz_reencode(whole, max); });
+                    d.allow_reencoding(
+                        [&](std::uint64_t max) { return transforms::xz_reencode(whole, max); });
                 } else if (cls.format == "zip" || cls.format == "jar" || cls.format == "apk" ||
                            cls.format == "ooxml" || cls.format == "epub" || cls.format == "odf") {
                     origin_kind = 6;
-                    d.allow_reencoding([&](std::uint64_t max) { return transforms::zip_reencode(whole, max); });
+                    d.allow_reencoding(
+                        [&](std::uint64_t max) { return transforms::zip_reencode(whole, max); });
                 } else if (cls.format == "webp") {
                     origin_kind = 7;
-                    d.allow_reencoding([&](std::uint64_t max) { return transforms::webp_reencode(whole, max); });
+                    d.allow_reencoding(
+                        [&](std::uint64_t max) { return transforms::webp_reencode(whole, max); });
                 } else if (cls.format == "jxl") {
                     origin_kind = 8;
-                    d.allow_reencoding([&](std::uint64_t max) { return transforms::jxl_reencode(whole, max); });
+                    d.allow_reencoding(
+                        [&](std::uint64_t max) { return transforms::jxl_reencode(whole, max); });
                 }
             }
             PACKER_TRY_ASSIGN(id, d.put(whole, cls, &digest, 0, {}));
@@ -1070,8 +1161,10 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                 content = std::make_shared<const Bytes>(std::move(whole));
                 sketch = similarity_sketch(*content);
                 std::optional<std::vector<ChunkRange>> delta;
-                if (auto base = similar.find(sketch, route.lane, [&](std::uint64_t s) { return b.delta_base_usable(s); })) {
-                    PACKER_TRY_ASSIGN(delta, b.try_delta(content, route, cls, base->stream, std::move(base->content)));
+                if (auto base = similar.find(sketch, route.lane,
+                                             [&](std::uint64_t s) { return b.delta_base_usable(s); })) {
+                    PACKER_TRY_ASSIGN(
+                        delta, b.try_delta(content, route, cls, base->stream, std::move(base->content)));
                 }
                 if (delta) {
                     ranges = std::move(*delta);
@@ -1086,7 +1179,8 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
             s.chunks = std::move(ranges);
             index.streams.push_back(std::move(s));
             id = index.streams.size() - 1;
-            if (sim) similar.add(std::move(sketch), id, std::move(content), route.lane);
+            if (sim)
+                similar.add(std::move(sketch), id, std::move(content), route.lane);
         }
         shared.add(digest, before.size, route.lane, id);
         return ReadOutcome{id, before.size, digest};
@@ -1098,9 +1192,8 @@ bool same_path(const std::filesystem::path& a, const std::filesystem::path& b) {
 #if defined(_WIN32)
     const std::wstring& x = a.native();
     const std::wstring& y = b.native();
-    return x.size() == y.size() &&
-           CompareStringOrdinal(x.data(), static_cast<int>(x.size()), y.data(), static_cast<int>(y.size()), TRUE) ==
-               CSTR_EQUAL;
+    return x.size() == y.size() && CompareStringOrdinal(x.data(), static_cast<int>(x.size()), y.data(),
+                                                        static_cast<int>(y.size()), TRUE) == CSTR_EQUAL;
 #else
     return a == b;
 #endif
@@ -1136,8 +1229,8 @@ std::array<std::uint8_t, 16> derive_uuid(const fs::ScanResult& scan, const confi
     put(config::profile_to_json(shaping));
     for (const auto& se : scan.entries) {
         const auto& e = se.entry;
-        put(std::format("{}|{}|{}|{}|{}|{}", e.parent, static_cast<int>(e.type), e.size, e.meta.mtime_ns.value_or(0),
-                        e.link_target, se.alt_streams.size()));
+        put(std::format("{}|{}|{}|{}|{}|{}", e.parent, static_cast<int>(e.type), e.size,
+                        e.meta.mtime_ns.value_or(0), e.link_target, se.alt_streams.size()));
         put(e.name);
     }
     const Digest256 d = h.finalize();
@@ -1151,16 +1244,18 @@ std::array<std::uint8_t, 16> derive_uuid(const fs::ScanResult& scan, const confi
 Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::stop_token external_stop) {
     CreateReport rep;
     rep.archive = o.output;
-    if (o.inputs.empty()) return make_error(ErrorCode::invalid_argument, "no inputs given");
+    if (o.inputs.empty())
+        return make_error(ErrorCode::invalid_argument, "no inputs given");
     const auto issues = config::validate_profile(o.profile);
     if (config::has_errors(issues))
-        return make_error(ErrorCode::invalid_argument, "profile '" + o.profile.name + "' is invalid:\n" +
-                                                           config::format_issues(issues));
+        return make_error(ErrorCode::invalid_argument,
+                          "profile '" + o.profile.name + "' is invalid:\n" + config::format_issues(issues));
     // Fail before any work when the archive would not be allowed to replace an
     // existing file (the final rename checks again, in case one appears meanwhile).
     if (std::error_code ec; !o.overwrite && std::filesystem::exists(o.output, ec))
         return make_error(ErrorCode::already_exists,
-                          "'" + fs::os::display(o.output) + "' already exists and replacing it was not requested");
+                          "'" + fs::os::display(o.output) +
+                              "' already exists and replacing it was not requested");
     // Hard time limit (Section 13.2): a watchdog cancels the job; cancellation
     // writes no archive. It covers scanning, compression, and the commit,
     // excluding time spent paused (D-0086).
@@ -1172,21 +1267,23 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     std::atomic<bool> hard_expired{false};
     std::jthread watchdog;
     if (opt.hard_time_limit && opt.time_budget_seconds) {
-        watchdog = std::jthread([&, limit = static_cast<double>(opt.time_budget_seconds)](std::stop_token st) {
-            while (!st.stop_requested()) {
-                if (pr.elapsed_seconds() >= limit) {
-                    hard_expired = true;
-                    internal.request_stop();
-                    return;
+        watchdog =
+            std::jthread([&, limit = static_cast<double>(opt.time_budget_seconds)](std::stop_token st) {
+                while (!st.stop_requested()) {
+                    if (pr.elapsed_seconds() >= limit) {
+                        hard_expired = true;
+                        internal.request_stop();
+                        return;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            }
-        });
+            });
     }
     auto failed = [&](const Error& e) -> Error {
         if (hard_expired && e.code == ErrorCode::cancelled)
-            return Error{ErrorCode::cancelled, std::format("hard time limit of {} s reached; no archive was written",
-                                                           opt.time_budget_seconds)};
+            return Error{ErrorCode::cancelled,
+                         std::format("hard time limit of {} s reached; no archive was written",
+                                     opt.time_budget_seconds)};
         return e;
     };
 
@@ -1197,9 +1294,11 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
         pr.total_items = n;
         pr.total_bytes = bytes;
     });
-    if (!scanned) return std::unexpected(failed(scanned.error()));
+    if (!scanned)
+        return std::unexpected(failed(scanned.error()));
     fs::ScanResult scan = std::move(*scanned);
-    for (const auto& i : scan.issues) rep.issues.push_back({i.path, i.message, i.skipped});
+    for (const auto& i : scan.issues)
+        rep.issues.push_back({i.path, i.message, i.skipped});
     rep.excluded = std::move(scan.excluded);
     pr.total_items = scan.entries.size();
     pr.total_bytes = scan.total_bytes;
@@ -1211,13 +1310,15 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     rep.objective = std::string(config::objective_name(opt.objective)) + ": " + objective_formula(cfg);
     rep.target_ratio = opt.target_archive_ratio;
     if (o.deterministic && (opt.time_budget_seconds || opt.candidate_deadline_ms))
-        rep.notes.push_back("deterministic mode: the soft time budget and the candidate deadline do not limit "
-                            "candidate evaluation (selection must not depend on timing)");
+        rep.notes.push_back(
+            "deterministic mode: the soft time budget and the candidate deadline do not limit "
+            "candidate evaluation (selection must not depend on timing)");
     WriterOptions wo;
     wo.overwrite = o.overwrite;
     wo.redundant_index = o.profile.verification.redundant_index;
     wo.deterministic = o.deterministic;
-    if (o.deterministic) wo.uuid = derive_uuid(scan, o.profile);
+    if (o.deterministic)
+        wo.uuid = derive_uuid(scan, o.profile);
     wo.encryption = o.encryption;
     // Temporary files a killed earlier run left for this archive (Section 31.7).
     rep.leftovers = fs::remove_leftover_temporaries(o.output.has_parent_path() ? o.output.parent_path() : ".",
@@ -1225,12 +1326,13 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(o.output, wo));
 
     const unsigned threads = effective_threads(o.profile, o.threads);
-    const std::size_t block_size =
-        o.profile.solid.enabled ? static_cast<std::size_t>(o.profile.solid.block_mib) << 20 : (std::size_t{1} << 20);
+    const std::size_t block_size = o.profile.solid.enabled
+                                       ? static_cast<std::size_t>(o.profile.solid.block_mib) << 20
+                                       : (std::size_t{1} << 20);
     // Memory budget: a third for the open blocks of the content lanes, the
     // rest for in-flight blocks (raw, encoded, and check buffers each).
     const std::uint64_t budget = o.profile.resources.max_memory_mib ? o.profile.resources.max_memory_mib << 20
-                                                                     : std::uint64_t{2} << 30;
+                                                                    : std::uint64_t{2} << 30;
     const std::uint64_t open_budget = std::max<std::uint64_t>(block_size, budget / 3);
     const std::uint64_t inflight_budget = budget > open_budget ? budget - open_budget : 0;
     const std::uint64_t temp_limit = o.profile.resources.max_temp_storage_mib << 20;
@@ -1250,15 +1352,17 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     Index& x = w.index();
     // scan index -> final entry reference (index + 1), 0 when dropped
     std::vector<std::uint64_t> ref(scan.entries.size(), 0);
-    std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>, std::uint64_t> link_targets; // identity -> entry idx
+    std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>, std::uint64_t>
+        link_targets; // identity -> entry idx
     const std::filesystem::path out_abs = std::filesystem::absolute(o.output).lexically_normal();
 
     // Time on this thread not spent waiting for encoders or writing blocks:
     // reading, identification, transforms, chunking, and deduplication.
     auto read_time = [&, t = std::chrono::steady_clock::now(), blocked = 0.0]() mutable {
         const auto now = std::chrono::steady_clock::now();
-        pr.add_stage_time("read, identify, and deduplicate",
-                          std::max(0.0, std::chrono::duration<double>(now - t).count() - (b.blocked_seconds - blocked)));
+        pr.add_stage_time(
+            "read, identify, and deduplicate",
+            std::max(0.0, std::chrono::duration<double>(now - t).count() - (b.blocked_seconds - blocked)));
         t = now;
         blocked = b.blocked_seconds;
     };
@@ -1280,14 +1384,16 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
         Entry e = se.entry;
         if (e.parent != 0) {
             e.parent = ref[static_cast<std::size_t>(e.parent - 1)];
-            if (e.parent == 0) continue; // parent was dropped
+            if (e.parent == 0)
+                continue; // parent was dropped
         }
         const std::string shown = fs::os::display(se.source);
         pr.set_item(shown);
         auto item_error = [&](const Error& err) -> Status {
             if (err.code == ErrorCode::cancelled || o.unreadable == UnreadablePolicy::abort) {
                 w.abandon();
-                if (err.code == ErrorCode::cancelled) return std::unexpected(failed(err));
+                if (err.code == ErrorCode::cancelled)
+                    return std::unexpected(failed(err));
                 return std::unexpected(Error{err.code, shown + ": " + err.message});
             }
             rep.issues.push_back({shown, err.message, true});
@@ -1295,11 +1401,12 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
             return {};
         };
         if (e.type == EntryType::file) {
-            if (same_path(se.source, out_abs)) continue; // an existing archive being replaced
+            if (same_path(se.source, out_abs))
+                continue; // an existing archive being replaced
             fs::FileStamp st;
             auto r = read_stream_into(b, shared, similar, x, se.source, paths[i], o.profile, o.deterministic,
-                                      o.profile.optimization.fidelity == config::Fidelity::content, &st, pr, stop,
-                                      threads);
+                                      o.profile.optimization.fidelity == config::Fidelity::content, &st, pr,
+                                      stop, threads);
             if (!r) {
                 PACKER_TRY_STATUS(item_error(r.error()));
                 continue;
@@ -1330,7 +1437,8 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
             e.digest = r->digest;
             e.meta.content_origin = r->origin;
             rep.input_bytes += r->origin ? r->origin->size : r->size;
-            if (r->origin) ++rep.reencoded_files;
+            if (r->origin)
+                ++rep.reencoded_files;
             ++rep.files;
         }
         // Alternate data streams are content under the same contract.
@@ -1341,21 +1449,27 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
 #else
             std::filesystem::path ap = se.source;
 #endif
-            auto r = read_stream_into(b, shared, similar, x, ap, paths[i] + ":" + unicode::to_display_utf8(a.name),
-                                      o.profile, o.deterministic, false, nullptr, pr, stop, threads);
+            auto r =
+                read_stream_into(b, shared, similar, x, ap, paths[i] + ":" + unicode::to_display_utf8(a.name),
+                                 o.profile, o.deterministic, false, nullptr, pr, stop, threads);
             if (!r) {
-                PACKER_TRY_STATUS(item_error(
-                    Error{r.error().code, "alternate stream '" + unicode::to_display_utf8(a.name) + "': " + r.error().message}));
+                PACKER_TRY_STATUS(
+                    item_error(Error{r.error().code, "alternate stream '" + unicode::to_display_utf8(a.name) +
+                                                         "': " + r.error().message}));
                 alt_failed = true;
                 break;
             }
             e.meta.alt_streams.push_back({a.name, r->size, r->stream, r->digest});
             rep.input_bytes += r->size;
         }
-        if (alt_failed && e.type == EntryType::file) continue;
-        if (e.type == EntryType::directory) ++rep.directories;
-        if (e.type == EntryType::symlink) ++rep.links;
-        if (e.type == EntryType::special) ++rep.specials;
+        if (alt_failed && e.type == EntryType::file)
+            continue;
+        if (e.type == EntryType::directory)
+            ++rep.directories;
+        if (e.type == EntryType::symlink)
+            ++rep.links;
+        if (e.type == EntryType::special)
+            ++rep.specials;
         x.entries.push_back(std::move(e));
         ref[i] = x.entries.size();
         ++pr.done_items;
@@ -1366,11 +1480,13 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
         w.abandon();
         return std::unexpected(failed(fin.error()));
     }
-    for (auto& n : b.notes) rep.issues.push_back({fs::os::display(o.output), n, false});
+    for (auto& n : b.notes)
+        rep.issues.push_back({fs::os::display(o.output), n, false});
     if (soft_deadline_passed(cfg))
-        rep.notes.push_back(std::format("soft time budget: 80% of {} s passed during compression; later blocks "
-                                        "evaluated fewer candidates",
-                                        opt.time_budget_seconds));
+        rep.notes.push_back(
+            std::format("soft time budget: 80% of {} s passed during compression; later blocks "
+                        "evaluated fewer candidates",
+                        opt.time_budget_seconds));
     pr.phase = JobPhase::writing;
     if (stop.stop_requested()) {
         w.abandon();
@@ -1380,18 +1496,21 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     const auto finish_start = std::chrono::steady_clock::now();
     auto size = w.finish([&](std::uint64_t archive_size) -> Status {
         if (temp_limit && archive_size > temp_limit)
-            return make_error(ErrorCode::limit_exceeded,
-                              std::format("the archive needs {} bytes, above the {} MiB temporary storage limit; "
-                                          "no archive was written",
-                                          archive_size, temp_limit >> 20));
+            return make_error(
+                ErrorCode::limit_exceeded,
+                std::format("the archive needs {} bytes, above the {} MiB temporary storage limit; "
+                            "no archive was written",
+                            archive_size, temp_limit >> 20));
         if (opt.target_archive_ratio && !opt.target_is_best_effort && rep.input_bytes &&
-            static_cast<double>(archive_size) > *opt.target_archive_ratio * static_cast<double>(rep.input_bytes))
-            return make_error(ErrorCode::limit_exceeded,
-                              std::format("the archive would be {} bytes (ratio {:.3f}), above the required target "
-                                          "ratio {:.3f}; no archive was written",
-                                          archive_size,
-                                          static_cast<double>(archive_size) / static_cast<double>(rep.input_bytes),
-                                          *opt.target_archive_ratio));
+            static_cast<double>(archive_size) >
+                *opt.target_archive_ratio * static_cast<double>(rep.input_bytes))
+            return make_error(
+                ErrorCode::limit_exceeded,
+                std::format("the archive would be {} bytes (ratio {:.3f}), above the required target "
+                            "ratio {:.3f}; no archive was written",
+                            archive_size,
+                            static_cast<double>(archive_size) / static_cast<double>(rep.input_bytes),
+                            *opt.target_archive_ratio));
         return {};
     });
     watchdog = {};
@@ -1405,15 +1524,18 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     rep.encryption_overhead_bytes = w.encryption_overhead();
     rep.blocks = b.blocks;
     rep.stored_blocks = b.stored_blocks;
-    for (const auto& [m, n] : b.methods) rep.methods.push_back(std::format("{} x{}", m, n));
+    for (const auto& [m, n] : b.methods)
+        rep.methods.push_back(std::format("{} x{}", m, n));
     rep.decisions = std::move(b.decisions);
     rep.transforms = std::move(b.transforms);
     if (dedup.enabled) {
         rep.dedup.strategy = std::string(chunking_name(dedup.chunking));
-        if (dedup.chunked()) rep.dedup.strategy += std::format(", {} KiB average", dedup.sizes.avg >> 10);
+        if (dedup.chunked())
+            rep.dedup.strategy += std::format(", {} KiB average", dedup.sizes.avg >> 10);
         rep.dedup.strategy += std::format(", {} scope", scope_name(dedup.scope));
         if (dedup.chunked() && dedup.codec_reach)
-            rep.dedup.strategy += std::format(", repeats within {} KiB of a block left to its codec", dedup.codec_reach >> 10);
+            rep.dedup.strategy +=
+                std::format(", repeats within {} KiB of a block left to its codec", dedup.codec_reach >> 10);
     }
     rep.dedup.duplicate_chunks = b.duplicate_chunks;
     rep.dedup.duplicate_chunk_bytes = b.duplicate_chunk_bytes;
@@ -1425,21 +1547,25 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     rep.deltas = {b.similar_streams, b.delta_blocks, b.delta_bytes, b.delta_reading_base, {}};
     if (dedup.similarity) {
         auto& dn = rep.deltas.notes;
-        dn.push_back(std::format("similarity threshold {}%, delta chains of at most {}; streams of {} KiB to {} MiB "
-                                 "looked up",
-                                 dedup.threshold, dedup.max_delta_depth, kMinSimilarSize >> 10, (budget / 8 / 4) >> 20));
+        dn.push_back(std::format(
+            "similarity threshold {}%, delta chains of at most {}; streams of {} KiB to {} MiB "
+            "looked up",
+            dedup.threshold, dedup.max_delta_depth, kMinSimilarSize >> 10, (budget / 8 / 4) >> 20));
         if (b.delta_blocks)
-            dn.push_back(std::format("{} streams delta-coded; the quick test (zstd, default level) estimated {} bytes "
-                                     "saved",
-                                     b.delta_blocks, b.delta_estimated_savings));
+            dn.push_back(
+                std::format("{} streams delta-coded; the quick test (zstd, default level) estimated {} bytes "
+                            "saved",
+                            b.delta_blocks, b.delta_estimated_savings));
         if (b.delta_left_to_codec)
-            dn.push_back(std::format("{} similar streams left to the codec: the whole base is in the same open block "
-                                     "within its reach",
-                                     b.delta_left_to_codec));
+            dn.push_back(
+                std::format("{} similar streams left to the codec: the whole base is in the same open block "
+                            "within its reach",
+                            b.delta_left_to_codec));
         if (b.delta_not_paying)
-            dn.push_back(std::format("{} similar streams stored as usual: the quick test showed no savings beyond a "
-                                     "block's overhead",
-                                     b.delta_not_paying));
+            dn.push_back(
+                std::format("{} similar streams stored as usual: the quick test showed no savings beyond a "
+                            "block's overhead",
+                            b.delta_not_paying));
         if (b.delta_early_seals)
             dn.push_back(std::format("{} open blocks sealed early so that a delta block could read its base",
                                      b.delta_early_seals));
@@ -1447,14 +1573,17 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
             dn.push_back(std::format("{} delta blocks measured smaller without their base",
                                      b.delta_blocks - b.delta_reading_base));
         if (similar.dropped)
-            dn.push_back(std::format("{} streams dropped from the delta bases (oldest first) to stay within {} MiB",
-                                     similar.dropped, (budget / 8) >> 20));
+            dn.push_back(
+                std::format("{} streams dropped from the delta bases (oldest first) to stay within {} MiB",
+                            similar.dropped, (budget / 8) >> 20));
     }
     if (b.dedup_index_full)
-        rep.notes.push_back("deduplication: the chunk digest index reached its share of resources.max_memory_mib; "
-                            "later chunks were stored without being indexed");
+        rep.notes.push_back(
+            "deduplication: the chunk digest index reached its share of resources.max_memory_mib; "
+            "later chunks were stored without being indexed");
     if (rep.target_ratio && rep.input_bytes)
-        rep.target_met = static_cast<double>(*size) <= *rep.target_ratio * static_cast<double>(rep.input_bytes);
+        rep.target_met =
+            static_cast<double>(*size) <= *rep.target_ratio * static_cast<double>(rep.input_bytes);
     pr.output_bytes = *size;
 
     if (o.profile.verification.post_write_archive_verification) {
@@ -1464,14 +1593,17 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
         vp.pause_from = &pr;
         VerifyOptions vo;
         vo.threads = threads;
-        if (o.encryption) vo.password = [&o] { return archive::SecretBytes::copy(o.encryption->password); };
+        if (o.encryption)
+            vo.password = [&o] { return archive::SecretBytes::copy(o.encryption->password); };
         if (o.profile.resources.max_memory_mib)
-            vo.decode_ahead_bytes = std::min(vo.decode_ahead_bytes, std::uint64_t{o.profile.resources.max_memory_mib} << 20);
+            vo.decode_ahead_bytes =
+                std::min(vo.decode_ahead_bytes, std::uint64_t{o.profile.resources.max_memory_mib} << 20);
         PACKER_TRY_ASSIGN(const VerifyReport v, verify_archive(o.output, vo, vp, external_stop));
         pr.add_stage_time("verify", seconds_since(verify_start));
         if (!v.ok()) {
             std::string why;
-            for (const auto& p : v.problems) why += "\n  " + p.path + ": " + p.message;
+            for (const auto& p : v.problems)
+                why += "\n  " + p.path + ": " + p.message;
             return make_error(ErrorCode::verification_failed,
                               "the written archive failed post-write verification:" + why);
         }
