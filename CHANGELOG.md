@@ -13,6 +13,9 @@ the archive format is versioned independently (docs/format/).
   unit tests guarding repeated deterministic creation and ablation sizing.
 - `scripts/check-format.ps1` and a `clang-format` enforcement job (`format`)
   in `.github/workflows/ci.yml`.
+- Expanded `scripts/check-docs-counts.py` to guard headline test counts,
+  `packer selftest` results, code coverage figures, benchmark headline tables,
+  and full `packer --help` / `<command> --help` / `docs/cli.md` option parity.
 
 ### Fixed
 - Eliminated the intermittent `full.Cli.BenchAblationJson` CI failure by

@@ -444,6 +444,8 @@ find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
   add_test(NAME fast.Docs.CountsAndLinksMatchCode
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check-docs-counts.py"
-      --source "${PROJECT_SOURCE_DIR}" --packer "$<TARGET_FILE:packer_cli>" --check)
+      --source "${PROJECT_SOURCE_DIR}" --packer "$<TARGET_FILE:packer_cli>"
+      --build-dir "${PROJECT_BINARY_DIR}" --ctest "${CMAKE_CTEST_COMMAND}"
+      --run-selftest --check)
   set_tests_properties(fast.Docs.CountsAndLinksMatchCode PROPERTIES LABELS fast)
 endif()

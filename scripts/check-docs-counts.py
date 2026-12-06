@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Derive authoritative project counts from source code and a built `packer` CLI,
-and optionally verify that README.md and docs/ match those counts and have no
-broken relative Markdown links.
+"""Derive authoritative project counts, coverage figures, benchmark headline
+numbers, and CLI help parity from source code, CTest, reports, and a built
+`packer` binary, and optionally fail if README.md or docs/ drift.
 
 Usage:
-    python scripts/check-docs-counts.py [--packer build/win-release/src/packer.exe] [--json]
-    python scripts/check-docs-counts.py --packer build/win-release/src/packer.exe --check
+    python scripts/check-docs-counts.py [--packer build/win-release/src/packer.exe] [--build-dir build/win-release] [--run-selftest] [--json]
+    python scripts/check-docs-counts.py --packer build/win-release/src/packer.exe --build-dir build/win-release --run-selftest --check
 """
 import argparse
 import json
@@ -96,6 +96,113 @@ def count_reference_archives(root: Path) -> dict:
     return {"format_1_0": f10, "format_1_1": f11, "total": f10 + f11}
 
 
+def parse_cli_parser_options(root: Path) -> set[str]:
+    txt = (root / "src" / "cli" / "cli.cpp").read_text(encoding="utf-8")
+    opts = set()
+    for kind in ("flags", "values"):
+        m = re.search(rf"const std::set<std::string>\s+{kind}\s*=\s*\{{([^}}]+)\}};", txt, re.S)
+        if not m:
+            raise RuntimeError(f"Could not parse CLI {kind} set from src/cli/cli.cpp")
+        opts.update(re.findall(r'"([^"]+)"', m.group(1)))
+    return opts
+
+
+def parse_coverage_report(root: Path) -> dict:
+    txt = (root / "docs" / "reports" / "coverage.md").read_text(encoding="utf-8")
+    m = re.search(
+        r"^TOTAL\s+\d+\s+\d+\s+([0-9.]+)%\s+\d+\s+\d+\s+([0-9.]+)%\s+(\d+)\s+\d+\s+([0-9.]+)%\s+\d+\s+\d+\s+([0-9.]+)%",
+        txt,
+        re.M,
+    )
+    if not m:
+        raise RuntimeError("Could not parse TOTAL coverage row from docs/reports/coverage.md")
+    tm = re.search(r"(\d+)\s+tests\s+passed", txt)
+    return {
+        "region_pct": m.group(1),
+        "function_pct": m.group(2),
+        "total_lines": int(m.group(3)),
+        "line_pct": m.group(4),
+        "branch_pct": m.group(5),
+        "tests": int(tm.group(1)) if tm else None,
+    }
+
+
+def parse_benchmarks_doc(root: Path) -> dict:
+    txt = (root / "docs" / "benchmarks.md").read_text(encoding="utf-8")
+    res_pos = txt.find("## Results")
+    end_pos = txt.find("## Where the baselines win", res_pos)
+    if res_pos < 0 or end_pos < 0:
+        raise RuntimeError("Could not locate Results section in docs/benchmarks.md")
+    section = txt[res_pos:end_pos]
+    corpora = {}
+    hdr_re = re.compile(r"^####\s+(\S+)\s+\(([0-9,]+)\s+files,\s+([0-9,]+)\s+bytes\)", re.M)
+    matches = list(hdr_re.finditer(section))
+    for idx, hm in enumerate(matches):
+        cname = hm.group(1)
+        raw_bytes = int(hm.group(3).replace(",", ""))
+        block = section[hm.end(): matches[idx + 1].start() if idx + 1 < len(matches) else len(section)]
+        packer_max = None
+        best_ext = None
+        for line in block.splitlines():
+            if not line.startswith("|"):
+                continue
+            cols = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+            if len(cols) < 5 or cols[0] in ("Tool", "---"):
+                continue
+            tool, setting = cols[0], cols[1]
+            try:
+                size = int(cols[2].replace(",", ""))
+            except ValueError:
+                continue
+            ratio = cols[3]
+            if tool == "packer" and setting == "Maximum":
+                packer_max = {"size": size, "ratio": ratio}
+            elif tool != "packer":
+                if best_ext is None or size < best_ext["size"]:
+                    best_ext = {"tool": tool, "setting": setting, "size": size, "ratio": ratio}
+        if packer_max and best_ext:
+            diff_pct = 100.0 * (packer_max["size"] - best_ext["size"]) / best_ext["size"]
+            corpora[cname] = {
+                "raw_bytes": raw_bytes,
+                "packer_max": packer_max,
+                "best_ext": best_ext,
+                "diff_pct": f"{diff_pct:+.2f}%",
+            }
+    return corpora
+
+
+def query_ctest(build_dir: Path, ctest_exe: str) -> dict:
+    cache_path = build_dir / "CMakeCache.txt"
+    cache = {}
+    if cache_path.is_file():
+        for line in cache_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if "=" in line and not line.startswith(("#", "//")):
+                k, v = line.split("=", 1)
+                cache[k.split(":", 1)[0]] = v
+
+    def count_tests(*extra):
+        out = subprocess.check_output([ctest_exe, "--test-dir", str(build_dir), "-N", *extra],
+                                      encoding="utf-8", errors="replace")
+        m = re.search(r"Total Tests:\s*(\d+)", out)
+        return int(m.group(1)) if m else None
+
+    is_win_release_headline = (
+        sys.platform == "win32"
+        and cache.get("PACKER_BUILD_GUI", "ON").upper() in ("ON", "TRUE", "1")
+        and cache.get("PACKER_SANITIZER", "none").lower() == "none"
+        and cache.get("CMAKE_BUILD_TYPE", "") == "Release"
+    )
+    return {
+        "fast": count_tests("-L", "fast"),
+        "full_tier": count_tests("-L", "fast|full"),
+        "total": count_tests(),
+        "is_win_release_headline": is_win_release_headline,
+        "gui": cache.get("PACKER_BUILD_GUI", ""),
+        "sanitizer": cache.get("PACKER_SANITIZER", ""),
+        "build_type": cache.get("CMAKE_BUILD_TYPE", ""),
+    }
+
+
 def query_packer(packer: Path, run_selftest: bool) -> dict:
     def run_json(*args):
         out = subprocess.check_output([str(packer), *args], encoding="utf-8")
@@ -122,6 +229,8 @@ def query_packer(packer: Path, run_selftest: bool) -> dict:
         if m.get("availability") == "available" and m.get("kind") in avail:
             avail[m["kind"]].append(m["key"])
 
+    help_text = subprocess.check_output([str(packer), "--help"], encoding="utf-8")
+
     info = {
         "version": ver["version"],
         "formats": len(fmts),
@@ -131,6 +240,7 @@ def query_packer(packer: Path, run_selftest: bool) -> dict:
         "stream_rebuilders": sum(1 for t in avail["transform"] if t.endswith("-rebuild")),
         "profiles": len(profs),
         "profile_specs": profile_specs,
+        "help_text": help_text,
     }
     if run_selftest:
         st = run_json("selftest", "--json")
@@ -141,6 +251,70 @@ def query_packer(packer: Path, run_selftest: bool) -> dict:
             "total": len(st["checks"]),
         }
     return info
+
+
+def check_cli_help_parity(root: Path, packer: Path, help_text: str) -> list[str]:
+    errors = []
+    cli_md = (root / "docs" / "cli.md").read_text(encoding="utf-8")
+
+    # 1. Extract every command & profiles subcommand from `packer --help`.
+    cmds = []
+    profile_subcmds = []
+    in_commands = False
+    for line in help_text.splitlines():
+        if line.startswith("Commands:"):
+            in_commands = True
+            continue
+        if line.startswith("Common options:"):
+            in_commands = False
+            continue
+        if in_commands and re.match(r"^  [a-z]", line):
+            tokens = line.strip().split()
+            cmd = tokens[0]
+            if cmd not in cmds:
+                cmds.append(cmd)
+            if cmd == "profiles" and len(tokens) >= 2 and not tokens[1].startswith("["):
+                profile_subcmds.append(tokens[1])
+
+    # 2. Verify every top-level command's `<cmd> --help` and `help <cmd>` succeed
+    # and match each other.
+    for cmd in cmds:
+        if cmd == "help":
+            continue
+        r1 = subprocess.run([str(packer), cmd, "--help"], capture_output=True, text=True, encoding="utf-8")
+        r2 = subprocess.run([str(packer), "help", cmd], capture_output=True, text=True, encoding="utf-8")
+        if r1.returncode != 0:
+            errors.append(f"packer {cmd} --help exited {r1.returncode}")
+        if r2.returncode != 0:
+            errors.append(f"packer help {cmd} exited {r2.returncode}")
+        if r1.stdout != r2.stdout:
+            errors.append(f"packer {cmd} --help differs from packer help {cmd}")
+        if not r1.stdout.startswith(f"usage: packer {cmd} [options]\n"):
+            errors.append(f"packer {cmd} --help missing command-specific usage header")
+        if not re.search(rf"`{re.escape(cmd)}\b", cli_md):
+            errors.append(f"docs/cli.md: missing command `{cmd}` from packer --help")
+
+    for sub in profile_subcmds:
+        if not re.search(rf"`profiles\s+{re.escape(sub)}\b", cli_md):
+            errors.append(f"docs/cli.md: missing subcommand `profiles {sub}`")
+
+    # 3. Verify every CLI option accepted in src/cli/cli.cpp appears in both
+    # `packer --help` and `docs/cli.md`, and every `--opt` in `packer --help`
+    # appears in `docs/cli.md`.
+    parser_opts = parse_cli_parser_options(root)
+    help_opts = set(re.findall(r"--([a-z][a-z0-9-]+)", help_text))
+    for opt in sorted(parser_opts):
+        if opt not in help_opts:
+            errors.append(f"packer --help: missing parser option --{opt} from src/cli/cli.cpp")
+        if f"--{opt}" not in cli_md:
+            errors.append(f"docs/cli.md: missing parser option --{opt}")
+    for opt in sorted(help_opts):
+        if opt in ("help", "version"):
+            continue
+        if f"--{opt}" not in cli_md:
+            errors.append(f"docs/cli.md: missing --{opt} listed in packer --help")
+
+    return errors
 
 
 def check_links(root: Path) -> list[str]:
@@ -169,7 +343,7 @@ def check_links(root: Path) -> list[str]:
     return errors
 
 
-def check_docs(root: Path, derived: dict) -> list[str]:
+def check_docs(root: Path, derived: dict, packer_path: Path | None) -> list[str]:
     errors = []
     ver = derived["version"]
     deps = derived["dependencies"]
@@ -177,7 +351,10 @@ def check_docs(root: Path, derived: dict) -> list[str]:
     reenc = derived["content_reencoders"]
     fuzz_n = len(derived["fuzz_targets"])
     refs = derived["reference_archives"]
+    cov = derived["coverage"]
+    benches = derived["benchmarks"]
     live = derived.get("live")
+    ctest_info = derived.get("ctest")
 
     if live:
         if live["version"] != ver:
@@ -207,28 +384,44 @@ def check_docs(root: Path, derived: dict) -> list[str]:
 
     fmt_comma = f"{formats_n:,}"
 
-    # Helper to require a regex in a file
     def require(rel: str, pattern: str, desc: str):
         txt = (root / rel).read_text(encoding="utf-8")
-        if not re.search(pattern, txt):
+        if not re.search(pattern, txt, re.M):
             errors.append(f"{rel}: missing/mismatched {desc} (expected pattern: {pattern})")
 
-    # Helper to forbid stale patterns in a file
     def forbid(rel: str, pattern: str, desc: str):
         txt = (root / rel).read_text(encoding="utf-8")
         for idx, line in enumerate(txt.splitlines(), 1):
             if re.search(pattern, line):
                 errors.append(f"{rel}:{idx}: stale {desc}: {line.strip()}")
 
-    # 2. README.md checks
+    # 2. README.md core counts and contextual dependency phrasing
     require("README.md", rf"\*\*{re.escape(fmt_comma)} recognized formats\*\*", f"{fmt_comma} recognized formats")
     require("README.md", rf"\*\*{mids['codecs']} codecs\*\*", f"{mids['codecs']} codecs")
     require("README.md", rf"\*\*{mids['filters']} reversible block filters\*\*", f"{mids['filters']} block filters")
     require("README.md", rf"{mids['transforms']} reversible stream transforms", f"{mids['transforms']} stream transforms")
     require("README.md", rf"{mids['stream_rebuilders']} bit-exact stream rebuilders", f"{mids['stream_rebuilders']} stream rebuilders")
     require("README.md", rf"{reenc} content-fidelity", f"{reenc} content-fidelity re-encoders")
-    require("README.md", rf"{deps['shipped']} ", f"{deps['shipped']} shipped dependencies")
-    require("README.md", rf"{deps['pinned']} ", f"{deps['pinned']} pinned dependencies")
+    require(
+        "README.md",
+        rf"all {deps['shipped']} shipped third-party libraries \({deps['shipped_engine']} engine \+ {deps['shipped_gui']} GUI; {deps['pinned']} pinned including test-only GoogleTest\)",
+        "Security section dependency counts",
+    )
+    require(
+        "README.md",
+        rf"All {deps['pinned']} pinned third-party libraries \({deps['shipped']} shipped plus test-only GoogleTest\)",
+        "Building section dependency counts",
+    )
+    require(
+        "README.md",
+        rf"\({deps['pinned']} pinned: {deps['shipped']} shipped, {deps['test_only']} test-only\)",
+        "Repository structure dependency counts",
+    )
+    require(
+        "README.md",
+        rf"statically link {deps['shipped']} permissive third-party libraries \({deps['shipped_engine']} engine \+ {deps['shipped_gui']} GUI:[^)]+GoogleTest is pinned as a {deps['pinned']}th test-only dependency\)",
+        "License section dependency counts",
+    )
     require("README.md", rf"{fuzz_n} libFuzzer", f"{fuzz_n} libFuzzer targets")
     require("README.md", rf"{refs['total']} (?:permanent )?reference archives", f"{refs['total']} reference archives")
     require("README.md", rf"packer-{re.escape(ver)}-windows-x64\.zip", f"version {ver} package name")
@@ -240,7 +433,9 @@ def check_docs(root: Path, derived: dict) -> list[str]:
     forbid("README.md", r"\b1,?972\b", "stale 1,972 format count")
     forbid("README.md", r"\b600 fast/full tests\b|\b100/100 checks\b", "stale test/selftest counts")
     forbid("README.md", r"macOS-lightgrey|Windows%20x64%20%7C%20Linux%20%7C%20macOS", "unverified macOS in platform badge")
+    forbid("README.md", r"beats `7-Zip -mx=9` on creation time.*silesia", "unsupported Silesia creation-time win claim")
 
+    # 3. Built-in Profiles table vs live `packer profiles show`
     if live and "profile_specs" in live:
         readme_txt = (root / "README.md").read_text(encoding="utf-8")
         for pname, spec in live["profile_specs"].items():
@@ -251,31 +446,100 @@ def check_docs(root: Path, derived: dict) -> list[str]:
                     f"(objective={spec['objective']}, solid_mib={spec['solid_mib']})"
                 )
 
-    # 3. CONTRIBUTING.md and SECURITY.md checks
-    require("CONTRIBUTING.md", rf"{deps['pinned']} third-party dependencies", f"{deps['pinned']} pinned dependencies")
+    # 4. CTest counts (enforced on headline Windows Release preset)
+    if ctest_info and ctest_info["is_win_release_headline"] and ctest_info["full_tier"] is not None:
+        ft = ctest_info["full_tier"]
+        fa = ctest_info["fast"]
+        require(
+            "README.md",
+            rf"{ft} fast/full tests on `win-release` \({fa} `fast`",
+            f"headline win-release test count ({ft} fast/full, {fa} fast)",
+        )
+        require(
+            "docs/feature-coverage-matrix.md",
+            rf"`ctest --preset win-release-full` runs {ft} fast/full tests \({fa} fast",
+            f"feature matrix win-release test count ({ft} fast/full, {fa} fast)",
+        )
+
+    # 5. Live `packer selftest` counts
+    if live and "selftest" in live:
+        st = live["selftest"]
+        st_phrase = rf"{st['passed']} passed, {st['failed']} failed, {st['skipped']} skipped"
+        require("README.md", st_phrase, f"selftest result ({st_phrase})")
+        require("docs/feature-coverage-matrix.md", st_phrase, f"selftest result ({st_phrase})")
+
+    # 6. Coverage figures synced from docs/reports/coverage.md
+    cov_lines = f"{cov['total_lines']:,}"
+    require(
+        "README.md",
+        rf"{re.escape(cov['line_pct'])}% line coverage, {re.escape(cov['function_pct'])}% function coverage, "
+        rf"{re.escape(cov['region_pct'])}% region coverage, and {re.escape(cov['branch_pct'])}% branch coverage "
+        rf"across `{re.escape(cov_lines)}` lines in `src/`"
+        + (rf" \({cov['tests']} tests" if cov["tests"] is not None else ""),
+        "README.md coverage figures matching docs/reports/coverage.md",
+    )
+    require(
+        "docs/reports/security-assessment.md",
+        rf"{re.escape(cov['line_pct'])}% of lines, {re.escape(cov['function_pct'])}% of functions, "
+        rf"{re.escape(cov['region_pct'])}% of regions, {re.escape(cov['branch_pct'])}% of branches",
+        "security-assessment.md coverage figures matching docs/reports/coverage.md",
+    )
+    require(
+        "docs/feature-coverage-matrix.md",
+        rf"`{re.escape(cov['line_pct'])}%` of lines, `{re.escape(cov['function_pct'])}%` of functions, "
+        rf"`{re.escape(cov['region_pct'])}%` of regions, `{re.escape(cov['branch_pct'])}%` of branches",
+        "feature-coverage-matrix.md coverage figures matching docs/reports/coverage.md",
+    )
+
+    # 7. Benchmark headline rows in README.md synced from docs/benchmarks.md
+    readme_txt = (root / "README.md").read_text(encoding="utf-8")
+    for cname, b in benches.items():
+        raw_s = f"{b['raw_bytes']:,}"
+        pm_s = f"{b['packer_max']['size']:,}"
+        pm_r = re.escape(b["packer_max"]["ratio"])
+        ext_s = f"{b['best_ext']['size']:,}"
+        ext_r = re.escape(b["best_ext"]["ratio"])
+        diff_s = re.escape(b["diff_pct"])
+        row_pat = (
+            rf"\|\s*\*\*`{re.escape(cname)}`\*\*[^|]*\|\s*{re.escape(raw_s)} B\s*\|"
+            rf"\s*\*\*{re.escape(pm_s)} B\*\*\s*\({pm_r}\)[^|]*\|"
+            rf"[^|]*{re.escape(ext_s)} B\s*\({ext_r}\)[^|]*\|"
+            rf"\s*\*\*{diff_s}\*\*"
+        )
+        if not re.search(row_pat, readme_txt):
+            errors.append(
+                f"README.md: benchmark row for '{cname}' does not match docs/benchmarks.md "
+                f"(raw={raw_s}, packer={pm_s} {b['packer_max']['ratio']}, best={ext_s} {b['best_ext']['ratio']}, diff={b['diff_pct']})"
+            )
+
+    # 8. CONTRIBUTING.md, SECURITY.md, CHANGELOG.md, docs/README.md, docs/user-manual.md, feature matrix
+    require(
+        "CONTRIBUTING.md",
+        rf"{deps['pinned']} third-party dependencies \({deps['shipped']} shipped plus test-only GoogleTest\)",
+        f"{deps['pinned']} pinned / {deps['shipped']} shipped dependencies",
+    )
     forbid("CONTRIBUTING.md", r"\b24 third-party dependencies", "24 dependencies count")
     major_minor = ".".join(ver.split(".")[:2])
     require("SECURITY.md", rf"`{re.escape(major_minor)}\.x`", f"supported series {major_minor}.x")
-
-    # 4. docs/README.md checks
+    require("CHANGELOG.md", r"^## \[Unreleased\]", "[Unreleased] section referenced by CONTRIBUTING.md")
     require("docs/README.md", rf"{re.escape(fmt_comma)} file formats", f"{fmt_comma} formats")
     require("docs/README.md", rf"{mids['codecs']} codecs, {mids['filters']} block filters, and {mids['transforms']} stream transforms", "method counts")
-    require("docs/README.md", rf"{deps['pinned']} pinned", f"{deps['pinned']} pinned dependencies")
+    require("docs/README.md", rf"{deps['pinned']} pinned third-party libraries \({deps['shipped']} shipped \+ {deps['test_only']} test-only\)", "dependency counts")
     require("docs/README.md", rf"{refs['total']} permanent", f"{refs['total']} reference archives")
     forbid("docs/README.md", r"\b15 codecs\b|\b10 block filters\b|\b10 stream transforms\b|\b24 pinned\b|\b1,972\b", "stale counts")
-
-    # 5. docs/user-manual.md version check
     require("docs/user-manual.md", rf"Packer version {re.escape(ver)}\b", f"user manual version {ver}")
     require("docs/user-manual.md", rf"packer-{re.escape(ver)}-windows-x64\.zip", f"user manual zip version {ver}")
-
-    # 6. docs/feature-coverage-matrix.md checks
     require("docs/feature-coverage-matrix.md", rf"{mids['codecs']} block codecs", f"{mids['codecs']} block codecs")
     require("docs/feature-coverage-matrix.md", rf"{mids['filters']} block filters", f"{mids['filters']} block filters")
     require("docs/feature-coverage-matrix.md", rf"{mids['transforms']} stream transforms", f"{mids['transforms']} stream transforms")
     require("docs/feature-coverage-matrix.md", rf"{re.escape(fmt_comma)} formats", f"{fmt_comma} formats")
     require("docs/feature-coverage-matrix.md", rf"{profiles_n} built-in profiles", f"{profiles_n} built-in profiles")
 
-    # 7. All relative Markdown links
+    # 9. CLI --help / <cmd> --help / docs/cli.md parity
+    if live and packer_path is not None:
+        errors.extend(check_cli_help_parity(root, packer_path, live["help_text"]))
+
+    # 10. All relative Markdown links
     errors.extend(check_links(root))
     return errors
 
@@ -284,6 +548,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--source", type=Path, default=ROOT, help="repository root")
     ap.add_argument("--packer", type=Path, help="path to built packer executable")
+    ap.add_argument("--build-dir", type=Path, help="path to CMake build directory for CTest count verification")
+    ap.add_argument("--ctest", default="ctest", help="path to ctest executable")
     ap.add_argument("--run-selftest", action="store_true", help="also run `packer selftest --json`")
     ap.add_argument("--check", action="store_true", help="fail if documentation drifts or links break")
     ap.add_argument("--json", action="store_true", help="print derived counts as JSON")
@@ -297,16 +563,25 @@ def main() -> int:
         "content_reencoders": parse_content_reencoders(root),
         "fuzz_targets": parse_fuzz_targets(root),
         "reference_archives": count_reference_archives(root),
+        "coverage": parse_coverage_report(root),
+        "benchmarks": parse_benchmarks_doc(root),
     }
-    if a.packer:
-        derived["live"] = query_packer(a.packer.resolve(), a.run_selftest)
+    packer_resolved = a.packer.resolve() if a.packer else None
+    if packer_resolved:
+        derived["live"] = query_packer(packer_resolved, a.run_selftest)
+    if a.build_dir:
+        derived["ctest"] = query_ctest(a.build_dir.resolve(), a.ctest)
 
     if a.json:
-        print(json.dumps(derived, indent=2))
+        out = dict(derived)
+        if "live" in out:
+            out["live"] = {k: v for k, v in out["live"].items() if k != "help_text"}
+        print(json.dumps(out, indent=2))
     elif not a.check:
         deps = derived["dependencies"]
         mids = derived["method_ids"]
         refs = derived["reference_archives"]
+        cov = derived["coverage"]
         print(f"version:            {derived['version']}")
         print(f"dependencies:       {deps['pinned']} pinned ({deps['shipped']} shipped: {deps['shipped_engine']} engine + {deps['shipped_gui']} GUI, {deps['test_only']} test-only)")
         print(f"codecs (compiled):  {mids['codecs']}")
@@ -315,6 +590,11 @@ def main() -> int:
         print(f"content reencoders: {derived['content_reencoders']}")
         print(f"fuzz targets:       {len(derived['fuzz_targets'])} ({', '.join(derived['fuzz_targets'])})")
         print(f"reference archives: {refs['total']} ({refs['format_1_0']} format-1.0 + {refs['format_1_1']} format-1.1)")
+        print(f"coverage report:    {cov['line_pct']}% line, {cov['function_pct']}% fn, {cov['region_pct']}% region, {cov['branch_pct']}% branch ({cov['total_lines']:,} lines, {cov['tests']} tests)")
+        print(f"benchmarks corpora: {len(derived['benchmarks'])} ({', '.join(derived['benchmarks'].keys())})")
+        if "ctest" in derived:
+            ct = derived["ctest"]
+            print(f"ctest counts:       fast={ct['fast']}, full_tier={ct['full_tier']}, total={ct['total']} (headline={ct['is_win_release_headline']})")
         if "live" in derived:
             lv = derived["live"]
             print(f"live formats:       {lv['formats']}")
@@ -324,13 +604,13 @@ def main() -> int:
                 print(f"live selftest:      {st['passed']} passed, {st['failed']} failed, {st['skipped']} skipped ({st['total']} total)")
 
     if a.check:
-        errs = check_docs(root, derived)
+        errs = check_docs(root, derived, packer_resolved)
         if errs:
             print(f"Documentation drift check FAILED ({len(errs)} issues):", file=sys.stderr)
             for e in errs:
                 print(f"  - {e}", file=sys.stderr)
             return 1
-        print("Documentation counts and relative links match the code (PASS).")
+        print("Documentation counts, coverage, benchmarks, CLI help parity, and relative links match the code (PASS).")
     return 0
 
 
