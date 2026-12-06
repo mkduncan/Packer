@@ -1674,7 +1674,8 @@ std::string transform_status(std::string_view t) {
         e && e->availability == Availability::available)
         return "available (" + std::string(e->info.display_name) + ")";
     if (t == "stream-recompress")
-        return "not implemented: stored as is (docs/known-limitations.md L-015)";
+        return "format-specific rebuilders available (deflate, bzip2, zstd, lz4, xz, brotli, snappy, lzma, "
+               "webp, jxl; other codecs stored as is, docs/known-limitations.md L-015)";
     return "not available in this build";
 }
 

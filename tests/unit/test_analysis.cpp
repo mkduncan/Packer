@@ -15,6 +15,9 @@ TEST(Identify, EverySampleGetsItsFormat) {
         EXPECT_FALSE(c.extension_mismatch) << s.name;
         EXPECT_FALSE(c.evidence.empty()) << s.name;
         EXPECT_FALSE(c.candidate_codecs.empty()) << s.name;
+        for (const auto& t : c.recommended_transforms)
+            EXPECT_TRUE(transform_status(t).starts_with("available ("))
+                << s.name << " -> " << t << ": " << transform_status(t);
     }
 }
 
@@ -140,12 +143,27 @@ TEST(Identify, GroupsAndTransformRecommendations) {
     EXPECT_EQ(transform_status("zstd-recompress"), "available (Zstandard reconstruction (zstd 1.6.0))");
     EXPECT_EQ(transform_status("lz4-recompress"), "available (LZ4 frame reconstruction (lz4 1.10.0))");
     EXPECT_EQ(transform_status("xz-recompress"), "available (XZ reconstruction (liblzma 5.8.4))");
+    EXPECT_TRUE(transform_status("brotli-recompress").starts_with("available ("))
+        << transform_status("brotli-recompress");
+    EXPECT_TRUE(transform_status("snappy-recompress").starts_with("available ("))
+        << transform_status("snappy-recompress");
+    EXPECT_TRUE(transform_status("lzma-recompress").starts_with("available ("))
+        << transform_status("lzma-recompress");
+    EXPECT_TRUE(transform_status("webp-recompress").starts_with("available ("))
+        << transform_status("webp-recompress");
+    EXPECT_TRUE(transform_status("jxl-recompress").starts_with("available ("))
+        << transform_status("jxl-recompress");
+    EXPECT_TRUE(transform_status("image-recompress").starts_with("available ("))
+        << transform_status("image-recompress");
+    EXPECT_TRUE(transform_status("jpeg-jxl").starts_with("available (")) << transform_status("jpeg-jxl");
     EXPECT_EQ(transform_status("bcj-x86"), "available (BCJ x86)");
     EXPECT_EQ(transform_status("bcj2-x86"), "available (BCJ2 x86 branch conversion)");
     EXPECT_EQ(transform_status("jpeg-recompress"), "available (Brunsli JPEG repacking)");
     EXPECT_EQ(transform_status("container-decompose"), "available (Container decomposition)");
-    EXPECT_TRUE(transform_status("stream-recompress").starts_with("not implemented"))
+    EXPECT_TRUE(transform_status("stream-recompress").starts_with("format-specific rebuilders available"))
         << transform_status("stream-recompress");
+    EXPECT_EQ(transform_status("stream-recompress").find("not implemented"), std::string::npos);
+    EXPECT_EQ(transform_status("unknown-transform"), "not available in this build");
     EXPECT_EQ(find("zip").recommended_transforms,
               (std::vector<std::string>{"container-decompose", "deflate-recompress"}));
 }
