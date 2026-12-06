@@ -321,7 +321,7 @@ packer_cli_test(BenchCodecs 0 ARGS bench "${_bench_in}" --codec zstd:level=3 --c
 # "Balanced (reference)" and "Balanced without deduplication" write identical
 # block payloads and differ only by their profile-derived archive UUIDs (and
 # thus UUID-seeded XXH3 block checksums inside the zstd-compressed redundant
-# index), which can differ by +/- 2-8 bytes depending on checkout timestamps.
+# index), which differ by +/- 2-8 bytes of compressed index entropy.
 # --sort none preserves canonical ablation order instead of sorting on that
 # index-entropy noise (BenchCodecs above covers the default --sort size path).
 packer_cli_test(BenchAblationJson 0 ARGS bench "${_bench_in}" --ablate deduplication,deltas --repeat 1 --deterministic --sort none --json

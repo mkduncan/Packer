@@ -244,9 +244,9 @@ small-file extraction time, and extraction memory:
   stream rebuilders, and per-item transform guards). On `silesia`, creation
   times for Packer Maximum (`119.42 ± 6.24 s`) and `7z -mx=9`
   (`126.54 ± 39.76 s`) are within one standard deviation of each other and
-  therefore not meaningfully separated in 3 rounds. On `logs`, Packer Maximum
-  creates the archive faster than `7z -mx=9` (`26.18 ± 3.80 s` vs
-  `36.37 ± 3.54 s`) while `bzip2 -9` is faster (`11.03 ± 2.27 s`) for 19.3%
+  therefore not meaningfully separated in 3 rounds. On `logs`, Packer Maximum had
+  a lower 3-run mean than `7z -mx=9` (`26.18 ± 3.80 s` vs
+  `36.37 ± 3.54 s`, ~1.96 SD, borderline in 3 rounds) while `bzip2 -9` is faster (`11.03 ± 2.27 s`) for 19.3%
   more bytes. On `public-text`, Packer Maximum (`9.62 ± 1.55 s`) and
   `brotli -q 11` (`10.28 ± 0.29 s`) have comparable creation times within
   spread, while `7z -mx=9` is 7.8 times faster (`1.23 s`) for 10.0% more bytes.
@@ -258,20 +258,25 @@ small-file extraction time, and extraction memory:
   Packer's `Balanced` (2.12 s), `Fast Extraction` (0.45 s), and `Quick`
   (0.37 s) profiles trade ratio for much faster extraction on `silesia`.
 - **Packer Balanced against slower settings of the baselines.** Balanced
-  favours speed (`zstd` level 9 with a 128 MiB window, D-0076): on `silesia`
-  it compresses 3.5 times faster than `7z -mx=5` (17.53 s vs 61.76 s) and
-  extracts faster (2.12 s vs 2.71 s) while producing a 15.4% larger archive;
+  favours speed (`zstd` level 9 with `window_log=27` — up to 128 MiB, spanning
+  the 32 MiB solid block, D-0076): on `silesia`
+  it compresses 3.5 times faster than `7z -mx=5` (17.53 s vs 61.76 s) with
+  comparable extraction time (2.12 ± 0.18 s vs 2.71 ± 0.60 s, within spread) while producing a 15.4% larger archive;
   on `binaries` it runs 4.2 times faster than `xz -6` (4.31 s vs 18.29 s) for
   11.2% more bytes; on `logs` ZIP Deflate `-mx=5` is 6.6% smaller in similar
   time (6,658,911 bytes in 3.43 s against 7,129,909 in 3.98 s); on `mixed`
   `7z -mx=9` is 5.3% smaller in similar time (7,332,635 in 4.91 s against
   7,739,285 in 5.01 s).
 - **Quick against `zstd -3`.** On every corpus `zstd -3 -T0` makes a smaller
-  archive in less wall time than Packer Quick (which chooses `lz4` level 1
-  under `maximize_speed`). Quick and Fast Extraction extract faster than
-  `zstd -3` on `silesia` (549 and 446 MiB/s against 61), `binaries` (404 and
-  222 MiB/s against 270 for Quick), `logs` (89 and 232 MiB/s against 22), and
-  `mixed` (103 and 100 MiB/s against 21).
+  archive than Packer Quick (which chooses `lz4` level 1 under
+  `maximize_speed`), with lower 3-run mean creation times on five of six
+  corpora (within ~2 SD of run-to-run spread; `mixed` means overlap at
+  `0.87 ± 1.19 s` vs `0.76 ± 0.60 s`). On extraction, Quick and Fast Extraction
+  had lower 3-run mean times than `zstd -3` on `silesia` (0.37 and 0.45 s vs
+  3.32 ± 4.12 s), `logs` (0.36 and 0.14 s vs 1.44 ± 1.70 s), and `mixed` (0.16
+  and 0.16 s vs 0.77 ± 1.16 s), and Quick on `binaries` (0.15 s vs 0.23 ± 0.05 s;
+  Fast Extraction was 0.28 ± 0.14 s), though `zstd -3`'s high 3-run variance
+  places each difference below 2 SD.
 - **Extracting many small files.** The `sources` corpus (2,319 files) extracts
   in 6.78-9.80 s across Packer's four profiles (ordered by block via D-0084);
   `xz -9` takes 2.58 s, `zstd -3` 3.13 s, `zstd -19` 3.24 s, and `7z -mx=5`
@@ -525,9 +530,10 @@ delta coding: already off in Balanced
 - **Block filters** (x86 BCJ on executable data) save 5.07% on `binaries`,
   2.42% on `mixed`, and 0.79% on `sources`.
 - **Stream transforms** save 7.25% on `mixed`, 3.73% on `sources`, and 2.81%
-  on `public-text`. They cost time: on `mixed` 3.35 s against 1.87 s to create
-  and 0.55 s against 0.16 s to extract; on `sources` 37.39 s against 2.97 s
-  to create.
+  on `public-text`. They cost time: on `mixed` `3.35 ± 0.09 s` against
+  `1.87 ± 0.49 s` to create and `0.55 ± 0.01 s` against `0.16 ± 0.09 s` to
+  extract; on `sources` the 3-run mean rose from `2.97 ± 0.15 s` to
+  `37.39 ± 25.66 s` (high run-to-run variance, 1.34 SD).
 - **Shared dictionaries** made no difference larger than 50 bytes on these
   corpora, and **delta coding** is already off in Balanced.
 - **Overhead on sources.** Format 1.1's compact index (D-0063) keeps overhead
