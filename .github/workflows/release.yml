@@ -161,7 +161,24 @@ jobs:
               doc = "docs/decision-log.md" if ident.startswith("D-") else "docs/known-limitations.md"
               return f"[`{ident}`]({base}/{doc}#{ident.lower()})"
           notes = re.sub(r"`?\b((?:D-\d{4}|L-\d{3}))\b`?", link_id, notes)
-          pathlib.Path("release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          notes += (
+              "\n\n### Verification & Signing\n\n"
+              "Release binaries are currently **unsigned** (code signing is prepared in "
+              f"[`docs/release.md`]({base}/docs/release.md) and disabled until signing credentials "
+              "are provisioned; Windows SmartScreen may warn on first launch). Verify downloaded "
+              f"artifacts against `SHA256SUMS.txt` (or the per-artifact `.sha256` file) before use "
+              f"(see [`SECURITY.md`]({base}/SECURITY.md)):\n\n"
+              "```powershell\n"
+              "# Windows (PowerShell)\n"
+              f"(Get-FileHash .\\packer-{ver}-windows-x64.zip -Algorithm SHA256).Hash.ToLower()\n"
+              f"Select-String \"packer-{ver}-windows-x64.zip\" .\\SHA256SUMS.txt\n"
+              "```\n\n"
+              "```bash\n"
+              "# Linux\n"
+              "sha256sum -c --ignore-missing SHA256SUMS.txt\n"
+              "```\n"
+          )
+          pathlib.Path("release-notes.md").write_text(notes, encoding="utf-8")
           PY
       - name: Publish GitHub Release
         env:

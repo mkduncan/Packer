@@ -18,6 +18,22 @@ Packer is designed to process untrusted archives fail-closed and completely offl
 
 See [docs/threat-model.md](docs/threat-model.md), [docs/reports/security-assessment.md](docs/reports/security-assessment.md), and [docs/dependency-vulnerabilities.md](docs/dependency-vulnerabilities.md) for full details.
 
+## Release Verification (Unsigned Binaries)
+
+Published GitHub Release binaries are currently **unsigned** (no Authenticode or macOS notarization certificate is configured; see [docs/release.md](docs/release.md)). Windows SmartScreen may display a publisher warning for unsigned executables.
+
+Before running a downloaded release archive, verify its SHA-256 digest against the `.sha256` file or combined `SHA256SUMS.txt` attached to the GitHub Release (and inspect the bundled `sbom.spdx.json` and `THIRD_PARTY_NOTICES.txt`):
+
+```powershell
+# Windows (PowerShell): compare output with packer-<version>-windows-x64.zip.sha256 or SHA256SUMS.txt
+Get-FileHash packer-0.2.1-windows-x64.zip -Algorithm SHA256
+```
+
+```bash
+# Linux: verify all downloaded release files against SHA256SUMS.txt
+sha256sum -c --ignore-missing SHA256SUMS.txt
+```
+
 ## Reporting a Vulnerability
 
 Please **do not** open a public GitHub issue for security vulnerabilities, memory-safety bugs, or crafted archive crashers.

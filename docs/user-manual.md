@@ -13,7 +13,7 @@ within your time and memory limits. Every archive it writes is read back and
 checked before it is kept, and every file it extracts is checked against the
 digest stored for it.
 
-This manual covers Packer version 0.2.0 (MIT License).
+This manual covers Packer version 0.2.1 (MIT License).
 
 ## Contents
 
@@ -45,10 +45,14 @@ Windows.
 | `portable.txt` | keeps settings and profiles in a folder beside the executables |
 | `README.md`, `CHANGELOG.md` | overview and release history |
 
-Check the download against the published checksum before use, for example
-in PowerShell: `Get-FileHash packer-0.2.0-windows-x64.zip -Algorithm SHA256`
-(or `sha256sum packer-0.2.0-linux-x64.tar.gz` on Linux), and compare it with
-the `.sha256` file or `SHA256SUMS.txt` published next to the release archive.
+Published release binaries are currently unsigned (no Authenticode or
+notarization certificate is configured; see `docs/release.md` and
+`SECURITY.md`). Check the download against the published checksum before use,
+for example in PowerShell:
+`Get-FileHash packer-0.2.1-windows-x64.zip -Algorithm SHA256`
+(or `sha256sum packer-0.2.1-linux-x64.tar.gz` / `sha256sum -c SHA256SUMS.txt` on
+Linux), and compare it with the `.sha256` file or `SHA256SUMS.txt` published
+next to the release archive.
 
 Requirements: Windows 10 or 11, 64-bit (x64, Tier 1 verified), or Linux x86-64
 (Tier 2, built and tested in CI on Ubuntu 24.04; `.tar.gz` bundles contain

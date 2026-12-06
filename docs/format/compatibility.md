@@ -10,6 +10,7 @@ identifiers and versions in [methods.md](methods.md).
 |---|---|---|---|
 | 0.1.0 | 1.0 | 1.0 (and 1.y archives that use only methods and mandatory features 1.0 implements) | first release; reference set `format-1.0` |
 | 0.2.0 | 1.1 (mandatory features compact_index and, when encrypted, encryption, so `min_reader` 1.1) | 1.0, 1.1 | compact index (D-0063); lzma2 records its encoder as stored parameter 6 (D-0066); encryption (D-0067); content_origin optional metadata record 14 kinds 1–8 (D-0069, D-0085, D-0086, D-0087); raw `lzma` codec, 6 additional block filters (`0x004A..0x004F`), Brotli raw dictionaries & Large Window, v2 stream rebuilders, `brotli-rebuild`, `snappy-rebuild`, `lzma-rebuild`, `image-filter` v2, `jpeg-jxl`, `webp-rebuild`, `jxl-rebuild`, and expanded `container-split` (D-0085, D-0086, D-0087); reference set `format-1.1`; every `format-1.0` reference archive still restores |
+| 0.2.1 | 1.1 (unchanged) | 1.0, 1.1 | no archive format or method changes; `--deterministic` omits optional timestamp metadata records and excludes mtime from derived archive UUID (`D-0088`); all 91 `format-1.0` and `format-1.1` reference archives unchanged and bit-exact |
 
 An archive records the format version, the writing application
 (`Written by` in `packer inspect`), every method identifier and version its
@@ -24,7 +25,7 @@ Every method that format 1.0 defines is decoded by 0.1.0 and by every later
 1.x release. Method versions are permanent: a changed bitstream gets a new
 version or identifier, never a reinterpretation of an old one.
 
-| Method | Identifier, version | Kind | Decoder in 0.2.0 |
+| Method | Identifier, version | Kind | Decoder in 0.2.x |
 |---|---|---|---|
 | store | 0x0000 v1 | codec | built in |
 | zstd | 0x0001 v1 | codec | Zstandard 1.6.0 |
@@ -81,7 +82,7 @@ Each reference set (tests/reference-archives) is restored bit-exactly by
 every application version from the one that wrote it on;
 `fast.Compat.ReferenceArchivesRestoreBitExactly` runs in every test tier.
 
-| Reference set | Methods it exercises | 0.1.0 | 0.2.0 |
+| Reference set | Methods it exercises | 0.1.0 | 0.2.0 / 0.2.1 |
 |---|---|---|---|
 | `format-1.0` | all 23 methods of 0.1.0: each codec alone (`codec-*`), each filter before store (`codec-*`), deflate-rebuild and jpeg-brunsli (`derived-*`), container-split with deflate-rebuild and jpeg-brunsli three levels deep (`derived-nested`), zstd and lz4 dictionary blocks, a zstd delta block; profile archives add solid lzma2 (Maximum), zpaq (Extreme), zstd and deflate (Archive Preservation), lz4 (Quick, Fast Extraction), shared streams, and directory trees | restores 38 of 38 archives, 190 files and links bit-exactly | restores 38 of 38 archives, 190 files and links bit-exactly |
 | `format-1.1` | all 35 methods above (`deflate64`, `zopfli`, `lzfse`, `kanzi`, `bcj2-x86`, `png-unfilter` JPEG-LS and median modes, `bzip2-rebuild`, `wav-flac`, `zstd-rebuild`, `lz4-rebuild`, `xz-rebuild`), mandatory features `compact_index` and `encryption` (`encrypted-one`, `encrypted-several`), optional metadata record 14 (`content-origin`), dictionary and delta blocks, and all 7 built-in profiles | refuses cleanly (`min_reader` 1.1) | restores 53 of 53 archives, 220 files and links bit-exactly (91 archives, 410 items in all) |

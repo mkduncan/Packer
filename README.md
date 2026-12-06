@@ -26,7 +26,7 @@ Measured at `0.2.0` (`scripts/bench-baselines.py`, 3 interleaved rounds on Intel
 | **`public-text`** *(UTF-8 prose)* | 2,928,371 B | **706,381 B** (24.12%) · 9.6 s / 1.0 s | `brotli -q 11`: 769,539 B (26.28%) · 10.3 s / 0.06 s | **-8.21%** (-9.09% vs. 7-Zip) |
 | **`sources`** *(C/C++/docs/assets)* | 33,283,838 B | **6,319,738 B** (18.99%) · 181.5 s / 9.1 s | `7-Zip -mx=9`: 6,493,651 B (19.51%) · 14.0 s / 8.5 s | **-2.68%** |
 
-`packer Maximum` produces the smallest archive on **all 6 corpora** (**-0.48% to -16.16%** vs. the best external baseline) while restoring every file bit-exactly. The trade-off is compression and extraction speed: `7-Zip -mx=9` creates archives 2.9–12.9× faster on `binaries`, `mixed`, and `sources` and extracts `silesia` 4.3× faster. On `silesia`, `packer Maximum` and `7-Zip -mx=9` have comparable creation times within run-to-run variance (119.4 ± 6.2 s vs. 126.5 ± 39.8 s) with lower peak creation memory for Packer (1,840 MiB vs. 2,088 MiB), while on `logs` `packer Maximum` is faster than `7-Zip -mx=9` (26.2 ± 3.8 s vs. 36.4 ± 3.5 s).
+`packer Maximum` produces the smallest archive on **all 6 corpora** (**-0.48% to -16.16%** vs. the best external baseline) while restoring every file bit-exactly. The trade-off is compression and extraction speed: `7-Zip -mx=9` creates archives 2.9–12.9× faster on `binaries`, `mixed`, and `sources` and extracts `silesia` 4.3× faster. On `silesia`, `packer Maximum` and `7-Zip -mx=9` have comparable creation times within run-to-run variance (119.4 ± 6.2 s vs. 126.5 ± 39.8 s) with lower peak creation memory for Packer (1,840 MiB vs. 2,088 MiB), while on `logs` `packer Maximum` had a lower 3-run mean than `7-Zip -mx=9` (26.2 ± 3.8 s vs. 36.4 ± 3.5 s, ~1.96 SD).
 
 ---
 
@@ -133,7 +133,7 @@ packer create --help
 
 ### Example CLI Session
 
-Real output from `packer 0.2.0` archiving a sample project containing logs (including a duplicate backup), JSON metrics, JPEG fixtures, documentation, and a gzipped tar archive containing a JPEG:
+Real output from `packer 0.2.0` archiving a sample project containing logs (including a duplicate backup), JSON metrics, JPEG fixtures, documentation, and a gzipped tar archive containing a JPEG (starting in `0.2.1`, `--deterministic` omits file timestamps per [D-0088](docs/decision-log.md#d-0088)):
 
 ```text
 $ packer create sample-project.pkra sample-project --profile Maximum --deterministic
@@ -247,8 +247,8 @@ All 7 built-in profiles enforce bit-exact restoration (`optimization.fidelity = 
 ### Prerequisites & Platform Support
 
 - **Windows x64 (Tier 1, verified locally and in CI)**: Visual Studio 2022 (17.10+) or Visual Studio 2026 with C++ x64 build tools and bundled LLVM (`clang-cl`, `lld-link`, `llvm-lib`), CMake 3.28+, Ninja, Git, and PowerShell 7 (`pwsh`).
-- **Linux x86-64 (Tier 2, built and tested in CI on Ubuntu 24.04 with GCC 14)**: GCC 13+ (CI uses GCC 14), CMake 3.28+, Ninja, and X11/Wayland/OpenGL dev headers for `linux-gui`. Both `linux-static-core` and `linux-gui` (including `fast.Gui.OffscreenSmoke` and `scripts/verify-static.sh`) run in CI; interactive desktop Wayland/X11 sessions and `linux-clang` are untested ([L-001](docs/known-limitations.md)).
-- **macOS (Tier 3, designed for, untested)**: CMake preset (`macos-release`) and import allowlist exist, but macOS is not built or tested locally or in CI ([L-002](docs/known-limitations.md)).
+- **Linux x86-64 (Tier 2, built and tested in CI on Ubuntu 24.04 with GCC 14)**: GCC 13+ (CI uses GCC 14), CMake 3.28+, Ninja, and X11/Wayland/OpenGL dev headers for `linux-gui`. Both `linux-static-core` and `linux-gui` (including `fast.Gui.OffscreenSmoke` and `scripts/verify-static.sh`) run in CI; interactive desktop Wayland/X11 sessions and `linux-clang` are untested ([L-001](docs/known-limitations.md#l-001)).
+- **macOS (Tier 3, designed for, untested)**: CMake preset (`macos-release`) and import allowlist exist, but macOS is not built or tested locally or in CI ([L-002](docs/known-limitations.md#l-002)).
 
 All 29 pinned third-party libraries (28 shipped plus test-only GoogleTest) are downloaded automatically on first configure, verified by SHA-256 against [dependencies/manifest.cmake](dependencies/manifest.cmake), and cached under `.deps/dl/` for offline rebuilds.
 
@@ -266,7 +266,7 @@ pwsh scripts/build.ps1 -Preset win-msvc-release -Tier full -Verify
 pwsh scripts/build.ps1 -Preset win-release-cxx26 -Tier full -Verify
 ```
 
-The portable package is written to `dist/packer-0.2.0-windows-x64.zip` (with `.sha256` checksum, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `sbom.spdx.json`, `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`).
+The portable package is written to `dist/packer-0.2.1-windows-x64.zip` (with `.sha256` checksum, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `sbom.spdx.json`, `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`). Published release binaries are currently unsigned (see [SECURITY.md](SECURITY.md) for SHA-256 verification instructions).
 
 ### Linux Build (Tier 2, CI-Verified)
 
@@ -319,9 +319,9 @@ See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsa
 Verified on Windows x64 (`clang-cl 22.1.3` ThinLTO and `MSVC 19.51.36263`, zero compiler warnings under `/W4 /WX`) and built and tested in CI on Ubuntu 24.04 x86-64 (`GCC 14`, zero warnings under `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror`):
 
 - **Test suite**: 656 fast/full tests on `win-release` (571 `fast` + 86 `full` labels, including `fast.Docs.CountsAndLinksMatchCode`, with `full.Fuzz.GenerateSeeds` carrying both labels) + `>4 GiB` sparse round-trip test + `packer selftest` (140 passed, 0 failed, 3 skipped: license/toolchain-excluded `preflate`, `packmp3`, `packjpg`). Per-preset fast/full counts differ only by optional targets and platform checks (GUI off in `win-asan`, `win-clangcl-ubsan`, and `linux-static-core`; CRT heap leak test in `win-debug` in place of release packaging; `full.Cli.MemoryCapEndsWithADocumentedExitCode` disabled under ASan shadow memory; Windows-only PE/hardening/junction checks omitted on Linux).
-- **Cross-compiler determinism & reproducibility**: `scripts/cross-config.ps1` verifies byte-identical deterministic archives across Clang and MSVC on 1 and 8 threads across all 7 built-in profiles. Benchmarks are reproducible by script; `clang-cl` release builds are byte-identical when built from the same source path ([L-031](docs/known-limitations.md)), while different checkout paths embed path-hashed anonymous-namespace RTTI names.
+- **Cross-compiler determinism & reproducibility**: `scripts/cross-config.ps1` verifies byte-identical deterministic archives across Clang and MSVC on 1 and 8 threads across all 7 built-in profiles. Benchmarks are reproducible by script; `clang-cl` release builds are byte-identical when built from the same source path ([L-031](docs/known-limitations.md#l-031)), while different checkout paths embed path-hashed anonymous-namespace RTTI names.
 - **Format compatibility**: 91 permanent reference archives (38 `format-1.0` + 53 `format-1.1`, 410 files and links) verified bit-exact on every run.
-- **Sanitizers & fuzzing**: AddressSanitizer, UndefinedBehaviorSanitizer with fatal checks, MSVC `/analyze`, and 6 libFuzzer + ASan targets (60 s/target on every CI push; 300 s/target local release campaigns; regressions replayed in every full run).
+- **Sanitizers & fuzzing**: AddressSanitizer, UndefinedBehaviorSanitizer with fatal checks, MSVC `/analyze`, and 6 libFuzzer + ASan targets (deterministic corpus replay `-runs=0` in gating CI; weekly 300 s/target randomized campaigns in `.github/workflows/fuzz.yml`; regressions replayed in every full run).
 - **Code coverage**: 90.25% line coverage, 94.09% function coverage, 85.62% region coverage, and 73.69% branch coverage across `32,461` lines in `src/` (652 tests on `win-coverage`; [docs/reports/coverage.md](docs/reports/coverage.md)).
 
 ---

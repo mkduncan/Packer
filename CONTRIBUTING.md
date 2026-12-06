@@ -28,6 +28,8 @@ All 29 third-party dependencies (28 shipped plus test-only GoogleTest) are pinne
 
 ## Testing & Verification
 
+On Windows, run bare `cmake`/`ctest` commands from a Visual Studio developer environment (`scripts\msvc-env.cmd`); `scripts/build.ps1`, `scripts/fuzz.ps1`, `scripts/cross-config.ps1`, and `scripts/clean-checkout-verify.ps1` load it automatically.
+
 | Check | Command |
 |---|---|
 | Fast unit & smoke tests | `ctest --preset win-release-fast` |
@@ -35,7 +37,7 @@ All 29 third-party dependencies (28 shipped plus test-only GoogleTest) are pinne
 | Built-in self-test | `build/win-release/src/packer.exe selftest` |
 | Cross-compiler determinism (Clang vs MSVC) | `pwsh scripts/cross-config.ps1 -BuildA build/win-release -BuildB build/win-msvc-release -Inputs tests/data,docs,src` |
 | AddressSanitizer / UBSan | `pwsh scripts/build.ps1 -Preset win-asan -Tier full` / `win-clangcl-ubsan` |
-| Fuzzing (6 libFuzzer + ASan targets) | `pwsh scripts/fuzz.ps1 -SecondsPerTarget 300` |
+| Fuzzing (6 libFuzzer + ASan targets; `-DeterministicReplay` for fixed corpus) | `pwsh scripts/fuzz.ps1 -SecondsPerTarget 300` |
 | Clean-checkout verification | `pwsh scripts/clean-checkout-verify.ps1 -Preset win-release` |
 | Workspace cleanup | `python scripts/cleanup.py --dry-run` |
 

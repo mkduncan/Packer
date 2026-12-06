@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.28)
 
 # Application version (semantic versioning). The archive format is versioned
 # independently in src/archive/format.hpp; see docs/format/README.md.
-project(Packer VERSION 0.2.0 LANGUAGES C CXX
+project(Packer VERSION 0.2.1 LANGUAGES C CXX
         DESCRIPTION "Lossless archiver with reversible precompression and adaptive compression")
 
 # ---- Project parameters (change in this one place) ---------------------------
@@ -15,7 +15,7 @@ set(PACKER_REPOSITORY "https://github.com/mkduncan/Packer" CACHE STRING "Project
 # ---- Options -----------------------------------------------------------------
 set(PACKER_CXX_STANDARD 23 CACHE STRING "C++ standard: 23 (production baseline) or 26 (experimental)")
 set_property(CACHE PACKER_CXX_STANDARD PROPERTY STRINGS 23 26)
-set(PACKER_DISTRIBUTION "permissive" CACHE STRING "permissive | extended | experimental (Section 26)")
+set(PACKER_DISTRIBUTION "permissive" CACHE STRING "permissive | extended | experimental")
 set_property(CACHE PACKER_DISTRIBUTION PROPERTY STRINGS permissive extended experimental)
 option(PACKER_BUILD_GUI "Build the desktop GUI (packer-gui)" ON)
 option(PACKER_BUILD_TESTS "Build the test suites" ON)
