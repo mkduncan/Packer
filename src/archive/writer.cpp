@@ -54,7 +54,7 @@ Result<ArchiveWriter> ArchiveWriter::create(const std::filesystem::path& path, W
                     w.header_.uuid[i + k] = static_cast<std::uint8_t>(v >> (8 * k));
             }
         } catch (const std::exception& e) {
-            return make_error(ErrorCode::resource_limit,
+            return make_error(ErrorCode::limit_exceeded,
                               std::string("random source unavailable: ") + e.what());
         }
     }

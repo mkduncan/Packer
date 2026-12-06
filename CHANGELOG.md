@@ -77,7 +77,7 @@ the archive format is versioned independently (docs/format/).
   temporary-file suffix generation (`src/filesystem/file.cpp`, falling back to
   monotonic time + splitmix64 counter with exclusive file creation) and
   non-deterministic archive UUID creation (`src/archive/writer.cpp`, returning
-  `resource_limit` / exit 5 instead of exit 6), and fixed unsigned `size_t`
+  `limit_exceeded` / exit 5 instead of exit 6), and fixed unsigned `size_t`
   subtraction underflow in `tests/unit/test_leaks.cpp`.
 - Replaced pre-public commit hash references and dangling internal spec
   references across `docs/`, added stable HTML anchors for every `D-NNNN`
