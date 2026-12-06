@@ -12,7 +12,7 @@ param(
     [Parameter(Mandatory)][string]$BuildA,
     [Parameter(Mandatory)][string]$BuildB,
     [Parameter(Mandatory)][string[]]$Inputs,
-    [string[]]$Profiles = @("Quick", "Balanced", "Maximum", "Extreme", "Archive Preservation", "Fast Extraction"),
+    [string[]]$Profiles = @("Quick", "Balanced", "Maximum", "Extreme", "Archive Preservation", "Fast Extraction", "Custom"),
     [string]$Work = (Join-Path ([IO.Path]::GetTempPath()) "packer-cross-config")
 )
 $ErrorActionPreference = "Stop"

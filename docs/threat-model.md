@@ -42,7 +42,7 @@ file in the same commit.
 
 | Threat (Section 24) | Controls | Evidence |
 |---|---|---|
-| Buffer overflows | Every length is checked against the bytes that remain before it is used (D-0014); decoders check output sizes and treat truncation and trailing bytes as corruption (D-0021); release builds use Control Flow Guard, CET shadow stacks, ASLR with high-entropy addresses, and DEP, for third-party code too | `fast.Codecs/EveryCodec.CorruptTruncatedAndMismatchedInputIsRejected/*` (11 codecs), `fast.Filters/EveryFilter.MalformedInputIsRejectedOrBounded/*`, six fuzz targets under AddressSanitizer (D-0016), `full.Security.ReleaseArtifactsAreHardenedAndOffline` |
+| Buffer overflows | Every length is checked against the bytes that remain before it is used (D-0014); decoders check output sizes and treat truncation and trailing bytes as corruption (D-0021); release builds use Control Flow Guard, CET shadow stacks, ASLR with high-entropy addresses, and DEP, for third-party code too | `fast.Codecs/EveryCodec.CorruptTruncatedAndMismatchedInputIsRejected/*` (16 codecs), `fast.Filters/EveryFilter.MalformedInputIsRejectedOrBounded/*`, six fuzz targets under AddressSanitizer (D-0016), `full.Security.ReleaseArtifactsAreHardenedAndOffline` |
 | Integer overflows | Minimal varints only; sizes and offsets added with overflow checks; counts compared with the remaining bytes before multiplication | `fast.Serialize.RejectsNonMinimalOverflowAndTruncatedVarints`, `fast.StreamGraph.SharedInputsAreCountedPerUseWithoutOverflow`, `fast.Format.HugeCountsAreRejectedBeforeAllocation` |
 | Malformed headers | Magic, size, and XXH3 checksum of the header, every block header, the index, and the trailer verified before use; the archive identifier seeds every structure checksum, so a block or index from another archive is rejected; unknown mandatory features refused (D-0013, D-0014) | `fast.Format.HeaderRoundTripAndCorruption`, `fast.Format.HeaderRejectsNewerReaderAndUnknownMandatoryFeatures`, `fast.Format.TrailerAndBlockHeaderRoundTrip`, `fast.Archive.DetectsTruncationAndAppendedData`, fuzz targets `index` and `archive` |
 | Excessive resource allocation | Hard format limits (below) checked before allocating; each block's decode memory compared with `--memory-limit` before anything is decoded; decoders that accept an allocator run under a cap equal to the recorded working memory (D-0021); running out of memory is reported, never fatal (D-0047); thread stacks committed when a thread starts, so stack growth cannot fail (D-0065) | `fast.Archive.MemoryLimitIsEnforcedBeforeDecoding`, `fast.Engine.DecodeMemoryLimitIsCheckedUpFront`, `fast.Optimizer.DecoderMemoryLimitFiltersCandidates`, `full.Cli.MemoryCapEndsWithADocumentedExitCode` (process memory capped at 12-200 MiB: exit 0, 1, or 5, never a crash, no temporary file left), `full.Security.ReleaseArtifactsAreHardenedAndOffline` (stack commit equal to the reserve) |
@@ -90,7 +90,7 @@ not adopted for format v1:
 
 - Every decoder that sees archive bytes (zstd, LZ4, Brotli, liblzma,
   libdeflate, zlib, Snappy, libbsc, bzip2, PPMd, libzpaq, Brunsli, LZFSE,
-  Kanzi, libFLAC, CharLS, and the
+  Kanzi, libFLAC, CharLS, libwebp, libjxl with Highway/skcms, and the
   first-party filters and transforms) is built from pinned source, runs
   under the checks and allocation caps above, and is exercised by the fuzz
   targets under AddressSanitizer. libzpaq's interpreter, the one decoder
@@ -173,7 +173,7 @@ docs/cli.md.
 
 ## Build hardening
 
-| Mitigation | Windows (MSVC) | Linux and macOS (designed for, unverified: L-001, L-002) |
+| Mitigation | Windows (clang-cl / MSVC) | Linux (CI-verified: L-001) and macOS (designed for, untested: L-002) |
 |---|---|---|
 | Control-flow protection | `/guard:cf` for first- and third-party code, `/CETCOMPAT` | - |
 | Address-space layout randomization | `/DYNAMICBASE /HIGHENTROPYVA` | position-independent code |

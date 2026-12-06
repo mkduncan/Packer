@@ -5,7 +5,7 @@ ships, and this file documents how a dependency is updated. Versions and
 archive hashes are pinned in dependencies/manifest.cmake (the lockfile); the
 SBOM in each release package lists the same versions.
 
-## Status (checked 2026-11-24)
+## Status (checked 2026-12-05)
 
 "Relevant" means the vulnerable code is reachable through the functions
 Packer calls (listed per library). Sources are at the end of this file;
@@ -30,6 +30,10 @@ during the same review and were not re-read.
 | Kanzi 2.6.0 | `CompressedOutputStream`, `CompressedInputStream`, `TransformFactory::getType`, `EntropyEncoderFactory::getType` | none published; 2.6.0* hardened decoding of invalid and tampered bitstreams (bound checks in the ROLZ, LZ, LZP, and other inverse transforms, BWT primary-index checks, exception-safe reallocations); a mutated stream that corrupted 2.5.3's heap is rejected by 2.6.0 (D-0059) | yes: the inverse transforms decode archive data | none | the adapter restricts the header to the stored level before decoding |
 | libFLAC 1.5.0 | `FLAC__stream_encoder_*` (init_stream, process_interleaved, finish), `FLAC__stream_decoder_*` (init_stream, process_until_end_of_stream) | none open: CVE-2020-0499 (decoder) and CVE-2021-0561 (encoder) were fixed in 1.3.4, CVE-2020-22219 (encoder) in 1.4.0; the OSS-Fuzz reports are fixed before 1.5.0 except OSV-2024-678, in the flac tool's ReplayGain synthesis | yes: the decoder reads archive data | none (1.5.0 is the latest; the libFLAC commits since change encoder padding checks, assertions, inline definitions, and FMA intrinsics, none the decoder) | none; fuzzed by the `transform` target |
 | CharLS 2.4.5 | `charls_jpegls_encoder_*` (set_frame_info, set_interleave_mode, encode_from_buffer), `charls_jpegls_decoder_*` (read_header, get_frame_info, get_near_lossless, get_interleave_mode, get_color_transformation, get_destination_size, decode_to_buffer) | none for the pin: GHSA-mqrg-gfc8-73ff* (integer overflow of the pixel stride, 2.3.0 to 2.4.3, fixed in 2.4.4) and GHSA-vx55-856r-qqxw* (heap overflow when a later scan uses another interleave mode, up to 2.4.4, fixed in 2.4.5); CVE-2025-2357* and the other DCMTK reports concern DCMTK's own copy of CharLS 1.x | yes: the decoder reads archive data | none (2.4.5 is the latest) | none; fuzzed by the `transform` target (checked 2026-11-25) |
+| libwebp 1.6.0 | lossless `VP8L` encode/decode (`WebPConfigInit`, `WebPEncode`, `WebPDecodeRGBA`, `WebPGetFeatures`) in `image-filter` v2, `webp-rebuild`, and `webp_reencode` | none known for 1.6.0; CVE-2023-4863 / CVE-2023-5129 (VP8L Huffman table overflow) were fixed in 1.3.2 and 1.5.0 added OSS-Fuzz hardening | yes: the lossless decoder reads archive and input data | none (1.6.0 is the pinned 2025-06 release) | none; fixed SSE2 DSP target set for determinism; fuzzed by the `transform` target (D-0087, checked 2026-12-05) |
+| Highway 1.4.0 | portable SIMD primitives (`HWY_COMPILE_ONLY_STATIC`, SSE2 baseline) used by `libjxl` | none known | indirect (SIMD support library for `libjxl`) | none (1.4.0) | none (D-0087, checked 2026-12-05) |
+| skcms (commit 96d9171) | baseline ICC profile parsing and transform used by `libjxl` | none known standalone; tracked through Chromium/Skia advisories | indirect (color-profile helper for `libjxl`) | rolling commit | none; baseline transform only (`SKCMS_DISABLE_HSW`, `SKCMS_DISABLE_SKX`; D-0087, checked 2026-12-05) |
+| libjxl 0.13.0 | `JxlEncoder*`, `JxlDecoder*` (ISO/IEC 18181 lossless JPEG `jBRD`, Modular pixel coding, `jxl-rebuild`, `jxl_reencode`) | none open for the linked sources in 0.13.0; CVE-2024-11403/11498, CVE-2025-12474, and CVE-2026-1837/52584/82522 affect `< 0.12.0`; CVE-2025-70103 affected `lib/extras/dec/pnm.cc` in 0.12.0 (`lib/extras/` is not built by Packer) | yes: the decoder reads archive and input data under a bounded `JxlMemoryManager` (`CappedAllocator`) | none (0.13.0) | none; reuses pinned Brotli 1.2.1, Highway 1.4.0, and skcms; fuzzed by the `transform` target (D-0087, checked 2026-12-05) |
 | libsodium 1.0.22 | `crypto_pwhash` (Argon2id), `crypto_aead_xchacha20poly1305_ietf_*`, `crypto_kdf_derive_from_key`, `randombytes_buf`, `sodium_malloc`/`sodium_free`, `sodium_memzero` | none for the pin; CVE-2025-69277* (`crypto_core_ed25519_is_valid_point` accepted points outside the main subgroup) affects 1.0.20 and earlier and is fixed in 1.0.21 | no: no Ed25519 function is called | none | none (checked 2026-11-25) |
 | LZ4 1.10.0 | `lib/lz4.c`, `lz4hc.c` | none (CVE-2025-62813 was rejected by its CNA) | no | 1.11.0, 1.11.1 | none required |
 | libdeflate 1.24 | whole-buffer compress/decompress | none found | - | 1.25, 1.26 (build fixes) | none |
@@ -107,6 +111,10 @@ GoogleTest is a test-only dependency and is not shipped.
 - Kanzi*: https://github.com/flanglet/kanzi-cpp/releases/tag/2.6.0 ; https://github.com/flanglet/kanzi-cpp/compare/2.5.3...2.6.0
 - libFLAC: https://github.com/xiph/flac/blob/1.5.0/CHANGELOG.md ; https://github.com/xiph/flac/compare/1.5.0...master ; https://osv.dev/list?q=flac
 - CharLS*: https://github.com/team-charls/charls/security/advisories/GHSA-mqrg-gfc8-73ff ; https://github.com/team-charls/charls/security/advisories/GHSA-vx55-856r-qqxw ; https://github.com/team-charls/charls/blob/2.4.5/CHANGELOG.md ; https://access.redhat.com/security/cve/CVE-2025-2357
+- libwebp: https://github.com/webmproject/libwebp/releases/tag/v1.6.0 ; https://github.com/webmproject/libwebp/security
+- Highway: https://github.com/google/highway/releases/tag/1.4.0
+- skcms: https://skia.googlesource.com/skcms/+/96d9171
+- libjxl: https://github.com/libjxl/libjxl/releases/tag/v0.13.0 ; https://github.com/libjxl/libjxl/security ; https://osv.dev/list?q=libjxl
 - libsodium*: https://security-tracker.debian.org/tracker/CVE-2025-69277 ; https://osv.dev/GHSA-mrfv-m5wm-5w6w ; https://vuxml.freebsd.org/freebsd/583b63f5-ebae-11f0-939f-47e3830276dd.html
 - LZ4: https://github.com/lz4/lz4/releases ; https://api.osv.dev/v1/vulns/CVE-2025-62813
 - libdeflate: https://github.com/ebiggers/libdeflate/releases

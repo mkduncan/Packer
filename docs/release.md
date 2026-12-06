@@ -31,11 +31,33 @@ CHANGELOG.md becomes `[x.y.z] - <date>`.
    (add `-Sign` once signing is enabled, below). The result is
    `dist/packer-<version>-windows-x64.zip` and its `.sha256` file; contents
    in docs/build.md, "Packaging", and D-0053.
-6. **Record.** Update `CHANGELOG.md`, `docs/decision-log.md` for any
-   release-time decision, and `docs/reports/`; tag the commit (`vX.Y.Z`).
+6. **Record and tag.** Update `CHANGELOG.md`, `docs/decision-log.md` for any
+   release-time decision, and `docs/reports/`; verify `scripts/check-docs-counts.py --check`;
+   push an annotated tag (`vX.Y.Z`) matching `CMakeLists.txt` `VERSION`.
 
-Linux and macOS packages are not produced: those builds are designed for but
-unverified (L-001, L-002), and Section 34 accepts the release on Tier 1.
+## Automated GitHub Release workflow
+
+`.github/workflows/release.yml` runs on version tags (`v*`, or manual
+`workflow_dispatch` for dry-run packaging):
+
+1. **Tag validation:** confirms the tag matches `project(Packer VERSION x.y.z)`
+   in `CMakeLists.txt` and has a matching `## [x.y.z]` section in `CHANGELOG.md`.
+2. **Windows x64 (Tier 1):** builds `win-release` (`clang-cl` + ThinLTO), runs
+   the full test tier (`ctest --preset win-release-full`), runs static-link and
+   hardening verification, and packages `packer-<version>-windows-x64.zip` +
+   `.sha256` + SPDX 2.3 SBOM (`sbom-windows-x64.spdx.json`).
+3. **Linux x86-64 (Tier 2):** builds `linux-gui` and `linux-static-core`
+   (`Ubuntu 24.04`, GCC 14), runs both full test tiers (`linux-gui-full`,
+   `linux-static-core-full`) and `scripts/verify-static.sh`, and packages
+   `packer-<version>-linux-x86_64.tar.gz` and
+   `packer-<version>-linux-x86_64-static-core.tar.gz` with `.sha256` files and
+   SPDX 2.3 SBOMs.
+4. **Release publication:** publishes a GitHub Release with notes extracted from
+   `CHANGELOG.md` and attaches all release bundles, `.sha256` files, standalone
+   `THIRD_PARTY_NOTICES.txt`, per-platform SPDX 2.3 SBOMs, and combined
+   `SHA256SUMS.txt`.
+
+macOS packages are not produced because macOS builds are untested (L-002).
 
 ## Reproducibility
 
@@ -95,7 +117,7 @@ secret `PACKER_SIGN_PFX_BASE64` (base64), its password from
 A signature contains a time stamp, so signed executables of two builds always
 differ; reproducibility is checked on the unsigned build outputs.
 
-**macOS (Tier 3, unverified):** a macOS release would need a Developer ID
+**macOS (Tier 3, untested):** a macOS release would need a Developer ID
 certificate, the hardened runtime (`codesign --options runtime`), and
 notarization (`notarytool`), all with operator-supplied credentials. No
-macOS build has been verified (L-002), so these steps are planned only.
+macOS build has been built or tested (L-002), so these steps are planned only.

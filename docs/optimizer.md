@@ -507,8 +507,8 @@ uses its measured or estimated stored size and its modeled times
 | Custom weighted | `custom_weighted` with `optimization.weights` | the size weight is applied per 10 MB/s of size, the time weights per second, the memory weight per 64 MiB |
 
 The times are modeled from a static table of single-thread throughput per
-codec and level (`modeled_speed`), covering all 14 compressing codecs
-including `deflate64`, `zopfli`, `lzfse`, and `kanzi` levels 0-9 (D-0082).
+codec and level (`modeled_speed`), covering all 15 compressing codecs
+including `deflate64`, `zopfli`, `lzfse`, `kanzi` levels 0-9, and `lzma` (D-0082, D-0086).
 Measured times are not used, so the choice does not depend on machine load
 (D-0022).
 

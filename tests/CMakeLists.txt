@@ -430,3 +430,12 @@ if(TARGET packer_gui)
   set_tests_properties(fast.Gui.OffscreenSmoke PROPERTIES LABELS fast TIMEOUT 600
     PASS_REGULAR_EXPRESSION "smoke test passed")
 endif()
+
+# ---- Documentation count and relative-link drift guard ----------------------
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME fast.Docs.CountsAndLinksMatchCode
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check-docs-counts.py"
+      --source "${PROJECT_SOURCE_DIR}" --packer "$<TARGET_FILE:packer_cli>" --check)
+  set_tests_properties(fast.Docs.CountsAndLinksMatchCode PROPERTIES LABELS fast)
+endif()

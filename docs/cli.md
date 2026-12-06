@@ -86,9 +86,9 @@ running Packer process is still writing is kept and reported as a warning
 | `profiles diff <a> <b> [--json]` | available | settings that differ between two profiles, by key path (`absent` when a key exists on one side only) |
 | `profiles rename <name> <new name>` | available | rename a user profile and its file; built-in names are refused |
 | `profiles delete <name>` | available | delete a user profile's file; built-in profiles cannot be deleted |
-| `version [--json]` | available | version and build information |
+| `version [--json]` | available | version and build information (also `--version`, `-V`) |
 | `notices` | available | the license text of every library the executables link (D-0043): the same text as THIRD_PARTY_NOTICES.txt beside the executables and the GUI About view |
-| `help` | available | usage |
+| `help [command]` | available | general usage, or help for one command (also `<command> --help`) |
 | `create <archive> <input>...` | available | build an archive; options below |
 | `extract <archive> [entry...]` | available | restore everything or the named entries (and their contents); options below |
 | `list <archive> [--json]` | available | entries with type, size, times; JSON adds BLAKE3 digests, link targets, alternate streams, sparse ranges |
@@ -108,6 +108,7 @@ running Packer process is still writing is kept and reported as a warning
 | `--threads <n>` | worker threads (default: profile, then all logical processors) |
 | `--exclude <glob>` | skip items whose name matches (repeatable); each is listed with the profile's `exclude` rules under "excluded" in the report (`excluded` in `--json`: `path`, `rule`, `directory`); an excluded directory is listed once and nothing below it is read |
 | `--deterministic` | byte-identical output for identical inputs and settings, independent of thread count |
+| `--encrypt` | encrypt contents, names, metadata, and index with Argon2id + XChaCha20-Poly1305; password typed twice on the console without echo, or read from stdin with `--password-stdin` |
 | `--on-unreadable skip\|abort` | unreadable inputs are skipped and reported (default) or abort the job |
 | `--no-security`, `--no-alt-streams`, `--atime` | metadata capture switches |
 | `--no-verify` | skip the post-write verification pass (blocks are always verified before they are written) |
@@ -146,8 +147,10 @@ lists every attempt under `transforms` with `item`, `part`, `depth`,
 file can have attempts at several depths). Turn a transform off with
 `--set transforms.<key>=false`; limit the descent with
 `--set resources.max_nesting_depth=<n>`. When opt-in
-`optimization.fidelity=content` re-encodes a PNG, single-member gzip, or
-single-frame Zstandard file (D-0069, D-0085), the summary prints `re-encoded:
+`optimization.fidelity=content` re-encodes a PNG, single-member `.gz`,
+single-frame `.zst`, single-stream `.bz2`, single-stream `.xz`, single-volume
+ZIP/JAR/OOXML/EPUB/ODF archive, lossless `.webp`, or lossless `.jxl` file
+(D-0069, D-0085, D-0086, D-0087), the summary prints `re-encoded:
 N files (content fidelity)` (`reencoded_files` in `--json`), and `inspect
 --entry` displays the `re-encoded` provenance record (original size and
 BLAKE3-256 digest).
@@ -247,8 +250,9 @@ memory. For `verify`: 3 when a required
 method is missing, 4 for any integrity problem. These are exercised by
 `full.RoundTrip.CliContract`.
 
-Common options: `--json`, `--config-dir <dir>` (overrides the per-user
-configuration directory or portable mode), `--overwrite`.
+Common options: `--json`, `--no-names`, `--config-dir <dir>` (overrides the
+per-user configuration directory or portable mode), `--overwrite`,
+`--progress`, `--quiet`, `--background`, `--password-stdin`.
 
 Profiles are resolved in this order: built-in profile name (case-insensitive,
 spaces or hyphens), file path, user profile name in

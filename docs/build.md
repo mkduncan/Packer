@@ -6,8 +6,8 @@
 |---|---|---|---|
 | Windows x64 (Tier 1) | clang-cl, lld-link, llvm-lib (shipped executables, `win-release`) | 18 (first with `-fcomplex-arithmetic`); verified with 22.1.3 (VS-bundled) | verified; ThinLTO (D-0070); also UBSan (`win-clangcl-ubsan`) and coverage |
 | Windows x64 (Tier 1) | MSVC cl.exe and link.exe (`win-msvc-release`; AddressSanitizer, fuzzing, `/analyze`) | 19.40 (VS 2022 17.10); verified with 19.51 (VS 2026 18.11) | verified |
-| Linux x86-64 (Tier 2) | GCC / Clang | GCC 13 / Clang 17, glibc 2.31 | designed for, unverified |
-| macOS (Tier 3) | Apple Clang | Xcode 15, deployment target 12.0 | designed for, unverified |
+| Linux x86-64 (Tier 2) | GCC / Clang | GCC 13 / Clang 17, glibc 2.31 | built and tested in CI (Ubuntu 24.04, GCC 14: `linux-static-core`, `linux-gui`, `scripts/verify-static.sh`); interactive desktop sessions and `linux-clang` untested (L-001) |
+| macOS (Tier 3) | Apple Clang | Xcode 15, deployment target 12.0 | designed for, untested (not built or tested locally or in CI; L-002) |
 
 Required tools: CMake 3.28+, Ninja, Git. No preinstalled compression program
 is needed to build. Python is used only by optional development scripts.
@@ -47,7 +47,9 @@ scripts\msvc-env.cmd pwsh -NoProfile -File scripts/verify-static.ps1 -BuildDir b
 | `win-fuzz` | libFuzzer targets with ASan |
 | `win-coverage` | clang-cl source-based coverage (Debug, GUI included) |
 | `win-analyze` | MSVC code analysis (`/analyze`) of first-party code |
-| `linux-static-core`, `linux-gui`, `linux-clang`, `macos-release` | Tier 2/3 (designed for, unverified) |
+| `linux-static-core`, `linux-gui` | Tier 2: static CLI/engine and desktop GUI (built and tested in Ubuntu 24.04 CI with GCC 14; L-001) |
+| `linux-clang` | Tier 2: Linux Clang build (designed for, untested) |
+| `macos-release` | Tier 3: macOS build (designed for, untested; L-002) |
 
 Test tiers are CTest labels: `fast` (every change), `full` (before a phase is
 declared complete), `extended` (fuzzing, stress, large corpora).
@@ -97,10 +99,12 @@ cmake -DBUILD_DIR=build/win-release -DSOURCE_DIR=. -P scripts/package.cmake
 ```
 
 writes `dist/packer-<version>-windows-x64.zip` and its `.sha256` file
-(`-DDIST_DIR=<dir>` chooses another folder). The zip holds both
-executables, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, the SPDX 2.3 SBOM
-`sbom.spdx.json`, `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and
-`portable.txt`. Packaging the
+(`-DDIST_DIR=<dir>` chooses another folder; `-DPKG_FORMAT=tar.gz` and
+`-DPKG_SUFFIX=<platform>` produce deterministic UTC `.tar.gz` release bundles
+on Linux, as used by `.github/workflows/release.yml`). Each package holds the
+built executables (`packer` and, when built, `packer-gui`), `LICENSE`,
+`THIRD_PARTY_NOTICES.txt`, the SPDX 2.3 SBOM `sbom.spdx.json`,
+`USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`. Packaging the
 same build twice gives the same bytes (D-0053), which
 `full.Package.PortablePackageIsCompleteAndReproducible` checks.
 

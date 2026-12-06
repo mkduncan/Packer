@@ -105,6 +105,17 @@ def query_packer(packer: Path, run_selftest: bool) -> dict:
     caps = run_json("capabilities")
     fmts = run_json("formats", "--json")
     profs = run_json("profiles", "list", "--json")
+    profile_specs = {}
+    for p in profs:
+        r = subprocess.run([str(packer), "profiles", "show", p["name"]],
+                           capture_output=True, text=True, encoding="utf-8")
+        if r.returncode not in (0, 1):
+            raise RuntimeError(f"packer profiles show {p['name']} exited {r.returncode}: {r.stderr}")
+        d = json.loads(r.stdout)
+        profile_specs[p["name"]] = {
+            "objective": d["optimization"]["objective"],
+            "solid_mib": d["solid"]["block_mib"],
+        }
 
     avail = {"codec": [], "filter": [], "transform": []}
     for m in caps.get("methods", []):
@@ -119,6 +130,7 @@ def query_packer(packer: Path, run_selftest: bool) -> dict:
         "transforms": len(avail["transform"]),
         "stream_rebuilders": sum(1 for t in avail["transform"] if t.endswith("-rebuild")),
         "profiles": len(profs),
+        "profile_specs": profile_specs,
     }
     if run_selftest:
         st = run_json("selftest", "--json")
@@ -213,22 +225,37 @@ def check_docs(root: Path, derived: dict) -> list[str]:
     require("README.md", rf"\*\*{mids['codecs']} codecs\*\*", f"{mids['codecs']} codecs")
     require("README.md", rf"\*\*{mids['filters']} reversible block filters\*\*", f"{mids['filters']} block filters")
     require("README.md", rf"{mids['transforms']} reversible stream transforms", f"{mids['transforms']} stream transforms")
+    require("README.md", rf"{mids['stream_rebuilders']} bit-exact stream rebuilders", f"{mids['stream_rebuilders']} stream rebuilders")
     require("README.md", rf"{reenc} content-fidelity", f"{reenc} content-fidelity re-encoders")
     require("README.md", rf"{deps['shipped']} ", f"{deps['shipped']} shipped dependencies")
     require("README.md", rf"{deps['pinned']} ", f"{deps['pinned']} pinned dependencies")
     require("README.md", rf"{fuzz_n} libFuzzer", f"{fuzz_n} libFuzzer targets")
     require("README.md", rf"{refs['total']} (?:permanent )?reference archives", f"{refs['total']} reference archives")
     require("README.md", rf"packer-{re.escape(ver)}-windows-x64\.zip", f"version {ver} package name")
+    require("README.md", rf"all {profiles_n} built-in profiles", f"all {profiles_n} built-in profiles")
     forbid("README.md", r"\b24 (?:third-party|permissive|libraries)", "24 dependencies count")
     forbid("README.md", r"\b14 reversible stream transforms", "14 stream transforms count")
     forbid("README.md", r"\b6 content-fidelity", "6 content-fidelity count")
     forbid("README.md", r"\ball 6 built-in profiles", "6 built-in profiles count")
     forbid("README.md", r"\b1,?972\b", "stale 1,972 format count")
+    forbid("README.md", r"\b600 fast/full tests\b|\b100/100 checks\b", "stale test/selftest counts")
     forbid("README.md", r"macOS-lightgrey|Windows%20x64%20%7C%20Linux%20%7C%20macOS", "unverified macOS in platform badge")
 
-    # 3. CONTRIBUTING.md checks
+    if live and "profile_specs" in live:
+        readme_txt = (root / "README.md").read_text(encoding="utf-8")
+        for pname, spec in live["profile_specs"].items():
+            pat = rf"\|\s*\*\*`{re.escape(pname)}`\*\*[^|]*\|\s*`{re.escape(spec['objective'])}`[^|]*\|\s*{spec['solid_mib']} MiB\s*\|"
+            if not re.search(pat, readme_txt):
+                errors.append(
+                    f"README.md: Built-in Profiles row for '{pname}' does not match live code "
+                    f"(objective={spec['objective']}, solid_mib={spec['solid_mib']})"
+                )
+
+    # 3. CONTRIBUTING.md and SECURITY.md checks
     require("CONTRIBUTING.md", rf"{deps['pinned']} third-party dependencies", f"{deps['pinned']} pinned dependencies")
     forbid("CONTRIBUTING.md", r"\b24 third-party dependencies", "24 dependencies count")
+    major_minor = ".".join(ver.split(".")[:2])
+    require("SECURITY.md", rf"`{re.escape(major_minor)}\.x`", f"supported series {major_minor}.x")
 
     # 4. docs/README.md checks
     require("docs/README.md", rf"{re.escape(fmt_comma)} file formats", f"{fmt_comma} formats")

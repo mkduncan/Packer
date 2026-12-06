@@ -94,5 +94,5 @@ stops the configuration. The text is embedded in the executables
 ## Counsel review items
 
 - Brotli, Snappy, libbsc, zstd: patent clauses (none known to restrict use).
-- libjxl patent grant (if integrated in Phase 6).
+- libjxl patent grant (integrated in D-0087).
 - Product name collision (Section 0.3).

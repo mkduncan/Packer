@@ -16,7 +16,7 @@ pwsh scripts/build.ps1 -Preset win-release -Tier fast -Verify
 pwsh scripts/build.ps1 -Preset win-release -Tier full -Verify -Package
 ```
 
-All 24 third-party dependencies are pinned by SHA-256 in [dependencies/manifest.cmake](dependencies/manifest.cmake) and cached under `.deps/dl/`.
+All 29 third-party dependencies (28 shipped plus test-only GoogleTest) are pinned by SHA-256 in [dependencies/manifest.cmake](dependencies/manifest.cmake) and cached under `.deps/dl/`.
 
 ## Engineering Standards
 

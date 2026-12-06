@@ -1,8 +1,8 @@
 # Static-link validation report
 
 Section 4 and Section 34 ("static-link verification passes against the
-platform allowlist for every release artifact"). Produced on 2026-12-03 (commit
-`25ed63f`) from `win-release` (clang-cl 22.1.3 with lld-link and llvm-lib,
+platform allowlist for every release artifact"). Produced on 2026-12-05
+(`0.2.0`) from `win-release` (clang-cl 22.1.3 with lld-link and llvm-lib,
 ThinLTO with `-O3` code generation, C++23, permissive distribution; D-0070)
 with:
 
@@ -24,17 +24,18 @@ verifiers themselves, `full.StaticLink.VerifierRejectsDynamicCrt`,
 
 | Artifact | Size (bytes) | Imports | Result |
 |---|---|---|---|
-| `packer.exe` | 9,443,328 | KERNEL32.dll, ADVAPI32.dll, api-ms-win-core-synch-l1-2-0.dll | all operating-system libraries: PASS |
-| `packer-gui.exe` | 13,240,320 | KERNEL32.dll, USER32.dll, IMM32.dll, ADVAPI32.dll, WINMM.dll, ole32.dll, SETUPAPI.dll, GDI32.dll, SHELL32.dll, api-ms-win-core-synch-l1-2-0.dll, VERSION.dll | all operating-system libraries: PASS |
+| `packer.exe` | 13,220,864 | KERNEL32.dll, ADVAPI32.dll, api-ms-win-core-synch-l1-2-0.dll | all operating-system libraries: PASS |
+| `packer-gui.exe` | 16,971,776 | KERNEL32.dll, USER32.dll, IMM32.dll, ADVAPI32.dll, WINMM.dll, ole32.dll, SETUPAPI.dll, GDI32.dll, SHELL32.dll, api-ms-win-core-synch-l1-2-0.dll, VERSION.dll | all operating-system libraries: PASS |
 
 No C or C++ runtime DLL (`MSVCP*`, `VCRUNTIME*`, `ucrtbase`, `api-ms-win-crt-*`)
-is imported: the CRT is linked statically (`/MT`). Every third-party library
-(Zstandard, LZ4, Brotli, liblzma, libdeflate, zlib, Snappy, libbsc, bzip2,
-LZMA SDK PPMd, filters, and LZMA2 encoder, libzpaq, Brunsli, Zopfli, LZFSE, Kanzi, libFLAC,
-CharLS, libsodium, BLAKE3, xxHash, nlohmann/json,
-and, in the GUI, SDL3, Dear ImGui, ImPlot) is compiled from pinned sources
-into the executables; `full.Deps.StaticLinkProbe` links the 21 engine libraries and
-`full.StaticLink.NoDuplicateSymbols` checks they share no symbol.
+is imported: the CRT is linked statically (`/MT`). Every shipped third-party library
+(all 28: 25 engine libraries — Zstandard, LZ4, Brotli, liblzma, libdeflate, zlib,
+Snappy, libbsc, bzip2, LZMA SDK PPMd/filters/LZMA2/LZMA1 encoders, libzpaq,
+Brunsli, Zopfli, LZFSE, Kanzi, libFLAC, CharLS, libwebp, Highway, skcms, libjxl,
+libsodium, BLAKE3, xxHash, nlohmann/json — plus 3 GUI libraries — SDL3, Dear ImGui,
+ImPlot; GoogleTest is pinned as a 29th test-only dependency) is compiled from pinned
+sources into the executables; `full.Deps.StaticLinkProbe` links the engine libraries
+and `full.StaticLink.NoDuplicateSymbols` checks all shipped libraries share no symbol.
 
 ## Exploit mitigations and network imports
 
@@ -51,6 +52,7 @@ into the executables; `full.Deps.StaticLinkProbe` links the 21 engine libraries 
 Result: PASS for both artifacts. The MSVC build of the same revision
 (`win-msvc-release`) passes the same checks in its full test tier.
 
-Other platforms: Linux (`scripts/verify-static.sh`, `ldd`/`readelf`) and macOS
-(`otool -L`) verifiers and allowlists exist but have not run, because those
-builds are unverified (L-001, L-002).
+Other platforms: Linux (`scripts/verify-static.sh`, `ldd`/`readelf`) runs in
+Ubuntu 24.04 CI for `linux-static-core` and `linux-gui` (L-001). The macOS
+(`otool -L`) verifier and allowlist exist but have not run, because macOS
+builds are untested (L-002).

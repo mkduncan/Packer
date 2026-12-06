@@ -50,6 +50,27 @@ the archive format is versioned independently (docs/format/).
   time budgets (`L-024`), net extra index descriptor cost accounting (`L-014`),
   sample dictionary modeling in `analyze` (`L-020`), and enforced Linux CI in
   `.github/workflows/ci.yml` (`L-001`, `D-0086`).
+- Cross-platform release packaging (`scripts/package.cmake` deterministic
+  `.tar.gz` support alongside Windows `.zip`), tag-triggered GitHub Release
+  workflow (`.github/workflows/release.yml`) for Windows x64 and Linux x86-64,
+  and automated documentation count and link drift guard
+  (`scripts/check-docs-counts.py`, `fast.Docs.CountsAndLinksMatchCode`).
+- Public Silesia corpus external-baseline benchmark results in
+  `docs/benchmarks.md`, refreshed `0.2.0` code coverage report, and real
+  `packer-gui` screenshots and CLI transcript in `README.md`.
+
+### Fixed
+- Synchronized `Progress::paused_ns_` and `Progress::paused_since_` under the
+  progress mutex to prevent a concurrent double-counting race in
+  `paused_duration()`/`elapsed_seconds()`.
+- Made `full.Cli.BenchAblationJson` deterministic (`--deterministic`) so random
+  archive UUIDs cannot flip equal-size ablation ties, derived CLI version test
+  patterns from `${PROJECT_VERSION}`, and generated the Windows application
+  manifest version from CMake (`resources/windows/packer.manifest.in`).
+- Resolved `clang-tidy` diagnostics across `src/` (unchecked optional reads in
+  `kanzi.cpp`, shift width guard in `dedup.cpp`, null checks in GUI model/views,
+  dead stores in `container_split.cpp`, widened multiplication in `wav_flac.cpp`,
+  and duplicate branches in `identify.cpp` and `zstd_rebuild.cpp`).
 
 ## [0.1.0] - 2026-12-03
 

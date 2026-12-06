@@ -3,16 +3,17 @@
 Packer is a lossless archiver and repacker. It inspects what you
 give it, undoes compression layers it can rebuild bit for bit (DEFLATE in ZIP,
 PNG, and gzip across zlib, libdeflate, and Zopfli; Zstandard, LZ4, XZ, bzip2,
-Brotli, Snappy framed, lzip, and `.lzma` streams and embedded asset containers;
-JPEG images via Brunsli; PNG and BMP/TGA/PGM/PPM rasters via MED and JPEG-LS;
+Brotli, Snappy framed, lzip, `.lzma`, lossless WebP, and lossless JPEG XL
+streams and embedded asset containers; JPEG images via Brunsli and JPEG XL
+`jBRD`; PNG and BMP/TGA/PGM/PPM rasters via MED, JPEG-LS, WebP, and JPEG XL;
 PCM WAVE and AIFF/AIFC audio via FLAC; TAR, ZIP/ZIP64, CPIO, ISO 9660, `.deb`,
-RPM, `.pak`, `.wad`, and `.pck` packages), removes duplicated content across files and inside containers, and
+RPM, `.pak`, `.wad`, `.pck`, and `ar`/`.lib` packages), removes duplicated content across files and inside containers, and
 picks the codec and filter pipeline that makes each solid block smallest
 within your time and memory limits. Every archive it writes is read back and
 checked before it is kept, and every file it extracts is checked against the
 digest stored for it.
 
-This manual covers Packer version 0.1.0 (MIT License).
+This manual covers Packer version 0.2.0 (MIT License).
 
 ## Contents
 
@@ -45,10 +46,13 @@ Windows.
 | `README.md`, `CHANGELOG.md` | overview and release history |
 
 Check the download against the published checksum before use, for example
-in PowerShell: `Get-FileHash packer-0.1.0-windows-x64.zip -Algorithm SHA256`,
-and compare it with the `.sha256` file published next to the zip.
+in PowerShell: `Get-FileHash packer-0.2.0-windows-x64.zip -Algorithm SHA256`
+(or `sha256sum packer-0.2.0-linux-x86_64.tar.gz` on Linux), and compare it with
+the `.sha256` file or `SHA256SUMS.txt` published next to the release archive.
 
-Requirements: Windows 10 or 11, 64-bit (x64). Packer uses every logical
+Requirements: Windows 10 or 11, 64-bit (x64, Tier 1 verified), or Linux x86-64
+(Tier 2, built and tested in CI on Ubuntu 24.04; `.tar.gz` bundles contain
+`packer` and, in the GUI bundle, `packer-gui`). Packer uses every logical
 processor by default and as much memory as its profile allows.
 
 **Where settings live.** With `portable.txt` beside the executables,
