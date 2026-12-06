@@ -99,9 +99,10 @@ cmake -DBUILD_DIR=build/win-release -DSOURCE_DIR=. -P scripts/package.cmake
 ```
 
 writes `dist/packer-<version>-windows-x64.zip` and its `.sha256` file
-(`-DDIST_DIR=<dir>` chooses another folder; `-DPKG_FORMAT=tar.gz` and
-`-DPKG_SUFFIX=<platform>` produce deterministic UTC `.tar.gz` release bundles
-on Linux, as used by `.github/workflows/release.yml`). Each package holds the
+(`-DDIST_DIR=<dir>` chooses another folder; on Linux it defaults to
+deterministic UTC `.tar.gz` as `dist/packer-<version>-linux-x64[<suffix>].tar.gz`,
+with optional `-DPKG_SUFFIX=<str>` and `-DPKG_FORMAT=zip|tar.gz`, as used by
+`.github/workflows/release.yml`). Each package holds the
 built executables (`packer` and, when built, `packer-gui`), `LICENSE`,
 `THIRD_PARTY_NOTICES.txt`, the SPDX 2.3 SBOM `sbom.spdx.json`,
 `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`. Packaging the

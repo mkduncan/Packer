@@ -49,9 +49,9 @@ CHANGELOG.md becomes `[x.y.z] - <date>`.
 3. **Linux x86-64 (Tier 2):** builds `linux-gui` and `linux-static-core`
    (`Ubuntu 24.04`, GCC 14), runs both full test tiers (`linux-gui-full`,
    `linux-static-core-full`) and `scripts/verify-static.sh`, and packages
-   `packer-<version>-linux-x86_64.tar.gz` and
-   `packer-<version>-linux-x86_64-static-core.tar.gz` with `.sha256` files and
-   SPDX 2.3 SBOMs.
+   `packer-<version>-linux-x64.tar.gz` and
+   `packer-<version>-linux-x64-static.tar.gz` with `.sha256` files and
+   SPDX 2.3 SBOMs (`sbom-linux-x64.spdx.json`, `sbom-linux-x64-static.spdx.json`).
 4. **Release publication:** publishes a GitHub Release with notes extracted from
    `CHANGELOG.md` and attaches all release bundles, `.sha256` files, standalone
    `THIRD_PARTY_NOTICES.txt`, per-platform SPDX 2.3 SBOMs, and combined

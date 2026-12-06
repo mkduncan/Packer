@@ -277,8 +277,9 @@ cmake --preset linux-static-core && cmake --build --preset linux-static-core && 
 # CLI + desktop GUI (with offscreen GUI smoke test)
 cmake --preset linux-gui && cmake --build --preset linux-gui && ctest --preset linux-gui-full
 
-# Deterministic release tarball (.tar.gz + .sha256)
-cmake -DBUILD_DIR=build/linux-gui -DSOURCE_DIR=. -DPKG_SUFFIX=linux-x86_64 -DPKG_FORMAT=tar.gz -P scripts/package.cmake
+# Deterministic release tarball (.tar.gz + .sha256, defaults to tar.gz on Linux)
+cmake -DBUILD_DIR=build/linux-gui -DSOURCE_DIR=. -P scripts/package.cmake
+cmake -DBUILD_DIR=build/linux-static-core -DSOURCE_DIR=. -DPKG_SUFFIX=-static -P scripts/package.cmake
 ```
 
 See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsan`), coverage (`win-coverage`), static analysis (`win-analyze`), libFuzzer (`scripts/fuzz.ps1`), and offline builds.

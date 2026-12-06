@@ -47,7 +47,7 @@ Windows.
 
 Check the download against the published checksum before use, for example
 in PowerShell: `Get-FileHash packer-0.2.0-windows-x64.zip -Algorithm SHA256`
-(or `sha256sum packer-0.2.0-linux-x86_64.tar.gz` on Linux), and compare it with
+(or `sha256sum packer-0.2.0-linux-x64.tar.gz` on Linux), and compare it with
 the `.sha256` file or `SHA256SUMS.txt` published next to the release archive.
 
 Requirements: Windows 10 or 11, 64-bit (x64, Tier 1 verified), or Linux x86-64
