@@ -2,22 +2,57 @@
 .SYNOPSIS
   Checks (or with -Fix, applies) clang-format across all first-party C/C++
   sources under src/, tests/, and fuzz/ using the repository's .clang-format.
+  Enforces the pinned clang-format version (default 22.1.3) so formatting
+  never drifts across toolchains or CI runner updates.
 #>
 param(
-    [switch]$Fix
+    [switch]$Fix,
+    [string]$ExpectedVersion = "22.1.3"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
-    $cf = (Get-Command clang-format -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
-    if (-not $cf) {
-        $resolved = & cmd /c "`"$root\scripts\msvc-env.cmd`" where clang-format" 2>$null
-        $cf = ($resolved | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1)
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    if ($env:PACKER_CLANG_FORMAT -and (Test-Path -LiteralPath $env:PACKER_CLANG_FORMAT)) {
+        $candidates.Add($env:PACKER_CLANG_FORMAT)
     }
-    if (-not $cf) { throw "clang-format not found on PATH or via scripts/msvc-env.cmd" }
+    $msvcWhere = & cmd /c "`"$root\scripts\msvc-env.cmd`" where clang-format" 2>$null
+    foreach ($p in $msvcWhere) {
+        if ($p -and (Test-Path -LiteralPath $p) -and -not $candidates.Contains($p)) {
+            $candidates.Add($p)
+        }
+    }
+    foreach ($cmd in (Get-Command clang-format -All -ErrorAction SilentlyContinue)) {
+        if ($cmd.Source -and (Test-Path -LiteralPath $cmd.Source) -and -not $candidates.Contains($cmd.Source)) {
+            $candidates.Add($cmd.Source)
+        }
+    }
+    if ($candidates.Count -eq 0) {
+        throw "clang-format $ExpectedVersion not found on PATH or via scripts/msvc-env.cmd"
+    }
+
+    $cf = $null
+    $cfVerText = $null
+    $foundVersions = @()
+    foreach ($cand in $candidates) {
+        $verOut = (& $cand --version 2>$null) -join " "
+        $verNum = if ($verOut -match 'clang-format version ([0-9]+\.[0-9]+\.[0-9]+)') { $Matches[1] } else { "unknown" }
+        $foundVersions += "$verNum ($cand)"
+        if (-not $ExpectedVersion -or $verNum -eq $ExpectedVersion) {
+            $cf = $cand
+            $cfVerText = $verOut
+            break
+        }
+    }
+    if (-not $cf) {
+        throw ("clang-format $ExpectedVersion is required to match CI, but found: " +
+               ($foundVersions -join "; ") +
+               ". Install Visual Studio LLVM $ExpectedVersion or run: python -m pip install clang-format==$ExpectedVersion")
+    }
+
     Write-Host "Using: $cf"
-    & $cf --version
+    Write-Host $cfVerText
 
     $files = @(Get-ChildItem -Path src, tests, fuzz -Recurse -File -Include *.cpp, *.hpp, *.c, *.h |
                Sort-Object FullName |

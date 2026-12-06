@@ -21,7 +21,7 @@ All 29 third-party dependencies (28 shipped plus test-only GoogleTest) are pinne
 ## Engineering Standards
 
 - **Zero warnings**: first-party code builds with `/W4 /WX` (MSVC / clang-cl) and `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror` (GCC / Clang).
-- **Formatting**: follow [.clang-format](.clang-format) and [.editorconfig](.editorconfig). Bulk reformat commits are listed in [.git-blame-ignore-revs](.git-blame-ignore-revs); configure local blame with `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
+- **Formatting**: follow [.clang-format](.clang-format) and [.editorconfig](.editorconfig) using pinned **`clang-format` 22.1.3** (`pwsh -NoProfile -File scripts/check-format.ps1`, or `-Fix` to apply; install via Visual Studio LLVM 22.1.3 or `python -m pip install clang-format==22.1.3`). Bulk reformat commits are listed in [.git-blame-ignore-revs](.git-blame-ignore-revs); configure local blame with `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
 - **Static linkage**: do not add dynamic runtime dependencies or unpinned libraries. Run `scripts/verify-static.ps1` and `scripts/verify-hardening.ps1` after changing dependencies or build flags.
 - **Bit-exact defaults**: any new codec, block filter, or stream transform must verify its inverse against the original bytes before committing to an archive, register permanent method IDs in [docs/format/methods.md](docs/format/methods.md), and add known-answer vectors to `packer selftest`.
 - **Format compatibility**: never modify `tests/reference-archives/format-1.0` or `format-1.1` archives or existing known-answer vectors; every change must continue to pass `fast.Compat.ReferenceArchivesRestoreBitExactly`.

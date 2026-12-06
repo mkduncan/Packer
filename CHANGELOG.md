@@ -11,8 +11,14 @@ the archive format is versioned independently (docs/format/).
 - `fast.Engine.DeterministicArchiveBytesRepeatIdenticallyAcrossManyRuns` and
   `fast.Bench.AblationDeterministicSizesRepeatAndDedupShrinksDuplicateInput`
   unit tests guarding repeated deterministic creation and ablation sizing.
-- `scripts/check-format.ps1` and a `clang-format` enforcement job (`format`)
-  in `.github/workflows/ci.yml`.
+- `scripts/check-format.ps1` (pinned to `clang-format 22.1.3`) and a
+  `clang-format` enforcement job (`format`) in `.github/workflows/ci.yml`.
+- `win-coverage` (clang-cl Debug + source-based coverage) job in
+  `.github/workflows/ci.yml`, guarding Debug clang-cl codec execution
+  (including `full.RoundTrip.Codec.bsc`) and uploading `build/coverage.txt`.
+- Pinned all GitHub Actions in `.github/workflows/` to Node-24-native commit
+  SHAs (`checkout` v7.0.1, `cache` v6.1.0, `upload-artifact` v7.0.2,
+  `download-artifact` v8.0.2), removing the Node 20 deprecation workaround.
 - Expanded `scripts/check-docs-counts.py` to guard headline test counts,
   `packer selftest` results, code coverage figures, benchmark headline tables,
   and full `packer --help` / `<command> --help` / `docs/cli.md` option parity.
