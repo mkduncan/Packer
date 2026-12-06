@@ -29,11 +29,21 @@ namespace {
 
 std::string random_suffix() {
     static std::atomic<std::uint64_t> counter{0};
-    std::random_device rd;
-    const std::uint64_t r =
-        (static_cast<std::uint64_t>(rd()) << 32) ^ rd() ^
-        static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
+    std::uint64_t ent = 0;
+    try {
+        std::random_device rd;
+        ent = (static_cast<std::uint64_t>(rd()) << 32) ^ rd();
+    } catch (...) {
+        // Under tight memory caps on Windows, BCryptGenRandom inside std::random_device
+        // can fail; temporary files are opened exclusively with retry, so fall back to
+        // monotonic time and an atomic counter mixed with splitmix64.
+    }
+    std::uint64_t r =
+        ent ^ static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
         (counter.fetch_add(1) * 0x9E3779B97F4A7C15ULL);
+    r = (r ^ (r >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    r = (r ^ (r >> 27)) * 0x94D049BB133111EBULL;
+    r ^= r >> 31;
     static constexpr char hex[] = "0123456789abcdef";
     std::string s;
     for (int i = 0; i < 12; ++i)

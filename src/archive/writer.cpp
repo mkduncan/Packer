@@ -4,6 +4,7 @@
 #include "core/build_info.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <random>
 
 namespace packer::archive {
@@ -45,11 +46,16 @@ Result<ArchiveWriter> ArchiveWriter::create(const std::filesystem::path& path, W
         if (options.deterministic)
             return make_error(ErrorCode::invalid_argument,
                               "deterministic archives require a derived identifier");
-        std::random_device rd; // cryptographic source on all supported platforms
-        for (std::size_t i = 0; i < 16; i += 4) {
-            const std::uint32_t v = rd();
-            for (std::size_t k = 0; k < 4; ++k)
-                w.header_.uuid[i + k] = static_cast<std::uint8_t>(v >> (8 * k));
+        try {
+            std::random_device rd; // cryptographic source on all supported platforms
+            for (std::size_t i = 0; i < 16; i += 4) {
+                const std::uint32_t v = rd();
+                for (std::size_t k = 0; k < 4; ++k)
+                    w.header_.uuid[i + k] = static_cast<std::uint8_t>(v >> (8 * k));
+            }
+        } catch (const std::exception& e) {
+            return make_error(ErrorCode::resource_limit,
+                              std::string("random source unavailable: ") + e.what());
         }
     }
     Bytes key_record;

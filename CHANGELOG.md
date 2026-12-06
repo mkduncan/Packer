@@ -73,6 +73,12 @@ the archive format is versioned independently (docs/format/).
   and moved open-ended randomized fuzzing (300 s/target) to a weekly /
   manual workflow (`.github/workflows/fuzz.yml`) that always uploads
   `fuzz-artifacts/` (`D-0089`).
+- Handled `std::random_device` failures under tight Windows memory caps in
+  temporary-file suffix generation (`src/filesystem/file.cpp`, falling back to
+  monotonic time + splitmix64 counter with exclusive file creation) and
+  non-deterministic archive UUID creation (`src/archive/writer.cpp`, returning
+  `resource_limit` / exit 5 instead of exit 6), and fixed unsigned `size_t`
+  subtraction underflow in `tests/unit/test_leaks.cpp`.
 - Replaced pre-public commit hash references and dangling internal spec
   references across `docs/`, added stable HTML anchors for every `D-NNNN`
   entry in `docs/decision-log.md` and `L-NNN` entry in
