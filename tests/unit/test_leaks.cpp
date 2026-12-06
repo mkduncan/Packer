@@ -9,6 +9,7 @@
 #include "fault_support.hpp"
 
 #include <crtdbg.h>
+#include <cstddef>
 
 using namespace packer;
 using namespace packer::engine;
@@ -69,12 +70,16 @@ TEST(Leaks, RepeatedJobsLeaveNoAllocationBehind) {
     for (int i = 0; i < 3; ++i)
         round(t);
     _CrtMemCheckpoint(&after);
-    if (_CrtMemDifference(&diff, &before, &after)) {
+    const auto leaked_blocks = static_cast<std::ptrdiff_t>(after.lCounts[_NORMAL_BLOCK]) -
+                               static_cast<std::ptrdiff_t>(before.lCounts[_NORMAL_BLOCK]);
+    const auto leaked_bytes = static_cast<std::ptrdiff_t>(after.lSizes[_NORMAL_BLOCK]) -
+                              static_cast<std::ptrdiff_t>(before.lSizes[_NORMAL_BLOCK]);
+    if ((leaked_blocks > 0 || leaked_bytes > 0) && _CrtMemDifference(&diff, &before, &after)) {
         _CrtMemDumpStatistics(&diff);
         _CrtMemDumpAllObjectsSince(&before);
     }
-    RecordProperty("leaked_blocks", static_cast<int>(diff.lCounts[_NORMAL_BLOCK]));
-    RecordProperty("leaked_bytes", static_cast<int>(diff.lSizes[_NORMAL_BLOCK]));
-    EXPECT_LE(diff.lCounts[_NORMAL_BLOCK], 0) << "allocations left behind by 3 rounds of jobs";
-    EXPECT_LE(diff.lSizes[_NORMAL_BLOCK], 0);
+    RecordProperty("leaked_blocks", static_cast<int>(leaked_blocks));
+    RecordProperty("leaked_bytes", static_cast<int>(leaked_bytes));
+    EXPECT_LE(leaked_blocks, 0) << "allocations left behind by 3 rounds of jobs";
+    EXPECT_LE(leaked_bytes, 0);
 }
