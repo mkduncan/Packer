@@ -1,7 +1,9 @@
 # Static-link validation report
 
-Section 4 and Section 34 ("static-link verification passes against the
-platform allowlist for every release artifact"). Produced on 2026-12-05
+Static-link and hardening verification report (see
+[docs/feature-coverage-matrix.md](../feature-coverage-matrix.md), "static-link
+verification passes against the platform allowlist for every release artifact").
+Produced on 2026-12-05
 (`0.2.0`) from `win-release` (clang-cl 22.1.3 with lld-link and llvm-lib,
 ThinLTO with `-O3` code generation, C++23, permissive distribution; D-0070)
 with:

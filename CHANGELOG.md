@@ -42,6 +42,10 @@ the archive format is versioned independently (docs/format/).
   formatting in `docs/benchmarks.md`.
 - Added `--no-security`, `--no-alt-streams`, and `--atime` to `packer analyze --help`
   to match `cmd_analyze` and `docs/cli.md`.
+- Updated the stale `stream-recompress` status string in
+  `src/analysis/identify.cpp` to reflect the ten available format-specific
+  stream rebuilders rather than reporting `"not implemented"`, with expanded
+  coverage in `fast.Identify.*`.
 - Replaced `sleep_for` polling loops and wall-clock deadline tests in
   `tests/unit/` with condition-variable pause synchronization (`Progress::wait_paused`,
   `Model::wait_job_paused`), latches, and injectable fake clocks (`D-0089`).
@@ -164,8 +168,8 @@ deduplication, and adaptive per-block compression.
 - Phase 3: Zstandard codec (levels -7..22, window and long-distance
   parameters, decode-memory accounting); engine jobs for creation (scan with
   metadata capture: timestamps, attributes, security descriptors, alternate
-  streams, sparse ranges, links, hard links), extraction (Section 19.1 safety
-  policies, verified atomic per-file writes, metadata restore, dry run,
+  streams, sparse ranges, links, hard links), extraction (safety
+  policies in `docs/threat-model.md`, verified atomic per-file writes, metadata restore, dry run,
   selective extraction), and verification; CLI `create`, `extract`, `list`,
   `verify` with progress output and JSON reports; desktop GUI `packer-gui`
   (SDL3 + Dear ImGui) with input selection and totals, profile/codec/parameter
@@ -186,8 +190,8 @@ deduplication, and adaptive per-block compression.
 
 - Phase 5: content identification of over 80 formats with structural
   validators, entropy, compressibility, risk, and recommended transforms
-  (src/analysis); adaptive per-block optimizer in the ten stages of Section
-  13.1 with seven objectives, hard resource limits (decoder memory,
+  (src/analysis); adaptive per-block optimizer in ten evaluation stages
+  (`docs/optimizer.md`) with seven objectives, hard resource limits (decoder memory,
   dictionary, task and total memory, temporary storage, hard time limit,
   required size target, minimum savings), soft deadlines, content lanes, and
   format rules (D-0022, docs/optimizer.md); decision records
@@ -201,7 +205,7 @@ deduplication, and adaptive per-block compression.
   family; D-0026); `deflate-rebuild` stream transform reproducing DEFLATE
   bodies in gzip, ZIP, PNG, and zlib streams bit-exactly (D-0027); JPEG
   repacking with Brunsli (`jpeg-brunsli`, D-0028, D-0029); GUI
-  Transformations panel with the Section 15.4 coverage table (D-0031);
+  Transformations panel with the transformation coverage table (D-0031);
   preflate and libjxl evaluated and not integrated (D-0030, L-016).
 - Phase 7: typed transformation graph with cycle rejection and resource
   accounting (D-0032); `container-split` for TAR members and stored ZIP
@@ -288,24 +292,24 @@ deduplication, and adaptive per-block compression.
   (`<name N>`, `'<name>'`, `<path>`), and the GUI's "Include file and
   folder names" setting (`reports.include_file_names`) applies the same to
   exported reports; docs/threat-model.md (D-0049).
-- Phase 11 (crash recovery, Section 31.7): `create` and `extract` remove the
+- Phase 11 (crash recovery, `docs/threat-model.md`): `create` and `extract` remove the
   temporary files a killed earlier run left for their outputs and report
   them (CLI note, JSON `leftovers`, GUI message); one still in use is kept
   and reported. `packer_testtool kill` and `complete`, and
   `full.Cli.KilledRunsLeaveNoIncompleteOutput`.
-- Phase 11 (Section 18): reference archives tests/reference-archives/format-1.0
+- Phase 11 (`docs/format/compatibility.md`): reference archives tests/reference-archives/format-1.0
   (38 archives covering every method, structure variant, and built-in
   profile) restored bit-exactly by `fast.Compat.ReferenceArchivesRestoreBitExactly`;
   scripts/make-reference-archives.ps1; docs/format/compatibility.md (version
   mapping, decoders, compatibility matrix, library upgrade rule, extract-only
   evaluation, D-0050).
-- Phase 11 (Section 31.7, D-0051): fault-injection tests for a full volume,
+- Phase 11 (`D-0051`): fault-injection tests for a full volume,
   read errors, and denied permissions during creation, extraction, and
   verification (`fast.Fault.*`), using a test hook in the file layer; a
   multi-thread stress test of concurrent jobs on 1 to 64 threads
   (`full.Stress.ConcurrentJobsOnManyThreadsAgreeWithOneThread`); a
   corruption sweep that flips every bit position of an archive once.
-- Phase 11 (Section 31.7, D-0051, D-0052): leak detection with the debug CRT
+- Phase 11 (`D-0051`, `D-0052`): leak detection with the debug CRT
   heap (`full.Leaks.RepeatedJobsLeaveNoAllocationBehind`); a processor-path
   and DEFLATE differential test (`full.SimdPaths.EveryProcessorPathGivesTheSameResults`:
   every BLAKE3 implementation against the upstream vectors, libdeflate's
@@ -313,14 +317,14 @@ deduplication, and adaptive per-block compression.
   (archives of two builds compared), scripts/coverage.ps1 (first-party
   coverage), the `win-analyze` preset (MSVC `/analyze`), and the UBSan
   ignorelist cmake/ubsan-ignorelist.txt (L-030).
-- Phase 12 (Sections 24.3, 35, D-0053): the release package contains an SPDX
+- Phase 12 (`D-0053`): the release package contains an SPDX
   2.3 software bill of materials (`sbom.spdx.json`: every bundled library's
   version, pinned source archive, SHA-256, license, and package URL,
   generated from dependencies/manifest.cmake by cmake/PackerSbom.cmake) and
   the user manual (docs/user-manual.md); `full.Package.PortablePackageIsCompleteAndReproducible`
   packages a build twice and requires identical zips, the complete file
   list, and an SBOM that names every library of the notices.
-- Phase 12 (Sections 24.3, 27, 35, D-0054): prepared, disabled code signing
+- Phase 12 (`D-0054`): prepared, disabled code signing
   (scripts/sign.ps1, `scripts/build.ps1 -Sign`, CI steps gated on a
   repository variable); docs/release.md (release checklist,
   reproducibility, signing); scripts/compare-builds.py (two build trees

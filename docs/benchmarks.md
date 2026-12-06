@@ -1,6 +1,6 @@
 # Benchmarks
 
-Section 23. Two facilities measure Packer:
+Two facilities measure Packer (see also [docs/cli.md](cli.md)):
 
 - `packer bench` (D-0042), inside the application and the GUI Benchmark
   panel: codecs with parameters, complete profiles, and ablation of
@@ -350,15 +350,15 @@ Balanced chooses zstd level 9 for text by its
 objective (32 MiB of text: 6,834,269 bytes in 2.8 s, against 5,698,116 in
 27.0 s with `xz -6`).
 
-## Phase 10 changes measured (historical, 2026-11-22, commits `5742f1c` vs. `7cfb3cd`)
+## Phase 10 changes measured (historical, 2026-11-22, pre-0.1.0 before/after D-0046)
 
-`5742f1c` is the last commit before the Phase 10 throughput work (D-0046);
-`7cfb3cd` includes it and D-0047. Both pre-0.1.0 builds ran together in the
+The `before` build is the last pre-0.1.0 revision before the Phase 10 throughput work (D-0046);
+the `after` build includes D-0046 and D-0047. Both pre-0.1.0 builds ran together in the
 same interleaved rounds (`--packer-baseline`, separate from the 0.2.0 Results
 tables above), and each pair of rows produced the same archive bytes and
 restored bit-exactly.
 
-| Corpus | Profile | Archive bytes (both builds) | Compress s, 5742f1c | Compress s, 7cfb3cd | Change | CPU s, 5742f1c | CPU s, 7cfb3cd | Extract s, 5742f1c | Extract s, 7cfb3cd | Change | Bit-exact |
+| Corpus | Profile | Archive bytes (both builds) | Compress s, before | Compress s, after | Change | CPU s, before | CPU s, after | Extract s, before | Extract s, after | Change | Bit-exact |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | binaries | Balanced | 7,632,715 | 1.51 (0.12) | 0.99 (0.21) | -34% | 1.40 | 0.91 | 0.11 (0.02) | 0.11 (0.01) | -6% | yes |
 | binaries | Fast Extraction | 11,789,945 | 2.64 (0.44) | 1.86 (0.35) | -29% | 4.56 | 6.19 | 0.07 (0.01) | 0.07 (0.01) | -2% | yes |
@@ -399,10 +399,10 @@ restored bit-exactly.
   where process start-up is a large part of the time and the differences
   are within the spread of the runs.
 
-## Extracting many small files (historical breakdown at `a58b148`, 2026-11-22)
+## Extracting many small files (historical pre-0.1.0 breakdown, 2026-11-22)
 
 L-008 records why `sources` extracts slower than the baselines. The per-stage
-breakdown below comes from an instrumented build of `a58b148` (when the
+breakdown below comes from an instrumented pre-0.1.0 build (2026-11-22, when the
 `sources` corpus held 2,239 files; in 0.2.0 it holds 2,319 files and extracts
 in 6.78-9.80 s in the Results table above) with temporary stage timers around
 the creation and commit of each output file (removed afterwards). It extracted
@@ -417,7 +417,7 @@ the `sources` corpus's Balanced archive twice on this host:
 | Decode and check | 0.127 | 0.107 |
 | Extraction, wall time | 5.61 | 6.26 |
 
-The same 2,239 files (at `a58b148`) written by a Python program through the same
+The same 2,239 files (from that 2026-11-22 snapshot) written by a Python program through the same
 Win32 calls, without Packer:
 
 | Mode | Create s | Write s | Close s | Rename s | Total s |

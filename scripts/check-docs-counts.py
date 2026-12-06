@@ -317,29 +317,128 @@ def check_cli_help_parity(root: Path, packer: Path, help_text: str) -> list[str]
     return errors
 
 
+def all_markdown_files(root: Path) -> list[Path]:
+    return [
+        f
+        for f in [
+            root / "README.md",
+            root / "CONTRIBUTING.md",
+            root / "SECURITY.md",
+            root / "CHANGELOG.md",
+        ]
+        + sorted((root / "docs").rglob("*.md"))
+        if f.exists()
+    ]
+
+
 def check_links(root: Path) -> list[str]:
     errors = []
-    files = [
-        root / "README.md",
-        root / "CONTRIBUTING.md",
-        root / "SECURITY.md",
-        root / "CHANGELOG.md",
-    ] + sorted((root / "docs").rglob("*.md"))
     link_re = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
-    for f in files:
-        if not f.exists():
-            continue
+    # Collect explicit HTML anchors (<a id="..."></a>) per file for fragment verification.
+    anchors_by_file: dict[Path, set[str]] = {}
+    for f in all_markdown_files(root):
+        txt = f.read_text(encoding="utf-8")
+        anchors_by_file[f.resolve()] = set(re.findall(r'<a\s+id="([^"]+)"\s*>\s*</a>', txt))
+
+    for f in all_markdown_files(root):
         for idx, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
             for m in link_re.finditer(line):
                 target = m.group(1).strip()
                 if target.startswith(("http://", "https://", "mailto:", "#")):
                     continue
-                path_part = target.split("#", 1)[0]
+                if "#" in target:
+                    path_part, frag = target.split("#", 1)
+                else:
+                    path_part, frag = target, ""
                 if not path_part:
                     continue
                 resolved = (f.parent / path_part).resolve()
                 if not resolved.exists():
                     errors.append(f"{f.relative_to(root)}:{idx}: broken relative link '{target}'")
+                elif frag and re.fullmatch(r"(?:d-\d{4}|l-\d{3})", frag):
+                    if frag not in anchors_by_file.get(resolved, set()):
+                        errors.append(f"{f.relative_to(root)}:{idx}: missing anchor '#{frag}' in '{path_part}'")
+    return errors
+
+
+def check_anchors(root: Path) -> list[str]:
+    errors = []
+    dlog = root / "docs" / "decision-log.md"
+    if dlog.exists():
+        lines = dlog.read_text(encoding="utf-8").splitlines()
+        for idx, line in enumerate(lines):
+            m = re.match(r"^## (D-\d{4})\b", line)
+            if m:
+                want = f'<a id="{m.group(1).lower()}"></a>'
+                prev = lines[idx - 1].strip() if idx > 0 else ""
+                if prev != want:
+                    errors.append(f"docs/decision-log.md:{idx + 1}: missing anchor '{want}' above heading '{line}'")
+    klim = root / "docs" / "known-limitations.md"
+    if klim.exists():
+        for idx, line in enumerate(klim.read_text(encoding="utf-8").splitlines(), 1):
+            m = re.match(r"^\|\s*(?:<a id=\"([^\"]+)\"></a>)?(L-\d{3})\s*\|", line)
+            if m:
+                want_id = m.group(2).lower()
+                if m.group(1) != want_id:
+                    errors.append(f"docs/known-limitations.md:{idx}: missing anchor '<a id=\"{want_id}\"></a>' for {m.group(2)}")
+    return errors
+
+
+def check_dangling_spec_refs(root: Path) -> list[str]:
+    errors = []
+    pat = re.compile(r"\b(Sections?\s+\d+(?:\.\d+)?(?:\s*,\s*\d+(?:\.\d+)?)*|Q-2)\b", re.M)
+    for f in all_markdown_files(root):
+        if f.name == "format-v1.md":
+            continue
+        txt = f.read_text(encoding="utf-8")
+        for m in pat.finditer(txt):
+            before = txt[max(0, m.start() - 35):m.start()]
+            if "format-v1.md" in before:
+                continue
+            line_no = txt[:m.start()].count("\n") + 1
+            tok = re.sub(r"\s+", " ", m.group(0))
+            errors.append(f"{f.relative_to(root)}:{line_no}: dangling internal specification reference '{tok}'")
+    return errors
+
+
+def check_commit_hashes(root: Path) -> list[str]:
+    if not (root / ".git").exists():
+        return []
+    sh = subprocess.run(["git", "-C", str(root), "rev-parse", "--is-shallow-repository"],
+                        capture_output=True, text=True)
+    if sh.returncode != 0 or sh.stdout.strip() == "true":
+        return []
+    # Collect upstream dependency commit hashes pinned in dependencies/manifest.cmake.
+    manifest_txt = (root / "dependencies" / "manifest.cmake").read_text(encoding="utf-8")
+    upstream_hex = set()
+    for m in re.finditer(r"\b([0-9a-f]{7,40})\b", manifest_txt):
+        tok = m.group(1)
+        upstream_hex.add(tok[:7])
+        upstream_hex.add(tok)
+
+    errors = []
+    # Match 7-char short git commit hashes (containing both digit and hex letter a-f).
+    short_hash_re = re.compile(r"(?<![0-9a-fA-F/._-])([0-9a-f]{7})(?![0-9a-fA-F])")
+    checked_cache: dict[str, bool] = {}
+    for f in all_markdown_files(root):
+        for idx, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            for m in short_hash_re.finditer(line):
+                h = m.group(1)
+                if h == "ed25519" or h in upstream_hex:
+                    continue
+                if not (any(c.isdigit() for c in h) and any(c in "abcdef" for c in h)):
+                    continue
+                # Skip explicit SHA-256 prefixes (e.g. `1234567...`) or URLs.
+                after = line[m.end():m.end() + 3]
+                before = line[max(0, m.start() - 30):m.start()]
+                if after == "..." or "http://" in before or "https://" in before:
+                    continue
+                if h not in checked_cache:
+                    r = subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"{h}^{{commit}}"],
+                                       capture_output=True)
+                    checked_cache[h] = (r.returncode == 0)
+                if not checked_cache[h]:
+                    errors.append(f"{f.relative_to(root)}:{idx}: cited commit hash '{h}' not found in git history")
     return errors
 
 
@@ -369,10 +468,10 @@ def check_docs(root: Path, derived: dict, packer_path: Path | None) -> list[str]
     # 1. docs/formats.md header and row count
     formats_md = root / "docs" / "formats.md"
     ftxt = formats_md.read_text(encoding="utf-8")
-    fm = re.search(r"Identification \(Section 8\) reports (\d+) formats\.", ftxt)
+    fm = re.search(r"Content identification \(\[docs/optimizer\.md\]\(optimizer\.md\)\) reports (\d+) formats\.", ftxt)
     row_count = len(re.findall(r"^\| `[^`]+` \|", ftxt, re.M))
     if not fm:
-        errors.append("docs/formats.md: missing 'Identification (Section 8) reports N formats.' header")
+        errors.append("docs/formats.md: missing 'Content identification ([docs/optimizer.md](optimizer.md)) reports N formats.' header")
     else:
         hdr_n = int(fm.group(1))
         if hdr_n != row_count:
@@ -539,8 +638,11 @@ def check_docs(root: Path, derived: dict, packer_path: Path | None) -> list[str]
     if live and packer_path is not None:
         errors.extend(check_cli_help_parity(root, packer_path, live["help_text"]))
 
-    # 10. All relative Markdown links
+    # 10. All relative Markdown links, D-/L- anchors, dangling spec refs, and cited commit hashes
     errors.extend(check_links(root))
+    errors.extend(check_anchors(root))
+    errors.extend(check_dangling_spec_refs(root))
+    errors.extend(check_commit_hashes(root))
     return errors
 
 

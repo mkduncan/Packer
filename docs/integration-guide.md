@@ -161,8 +161,8 @@ Implement `packer::StreamTransform` (src/registry/method.hpp): `forward`
 returns the parts to store and the reconstruction parameters, or nothing
 when the input is not suitable; `inverse` must reproduce the original bytes
 exactly, and the engine verifies that before it stores the transformed form
-(Section 2.6). A transform that depends on a particular encoder's exact
-output is a pinned encoder (Section 2.8, as zlib is for DEFLATE): its
+([docs/format/methods.md](format/methods.md)). A transform that depends on a particular encoder's exact
+output is a pinned encoder ([docs/format/compatibility.md](format/compatibility.md), as zlib is for DEFLATE): its
 library version is part of the method. Register it with `add_transform`,
 add a known-answer vector to selftest_transform_vectors.inc, extend the
 `transform` fuzz target's inputs (fuzz/transform_input.hpp), and add the
@@ -177,8 +177,8 @@ panel (src/gui/model.cpp).
 - A new profile setting is added to `config::Profile`, its JSON reading,
   writing, and validation in src/config/profile.cpp (with a schema-version
   migration when it changes meaning), docs/profiles.md, and the GUI panel
-  that edits it. Section 15 requires every capability to be reachable from
-  the GUI as well as the CLI.
+  that edits it. Every capability must be reachable from
+  the GUI as well as the CLI ([docs/feature-coverage-matrix.md](feature-coverage-matrix.md)).
 - The GUI's state lives in src/gui/model.cpp (tested without a window by
   `fast.GuiModel.*`); src/gui/views.cpp only draws it.
 

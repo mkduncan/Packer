@@ -1,7 +1,6 @@
 # Profiles
 
-A profile is a JSON document that holds every setting of a compression job
-(Section 14). Seven profiles are built in: Quick, Balanced, Maximum,
+A profile is a JSON document that holds every setting of a compression job. Seven profiles are built in: Quick, Balanced, Maximum,
 Extreme, Archive Preservation, Fast Extraction, and Custom. They are created
 from the registry, so they name only methods this build contains. User
 profiles live in `<config-dir>/profiles/*.json`. The CLI and the GUI share
@@ -71,7 +70,7 @@ Files with a newer version are refused (D-0015).
 | `solid.block_mib` | 1-4095 | 32 | maximum solid block size |
 | `solid.group_by_type` | bool | true | separate blocks for text, executables, object files and static libraries, compressed, and other binary data |
 | `verification.post_write_archive_verification` | bool | true | re-read and verify the archive after writing; verification before commit is unconditional |
-| `verification.redundant_index` | bool | true | write a second copy of the index before the trailer, used when the first is damaged (format Section 12); false saves the index's size again (D-0063) |
+| `verification.redundant_index` | bool | true | write a second copy of the index before the trailer, used when the first is damaged ([format-v1.md](format/format-v1.md) Section 12); false saves the index's size again (D-0063) |
 | `format_rules` | array | [] | `{"pattern", "action", "priority"}` (D-0041). Patterns: a file-name glob (`*.log`), `path:<glob>` (path in the archive), `dir:<glob>` (a directory and everything below it), `type:<format, category, or group>`, `mime:<glob>`. Actions by aspect: `exclude`, `include` (inclusion; name, path, and directory patterns only); `auto`, `store`, `codec:<key>` (method); `no_transforms`, `depth:<n>` (nested processing, 0-99 levels); `solid:<name>` (solid group). `priority` -1000..1000 (default 0, written only when set): rules are evaluated by priority, then in list order, and the first matching rule of each aspect applies; the others are overridden (`packer rules` explains) |
 | `format_rules_from` | string | absent | a profile (built-in or user) whose rules follow this profile's own, recursively; jobs and `packer rules` use the combined list, saved and exported profiles keep their own |
 

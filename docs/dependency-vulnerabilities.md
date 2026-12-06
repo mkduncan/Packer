@@ -1,7 +1,7 @@
 # Dependency vulnerability tracking
 
-Section 24.3: published vulnerabilities are tracked for every library Packer
-ships, and this file documents how a dependency is updated. Versions and
+Published vulnerabilities are tracked for every library Packer
+ships (see also [docs/threat-model.md](threat-model.md) and [docs/dependency-audit.md](dependency-audit.md)), and this file documents how a dependency is updated. Versions and
 archive hashes are pinned in dependencies/manifest.cmake (the lockfile); the
 SBOM in each release package lists the same versions.
 
@@ -20,7 +20,7 @@ during the same review and were not re-read.
 | Snappy 1.3.1 | `RawCompress`, `RawUncompress`, `GetUncompressedLength` | none known; 1.2.2 had the decompressor uint32_t overflow fixed in 1.3.0* | - | - | **updated from 1.2.2 (D-0055)** |
 | libbsc 3.4.1 | block compress/decompress, no OpenMP | none known; 3.3.12 had the QLFC signed overflow, one-byte-block out-of-bounds read, and truncated-archive detection fixed in 3.4.1* | - | - | **updated from 3.3.12 (D-0055)**; unaligned accesses now go through memcpy, so the UBSan exclusion was removed |
 | liblzma (XZ Utils) 5.8.4 | `lzma_raw_buffer_encode`, `lzma_raw_buffer_decode`, `lzma_properties_*` | none known; 5.8.1 had CVE-2026-34743* (`lzma_index_append`, fixed 5.8.3), GHSA-5qpq-xqfv-j9pg* (`.lzma`/lzip/auto/microlzma decoders after an allocation failure, fixed 5.8.4), and the threaded-decoder progress synchronization* (5.8.4), none reachable from these functions | - | - | **updated from 5.8.1 (D-0078)**: no encoder source changed; the LZMA2 decoder now stops a chunk at its compressed size plus one byte, so corrupt input is rejected earlier |
-| zlib 1.3.1 | `deflate`, `inflate` (and their init/end) | 1.4*: `inflateGetDictionary`, `inflateSync`, `inflatePrime`, `deflatePrime`, `deflateResetKeep`, `inflateBack` fixes; CVE-2026-85091 (`gzwrite`), CVE-2026-27171 (`crc32_combine64`); 1.3.2*: audit fixes in `gzprintf`, `inflateCopy`, `deflateCopy` | no: none of these functions is called | 1.3.2, 1.4* | none required. zlib is the **pinned encoder** for DEFLATE reconstruction (Section 2.8): an update must show that every recorded parameter set still reproduces the same bytes (see the procedure) |
+| zlib 1.3.1 | `deflate`, `inflate` (and their init/end) | 1.4*: `inflateGetDictionary`, `inflateSync`, `inflatePrime`, `deflatePrime`, `deflateResetKeep`, `inflateBack` fixes; CVE-2026-85091 (`gzwrite`), CVE-2026-27171 (`crc32_combine64`); 1.3.2*: audit fixes in `gzprintf`, `inflateCopy`, `deflateCopy` | no: none of these functions is called | 1.3.2, 1.4* | none required. zlib is the **pinned encoder** for DEFLATE reconstruction ([docs/format/compatibility.md](format/compatibility.md)): an update must show that every recorded parameter set still reproduces the same bytes (see the procedure) |
 | LZMA SDK 25.01 | PPMd (Ppmd7), branch converters (Bra, Bra86), BCJ2 (Bcj2, Bcj2Enc), Delta | none found for these sources; 26.01-26.06 fix archive-handler and XZ-decoder CVEs and "some bugs and vulnerabilities" without naming components | not found | 26.06 | at the next update, diff `Ppmd7*.c`, `Bra*.c`, `Bcj2*.c`, `Delta.c` against 26.06. CVE-2023-31102 (`Ppmd7.c`) is fixed in the pin |
 | libzpaq 7.15 | `libzpaq::Compressor`/`Decompresser`, NOJIT | CVE-2023-39741 names `PostProcessor::write` in lrzip 0.651's bundled copy; not confirmed for upstream 7.15 | mitigated: the adapter runs only postprocessor programs byte-identical to its encoder's (D-0021), compared before any data is processed; fuzzed by the `codec` target | none (7.15 is the latest) | none; re-assess if upstream publishes a fix |
 | Brunsli (c18b962) | JPEG encode/decode | none found | uses Brotli (above) | none | links the updated Brotli 1.2.1; `fast.JpegBrunsli.*` and the reference archives pass |
@@ -83,7 +83,7 @@ GoogleTest is a test-only dependency and is not shipped.
      reference-archive corpus `fast.Compat.ReferenceArchivesRestoreBitExactly`,
      and the fuzz regression replays);
    - for a **pinned encoder or decoder** (zlib for DEFLATE reconstruction,
-     Brunsli for JPEG; Section 2.8): `fast.DeflateRebuild*`,
+     Brunsli for JPEG; [docs/format/compatibility.md](format/compatibility.md)): `fast.DeflateRebuild*`,
      `fast.JpegBrunsli.*`, and the reference archives prove recorded streams
      are still reproduced bit-exactly; a library update that changes any of
      them needs a new method version, never a silent change;

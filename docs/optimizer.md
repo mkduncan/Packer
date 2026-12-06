@@ -1,9 +1,8 @@
 # Adaptive optimizer, content identification, and estimation
 
 This document describes how Packer chooses the representation of each solid
-block (Section 13), how it identifies content (Section 8), and how `analyze`
-and the GUI strategy planner estimate an archive before it is written
-(Sections 15.7, 22). Decisions: D-0022 (optimizer), D-0023 (estimation).
+block, how it identifies content ([docs/formats.md](formats.md)), and how `analyze`
+and the GUI strategy planner estimate an archive before it is written. Decisions: D-0022 (optimizer), D-0023 (estimation).
 Code: src/engine/optimizer.cpp, src/analysis/identify.cpp,
 src/engine/analyze.cpp.
 
@@ -58,8 +57,8 @@ its references are index records outside any block's cost.
 
 ## Deduplication (D-0034)
 
-Repeated content is stored once (Section 12; src/engine/dedup.cpp,
-src/engine/create.cpp). Equality is decided only by BLAKE3-256 digests,
+Repeated content is stored once (`src/engine/dedup.cpp`,
+`src/engine/create.cpp`). Equality is decided only by BLAKE3-256 digests,
 never by the rolling fingerprint that finds chunk boundaries.
 
 - **Chunks:** with `deduplication.chunking` = `fastcdc`, each stream is cut
@@ -282,7 +281,7 @@ The logs corpus has no repeated chunks or similar streams; the archives
 are identical. Times were measured while a fuzz campaign used the same
 machine and are not compared here.
 
-## Evaluation stages (Section 13.1)
+## Evaluation stages
 
 | # | Stage | Implementation |
 |---|---|---|
@@ -487,13 +486,13 @@ A transform is applied whenever it reproduces the stream: its benefit is not
 measured against storing the original, and the time of its inverse during
 extraction is not charged to the objective (known-limitations.md L-014).
 
-## Objectives (Section 13.4)
+## Objectives
 
 Objectives are soft preferences that rank candidates. Each candidate's cost
 uses its measured or estimated stored size and its modeled times
 (`objective_formula`):
 
-| Section 13.4 objective | How to select it | Cost model |
+| Objective | How to select it | Cost model |
 |---|---|---|
 | Smallest archive | `minimize_archive_size` | smallest stored size; ties go to faster decoding |
 | Fastest compression | `maximize_speed` | size/(500 MB/s) + compression time + 0.2 x decompression time |
@@ -557,7 +556,7 @@ These are never traded against the objective:
 - **Minimum savings** (`min_savings_percent`): a block that saves less is
   stored raw.
 
-## Time budgets (Section 13.2)
+## Time budgets
 
 The soft deadline is 80% of `time_budget_seconds` from the job start. This
 keeps 20% for blocks in flight, the index, and post-write verification.
@@ -572,7 +571,7 @@ That candidate is still verified before commit. Deadlines never skip
 verification: correctness is not traded for time. In deterministic mode
 deadlines are ignored, so the output does not depend on timing.
 
-## Target size (Section 13.3)
+## Target size
 
 `target_archive_ratio` is best effort unless `target_is_best_effort` is
 false. The CLI and GUI report the target and whether it was met.
@@ -591,7 +590,7 @@ Sizes are measured and times modeled. With `--deterministic` (D-0013), archives 
 byte-identical for any thread count and any `max_concurrent_candidates`
 (`fast.Optimizer.DeterministicOutputIndependentOfThreadsAndConcurrency`).
 
-## Bounded worst case (Section 13)
+## Bounded worst case
 
 A codec is chosen only when its whole stored cost is below the cost of
 storing the block raw. The comparison includes the payload, the header, and
@@ -619,7 +618,7 @@ and link targets.
 inputs from 0 bytes to 3 MiB plus 5 bytes. It checks the bound for the
 Quick, Balanced, Maximum, and Archive Preservation profiles.
 
-## Content identification (Section 8)
+## Content identification
 
 `analysis::classify` looks at a file's first 64 KiB, its size, and its name.
 It returns a structured record:
@@ -648,7 +647,7 @@ Identification is advisory. It orders candidates and forms lanes, and every
 committed representation is verified. A wrong classification can cost ratio
 but never correctness.
 
-## Estimation (Sections 15.7, 22)
+## Estimation
 
 `packer analyze` and the GUI strategy planner estimate the archive for one or
 more profiles without writing it. The method is described in docs/cli.md

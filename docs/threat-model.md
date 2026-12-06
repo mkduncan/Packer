@@ -1,6 +1,7 @@
 # Threat model
 
-Section 24 threat model for Packer: what is protected, from whom, by which
+Threat model for Packer (see also [SECURITY.md](../SECURITY.md) and
+[docs/reports/security-assessment.md](reports/security-assessment.md)): what is protected, from whom, by which
 controls, and which tests show that each control works. Keep it current:
 a change that adds a parser, a limit, or a way to write files updates this
 file in the same commit.
@@ -40,7 +41,7 @@ file in the same commit.
 
 ## Threats and controls
 
-| Threat (Section 24) | Controls | Evidence |
+| Threat | Controls | Evidence |
 |---|---|---|
 | Buffer overflows | Every length is checked against the bytes that remain before it is used (D-0014); decoders check output sizes and treat truncation and trailing bytes as corruption (D-0021); release builds use Control Flow Guard, CET shadow stacks, ASLR with high-entropy addresses, and DEP, for third-party code too | `fast.Codecs/EveryCodec.CorruptTruncatedAndMismatchedInputIsRejected/*` (16 codecs), `fast.Filters/EveryFilter.MalformedInputIsRejectedOrBounded/*`, six fuzz targets under AddressSanitizer (D-0016), `full.Security.ReleaseArtifactsAreHardenedAndOffline` |
 | Integer overflows | Minimal varints only; sizes and offsets added with overflow checks; counts compared with the remaining bytes before multiplication | `fast.Serialize.RejectsNonMinimalOverflowAndTruncatedVarints`, `fast.StreamGraph.SharedInputsAreCountedPerUseWithoutOverflow`, `fast.Format.HugeCountsAreRejectedBeforeAllocation` |
@@ -49,7 +50,7 @@ file in the same commit.
 | Decompression bombs | Extraction: a block decodes to exactly its recorded size or is corrupt; a derived stream's reconstruction is accounted from the index and refused above 2 GiB held or 8 GiB produced before decoding (D-0032); extraction writes only the declared entry sizes, and refuses before writing anything when they exceed the destination's free space or `--max-output` (D-0062: repeated chunk and stream references let a small archive declare any size); `inspect` shows the content size as a multiple of the archive. Creation (archiving a bomb): the parts of every level of a file's decomposition share one budget (64 times the file, at most 1 GiB), and every byte `deflate-rebuild`, `bzip2-rebuild`, `zstd-rebuild`, `lz4-rebuild`, and `xz-rebuild` decompress counts against it whether or not the stream is reproduced (`D-0062`, `D-0085`; `zstd-rebuild` caps frame windows at 512 MiB and `xz-rebuild` caps liblzma decoder memory at 256 MiB); `container-split` separates only disjoint pieces, and the stream rebuilders scan in order so overlapping container entries are decompressed at most once. Index (opening, listing, inspecting): a chunk range may repeat without bound and derived streams may read the same input many times, so validation costs one step per range (prefix sums and a tree of maxima) and the reader refuses an index whose implied chunk references exceed 2^28 before any walk over it (D-0064) | `fast.Format.RepeatedChunkRangesValidateInTimeOfTheirCount`, `fast.Archive.IndexesImplyingTooManyChunkReferencesAreRefused`, `fast.Bombs.*` (gzip and bzip2 bombs stored as they are, a 42.zip-style nested ZIP within the budget, overlapping ZIP entries inflated once, unreproduced streams charged to the budget, a 256 TiB reference-amplified archive refused before writing, the output limit), `fast.StreamRebuilders.ExpansionBudgetsAndMalformedInverseInputsAreRejected`, `fast.DeflateRebuildArchive.ReconstructionIsRefusedBeforeExceedingReaderLimits`, `fast.Codecs/EveryCodec.CorruptTruncatedAndMismatchedInputIsRejected/*` |
 | Deeply nested archives | Creation: `max_nesting_depth` (default 8), expansion ratio and size budgets, per-item deadline (D-0032); reading: derived-stream nesting at most 32, dependency chains at most 16 | `fast.Decomposition.DepthLimitEndsTheDescent`, `fast.Decomposition.BudgetCountsThePartsOfEveryLevel`, `fast.Format.DerivedStreamDepthIsBounded`, `fast.Format.DependencyChainsAreBoundedInDepth` |
 | Cyclic transformation graphs | Derived streams may only name earlier streams, and the reader's stream graph also rejects cycles by depth-first search, missing inputs, and excess nesting (D-0032) | `fast.StreamGraph.CyclesMissingInputsAndDeepNestingAreRejected`, `fast.Format.ValidationRejectsInconsistentIndexes` |
-| Path traversal | Archive names are relative component lists; `..`, absolute, drive, device, and reserved names are rejected or, with `--names map`, renamed and reported (D-0018, Section 19.1) | `fast.Engine.UnsafeNamesAreRejectedOrMappedNeverEscape`, `full.RoundTrip.HostileNames` |
+| Path traversal | Archive names are relative component lists; `..`, absolute, drive, device, and reserved names are rejected or, with `--names map`, renamed and reported (D-0018, [docs/cli.md](cli.md)) | `fast.Engine.UnsafeNamesAreRejectedOrMappedNeverEscape`, `full.RoundTrip.HostileNames` |
 | Symbolic-link attacks | Links are not created unless `--links restore`; links are created after all regular content; each parent directory is probed so output never passes through an existing redirect (D-0018) | `fast.Engine.NeverWritesThroughAnExistingJunction`, `fast.Engine.CaseCollisionsAreDetected` |
 | Corrupt indexes | The index is stored twice and the copy is used when the primary is damaged (exit 1 with a warning); `verify` compares the copy with the index and warns when they differ, so lost redundancy is reported; every structure is validated before use: references in range, identifier order, sizes consistent (D-0013, D-0014) | `fast.Archive.FallsBackToSecondaryIndexWhenPrimaryIsDamaged`, `fast.Corruption.VerifyReportsADamagedIndexCopy`, `fast.Format.EveryTruncationOfTheIndexBodyIsRejected`, `fast.Format.ValidationRejectsInconsistentIndexes`, fuzz target `index`; `full.Corruption.EveryFlippedBitAndTruncationIsDetectedOrHarmless` (every bit position of an archive flipped once and 163 truncations: 2,276 damaged copies, each reported, none restored with different content) |
 | Malicious codec parameters | Stored parameters are range-checked; a decoder compares the stream's declared window, dictionary, or model size with the stored parameters before allocating; ZPAQ blocks run only the model programs this build writes, compared byte for byte (D-0021) | `fast.Params.RejectsOutOfRangeAndMalformedStoredParameters`, `fast.Zstd.InvalidParametersAreErrorsNotCrashes`, `fast.Filters.InvalidParametersAreRejected`, `fast.Zpaq.BlockWithAForeignModelProgramIsRejectedBeforeItRuns`, fuzz target `codec` |
@@ -84,9 +85,8 @@ decode memory.
 
 ## Isolation of third-party decoders
 
-Section 24 asks for an evaluation of running parsers that cannot be trusted
-in-process in a separate, statically built worker. Evaluated (D-0049) and
-not adopted for format v1:
+Running untrusted decoders in a separate, statically built worker process was
+evaluated (`D-0049`) and not adopted for format v1:
 
 - Every decoder that sees archive bytes (zstd, LZ4, Brotli, liblzma,
   libdeflate, zlib, Snappy, libbsc, bzip2, PPMd, libzpaq, Brunsli, LZFSE,
@@ -114,7 +114,7 @@ author through another channel. Encrypted archives (below) are
 authenticated under the password. The user-facing statement is in
 docs/cli.md.
 
-## Encrypted archives (Section 25, D-0067)
+## Encrypted archives (D-0067)
 
 - **What is protected.** Block payloads and the index are sealed with
   XChaCha20-Poly1305 (libsodium) after compression, in 1 MiB segments whose
@@ -147,7 +147,7 @@ docs/cli.md.
   when released) and copies a password only into such memory. Copies it
   does not control remain: the console's input line, and Dear ImGui's text
   edit buffer while a GUI password field is being edited (L-034).
-- **Passwords are never arguments** or configuration values (Section 30):
+- **Passwords are never arguments** or configuration values ([docs/cli.md](cli.md)):
   the console prompt turns echo off, and `--password-stdin` reads standard
   input unbuffered.
 

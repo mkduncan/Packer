@@ -1,4 +1,4 @@
-# First-party code coverage (Section 31.7, D-0052)
+# First-party code coverage (D-0052)
 
 Produced on 2026-12-05 by `scripts/coverage.ps1` on the `win-coverage` preset (clang-cl 22.1.3 source-based coverage, Debug, GUI included) over the fast and full test tiers: 652 of 652 tests passed. Commit: `39c0009` (Packer 0.2.0, configured and built cleanly from that commit before the run). Only `src/` is reported; tests, fuzz targets, and third-party dependencies are excluded.
 

@@ -25,7 +25,7 @@ Complete user, format, developer, security, and verification documentation for *
 - [Build & Packaging Guide](build.md) — Toolchains, CMake presets, test tiers, sanitizers, fuzzing, coverage, offline builds, and deterministic zip/tar.gz packaging.
 - [Developer Integration Guide](integration-guide.md) — Linking `packer_engine`, adding codecs or transforms, and extending the registry.
 - [Release Procedure](release.md) — Versioning, release checklist, tag-triggered GitHub release workflow, reproducibility notes, and Authenticode signing.
-- [Architecture Decision Log](decision-log.md) — Engineering decisions (`D-0001`–`D-0087`), measured trade-offs, and rejected alternatives.
+- [Architecture Decision Log](decision-log.md) — Engineering decisions (`D-0001` onward), measured trade-offs, and rejected alternatives.
 - [Known Limitations](known-limitations.md) — Documented limitations, platform support tiers, and fallbacks.
 - [Feature Coverage Matrix](feature-coverage-matrix.md) — Traceability from acceptance criteria to code, tests, and evidence.
 

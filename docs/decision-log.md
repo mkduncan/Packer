@@ -1,9 +1,10 @@
 # Decision log
 
-Significant technical decisions (Section 33.4). Each entry records the
+Significant technical decisions (see also [docs/known-limitations.md](known-limitations.md)). Each entry records the
 alternatives considered and the evidence. Entries are append-only; a reversed
 decision gets a new entry that supersedes the old one.
 
+<a id="d-0001"></a>
 ## D-0001 Primary dependency mechanism: CMake FetchContent from pinned archives (Phase 0)
 
 - **Decision:** every third-party library is downloaded at configure time from
@@ -14,15 +15,16 @@ decision gets a new entry that supersedes the old one.
   vendoring sources in git.
 - **Rationale:** first-party target definitions give one place to force the
   static CRT, disable unused subsystems, guarantee exactly one copy of each
-  building block, and apply symbol prefixing (Section 4.9). The download cache
+  building block, and apply symbol prefixing (`full.StaticLink.NoDuplicateSymbols`). The download cache
   lives inside the repository tree, so nothing is written to user-wide or
-  system-wide locations (Section 33.1), and a pre-populated `.deps/dl` builds
-  offline (Section 24.3). vcpkg would add a second toolchain, a registry
+  system-wide locations, and a pre-populated `.deps/dl` builds
+  offline ([docs/build.md](build.md), [docs/threat-model.md](threat-model.md)). vcpkg would add a second toolchain, a registry
   baseline, and a user-wide binary cache. Vendoring would put megabytes of
   third-party sources into git history.
 - **Evidence:** `cmake --preset win-release` populated `build/win-release/_deps`
   from `.deps/dl/googletest-1.17.0.tar.gz` with hash verification.
 
+<a id="d-0002"></a>
 ## D-0002 Unit-test framework: GoogleTest 1.17.0 (Phase 0)
 
 - **Decision:** GoogleTest, registered per test case with CTest through
@@ -30,8 +32,9 @@ decision gets a new entry that supersedes the old one.
 - **Alternatives:** Catch2 v3, doctest.
 - **Rationale:** `GTEST_SKIP()` output is recognised by `gtest_discover_tests`
   as a skip, so skipped tests are reported as skipped, never passed
-  (Section 31.8). BSD-3-Clause; used only in test binaries, never shipped.
+  ([docs/feature-coverage-matrix.md](feature-coverage-matrix.md)). BSD-3-Clause; used only in test binaries, never shipped.
 
+<a id="d-0003"></a>
 ## D-0003 Language mode pinning on MSVC (Phase 0)
 
 - **Decision:** C++23 builds use `/std:c++23preview`; C++26 builds use
@@ -41,6 +44,7 @@ decision gets a new entry that supersedes the old one.
   compiled with cl 19.51 reported `_MSVC_LANG` 202302 for `/std:c++23preview`
   and 202400 for `/std:c++latest`; `/std:c++23` is rejected (D9002).
 
+<a id="d-0004"></a>
 ## D-0004 Reproducible-build flags (Phase 0)
 
 - **Decision:** MSVC `/Brepro`, `/experimental:deterministic` with `/pathmap`
@@ -50,30 +54,33 @@ decision gets a new entry that supersedes the old one.
 - **Evidence:** `/pathmap` without `/experimental:deterministic` produced
   warning D9007 in the first build; the flag was added.
 
+<a id="d-0005"></a>
 ## D-0005 Format identification: owned signature engine instead of libmagic (Phase 1)
 
 - **Decision:** an embedded, first-party signature table with structural
-  validators and entropy measurement (Section 8).
+  validators and entropy measurement ([docs/formats.md](formats.md)).
 - **Alternatives:** libmagic (file 5.x, BSD-2-Clause).
 - **Rationale:** libmagic targets POSIX, needs a regex engine and a compiled
   `magic.mgc` database, and returns text descriptions rather than the
   structural facts (stream offsets, container layout) the planner needs.
-  Identification is advisory (Section 8), so an owned engine that covers the
+  Identification is advisory ([docs/optimizer.md](optimizer.md)), so an owned engine that covers the
   formats with processing consequences is sufficient and smaller.
 
+<a id="d-0006"></a>
 ## D-0006 DEFLATE precompression without preflate-rs (Phase 1)
 
 - **Decision:** implement Precomp's technique natively: inflate a candidate
   stream, re-deflate it with the pinned reference zlib 1.3.1 over the
   parameter space (level, window bits, memory level, strategy), and admit the
   stream only when the re-encoded bytes match exactly. The transform
-  identifier names the zlib version (Section 2.8). The C++ preflate library is
+  identifier names the zlib version (pinned encoder, [docs/format/compatibility.md](format/compatibility.md)). The C++ preflate library is
   evaluated in Phase 6 as an additional, independently versioned transform.
-- **Alternatives:** preflate-rs (requires Rust, not installed: Q-2), Precomp as
+- **Alternatives:** preflate-rs (requires a Rust toolchain, not installed), Precomp as
   a library (program-oriented, global state).
 - **Consequence:** streams produced by non-zlib encoders gain nothing until a
   diff-based reconstructor is integrated (recorded L-003).
 
+<a id="d-0007"></a>
 ## D-0007 GUI stack: SDL3 + Dear ImGui (docking) + ImPlot, SDL_Renderer backend (Phase 1)
 
 - **Decision:** SDL3 3.4.16 (static) with the SDL_Renderer backend of Dear ImGui
@@ -83,10 +90,11 @@ decision gets a new entry that supersedes the old one.
   licensing); native Win32.
 - **Rationale:** SDL_Renderer picks Direct3D 11/12 or OpenGL and falls back to
   its software renderer, which satisfies the no-GPU / VM / remote-desktop
-  requirement (Section 15.1). One framework, MIT/Zlib licensed, no runtime DLLs.
+  requirement ([docs/known-limitations.md](known-limitations.md)). One framework, MIT/Zlib licensed, no runtime DLLs.
   ImPlot 1.0 requires ImGui's obsolete-function shims, so
   `IMGUI_DISABLE_OBSOLETE_FUNCTIONS` is not defined.
 
+<a id="d-0008"></a>
 ## D-0008 Binary delta via Zstandard prefix referencing (Phase 1)
 
 - **Decision:** similarity-based delta coding compresses a target stream with
@@ -97,6 +105,7 @@ decision gets a new entry that supersedes the old one.
 - **Rationale:** reuses the core codec, no additional parser of untrusted
   patch formats, decoder is the audited Zstandard decoder.
 
+<a id="d-0009"></a>
 ## D-0009 Shuffle, bit-shuffle, delta, and RLE transforms are first-party (Phase 1)
 
 - **Decision:** implement these small, fully specified transforms natively.
@@ -104,13 +113,15 @@ decision gets a new entry that supersedes the old one.
 - **Rationale:** each is a few dozen lines with a trivially provable inverse;
   integrating Blosc2 would add its container and codec stack.
 
+<a id="d-0010"></a>
 ## D-0010 Integrity primitives (Phase 1)
 
 - **Decision:** BLAKE3-256 for file content digests and content addressing
-  (Section 12: at least 256 bits); XXH3-64 for structure checksums (header,
+  (at least 256 bits for deduplication, [docs/optimizer.md](optimizer.md)); XXH3-64 for structure checksums (header,
   index, block payloads) that detect accidental corruption.
-- **Note:** unkeyed digests do not authenticate (Section 24); documented for users.
+- **Note:** unkeyed digests do not authenticate ([docs/threat-model.md](threat-model.md)); documented for users.
 
+<a id="d-0011"></a>
 ## D-0011 Single-copy and symbol hygiene enforcement (Phase 1)
 
 - **Decision:** every dependency exposes only its public headers through
@@ -124,14 +135,16 @@ decision gets a new entry that supersedes the old one.
   and libbsc's `version` file shadowing the C++ `<version>` header; both fixed by
   exposing only public headers.
 
+<a id="d-0012"></a>
 ## D-0012 Format parsers are owned and minimal (Phase 1)
 
 - **Decision:** no libarchive/libzip/minizip-ng/image/media libraries. Owned
   bounded parsers locate DEFLATE streams in ZIP, gzip, zlib, and PNG containers.
 - **Rationale:** reconstruction needs raw compressed-stream offsets and bytes,
   which decoding libraries do not expose; every parser enlarges the attack
-  surface (Section 9).
+  surface ([docs/threat-model.md](threat-model.md)).
 
+<a id="d-0013"></a>
 ## D-0013 Archive container design (Phase 2)
 
 - **Decision:** own container format v1 (`.pkra`, docs/format/format-v1.md):
@@ -152,6 +165,7 @@ decision gets a new entry that supersedes the old one.
   path; block headers duplicate their descriptors so a Phase 11 salvage tool
   can rebuild an index.
 
+<a id="d-0014"></a>
 ## D-0014 Canonical encodings and fail-closed parsing (Phase 2)
 
 - **Decision:** minimal varints only, strictly increasing section numbers and
@@ -162,6 +176,7 @@ decision gets a new entry that supersedes the old one.
   targets check (decode/encode must be a fixed point); malformed input can
   neither force large allocations nor be interpreted two ways.
 
+<a id="d-0015"></a>
 ## D-0015 Profile schema and migration (Phase 2)
 
 - **Decision:** profile and settings files are JSON with an integer
@@ -187,6 +202,7 @@ decision gets a new entry that supersedes the old one.
 - **Built-in profiles** are materialized from the registry, so each is valid
   in every distribution and only names methods the build contains.
 
+<a id="d-0016"></a>
 ## D-0016 Fuzzing campaign definition (Phase 2)
 
 - **Decision:** libFuzzer with MSVC `/fsanitize=fuzzer` + ASan (`win-fuzz`
@@ -200,6 +216,7 @@ decision gets a new entry that supersedes the old one.
 - **Note:** coverage-instrumented builds produce only fuzz executables;
   seed generation uses the ordinary build.
 
+<a id="d-0017"></a>
 ## D-0017 OS API sets in the static-link allowlist (Phase 3)
 
 - **Decision:** `api-ms-win-core-synch-l1-2-0.dll` is allowlisted by exact
@@ -209,13 +226,14 @@ decision gets a new entry that supersedes the old one.
   every supported Windows version. UCRT forwarders (`api-ms-win-crt-*`) stay
   rejected, so a dynamically linked C runtime is still detected
   (`full.StaticLink.VerifierRejectsDynamicCrt`).
-- **Rationale:** Section 4 allows OS-provided system libraries; listing the
+- **Rationale:** Static-link policy ([docs/reports/static-link.md](reports/static-link.md)) allows OS-provided system libraries; listing the
   API set by name (not by wildcard) keeps every new import a visible review.
 
+<a id="d-0018"></a>
 ## D-0018 Extraction safety defaults (Phase 3)
 
-- **Decision:** extraction defaults are the conservative choices of
-  Section 19.1: unsafe names are rejected (`--names map` renames them and
+- **Decision:** extraction defaults are conservative extraction safety defaults
+  ([docs/threat-model.md](threat-model.md)): unsafe names are rejected (`--names map` renames them and
   reports each change), case/normalization collisions are rejected
   (`--collisions rename` appends " (n)"), existing files make the item fail
   (`--existing skip|overwrite`), links are not created (`--links restore`
@@ -234,6 +252,7 @@ decision gets a new entry that supersedes the old one.
 - **Up-front checks:** missing decoders and per-block decode memory above
   `--memory-limit` are detected from the index before anything is written.
 
+<a id="d-0019"></a>
 ## D-0019 Sparse files (Phase 3)
 
 - **Decision:** on Windows, files with `FILE_ATTRIBUTE_SPARSE_FILE` record
@@ -245,6 +264,7 @@ decision gets a new entry that supersedes the old one.
   size first matters: extending a sparse file by appending made NTFS allocate
   an extra 64 KiB cluster run.
 
+<a id="d-0020"></a>
 ## D-0020 GUI architecture (Phase 3)
 
 - **Decision:** `packer_gui_model` (src/gui/model.*) holds all GUI state and
@@ -266,6 +286,7 @@ decision gets a new entry that supersedes the old one.
 - **Layout:** a default dock layout (Create | Archive over Messages) is built
   when no `gui-layout.ini` exists in the configuration directory.
 
+<a id="d-0021"></a>
 ## D-0021 Codec adapter rules (Phase 4)
 
 - **Decision:** every block codec adapter (src/codecs/*.cpp) follows the same
@@ -312,7 +333,7 @@ decision gets a new entry that supersedes the old one.
   libbsc does not promise a frozen block format, so bsc is marked
   `stable_public_format = false` and excluded from the Archive Preservation
   profile.
-- **Parameters not offered:** Section 15.3's examples are offered only where
+- **Parameters not offered:** GUI codec parameter controls are offered only where
   the linked library implements them:
   - zstd worker threads: block-level parallelism is used instead (`Threads`).
   - zstd dictionaries: the codec accepts a prefix, but training and selection
@@ -329,11 +350,12 @@ decision gets a new entry that supersedes the old one.
   override in the Create panel uses its parameters from that copy. Codecs
   this build cannot run are listed with the reason and cannot be enabled.
 
+<a id="d-0022"></a>
 ## D-0022 Adaptive optimizer (Phase 5)
 
 - **Decision:** each solid block's representation is chosen by
-  `optimize_block` (src/engine/optimizer.cpp) in the ten stages of Section
-  13.1, documented in docs/optimizer.md. The default `choose_pipeline` of
+  `optimize_block` (src/engine/optimizer.cpp) in ten evaluation stages,
+  documented in [docs/optimizer.md](optimizer.md). The default `choose_pipeline` of
   D-0021 is removed.
 - **Selection is reproducible:**
   - Sizes are measured; times come from a static single-thread throughput
@@ -344,7 +366,7 @@ decision gets a new entry that supersedes the old one.
   - Wall-clock deadlines only reduce the number of candidates tried, and they
     are ignored in deterministic mode.
 - **Objectives** are soft preferences: seven cost models cover the ten
-  examples of Section 13.4 (the mapping is in docs/optimizer.md). Budgets and
+  optimization objectives (mapped in [docs/optimizer.md](optimizer.md)). Budgets and
   limits are hard constraints:
   - decoder memory, dictionary size, task memory, and total memory;
   - temporary storage;
@@ -374,6 +396,7 @@ decision gets a new entry that supersedes the old one.
   differs across blocks, and a per-block decision costs one sample
   compression per candidate, bounded by `max_candidates` and the deadlines.
 
+<a id="d-0023"></a>
 ## D-0023 Estimation subsystem (Phase 5)
 
 - **Decision:** `packer analyze` and the GUI strategy planner share
@@ -400,12 +423,13 @@ decision gets a new entry that supersedes the old one.
   - a target-feasibility verdict;
   - `"guarantee": false` in JSON.
 
-  Measured and heuristic lanes are labeled separately (Section 15.7).
+  Measured and heuristic lanes are labeled separately ([docs/optimizer.md](optimizer.md)).
 - **Validation:** on build/win-release/_deps (159 MB, 6,752 files, 32 MiB
   budget) the actual archive fell inside the estimated range for Quick,
   Balanced, and Maximum. `fast.Analyze.SampledEstimateRangeContainsTheActualArchive`
   checks the same property on a mixed corpus.
 
+<a id="d-0024"></a>
 ## D-0024 Self-test known answers (Phase 5)
 
 - **Decision:** `packer selftest` (and Help > Self-test in the GUI) checks:
@@ -422,8 +446,9 @@ decision gets a new entry that supersedes the old one.
   - A decoder change that alters output fails it, which protects archives
     already written.
 - **Transforms** that are not compiled are reported as skipped with the
-  reason, never as passing (Section 31.8).
+  reason, never as passing ([docs/cli.md](cli.md)).
 
+<a id="d-0025"></a>
 ## D-0025 GUI working settings and profile manager (Phase 5)
 
 - **Decision:** the GUI edits a working copy of the selected profile. The
@@ -451,6 +476,7 @@ decision gets a new entry that supersedes the old one.
   profile operations. Rename and delete act on user profile files only,
   found by the name inside each file.
 
+<a id="d-0026"></a>
 ## D-0026 Block filters (Phase 6a)
 
 - **Decision:** ten block filters, registry kind `filter`, ids
@@ -482,6 +508,7 @@ decision gets a new entry that supersedes the old one.
 - **Fuzzing:** the codec target's method list appends the filters after the
   codecs, so the codec index of every existing seed is unchanged.
 
+<a id="d-0027"></a>
 ## D-0027 Stream transforms and DEFLATE reconstruction (Phase 6b)
 
 - **Decision:** derived streams (format-v1.md kind 1) carry stream
@@ -490,7 +517,7 @@ decision gets a new entry that supersedes the old one.
   when the pinned zlib 1.3.1 re-encodes it bit-exactly. Bitstream:
   docs/format/methods.md "Stream transforms"; selection: docs/optimizer.md
   "Stream transforms".
-- **Pinned encoder (Section 2.8):** version 1 is zlib 1.3.1, vendored and
+- **Pinned encoder ([docs/format/compatibility.md](format/compatibility.md)):** version 1 is zlib 1.3.1, vendored and
   linked statically with prefixed symbols. `fast.DeflateRebuild.PinnedEncoderMatchesReferenceZlib`
   compares its output with an independent zlib 1.3.1 build (Python's) on
   eleven settings, and `packer selftest` decodes a stored known-answer vector
@@ -523,10 +550,11 @@ decision gets a new entry that supersedes the old one.
   level 19 25,204, and xz 24,168.
   On mixed real files (a ZIP of documents, a PNG, a gzip of a 100 KiB Markdown specification, and
   text) Balanced stored 239,205 bytes with the transform and 315,281 without.
-- **Alternatives:** preflate-rs needs a Rust toolchain (Q-2); C++ preflate
+- **Alternatives:** preflate-rs needs a Rust toolchain (`D-0006`); C++ preflate
   (diff-based reconstruction for other encoders) is evaluated in Phase 6d.
   Recompressing bzip2, xz, and zstd streams is not implemented (L-015).
 
+<a id="d-0028"></a>
 ## D-0028 Brunsli JPEG repacking (Phase 6c)
 
 - **Decision:** `jpeg-brunsli` (`0x0082` v1) stores JPEG files as Brunsli
@@ -541,7 +569,7 @@ decision gets a new entry that supersedes the old one.
   (metadata size limit, rejection of malformed header fields, a fallback-copy
   fix). The archive is a GitHub commit archive pinned by SHA-256 like every
   other dependency.
-- **Pinned decoder (Section 2.8):** the JPEG writer in Brunsli's decoder
+- **Pinned decoder ([docs/format/compatibility.md](format/compatibility.md)):** the JPEG writer in Brunsli's decoder
   re-creates the entropy-coded data, so method version 1 is bound to this
   commit (`pinned_encoder` in the registry). `packer selftest` decodes a stored
   vector (tests/data/jpeg/optimized.jpg, 1,770 bytes -> 1,470-byte Brunsli
@@ -564,6 +592,7 @@ decision gets a new entry that supersedes the old one.
 - **Not a stable public format:** Brunsli has no ratified specification, so
   preservation profiles may not enable it (L-016).
 
+<a id="d-0029"></a>
 ## D-0029 JPEG XL lossless JPEG transcoding not integrated (Phase 6c)
 
 - **Evaluated:** libjxl v0.13.0 (released 2026-11-11), BSD-3-Clause with
@@ -583,6 +612,7 @@ decision gets a new entry that supersedes the old one.
   unavailable rather than hiding it.
 - **Revisit when:** a preservation profile needs JPEG repacking (L-016).
 
+<a id="d-0030"></a>
 ## D-0030 Diff-based DEFLATE reconstruction (preflate) not integrated (Phase 6d)
 
 - **Question:** should DEFLATE streams that zlib 1.3.1 does not reproduce
@@ -599,23 +629,24 @@ decision gets a new entry that supersedes the old one.
   (one near-complete re-encode at level 9; L-017).
 - **Candidates:** preflate (C++, Apache-2.0): last pushed 2018-09-29, no tags
   or releases, no upstream fuzzing; its inverse runs preflate's own DEFLATE
-  re-implementation, which would become a pinned encoder (Section 2.8) of
+  re-implementation, which would become a pinned encoder ([docs/format/compatibility.md](format/compatibility.md)) of
   unmaintained code parsing untrusted correction data. preflate-rs (Rust,
   maintained and fuzzed upstream) needs a Rust toolchain, which is not
-  installed (Q-2, D-0006).
+  installed (`D-0006`).
 - **Decision:** not integrated. An unmaintained, unfuzzed parser in the
-  extraction path conflicts with Section 9, and the measured loss is the
+  extraction path conflicts with the untrusted-input threat model ([docs/threat-model.md](threat-model.md)), and the measured loss is the
   generic compression of streams that are already compressed (they are
   stored as they are, never incorrectly). The registry keeps `preflate`
   (`0x0081`) as not compiled with its reason.
-- **Revisit when:** a Rust toolchain is approved (Q-2): preflate-rs is the
+- **Revisit when:** a Rust toolchain is approved (`D-0006`): preflate-rs is the
   candidate, with the round-trip, known-answer, and fuzz requirements of
   D-0027.
 
+<a id="d-0031"></a>
 ## D-0031 GUI Transformation manager (Phase 6e)
 
-- **Question:** how does the GUI make reversible transformations selectable
-  (Section 15.4) without a second source of truth beside profiles?
+- **Question:** how does the GUI make reversible transformations selectable in the GUI
+  ([docs/user-manual.md](user-manual.md)) without a second source of truth beside profiles?
 - **Decision:** a Transformations panel edits the same working copy of the
   selected profile as the other panels (D-0025). It lists every block filter
   and stream transform in the registry, unavailable ones included, with
@@ -632,7 +663,7 @@ decision gets a new entry that supersedes the old one.
   as having no effect when the Create panel forces a single codec (which
   runs without filters) or, for RLE, when none of bzip2, bsc, or ppmd is
   enabled.
-- **Section 15.4 list:** a coverage table names the method behind each
+- **Transformation coverage list:** a coverage table names the method behind each
   requested transformation, or why none is available (preflate D-0030,
   JPEG XL D-0029, MP3 L-005; structural decomposition and nested archives in
   Phase 7, binary delta in Phase 8, format-aware text processing not
@@ -642,9 +673,10 @@ decision gets a new entry that supersedes the old one.
   coverage names only registry methods), `fast.Gui.OffscreenSmoke`
   (smoke-transforms.bmp).
 
+<a id="d-0032"></a>
 ## D-0032 Transformation graph and decomposition limits (Phase 7a)
 
-- **Question:** how are nested transformations (Sections 2.4, 11) kept
+- **Question:** how are nested transformations ([docs/optimizer.md](optimizer.md)) kept
   reversible and bounded on both sides?
 - **Graph:** the format already stores a DAG: a derived stream names its
   method and version and lists earlier streams as inputs (nesting <= 32).
@@ -666,7 +698,7 @@ decision gets a new entry that supersedes the old one.
   keeps every archive this build writes within a default reader's 2 GiB,
   because a stream's peak memory never exceeds the sum of its own size and
   its parts' sizes. A limit reached stores the affected part as it is
-  (Section 11's simpler verified representation).
+  (falling back to the simpler verified representation).
 - **Change from Phase 6:** the fixed expansion rule (16 x size, at least
   64 MiB, at most 1 GiB) is replaced by the profile budget. A stream whose
   inflated data exceeds 64 times its size is no longer transformed by
@@ -676,9 +708,10 @@ decision gets a new entry that supersedes the old one.
   `fast.DeflateRebuildArchive.DecompositionLimitsBoundTheTransform`,
   `fast.Profiles.DecompositionLimitsMigrateRoundTripAndAreBounded`.
 
+<a id="d-0033"></a>
 ## D-0033 Container decomposition and recursive transformation (Phase 7b)
 
-- **Question:** how does Packer process nested content (Section 11: archives
+- **Question:** how does Packer process nested content (archives
   in archives, ZIP-based documents, compressed containers) without
   depending on a container parser to read archives back?
 - **Decision:** one public transform, `container-split` (`0x0086` v1), cuts
@@ -713,7 +746,7 @@ decision gets a new entry that supersedes the old one.
   `fast.GuiModel.NestedDecompositionIsReportedAndShownInTheArchive`,
   `full.Cli.InspectTree`; fuzz campaigns (Phase 7, 300 s): transform 8,371
   executions, archive 146,003 (nested-chain seed), no artifacts.
-- **Measurement (Section 11 "investigate"):** archive bytes with recursion /
+- **Measurement (recursive decomposition):** archive bytes with recursion /
   without container-split / without stream transforms, all verified:
 
   | Sample (input bytes) | Balanced | Maximum |
@@ -733,9 +766,10 @@ decision gets a new entry that supersedes the old one.
   and gains where nested content is large), and leave the benefit model
   to Phase 10.
 
+<a id="d-0034"></a>
 ## D-0034 Chunk-level deduplication (Phase 8a)
 
-- **Question:** how does Packer store repeated content once (Section 12:
+- **Question:** how does Packer store repeated content once ([docs/optimizer.md](optimizer.md):
   whole-file, fixed-block, content-defined/FastCDC chunking, cryptographic
   addressing, duplicate embedded resources, cross-document redundancy)
   without fragmenting the solid blocks the codecs depend on, and with which
@@ -782,9 +816,9 @@ decision gets a new entry that supersedes the old one.
     corpora it changed no archive (their in-block repeats are identical
     files, shared as streams, or further apart), and
     `fast.Dedup.InBlockRepeatsTheCodecReachesAreLeftToIt` shows it at work.
-  - Hashes (Section 12 "evaluate"): XXH3-64 is 2.4-6.7x faster than BLAKE3
+  - Hashes (deduplication evaluation): XXH3-64 is 2.4-6.7x faster than BLAKE3
     on the same chunks (below) but is not a content address (64 bits, not
-    collision resistant; Section 12 requires at least 256 bits or byte
+    collision resistant; deduplication requires at least 256 bits or byte
     comparison); it stays the structure checksum (D-0010). BLAKE3-256 hashes
     8 KiB chunks at 2,400-2,700 MiB/s on one thread, far above the codecs'
     speed, so create time does not show it.
@@ -819,7 +853,7 @@ decision gets a new entry that supersedes the old one.
   Chunk counts were identical for both loops (28,840, 14,389, and 3,587
   over the 256 MiB; mean 9,308, 18,657, and 74,857 bytes, about 1.14x the
   average).
-- **Measurement (Section 12 "measure the combined result"):** archive bytes
+- **Measurement (combined deduplication result):** archive bytes
   from `packer create --deterministic`, every archive verified (`packer
   verify` exit 0); three corpora assembled from this project's tree:
   snapshots (2,683,878 bytes, 262 files: two revisions of its docs, src,
@@ -842,8 +876,8 @@ decision gets a new entry that supersedes the old one.
   this laptop vary by about 30% between runs). Balanced's zstd level 9 matches only within
   its window (the blocks are 32 MiB), so the binaries' shared library code
   is found only by deduplication; Maximum's LZMA2 dictionary covers the
-  whole 47 MB block, and deduplication adds little there, as Section 12
-  warns. Small chunks find more: 8 KiB is best or within 0.4% of the best
+  whole 47 MB block, and deduplication adds little there, as documented in
+  [docs/optimizer.md](optimizer.md). Small chunks find more: 8 KiB is best or within 0.4% of the best
   in every row (snapshots under Balanced lose 1.6 KB against whole-file
   matching, because Balanced also enables LZ4 and so references even the
   repeats zstd would have matched), and its index (L-019) covers 8 GiB of
@@ -855,13 +889,14 @@ decision gets a new entry that supersedes the old one.
   (L-012), and without deduplication the same single-sample range
   (12,360,999-18,979,002) also misses the actual 11,543,033 bytes.
 
+<a id="d-0035"></a>
 ## D-0035 Shared dictionaries (Phase 8b)
 
-- **Question:** how does Packer use shared dictionaries (Section 12 "shared
-  dictionaries", "evaluate Zstandard dictionary-training facilities",
+- **Question:** how does Packer use shared dictionaries ([docs/optimizer.md](optimizer.md),
+  evaluating Zstandard dictionary-training facilities",
   configurable dictionary size and training effort) when every block is
   already a solid block of at least 1 MiB, and when does a dictionary pay
-  for its own stored bytes (Section 13: costs are not additive where
+  for its own stored bytes ([docs/optimizer.md](optimizer.md): costs are not additive where
   streams share dictionaries)?
 - **Decision** (docs/optimizer.md "Shared dictionaries"):
   - A lane's dictionary is trained from its first block with zstd's ZDICT
@@ -976,13 +1011,14 @@ decision gets a new entry that supersedes the old one.
   `archive/dictionary-zstd.pkra` and `dictionary-lz4.pkra` (a dependency
   chain of depth 2).
 
+<a id="d-0036"></a>
 ## D-0036 Similarity detection and delta coding (Phase 8c)
 
 - **Question:** how does Packer detect similar files and code them as
-  binary deltas (Section 12 "similarity-based chunk grouping", "binary delta
+  binary deltas ([docs/optimizer.md](optimizer.md): similarity-based chunk grouping and binary delta
   compression", user limits for similarity thresholds and delta-chain
   depth; "evaluate HDiffPatch, xdelta3"), when costs are not additive
-  where streams share delta bases (Section 13)?
+  where streams share delta bases ([docs/optimizer.md](optimizer.md))?
 - **Decision** (docs/optimizer.md "Similarity detection and delta coding"):
   - Streams of 64 KiB up to a quarter of the delta-base budget are
     sketched: bottom-64 MinHash over XXH3-64 hashes of the 32 bytes ending
@@ -1011,7 +1047,7 @@ decision gets a new entry that supersedes the old one.
 - **Evaluation:**
   - HDiffPatch and xdelta3 were not benchmarked: neither is among the
     pinned dependencies, and fetching one only for a comparison is a new
-    download this phase does not make (Section 0.2: recorded, not
+    download this phase does not make (recorded in [docs/known-limitations.md](known-limitations.md), not
     blocking). Zstandard prefix referencing needs no second patch format
     and its decoder is the audited zstd decoder (D-0008); its ratio depends
     on the match finder reaching the base, which the first measurement
@@ -1068,7 +1104,7 @@ decision gets a new entry that supersedes the old one.
   - Similarity-based chunk grouping (reordering streams so similar ones
     share a block): the solid block then holds them within the codec's
     history, but every block in the lane would wait for the whole input to
-    be sketched before any is sealed; the writer streams (Section 13.2), so
+    be sketched before any is sealed; the writer streams sequentially, so
     similar streams that arrive while their base is still open are left to
     the codec instead, which is the same grouping where it is free.
   - A delta format of its own (copy/insert instructions, as VCDIFF or
@@ -1083,10 +1119,11 @@ decision gets a new entry that supersedes the old one.
   or without zstd; output independent of threads); fuzz seed
   `archive/delta.pkra` (a delta block made by create); L-021.
 
+<a id="d-0037"></a>
 ## D-0037 Job queue, history, and resumable extraction (Phase 9a)
 
 - **Question:** how does the GUI queue archival and extraction jobs
-  (Section 15.9: prioritization, concurrency limits, job-specific profiles,
+  ([docs/user-manual.md](user-manual.md): prioritization, concurrency limits, job-specific profiles,
   history, saved results, retries, safe cancellation, resumable operations
   where the format and implementation support them, exportable reports)
   without promising crash-resumable compression?
@@ -1140,9 +1177,10 @@ decision gets a new entry that supersedes the old one.
   `full.RoundTrip.CliContract` (resume step), `fast.Gui.OffscreenSmoke`
   (three jobs queued at once, report export, `smoke-jobs.bmp`).
 
+<a id="d-0038"></a>
 ## D-0038 Live monitor, engine statistics, and safe pause (Phase 9b)
 
-- **Question:** how does the GUI show the Section 15.8 visualizations
+- **Question:** how does the GUI show live Monitor visualizations
   (compression and decompression throughput, CPU, memory, archive output
   over time, per-stage time, codec selection frequency, per-format savings,
   deduplication effectiveness, temporary storage, candidate evaluation
@@ -1203,12 +1241,13 @@ decision gets a new entry that supersedes the old one.
   (every input byte counted once as compression and once as decompression),
   `fast.Gui.OffscreenSmoke` (`smoke-monitor.bmp`).
 
+<a id="d-0039"></a>
 ## D-0039 Diagnostic log files and the log viewer (Phase 9b)
 
-- **Question:** how are the GUI's events kept across sessions (Section
-  15.14: persistent, rotating diagnostic logs stored locally, a control that
+- **Question:** how are the GUI's events kept across sessions ([docs/user-manual.md](user-manual.md):
+  persistent, rotating diagnostic logs stored locally, a control that
   opens their location, a logging level in the settings) and searched in the
-  interface (Section 15.8: severity filters and searchable events)?
+  interface (Messages panel: severity filters and searchable events)?
 - **Decision:**
   - Every `Model::message` is kept in memory for the viewer (the last 2000)
     and, at or above `settings.logging.level` (debug, info, warning, error;
@@ -1247,9 +1286,10 @@ decision gets a new entry that supersedes the old one.
   `fast.Gui.OffscreenSmoke` (log file written; `smoke-log.bmp`: every
   severity, filtered by a search).
 
+<a id="d-0040"></a>
 ## D-0040 Archive explorer and per-entry content attribution (Phase 9c)
 
-- **Question:** how does the archive explorer (Section 15.10) show where an
+- **Question:** how does the archive explorer ([docs/user-manual.md](user-manual.md)) show where an
   entry's content is stored when content is deduplicated across entries,
   split into chunks shared between blocks, derived through stream
   transforms, and compressed in blocks holding many entries, and how are
@@ -1309,10 +1349,11 @@ decision gets a new entry that supersedes the old one.
   `fast.Gui.OffscreenSmoke` (`smoke-explorer.bmp`: a damaged copy of the
   smoke archive after a structure check, with an entry's details).
 
+<a id="d-0041"></a>
 ## D-0041 Format policy rules: priority, aspects, exclusion, inheritance (Phase 9c)
 
-- **Question:** how do format rules support the strategies Section 15.5
-  names (per file type, MIME category, file-name pattern, or directory;
+- **Question:** how do format rules support the format-policy strategies ([docs/profiles.md](profiles.md),
+  per file type, MIME category, file-name pattern, or directory;
   exclusion with every excluded item reported; rule priority, inheritance,
   overrides, and conflict resolution; a tester explaining which policy
   applies), given that Phase 5 rules were "first match wins" over file
@@ -1392,11 +1433,12 @@ decision gets a new entry that supersedes the old one.
   (`fast.Optimizer.FormatRulesForceStoreAndCodecs`,
   `fast.Analyze.FormatRulesRouteLanesAsCreateDoes`, lane names now from 1).
 
+<a id="d-0042"></a>
 ## D-0042 Integrated benchmarking: real runs, repeated, compared byte for byte (Phase 9d)
 
 - **Question:** how does the application benchmark codecs, parameter
   settings, transformations, deduplication approaches, and complete
-  strategies (Sections 15.11, 23) so that results are measured, not
+  strategies ([docs/benchmarks.md](benchmarks.md)) so that results are measured, not
   estimated, and repeatable?
 - **Decision:**
   - A candidate is a complete profile. Every run archives the same inputs
@@ -1464,10 +1506,11 @@ decision gets a new entry that supersedes the old one.
   `fast.GuiModel.BenchmarkComparesCandidatesInTheQueueSortsFiltersAndExports`,
   `fast.Gui.OffscreenSmoke` (`smoke-bench.bmp`).
 
+<a id="d-0043"></a>
 ## D-0043 Third-party notices generated from the fetched sources (Phase 9d)
 
 - **Question:** where do the third-party notices the About view must show
-  (Sections 15.14, 26) come from, so they always match what is linked?
+  ([docs/dependency-audit.md](dependency-audit.md)) come from, so they always match what is linked?
 - **Decision:** generate them at configure time from the dependency
   manifest and the license files of the fetched, hash-verified sources
   (cmake/PackerNotices.cmake), with an explicit license file per
@@ -1485,11 +1528,12 @@ decision gets a new entry that supersedes the old one.
   `full.Cli.NoticesListLicenses`, `fast.Gui.OffscreenSmoke`
   (`smoke-about.bmp`).
 
+<a id="d-0044"></a>
 ## D-0044 Settings: resource ceilings, temporary storage, layout recovery (Phase 9d)
 
 - **Question:** what do the settings' global resource limits, the
-  temporary-storage location (Section 15.14), and recovery of a stored
-  window layout (Section 15.14) mean for jobs and the GUI?
+  temporary-storage location, and recovery of a stored
+  window layout ([docs/user-manual.md](user-manual.md)) mean for jobs and the GUI?
 - **Decision:** `resources.max_threads`, `max_memory_mib`, and
   `max_temp_storage_mib` in the settings are ceilings applied to every job
   profile the GUI runs (creation, analysis including compared profiles,
@@ -1501,7 +1545,7 @@ decision gets a new entry that supersedes the old one.
   the system temporary folder) holds work files that have no destination
   of their own: the benchmark's archives and extractions. Archives and
   restored files keep their temporary names in the destination folder
-  (Section 2: the final rename must be atomic, which a move from another
+  (the final rename must be atomic, [docs/threat-model.md](threat-model.md), which a move from another
   volume is not). The window layout is saved by the application, not by
   Dear ImGui, behind a version line; a missing file gives the default
   layout, and a file from another layout version or one that is not
@@ -1527,10 +1571,11 @@ decision gets a new entry that supersedes the old one.
   checks it is replaced; `smoke-settings.bmp`), `full.Fuzz.profile.Replay`
   (layout seed).
 
+<a id="d-0045"></a>
 ## D-0045 Per-item extraction outcomes (Phase 9d)
 
 - **Question:** how does an extraction report each item as restored,
-  skipped, failed, or restored with metadata differences (Section 15.13)
+  skipped, failed, or restored with metadata differences ([docs/cli.md](cli.md))
   without the report growing with the archive for nothing?
 - **Decision:** the engine records one outcome per selected entry
   (`ExtractReport::items`, archive order): `failed` when any failure
@@ -1558,11 +1603,12 @@ decision gets a new entry that supersedes the old one.
   (`smoke-extract-items.bmp`).
 
 
+<a id="d-0046"></a>
 ## D-0046 Phase 10 throughput: unsampled losers, blocks decoded ahead, concurrent tests
 
 - **Question:** where do creation and extraction spend time that does not
   change their result, and how is it removed without changing what is
-  written (Section 32 Phase 10; L-008)?
+  written (Phase 10; L-008)?
 - **Decision (creation, optimizer stage 4):** the optimizer scores every
   candidate with modeled encode and decode times (the static speed model)
   plus its stored size. The modeled cost with no payload at all is a floor
@@ -1647,11 +1693,12 @@ decision gets a new entry that supersedes the old one.
   byte-identical archives from the builds before and after these changes,
   all restored bit-exactly, with the times in docs/benchmarks.md.
 
+<a id="d-0047"></a>
 ## D-0047 Running out of memory and failed listings are reported, never fatal or silent (Phase 10)
 
 - **Question:** what do creation, extraction, and verification do when
   memory runs out, and what does a scan do when a directory or
-  alternate-stream listing fails part way (Section 24: excessive resource
+  alternate-stream listing fails part way ([docs/threat-model.md](threat-model.md): excessive resource
   allocation, unexpected process termination; criterion 22)?
 - **Found:** during the Phase 10 measurements another process used up the
   machine's memory. One creation by the earlier build exited 0 with an
@@ -1715,9 +1762,10 @@ decision gets a new entry that supersedes the old one.
   or with exit 5; verification of the mixed archive capped at 100 down to
   15 MiB passes or exits 5. No crash or hang in any run.
 
+<a id="d-0048"></a>
 ## D-0048 Scheduling: background priority, processor features, and what was evaluated (Phase 10)
 
-- **Question:** which parts of Section 17's resource-aware scheduler were
+- **Question:** which parts of the resource-aware scheduler were
   missing after D-0046, and which of its "where beneficial" items pay on
   this design (criterion 26)?
 - **Decision (background priority):** `--background`, accepted by every
@@ -1783,7 +1831,7 @@ decision gets a new entry that supersedes the old one.
   file, flushed to the disk, once per cancelled job (37.7 s for 1,000
   jobs); it is written once (0.09-0.24 s).
 - **Also found:** `full.RoundTrip.Codec.lz4` failed once in the clean
-  checkout of a77ecf5 with "sparse layout differs": NTFS reported the
+  a pre-0.1.0 clean checkout with "sparse layout differs": NTFS reported the
   range the test's generator had just written past the old end of its
   sparse file as unallocated, so the archive recorded a map without it;
   extraction wrote the non-zero bytes outside the map, as designed, and the
@@ -1802,12 +1850,13 @@ decision gets a new entry that supersedes the old one.
   `full.Cli.VerifyAtBackgroundPriority`,
   `full.Cli.CapabilitiesListProcessorFeatures`, `full.RoundTrip.Codec.lz4`.
 
+<a id="d-0049"></a>
 ## D-0049 Security hardening: threat model, isolation, privacy, mitigations (Phase 11)
 
-- **Question:** how does Section 24 apply beyond the parsing rules of
+- **Question:** how does the threat model ([docs/threat-model.md](threat-model.md)) apply beyond the parsing rules of
   D-0014, D-0018, D-0021, and D-0032?
 - **Threat model:** docs/threat-model.md lists the assets, the untrusted
-  inputs, each Section 24 threat with its controls and tests, the limits
+  inputs, each threat with its controls and tests, the limits
   on untrusted archives, and the residual risks.
 - **Isolation (evaluated, not adopted):** a statically built worker for
   the decoders would add an IPC protocol (a new parser of untrusted data)
@@ -1849,10 +1898,11 @@ decision gets a new entry that supersedes the old one.
   `fast.GuiModel.PolicyRulesInheritOverrideExplainAndReportExclusions` (export without
   names), `fast.Engine.AFileThatKeepsChangingIsReportedOrArchivedConsistently`.
 
+<a id="d-0050"></a>
 ## D-0050 Crash recovery, reference archives, and an extract-only build (Phase 11)
 
-- **Question:** how do Section 31.7 (crash recovery) and Section 18
-  (reference archives, an extract-only build) apply?
+- **Question:** how do crash recovery ([docs/threat-model.md](threat-model.md)) and decoder longevity
+  ([docs/format/compatibility.md](format/compatibility.md), reference archives, an extract-only build) apply?
 - **Crash recovery:** a killed process runs no cleanup, so its temporary
   files (`<name>.<12 hex digits>.packer-tmp`) stay. `create` and `extract`
   list the folders they write into once, before writing, and remove the
@@ -1889,10 +1939,11 @@ decision gets a new entry that supersedes the old one.
   (fails on a changed digest, a missing or extra item, or a changed link
   target).
 
+<a id="d-0051"></a>
 ## D-0051 Fault injection, multi-thread stress, and leak detection (Phase 11)
 
 - **Question:** how are storage exhaustion, I/O errors, permission
-  failures, allocation failure, and concurrency tested (Section 31.7)
+  failures, allocation failure, and concurrency tested ([docs/build.md](build.md))
   without changing the system (no small volume, quota, or ACL changes)?
 - **Fault injection:** `fs::testing::set_fault_hook` installs a function
   that the file layer asks before each open, read, temporary-file creation,
@@ -1938,11 +1989,12 @@ decision gets a new entry that supersedes the old one.
   `fast.Corruption.VerifyReportsADamagedIndexCopy` (fails without the
   comparison).
 
+<a id="d-0052"></a>
 ## D-0052 Sanitizers on clang-cl, processor paths, and analysis tools (Phase 11)
 
 - **Question:** how are UndefinedBehaviorSanitizer, cross-configuration
   decoding (compilers, SIMD paths, thread counts), differential testing,
-  Windows analysis tools, and code coverage (Section 31.7) carried out, and
+  Windows analysis tools, and code coverage ([docs/reports/coverage.md](reports/coverage.md)) carried out, and
   what did they find?
 - **clang-cl build:** the clang-cl presets had been configured but never
   built. Building `win-clangcl-ubsan` with clang-cl 22.1.3 needed four
@@ -2065,11 +2117,12 @@ decision gets a new entry that supersedes the old one.
   library's defect); Application Verifier (system change); a coverage
   threshold as a gate (coverage is reported, not required).
 
+<a id="d-0053"></a>
 ## D-0053 Release package: SBOM, user manual, and a reproducible zip (Phase 12)
 
-- **Question:** what does the portable release package contain (Sections
-  24.3, 35), how is the software bill of materials produced, and how is the
-  package shown to be complete and reproducible (Section 34, criterion 30)?
+- **Question:** what does the portable release package contain ([docs/release.md](release.md),
+  [docs/dependency-vulnerabilities.md](dependency-vulnerabilities.md)), how is the software bill of materials produced, and how is the
+  package shown to be complete and reproducible ([docs/feature-coverage-matrix.md](feature-coverage-matrix.md), criterion 30)?
 - **Contents:** `packer.exe`, `packer-gui.exe`, THIRD_PARTY_NOTICES.txt,
   `sbom.spdx.json`, USER-MANUAL.md (docs/user-manual.md), README.md,
   CHANGELOG.md, and `portable.txt` (configuration beside the executables),
@@ -2111,15 +2164,16 @@ decision gets a new entry that supersedes the old one.
   packaging of the same build could not confirm it); CycloneDX (needs a
   generator or hand-written schema handling and is not an ISO standard).
 
+<a id="d-0054"></a>
 ## D-0054 Reproducible builds, code signing, and dependency vulnerabilities (Phase 12)
 
 - **Question:** do two clean builds of one revision give identical
-  artifacts (Section 27), how is code signing prepared without credentials,
-  and what does tracking published vulnerabilities (Section 24.3) find?
+  artifacts ([docs/release.md](release.md)), how is code signing prepared without credentials,
+  and what does tracking published vulnerabilities ([docs/dependency-vulnerabilities.md](dependency-vulnerabilities.md)) find?
 - **Reproducibility measured:** the Phase 11 clean-checkout build
-  (`%TEMP%\packer-clean-checkout`, revision d2fcd20) and a clean rebuild in
+  (`%TEMP%\packer-clean-checkout`, pre-0.1.0 Phase 11 revision) and a clean rebuild in
   the working tree (same compiler, MSVC 19.51.36263; the sources that reach
-  the executables unchanged since d2fcd20) were compared object by object
+  the executables unchanged since that Phase 11 revision) were compared object by object
   (`scripts/compare-builds.py`, debug records ignored). 529 of 536 objects
   outside the tests are identical; the executables contain no build or
   source path. The other 7 (cli.cpp, codec.cpp, bench.cpp, create.cpp,
@@ -2132,7 +2186,7 @@ decision gets a new entry that supersedes the old one.
   nondeterminism inside the compiler, not a path or flag difference. The
   7 test objects that differ also embed the source path on purpose
   (`PACKER_TEST_SOURCE_DIR`); tests are not shipped. A second pair
-  (the Phase 12 clean checkout of 20a0385 against the same rebuild) gave
+  (a pre-0.1.0 Phase 12 clean checkout against the same rebuild) gave
   531 of 536 shipped objects identical; a different five (profile.cpp,
   bench.cpp, content_map.cpp, create.cpp, decompose.cpp) differed, each
   again in 1 to 3 register moves and nothing else.
@@ -2141,7 +2195,7 @@ decision gets a new entry that supersedes the old one.
   merges into it and the PDB signature (and the `/Brepro` hash derived from
   it) changes. Clean builds always start without a PDB.
 - **Decision:** document the compiler's register-move choice as the
-  remaining difference (Section 27 allows this; L-031) and ship
+  remaining difference ([docs/release.md](release.md); L-031) and ship
   scripts/compare-builds.py so any other difference is found and named.
   Alternatives rejected: building releases with clang-cl (the MSVC build is
   the Tier 1 release configuration and the one benchmarked; clang-cl's
@@ -2178,6 +2232,7 @@ decision gets a new entry that supersedes the old one.
   tests/tools/integration_example.cpp, run as
   `fast.Integration.EngineExampleRoundTrips`.
 
+<a id="d-0055"></a>
 ## D-0055 Dependency updates for published decoder defects (post-release)
 
 - **Question:** the vulnerability review of D-0054 found a relevant
@@ -2225,6 +2280,7 @@ decision gets a new entry that supersedes the old one.
   codec additions that follow (docs/benchmarks.md states which tables
   predate this update).
 
+<a id="d-0056"></a>
 ## D-0056 More lossless algorithms; BCJ2 x86 branch conversion (post-release)
 
 - **Question:** the operator asked on 2026-11-24 for more lossless
@@ -2234,7 +2290,7 @@ decision gets a new entry that supersedes the old one.
   only. Selected: Kanzi, Deflate64 (native), Zopfli, LZFSE, BCJ2 for x86
   executables, PNG scanline unfiltering, WAV audio through FLAC, and any
   other eligible method. Selecting a library approves downloading its
-  release source archive. Which of these fit Section 2 (every
+  release source archive. Which of these fit the bit-exact lossless invariant (every
   transformation restores the original bytes exactly), and how is the work
   divided?
 - **Scope decision:** this supersedes the Phase 1 audit's exclusion of
@@ -2297,6 +2353,7 @@ decision gets a new entry that supersedes the old one.
   alignment exclusion (cmake/ubsan-ignorelist.txt, L-030); the rerun
   passed 439/439 with 0 runtime errors (304.3 s).
 
+<a id="d-0057"></a>
 ## D-0057 Deflate64 codec, native (post-release)
 
 - **Question:** the operator selected Deflate64 (ZIP method 9). Is there a
@@ -2344,6 +2401,7 @@ decision gets a new entry that supersedes the old one.
   in the full tier; `fuzz_codec` 11797 runs PASS; the codec known-answer
   vector (`selftest_vectors.inc`) decodes and is re-encoded identically.
 
+<a id="d-0058"></a>
 ## D-0058 PNG scanline unfiltering, bzip2 rebuilding, part hints (post-release)
 
 - **Question:** batch B of D-0056. PNG files and bzip2 data are common
@@ -2426,6 +2484,7 @@ decision gets a new entry that supersedes the old one.
   (265.4 s) with 0 runtime errors; `packer selftest` 82 passed, 0 failed,
   4 skipped (the LGPL and Rust methods that are not compiled).
 
+<a id="d-0059"></a>
 ## D-0059 Zopfli, LZFSE, and Kanzi codecs (post-release)
 
 - **Question:** batch C of D-0056. The operator selected Kanzi, Zopfli, and
@@ -2586,6 +2645,7 @@ decision gets a new entry that supersedes the old one.
   selftest` 91 passed, 0 failed, 4 skipped (the LGPL and Rust methods that
   are not compiled).
 
+<a id="d-0060"></a>
 ## D-0060 WAVE PCM audio as FLAC (post-release)
 
 - **Question:** batch D of D-0056. The operator named WAV via FLAC among
@@ -2674,11 +2734,12 @@ decision gets a new entry that supersedes the old one.
   AddressSanitizer reports; `win-clangcl-ubsan-full` 492/492 (358.7 s)
   with 0 runtime errors; `packer selftest` 93 passed, 0 failed, 4 skipped.
 
+<a id="d-0061"></a>
 ## D-0061 Keeping the original when a transform does not pay (post-release)
 
 - **Question:** the operator asked that data no technique makes smaller be
   kept as it is, so that an archive never inflates it. Blocks already fall
-  back to stored raw bytes (Section 13 "Bounded worst case"), but a stream
+  back to stored raw bytes ([docs/optimizer.md](optimizer.md) "Bounded worst case"), but a stream
   transform that inflates data (deflate-rebuild, bzip2-rebuild) is applied
   whenever it reproduces the stream (L-014), and its parts can take more
   than the original compressed file. Measured on 104 real PNG files
@@ -2763,6 +2824,7 @@ decision gets a new entry that supersedes the old one.
   493/493 (346.1 s) with 0 runtime errors; `packer selftest` 93 passed,
   0 failed, 4 skipped.
 
+<a id="d-0062"></a>
 ## D-0062 Archive bombs (post-release)
 
 - **Question:** the operator asked that exploits such as DEFLATE and ZIP
@@ -2831,6 +2893,7 @@ decision gets a new entry that supersedes the old one.
   memory while the ASan tier ran beside benchmarks and was rebuilt with 3
   jobs); `packer selftest` 93 passed, 0 failed, 4 skipped.
 
+<a id="d-0063"></a>
 ## D-0063 Compact index (post-release)
 
 - **Question:** the operator reported that LZMA2 with a large dictionary
@@ -2880,7 +2943,7 @@ decision gets a new entry that supersedes the old one.
   who prefer the smaller archive to recovery from a damaged index. Not
   done: truncating digests (they are the integrity contract and what
   `--existing resume` compares), dropping the second copy by default
-  (Section 17.1 asks for damage to one region not to make payload
+  (limiting blast radius so damage to one region does not make payload
   unlocatable), delta-coding timestamps (about 5 KB per copy on sources
   for metadata-record changes).
 - **Measured** (single runs; sizes exact): sources Maximum 6,304,061 bytes
@@ -2909,6 +2972,7 @@ decision gets a new entry that supersedes the old one.
   (D-0065) and the estimate of decomposed archives; all were fixed before
   this run.
 
+<a id="d-0064"></a>
 ## D-0064 Index bombs (post-release)
 
 - **Question:** following the operator's note on archive bombs (D-0062),
@@ -2937,6 +3001,7 @@ decision gets a new entry that supersedes the old one.
   file: 1,073,741,825 references refused, opened with a wider limit).
 - **Verification:** with D-0063 (same runs).
 
+<a id="d-0065"></a>
 ## D-0065 Thread stacks are committed when a thread starts (post-release)
 
 - **Question:** the full test tier once ended
@@ -2980,6 +3045,7 @@ decision gets a new entry that supersedes the old one.
 - **Verification:** with D-0063 (same runs, all of them on executables
   linked with the committed stacks).
 
+<a id="d-0066"></a>
 ## D-0066 7-Zip's LZMA2 encoder as an alternative (post-release)
 
 - **Question:** after D-0063 the binaries corpus was still 0.7% larger
@@ -3035,14 +3101,15 @@ decision gets a new entry that supersedes the old one.
   checked without exclusions; `packer selftest` 93 passed, 0 failed, 4
   skipped.
 
+<a id="d-0067"></a>
 ## D-0067 Optional archive encryption (post-release)
 
-- **Question:** Section 25 asks for optional authenticated encryption with
+- **Question:** Optional authenticated encryption ([docs/threat-model.md](threat-model.md)) uses
   established libraries, secure nonces, a memory-hard password KDF with its
   parameters in the archive, compression before encryption, authentication
   of structure as well as content, optional protection of metadata,
   cleared key material, the overhead reported, and passwords never taken
-  from arguments or configuration (Section 30). Recorded until now as L-006.
+  from arguments or configuration ([docs/cli.md](cli.md)). Recorded until now as L-006.
 - **Decision:**
   - libsodium 1.0.22 (ISC), built from source as one static library:
     Argon2id (`crypto_pwhash`), XChaCha20-Poly1305 IETF, `crypto_kdf`, and
@@ -3124,6 +3191,7 @@ decision gets a new entry that supersedes the old one.
   errors, libsodium checked without exclusions; `packer selftest` 93
   passed, 0 failed, 4 skipped.
 
+<a id="d-0068"></a>
 ## D-0068 JPEG-LS for photographic PNG images (post-release)
 
 - **Question:** the ledger's next format-specific step after D-0067: does a
@@ -3223,6 +3291,7 @@ decision gets a new entry that supersedes the old one.
   522/522 (322.5 s) with 0 runtime errors, CharLS checked without
   exclusions.
 
+<a id="d-0069"></a>
 ## D-0069 Opt-in content-fidelity canonical PNG re-encoding (post-release, operator decision Q-8)
 
 - **Question:** PNG files written by encoders other than reference zlib
@@ -3265,6 +3334,7 @@ decision gets a new entry that supersedes the old one.
   `png_reencode`, `fidelity-content.json`, and `content-origin.pkra` seeds in
   the transform, profile, index, and archive fuzz corpora.
 
+<a id="d-0070"></a>
 ## D-0070 Shipped Windows builds by clang-cl, lld-link, and ThinLTO (post-release, operator direction)
 
 - **Question:** the operator asked that Packer be compiled and linked by
@@ -3356,9 +3426,10 @@ decision gets a new entry that supersedes the old one.
   machines that Tier 1 covers); full LTO (`-flto`: one serial
   optimization and code generation of the whole program per link, not
   measured); `-ffast-math` or reassociation
-  (changes results, Section 3); profile-guided optimization (needs a
+  (changes bit-exact floating-point results); profile-guided optimization (needs a
   training run per release and makes builds depend on it).
 
+<a id="d-0071"></a>
 ## D-0071 The memory limit is part of the derived archive identifier (post-release)
 
 - **Question:** in deterministic mode the archive identifier is derived
@@ -3388,6 +3459,7 @@ decision gets a new entry that supersedes the old one.
   limit in deterministic mode (fixed sizes would exceed small limits or
   waste large ones); the format and readers are unchanged either way.
 
+<a id="d-0072"></a>
 ## D-0072 Static library members shared with object files; COFF objects in their own lane (post-release, operator report)
 
 - **Question:** a real build tree (560,690,049 bytes, 4,431 files, an MSVC CMake build with `.git`) is
@@ -3455,6 +3527,7 @@ decision gets a new entry that supersedes the old one.
   left to the codec); a branch filter for objects (not measured, see
   above).
 
+<a id="d-0073"></a>
 ## D-0073 Format identification extended to 1,897 formats by a signature database (post-release, operator direction)
 
 - **Question:** the operator asked that identification cover more than
@@ -3544,6 +3617,7 @@ decision gets a new entry that supersedes the old one.
 - **Limitations:** L-035 (entries checked against documentation, not
   against real files).
 
+<a id="d-0074"></a>
 ## D-0074 Size guard for the balanced objective (post-release, operator report)
 
 - **Question:** on the operator's build tree (D-0072) Balanced stored two
@@ -3582,6 +3656,7 @@ decision gets a new entry that supersedes the old one.
   from 0 to zstd's window, so it changes deduplication as well); the
   plan's `codecs.zstd.long=1` for Balanced, not measured yet.
 
+<a id="d-0075"></a>
 ## D-0075 Reproducibility of the clang-cl build re-checked (post-release)
 
 - **Question:** L-031 and docs/release.md described the MSVC build; the
@@ -3589,7 +3664,7 @@ decision gets a new entry that supersedes the old one.
   and their reproducibility had not been measured.
 - **Facts:** scripts/compare-builds.py did not run: the LLVM bitcode
   magic numbers in it had been written as non-ASCII characters (a Python
-  syntax error), so it is fixed. Two clones of b538404 in different
+  syntax error), so it is fixed. Two clones of a pre-0.1.0 build (2026-11-29) in different
   directories, each configured and built clean (`win-release`): every
   bitcode object differs, and the executables (same size) differ in 2,119
   bytes: `.text` identical; `.data` holds RTTI and exception type names
@@ -3612,13 +3687,14 @@ decision gets a new entry that supersedes the old one.
   descriptors); building in a fixed directory (a requirement placed on
   every user's machine).
 
+<a id="d-0076"></a>
 ## D-0076 Balanced: zstd window as large as the block (post-release)
 
 - **Question:** the plan for the operator's build tree (step 3) proposed
   `codecs.zstd.long=1` for Balanced, expecting the zstd window to grow
   from 4 to 32 MiB.
 - **Facts:** on the build tree (560,690,049 bytes, 4,431 files;
-  `--profile Balanced --deterministic --no-verify`, build of 639437b,
+  `--profile Balanced --deterministic --no-verify`, pre-0.1.0 baseline build,
   44,914,404 bytes): `long=1` gave 45,162,110 (+0.55%) and took about
   7.0 s against 6.1 s. Per block, long-distance matching saved 481,425
   bytes on the six `object` blocks and cost 583,582 on the text blocks
@@ -3675,6 +3751,7 @@ decision gets a new entry that supersedes the old one.
   gain). Archive Preservation and Maximum are not changed here (not
   measured).
 
+<a id="d-0077"></a>
 ## D-0077 Identification checked on real files: UTF-16 text, delimited text, markup without a declaration (post-release)
 
 - **Question:** L-035 records that the D-0073 entries were checked against
@@ -3682,7 +3759,7 @@ decision gets a new entry that supersedes the old one.
   files of a real Windows machine?
 - **Method:** `packer analyze <dir> --files --sample-mib 0 --json` over
   C:\Windows\System32 and the Windows Fonts, Media, Web, INF, Cursors and
-  Help folders (21,268 files; build of 24ef862), then each file's format
+  Help folders (21,268 files; pre-0.1.0 baseline build), then each file's format
   against the formats that claim its extension (`packer formats --json`):
   match, a different format, a generic result (text, unknown) for an
   extension some format claims, or an extension no format claims. Only
@@ -3746,6 +3823,7 @@ decision gets a new entry that supersedes the old one.
   files in the head. Allowing any run of trailing zeros (binary data
   padded with zeros would become text).
 
+<a id="d-0078"></a>
 ## D-0078 XZ Utils 5.8.4 (post-release)
 
 - **Question:** the vulnerability status (2026-11-24) listed two liblzma
@@ -3780,6 +3858,7 @@ decision gets a new entry that supersedes the old one.
 - **Decision:** pin XZ Utils 5.8.4 (dependencies/manifest.cmake); the
   vulnerability table lists no advisory affecting the pin.
 
+<a id="d-0079"></a>
 ## D-0079 Directory walk without recursion (post-release)
 
 - **Question:** `packer analyze <user-downloads>` ended with an
@@ -3821,6 +3900,7 @@ decision gets a new entry that supersedes the old one.
   this deep are rare and the cost is the operating system's, so the
   absolute-path functions are kept.
 
+<a id="d-0080"></a>
 ## D-0080 Formats found on real files (post-release, operator direction)
 
 - **Question:** the real-file scans of D-0077 left extensions that no
@@ -3904,6 +3984,7 @@ decision gets a new entry that supersedes the old one.
   accept binary data with few control bytes, and needs its own real-file
   check.
 
+<a id="d-0081"></a>
 ## D-0081 Report text that is not UTF-8 (post-release)
 
 - **Question:** `packer analyze <user-downloads> --files --json`
@@ -3954,6 +4035,7 @@ decision gets a new entry that supersedes the old one.
   393 formats, no issues. One record carries U+FFFD, a ZIP whose first
   member is `filename_with_?o?.txt` in a legacy code page.
 
+<a id="d-0082"></a>
 ## D-0082 Optimizer models for post-release codecs and 256 MiB Extreme windows (post-release)
 
 - **Question:** codecs `deflate64`, `zopfli`, `lzfse`, and `kanzi` (D-0057,
@@ -3993,6 +4075,7 @@ decision gets a new entry that supersedes the old one.
     enabled in `Maximum` or `Extreme`.
 - **Tests:** `fast.Optimizer.PostReleaseCodecsAreModeledAndExtremeCoversItsBlock`.
 
+<a id="d-0083"></a>
 ## D-0083 Byte-accurate large-block scheduling and parallel Stage 7 contenders (post-release)
 
 - **Question:** `Builder` in `src/engine/create.cpp` throttled in-flight block
@@ -4025,6 +4108,7 @@ decision gets a new entry that supersedes the old one.
   `fast.Optimizer.DeterministicOutputIndependentOfThreadsAndConcurrency`,
   `full.Cli.MemoryCapEndsWithADocumentedExitCode`.
 
+<a id="d-0084"></a>
 ## D-0084 Block-order extraction and verification (post-release)
 
 - **Question:** `extract_archive` and `verify_archive` walked archive entries
@@ -4060,6 +4144,7 @@ decision gets a new entry that supersedes the old one.
   `fast.Engine.EveryExtractedItemHasAnOutcome`,
   `fast.Engine.NeverWritesThroughAnExistingJunction`.
 
+<a id="d-0085"></a>
 ## D-0085 Zstandard, LZ4, and XZ stream reconstruction, container repacking, and content-fidelity gzip/zstd (post-release)
 
 - **Question:** Repacking software distributions, OS packages, scientific
@@ -4071,7 +4156,7 @@ decision gets a new entry that supersedes the old one.
   Zstandard windows). How should Packer precompress and recursively repack
   them while keeping `optimization.fidelity = "bytes"` bit-exact by default?
 - **Decision:**
-  - Three pinned-encoder stream transforms (Section 2.8) are added and enabled
+  - Three pinned-encoder stream transforms ([docs/format/compatibility.md](format/compatibility.md)) are added and enabled
     wherever `deflate-rebuild` and `bzip2-rebuild` are enabled (`Balanced`,
     `Maximum`, `Extreme`, `Custom`; off in `Archive Preservation`, `Quick`,
     and `Fast Extraction`):
@@ -4125,6 +4210,7 @@ decision gets a new entry that supersedes the old one.
   `full.Fuzz.GenerateSeeds`, `full.Fuzz.transform.Replay`,
   `full.Fuzz.archive.Replay`.
 
+<a id="d-0086"></a>
 ## D-0086 Expanded codecs, reversible filters, stream rebuilders v2, media transforms, container splitters, and engine limitation fixes (post-release)
 
 - **Question:** How can Packer resolve as many remaining precompression,
@@ -4202,6 +4288,7 @@ decision gets a new entry that supersedes the old one.
   `fast.ContainerSplit.*`, `fast.Decomposition.*`, `fast.Selftest.*`,
   `full.Fuzz.*`.
 
+<a id="d-0087"></a>
 ## D-0087 WebP and JPEG XL lossless encoding, decoding, and stream reconstruction (2026-12-04)
 
 - **Context:** Users requested full lossless WebP (`VP8L`, RFC 9649) and JPEG XL
@@ -4245,6 +4332,7 @@ decision gets a new entry that supersedes the old one.
   `fast.ImageFilterV2.*`, `fast.ContentFidelityWebpJxl.*`, `fast.Selftest.*`,
   `full.Deps.StaticLinkProbe` (`23/23`), `full.StaticLink.NoDuplicateSymbols`.
 
+<a id="d-0088"></a>
 ## D-0088 Deterministic archives omit filesystem timestamps and exclude mtime from the archive UUID (2026-12-06)
 
 - **Context:** Previously, `derive_uuid` (`src/engine/create.cpp`) hashed each
@@ -4288,6 +4376,7 @@ decision gets a new entry that supersedes the old one.
   (touched mtime leaves derived UUID unchanged), and 200-run stress verification
   of `full.Cli.BenchAblationJson`.
 
+<a id="d-0089"></a>
 ## D-0089 Timing-free test synchronization, indexed signature lookup, LZ4 rebuilder bounds, and deterministic CI fuzz replay (2026-12-06)
 
 - **Context:** Four CI reliability and latency issues remained after `0.2.0`:

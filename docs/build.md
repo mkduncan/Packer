@@ -83,7 +83,7 @@ replay them on every build (D-0016). MSVC AddressSanitizer loads
 `clang_rt.asan_dynamic-x86_64.dll` from the Visual Studio installation; the
 script puts it on `PATH`. It is a test-time dependency only.
 
-## Other verification builds (Section 31.7)
+## Other verification builds
 
 Each command runs inside `scripts\msvc-env.cmd` after configuring and
 building the named preset.

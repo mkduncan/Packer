@@ -1,8 +1,8 @@
 # Archive compatibility and decoder longevity
 
-Section 18. The archive format and the application are versioned
-independently; format rules are in format-v1.md section 13, method
-identifiers and versions in methods.md.
+The archive format and the application are versioned
+independently; format rules are in [format-v1.md](format-v1.md) Section 13, method
+identifiers and versions in [methods.md](methods.md).
 
 ## Version mapping
 

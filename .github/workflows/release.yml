@@ -159,7 +159,7 @@ jobs:
           def link_id(match):
               ident = match.group(1)
               doc = "docs/decision-log.md" if ident.startswith("D-") else "docs/known-limitations.md"
-              return f"[`{ident}`]({base}/{doc})"
+              return f"[`{ident}`]({base}/{doc}#{ident.lower()})"
           notes = re.sub(r"`?\b((?:D-\d{4}|L-\d{3}))\b`?", link_id, notes)
           pathlib.Path("release-notes.md").write_text(notes + "\n", encoding="utf-8")
           PY

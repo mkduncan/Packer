@@ -1,11 +1,11 @@
 # Security assessment
 
-Section 24 and Section 35. This assessment summarizes how Packer's handling
+This assessment summarizes how Packer's handling
 of untrusted input was examined and what was found. The threat model,
-controls, and residual risks are in docs/threat-model.md; this report gives
-the evidence. Results combine the Phase 11/12 and `0.1.0` (`25ed63f`) 300 s/target
+controls, and residual risks are in [docs/threat-model.md](../threat-model.md); this report gives
+the evidence. Results combine the Phase 11/12 and `0.1.0` (pre-public, 2026-12-03) 300 s/target
 fuzzing and `/analyze` runs with the `0.2.0` (2026-12-05) coverage, hardening,
-dependency-advisory, and CI smoke-fuzz verification runs (MSVC 19.51.36263 and
+dependency-advisory, and CI verification runs (MSVC 19.51.36263 and
 clang-cl 22.1.3).
 
 ## Attack surface
@@ -21,9 +21,9 @@ connections (verified for both executables below).
 
 | Method | What it covered | Result |
 |---|---|---|
-| Fuzzing (libFuzzer + AddressSanitizer, `scripts/fuzz.ps1`) | six targets: index, archive reader and extraction (including encrypted and format 1.1 compact-index archives), profile/settings/layout parser, every codec decoder with the block filters, format identification (including signature database), stream transforms (all 17 transforms including WebP/JXL rebuilders, JPEG Brunsli & `jpeg-jxl`, PNG unfiltering/re-encoding, WAV/AIFF FLAC, BCJ2, container splitting); seeds from `packer_fuzz_seedgen` | 300 s per target in Phase 11, Phase 12 (`7531c41`), and `25ed63f` (2026-12-03): exit 0, no crash, hang, or limit violation across all six targets (`index` 1,259,020 executions / 375 MB, `archive` 36,505 / 329 MB, `profile` 90,379 / 583 MB, `codec` 13,041 / 494 MB, `identify` 65,902 / 535 MB, `transform` 14,731 / 614 MB); 60 s per target runs on every CI push (`.github/workflows/ci.yml`), and earlier findings are minimized in fuzz/regressions/ and replayed by `full.Fuzz.*` in every full run |
-| AddressSanitizer (`win-asan`) | fast and full tiers under MSVC ASan | 561/561 tests passed (`25ed63f`), 0 reports; one test (`full.Cli.MemoryCapEndsWithADocumentedExitCode`) disabled there with its reason |
-| UndefinedBehaviorSanitizer (`win-clangcl-ubsan`) | fast and full tiers, every check fatal | 562/562 passed (`25ed63f`), 0 runtime errors; by-design patterns in third-party code excluded per file and check (L-030) |
+| Fuzzing (libFuzzer + AddressSanitizer, `scripts/fuzz.ps1`) | six targets: index, archive reader and extraction (including encrypted and format 1.1 compact-index archives), profile/settings/layout parser, every codec decoder with the block filters, format identification (including signature database), stream transforms (all 17 transforms including WebP/JXL rebuilders, JPEG Brunsli & `jpeg-jxl`, PNG unfiltering/re-encoding, WAV/AIFF FLAC, BCJ2, container splitting); seeds from `packer_fuzz_seedgen` | 300 s per target in Phase 11, Phase 12 (pre-0.1.0), and `0.1.0` (pre-public, 2026-12-03): exit 0, no crash, hang, or limit violation across all six targets (`index` 1,259,020 executions / 375 MB, `archive` 36,505 / 329 MB, `profile` 90,379 / 583 MB, `codec` 13,041 / 494 MB, `identify` 65,902 / 535 MB, `transform` 14,731 / 614 MB); deterministic corpus replay (`-runs=0`) runs in gating CI (`.github/workflows/ci.yml`), weekly 300 s/target randomized campaigns run in `.github/workflows/fuzz.yml`, and earlier findings are minimized in `fuzz/regressions/` and replayed by `full.Fuzz.*` in every full run |
+| AddressSanitizer (`win-asan`) | fast and full tiers under MSVC ASan | 561/561 tests passed (`0.1.0`, pre-public), 0 reports; one test (`full.Cli.MemoryCapEndsWithADocumentedExitCode`) disabled there with its reason |
+| UndefinedBehaviorSanitizer (`win-clangcl-ubsan`) | fast and full tiers, every check fatal | 562/562 passed (`0.1.0`, pre-public), 0 runtime errors; by-design patterns in third-party code excluded per file and check (L-030) |
 | Leak detection (debug CRT heap) | repeated create/verify/extract jobs (`win-debug`, 597/597 passed) | 0 blocks, 0 bytes left (a planted leak is detected) |
 | Corruption sweep | every byte of a 2,113-byte archive damaged in turn (2,276 copies) | every damaged copy detected by `verify`; the sweep found that a damaged index copy went unreported (577 copies), fixed in Phase 11 |
 | Fault injection | full volume, read errors, denied permissions during creation, extraction, verification; allocation failure under a memory cap | no partial output under a final name, every failure reported with the documented exit code |

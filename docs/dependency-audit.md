@@ -1,6 +1,7 @@
 # Dependency audit and matrix
 
-Phase 1 deliverable (Sections 5, 7, 9, 26). Every row was checked against the
+Dependency audit and licensing matrix (see also `dependencies/manifest.cmake` and
+[docs/dependency-vulnerabilities.md](dependency-vulnerabilities.md)). Every row was checked against the
 upstream release archive actually downloaded on 2026-11-18; archive SHA-256
 values are pinned in `dependencies/manifest.cmake`. License statements were
 read from the license files and the headers of the files that are linked, not
@@ -21,7 +22,7 @@ Research Build.
 | Brotli | 1.2.1 | MIT — `LICENSE` | `c/common`, `c/enc`, `c/dec` | C sources | core / P | text codec | 1.2.0 chosen over 1.1.0 (newer decoder hardening); 1.2.1 for CVE-2026-111497 (D-0055) |
 | liblzma (XZ Utils) | 5.8.4 | 0BSD for liblzma — `COPYING` | `src/liblzma/**` | C sources, own config.h | core / P | LZMA2 codec, **pinned encoder** for `xz-rebuild` (D-0085); its BCJ converters cross-check the block filters in tests | not 5.6.0/5.6.1 (CVE-2024-3094); 5.8.1 fixes CVE-2025-31115; 5.8.3 CVE-2026-34743; 5.8.4 GHSA-5qpq-xqfv-j9pg |
 | libdeflate | 1.24 | MIT — `COPYING` | `lib/**` | C sources | core / P | fast whole-buffer DEFLATE codec | |
-| zlib (reference) | 1.3.1 | Zlib — `LICENSE` | all library sources | C sources, symbol-prefixed | core / P | **pinned encoder** for DEFLATE reconstruction (Section 2.8) | archive SHA-256 matches zlib.net publication |
+| zlib (reference) | 1.3.1 | Zlib — `LICENSE` | all library sources | C sources, symbol-prefixed | core / P | **pinned encoder** for DEFLATE reconstruction ([docs/format/compatibility.md](format/compatibility.md)) | archive SHA-256 matches zlib.net publication |
 | Brunsli | commit c18b962 (2026-09-10) | MIT — `LICENSE` | `c/common/*.cc`, `c/dec/*.cc`, `c/enc/*.cc` | C++ sources, empty export macro | core / P | **pinned decoder** for lossless JPEG repacking (D-0028) | commit archive pinned by SHA-256: the only release (v0.1, 2020) predates 115 commits of decoder hardening; uses the project's brotli |
 | Snappy | 1.3.1 | BSD-3-Clause — `COPYING` | `snappy*.cc` | C++ sources, own config | core / P | low-latency codec | 1.3.1 for the decompressor overflow fix of 1.3.0 (D-0055) |
 | libbsc | 3.4.1 | Apache-2.0 — `LICENSE`; embedded libsais Apache-2.0 | `libbsc/**` minus CUDA | C++ sources, OpenMP off | core / P | block-sorting codec | built without OpenMP and CUDA for deterministic, dependency-free builds; 3.4.1 for its decoder fixes (D-0055) |
@@ -50,26 +51,26 @@ Research Build.
 
 | Project | License (source) | Decision | Evidence / rationale |
 |---|---|---|---|
-| zlib-ng | Zlib (GitHub metadata) | excluded (redundant) | libdeflate covers fast whole-buffer DEFLATE; reference zlib is required for reconstruction; a third DEFLATE implementation adds binary size and a symbol-collision surface (Section 4.9) without a capability. |
+| zlib-ng | Zlib (GitHub metadata) | excluded (redundant) | libdeflate covers fast whole-buffer DEFLATE; reference zlib is required for reconstruction; a third DEFLATE implementation adds binary size and a symbol-collision surface (`full.StaticLink.NoDuplicateSymbols`) without a capability. |
 | BZip3 | LGPL-3.0 (GitHub metadata) | excluded from P; E integration deferred | LGPL static-linking obligations (relinkable objects) not set up; libbsc provides the block-sorting capability under Apache-2.0. Recorded L-004. |
 | Precomp (precomp-cpp) | Apache-2.0 | technique re-implemented natively | Program-oriented code with global state; last release 0.4.7 (2019). Its zlib-parameter reconstruction technique is implemented natively on the pinned reference zlib (D-0006). |
-| preflate-rs | Apache-2.0 | infeasible in this environment | Requires a Rust toolchain; none installed and installing one needs operator approval (Q-2). Native fallback per Section 4.7 (D-0006). |
+| preflate-rs | Apache-2.0 | infeasible in this environment | Requires a Rust toolchain (`D-0006`, `D-0030`); C/C++ build stays single-toolchain with native zlib/libdeflate/Zopfli fallback (`L-003`). |
 | preflate (C++) | Apache-2.0 | not integrated (D-0030) | Last pushed 2018-09-29, no releases, no upstream fuzzing; its DEFLATE re-implementation would become a pinned encoder parsing untrusted correction data. Measured need: one of two Windows PNGs is a near miss for zlib 1.3.1 (L-003). |
 | packJPG, packMP3, packARC | LGPL-3.0 | excluded from P | License; packJPG last pushed 2020. Recorded L-005. (`libjxl` 0.13.0 and Brunsli cover lossless JPEG repacking under permissive licenses; D-0028, D-0087.) |
 | CMIX, PAQ8 family | GPL | excluded from P and E | GPL; determinism across compilers unproven. libzpaq provides a public-domain context-mixing codec instead. |
-| FastCDC implementations | various | technique implemented natively (D-0034) | The algorithm (gear rolling hash with normalized chunking, Xia et al., USENIX ATC 2016) is about 40 lines in src/engine/dedup.cpp. The maintained stand-alone implementation is the Rust crate `fastcdc`, which needs a Rust toolchain (Q-2, as for preflate-rs); other implementations are embedded in larger deduplication systems. Boundaries are tested for independence from how a stream is fed and for resynchronization after insertions. |
+| FastCDC implementations | various | technique implemented natively (D-0034) | The algorithm (gear rolling hash with normalized chunking, Xia et al., USENIX ATC 2016) is about 40 lines in src/engine/dedup.cpp. The maintained stand-alone implementation is the Rust crate `fastcdc`, which needs a Rust toolchain (`D-0006`); other implementations are embedded in larger deduplication systems. Boundaries are tested for independence from how a stream is fed and for resynchronization after insertions. |
 | HDiffPatch | MIT (repository files) | not integrated (redundant) | Binary delta is provided by Zstandard prefix referencing (`ZSTD_CCtx_refPrefix`, window spanning the base, long-distance matching, as `zstd --patch-from`) with the base stream as the block's dependency (D-0008, D-0036). Not benchmarked: it is not among the fetched dependencies (D-0036 evaluation). |
 | xdelta3 | Apache-2.0 (3.1+) / GPL (older) | not integrated (redundant) | Same as HDiffPatch; VCDIFF would add a second patch-format parser of untrusted input. |
 | Blosc2 | BSD-3-Clause | not integrated | Byte/bit shuffle are implemented natively as small, fully specified transforms (D-0009); Blosc2's container and codecs would duplicate existing ones. |
 | libmagic (file) | BSD-2-Clause | not integrated | POSIX-oriented build, runtime regex engine and compiled `magic.mgc` database; an owned, embedded signature engine with structural validators is used (D-0005). |
-| libarchive, libzip, minizip-ng | BSD/Zlib | not integrated | Reconstruction needs raw stream offsets and exact compressed bytes, which these readers do not expose; small owned parsers for ZIP/gzip/zlib/PNG locate DEFLATE streams. Fewer parsers = smaller attack surface (Section 9). |
+| libarchive, libzip, minizip-ng | BSD/Zlib | not integrated | Reconstruction needs raw stream offsets and exact compressed bytes, which these readers do not expose; small owned parsers for ZIP/gzip/zlib/PNG locate DEFLATE streams. Fewer parsers = smaller attack surface ([docs/threat-model.md](threat-model.md)). |
 | libpng, libjpeg-turbo, libtiff, libavif, libheif, LibRaw, giflib | various | not integrated | Decoding pixels does not enable bit-exact repacking; identification uses owned signatures (`libwebp` 1.6.0 and `libjxl` 0.13.0 are integrated above for lossless WebP and JPEG XL repacking, D-0087). |
-| FFmpeg, libsndfile, libopus, libogg, WavPack | LGPL/GPL/BSD | not integrated | Decoding lossy media does not enable bit-exact repacking (Section 5.1; `libFLAC` 1.5.0 is integrated above for lossless PCM WAVE repacking, D-0060). |
+| FFmpeg, libsndfile, libopus, libogg, WavPack | LGPL/GPL/BSD | not integrated | Decoding lossy media does not enable bit-exact repacking (`libFLAC` 1.5.0 is integrated above for lossless PCM WAVE repacking, D-0060). |
 | qpdf, pugixml, libxml2, simdjson, SQLite, LIEF | various | not integrated | No processing decision or verified inverse depends on them; generic DEFLATE scanning covers PDF Flate streams. |
 | LZHAM, CSC | various permissive | not integrated | Redundant with the integrated portfolio; LZHAM unmaintained. (Zopfli, LZFSE, and Kanzi, listed here until D-0059, are integrated.) |
 | OpenSSL | Apache-2.0 | not integrated (D-0067) | libsodium provides every primitive archive encryption needs (Argon2id, XChaCha20-Poly1305, key derivation, guarded memory) behind a small API with no algorithm negotiation; OpenSSL would add a far larger library and build for the same functions. |
 
-## License impact of first-party license options (Section 26)
+## License impact of first-party license options
 
 | First-party license | Effect on permitted dependency set |
 |---|---|
@@ -78,7 +79,7 @@ Research Build.
 | LGPL-3.0 | Could add BZip3, packJPG, packMP3 to the extended build. |
 | GPL-3.0 | Could add PAQ8/CMIX to an experimental build (subject to determinism verification). |
 
-## Third-party notices (Sections 15.14, 26; D-0043)
+## Third-party notices (D-0043)
 
 At configure time `cmake/PackerNotices.cmake` writes THIRD_PARTY_NOTICES.txt
 from the fetched, hash-verified sources: for every manifest entry that is
@@ -95,4 +96,4 @@ stops the configuration. The text is embedded in the executables
 
 - Brotli, Snappy, libbsc, zstd: patent clauses (none known to restrict use).
 - libjxl patent grant (integrated in D-0087).
-- Product name collision (Section 0.3).
+- Product name collision (checked before public release).

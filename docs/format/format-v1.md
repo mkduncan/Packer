@@ -295,7 +295,7 @@ Each entry name is one path component (no separators). `name_encoding`:
 Readers restore names exactly from these encodings. Extraction refuses
 components that are empty, `.`, `..`, contain a path separator or NUL, or
 are invalid on the target platform, and reports them instead of altering
-them silently (Section 19.1 of the engineering specification).
+them silently (see [docs/threat-model.md](../threat-model.md) and `D-0018`).
 
 Symbolic link targets are stored as recorded (WTF-8 on Windows, bytes on
 POSIX) in the `link_target` field.

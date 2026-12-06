@@ -594,7 +594,7 @@ marker and its CRC) that libbzip2 1.0.8 reproduces exactly from the
 decompressed data and the block size of the header. The derived stream
 stores the decompressed data instead, and the bytes around the streams.
 
-Version 1 means **libbzip2 1.0.8** (Section 2.8): the decoder must produce
+Version 1 means **libbzip2 1.0.8** (pinned encoder, [compatibility.md](compatibility.md)): the decoder must produce
 the bytes libbzip2 1.0.8's `BZ2_bzCompress` produces. Builds link the pinned
 libbzip2 statically, and the self-test decodes a stored known-answer vector
 with it. The work factor does not change libbzip2's output; the decoder
@@ -647,7 +647,7 @@ dictionary-free Zstandard frames (RFC 8878 magic `0xFD2FB528`) that zstd
 level, frame header flags, and (in version 2) custom `windowLog` (`10..29`) and
 long-distance matching (`LDM`).
 
-Version 1 and version 2 bind **zstd 1.6.0** (Section 2.8), linked statically and
+Version 1 and version 2 bind **zstd 1.6.0** (pinned encoder, [compatibility.md](compatibility.md)), linked statically and
 checked by stored known-answer vectors in `packer selftest`. In version 2,
 `flags` adds bit 3 (`0x08`: custom `u8 window_log` in `10..29` follows `flags`)
 and bit 4 (`0x10`: `ZSTD_c_enableLongDistanceMatching = 1`).
@@ -680,7 +680,7 @@ LZ4 frame reconstruction (D-0085). The original stream contains dictionary-free
 LZ4 v1 frames (`0x184D2204`) that lz4 1.10.0 (`LZ4_compress_fast_continue` /
 `LZ4_compress_HC_continue`) reproduces byte for byte.
 
-Version 1 means **lz4 1.10.0** (Section 2.8), linked statically and checked by
+Version 1 means **lz4 1.10.0** (pinned encoder, [compatibility.md](compatibility.md)), linked statically and checked by
 a stored known-answer vector in `packer selftest`.
 
 Inputs: `0` residual, `1` concatenated decompressed data. Parameters:
@@ -746,7 +746,7 @@ representation, whose coefficient modeling is about a fifth smaller, and
 Brunsli's decoder writes the original JPEG bytes back.
 
 Version 1 means the Brunsli decoder at upstream commit
-`c18b9625ef045b0b89ebb4439ae2339e2160df71` (2026-09-10) (Section 2.8): its
+`c18b9625ef045b0b89ebb4439ae2339e2160df71` (2026-09-10) (pinned decoder, [compatibility.md](compatibility.md)): its
 JPEG writer re-creates the entropy-coded data, so version 1 is defined by that
 implementation, built from source and linked statically. A Brunsli version
 whose decoder output differs would be a new method version. The self-test

@@ -79,7 +79,7 @@ object's own path, are ignored; ThinLTO bitcode objects as whole files),
 then the executables, and reports any build or source path found in them.
 Build both trees from the same checkout path: the clang-cl build embeds a
 hash of each source file's absolute path in the names of types in
-anonymous namespaces (L-031). Results for b538404 (D-0075): two clean
+anonymous namespaces (L-031). Results for a pre-0.1.0 build (2026-11-29, D-0075): two clean
 `win-release` builds in one directory, 779 of 779 shipped objects and 68
 of 68 test objects identical, and both executables identical; two clones
 in different directories differ in every bitcode object and in 2,119
@@ -87,7 +87,7 @@ bytes of each executable, all in those type names, the debug directory,
 and the checksum. The MSVC build (`win-msvc-release`) does not depend on
 the path but differs in a few objects by a register move MSVC 19.51.36263
 chooses at random (D-0054). Neither executable contains a build path.
-These are the documented remaining differences that Section 27 allows.
+These are the documented remaining reproducibility differences ([L-031](known-limitations.md#l-031)).
 
 ## Code signing (prepared, disabled)
 
