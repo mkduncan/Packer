@@ -187,6 +187,7 @@ Result<std::vector<AltStreamSource>> read_alt_streams(const std::filesystem::pat
         return std::unexpected(e.error());
     }
     FindClose(h);
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
     return out;
 }
 
@@ -579,6 +580,8 @@ private:
                     e.meta.xattrs.emplace_back(key, std::move(v));
                 }
             }
+            std::sort(e.meta.xattrs.begin(), e.meta.xattrs.end(),
+                      [](const auto& a, const auto& b) { return a.first < b.first; });
         }
 #endif
         if (S_ISLNK(st.st_mode)) {

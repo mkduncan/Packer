@@ -1570,7 +1570,7 @@ Commands:
                                e.g. --set solid.block_mib=64
       --threads <n>            worker threads (default: profile, then all)
       --exclude <glob>         skip matching names or paths (repeatable)
-      --deterministic          reproducible output (derived identifier)
+      --deterministic          reproducible output (derived identifier, omits timestamps)
       --encrypt                encrypt contents, names, and metadata (Argon2id and
                                XChaCha20-Poly1305); the password is typed twice on the
                                console without echo, or given with --password-stdin

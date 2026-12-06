@@ -17,6 +17,14 @@ the archive format is versioned independently (docs/format/).
   `packer selftest` results, code coverage figures, benchmark headline tables,
   and full `packer --help` / `<command> --help` / `docs/cli.md` option parity.
 
+### Changed
+- `--deterministic` now omits filesystem timestamps (`mtime`, `btime`, `atime`)
+  and excludes `mtime` from `derive_uuid` (`D-0088`), guaranteeing byte-identical
+  archives for identical input bytes, paths, non-timestamp metadata, and
+  options regardless of file timestamps, checkout time, or thread count (no
+  archive format change). Windows alternate streams and Linux extended
+  attributes are also sorted by name during scanning.
+
 ### Fixed
 - Eliminated the intermittent `full.Cli.BenchAblationJson` CI failure by
   passing `--sort none` when comparing zero-duplicate ablation candidates

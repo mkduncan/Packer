@@ -527,6 +527,10 @@ TEST(Optimizer, DerivedIdentifierCoversTheMemoryLimit) {
     EXPECT_NE(automatic, limited);
     p.resources.max_threads = 3;
     EXPECT_EQ(limited, uuid("d.pkra"));
+    // Touching file mtime must not change the derived identifier (D-0088).
+    const auto stamp = stdfs::last_write_time(t / "in/a.txt");
+    stdfs::last_write_time(t / "in/a.txt", stamp + std::chrono::hours(24));
+    EXPECT_EQ(limited, uuid("e.pkra"));
 }
 
 TEST(Optimizer, HardTimeLimitWritesNoArchive) {

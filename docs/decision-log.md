@@ -4244,3 +4244,46 @@ decision gets a new entry that supersedes the old one.
 - **Tests:** `fast.JpegJxl.*`, `fast.WebpRebuild.*`, `fast.JxlRebuild.*`,
   `fast.ImageFilterV2.*`, `fast.ContentFidelityWebpJxl.*`, `fast.Selftest.*`,
   `full.Deps.StaticLinkProbe` (`23/23`), `full.StaticLink.NoDuplicateSymbols`.
+
+## D-0088 Deterministic archives omit filesystem timestamps and exclude mtime from the archive UUID (2026-12-06)
+
+- **Context:** Previously, `derive_uuid` (`src/engine/create.cpp`) hashed each
+  entry's modification time (`e.meta.mtime_ns`) into the deterministic archive
+  UUID, and `--deterministic` still stored host `mtime`, `btime`, and `atime`
+  metadata records in the index. Because the UUID also seeds the XXH3
+  block-header, block-payload, and index checksums, archiving two fresh Git
+  checkouts of identical bytes produced different archive IDs, different index
+  bytes, and ±2–8 bytes of zstd index-compression variance (which caused the
+  intermittent `full.Cli.BenchAblationJson` sort-order flip in CI).
+- **Guarantee:** Under `--deterministic`, identical input bytes, archive paths,
+  non-timestamp metadata, shaping profile options, and Packer version always
+  produce **byte-identical `.pkra` archives**, independent of file modification,
+  creation, or access timestamps (`mtime`, `btime`, `atime`), thread count
+  (`--threads`), candidate concurrency, wall-clock timing, or checkout time.
+- **Decision:**
+  - `derive_uuid` excludes `mtime_ns` and hashes only the Packer version,
+    shaping profile settings (`D-0071`), and entry structure (`parent`, `type`,
+    `size`, `link_target`, alternate-stream count, and `name`).
+  - When `CreateOptions::deterministic` is enabled, `create_archive` clears
+    `mtime_ns`, `btime_ns`, and `atime_ns` on every entry before writing the
+    index. Because `m_mtime`, `m_btime`, and `m_atime` are optional metadata
+    records in Format 1.0 and 1.1 (`docs/format/format-v1.md`), the on-disk
+    format and all 91 reference archives are completely unchanged.
+  - Scanner enumeration of Windows alternate streams and Linux extended
+    attributes is sorted by name/key (`src/filesystem/scan.cpp`) so
+    filesystem iteration order cannot perturb archive bytes.
+- **Alternatives rejected:**
+  - *Keep mtimes in entry metadata and remove only `mtime_ns` from `derive_uuid`*:
+    two fresh checkouts or touched files would still produce different archive
+    bytes whenever mtimes differed, breaking the reproducibility guarantee for
+    build and release trees.
+  - *Store synthetic epoch timestamps (`0` = 1970-01-01)*: extracting such an
+    archive would stamp restored files with 1970 timestamps instead of leaving
+    normal extraction timestamps; omitting the optional records is cleaner and
+    slightly smaller.
+- **Tests:** `fast.Engine.DeterministicArchiveBytesRepeatIdenticallyAcrossManyRuns`
+  (60 runs cycling through 1, 2, and 8 threads while touching file mtimes
+  before every run, asserting byte-identical archives, omitted timestamps, and
+  bit-exact extraction), `fast.Optimizer.DerivedIdentifierCoversTheMemoryLimit`
+  (touched mtime leaves derived UUID unchanged), and 200-run stress verification
+  of `full.Cli.BenchAblationJson`.

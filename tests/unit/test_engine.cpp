@@ -1176,8 +1176,16 @@ TEST(Engine, DeterministicArchiveBytesRepeatIdenticallyAcrossManyRuns) {
     put(dir / "in/b.txt", body);
     put(dir / "in/c.bin", std::string(16384, '\x5A'));
 
+    const auto base_time = stdfs::last_write_time(dir / "in/a.txt");
+    static constexpr unsigned kThreadCounts[] = {1u, 2u, 8u};
     std::string ref;
-    for (int run = 0; run < 25; ++run) {
+    for (int run = 0; run < 60; ++run) {
+        // Touch mtimes to distinct values on every run; --deterministic must
+        // produce byte-identical archives regardless of mtime or thread count (D-0088).
+        stdfs::last_write_time(dir / "in/a.txt", base_time + std::chrono::seconds((run + 1) * 37));
+        stdfs::last_write_time(dir / "in/b.txt", base_time - std::chrono::hours(run + 1));
+        stdfs::last_write_time(dir / "in/c.bin", base_time + std::chrono::minutes(run * 13 + 5));
+
         CreateOptions co;
         co.inputs = {dir / "in"};
         co.output = dir / "det.pkra";
@@ -1185,7 +1193,7 @@ TEST(Engine, DeterministicArchiveBytesRepeatIdenticallyAcrossManyRuns) {
         co.profile.verification.post_write_archive_verification = false;
         co.overwrite = true;
         co.deterministic = true;
-        co.threads = (run % 2 == 0) ? 1u : 4u;
+        co.threads = kThreadCounts[run % std::size(kThreadCounts)];
         Progress cp;
         auto cr = create_archive(co, cp);
         ASSERT_TRUE(cr) << "run " << run << ": " << cr.error().message;
@@ -1193,8 +1201,25 @@ TEST(Engine, DeterministicArchiveBytesRepeatIdenticallyAcrossManyRuns) {
         if (run == 0) {
             ref = bytes;
             ASSERT_FALSE(ref.empty());
+            auto reader = archive::ArchiveReader::open(co.output);
+            ASSERT_TRUE(reader) << reader.error().message;
+            for (const auto& entry : reader->index().entries) {
+                EXPECT_FALSE(entry.meta.mtime_ns.has_value());
+                EXPECT_FALSE(entry.meta.btime_ns.has_value());
+                EXPECT_FALSE(entry.meta.atime_ns.has_value());
+            }
         } else {
-            ASSERT_EQ(bytes, ref) << "archive bytes differed on deterministic run " << run;
+            ASSERT_EQ(bytes, ref) << "archive bytes differed on deterministic run " << run
+                                  << " (threads=" << co.threads << ")";
         }
     }
+    ExtractOptions eo;
+    eo.archive = dir / "det.pkra";
+    eo.destination = dir / "out";
+    auto xr = unpack(eo);
+    ASSERT_TRUE(xr) << xr.error().message;
+    EXPECT_TRUE(xr->ok());
+    EXPECT_EQ(get(dir / "out/in/a.txt"), body);
+    EXPECT_EQ(get(dir / "out/in/b.txt"), body);
+    EXPECT_EQ(get(dir / "out/in/c.bin"), std::string(16384, '\x5A'));
 }

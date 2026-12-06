@@ -1229,8 +1229,8 @@ std::array<std::uint8_t, 16> derive_uuid(const fs::ScanResult& scan, const confi
     put(config::profile_to_json(shaping));
     for (const auto& se : scan.entries) {
         const auto& e = se.entry;
-        put(std::format("{}|{}|{}|{}|{}|{}", e.parent, static_cast<int>(e.type), e.size,
-                        e.meta.mtime_ns.value_or(0), e.link_target, se.alt_streams.size()));
+        put(std::format("{}|{}|{}|{}|{}", e.parent, static_cast<int>(e.type), e.size, e.link_target,
+                        se.alt_streams.size()));
         put(e.name);
     }
     const Digest256 d = h.finalize();
@@ -1317,8 +1317,20 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     wo.overwrite = o.overwrite;
     wo.redundant_index = o.profile.verification.redundant_index;
     wo.deterministic = o.deterministic;
-    if (o.deterministic)
+    if (o.deterministic) {
+        // D-0088: omit filesystem timestamps (optional Format 1.0/1.1 metadata
+        // records) so identical input bytes, paths, and options produce
+        // byte-identical archives regardless of mtime/btime/atime or checkout time.
+        for (auto& se : scan.entries) {
+            se.entry.meta.mtime_ns.reset();
+            se.entry.meta.btime_ns.reset();
+            se.entry.meta.atime_ns.reset();
+        }
+        if (o.scan.capture_atime)
+            rep.notes.push_back("deterministic mode: filesystem timestamps (mtime, btime, atime) are "
+                                "omitted so archive bytes do not depend on host clock or checkout times");
         wo.uuid = derive_uuid(scan, o.profile);
+    }
     wo.encryption = o.encryption;
     // Temporary files a killed earlier run left for this archive (Section 31.7).
     rep.leftovers = fs::remove_leftover_temporaries(o.output.has_parent_path() ? o.output.parent_path() : ".",

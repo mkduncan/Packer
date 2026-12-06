@@ -107,7 +107,7 @@ running Packer process is still writing is kept and reported as a warning
 | `--set <key>=<value>` | override a profile key by its JSON path (repeatable), e.g. `--set codecs.zstd.window_log=27`, `--set codecs.ppmd.enabled=true`, `--set solid.block_mib=64`; a key the profile does not have is a usage error |
 | `--threads <n>` | worker threads (default: profile, then all logical processors) |
 | `--exclude <glob>` | skip items whose name matches (repeatable); each is listed with the profile's `exclude` rules under "excluded" in the report (`excluded` in `--json`: `path`, `rule`, `directory`); an excluded directory is listed once and nothing below it is read |
-| `--deterministic` | byte-identical output for identical inputs and settings, independent of thread count |
+| `--deterministic` | byte-identical output for identical input bytes, paths, non-timestamp metadata, and settings, independent of filesystem timestamps (omitted in deterministic mode), thread count, and timing (`D-0088`) |
 | `--encrypt` | encrypt contents, names, metadata, and index with Argon2id + XChaCha20-Poly1305; password typed twice on the console without echo, or read from stdin with `--password-stdin` |
 | `--on-unreadable skip\|abort` | unreadable inputs are skipped and reported (default) or abort the job |
 | `--no-security`, `--no-alt-streams`, `--atime` | metadata capture switches |

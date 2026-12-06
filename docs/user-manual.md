@@ -82,9 +82,12 @@ Packer never opens network connections.
   protecting the archive, and a lost password cannot be recovered. An
   encrypted archive is never deterministic.
 - **Deterministic mode** (`--deterministic`, or the Create panel option):
-  the same inputs, settings, and Packer version always give the same
-  archive, byte for byte, whatever the number of threads. Without it, time
-  limits may lead to different (equally correct) choices on different runs.
+  identical input bytes, paths, non-timestamp metadata, settings, and Packer
+  version always give the exact same archive byte for byte, regardless of file
+  timestamps (`mtime`, `btime`, `atime` are omitted in deterministic mode),
+  thread count, or timing (`D-0088`). Without it, host timestamps are stored
+  and time limits may lead to different (equally correct) choices on different
+  runs.
 - **Exact restoration**: by default (`optimization.fidelity = "bytes"`),
   extraction gives back the exact same bytes, names, times, attributes,
   alternate data streams, sparse regions, and links that were archived.
