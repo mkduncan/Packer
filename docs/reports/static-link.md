@@ -3,8 +3,9 @@
 Static-link and hardening verification report (see
 [docs/feature-coverage-matrix.md](../feature-coverage-matrix.md), "static-link
 verification passes against the platform allowlist for every release artifact").
-Produced on 2026-12-05
-(`0.2.0`) from `win-release` (clang-cl 22.1.3 with lld-link and llvm-lib,
+Produced on 2026-12-06
+(`0.2.1`, commit `3f05eee`, GitHub Actions `windows-2025` CI run `47702114133`)
+from `win-release` (`clang-cl 22.1.3` with `lld-link` and `llvm-lib`,
 ThinLTO with `-O3` code generation, C++23, permissive distribution; D-0070)
 with:
 
@@ -26,8 +27,8 @@ verifiers themselves, `full.StaticLink.VerifierRejectsDynamicCrt`,
 
 | Artifact | Size (bytes) | Imports | Result |
 |---|---|---|---|
-| `packer.exe` | 13,220,864 | KERNEL32.dll, ADVAPI32.dll, api-ms-win-core-synch-l1-2-0.dll | all operating-system libraries: PASS |
-| `packer-gui.exe` | 16,971,776 | KERNEL32.dll, USER32.dll, IMM32.dll, ADVAPI32.dll, WINMM.dll, ole32.dll, SETUPAPI.dll, GDI32.dll, SHELL32.dll, api-ms-win-core-synch-l1-2-0.dll, VERSION.dll | all operating-system libraries: PASS |
+| `packer.exe` | 13,248,000 | KERNEL32.dll, ADVAPI32.dll, api-ms-win-core-synch-l1-2-0.dll | all operating-system libraries: PASS |
+| `packer-gui.exe` | 16,999,424 | KERNEL32.dll, USER32.dll, IMM32.dll, ADVAPI32.dll, WINMM.dll, ole32.dll, SETUPAPI.dll, GDI32.dll, SHELL32.dll, api-ms-win-core-synch-l1-2-0.dll | all operating-system libraries: PASS |
 
 No C or C++ runtime DLL (`MSVCP*`, `VCRUNTIME*`, `ucrtbase`, `api-ms-win-crt-*`)
 is imported: the CRT is linked statically (`/MT`). Every shipped third-party library
