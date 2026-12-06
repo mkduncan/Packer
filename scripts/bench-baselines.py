@@ -166,13 +166,59 @@ def environment(tools):
 
 
 def packer_libraries(packer):
-    """The libraries and versions of the methods this Packer build provides."""
+    """Return a clean, deduplicated list of third-party libraries and versions
+    used by the methods this Packer build provides."""
+    import re
     try:
         caps = json.loads(subprocess.run([packer, "capabilities"], capture_output=True, timeout=60).stdout.decode("utf-8"))
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return []
-    return sorted({f"{m['library']} {m['library_version']}" for m in caps.get("methods", [])
-                   if m.get("availability") == "available" and m.get("library") not in ("", "built-in")})
+    libs = {}
+
+    def add(name, ver):
+        name = re.sub(r"\s+", " ", name).strip(" ,;")
+        ver = re.sub(r"\s+", " ", ver).strip(" ,;")
+        if not name or name.lower() == "built-in":
+            return
+        # Strip parenthetical notes, trailing comma notes, and trailing version
+        # numbers when deduplicating so brotli/snappy/libdeflate/Zopfli aren't
+        # listed twice.
+        clean_name = name.split(",", 1)[0].strip()
+        key = re.sub(r"\s*\([^)]*\)", "", clean_name)
+        key = re.sub(r"\s+\d[\d.]*$", "", key).strip().lower()
+        entry = f"{clean_name} {ver}".strip() if ver and ver not in clean_name else clean_name
+        # Prefer the shorter canonical label if the same library appears under
+        # both "snappy" and "snappy (Google)".
+        if key not in libs or len(entry) < len(libs[key]):
+            libs[key] = entry
+
+    for m in caps.get("methods", []):
+        if m.get("availability") != "available":
+            continue
+        raw_lib = (m.get("library") or "").strip()
+        raw_ver = (m.get("library_version") or "").strip()
+        if not raw_lib or raw_lib.lower() == "built-in":
+            continue
+        if raw_lib.lower().startswith("built-in;"):
+            rest = raw_lib.split(";", 1)[1].strip()
+            names = [n.strip() for n in re.split(r",\s*(?:and\s+)?|\s+and\s+", rest) if n.strip()]
+            vers = [v.strip() for v in raw_ver.split("/") if v.strip()]
+            if len(names) == len(vers):
+                for n, v in zip(names, vers):
+                    add(re.sub(r"\s+for\s+.*$", "", n), v)
+            elif names:
+                add(re.sub(r"\s+for\s+.*$", "", names[0]), raw_ver)
+            continue
+        primary = raw_lib.split(";", 1)[0].strip()
+        # Handle comma-separated pre-versioned lists like "zlib 1.3.1, libdeflate 1.24, Zopfli 1.0.3".
+        parts = [p.strip() for p in primary.split(",") if p.strip()]
+        if len(parts) > 1 and all(re.search(r"\b\d+\.\d+", p) for p in parts):
+            for p in parts:
+                add(p, "")
+        else:
+            add(primary, raw_ver)
+
+    return sorted(libs.values(), key=str.lower)
 
 
 def find_tools(a):

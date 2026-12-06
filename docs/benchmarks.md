@@ -100,7 +100,7 @@ Measured 2026-12-05T15:39:50-0500 (standard corpora) and 2026-12-05T17:44:55-050
 
 Programs: packer: Packer 0.2.0 (Clang 22.1.3 release, C++23, permissive distribution, Windows-AMD64); 7z: 7-Zip 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-11-06; tar: tar (GNU tar) 1.35; xz: xz (XZ Utils) 5.8.4; brotli: brotli 1.2.1; bzip2: bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.; zstd: *** Zstandard CLI (64-bit) v1.6.0, by Yann Collet ***.
 
-Packer's libraries: Brunsli c18b962 (2026-09-10), Kanzi (kanzi-cpp) 2.6.0, LZMA SDK (Igor Pavlov) 25.01, Zopfli; libdeflate decodes 1.0.3, brotli (Google) 1.2.1, brotli (reference implementation) 1.2.1, built-in; CharLS for JPEG-LS 2.4.5, built-in; CharLS, libwebp, and libjxl 2.4.5 / 1.6.0 / 0.13.0, libFLAC 1.5.0, libbsc 3.4.1, libbzip2 1.0.8, libdeflate 1.24, libjxl 0.13.0, liblzma (XZ Utils) 5.8.4, liblzma (XZ Utils); encoder also from the LZMA SDK (Igor Pavlov) 25.01 5.8.4, libwebp 1.6.0, libzpaq (Matt Mahoney), NOJIT interpreter 7.15, lz4 (reference implementation) 1.10.0, lzfse (Apple) 1.0, snappy (Google) 1.3.1, snappy 1.3.1, zlib 1.3.1, libdeflate 1.24, Zopfli 1.0.3 1.3.1, zstd (reference implementation) 1.6.0.
+Packer's libraries: brotli (Google) 1.2.1, Brunsli c18b962 (2026-09-10), CharLS 2.4.5, Kanzi (kanzi-cpp) 2.6.0, libbsc 3.4.1, libbzip2 1.0.8, libdeflate 1.24, libFLAC 1.5.0, libjxl 0.13.0, liblzma (XZ Utils) 5.8.4, libwebp 1.6.0, libzpaq (Matt Mahoney) 7.15, lz4 (reference implementation) 1.10.0, lzfse (Apple) 1.0, LZMA SDK (Igor Pavlov) 25.01, snappy 1.3.1, zlib 1.3.1, Zopfli 1.0.3, zstd (reference implementation) 1.6.0.
 
 #### silesia (12 files, 211,938,580 bytes)
 
@@ -241,11 +241,15 @@ small-file extraction time, and extraction memory:
   0.48% more bytes), `mixed` 10.3 times faster (4.91 s against 50.34 s for
   15.3% more bytes), and `sources` 12.9 times faster (14.02 s against 181.46 s
   for 2.75% more bytes, because Packer evaluates multiple codec contenders,
-  stream rebuilders, and per-item transform guards). On `silesia` (119.42 s vs
-  126.54 s) and `logs` (26.18 s vs 36.37 s), Packer Maximum is both smaller
-  and faster to create than `7z -mx=9`; on `public-text`, it is both smaller
-  and slightly faster than `brotli -q 11` (9.62 s vs 10.28 s), while `7z -mx=9`
-  is 7.8 times faster (1.23 s) for 10.0% more bytes.
+  stream rebuilders, and per-item transform guards). On `silesia`, creation
+  times for Packer Maximum (`119.42 ± 6.24 s`) and `7z -mx=9`
+  (`126.54 ± 39.76 s`) are within one standard deviation of each other and
+  therefore not meaningfully separated in 3 rounds. On `logs`, Packer Maximum
+  creates the archive faster than `7z -mx=9` (`26.18 ± 3.80 s` vs
+  `36.37 ± 3.54 s`) while `bzip2 -9` is faster (`11.03 ± 2.27 s`) for 19.3%
+  more bytes. On `public-text`, Packer Maximum (`9.62 ± 1.55 s`) and
+  `brotli -q 11` (`10.28 ± 0.29 s`) have comparable creation times within
+  spread, while `7z -mx=9` is 7.8 times faster (`1.23 s`) for 10.0% more bytes.
 - **Extraction speed at maximum compression.** On `silesia`, `7z -mx=9`
   extracts 4.3 times faster than Packer Maximum (4.31 s vs 18.56 s), and
   `zstd -19 --long=27` extracts in 1.80 s, because Packer Maximum picks `bsc`
@@ -298,7 +302,7 @@ baselines do not flush. Packer's extraction verifies a BLAKE3 digest of
 every file and renames each into place; 7-Zip checks CRC-32 values, and the
 tar pipelines check the stream checksums of their formats.
 
-## Against 7-Zip ultra (D-0063)
+## Against 7-Zip ultra (historical, 2026-11-25, pre-0.1.0, D-0063)
 
 Single runs of `packer create --deterministic --threads 2` against
 `7z a -t7z -mx=9 -ms=on` (solid LZMA2; 64 and 256 MiB dictionaries gave the
@@ -340,16 +344,19 @@ their inputs. The encoders compared directly on the same LZMA2 settings
 |---|---:|---:|---:|
 | binaries, 25,822,208 bytes | 4,032,990 (10.7 s) | 4,014,796 (13.1 s) | -0.45% |
 | sources, 31,815,233 bytes | 6,349,983 (12.9 s) | 6,315,478 (12.9 s) | -0.54% |
-| logs, first 32 MiB | 5,901,722 (27.7 s) | 5,934,201 (46.2 s) | +0.55% | Balanced chooses zstd level 9 for text by its
+| logs, first 32 MiB | 5,901,722 (27.7 s) | 5,934,201 (46.2 s) | +0.55% |
+
+Balanced chooses zstd level 9 for text by its
 objective (32 MiB of text: 6,834,269 bytes in 2.8 s, against 5,698,116 in
 27.0 s with `xz -6`).
 
-## Phase 10 changes measured
+## Phase 10 changes measured (historical, 2026-11-22, commits `5742f1c` vs. `7cfb3cd`)
 
-5742f1c is the last commit before the Phase 10 throughput work (D-0046);
-7cfb3cd includes it and D-0047. Both builds ran in the same rounds as the
-tables above (`--packer-baseline`), and each pair of rows produced the same
-archive bytes and restored bit-exactly.
+`5742f1c` is the last commit before the Phase 10 throughput work (D-0046);
+`7cfb3cd` includes it and D-0047. Both pre-0.1.0 builds ran together in the
+same interleaved rounds (`--packer-baseline`, separate from the 0.2.0 Results
+tables above), and each pair of rows produced the same archive bytes and
+restored bit-exactly.
 
 | Corpus | Profile | Archive bytes (both builds) | Compress s, 5742f1c | Compress s, 7cfb3cd | Change | CPU s, 5742f1c | CPU s, 7cfb3cd | Extract s, 5742f1c | Extract s, 7cfb3cd | Change | Bit-exact |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
@@ -392,12 +399,14 @@ archive bytes and restored bit-exactly.
   where process start-up is a large part of the time and the differences
   are within the spread of the runs.
 
-## Extracting many small files
+## Extracting many small files (historical breakdown at `a58b148`, 2026-11-22)
 
-L-008 records why sources extracts slower than the baselines. The
-breakdown comes from a build of a58b148 with temporary stage timers around
-the creation and commit of each output file (removed afterwards). It
-extracted the sources corpus's Balanced archive twice on this host:
+L-008 records why `sources` extracts slower than the baselines. The per-stage
+breakdown below comes from an instrumented build of `a58b148` (when the
+`sources` corpus held 2,239 files; in 0.2.0 it holds 2,319 files and extracts
+in 6.78-9.80 s in the Results table above) with temporary stage timers around
+the creation and commit of each output file (removed afterwards). It extracted
+the `sources` corpus's Balanced archive twice on this host:
 
 | Stage | Run 1 s | Run 2 s |
 |---|---:|---:|
@@ -408,8 +417,8 @@ extracted the sources corpus's Balanced archive twice on this host:
 | Decode and check | 0.127 | 0.107 |
 | Extraction, wall time | 5.61 | 6.26 |
 
-The same 2,239 files written by a Python program through the same Win32
-calls, without Packer:
+The same 2,239 files (at `a58b148`) written by a Python program through the same
+Win32 calls, without Packer:
 
 | Mode | Create s | Write s | Close s | Rename s | Total s |
 |---|---:|---:|---:|---:|---:|
