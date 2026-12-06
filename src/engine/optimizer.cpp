@@ -545,11 +545,19 @@ OptimizerConfig make_optimizer_config(const config::Profile& p, bool determinist
     return c;
 }
 
-bool soft_deadline_passed(const OptimizerConfig& cfg) noexcept {
+std::chrono::steady_clock::time_point OptimizerConfig::now() const {
+    if (clock)
+        return clock();
+    if (progress)
+        return progress->now();
+    return Clock::now();
+}
+
+bool soft_deadline_passed(const OptimizerConfig& cfg) {
     if (cfg.deterministic || !cfg.soft_deadline)
         return false;
     const auto paused = cfg.progress ? cfg.progress->paused_duration() : std::chrono::nanoseconds{0};
-    return Clock::now() - paused >= *cfg.soft_deadline;
+    return cfg.now() - paused >= *cfg.soft_deadline;
 }
 
 std::string objective_formula(const OptimizerConfig& c) {
@@ -581,7 +589,7 @@ std::string objective_formula(const OptimizerConfig& c) {
 
 Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, const OptimizerConfig& cfg,
                                       std::stop_token stop, unsigned threads) {
-    const auto t0 = Clock::now();
+    const auto t0 = cfg.now();
     OptimizedBlock out;
     BlockDecision& d = out.decision;
     d.raw_size = raw.size();
@@ -631,7 +639,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             return false;
         if (soft_deadline_passed(cfg))
             return true;
-        const auto now = Clock::now();
+        const auto now = cfg.now();
         return cfg.candidate_deadline_ms != 0 &&
                now - t0 >= std::chrono::milliseconds(cfg.candidate_deadline_ms);
     };

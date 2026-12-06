@@ -21,6 +21,7 @@
 #include <fstream>
 #include <functional>
 #include <gtest/gtest.h>
+#include <latch>
 #include <nlohmann/json.hpp>
 #include <random>
 #include <thread>
@@ -655,15 +656,8 @@ TEST(Engine, LiveStatisticsAgreeWithTheCreationReport) {
     EXPECT_EQ(xp.temp_bytes, 0u);
 }
 
-static bool wait_until(const std::function<bool()>& pred) {
-    for (int i = 0; i < 800 && !pred(); ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-    return pred();
-}
-
-// Section 15.8: pause holds a job at a safe point (no file read or written
-// meanwhile, time paused not counted); resume continues it; cancelling a
-// paused job ends it.
+// Pause holds a job at a safe point (no file read or written meanwhile,
+// time paused not counted); resume continues it; cancelling a paused job ends it.
 TEST(Engine, PauseHoldsAJobAtASafePointUntilResumedOrCancelled) {
     TempDir t;
     put(t / "in/a.txt", std::string(200000, 'a'));
@@ -672,18 +666,21 @@ TEST(Engine, PauseHoldsAJobAtASafePointUntilResumedOrCancelled) {
     o.inputs = {t / "in"};
     o.output = t / "x.pkra";
     o.profile = profile();
+    std::atomic<std::int64_t> fake_ns{1'000'000'000LL};
     Progress p;
-    p.pause_requested = true; // asked for before the job starts
+    p.clock = [&] { return std::chrono::steady_clock::time_point{std::chrono::nanoseconds(fake_ns.load())}; };
+    p.request_pause(true); // asked for before the job starts
     Result<CreateReport> r = make_error(ErrorCode::internal, "not run");
     {
         std::jthread job([&] { r = create_archive(o, p); });
-        ASSERT_TRUE(wait_until([&] { return p.paused(); }));
+        ASSERT_TRUE(p.wait_paused());
         EXPECT_EQ(p.done_items, 0u);
         EXPECT_EQ(p.done_bytes, 0u);
         const double e1 = p.elapsed_seconds();
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        EXPECT_LT(p.elapsed_seconds() - e1, 0.1);
-        p.pause_requested = false;
+        // Advancing the injected clock by 5 s while paused must not advance elapsed_seconds().
+        fake_ns.fetch_add(5'000'000'000LL);
+        EXPECT_DOUBLE_EQ(p.elapsed_seconds(), e1);
+        p.request_pause(false);
     }
     ASSERT_TRUE(r) << r.error().message;
     EXPECT_FALSE(p.paused());
@@ -691,11 +688,11 @@ TEST(Engine, PauseHoldsAJobAtASafePointUntilResumedOrCancelled) {
 
     // Cancelled while paused: no archive.
     o.output = t / "y.pkra";
-    p.pause_requested = true;
+    p.request_pause(true);
     {
         std::stop_source src;
         std::jthread job([&] { r = create_archive(o, p, src.get_token()); });
-        ASSERT_TRUE(wait_until([&] { return p.paused(); }));
+        ASSERT_TRUE(p.wait_paused());
         src.request_stop();
     }
     ASSERT_FALSE(r);
@@ -707,27 +704,26 @@ TEST(Engine, PauseHoldsAJobAtASafePointUntilResumedOrCancelled) {
     eo.archive = t / "x.pkra";
     eo.destination = t / "out";
     Progress xp;
-    xp.pause_requested = true;
+    xp.request_pause(true);
     Result<ExtractReport> x = make_error(ErrorCode::internal, "not run");
     {
         std::jthread job([&] { x = extract_archive(eo, xp); });
-        ASSERT_TRUE(wait_until([&] { return xp.paused(); }));
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        ASSERT_TRUE(xp.wait_paused());
         EXPECT_FALSE(stdfs::exists(t / "out/in"));
-        xp.pause_requested = false;
+        xp.request_pause(false);
     }
     ASSERT_TRUE(x && x->ok());
     EXPECT_EQ(get(t / "out/in/a.txt"), std::string(200000, 'a'));
 
     // Verification pauses and resumes the same way.
     Progress vp;
-    vp.pause_requested = true;
+    vp.request_pause(true);
     Result<VerifyReport> v = make_error(ErrorCode::internal, "not run");
     {
         std::jthread job([&] { v = verify_archive(t / "x.pkra", {}, vp); });
-        ASSERT_TRUE(wait_until([&] { return vp.paused(); }));
+        ASSERT_TRUE(vp.wait_paused());
         EXPECT_EQ(vp.done_items, 0u);
-        vp.pause_requested = false;
+        vp.request_pause(false);
     }
     ASSERT_TRUE(v && v->ok());
 }
@@ -736,14 +732,14 @@ TEST(Engine, PauseHoldsAJobAtASafePointUntilResumedOrCancelled) {
 TEST(Engine, InnerProgressFollowsTheJobsPauseControl) {
     Progress job, inner;
     inner.pause_from = &job;
-    job.pause_requested = true;
+    job.request_pause(true);
     std::stop_source src;
     std::atomic<bool> returned{false};
     std::jthread t([&] {
         inner.pause_point(src.get_token());
         returned = true;
     });
-    ASSERT_TRUE(wait_until([&] { return job.paused(); }));
+    ASSERT_TRUE(job.wait_paused());
     EXPECT_FALSE(inner.paused());
     EXPECT_FALSE(returned);
     src.request_stop(); // cancelling ends the wait
@@ -751,7 +747,7 @@ TEST(Engine, InnerProgressFollowsTheJobsPauseControl) {
     EXPECT_TRUE(returned);
     EXPECT_FALSE(job.paused());
     // Without a pause request the call returns at once.
-    job.pause_requested = false;
+    job.request_pause(false);
     inner.pause_point({});
 }
 
@@ -977,20 +973,21 @@ TEST(Engine, AFileThatKeepsChangingIsReportedOrArchivedConsistently) {
         ch = static_cast<char>(g() | 1); // non-zero, so growth is seen
     put(t / "in/growing.bin", start);
     std::atomic<bool> done{false};
+    std::latch started(1);
     std::thread writer([&] {
         std::ofstream f(t / "in/growing.bin", std::ios::binary | std::ios::app);
         std::string chunk(4096, '\0');
         std::uint32_t n = 0;
-        while (!done.load()) {
+        started.count_down();
+        while (!done.load(std::memory_order_relaxed)) {
             for (auto& ch : chunk)
                 ch = static_cast<char>(++n % 255 + 1);
             f.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
             f.flush();
-            const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(100);
-            while (std::chrono::steady_clock::now() < until) {
-            }
+            std::this_thread::yield();
         }
     });
+    started.wait();
     auto c = make({t / "in"}, t / "x.pkra");
     done = true;
     writer.join();

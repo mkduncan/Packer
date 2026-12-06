@@ -1938,7 +1938,9 @@ bool Model::cancel_job(std::uint64_t id) {
 bool Model::pause_job(std::uint64_t id, bool pause) {
     for (auto& j : jobs_)
         if (j->info.id == id && j->info.kind != JobKind::open_archive) {
-            if (j->progress->pause_requested.exchange(pause) != pause)
+            const bool was = j->progress->pause_requested.load();
+            j->progress->request_pause(pause);
+            if (was != pause)
                 message(Level::info,
                         (pause ? "Pausing at the next safe point: " : "Resumed: ") + j->info.title);
             return true;
@@ -2160,6 +2162,16 @@ void Model::wait_idle() {
                          [](const auto& j) { return j->info.state == JobState::running; }))
             break;
     }
+}
+
+bool Model::wait_job_paused(std::uint64_t id, std::chrono::milliseconds timeout) {
+    for (auto& j : jobs_)
+        if (j->info.id == id) {
+            const bool ok = j->progress->wait_paused(timeout);
+            poll();
+            return ok;
+        }
+    return false;
 }
 
 } // namespace packer::gui

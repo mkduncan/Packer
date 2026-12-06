@@ -532,6 +532,8 @@ public:
     // Blocks until running jobs, the jobs they let start, and the input scan
     // finish (tests and shutdown only).
     void wait_idle();
+    // Blocks until job `id` is parked at a safe pause point (tests only).
+    bool wait_job_paused(std::uint64_t id, std::chrono::milliseconds timeout = std::chrono::seconds(20));
 
     // ---- messages. Every message is kept for the log viewer (the last
     // kMessageLimit); those at or above settings().logging.level are also

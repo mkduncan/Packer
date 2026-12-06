@@ -1,6 +1,7 @@
 #include "analysis/signatures.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -162,6 +163,7 @@ int hex_digit(char c) {
 
 struct Clause {
     std::uint32_t offset = 0, end = 0; // end > offset: search window [offset, end)
+    std::uint32_t first_fixed = 0;     // index of first byte with mask == 0xff
     Bytes bytes, mask;                 // mask 0: any byte
 };
 
@@ -213,8 +215,10 @@ std::optional<std::vector<Clause>> parse(std::string_view pattern) {
             return std::nullopt;
         if (cl.end && cl.end - cl.offset < cl.bytes.size())
             return std::nullopt;
-        if (std::find(cl.mask.begin(), cl.mask.end(), 0xff) == cl.mask.end())
+        const auto first_ff = std::find(cl.mask.begin(), cl.mask.end(), 0xff);
+        if (first_ff == cl.mask.end())
             return std::nullopt;
+        cl.first_fixed = static_cast<std::uint32_t>(first_ff - cl.mask.begin());
         out.push_back(std::move(cl));
     }
     if (out.empty())
@@ -238,8 +242,7 @@ bool matches(ByteSpan h, const Clause& c) {
     if (last < c.bytes.size())
         return false;
     // Candidates are the positions of the first fixed byte.
-    const std::size_t j =
-        static_cast<std::size_t>(std::find(c.mask.begin(), c.mask.end(), 0xff) - c.mask.begin());
+    const std::size_t j = c.first_fixed;
     for (std::size_t off = c.offset; off + c.bytes.size() <= last;) {
         const auto* p = static_cast<const std::uint8_t*>(
             std::memchr(h.data() + off + j, c.bytes[j], last - c.bytes.size() - off + 1));
@@ -272,11 +275,35 @@ struct Compiled {
     const Signature* s;
     std::vector<Clause> clauses;
     std::size_t fixed = 0;
+    std::uint32_t min_len = 0;
+    std::uint32_t fast_off = 0;
+    std::uint8_t byte0 = 0;
+    std::uint8_t fast_byte = 0;
+    bool has_byte0 = false;
+    bool has_fast = false;
     bool textual = false; // fewer than 8 fixed bytes, all printable text
 };
 
+// Compact 16-byte pre-filter entry stored in contiguous byte0 buckets so
+// non-matching heads avoid chasing per-signature clause vectors.
+struct FastEntry {
+    std::uint32_t idx;
+    std::uint32_t min_len;
+    std::uint32_t fast_off;
+    std::uint8_t fast_byte;
+    std::uint8_t flags; // bit 0: has_fast, bit 1: textual
+};
+
+struct ParentGroup {
+    std::vector<Compiled> entries; // sorted by descending fixed (stable_sort)
+    std::array<std::vector<FastEntry>, 256> for_byte0;
+    std::vector<FastEntry> fallback; // entries without a fixed byte at offset 0
+};
+
 struct Index {
-    std::map<std::string_view, std::vector<Compiled>, std::less<>> by_parent;
+    std::map<std::string_view, ParentGroup, std::less<>> by_parent;
+    const ParentGroup* standalone = nullptr;
+    std::array<bool, std::size(kSignatures)> is_textual{};
     std::map<std::string, const Signature*, std::less<>> by_extension;
     std::map<std::pair<std::string, std::string_view>, const TextFormat*, std::less<>> text;
 };
@@ -297,22 +324,66 @@ std::vector<std::string_view> words(std::string_view s) {
 const Index& index() {
     static const Index ix = [] {
         Index x;
-        for (const auto& s : kSignatures) {
+        for (std::size_t si = 0; si < std::size(kSignatures); ++si) {
+            const auto& s = kSignatures[si];
             auto clauses = parse(s.pattern);
             if (!clauses)
                 continue;
             Compiled c{&s, std::move(*clauses)};
-            for (const auto& cl : c.clauses)
+            for (const auto& cl : c.clauses) {
                 c.fixed += static_cast<std::size_t>(std::count(cl.mask.begin(), cl.mask.end(), 0xff));
+                const auto need = static_cast<std::uint32_t>(cl.offset + cl.bytes.size());
+                if (need > c.min_len)
+                    c.min_len = need;
+                if (cl.end == 0 && cl.offset == 0 && !cl.mask.empty() && cl.mask[0] == 0xff && !c.has_byte0) {
+                    c.has_byte0 = true;
+                    c.byte0 = cl.bytes[0];
+                }
+            }
             c.textual = textual(c.clauses);
+            x.is_textual[si] = c.textual;
             // Exact clauses first: they reject most heads at once.
             std::stable_partition(c.clauses.begin(), c.clauses.end(),
                                   [](const Clause& cl) { return cl.end == 0; });
-            x.by_parent[s.refines].push_back(std::move(c));
+            // Pick one fixed byte from an exact clause (preferring offset != 0
+            // when byte0 is already bucketed) as an O(1) inline rejection check.
+            for (const auto& cl : c.clauses) {
+                if (cl.end != 0)
+                    continue;
+                for (std::size_t i = 0; i < cl.bytes.size(); ++i) {
+                    if (cl.mask[i] != 0xff)
+                        continue;
+                    const auto pos = static_cast<std::uint32_t>(cl.offset + i);
+                    if (c.has_byte0 && pos == 0)
+                        continue;
+                    c.has_fast = true;
+                    c.fast_off = pos;
+                    c.fast_byte = cl.bytes[i];
+                    break;
+                }
+                if (c.has_fast)
+                    break;
+            }
+            x.by_parent[s.refines].entries.push_back(std::move(c));
         }
-        for (auto& [parent, v] : x.by_parent)
-            std::stable_sort(v.begin(), v.end(),
+        for (auto& [parent, g] : x.by_parent) {
+            std::stable_sort(g.entries.begin(), g.entries.end(),
                              [](const Compiled& a, const Compiled& b) { return a.fixed > b.fixed; });
+            for (std::uint32_t idx = 0; idx < static_cast<std::uint32_t>(g.entries.size()); ++idx) {
+                const auto& c = g.entries[idx];
+                const FastEntry fe{idx, c.min_len, c.fast_off, c.fast_byte,
+                                   static_cast<std::uint8_t>((c.has_fast ? 1u : 0u) | (c.textual ? 2u : 0u))};
+                if (c.has_byte0) {
+                    g.for_byte0[c.byte0].push_back(fe);
+                } else {
+                    g.fallback.push_back(fe);
+                    for (auto& bucket : g.for_byte0)
+                        bucket.push_back(fe);
+                }
+            }
+        }
+        if (const auto sit = x.by_parent.find(""); sit != x.by_parent.end())
+            x.standalone = &sit->second;
         // An extension hint only when exactly one format claims the extension.
         std::set<std::string_view> taken, ambiguous;
         for (const auto& d : kDetectorFormats)
@@ -361,17 +432,44 @@ bool pattern_valid(std::string_view pattern) {
 
 const Signature* match_signature(ByteSpan head, std::string_view parent, bool head_is_text) {
     const auto& ix = index();
-    const auto it = ix.by_parent.find(parent);
-    if (it == ix.by_parent.end())
+    const ParentGroup* g = nullptr;
+    if (parent.empty()) {
+        g = ix.standalone;
+    } else {
+        const auto it = ix.by_parent.find(parent);
+        if (it != ix.by_parent.end())
+            g = &it->second;
+    }
+    if (!g)
         return nullptr;
-    for (const auto& c : it->second)
-        if (!(head_is_text && c.textual) && std::all_of(c.clauses.begin(), c.clauses.end(),
-                                                        [&](const Clause& cl) { return matches(head, cl); }))
+    const auto& candidates = head.empty() ? g->fallback : g->for_byte0[head[0]];
+    const std::size_t n = head.size();
+    const std::uint8_t* p = head.data();
+    for (const FastEntry& fe : candidates) {
+        if (head_is_text && (fe.flags & 2u))
+            continue;
+        if (n < fe.min_len)
+            continue;
+        if ((fe.flags & 1u) && p[fe.fast_off] != fe.fast_byte)
+            continue;
+        const auto& c = g->entries[fe.idx];
+        bool ok = true;
+        for (const auto& cl : c.clauses) {
+            if (!matches(head, cl)) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok)
             return c.s;
+    }
     return nullptr;
 }
 
 bool textual_signature(const Signature& s) {
+    const auto& ix = index();
+    if (&s >= std::begin(kSignatures) && &s < std::end(kSignatures))
+        return ix.is_textual[static_cast<std::size_t>(&s - std::begin(kSignatures))];
     const auto clauses = parse(s.pattern);
     return clauses && textual(*clauses);
 }

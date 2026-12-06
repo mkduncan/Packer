@@ -4,7 +4,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <stop_token>
@@ -88,9 +90,18 @@ struct Progress {
         std::lock_guard lock(m_);
         return stats_;
     }
+    // Optional clock injection for deterministic tests (empty = steady_clock::now).
+    std::function<std::chrono::steady_clock::time_point()> clock;
+    std::chrono::steady_clock::time_point now() const;
+
     // Keeps pause_requested: a pause asked for before the engine started
     // applies at its first safe point.
     void reset(JobPhase p);
+    // Requests or clears pause and wakes a waiting coordinating thread at once.
+    void request_pause(bool on);
+    // Blocks until the coordinating thread is parked inside pause_point()
+    // (or `timeout` elapses).
+    bool wait_paused(std::chrono::milliseconds timeout = std::chrono::seconds(20)) const;
     // Total duration spent paused so far (including an active pause).
     std::chrono::nanoseconds paused_duration() const;
     // Seconds since the job started, without the time it spent paused.
@@ -103,6 +114,7 @@ struct Progress {
 
 private:
     mutable std::mutex m_;
+    mutable std::condition_variable cv_;
     std::string item_;
     LiveStats stats_;
     std::atomic<std::int64_t> paused_ns_{0}; // finished pauses

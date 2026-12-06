@@ -4287,3 +4287,52 @@ decision gets a new entry that supersedes the old one.
   bit-exact extraction), `fast.Optimizer.DerivedIdentifierCoversTheMemoryLimit`
   (touched mtime leaves derived UUID unchanged), and 200-run stress verification
   of `full.Cli.BenchAblationJson`.
+
+## D-0089 Timing-free test synchronization, indexed signature lookup, LZ4 rebuilder bounds, and deterministic CI fuzz replay (2026-12-06)
+
+- **Context:** Four CI reliability and latency issues remained after `0.2.0`:
+  1. Unit tests for pause/resume, monitor sampling, candidate deadlines, hard
+     time limits, and concurrent file modification used `std::this_thread::sleep_for`
+     polling loops or real wall-clock deadlines, making them vulnerable to slow
+     debug/sanitizer/CI runners.
+  2. `full.Fuzz.identify-signatures.Replay` took 567 s under `win-coverage`
+     (approaching its 900 s timeout) because `match_signature` scanned all 1,147
+     standalone signatures linearly per call, `textual_signature` re-parsed the
+     hex pattern string on every match, and `fuzz/replay_main.cpp` read corpus
+     files byte-by-byte through `std::istreambuf_iterator`.
+  3. An earlier CI fuzz run (`47490817972`) failed on `fuzz_transform` with exit
+     code 70 (10 s libFuzzer timeout) and uploaded no crash artifacts; commit
+     `c242f16` bounded six stream rebuilders, leaving `lz4-rebuild` without
+     deadline polling or lazy/bounded per-frame buffers.
+  4. Running 60 s of randomized libFuzzer mutations inside the gating `ci.yml`
+     workflow made `main` CI nondeterministic and failed to preserve crash
+     artifacts on timeout.
+- **Decision:**
+  - **Injectable clocks and condition-variable pause sync:** Added an optional
+    monotonic `clock` callback and `std::condition_variable` pause/resume
+    handshake (`request_pause`, `wait_paused`) on `Progress` (`src/engine/progress.*`),
+    an injectable `clock` on `OptimizerConfig` (`src/engine/optimizer.*`), a
+    condition-variable watchdog with synchronous `check_hard_limit()` in
+    `create_archive`, and `Model::wait_job_paused` in `src/gui/model.*`. Every
+    `sleep_for` call and real wall-clock deadline in `tests/unit/` was replaced
+    by condition-variable waits, latches, or fake clocks.
+  - **Signature dispatch table & replay I/O:** Indexed each `ParentGroup` in
+    `src/analysis/signatures.cpp` by a 256-entry `for_byte0` table of compact
+    16-byte `FastEntry` pre-filters preserving exact `stable_sort` priority
+    order, cached `standalone` and `is_textual` in `Index` for O(1) lookup,
+    precomputed `Clause::first_fixed`, and switched `fuzz/replay_main.cpp` to
+    bulk `ifstream::read`.
+  - **LZ4 rebuilder bounds:** Updated `src/transforms/lz4_rebuild.cpp` to poll
+    `ctx.expired()` in `Finder` and `reproduces`, allocate `decompress_one`'s
+    `block_out` lazily, size `run_lz4_frame`'s compression buffer to
+    `min(max_blk, data.size())`, and enforce a cumulative work budget in
+    `inverse()` matching `c242f16`.
+  - **Deterministic CI replay + scheduled randomized fuzzing:** Added
+    `-DeterministicReplay` (`-runs=0` over generated seeds and committed
+    `fuzz/regressions/<target>`) to `scripts/fuzz.ps1` for gating CI
+    (`.github/workflows/ci.yml`), and moved open-ended randomized fuzzing (300 s
+    per target, `D-0016`) to a scheduled / manually dispatched workflow
+    (`.github/workflows/fuzz.yml`) that always uploads `fuzz-artifacts/`.
+- **Verification:** Zero `sleep_for` calls remain in `tests/unit/`; all
+  pause/deadline/GUI-model/signature/LZ4 unit tests and deterministic fuzz
+  replays pass across Windows and Linux CI presets, including `win-coverage`.

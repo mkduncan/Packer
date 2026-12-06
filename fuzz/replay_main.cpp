@@ -114,8 +114,18 @@ int main(int argc, char** argv) {
         for (const auto& e : std::filesystem::recursive_directory_iterator(d, ec)) {
             if (!e.is_regular_file())
                 continue;
-            std::ifstream f(e.path(), std::ios::binary);
-            inputs.emplace_back(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+            std::ifstream f(e.path(), std::ios::binary | std::ios::ate);
+            if (!f)
+                continue;
+            const auto end_pos = f.tellg();
+            std::vector<std::uint8_t> buf;
+            if (end_pos > 0) {
+                buf.resize(static_cast<std::size_t>(end_pos));
+                f.seekg(0, std::ios::beg);
+                f.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+                buf.resize(static_cast<std::size_t>(f.gcount()));
+            }
+            inputs.push_back(std::move(buf));
         }
     }
     if (inputs.empty()) {

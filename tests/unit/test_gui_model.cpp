@@ -969,14 +969,8 @@ TEST(GuiModel, MonitorPausesJobsAndSamplesThroughputAndStatistics) {
     ASSERT_TRUE(m.pause_job(id, true));        // holds at its first safe point once started
     EXPECT_FALSE(m.pause_job(id + 100, true)); // no such job
     m.pause_queue(false);
-    auto wait_for = [&](const std::function<bool()>& pred) {
-        for (int i = 0; i < 800 && !pred(); ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(25));
-            m.poll();
-        }
-        return pred();
-    };
-    ASSERT_TRUE(wait_for([&] { return m.job_status(id).paused; }));
+    ASSERT_TRUE(m.wait_job_paused(id));
+    EXPECT_TRUE(m.job_status(id).paused);
     EXPECT_TRUE(m.job_status(id).pause_requested);
     const auto st = m.job_statistics();
     ASSERT_TRUE(st);
@@ -991,12 +985,8 @@ TEST(GuiModel, MonitorPausesJobsAndSamplesThroughputAndStatistics) {
     EXPECT_EQ(m.monitor().back().compress_bps, 0.0);
     EXPECT_EQ(m.monitor().back().cpu_percent, 5.0);
     ASSERT_TRUE(m.pause_job(id, false));
-    while (m.busy()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        m.poll();
-        m.sample_monitor(t_s += 0.05, 1000, 50.0);
-    }
-    m.sample_monitor(t_s += 0.05, 1000, 50.0); // bytes after the last sample count here
+    m.wait_idle();
+    m.sample_monitor(t_s += 0.05, 1000, 50.0); // every completed byte carried into the next sample
     double compressed = 0, decompressed = 0;
     for (const auto& x : m.monitor()) {
         compressed += x.compress_bps * 0.05;
@@ -1019,11 +1009,7 @@ TEST(GuiModel, MonitorPausesJobsAndSamplesThroughputAndStatistics) {
     m.wait_idle();
     m.extract_options.destination = t / "x";
     ASSERT_TRUE(m.start_extract(false));
-    while (m.busy()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        m.poll();
-        m.sample_monitor(t_s += 0.05, 1000, 50.0);
-    }
+    m.wait_idle();
     m.sample_monitor(t_s += 0.05, 1000, 50.0);
     decompressed = 0;
     for (const auto& x : m.monitor())
@@ -1038,7 +1024,7 @@ TEST(GuiModel, MonitorPausesJobsAndSamplesThroughputAndStatistics) {
     const std::uint64_t id2 = m.jobs().at(0).id;
     ASSERT_TRUE(m.pause_job(id2, true));
     m.pause_queue(false);
-    ASSERT_TRUE(wait_for([&] { return m.job_status(id2).paused; }));
+    ASSERT_TRUE(m.wait_job_paused(id2));
     ASSERT_TRUE(m.cancel_job(id2));
     m.wait_idle();
     EXPECT_EQ(m.history().back().state, JobState::cancelled);
@@ -1409,10 +1395,7 @@ TEST(GuiModel, DashboardSummarizesInputsSettingsJobsAndSizes) {
     m.output = t / "second.pkra";
     ASSERT_TRUE(m.start_create(false));
     m.pause_queue(false);
-    for (int i = 0; i < 800 && !m.job_status(id).paused; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-        m.poll();
-    }
+    ASSERT_TRUE(m.wait_job_paused(id));
     ASSERT_TRUE(m.job_status(id).paused);
     m.sample_monitor(0.0, 123456, 7.0);
     {
@@ -1489,10 +1472,7 @@ TEST(GuiModel, LongRunningJobsAreAnnouncedWhenTheyFinishOrFail) {
     const std::uint64_t id = m.jobs().at(0).id;
     ASSERT_TRUE(m.pause_job(id, true));
     m.pause_queue(false);
-    for (int i = 0; i < 800 && !m.job_status(id).paused; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-        m.poll();
-    }
+    ASSERT_TRUE(m.wait_job_paused(id));
     ASSERT_TRUE(m.cancel_job(id));
     m.wait_idle();
     EXPECT_EQ(m.history().back().state, JobState::cancelled);
@@ -1616,10 +1596,7 @@ TEST(GuiModel, SettingsCeilingsLimitJobsAndTheTempFolderHoldsBenchmarkFiles) {
     const std::uint64_t id = m.jobs().at(0).id;
     ASSERT_TRUE(m.pause_job(id, true));
     m.pause_queue(false);
-    for (int i = 0; i < 800 && !m.job_status(id).paused; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-        m.poll();
-    }
+    ASSERT_TRUE(m.wait_job_paused(id));
     ASSERT_TRUE(m.job_status(id).paused);
     std::vector<std::string> names;
     for (const auto& e : stdfs::directory_iterator(t / "work"))

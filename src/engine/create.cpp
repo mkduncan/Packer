@@ -19,12 +19,14 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <format>
 #include <future>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <set>
 #include <thread>
 #include <tuple>
@@ -1265,19 +1267,35 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     const std::stop_token stop = internal.get_token();
     const auto& opt = o.profile.optimization;
     std::atomic<bool> hard_expired{false};
+    auto check_hard_limit = [&]() -> bool {
+        if (!opt.hard_time_limit || !opt.time_budget_seconds)
+            return false;
+        if (pr.elapsed_seconds() >= static_cast<double>(opt.time_budget_seconds)) {
+            hard_expired = true;
+            internal.request_stop();
+            return true;
+        }
+        return false;
+    };
+    std::mutex watchdog_mutex;
+    std::condition_variable watchdog_cv;
     std::jthread watchdog;
     if (opt.hard_time_limit && opt.time_budget_seconds) {
-        watchdog =
-            std::jthread([&, limit = static_cast<double>(opt.time_budget_seconds)](std::stop_token st) {
-                while (!st.stop_requested()) {
-                    if (pr.elapsed_seconds() >= limit) {
-                        hard_expired = true;
-                        internal.request_stop();
-                        return;
-                    }
-                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        watchdog = std::jthread([&](std::stop_token st) {
+            std::stop_callback wake(st, [&] {
+                {
+                    std::lock_guard lock(watchdog_mutex);
                 }
+                watchdog_cv.notify_all();
             });
+            std::unique_lock lock(watchdog_mutex);
+            while (!st.stop_requested()) {
+                if (check_hard_limit())
+                    return;
+                watchdog_cv.wait_for(lock, std::chrono::milliseconds(20),
+                                     [&] { return st.stop_requested(); });
+            }
+        });
     }
     auto failed = [&](const Error& e) -> Error {
         if (hard_expired && e.code == ErrorCode::cancelled)
@@ -1388,6 +1406,7 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     for (std::size_t i = 0; i < scan.entries.size(); ++i) {
         read_time();
         pr.pause_point(stop);
+        (void)check_hard_limit();
         if (stop.stop_requested()) {
             w.abandon();
             return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));

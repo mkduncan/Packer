@@ -130,7 +130,7 @@ std::optional<Unpacked> decompress_one(ByteSpan in, std::uint64_t max_out, std::
         return std::nullopt;
 
     const std::size_t max_blk = block_max_bytes(bd);
-    Bytes block_out(max_blk);
+    Bytes block_out;
     Unpacked r;
     r.flg = flg;
     r.bd = bd;
@@ -168,6 +168,8 @@ std::optional<Unpacked> decompress_one(ByteSpan in, std::uint64_t max_out, std::
             }
             r.data.insert(r.data.end(), bspan.begin(), bspan.end());
         } else {
+            if (block_out.empty())
+                block_out.resize(max_blk);
             int got = 0;
             if (indep || r.data.empty()) {
                 got = LZ4_decompress_safe(reinterpret_cast<const char*>(bspan.data()),
@@ -226,7 +228,7 @@ bool run_lz4_frame(ByteSpan data, const Lz4Params& p, Sink&& sink) {
 
     std::unique_ptr<LZ4_stream_t, StreamDeleter> fast_ctx;
     std::unique_ptr<LZ4_streamHC_t, StreamHCDeleter> hc_ctx;
-    if (!indep) {
+    if (!indep && !data.empty()) {
         if (p.level == 0) {
             fast_ctx.reset(LZ4_createStream());
             if (!fast_ctx)
@@ -239,7 +241,8 @@ bool run_lz4_frame(ByteSpan data, const Lz4Params& p, Sink&& sink) {
         }
     }
 
-    Bytes cbuf(static_cast<std::size_t>(LZ4_compressBound(static_cast<int>(max_blk))) + 8);
+    const std::size_t chunk_cap = std::min(max_blk, data.size());
+    Bytes cbuf(chunk_cap ? static_cast<std::size_t>(LZ4_compressBound(static_cast<int>(chunk_cap))) + 8 : 0);
     for (std::size_t off = 0; off < data.size();) {
         const std::size_t slen = std::min(max_blk, data.size() - off);
         const char* src = reinterpret_cast<const char*>(data.data() + off);
@@ -302,10 +305,10 @@ bool run_lz4_frame(ByteSpan data, const Lz4Params& p, Sink&& sink) {
     return sink(ByteSpan(tail, tail_len));
 }
 
-bool reproduces(ByteSpan data, ByteSpan body, const Lz4Params& p, const std::stop_token& stop) {
+bool reproduces(ByteSpan data, ByteSpan body, const Lz4Params& p, const TransformContext& ctx) {
     std::size_t pos = 0;
     const bool done = run_lz4_frame(data, p, [&](ByteSpan out) {
-        if (stop.stop_requested())
+        if (ctx.expired())
             return false;
         if (out.size() > body.size() - pos || std::memcmp(out.data(), body.data() + pos, out.size()) != 0)
             return false;
@@ -317,7 +320,7 @@ bool reproduces(ByteSpan data, ByteSpan body, const Lz4Params& p, const std::sto
 
 class Finder {
 public:
-    Finder(ByteSpan in, const TransformContext& ctx) : in_(in), stop_(ctx.stop) {
+    Finder(ByteSpan in, const TransformContext& ctx) : in_(in), ctx_(ctx) {
         budget_ =
             ctx.max_expansion > in.size() ? ctx.max_expansion - in.size() : (ctx.max_expansion ? 0 : ~0ull);
     }
@@ -325,7 +328,7 @@ public:
     void run() {
         static constexpr int kLevels[] = {0, 9, 12, 3, 6, 2, 4, 5, 7, 8, 10, 11};
         for (std::size_t pos = 0; pos + 11 <= in_.size() && streams.size() < kMaxStreams;) {
-            if (stop_.stop_requested())
+            if (ctx_.expired())
                 return;
             const void* m = std::memchr(in_.data() + pos, 0x04, in_.size() - pos);
             if (!m)
@@ -356,10 +359,10 @@ public:
                         order.push_back(lv);
                 bool matched = false;
                 for (const int lv : order) {
-                    if (stop_.stop_requested())
+                    if (ctx_.expired())
                         return;
                     const Lz4Params p{lv, u->flg, u->bd};
-                    if (reproduces(u->data, body, p, stop_)) {
+                    if (reproduces(u->data, body, p, ctx_)) {
                         last_level_ = lv;
                         table_bytes_ += 36;
                         streams.push_back({pos, body.size(), p, std::move(u->data)});
@@ -367,7 +370,7 @@ public:
                         break;
                     }
                 }
-                if (!matched && !stop_.stop_requested())
+                if (!matched && !ctx_.expired())
                     ++unmatched;
             }
             pos += u->body;
@@ -379,7 +382,7 @@ public:
 
 private:
     ByteSpan in_;
-    std::stop_token stop_;
+    const TransformContext& ctx_;
     std::uint64_t budget_ = 0;
     std::size_t table_bytes_ = 8;
     std::optional<int> last_level_;
@@ -475,7 +478,8 @@ public:
             return corrupt("empty frame table");
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
-        std::uint64_t rp = 0, dp = 0;
+        std::uint64_t rp = 0, dp = 0, total_work = 0;
+        const std::uint64_t max_total_work = std::max<std::uint64_t>(128ull << 20, data.size() * 16);
         for (std::uint64_t i = 0; i < count; ++i) {
             if (ctx.stop.stop_requested())
                 return make_error(ErrorCode::cancelled, "cancelled");
@@ -488,6 +492,11 @@ public:
             const Lz4Params p{level, flg, bd};
             if (!valid_level(p.level) || !valid_header_bytes(p.flg, p.bd))
                 return corrupt("invalid LZ4 frame parameters");
+            const bool linked_hc = ((p.flg & 0x20u) == 0) && p.level > 0 && ulen > 0;
+            const std::uint64_t work_cost = ulen + (linked_hc ? 262144ull : 1024ull);
+            if (work_cost > max_total_work - total_work)
+                return corrupt("cumulative LZ4 work budget exceeded");
+            total_work += work_cost;
             if (gap > residual.size() - rp)
                 return corrupt("residual gap out of range");
             if (ulen > data.size() - dp)

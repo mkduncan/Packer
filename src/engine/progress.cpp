@@ -1,7 +1,6 @@
 #include "engine/progress.hpp"
 
 #include <algorithm>
-#include <thread>
 
 namespace packer::engine {
 
@@ -39,17 +38,37 @@ void Progress::add_stage_time(std::string_view stage, double seconds) {
     it->second += seconds;
 }
 
+std::chrono::steady_clock::time_point Progress::now() const {
+    return clock ? clock() : std::chrono::steady_clock::now();
+}
+
 void Progress::reset(JobPhase p) {
     phase = p;
     total_bytes = done_bytes = output_bytes = total_items = done_items = warnings = errors = memory_in_use =
         0;
     temp_bytes = temp_limit = 0;
-    started = std::chrono::steady_clock::now();
+    started = now();
     std::lock_guard lock(m_);
     paused_ns_ = 0;
     paused_since_.store(0, std::memory_order_relaxed);
     item_.clear();
     stats_ = {};
+}
+
+void Progress::request_pause(bool on) {
+    Progress& c = pause_from ? *pause_from : *this;
+    {
+        std::lock_guard lock(c.m_);
+        c.pause_requested.store(on);
+    }
+    c.cv_.notify_all();
+}
+
+bool Progress::wait_paused(std::chrono::milliseconds timeout) const {
+    const Progress& c = pause_from ? *pause_from : *this;
+    std::unique_lock lock(c.m_);
+    return c.cv_.wait_for(lock, timeout,
+                          [&] { return c.paused_since_.load(std::memory_order_relaxed) != 0; });
 }
 
 std::chrono::nanoseconds Progress::paused_duration() const {
@@ -58,15 +77,15 @@ std::chrono::nanoseconds Progress::paused_duration() const {
     std::lock_guard lock(c.m_);
     auto paused = nanoseconds(c.paused_ns_.load(std::memory_order_relaxed));
     if (const auto since = c.paused_since_.load(std::memory_order_relaxed))
-        paused += duration_cast<nanoseconds>(steady_clock::now() -
-                                             steady_clock::time_point(steady_clock::duration(since)));
+        paused +=
+            duration_cast<nanoseconds>(c.now() - steady_clock::time_point(steady_clock::duration(since)));
     return paused;
 }
 
 double Progress::elapsed_seconds() const {
     using namespace std::chrono;
-    const auto now = steady_clock::now();
-    return std::max(0.0, duration<double>(now - started - paused_duration()).count());
+    const auto t = now();
+    return std::max(0.0, duration<double>(t - started - paused_duration()).count());
 }
 
 void Progress::pause_point(const std::stop_token& stop) {
@@ -74,18 +93,25 @@ void Progress::pause_point(const std::stop_token& stop) {
     Progress& c = pause_from ? *pause_from : *this;
     if (!c.pause_requested.load() || stop.stop_requested())
         return;
-    const auto t0 = steady_clock::now();
-    {
-        std::lock_guard lock(c.m_);
-        c.paused_since_.store(t0.time_since_epoch().count(), std::memory_order_relaxed);
+    const auto t0 = c.now();
+    std::stop_callback wake_on_stop(stop, [&] {
+        {
+            std::lock_guard lock(c.m_);
+        }
+        c.cv_.notify_all();
+    });
+    std::unique_lock lock(c.m_);
+    c.paused_since_.store(t0.time_since_epoch().count(), std::memory_order_relaxed);
+    c.cv_.notify_all();
+    while (c.pause_requested.load() && !stop.stop_requested()) {
+        // Wakes immediately on request_pause(false) or stop; bounded fallback
+        // covers callers that toggle pause_requested directly.
+        c.cv_.wait_for(lock, milliseconds(50),
+                       [&] { return !c.pause_requested.load() || stop.stop_requested(); });
     }
-    while (c.pause_requested.load() && !stop.stop_requested())
-        std::this_thread::sleep_for(milliseconds(50));
-    {
-        std::lock_guard lock(c.m_);
-        c.paused_ns_ += duration_cast<nanoseconds>(steady_clock::now() - t0).count();
-        c.paused_since_.store(0, std::memory_order_relaxed);
-    }
+    c.paused_ns_ += duration_cast<nanoseconds>(c.now() - t0).count();
+    c.paused_since_.store(0, std::memory_order_relaxed);
+    c.cv_.notify_all();
 }
 
 } // namespace packer::engine

@@ -19,6 +19,7 @@
 #include "registry/registry.hpp"
 
 #include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -161,9 +162,13 @@ struct OptimizerConfig {
     bool deterministic = false;
     std::optional<std::chrono::steady_clock::time_point> soft_deadline;
     const Progress* progress = nullptr; // optional: excludes paused time from soft_deadline
+    // Optional clock injection for deterministic tests (falls back to progress->now(), then
+    // steady_clock::now).
+    std::function<std::chrono::steady_clock::time_point()> clock;
+    std::chrono::steady_clock::time_point now() const;
 };
 
-bool soft_deadline_passed(const OptimizerConfig& cfg) noexcept;
+bool soft_deadline_passed(const OptimizerConfig& cfg);
 
 // `start` is the job start; the soft deadline keeps 20% of the time budget
 // for in-flight blocks, the index, and verification.

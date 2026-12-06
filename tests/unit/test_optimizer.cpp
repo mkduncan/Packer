@@ -10,6 +10,7 @@
 #include "engine/report_json.hpp"
 #include "registry/registry.hpp"
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -284,7 +285,17 @@ TEST(Optimizer, ExplorationTriesTheCodecsOtherEncoder) {
 TEST(Optimizer, CandidateDeadlineStopsLowPriorityTrials) {
     config::Profile p = builtin("Maximum");
     p.optimization.candidate_deadline_ms = 1;
-    auto r = optimize_block(text(3u << 20), lane("text"), cfg_for(p, /*deterministic=*/false), {});
+    // Inject a deterministic clock so the deadline always fires right after
+    // the first candidate trial, independent of CPU speed.
+    OptimizerConfig cfg = cfg_for(p, /*deterministic=*/false);
+    const auto base = std::chrono::steady_clock::time_point{std::chrono::seconds(100)};
+    std::atomic<int> ticks{0};
+    cfg.clock = [base, &ticks]() {
+        // Call 0 sets t0; call 1 checks pre-sampling deadline; call 2+ jumps past 1 ms.
+        const int n = ticks.fetch_add(1, std::memory_order_relaxed);
+        return n < 2 ? base : base + std::chrono::milliseconds(10);
+    };
+    auto r = optimize_block(text(3u << 20), lane("text"), cfg, {});
     ASSERT_TRUE(r) << r.error().message;
     std::size_t skipped = 0;
     for (const auto& c : r->decision.candidates)
@@ -535,18 +546,31 @@ TEST(Optimizer, DerivedIdentifierCoversTheMemoryLimit) {
 
 TEST(Optimizer, HardTimeLimitWritesNoArchive) {
     TempDir t;
-    for (int i = 0; i < 12; ++i)
-        put(t / "in" / ("f" + std::to_string(i) + ".txt").c_str(), text(1u << 20, 20 + i));
+    for (int i = 0; i < 4; ++i)
+        put(t / "in" / ("f" + std::to_string(i) + ".txt").c_str(), text(64u << 10, 20 + i));
     config::Profile p = builtin("Balanced");
     p.solid.block_mib = 1;
     for (auto& [k, ms] : p.codecs)
         if (k != "store")
             ms.enabled = (k == "lzma2");
-    p.codecs["lzma2"].params["preset"] = 9;
-    p.codecs["lzma2"].params["extreme"] = 1;
     p.optimization.time_budget_seconds = 1;
     p.optimization.hard_time_limit = true;
-    auto c = create(p, {t / "in"}, t / "x.pkra", 1);
+    CreateOptions co;
+    co.inputs = {t / "in"};
+    co.output = t / "x.pkra";
+    co.profile = p;
+    co.threads = 1;
+    // Inject a deterministic clock that advances past the 1 s limit as soon as
+    // creation checks elapsed time, so the test never depends on CPU speed.
+    Progress prog;
+    const auto base = std::chrono::steady_clock::time_point{std::chrono::seconds(100)};
+    std::atomic<int> calls{0};
+    prog.clock = [base, &calls]() {
+        // Call 0 sets Progress::started in reset(); later checks advance past 1 s.
+        const int n = calls.fetch_add(1, std::memory_order_relaxed);
+        return n == 0 ? base : base + std::chrono::seconds(2);
+    };
+    auto c = create_archive(co, prog);
     ASSERT_FALSE(c);
     EXPECT_EQ(c.error().code, ErrorCode::cancelled);
     EXPECT_NE(c.error().message.find("hard time limit"), std::string::npos) << c.error().message;
