@@ -141,3 +141,19 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
       - run: cmake --preset ${{ matrix.preset }} -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 && cmake --build --preset ${{ matrix.preset }} && ctest --preset ${{ matrix.preset }}-full
       - run: bash scripts/verify-static.sh build/${{ matrix.preset }}
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Install ninja
+        run: brew install ninja
+      - name: Configure, build, and test (macos-release CLI + engine)
+        run: cmake --preset macos-release -DPACKER_BUILD_GUI=OFF && cmake --build --preset macos-release && ctest --preset macos-release-full
+      - name: Verify static linkage
+        run: bash scripts/verify-static.sh build/macos-release

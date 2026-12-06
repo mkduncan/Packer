@@ -26,7 +26,9 @@ if(MSVC)
 else()
   target_compile_options(packer_project_options INTERFACE
     -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -Wno-missing-field-initializers
-    -fstack-protector-strong -D_FORTIFY_SOURCE=3
+    -fstack-protector-strong
+    $<$<STREQUAL:${CMAKE_SYSTEM_NAME},Linux>:-D_FORTIFY_SOURCE=3>
+    $<$<BOOL:${APPLE}>:-D_FORTIFY_SOURCE=2>
     $<$<BOOL:${PACKER_WARNINGS_AS_ERRORS}>:-Werror>)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(packer_project_options INTERFACE -Wl,-z,relro,-z,now,-z,noexecstack)

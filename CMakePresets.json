@@ -145,7 +145,7 @@
       "displayName": "macOS static third-party Release (Apple Clang)",
       "inherits": "base",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_OSX_DEPLOYMENT_TARGET": "12.0" }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0" }
     }
   ],
   "buildPresets": [
@@ -182,6 +182,7 @@
     { "name": "win-clangcl-ubsan-full", "inherits": "test-base", "configurePreset": "win-clangcl-ubsan", "filter": { "include": { "label": "^(fast|full)$" } } },
     { "name": "win-coverage-full", "inherits": "test-base", "configurePreset": "win-coverage", "filter": { "include": { "label": "^(fast|full)$" } } },
     { "name": "linux-static-core-full", "inherits": "test-base", "configurePreset": "linux-static-core", "filter": { "include": { "label": "^(fast|full)$" } } },
-    { "name": "linux-gui-full", "inherits": "test-base", "configurePreset": "linux-gui", "filter": { "include": { "label": "^(fast|full)$" } } }
+    { "name": "linux-gui-full", "inherits": "test-base", "configurePreset": "linux-gui", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "macos-release-full", "inherits": "test-base", "configurePreset": "macos-release", "filter": { "include": { "label": "^(fast|full)$" } } }
   ]
 }
