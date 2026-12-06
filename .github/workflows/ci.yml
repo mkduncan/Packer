@@ -57,10 +57,16 @@ jobs:
           ${{ matrix.verify && '-Verify' || '' }}
           ${{ matrix.package && vars.PACKER_SIGNING_ENABLED == 'true' && '-Sign' || '' }}
           ${{ matrix.package && '-Package' || '' }}
-      - name: fuzz smoke (60 s per target)
+      - name: deterministic libFuzzer corpus replay
         if: matrix.preset == 'win-release'
         shell: pwsh
-        run: ./scripts/fuzz.ps1 -SecondsPerTarget 60
+        run: ./scripts/fuzz.ps1 -DeterministicReplay
+      - uses: actions/upload-artifact@v4
+        if: failure() && matrix.preset == 'win-release'
+        with:
+          name: fuzz-replay-artifacts
+          path: fuzz-artifacts/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: matrix.package
         with:

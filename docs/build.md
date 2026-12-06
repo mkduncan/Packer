@@ -67,11 +67,16 @@ docs/cli.md), `--smoke-test <dir>` (headless end-to-end run used by
 
 ```powershell
 pwsh -NoProfile -File scripts/fuzz.ps1 -SecondsPerTarget 300
+pwsh -NoProfile -File scripts/fuzz.ps1 -DeterministicReplay
 ```
 
 builds the `win-fuzz` preset (libFuzzer + AddressSanitizer), generates seed
 corpora with the ordinary build's `packer_fuzz_seedgen`, runs every target for
-the given time, and writes `fuzz-artifacts/report.txt`. Crash inputs land in
+the given time (or with `-DeterministicReplay`, replays the generated seeds and
+committed regressions with `-runs=0` and zero random mutations, as used in
+gating CI `.github/workflows/ci.yml`), and writes `fuzz-artifacts/report.txt`.
+Open-ended randomized campaigns run weekly and on manual dispatch in
+`.github/workflows/fuzz.yml` and always upload `fuzz-artifacts/` (`D-0089`). Crash inputs land in
 `fuzz-artifacts/<target>/`; minimized reproducers are committed to
 `fuzz/regressions/<target>/`, where the `full.Fuzz.<target>.Replay` tests
 replay them on every build (D-0016). MSVC AddressSanitizer loads

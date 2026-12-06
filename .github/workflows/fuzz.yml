@@ -1,0 +1,50 @@
+# Scheduled and manually dispatched open-ended libFuzzer + ASan campaign (D-0016, D-0089).
+# Kept separate from gating CI (.github/workflows/ci.yml) so randomized mutation
+# runs never cause flaky PR/push builds, while always uploading fuzz-artifacts/
+# (report, logs, and any crash/timeout/OOM inputs) for diagnosis and minimization.
+name: fuzz
+on:
+  schedule:
+    - cron: '0 6 * * 0'
+  workflow_dispatch:
+    inputs:
+      seconds_per_target:
+        description: 'Wall-clock seconds per libFuzzer target'
+        required: false
+        default: '300'
+        type: string
+      targets:
+        description: 'Comma-separated targets (index,archive,profile,codec,identify,transform)'
+        required: false
+        default: 'index,archive,profile,codec,identify,transform'
+        type: string
+permissions:
+  contents: read
+jobs:
+  fuzz:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Run libFuzzer + ASan campaign
+        shell: pwsh
+        env:
+          FUZZ_SECONDS: ${{ inputs.seconds_per_target || '300' }}
+          FUZZ_TARGETS: ${{ inputs.targets || 'index,archive,profile,codec,identify,transform' }}
+        run: >
+          ./scripts/fuzz.ps1
+          -SecondsPerTarget ([int]$env:FUZZ_SECONDS)
+          -Targets ($env:FUZZ_TARGETS -split ',')
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: fuzz-artifacts
+          path: fuzz-artifacts/
+          retention-days: 30
+          if-no-files-found: ignore
