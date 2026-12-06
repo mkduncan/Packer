@@ -299,3 +299,40 @@ TEST(Bench, FailingCandidatesAreReportedAndInvalidOptionsRejected) {
     EXPECT_EQ(cancelled.error().code, ErrorCode::cancelled);
     EXPECT_TRUE(stdfs::is_empty(o.work_dir));
 }
+
+TEST(Bench, AblationDeterministicSizesRepeatAndDedupShrinksDuplicateInput) {
+    TempDir t;
+    // Duplicate incompressible blobs: deduplication stores the 64 KiB payload
+    // once instead of twice, so reference is strictly smaller by ~64 KiB.
+    const std::string blob = noise(65536);
+    put(t / "data/copy1.bin", blob);
+    put(t / "data/copy2.bin", blob);
+    stdfs::create_directories(t / "work");
+
+    const auto base = builtin("Balanced");
+    std::vector<std::string> skipped;
+    const std::vector<std::string> features = {"deduplication", "deltas"};
+    auto cands = ablation_candidates(base, features, skipped);
+    ASSERT_TRUE(cands) << cands.error().message;
+    ASSERT_EQ(cands->size(), 2u);
+
+    BenchOptions o;
+    o.inputs = {t / "data"};
+    o.candidates = std::move(*cands);
+    o.repetitions = 3;
+    o.work_dir = t / "work";
+    o.deterministic = true;
+    Progress progress;
+    auto r = run_benchmark(o, progress);
+    ASSERT_TRUE(r) << r.error().message;
+    ASSERT_EQ(r->results.size(), 2u);
+    const auto& ref = r->results[0];
+    const auto& nodedup = r->results[1];
+    EXPECT_EQ(ref.label, "Balanced (reference)");
+    EXPECT_EQ(nodedup.label, "Balanced without deduplication");
+    EXPECT_TRUE(ref.ok());
+    EXPECT_TRUE(nodedup.ok());
+    EXPECT_EQ(ref.archive_bytes.min, ref.archive_bytes.max);
+    EXPECT_EQ(nodedup.archive_bytes.min, nodedup.archive_bytes.max);
+    EXPECT_LT(ref.archive_bytes.mean + 32768.0, nodedup.archive_bytes.mean);
+}

@@ -1121,3 +1121,34 @@ TEST(Engine, MultiLaneExtractionAndVerificationReadEachBlockOnce) {
     EXPECT_TRUE(vr->ok());
     EXPECT_EQ(vr->blocks_decoded, cr->blocks);
 }
+
+TEST(Engine, DeterministicArchiveBytesRepeatIdenticallyAcrossManyRuns) {
+    TempDir dir;
+    std::string body;
+    for (int i = 0; i < 400; ++i) body += std::format("deterministic line {:04} payload {}\n", i, (i * 37) % 997);
+    put(dir / "in/a.txt", body);
+    put(dir / "in/b.txt", body);
+    put(dir / "in/c.bin", std::string(16384, '\x5A'));
+
+    std::string ref;
+    for (int run = 0; run < 25; ++run) {
+        CreateOptions co;
+        co.inputs = {dir / "in"};
+        co.output = dir / "det.pkra";
+        co.profile = *config::find_builtin("Balanced");
+        co.profile.verification.post_write_archive_verification = false;
+        co.overwrite = true;
+        co.deterministic = true;
+        co.threads = (run % 2 == 0) ? 1u : 4u;
+        Progress cp;
+        auto cr = create_archive(co, cp);
+        ASSERT_TRUE(cr) << "run " << run << ": " << cr.error().message;
+        const std::string bytes = get(co.output);
+        if (run == 0) {
+            ref = bytes;
+            ASSERT_FALSE(ref.empty());
+        } else {
+            ASSERT_EQ(bytes, ref) << "archive bytes differed on deterministic run " << run;
+        }
+    }
+}

@@ -317,7 +317,14 @@ set(_bench_in "${CMAKE_CURRENT_SOURCE_DIR}/data/profiles")
 packer_cli_test(BenchCodecs 0 ARGS bench "${_bench_in}" --codec zstd:level=3 --codec store --repeat 2 --deterministic
   --config-dir ${_cfg} --quiet
   REGEX "2 runs per candidate.*system: .*logical processors.*build: .*candidate +archive +ratio +overhead.*zstd level=3 .* verified.*store .* verified")
-packer_cli_test(BenchAblationJson 0 ARGS bench "${_bench_in}" --ablate deduplication,deltas --repeat 1 --deterministic --json
+# tests/data/profiles has 3 tiny files (722 B) with zero duplicate content, so
+# "Balanced (reference)" and "Balanced without deduplication" write identical
+# block payloads and differ only by their profile-derived archive UUIDs (and
+# thus UUID-seeded XXH3 block checksums inside the zstd-compressed redundant
+# index), which can differ by +/- 2-8 bytes depending on checkout timestamps.
+# --sort none preserves canonical ablation order instead of sorting on that
+# index-entropy noise (BenchCodecs above covers the default --sort size path).
+packer_cli_test(BenchAblationJson 0 ARGS bench "${_bench_in}" --ablate deduplication,deltas --repeat 1 --deterministic --sort none --json
   --config-dir ${_cfg} --quiet
   REGEX "\"notes\": .[^\"]*\"delta coding: already off in Balanced\".*\"candidate\": \"Balanced .reference.\".*\"round_trip_ok\": true.*\"candidate\": \"Balanced without deduplication\"")
 packer_cli_test(BenchBadCodecParameter 2 ARGS bench "${_bench_in}" --codec zstd:levl=1 --config-dir ${_cfg}
