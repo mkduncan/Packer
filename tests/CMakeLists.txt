@@ -430,6 +430,7 @@ if(TARGET packer_gui)
   target_link_libraries(packer_gui_tests PRIVATE packer_gui_model packer_json)
   # archive_builders.hpp: zlib's checksums for the nested-archive fixture.
   target_link_libraries(packer_gui_tests PRIVATE packer_zlib)
+  target_compile_definitions(packer_gui_tests PRIVATE PACKER_EXPECTED_VERSION="${PROJECT_VERSION}")
   add_test(NAME fast.Gui.OffscreenSmoke
     COMMAND ${CMAKE_COMMAND} -E env --unset=SDL_VIDEO_DRIVER
       "$<TARGET_FILE:packer_gui>" --config-dir "${CMAKE_CURRENT_BINARY_DIR}/gui-smoke/config"

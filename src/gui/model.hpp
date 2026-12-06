@@ -267,6 +267,16 @@ struct CreateReadiness {
     [[nodiscard]] bool ready() const noexcept { return problems.empty(); }
 };
 
+// Product identity and third-party license notices shown in the About view.
+struct AboutInfo {
+    std::string product;
+    std::string version;
+    std::string license;
+    std::string repository;
+    std::string_view notices;
+};
+AboutInfo about_info();
+
 class Model {
 public:
     // `config_dir` holds settings, profiles, and the GUI layout. `wake` is

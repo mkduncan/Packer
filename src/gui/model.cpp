@@ -3,6 +3,7 @@
 #include "archive/format.hpp"
 #include "archive/reader.hpp"
 #include "core/build_info.hpp"
+#include "core/notices.hpp"
 #include "core/unicode.hpp"
 #include "engine/policy.hpp"
 #include "engine/report_json.hpp"
@@ -154,6 +155,11 @@ std::optional<Level> parse_level(std::string_view name) {
     for (const Level l : {Level::debug, Level::info, Level::warning, Level::error})
         if (name == level_name(l)) return l;
     return std::nullopt;
+}
+
+AboutInfo about_info() {
+    return {build_info::product_name, build_info::version, build_info::license, build_info::repository,
+            notices::third_party_notices()};
 }
 
 Model::Model(std::filesystem::path config_dir, std::function<void()> wake)

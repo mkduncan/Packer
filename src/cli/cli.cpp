@@ -1383,6 +1383,7 @@ Commands:
       --files                  list every file's classification
       --explain                print the optimizer's decision for each sample block
       --codec --level --set --threads --exclude   as for create (applied to every profile)
+      --no-security --no-alt-streams --atime      metadata capture switches (as for create)
   rules <path>...          explain which format rules apply to each path (taken as its path
                            in the archive) and which are overridden; files are read to
                            detect their type

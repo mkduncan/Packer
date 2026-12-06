@@ -2927,8 +2927,9 @@ void about_window(UiState& ui) {
         ImGui::End();
         return;
     }
-    ImGui::Text("%s %s", build_info::product_name, build_info::version);
-    ImGui::Text("%s: %s (%s)", T("License"), build_info::license, build_info::repository);
+    const AboutInfo about = about_info();
+    ImGui::Text("%s %s", about.product.c_str(), about.version.c_str());
+    ImGui::Text("%s: %s (%s)", T("License"), about.license.c_str(), about.repository.c_str());
     ImGui::Text("%s: %s %s, C++%d, %s, %s %s", T("Build"), build_info::compiler_id, build_info::compiler_version,
                 build_info::cxx_standard, *build_info::build_type ? build_info::build_type : "-",
                 build_info::distribution, T("distribution"));

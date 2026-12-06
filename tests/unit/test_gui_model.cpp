@@ -1781,3 +1781,16 @@ TEST(GuiModel, ContentFidelityReencodesPngsAndReportsThem) {
     const std::string restored = get(t / "out/rings.png");
     EXPECT_EQ(Bytes(restored.begin(), restored.end()), *canonical);
 }
+
+TEST(GuiModel, AboutInfoExposesProjectVersionAndNotices) {
+    const AboutInfo info = about_info();
+    EXPECT_EQ(info.product, "Packer");
+    EXPECT_EQ(info.version, PACKER_EXPECTED_VERSION);
+    EXPECT_FALSE(info.license.empty());
+    EXPECT_FALSE(info.repository.empty());
+    EXPECT_FALSE(info.notices.empty());
+
+    TempDir t;
+    Model m(t / "cfg");
+    EXPECT_TRUE(has_message(m, std::string("Packer ") + PACKER_EXPECTED_VERSION + " started", Level::info));
+}
