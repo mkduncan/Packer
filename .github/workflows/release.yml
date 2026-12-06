@@ -148,12 +148,18 @@ jobs:
             sha256sum $(LC_ALL=C ls -1 | grep -v '\.sha256$') > SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
-          python3 - "$ver" <<'PY'
+          python3 - "$ver" "${GITHUB_REPOSITORY}" "${GITHUB_REF_NAME}" <<'PY'
           import pathlib, re, sys
-          ver = sys.argv[1]
+          ver, repo, ref = sys.argv[1], sys.argv[2], sys.argv[3]
           text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
           m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
           notes = m.group(1).strip() if m else f"Packer v{ver} release."
+          base = f"https://github.com/{repo}/blob/{ref}"
+          def link_id(match):
+              ident = match.group(1)
+              doc = "docs/decision-log.md" if ident.startswith("D-") else "docs/known-limitations.md"
+              return f"[`{ident}`]({base}/{doc})"
+          notes = re.sub(r"`?\b((?:D-\d{4}|L-\d{3}))\b`?", link_id, notes)
           pathlib.Path("release-notes.md").write_text(notes + "\n", encoding="utf-8")
           PY
       - name: Publish GitHub Release
