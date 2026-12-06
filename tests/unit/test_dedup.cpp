@@ -89,13 +89,13 @@ config::Profile stored(std::string chunking, std::uint32_t avg_kib = 16, std::st
 }
 
 Result<CreateReport> create(const config::Profile& p, const stdfs::path& in, const stdfs::path& out,
-                            unsigned threads = 0) {
+                            unsigned threads = 0, bool deterministic = true) {
     CreateOptions o;
     o.inputs = {in};
     o.output = out;
     o.profile = p;
     o.threads = threads;
-    o.deterministic = true;
+    o.deterministic = deterministic;
     Progress pr;
     return create_archive(o, pr);
 }
@@ -275,7 +275,8 @@ TEST(Dedup, AnalyzeEstimatesRepeatedChunks) {
     Progress pr;
     auto e = engine::analyze_inputs(o, pr);
     ASSERT_TRUE(e) << e.error().message;
-    auto c = create(p, t / "in", t / "x.pkra");
+    // analyze_inputs models standard (non-deterministic) creation with timestamps preserved (D-0088).
+    auto c = create(p, t / "in", t / "x.pkra", 0, false);
     ASSERT_TRUE(c) << c.error().message;
     EXPECT_GT(c->dedup.duplicate_chunk_bytes, (1u << 20) * 8 / 10 + 250000u);
     const auto& est = e->estimates[0];

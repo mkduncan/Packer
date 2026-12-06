@@ -326,13 +326,13 @@ Bytes zip_in_zip() {
 }
 
 Result<engine::CreateReport> create(const config::Profile& p, const stdfs::path& in, const stdfs::path& out,
-                                    unsigned threads = 0) {
+                                    unsigned threads = 0, bool deterministic = true) {
     engine::CreateOptions o;
     o.inputs = {in};
     o.output = out;
     o.profile = p;
     o.threads = threads;
-    o.deterministic = true;
+    o.deterministic = deterministic;
     engine::Progress pr;
     return engine::create_archive(o, pr);
 }
@@ -594,7 +594,9 @@ TEST(Decomposition, AnalyzeEstimatesTheDecomposedArchive) {
     const auto& e = a->estimates[0];
     EXPECT_NE(e.basis.find("4 streams"), std::string::npos) << e.basis;
     EXPECT_NE(e.basis.find("estimated after their stream transform"), std::string::npos) << e.basis;
-    auto c = create(p, t / "in", t / "x.pkra");
+    // analyze_inputs models standard (non-deterministic) creation with timestamps preserved;
+    // deterministic mode omits filesystem timestamps per D-0088.
+    auto c = create(p, t / "in", t / "x.pkra", 0, false);
     ASSERT_TRUE(c) << c.error().message;
     EXPECT_LE(e.size_low, c->archive_bytes);
     EXPECT_GE(e.size_high, c->archive_bytes);
