@@ -15,4 +15,7 @@
 #define HAVE_STRING_H 1
 #define HAVE_SYS_STAT_H 1
 #define HAVE_SYS_TYPES_H 1
+#if defined(__APPLE__)
+#define HAVE_FSEEKO 1
+#endif
 #define PACKAGE_VERSION "1.5.0"
