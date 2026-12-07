@@ -1,0 +1,93 @@
+# Conformance Ledger
+
+Tracks every finding and work item from the 2026-12-07 conformance audit
+(`02-packer.md` Part A §§1–10 and Appendices 1–7, baseline `3181f16`) toward
+Packer `0.2.2`.
+
+**Statuses:**
+- `open`: not yet implemented
+- `implemented-unverified`: code/doc/test change landed on the working branch and syntax/format/static-checked; awaiting runtime test / CI execution
+- `closed-code`: verified by tests/CI after a code change
+- `closed-doc`: verified after updating specification/documentation (where released archives define the format under Rule 13)
+- `owner-decision`: waiting on explicit owner action/authorization (e.g. GitHub repo settings, re-enabling CI, merge/tag)
+
+---
+
+## Part B Phase 1 — Compatibility and Data Safety
+
+| ID | Area | Summary | Status | Commit | Guard / Verification |
+|---|---|---|---|---|---|
+| P1-01 | App 3 B1 (`bzip2-rebuild`) | Restore 0.1.0 archive decoding (remove/re-scope v1 cumulative block budget) | open | — | Unit test (40 × 2 KiB level-9 streams) + 0.1.0 reference archive |
+| P1-02 | App 3 B2–B5, App 4 B10 (Rebuilders) | Align forward & inverse budgets across deflate (Zopfli), zstd, xz, lz4, brotli, lzma; report resource caps as `limit_exceeded` | open | — | Multi-stream round-trip regression tests per rebuilder |
+| P1-03 | App 1 B1 (`codec.cpp:635`) | Fix `read_count` streams minimum (`compact ? 2 : 3`) and audit all `read_count` minimums | open | — | Empty-file & 20-empty-file archive tests across all profiles |
+| P1-04 | App 1 B10 (`codec.cpp:906`, `scan.cpp`) | Enforce all reader limits on writer side before commit; reconcile `2^24` sparse-range cap | open | — | Writer over-limit `limit_exceeded` tests + finish->open invariant |
+| P1-05 | App 6 B1 (`writer.cpp`, `create.cpp`) | Verify synced temporary archive before renaming to final path | open | — | Fault-injected verify failure + cancel-during-verify tests |
+| P1-06 | App 6 B5 (`extract.cpp`) | Probe destination directories for redirects before leftover sweep and `resume` size probe | open | — | Junction (Windows) & symlink (POSIX) leftover-survival test |
+| P1-07 | App 4 B3–B4 (`container_split.cpp`) | Fix Godot `.pck` integer-wrap OOB read + flag bit 1 semantics + sibling parser audit | open | — | Malformed `GDPC` unit test + `fuzz/regressions/transform` seed |
+
+---
+
+## Part A §§1–3 — Determinism, macOS, and Linux/POSIX Correctness
+
+| ID | Area | Summary | Status | Commit | Guard / Verification |
+|---|---|---|---|---|---|
+| A1-01 | Part A §1a (`scan.cpp`, `CHANGELOG.md`) | Deduplicate POSIX `getpwuid_r`/`getgrgid_r` retry helper; document mid-scan cache semantics; accurately scope changelog; stress/TSan proof when Linux CI runs | open | — | 200-run stress loop + Linux TSan (pending CI authorization) |
+| A1-02 | Part A §1b, App 3 B6, App 5 B1 (`deflate_rebuild.cpp`) | Eliminate thread-count & race dependence of `zopfli_budget_` in `first_match` | open | — | Multi-entry Zopfli/libdeflate ZIP test across 1/2/8/16 threads × 50 |
+| A1-03 | Part A §1c (Deterministic deadlines) | Audit wall-clock checks in deterministic mode across rebuilders and optimizer; document work-limit rule | open | — | Deterministic deadline audit + D-0090 |
+| A1-04 | Part A §1d (Host identity & UUID) | Omit host identity (`uid`/`gid`/`owner`/`group`/xattrs/SD) in `--deterministic`; document `derive_uuid` inputs | open | — | Deterministic metadata-omission unit test + `format-v1.md` §3 |
+| A1-05 | Part A §1e (Sanitizers & cross-config CI) | Add Linux TSan/ASan/UBSan and `cross-config.ps1` jobs to `ci.yml`; enrich `test_stress.cpp` corpus | open | — | `ci.yml` + extended `test_stress.cpp` (runs pending CI) |
+| A2-01 | Part A §2 (`os.cpp:84-91`) | Fix non-template `if constexpr` in `errno_text` (breaks macOS/musl XSI `strerror_r`) | open | — | Overloaded `format_strerror` helpers (POSIX/macOS/musl clean) |
+| A2-02 | Part A §2 (macOS L-002 gaps) | Fix `_NSGetExecutablePath`, `mach_task_basic_info`, arch-independent BCJ test inputs, APFS filename/PATH_MAX tests; keep macOS build visible in CI | open | — | `testtool.cpp`, `system_info.cpp`, `test_filters.cpp`, `test_bcj2.cpp` |
+| A3-01 | Part A §3, App 6 A2–A3 (`scan.cpp`, `metadata.cpp`, `cli.cpp`) | Restore Linux xattrs (`lsetxattr`), `--no-security` controls `capture_xattrs`, dynamic `ERANGE` buffers + reported errors | open | — | Linux xattr round-trip & `--no-security` tests |
+| A3-02 | Part A §3 (Static Linux CLI) | Switch `linux-static-core` CI/release build to musl `-static-pie` + Linux hardening check; fix `docs/build.md` glibc note | open | — | `CMakePresets.json`, `scripts/verify-hardening.sh`, `ci.yml`, `release.yml` |
+| A3-03 | Part A §3, App 6 B6, App 1 B9 (`metadata.cpp`, `file.cpp`) | Fix POSIX negative fractional timestamps, umask-respecting mode, parent dir `fsync` + `link()` fallback, POSIX backslash allowance | open | — | POSIX unit tests for negative `mtime_ns`, umask, `a\b` name |
+| A3-04 | Part A §3, App 6 E1 (`test_engine.cpp`) | Add POSIX pre-existing symlink extraction guard & links-created-last tests | open | — | POSIX symlink guard tests in `test_engine.cpp` |
+| A3-05 | Part A §3 (`password.cpp`) | Restore POSIX terminal echo on `SIGINT`/`SIGTERM` | open | — | Signal-safe termios restoration in `password.cpp` |
+
+---
+
+## Part B Phase 2 — Strict & Bounded Reader (Appendices 1 & 2)
+
+| ID | Area | Summary | Status | Commit | Guard / Verification |
+|---|---|---|---|---|---|
+| P2-01 | App 1 A1 (`reader.cpp:650-671`) | Verify `ChunkDesc::digest` in `ArchiveReader::read_stream` (`verification_failed` on mismatch) | open | — | Bad chunk digest on dictionary stream test |
+| P2-02 | App 1 B2 (`codec.cpp:1022-1026`) | Replace per-chunk dependency-depth loop with O(ranges) segment-tree check | open | — | `Format.RepeatedChunkRangesValidateInTimeOfTheirCount` extended |
+| P2-03 | App 1 B3 (`codec.cpp:224-226`) | Return `ErrorCode::unsupported` for unknown mandatory metadata record (do not retry secondary index) | open | — | `test_format.cpp` + secondary-index non-retry test |
+| P2-04 | App 1 B4, App 2 A1 (`pipeline.cpp:85-101`) | Enforce `filters* + 1 codec` pipeline shape on decode | open | — | `[zstd, zstd]`, `[delta]`, `[store, delta]` rejected as `corrupt` |
+| P2-05 | App 1 B5 (`codec.cpp:262-293`) | Reject non-zero header `reserved` and invalid `format_major` | open | — | Recomputed-checksum negative header tests |
+| P2-06 | App 1 B6 (`codec.cpp:847-853`) | Reject trailing bytes / extra frames after first Zstd index frame (`ZSTD_findFrameCompressedSize`) | open | — | Appended skippable-frame index test |
+| P2-07 | App 1 B7 (`codec.cpp:583,614,636,697`) | Replace upfront `.resize(n)` with incremental/memory-capped growth | open | — | 16 MiB zero-entry claim test |
+| P2-08 | App 1 B8 (`codec.cpp`, `extract.cpp`) | Validate `utf8`/`wtf8` name bytes in `validate_index` (reject malformed `utf8`/`wtf8`) | open | — | Malformed `utf8` `FF FE` name test |
+| P2-09 | App 1 B11 (`writer.cpp:49-59`) | Generate random archive UUID with libsodium `randombytes_buf` | open | — | Code inspection + archive tests |
+| P2-10 | App 1 B12 (`cli.cpp`) | Expose `--index-limit`, `--chunk-ref-limit`, `--kdf-memory-limit` (or match docs) | open | — | CLI limit option tests |
+| P2-11 | App 2 A2 (`reader.cpp`, `extract.cpp`) | Recompute `decode_memory` on read instead of trusting archive descriptor | open | — | Forged `decode_memory = 0` Brotli `lgwin=30` test |
+| P2-12 | App 2 A3 (`zstd.cpp`) | Reject `ZSTD_CONTENTSIZE_UNKNOWN`, skippable frames, checksum flag; check `ZSTD_DCtx_setParameter`; cap allocations with `CappedAllocator` | open | — | Hand-crafted frame rejection + allocation-cap tests |
+| P2-13 | App 2 A4 (`bsc.cpp`) | Validate libbsc header LZP hash size against stored `lzp_hash` before decompressing | open | — | Mismatched `lzp_hash=28` vs stored `0` rejection test |
+| P2-14 | App 2 A5, B2–B3 (`zpaq.cpp`) | Build reference COMP/HCOMP/PCOMP without full-size encoder allocation; exact pre-postprocessing bound; strict level-2/name/comment/no-SHA1 checks | open | — | ZPAQ strictness & allocation-bounded tests |
+| P2-15 | App 2 A6 (`brotli.cpp`) | Refuse Brotli dependencies ≥ `2^30` bytes on encode and decode | open | — | `2^30` span refusal test |
+| P2-16 | App 2 A7, B4–B6 (`pipeline.cpp`, `filters.cpp`, `kanzi.cpp`) | Run `check_params` in `resolve()` (mapped to `corrupt`); hex unknown-method ID; `xor-delta` `stride` `1..256`; Kanzi 15 zero padding bits check | open | — | Negative param, hex message, `xor-delta` stride 65..256, Kanzi bit-flip tests |
+| P2-17 | App 3 B7–B9 (`xz_rebuild.cpp`, `zstd_rebuild.cpp`, `jpeg_brunsli.cpp`, `bcj2.cpp`, `deflate_rebuild.cpp`) | Resource refusals return `limit_exceeded`; cap zstd inverse custom window; fix deflate-rebuild applied note text | open | — | Error-code & window-cap unit tests |
+
+---
+
+## Appendices 4–7 & Part A §§4–8 — Transforms, Optimizer, CLI, Identification, GUI, Quality & CI Hygiene
+
+| ID | Area | Summary | Status | Commit | Guard / Verification |
+|---|---|---|---|---|---|
+| T4-01 | App 4 A1–A2, B5–B9, D11–D12 (`container_split.cpp`, `png_unfilter.cpp`, `image_filter.cpp`, `pixel_codecs.cpp`, `jpeg_jxl.cpp`, `identify.cpp`) | Multi-rebuilder ZIP skeleton routing; ZIP64 SFX prefix; ZIP local-vs-CD consistency; reject trailing JPEG-LS/WebP bytes; `png-unfilter` v1 rejects pred 2; align `jpeg-jxl` bounds; TGA v2 >64 KiB + Quake PAK >=16 MiB + Brotli probe; clarify RPM & 256 MiB cap | open | — | Per-transform unit tests |
+| O5-01 | App 5 B2–B11, D1 (`optimizer.cpp`, `profile.cpp`, `create.cpp`, `dictionary.cpp`, `cli.cpp`, `settings.cpp`) | Enforce `max_decode_memory_mib` on store fallback & profile validation; delta tie-break/notes; stage-2 `>` 1% boundary; single-copy `block_overhead` when `!redundant_index`; CLI dictionary/delta notes & `"required"` target text; duplicate profile notice; `bit-shuffle`/`endian-swap` filter wiring/policy | open | — | Optimizer & profile unit/CLI tests |
+| C6-01 | App 6 A1, A4, B2–B4, B7–B13, C1 (`extract.cpp`, `report_json.cpp`, `settings.cpp`, `cli.cpp`, `file.cpp`, `create.cpp`, `bench.cpp`, `selftest.cpp`) | Directory ADS restore; `blocks_decoded` in extract JSON; portable mode (`portable.txt` + CLI `executable_dir()`); uniform Ctrl+C cancellation (`selftest` exit 5); source `O_NOFOLLOW`/`FILE_FLAG_OPEN_REPARSE_POINT` + identity check; `check_output` hard-link & same-size counts; profile-warning exit 1; `formats` basis text; re-encoded summary wording; hard-link copy temp sweep; per-command CLI option scoping; dynamic `capabilities` version | open | — | Engine & CLI contract tests |
+| G7-01 | App 7 A1–A6, B2–B15, D1–D3 (`identify.cpp`, `signatures.cpp`, `signature_table.inc`, `create.cpp`, `i18n.cpp`, `views.cpp`, `main.cpp`, `model.cpp`, `platform.cpp`, `settings.hpp`) | Legacy 8-bit text detection; `base_format` for OOXML/ODF content-fidelity; `arrow`/`parquet` category fix; per-key extension hints; catalog completeness (`unknown`/hints); refinement confidence; narrow over-broad magics & remove 5 dead rows; `i18n` owning keys + format-string validation; Linux `/proc` CPU/RAM + system fonts; explorer keyboard nav; display-scale events; destructive confirmations; WCAG >= 4.5:1 themed status colours; bounded `history.json`; wire/clean dead settings & `last_error_popup`; release password on retry; drop-during-queue | open | — | Analysis & GUI model/ASAN tests |
+| Q8-01 | Part A §§6, 8 (`test_leaks.cpp`, `testtool.cpp`, `interrupt.cmake`, `tests/unit/`, `create.cpp`, `deflate_rebuild.cpp`, dead helpers) | Exact leak test assertion; process-handle wait in `testtool.cpp`; `RUN_SERIAL` on kill/interrupt tests; shared `TempDir` test header; remove dead helpers (`ok_status`, `patch_u64`, `store_le64`); split `create_archive` by phase; replace `std::async` per batch in `first_match`; add missing fuzz targets & seeds | open | — | Unit/CLI/fuzz build & checks |
+| CI-01 | Part A §§4, 7 (`.github/workflows/ci.yml`, `release.yml`, `dependabot.yml`) | `release.yml` calls `ci.yml` via `workflow_call`, creates draft release & promotes after check, drops `--clobber`, adds build-provenance attestations; `ci.yml` concurrency, dedup tag/PR triggers, per-job timeouts, sanitizers/TSan/cross-config/clang-tidy; Dependabot for Actions (not run remotely until approved) | open | — | Workflow static validation (remote execution disabled) |
+
+---
+
+## Part B Phases 3–4 — Specifications, Documentation, and Test Coverage
+
+| ID | Area | Summary | Status | Commit | Guard / Verification |
+|---|---|---|---|---|---|
+| D3-01 | App 1–4 Group F (`docs/format/format-v1.md`, `methods.md`, `compatibility.md`) | Bring all format specs into exact agreement with released code (`int-delta`, `xor-delta`, `lzma`, `lzma-rebuild`, `wav-flac` v2, `deflate-rebuild` v2, `zstd-rebuild`, `lz4-rebuild`, `xz-rebuild` v2, 7 one-paragraph transforms, container-split, container/header/index rules) | open | — | Manual KAT hand-verification + `check-docs-counts.py` |
+| D3-02 | App 5–7 Group F, Part A §5 (`docs/optimizer.md`, `profiles.md`, `cli.md`, `user-manual.md`, `integration-guide.md`, `threat-model.md`, `known-limitations.md`, `decision-log.md`, `feature-coverage-matrix.md`, `README.md`, `SECURITY.md`, `CHANGELOG.md`, `manifest.cmake`) | Sync all docs, honest 1,973 format breakdown & 5 lanes, restore L-tombstones & fix L-034, remove internal vocabulary (`(Q-2)`, `the operator`, ~230 `Section N` refs), record `bsc` investigation, extend `check-docs-counts.py` (registry-vs-methods.md, full `formats.md` row parity, `Section N` lint) | open | — | `scripts/check-docs-counts.py --check` |
+| T4-E | App 1–7 Group E, Part B Phase 4 | Close test gaps across all 7 slices (verify-before-commit failure test, negative/boundary format/codec/transform tests, untested optimizer objectives/budgets, CLI option coverage, POSIX symlink/metadata tests, GUI translation/contrast/history/input tests, new reference archive generator support) | open | — | Unit, CLI, fuzz & reference tests (deferred high-resource local run / future CI) |
+| R10-01 | Part A §§4, 9, 10 (Owner actions & 0.2.2 release) | Branch protection, disable squash/rebase merges, enable private vulnerability reporting, CI/CD re-enable authorization, reference-archive generation, 0.2.2 bump/PR/tag/release | owner-decision | — | Awaits owner authorization |
