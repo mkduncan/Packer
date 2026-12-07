@@ -153,7 +153,9 @@ TEST(ContainerSplit, StoredZipEntriesAreFoundBehindAStub) {
     EXPECT_TRUE(l->deflated_entries);
 
     // A self-extracting stub before the archive shifts every entry.
-    Bytes sfx(700, 'M');
+    Bytes sfx;
+    sfx.reserve(700 + zip.size());
+    sfx.assign(700, 'M');
     sfx.insert(sfx.end(), zip.begin(), zip.end());
     const auto s = transforms::container_layout(sfx);
     ASSERT_TRUE(s);

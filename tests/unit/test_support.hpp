@@ -86,7 +86,7 @@ inline Bytes synthetic_x86_pe(std::size_t size = 1u << 20, std::uint32_t seed = 
     std::size_t pos = 0x200;
     while (pos + 16 <= size) {
         // Common x86-64 prologue/operand bytes + E8 call / E9 jmp with rel32 to one of 16 targets.
-        const std::uint32_t r = g();
+        const std::uint32_t r = static_cast<std::uint32_t>(g());
         b[pos + 0] = 0x48;
         b[pos + 1] = (r & 1u) ? 0x89u : 0x8Bu;
         b[pos + 2] = static_cast<std::uint8_t>(0xC0u | ((r >> 1) & 0x3Fu));

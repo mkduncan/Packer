@@ -1185,12 +1185,12 @@ int main(int argc, char** argv) {
 
     // cli: NUL-separated argv lists exercising commands, flags, --set overrides, and limits.
     {
-        auto put_cli = [&](const std::string& name, const std::vector<std::string>& argv) {
+        auto put_cli = [&](const std::string& name, const std::vector<std::string>& cli_args) {
             Bytes buf;
-            for (std::size_t i = 0; i < argv.size(); ++i) {
+            for (std::size_t i = 0; i < cli_args.size(); ++i) {
                 if (i > 0)
                     buf.push_back(0);
-                buf.insert(buf.end(), argv[i].begin(), argv[i].end());
+                buf.insert(buf.end(), cli_args[i].begin(), cli_args[i].end());
             }
             put(out / "cli" / (name + ".argv"), buf);
         };

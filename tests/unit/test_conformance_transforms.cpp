@@ -62,11 +62,6 @@ void put_le32(Bytes& b, std::uint32_t v) {
         b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
-void put_le64(Bytes& b, std::uint64_t v) {
-    for (int i = 0; i < 8; ++i)
-        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
-}
-
 void put_be32(Bytes& b, std::uint32_t v) {
     for (int i = 3; i >= 0; --i)
         b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
@@ -374,7 +369,7 @@ TEST(ConformanceTransforms, VerifyBeforeCommitCatchesCorruptedTransformInverse) 
     hint.transform = "container-split";
     hint.ready = &tampered;
 
-    const auto cls = analysis::identify_bytes(tar, "sample.tar");
+    const auto cls = analysis::classify(tar, tar.size(), "sample.tar");
     auto id = dec.put(tar, cls, nullptr, 0, "", hint);
     ASSERT_TRUE(id) << id.error().message;
 

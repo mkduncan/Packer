@@ -32,6 +32,7 @@
 #include <windows.h>
 #else
 #include <cerrno>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #if defined(__linux__)
@@ -73,6 +74,15 @@ Bytes read_file(const stdfs::path& p) {
     return b;
 }
 
+Result<Bytes> decode_encoded(const archive::EncodedBlock& eb) {
+    archive::BlockDesc bd;
+    bd.raw_size = eb.raw_size;
+    bd.stages = eb.stages;
+    Bytes out(static_cast<std::size_t>(eb.raw_size));
+    PACKER_TRY_STATUS(archive::decode_block(eb.payload, bd, out, {}));
+    return out;
+}
+
 } // namespace
 
 // ============================================================================
@@ -89,14 +99,12 @@ TEST(ConformanceEngine, MaxDecodeMemoryBelowSolidBlockAndStoreFallbackValidated)
 
     // 2. When a raw block exceeds max_decode_memory, even store fallback fails cleanly.
     const Bytes block = make_text(128u << 10, 1);
-    OptimizerConfig cfg;
-    cfg.profile = *config::find_builtin("Quick");
-    cfg.profile.resources.max_decode_memory_mib = 0; // overridden via decoder_memory_limit_bytes below
-    cfg.decoder_memory_limit_bytes = 32u << 10;      // smaller than raw block (128 KiB)
-    cfg.deterministic = true;
+    const config::Profile quick = *config::find_builtin("Quick");
+    OptimizerConfig cfg = make_optimizer_config(quick, true, std::chrono::steady_clock::now());
+    cfg.max_decode_memory = 32u << 10; // smaller than raw block (128 KiB)
     BlockHint hint;
     hint.lane = "text";
-    auto res = optimize_block(block, hint, cfg);
+    auto res = optimize_block(block, hint, cfg, {});
     ASSERT_FALSE(res);
     EXPECT_EQ(res.error().code, ErrorCode::limit_exceeded);
 }
@@ -107,20 +115,19 @@ TEST(ConformanceEngine, UntestedObjectivesSoftTimeBudgetAndConcurrentDeterminism
     hint.lane = "text";
     hint.formats["text"] = block.size();
 
-    // 1. Exercise fast_extraction, minimize_memory, and constrained_size_fastest objectives.
+    // 1. Exercise fast_extraction, minimize_memory, and constrained_size objectives.
     for (const config::Objective obj :
          {config::Objective::fast_extraction, config::Objective::minimize_memory,
-          config::Objective::constrained_size_fastest}) {
-        OptimizerConfig cfg;
-        cfg.profile = *config::find_builtin("Balanced");
-        cfg.profile.optimization.objective = obj;
-        if (obj == config::Objective::constrained_size_fastest)
-            cfg.profile.optimization.target_archive_ratio = 0.40;
-        cfg.deterministic = true;
-        auto res = optimize_block(block, hint, cfg);
+          config::Objective::constrained_size}) {
+        config::Profile prof = *config::find_builtin("Balanced");
+        prof.optimization.objective = obj;
+        if (obj == config::Objective::constrained_size)
+            prof.optimization.target_archive_ratio = 0.40;
+        OptimizerConfig cfg = make_optimizer_config(prof, true, std::chrono::steady_clock::now());
+        auto res = optimize_block(block, hint, cfg, {});
         ASSERT_TRUE(res) << res.error().message;
         EXPECT_FALSE(res->decision.chosen.empty());
-        auto dec = archive::decode_block(res->block.payload, res->block.stages, block.size(), {});
+        auto dec = decode_encoded(res->block);
         ASSERT_TRUE(dec && *dec == block);
     }
 
@@ -128,26 +135,24 @@ TEST(ConformanceEngine, UntestedObjectivesSoftTimeBudgetAndConcurrentDeterminism
     {
         std::atomic<std::int64_t> ticks{0};
         const auto base = std::chrono::steady_clock::now();
-        OptimizerConfig cfg;
-        cfg.profile = *config::find_builtin("Balanced");
-        cfg.profile.optimization.time_budget_seconds = 1;
-        cfg.profile.optimization.hard_time_limit = false;
-        cfg.deterministic = false;
+        config::Profile prof = *config::find_builtin("Balanced");
+        prof.optimization.time_budget_seconds = 1;
+        prof.optimization.hard_time_limit = false;
+        OptimizerConfig cfg = make_optimizer_config(prof, false, base);
         cfg.clock = [&] { return base + std::chrono::seconds(ticks.fetch_add(5)); };
-        auto res = optimize_block(block, hint, cfg);
+        auto res = optimize_block(block, hint, cfg, {});
         ASSERT_TRUE(res) << res.error().message;
     }
 
     // 3. max_concurrent_candidates = 1 vs 4 produces byte-identical block selection and payload.
     {
-        OptimizerConfig cfg1;
-        cfg1.profile = *config::find_builtin("Balanced");
-        cfg1.deterministic = true;
-        cfg1.max_concurrent_candidates = 1;
+        const config::Profile prof = *config::find_builtin("Balanced");
+        OptimizerConfig cfg1 = make_optimizer_config(prof, true, std::chrono::steady_clock::now());
+        cfg1.concurrency = 1;
         OptimizerConfig cfg4 = cfg1;
-        cfg4.max_concurrent_candidates = 4;
-        auto r1 = optimize_block(block, hint, cfg1);
-        auto r4 = optimize_block(block, hint, cfg4);
+        cfg4.concurrency = 4;
+        auto r1 = optimize_block(block, hint, cfg1, {});
+        auto r4 = optimize_block(block, hint, cfg4, {});
         ASSERT_TRUE(r1 && r4);
         EXPECT_EQ(r1->decision.chosen, r4->decision.chosen);
         EXPECT_EQ(r1->block.payload, r4->block.payload);
@@ -188,16 +193,15 @@ TEST(ConformanceEngine, DuplicateAndShadowProfileNoticesAndBitShuffleEndianSwapF
             structured[i + 2] = static_cast<std::uint8_t>(v >> 8);
             structured[i + 3] = static_cast<std::uint8_t>(v);
         }
-        OptimizerConfig cfg;
-        cfg.profile = *config::find_builtin("Maximum");
-        cfg.deterministic = true;
+        const config::Profile prof = *config::find_builtin("Maximum");
+        OptimizerConfig cfg = make_optimizer_config(prof, true, std::chrono::steady_clock::now());
         BlockHint hint;
         hint.lane = "binary";
         hint.filters["bit-shuffle"] = structured.size();
         hint.filters["endian-swap"] = structured.size();
-        auto res = optimize_block(structured, hint, cfg);
+        auto res = optimize_block(structured, hint, cfg, {});
         ASSERT_TRUE(res) << res.error().message;
-        auto dec = archive::decode_block(res->block.payload, res->block.stages, structured.size(), {});
+        auto dec = decode_encoded(res->block);
         ASSERT_TRUE(dec && *dec == structured);
     }
 }
@@ -328,7 +332,7 @@ TEST(ConformanceEngine, PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs)
     eo_bad.destination = dest_escape;
     eo_bad.existing = ExistingPolicy::overwrite;
     auto er_bad = extract_archive(eo_bad, pr);
-    EXPECT_EQ(read_file(outside / "a\\b.txt"), as_bytes("do-not-overwrite"));
+    EXPECT_EQ(as_string_view(read_file(outside / "a\\b.txt")), "do-not-overwrite");
     (void)er_bad;
 
     // Clean extraction restores literal `a\b.txt`, negative mtime, and xattr (when FS supports it).
@@ -364,29 +368,29 @@ TEST(ConformanceIdentify, Legacy8BitTextBaseFormatArrowParquetHintsAndSignatureL
         std::string prose;
         for (int i = 0; i < 40; ++i)
             prose += "Caf\xE9 na\xEFve r\xE9sum\xE9 \x93quoted\x94 line " + std::to_string(i) + "\n";
-        const auto c = analysis::identify_bytes(as_bytes(prose), "notes.txt");
+        const auto c = analysis::classify(as_bytes(prose), prose.size(), "notes.txt");
         EXPECT_TRUE(c.text_content) << "format=" << c.format;
         EXPECT_EQ(analysis::content_group(c), "text");
     }
 
-    // 2. arrow and parquet classify as scientific_data consistently.
+    // 2. arrow and parquet classify as scientific consistently.
     {
         Bytes parquet{'P', 'A', 'R', '1', 0, 0, 0, 0, 'P', 'A', 'R', '1'};
-        const auto cp = analysis::identify_bytes(parquet, "table.parquet");
+        const auto cp = analysis::classify(parquet, parquet.size(), "table.parquet");
         EXPECT_EQ(cp.format, "parquet");
-        EXPECT_EQ(cp.category, analysis::Category::scientific_data);
+        EXPECT_EQ(cp.category, analysis::Category::scientific);
 
         Bytes arrow{'A', 'R', 'R', 'O', 'W', '1', 0, 0};
-        const auto ca = analysis::identify_bytes(arrow, "table.arrow");
+        const auto ca = analysis::classify(arrow, arrow.size(), "table.arrow");
         EXPECT_EQ(ca.format, "arrow");
-        EXPECT_EQ(ca.category, analysis::Category::scientific_data);
+        EXPECT_EQ(ca.category, analysis::Category::scientific);
     }
 
     // 3. INI starting with `[tool]\n` stays text (not JSON array), and `From ` keeps low refinement
     // confidence.
     {
         const std::string ini = "[tool]\nname = packer\nversion = 1\n";
-        const auto ci = analysis::identify_bytes(as_bytes(ini), "config.ini");
+        const auto ci = analysis::classify(as_bytes(ini), ini.size(), "config.ini");
         EXPECT_NE(ci.format, "json");
         EXPECT_TRUE(ci.text_content);
     }
@@ -396,21 +400,22 @@ TEST(ConformanceIdentify, Legacy8BitTextBaseFormatArrowParquetHintsAndSignatureL
         const Bytes opaque(64, 0xA5);
         for (const auto& [ext, expected_fmt] :
              {std::pair{"frame.dpx", "dpx"}, std::pair{"clip.au", "au"}, std::pair{"track.dts", "dts"}}) {
-            const auto c = analysis::identify_bytes(opaque, ext);
+            const auto c = analysis::classify(opaque, opaque.size(), ext);
             EXPECT_EQ(c.format, expected_fmt) << ext;
         }
     }
 
-    // 5. Signature table lint: every signature has valid pattern syntax and no duplicate (parent, pattern)
+    // 5. Signature table lint: every signature has valid pattern syntax and no duplicate (refines, pattern)
     // rows.
     {
         std::set<std::pair<std::string_view, std::string_view>> seen;
         for (const auto& s : analysis::signatures()) {
             EXPECT_FALSE(s.key.empty());
             EXPECT_FALSE(s.pattern.empty());
-            const auto [it, inserted] = seen.emplace(s.parent, s.pattern);
-            EXPECT_TRUE(inserted) << "duplicate signature pattern for key=" << s.key << " parent=" << s.parent
-                                  << " pattern=" << s.pattern;
+            EXPECT_TRUE(analysis::pattern_valid(s.pattern)) << "invalid pattern for key=" << s.key;
+            const auto [it, inserted] = seen.emplace(s.refines, s.pattern);
+            EXPECT_TRUE(inserted) << "duplicate signature pattern for key=" << s.key
+                                  << " refines=" << s.refines << " pattern=" << s.pattern;
         }
     }
 }

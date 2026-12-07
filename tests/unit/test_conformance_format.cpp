@@ -182,12 +182,12 @@ TEST(ConformanceFormat, RepeatedChunkRangesWithDependentBlockValidateQuickly) {
     x.entries = {e};
 
     const auto t0 = std::chrono::steady_clock::now();
-    ReadLimits lim;
-    lim.max_chunk_references = kChunks * 1000ull + 100;
-    const Status st = validate_index(x, lim);
+    const std::uint64_t data_end = b1.offset + kBlockHeaderSize + b1.stored_size;
+    const Status st = validate_index(x, kHeaderSize, data_end);
     const auto elapsed =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0);
     EXPECT_TRUE(st) << st.error().message;
+    EXPECT_EQ(chunk_references(x), kChunks * 1000ull + 16ull + 1ull);
     EXPECT_LT(elapsed.count(), 2000);
 }
 
@@ -227,54 +227,43 @@ TEST(ConformanceFormat, UnknownMandatoryMetadataReturnsUnsupportedWithoutSeconda
     ASSERT_TRUE(hdr && tr);
     ASSERT_NE(tr->secondary_index_offset, 0u);
 
-    // Replace primary index with one holding an unknown mandatory metadata record (even id 0x80).
+    // Replace primary index with one holding an unknown mandatory metadata record (number = 60, mandatory).
+    const std::uint64_t seed = uuid_seed(hdr->uuid);
     Index mutated = minimal_valid_index();
     mutated.blocks = {BlockDesc{kHeaderSize,
                                 payload.size(),
                                 payload.size(),
                                 payload.size(),
-                                eb->payload_checksum,
+                                xxh3_64(eb->payload, seed),
                                 {{{method_id::store, 1}, {0x00}, payload.size()}},
                                 {}}};
     mutated.chunks = {{0, 0, payload.size(), Blake3::hash(payload)}};
     mutated.streams[0].size = payload.size();
     mutated.entries[0].size = payload.size();
     mutated.entries[0].digest = Blake3::hash(payload);
-    // Inject mandatory record (id = 128 -> even => mandatory) via raw body splicing.
-    Bytes body = encode_index_body(mutated, true);
-    // Replace trailing metadata_count (last byte == 0) with 1 record: type=128, len=2, {1, 2}.
-    ASSERT_FALSE(body.empty());
-    ASSERT_EQ(body.back(), 0u);
-    body.pop_back();
-    ByteWriter bw(body);
-    bw.uvar(1);   // 1 metadata record
-    bw.uvar(128); // even => mandatory unknown metadata type
-    bw.uvar(2);
-    bw.u8(0xAA);
-    bw.u8(0xBB);
-
-    // Wrap raw body as an uncompressed index record and patch primary index in the archive.
-    Bytes rec;
-    const std::uint64_t seed = uuid_seed(hdr->uuid);
-    const std::uint64_t payload_csum = xxh3_64(body, seed);
-    {
-        ByteWriter rw(rec);
-        rw.bytes(kIndexMagic);
-        rw.u8(0); // compression = none
-        rw.u8(1); // body_format = 1
-        rw.u16(0);
-        rw.u64(body.size());
-        rw.u64(body.size());
-        rw.u64(payload_csum);
-        const std::uint64_t hdr_csum = xxh3_64(ByteSpan(rec), seed);
-        rw.u64(hdr_csum);
-        rw.bytes(body);
-    }
+    // Encode as unknown optional record (tag = (60 << 1) | 1 = 0x79), then clear LSB to make it mandatory.
+    mutated.entries[0].meta.unknown_optional.push_back({(60u << 1) | 1u, {0xAA, 0xBB}});
+    Bytes body = encode_index_body(mutated);
+    ASSERT_GE(body.size(), 4u);
+    ASSERT_EQ(body[body.size() - 4], 0x79u);
+    ASSERT_EQ(body[body.size() - 3], 0x02u);
+    ASSERT_EQ(body[body.size() - 2], 0xAAu);
+    ASSERT_EQ(body[body.size() - 1], 0xBBu);
+    body[body.size() - 4] = 0x78u; // clear optional bit => unknown mandatory metadata record 60
 
     // Verify decode_index_body directly returns unsupported.
-    auto direct = decode_index_body(body, ReadLimits{}, true);
+    auto direct = decode_index_body(body);
     ASSERT_FALSE(direct);
     EXPECT_EQ(direct.error().code, ErrorCode::unsupported);
+
+    // Wrap raw body as an uncompressed index record and patch primary index in the archive.
+    IndexHeader ih;
+    ih.raw_size = body.size();
+    ih.stored_size = body.size();
+    ih.compression = 0;
+    ih.raw_checksum = xxh3_64(body, seed);
+    Bytes rec = encode_index_header(ih, seed);
+    rec.insert(rec.end(), body.begin(), body.end());
 
     // Splice primary record at primary_index_offset, keep valid secondary index right after.
     Bytes patched(file.begin(), file.begin() + static_cast<std::ptrdiff_t>(tr->primary_index_offset));
@@ -288,7 +277,8 @@ TEST(ConformanceFormat, UnknownMandatoryMetadataReturnsUnsupportedWithoutSeconda
     new_tr.primary_index_offset = new_prim;
     new_tr.secondary_index_offset = new_sec;
     new_tr.index_record_size = rec.size();
-    const Bytes tr_bytes = encode_trailer(new_tr, seed);
+    new_tr.archive_size = patched.size() + kTrailerSize;
+    const Bytes tr_bytes = encode_trailer(new_tr);
     patched.insert(patched.end(), tr_bytes.begin(), tr_bytes.end());
     const stdfs::path p2 = t.path() / "mand-meta-patched.pkra";
     write_file(p2, patched);
@@ -355,7 +345,7 @@ TEST(ConformanceFormat, CorruptChunkDigestOnDictionaryStreamFailsVerification) {
 
 TEST(ConformanceFormat, InvalidPipelineShapesRejectedOnDecodeAndMemoryQuery) {
     const Bytes raw = sample_bytes(128, 99);
-    const std::vector<std::vector<StageRecord>> bad_pipelines = {
+    const std::vector<std::vector<Stage>> bad_pipelines = {
         // Two codecs: [zstd, zstd]
         {{{method_id::zstd, 1}, {0x00}, raw.size()}, {{method_id::zstd, 1}, {0x00}, raw.size()}},
         // Filter only (no codec): [delta]
@@ -366,11 +356,15 @@ TEST(ConformanceFormat, InvalidPipelineShapesRejectedOnDecodeAndMemoryQuery) {
         {},
     };
     for (const auto& stages : bad_pipelines) {
-        auto mem = block_decode_memory(stages, raw.size());
+        BlockDesc bd;
+        bd.raw_size = raw.size();
+        bd.stages = stages;
+        auto mem = block_decode_memory(bd);
         ASSERT_FALSE(mem);
         EXPECT_EQ(mem.error().code, ErrorCode::corrupt);
 
-        auto dec = decode_block(raw, stages, raw.size(), {});
+        Bytes out(raw.size());
+        const Status dec = decode_block(raw, bd, out, {});
         ASSERT_FALSE(dec);
         EXPECT_EQ(dec.error().code, ErrorCode::corrupt);
     }
@@ -412,9 +406,9 @@ TEST(ConformanceFormat, HeaderReservedAndFormatMajorValidation) {
     ASSERT_FALSE(r3);
     EXPECT_EQ(r3.error().code, ErrorCode::unsupported);
 
-    // min_reader_minor == 2 -> unsupported.
+    // min_reader_minor == 2 (offset 34..35) -> unsupported.
     Bytes mr = good;
-    mr[14] = 2;
+    mr[34] = 2;
     auto r4 = decode_header(recompute(mr));
     ASSERT_FALSE(r4);
     EXPECT_EQ(r4.error().code, ErrorCode::unsupported);
@@ -433,21 +427,28 @@ TEST(ConformanceFormat, HeaderReservedAndFormatMajorValidation) {
 }
 
 TEST(ConformanceFormat, TrailingZstdFrameInIndexRecordAndIndexHeaderReservedRejected) {
-    const Index idx = minimal_valid_index();
+    Index idx = minimal_valid_index();
+    for (int i = 0; i < 16; ++i) {
+        Entry e = idx.entries[0];
+        e.name = "repeated_entry_name_for_zstd_compression_" + std::to_string(i) + ".bin";
+        idx.entries.push_back(std::move(e));
+    }
     const std::uint64_t seed = 42;
-    auto rec_r = encode_index_record(idx, seed, true);
+    auto rec_r = encode_index_record(idx, seed);
     ASSERT_TRUE(rec_r);
     Bytes rec = *rec_r;
-    ASSERT_GE(rec.size(), 40u);
-    ASSERT_EQ(rec[4], 1u); // compressed with zstd
+    ASSERT_GE(rec.size(), kIndexHeaderSize);
+    auto hdr = decode_index_header(ByteSpan(rec).first(kIndexHeaderSize), seed);
+    ASSERT_TRUE(hdr);
+    ASSERT_EQ(hdr->compression, 1u); // compressed with zstd
 
-    // 1. Non-zero reserved bytes (offsets 6..7) with recomputed header checksum -> corrupt.
+    // 1. Non-zero reserved bytes (offsets 28..31) with recomputed header checksum -> corrupt.
     {
         Bytes bad = rec;
-        bad[6] = 0x55;
-        const std::uint64_t hc = xxh3_64(ByteSpan(bad).first(32), seed);
+        bad[28] = 0x55;
+        const std::uint64_t hc = xxh3_64(ByteSpan(bad).first(40), seed);
         for (int i = 0; i < 8; ++i)
-            bad[32 + i] = static_cast<std::uint8_t>(hc >> (8 * i));
+            bad[40 + i] = static_cast<std::uint8_t>(hc >> (8 * i));
         auto dec = decode_index_record(bad, seed, 1u << 20);
         ASSERT_FALSE(dec);
         EXPECT_EQ(dec.error().code, ErrorCode::corrupt);
@@ -458,15 +459,12 @@ TEST(ConformanceFormat, TrailingZstdFrameInIndexRecordAndIndexHeaderReservedReje
         Bytes bad = rec;
         const std::uint8_t skippable[8] = {0x50, 0x2A, 0x4D, 0x18, 0, 0, 0, 0};
         bad.insert(bad.end(), skippable, skippable + 8);
-        const std::uint64_t stored_sz = bad.size() - 40;
+        const std::uint64_t stored_sz = bad.size() - kIndexHeaderSize;
         for (int i = 0; i < 8; ++i)
             bad[16 + i] = static_cast<std::uint8_t>(stored_sz >> (8 * i));
-        const std::uint64_t pc = xxh3_64(ByteSpan(bad).subspan(40), seed);
+        const std::uint64_t hc = xxh3_64(ByteSpan(bad).first(40), seed);
         for (int i = 0; i < 8; ++i)
-            bad[24 + i] = static_cast<std::uint8_t>(pc >> (8 * i));
-        const std::uint64_t hc = xxh3_64(ByteSpan(bad).first(32), seed);
-        for (int i = 0; i < 8; ++i)
-            bad[32 + i] = static_cast<std::uint8_t>(hc >> (8 * i));
+            bad[40 + i] = static_cast<std::uint8_t>(hc >> (8 * i));
         auto dec = decode_index_record(bad, seed, 1u << 20);
         ASSERT_FALSE(dec);
         EXPECT_EQ(dec.error().code, ErrorCode::corrupt);
@@ -476,15 +474,16 @@ TEST(ConformanceFormat, TrailingZstdFrameInIndexRecordAndIndexHeaderReservedReje
 TEST(ConformanceFormat, HugeCountClaimAndMalformedUtf8Rejected) {
     // 1. Huge entry count on a tiny truncated buffer fails immediately without OOM.
     {
-        Bytes buf;
-        ByteWriter w(buf);
-        w.uvar(0);             // writer len
-        w.uvar(0);             // methods
-        w.uvar(0);             // blocks
-        w.uvar(0);             // chunks
-        w.uvar(0);             // streams
-        w.uvar(0x0FFFFFFFull); // 268M entries claimed, 0 bytes remaining
-        auto res = decode_index_body(buf, ReadLimits{}, true);
+        Writer w;
+        w.u8(1); // index body format
+        w.varint(0);
+        w.varint(0);
+        w.str("");
+        w.varint(5u << 1); // s_entries mandatory section
+        Writer sec;
+        sec.varint(0x0FFFFFFFull); // 268M entries claimed, 0 bytes remaining
+        w.bytes(sec.data());
+        auto res = decode_index_body(w.data());
         ASSERT_FALSE(res);
         EXPECT_TRUE(res.error().code == ErrorCode::corrupt || res.error().code == ErrorCode::limit_exceeded);
     }
@@ -492,9 +491,9 @@ TEST(ConformanceFormat, HugeCountClaimAndMalformedUtf8Rejected) {
     // 2. Invalid UTF-8 bytes (0xFF 0xFE) with NameEncoding::utf8 rejected by validate_index.
     {
         Index x = minimal_valid_index();
-        x.entries[0].encoding = NameEncoding::utf8;
+        x.entries[0].name_encoding = NameEncoding::utf8;
         x.entries[0].name = std::string("\xFF\xFE", 2);
-        const Status st = validate_index(x, ReadLimits{});
+        const Status st = validate_index(x, kHeaderSize, kHeaderSize + kBlockHeaderSize + 16);
         ASSERT_FALSE(st);
         EXPECT_EQ(st.error().code, ErrorCode::corrupt);
     }
@@ -513,7 +512,7 @@ TEST(ConformanceFormat, WriterEnforcesReaderLimitsBeforeCommit) {
     bad_entry.name = std::string(100000, 'a'); // exceeds max_name (65536)
     bad_entry.type = EntryType::directory;
     w->index().entries.push_back(bad_entry);
-    const Status st = w->finish();
+    const auto st = w->finish();
     ASSERT_FALSE(st);
     EXPECT_TRUE(st.error().code == ErrorCode::limit_exceeded || st.error().code == ErrorCode::corrupt);
     EXPECT_FALSE(stdfs::exists(p));
@@ -523,21 +522,19 @@ TEST(ConformanceFormat, EncryptionRecordInvalidFieldsAndBoundaryRejections) {
     EncryptionRecord rec;
     auto keys = ArchiveKeys::create("pw", 1, 8192, test_uuid(6), rec);
     ASSERT_TRUE(keys);
-    const Bytes enc = encode_encryption_record(rec, uuid_seed(test_uuid(6)));
+    const std::uint64_t seed = uuid_seed(test_uuid(6));
+    const Bytes enc = encode_encryption_record(rec, seed);
     ASSERT_EQ(enc.size(), kEncryptionRecordSize);
 
     // Bad magic
     Bytes bad_magic = enc;
     bad_magic[0] ^= 1;
-    EXPECT_FALSE(decode_encryption_record(bad_magic, uuid_seed(test_uuid(6))));
+    EXPECT_FALSE(decode_encryption_record(bad_magic, seed));
 
-    // Unknown KDF id with recomputed checksum
-    Bytes bad_kdf = enc;
-    bad_kdf[4] = 99;
-    const std::uint64_t seed = uuid_seed(test_uuid(6));
-    const std::uint64_t c = xxh3_64(ByteSpan(bad_kdf).first(kEncryptionRecordSize - 8), seed);
-    for (int i = 0; i < 8; ++i)
-        bad_kdf[kEncryptionRecordSize - 8 + i] = static_cast<std::uint8_t>(c >> (8 * i));
+    // Unknown KDF id with valid checksum
+    EncryptionRecord bad_rec = rec;
+    bad_rec.kdf = 99;
+    const Bytes bad_kdf = encode_encryption_record(bad_rec, seed);
     auto dk = decode_encryption_record(bad_kdf, seed);
     ASSERT_FALSE(dk);
     EXPECT_EQ(dk.error().code, ErrorCode::unsupported);
@@ -579,9 +576,11 @@ TEST(ConformanceCodecs, XorDeltaUsesStrideParameterAcrossRange1To256) {
 TEST(ConformanceCodecs, ForgedZeroDecodeMemoryBrotliLgwin30IsRecomputedAndRefused) {
     const auto* e = Registry::instance().find("brotli");
     ASSERT_TRUE(e && e->block);
-    const Bytes encoded_params = encode_params(e->info, {1, 30}); // quality=1, lgwin=30 (~1 GiB)
-    const std::vector<StageRecord> stages = {{{method_id::brotli, 1}, encoded_params, 1024}};
-    auto computed = block_decode_memory(stages, 1024);
+    const Bytes encoded_params = serialize_params(e->info, {1, 30}); // quality=1, lgwin=30 (~1 GiB)
+    BlockDesc bd;
+    bd.raw_size = 1024;
+    bd.stages = {{{method_id::brotli, 1}, encoded_params, 1024}};
+    auto computed = block_decode_memory(bd);
     ASSERT_TRUE(computed) << computed.error().message;
     EXPECT_GE(*computed, 1ull << 30);
 
@@ -675,17 +674,21 @@ TEST(ConformanceCodecs, ZstdStrictFrameRejections) {
 TEST(ConformanceCodecs, BscMismatchedLzpHashRejectedBeforeDecode) {
     const auto* e = Registry::instance().find("bsc");
     ASSERT_TRUE(e && e->block);
-    // Construct a synthetic 28-byte libbsc block header with lzpHashSize = 28 while stored param is 0.
-    // Note: this only exercises the header validation check before libbsc is invoked.
-    Bytes fake_hdr(28, 0);
-    fake_hdr[0] = 28;  // blockSize = 28
-    fake_hdr[4] = 16;  // dataSize = 16
-    fake_hdr[19] = 28; // lzpHashSize byte in libbsc header
-    Bytes out(16);
-    const ParamValues params_no_lzp = {0, 0, 0, 0};
-    const Status st = e->block->decode(fake_hdr, out, params_no_lzp, {});
+    // Encode a small block with lzp_hash=10, then attempt decode with stored param lzp_hash=0.
+    // The header check must reject the mismatch before libbsc allocates the LZP table.
+    const Bytes raw = sample_bytes(256, 73);
+    ParamValues params_lzp = default_params(e->info);
+    params_lzp[2] = 10; // lzp_hash = 10
+    auto enc = e->block->encode(raw, params_lzp, {});
+    ASSERT_TRUE(enc) << enc.error().message;
+
+    ParamValues params_no_lzp = default_params(e->info);
+    params_no_lzp[2] = 0; // lzp_hash = 0
+    Bytes out(raw.size());
+    const Status st = e->block->decode(*enc, out, params_no_lzp, {});
     ASSERT_FALSE(st);
     EXPECT_EQ(st.error().code, ErrorCode::corrupt);
+    EXPECT_NE(st.error().message.find("lzp_hash"), std::string::npos) << st.error().message;
 }
 
 TEST(ConformanceCodecs, ZpaqModelsAndStrictChecks) {
@@ -728,23 +731,31 @@ TEST(ConformanceCodecs, BrotliOversizedDependencySpanAndCheckParamsAndUnknownHex
     {
         const auto* e = Registry::instance().find("zstd");
         ASSERT_TRUE(e && e->block);
-        const Bytes bad_params = encode_params(e->info, {3, 5, 0}); // window_log=5 is invalid (1..9)
-        const std::vector<StageRecord> stages = {{{method_id::zstd, 1}, bad_params, 32}};
-        auto dec = decode_block(Bytes(16, 0), stages, 32, {});
+        const Bytes bad_params = serialize_params(e->info, {3, 5, 0}); // window_log=5 is invalid (1..9)
+        BlockDesc bd;
+        bd.raw_size = 32;
+        bd.stages = {{{method_id::zstd, 1}, bad_params, 32}};
+        Bytes out(32);
+        const Status dec = decode_block(Bytes(16, 0), bd, out, {});
         ASSERT_FALSE(dec);
         EXPECT_EQ(dec.error().code, ErrorCode::corrupt);
     }
 
     // 3. Unknown method ID reports hex 0x1234 in error message; known ID with version 2 returns unsupported.
     {
-        const std::vector<StageRecord> unknown = {{{0x1234, 1}, {0x00}, 16}};
-        auto dec = decode_block(Bytes(16, 0), unknown, 16, {});
+        BlockDesc bd1;
+        bd1.raw_size = 16;
+        bd1.stages = {{{0x1234, 1}, {0x00}, 16}};
+        Bytes out(16);
+        const Status dec = decode_block(Bytes(16, 0), bd1, out, {});
         ASSERT_FALSE(dec);
         EXPECT_EQ(dec.error().code, ErrorCode::unsupported);
         EXPECT_NE(dec.error().message.find("0x1234"), std::string::npos) << dec.error().message;
 
-        const std::vector<StageRecord> newer_ver = {{{method_id::store, 2}, {0x00}, 16}};
-        auto dec2 = decode_block(Bytes(16, 0), newer_ver, 16, {});
+        BlockDesc bd2;
+        bd2.raw_size = 16;
+        bd2.stages = {{{method_id::store, 2}, {0x00}, 16}};
+        const Status dec2 = decode_block(Bytes(16, 0), bd2, out, {});
         ASSERT_FALSE(dec2);
         EXPECT_EQ(dec2.error().code, ErrorCode::unsupported);
     }
@@ -757,15 +768,17 @@ TEST(ConformanceCodecs, KanziPaddingBitFlipRejected) {
     const ParamValues pv = default_params(e->info);
     auto enc = e->block->encode(raw, pv, {});
     ASSERT_TRUE(enc);
-    ASSERT_GT(enc->size(), 16u);
+    ASSERT_GT(enc->size(), 19u);
 
-    // Flipping reserved zero padding bit in Kanzi v7 header must fail as corrupt.
+    // For raw=4096 (size_mask=1, 16-bit size field), the 15-bit header padding occupies bits
+    // 137..151 (ending at byte 18). Flipping bit 0 of byte 18 must fail with non-zero padding error.
     Bytes bad = *enc;
-    bad[5] ^= 0x01; // padding/reserved bit in header
+    bad[18] ^= 0x01;
     Bytes out(raw.size());
     const Status st = e->block->decode(bad, out, pv, {});
     ASSERT_FALSE(st);
     EXPECT_EQ(st.error().code, ErrorCode::corrupt);
+    EXPECT_NE(st.error().message.find("padding"), std::string::npos) << st.error().message;
 }
 
 TEST(ConformanceCodecs, BcjArmAndArmThumbMatchLiblzmaAndEmptyLz4AndBitShuffle) {
