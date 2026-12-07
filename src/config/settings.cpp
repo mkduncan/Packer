@@ -213,7 +213,8 @@ std::vector<Issue> validate_settings(const Settings& s) {
 
 ConfigLocation config_location(const std::filesystem::path& exe_dir) {
     std::error_code ec;
-    if (!exe_dir.empty() && std::filesystem::exists(exe_dir / "packer.portable", ec))
+    if (!exe_dir.empty() && (std::filesystem::exists(exe_dir / "portable.txt", ec) ||
+                             std::filesystem::exists(exe_dir / "packer.portable", ec)))
         return {exe_dir / "config", true};
     auto env = [](const char* name) -> std::filesystem::path {
 #if defined(_WIN32)

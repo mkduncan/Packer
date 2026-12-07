@@ -27,8 +27,9 @@ struct SelftestCheck {
 struct SelftestReport {
     std::vector<SelftestCheck> checks;
     std::size_t passed = 0, failed = 0, skipped = 0;
+    bool cancelled = false;
     double seconds = 0;
-    [[nodiscard]] bool ok() const noexcept { return failed == 0; }
+    [[nodiscard]] bool ok() const noexcept { return failed == 0 && !cancelled; }
 };
 
 // Known-answer vector: a block payload produced once by an encoder and

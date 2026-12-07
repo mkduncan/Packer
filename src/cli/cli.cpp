@@ -22,6 +22,7 @@
 #include "engine/report_json.hpp"
 #include "engine/selftest.hpp"
 #include "engine/verify.hpp"
+#include "filesystem/os.hpp"
 #include "registry/registry.hpp"
 
 #include <algorithm>
@@ -371,8 +372,8 @@ int cmd_formats(const Args& a) {
                        {"category", analysis::category_name(f.category)},
                        {"basis", f.basis},
                        {"extensions", f.extensions}});
-        text += std::format("{:<22} {:<16} {}{}\n", f.key, analysis::category_name(f.category), f.description,
-                            f.extensions.empty() ? "" : " (" + f.extensions + ")");
+        text += std::format("{:<22} {:<16} {:<18} {}{}\n", f.key, analysis::category_name(f.category),
+                            f.basis, f.description, f.extensions.empty() ? "" : " (" + f.extensions + ")");
     }
     text += std::format("\n{} formats\n", arr.size());
     if (a.has("json"))
@@ -398,7 +399,8 @@ int cmd_capabilities(const Args& a) {
     json j = {{"product", build_info::product_name},
               {"version", build_info::version},
               {"distribution", build_info::distribution},
-              {"archive_format", "1.0"},
+              {"archive_format", std::format("{}.{}", archive::kFormatMajor, archive::kFormatMinor)},
+              {"archive_formats_read", json::array({"1.0", "1.1"})},
               {"processor", {{"name", sys.processor}, {"features", sys.cpu_features}}},
               {"capabilities", std::move(caps)},
               {"methods", std::move(methods)}};
@@ -410,8 +412,7 @@ int cmd_capabilities(const Args& a) {
 stdfs::path config_dir(const Args& a) {
     if (auto d = a.value("config-dir"))
         return to_path(*d);
-    std::error_code ec;
-    return config::config_location(stdfs::current_path(ec)).dir;
+    return config::config_location(fs::os::executable_dir()).dir;
 }
 
 // Resolves a profile by built-in name, user profile name, or file path.
@@ -945,7 +946,8 @@ int cmd_create(const Args& a) {
     }
     if (!rep.target_met)
         err("warning: the target archive ratio was not met\n");
-    return rep.issues.empty() && rep.target_met && !kept_any(rep.leftovers) ? exit_success : exit_warnings;
+    return issues.empty() && rep.issues.empty() && rep.target_met && !kept_any(rep.leftovers) ? exit_success
+                                                                                              : exit_warnings;
 }
 
 std::string bytes_text(std::uint64_t b) {
@@ -1090,7 +1092,7 @@ int cmd_analyze(const Args& a) {
             }
         }
     }
-    return rep.issues.empty() ? exit_success : exit_warnings;
+    return issues.empty() && rep.issues.empty() ? exit_success : exit_warnings;
 }
 
 int cmd_selftest(const Args& a) {
@@ -1111,6 +1113,8 @@ int cmd_selftest(const Args& a) {
         out(std::format("self-test: {} passed, {} failed, {} skipped in {:.2f} s\n", rep.passed, rep.failed,
                         rep.skipped, rep.seconds));
     }
+    if (rep.cancelled || interrupt_source().stop_requested())
+        return exit_resource;
     return rep.ok() ? exit_success : exit_verification;
 }
 
@@ -1424,7 +1428,7 @@ int cmd_rules(const Args& a) {
         all.push_back(std::move(e));
     }
     out(a.has("json") ? json({{"profile", p.name}, {"items", std::move(all)}}).dump(2) + "\n" : text);
-    return exit_success;
+    return issues.empty() ? exit_success : exit_warnings;
 }
 
 std::vector<std::string> split_list(const std::string& s) {
@@ -1458,8 +1462,10 @@ int cmd_bench(const Args& a) {
     auto prof = apply_overrides(*base, base_args);
     if (!prof)
         return fail_config(prof.error());
-    if (auto v = config::validate_profile(*prof); config::has_errors(v)) {
-        err(config::format_issues(v));
+    auto v = config::validate_profile(*prof);
+    issues.insert(issues.end(), v.begin(), v.end());
+    if (config::has_errors(issues)) {
+        err(config::format_issues(issues));
         return exit_usage;
     }
 
@@ -1477,12 +1483,16 @@ int cmd_bench(const Args& a) {
             return fail_config(p.error());
         if (auto st = inherit_rules(*p, cfg); !st)
             return fail_config(st.error());
-        if (auto v = config::validate_profile(*p); config::has_errors(v)) {
-            err(config::format_issues(v));
+        auto pv = config::validate_profile(*p);
+        issues.insert(issues.end(), pv.begin(), pv.end());
+        if (config::has_errors(issues)) {
+            err(config::format_issues(issues));
             return exit_usage;
         }
         o.candidates.push_back(engine::profile_candidate(*p));
     }
+    if (!issues.empty())
+        err(config::format_issues(issues));
     if (auto ab = a.value("ablate")) {
         std::vector<std::string> features = split_list(*ab);
         if (features.size() == 1 && features[0] == "all")
@@ -1603,7 +1613,9 @@ int cmd_bench(const Args& a) {
         for (const auto& n : rep.notes)
             out("note: " + n + "\n");
     }
-    return failed_round_trip ? exit_verification : failed_candidate ? exit_warnings : exit_success;
+    return failed_round_trip                       ? exit_verification
+           : (failed_candidate || !issues.empty()) ? exit_warnings
+                                                   : exit_success;
 }
 
 constexpr std::string_view kHelp = R"(usage: {0} <command> [options]
@@ -1615,7 +1627,7 @@ Commands:
       --set <key>=<value>      override any profile key (repeatable),
                                e.g. --set solid.block_mib=64
       --threads <n>            worker threads (default: profile, then all)
-      --exclude <glob>         skip matching names or paths (repeatable)
+      --exclude <glob>         skip matching names (repeatable)
       --deterministic          reproducible output (derived identifier, omits timestamps)
       --encrypt                encrypt contents, names, and metadata (Argon2id and
                                XChaCha20-Poly1305); the password is typed twice on the
@@ -1786,59 +1798,63 @@ int run(const std::vector<std::string>& args) {
             out(command_help(full_help(), cmd));
             return exit_success;
         }
-        const std::set<std::string> flags = {"json",
-                                             "overwrite",
-                                             "progress",
-                                             "quiet",
-                                             "deterministic",
-                                             "no-security",
-                                             "no-alt-streams",
-                                             "atime",
-                                             "no-verify",
-                                             "no-timestamps",
-                                             "no-attributes",
-                                             "restore-security",
-                                             "restore-special-bits",
-                                             "continue-on-error",
-                                             "dry-run",
-                                             "structure",
-                                             "sync",
-                                             "explain",
-                                             "files",
-                                             "tree",
-                                             "settings",
-                                             "items",
-                                             "background",
-                                             "no-names",
-                                             "no-space-check",
-                                             "encrypt",
-                                             "password-stdin"};
-        const std::set<std::string> values = {"config-dir",
-                                              "profile",
-                                              "codec",
-                                              "level",
-                                              "set",
-                                              "threads",
-                                              "exclude",
-                                              "on-unreadable",
-                                              "output",
-                                              "existing",
-                                              "names",
-                                              "collisions",
-                                              "links",
-                                              "memory-limit",
-                                              "index-limit",
-                                              "chunk-ref-limit",
-                                              "kdf-memory-limit",
-                                              "max-output",
-                                              "sample-mib",
-                                              "entry",
-                                              "repeat",
-                                              "work-dir",
-                                              "ablate",
-                                              "compare-profile",
-                                              "csv",
-                                              "sort"};
+        // Per-command option sets so flags a command does not accept exit 2.
+        std::set<std::string> flags = {"background"};
+        std::set<std::string> values;
+        bool cancellable = false;
+        if (cmd == "version" || cmd == "--version" || cmd == "-V" || cmd == "codecs" || cmd == "transforms" ||
+            cmd == "formats" || cmd == "capabilities") {
+            flags.insert("json");
+        } else if (cmd == "notices") {
+            // No additional options.
+        } else if (cmd == "profiles") {
+            flags.insert({"json", "overwrite"});
+            values.insert("config-dir");
+        } else if (cmd == "create") {
+            cancellable = true;
+            flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "deterministic", "encrypt",
+                          "password-stdin", "no-security", "no-alt-streams", "atime", "no-verify",
+                          "explain"});
+            values.insert(
+                {"config-dir", "profile", "codec", "level", "set", "threads", "exclude", "on-unreadable"});
+        } else if (cmd == "extract") {
+            cancellable = true;
+            flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "password-stdin",
+                          "no-timestamps", "no-attributes", "no-alt-streams", "restore-security",
+                          "restore-special-bits", "continue-on-error", "dry-run", "sync", "no-space-check",
+                          "items"});
+            values.insert({"output", "existing", "names", "collisions", "links", "memory-limit",
+                           "index-limit", "chunk-ref-limit", "kdf-memory-limit", "max-output", "threads"});
+        } else if (cmd == "list") {
+            flags.insert({"json", "password-stdin"});
+            values.insert({"index-limit", "chunk-ref-limit", "kdf-memory-limit"});
+        } else if (cmd == "verify") {
+            cancellable = true;
+            flags.insert({"json", "no-names", "progress", "quiet", "password-stdin", "structure"});
+            values.insert({"threads", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
+        } else if (cmd == "inspect") {
+            flags.insert({"json", "password-stdin", "tree"});
+            values.insert({"entry", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
+        } else if (cmd == "analyze") {
+            cancellable = true;
+            flags.insert({"json", "no-names", "progress", "quiet", "no-security", "no-alt-streams", "atime",
+                          "files", "explain"});
+            values.insert(
+                {"config-dir", "profile", "codec", "level", "set", "threads", "exclude", "sample-mib"});
+        } else if (cmd == "rules") {
+            flags.insert("json");
+            values.insert({"config-dir", "profile", "codec", "level", "set", "threads"});
+        } else if (cmd == "bench") {
+            cancellable = true;
+            flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "deterministic", "settings"});
+            values.insert({"config-dir", "profile", "codec", "level", "set", "threads", "compare-profile",
+                           "ablate", "repeat", "sort", "csv", "work-dir"});
+        } else if (cmd == "selftest") {
+            cancellable = true;
+            flags.insert({"json", "progress", "quiet"});
+        } else {
+            return usage_error("unknown command '" + cmd + "'");
+        }
         std::string error;
         auto a = parse(args, 2, flags, values, error);
         if (!a)
@@ -1846,7 +1862,9 @@ int run(const std::vector<std::string>& args) {
         if (a->has("background"))
             if (auto st = sysinfo::set_process_priority(sysinfo::Priority::background); !st)
                 err("warning: " + st.error().message + "; running at normal priority\n");
-        InterruptGuard interrupt;
+        std::optional<InterruptGuard> interrupt;
+        if (cancellable)
+            interrupt.emplace();
         if (cmd == "version" || cmd == "--version" || cmd == "-V")
             return cmd_version(*a);
         if (cmd == "notices")

@@ -1000,13 +1000,19 @@ private:
 Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarStreams& similar, Index& index,
                                      const std::filesystem::path& path, std::string_view name,
                                      const config::Profile& profile, bool deterministic, bool reencode,
+                                     const std::optional<fs::FileStamp>& expected_identity,
                                      fs::FileStamp* stamp_out, Progress& pr, std::stop_token stop,
                                      unsigned threads) {
     for (int attempt = 0; attempt < 3; ++attempt) {
         const auto item_start = std::chrono::steady_clock::now();
         const auto item_paused0 = pr.paused_duration();
-        PACKER_TRY_ASSIGN(fs::InputFile f, fs::InputFile::open(path));
+        PACKER_TRY_ASSIGN(fs::InputFile f,
+                          expected_identity ? fs::InputFile::open_source(path) : fs::InputFile::open(path));
         PACKER_TRY_ASSIGN(const fs::FileStamp before, f.stamp());
+        if (expected_identity && !before.same_identity(*expected_identity))
+            return make_error(ErrorCode::changed_during_read,
+                              "source file identity changed since scanning (replaced with another file or "
+                              "link)");
         if (stamp_out)
             *stamp_out = before;
         // A byte beyond the recorded size means the file grew.
@@ -1014,8 +1020,9 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
             PACKER_TRY_ASSIGN(const fs::FileStamp after, f.stamp());
             std::uint8_t extra = 0;
             auto more = f.read_at(before.size, MutableByteSpan(&extra, 1));
-            return after.size == before.size && after.mtime_ns == before.mtime_ns &&
-                   after.change_ns == before.change_ns && !(more && *more != 0);
+            return after.same_identity(before) && after.size == before.size &&
+                   after.mtime_ns == before.mtime_ns && after.change_ns == before.change_ns &&
+                   !(more && *more != 0);
         };
         Bytes buf(std::min<std::uint64_t>(before.size, 4u << 20));
         // A file as large as an earlier stream is hashed first, so a duplicate
@@ -1453,8 +1460,8 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
                 continue; // an existing archive being replaced
             fs::FileStamp st;
             auto r = read_stream_into(b, shared, similar, x, se.source, paths[i], o.profile, o.deterministic,
-                                      o.profile.optimization.fidelity == config::Fidelity::content, &st, pr,
-                                      stop, threads);
+                                      o.profile.optimization.fidelity == config::Fidelity::content, se.stamp,
+                                      &st, pr, stop, threads);
             if (!r) {
                 PACKER_TRY_STATUS(item_error(r.error()));
                 continue;
@@ -1499,7 +1506,7 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
 #endif
             auto r =
                 read_stream_into(b, shared, similar, x, ap, paths[i] + ":" + unicode::to_display_utf8(a.name),
-                                 o.profile, o.deterministic, false, nullptr, pr, stop, threads);
+                                 o.profile, o.deterministic, false, std::nullopt, nullptr, pr, stop, threads);
             if (!r) {
                 PACKER_TRY_STATUS(
                     item_error(Error{r.error().code, "alternate stream '" + unicode::to_display_utf8(a.name) +

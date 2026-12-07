@@ -183,6 +183,47 @@ Result<InputFile> InputFile::open(const std::filesystem::path& path) {
     return f;
 }
 
+Result<InputFile> InputFile::open_source(const std::filesystem::path& path) {
+    InputFile f;
+    f.path_ = path;
+    if (const int e = injected(testing::IoOp::open, path, 0, 0))
+        return fail_with(e, "cannot open", path);
+#if defined(PACKER_OS_WINDOWS)
+    HANDLE h = CreateFileW(to_native_long_path(path).c_str(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT,
+                           nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return os::last_error("cannot open", path);
+    f.handle_ = reinterpret_cast<std::intptr_t>(h);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(h, &info))
+        return os::last_error("stat failed", path);
+    if ((info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0)
+        return make_error(ErrorCode::changed_during_read,
+                          "source file was replaced with a link or directory while archiving");
+#else
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
+        if (errno == ELOOP)
+            return make_error(ErrorCode::changed_during_read,
+                              "source file was replaced with a symbolic link while archiving");
+        return os::last_error("cannot open", path);
+    }
+    f.handle_ = fd;
+    struct stat st{};
+    if (::fstat(fd, &st) != 0)
+        return os::last_error("stat failed", path);
+    if (!S_ISREG(st.st_mode))
+        return make_error(ErrorCode::changed_during_read,
+                          "source file was replaced with a non-regular file while archiving");
+    const int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags >= 0 && (flags & O_NONBLOCK) != 0)
+        (void)::fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+#endif
+    return f;
+}
+
 Result<std::size_t> InputFile::read_at(std::uint64_t offset, MutableByteSpan out) const {
     if (const int e = injected(testing::IoOp::read, path_, offset, out.size()))
         return fail_with(e, "read failed", path_);
@@ -418,8 +459,32 @@ Status OutputFile::commit(bool overwrite, bool durable) {
     // Write-through waits for the rename to reach the disk; only a durable
     // commit pays for that (one flush per extracted file otherwise).
     const DWORD flags = (durable ? MOVEFILE_WRITE_THROUGH : 0) | (overwrite ? MOVEFILE_REPLACE_EXISTING : 0);
-    if (!MoveFileExW(to_native_long_path(temp_).c_str(), to_native_long_path(final_).c_str(), flags))
+    const std::wstring src = to_native_long_path(temp_);
+    const std::wstring dst = to_native_long_path(final_);
+    if (!MoveFileExW(src.c_str(), dst.c_str(), flags)) {
+        const DWORD first_err = GetLastError();
+        if (overwrite && first_err == ERROR_ACCESS_DENIED) {
+            const DWORD attrs = GetFileAttributesW(dst.c_str());
+            if (attrs != INVALID_FILE_ATTRIBUTES &&
+                (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0 &&
+                (attrs & FILE_ATTRIBUTE_READONLY) != 0) {
+                if (SetFileAttributesW(dst.c_str(), attrs & ~FILE_ATTRIBUTE_READONLY)) {
+                    if (MoveFileExW(src.c_str(), dst.c_str(), flags)) {
+                        committed_ = true;
+                        return {};
+                    }
+                    const DWORD retry_err = GetLastError();
+                    SetFileAttributesW(dst.c_str(), attrs);
+                    SetLastError(retry_err);
+                } else {
+                    SetLastError(first_err);
+                }
+            } else {
+                SetLastError(first_err);
+            }
+        }
         return os::last_error("cannot move into place", final_);
+    }
 #else
     if (!overwrite) {
         // link() fails atomically with EEXIST if the target exists; fall back

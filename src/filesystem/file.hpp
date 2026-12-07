@@ -24,6 +24,9 @@ struct FileStamp {
     std::uint64_t file_id_lo = 0; // file index / st_ino
     std::uint64_t file_id_hi = 0;
     std::uint32_t link_count = 1;
+    [[nodiscard]] bool same_identity(const FileStamp& o) const noexcept {
+        return volume == o.volume && file_id_lo == o.file_id_lo && file_id_hi == o.file_id_hi;
+    }
     friend bool operator==(const FileStamp&, const FileStamp&) = default;
 };
 
@@ -46,6 +49,10 @@ public:
     InputFile& operator=(const InputFile&) = delete;
 
     static Result<InputFile> open(const std::filesystem::path& path);
+    // Opens a regular source file without following symlinks or reparse points
+    // and without blocking on a FIFO/special file; fails with changed_during_read
+    // if the path is now a link or non-regular file.
+    static Result<InputFile> open_source(const std::filesystem::path& path);
 
     // Reads up to out.size() bytes at `offset`; returns bytes read (short only at EOF).
     Result<std::size_t> read_at(std::uint64_t offset, MutableByteSpan out) const;
@@ -80,6 +87,9 @@ public:
     // so another reader (e.g. post-write verification) can open `temp_path()`
     // before `commit()` moves it into place.
     Status sync_and_close();
+    // Closes the open handle without syncing or committing, so alternate data
+    // streams can be written onto `temp_path()` before `commit()`.
+    void close_handle() noexcept { close(); }
     // Marks the file sparse: ranges never written read as zeros and occupy
     // no space (Windows needs the flag; POSIX file systems do this natively).
     Status set_sparse();

@@ -6,9 +6,11 @@
 
 #include "archive/format.hpp"
 #include "core/error.hpp"
+#include "filesystem/file.hpp"
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <stop_token>
 #include <string>
@@ -46,6 +48,7 @@ struct ScanEntry {
     std::filesystem::path source; // full native path
     archive::Entry entry;         // name, parent, type, link data, metadata; size for files
     std::vector<AltStreamSource> alt_streams;
+    std::optional<FileStamp> stamp; // captured file identity for regular files
 };
 
 struct ScanIssue {

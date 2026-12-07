@@ -202,10 +202,28 @@ std::vector<std::string> apply_metadata(const std::filesystem::path& p, const ar
 
 Status write_named_stream(const std::filesystem::path& file, std::string_view name,
                           const std::function<Status(const ByteSinkFn&)>& produce) {
-    const std::wstring target = to_native_long_path(file) + L":" + unicode::wtf8_to_wide(name);
+    const std::wstring host = to_native_long_path(file);
+    const std::wstring target = host + L":" + unicode::wtf8_to_wide(name);
+    // A kept read-only file (under --existing resume) refuses stream creation
+    // unless READONLY is temporarily cleared on the host file.
+    DWORD saved_attrs = INVALID_FILE_ATTRIBUTES;
+    const DWORD host_attrs = GetFileAttributesW(host.c_str());
+    if (host_attrs != INVALID_FILE_ATTRIBUTES && (host_attrs & FILE_ATTRIBUTE_REPARSE_POINT) == 0 &&
+        (host_attrs & FILE_ATTRIBUTE_READONLY) != 0) {
+        if (SetFileAttributesW(host.c_str(), host_attrs & ~FILE_ATTRIBUTE_READONLY))
+            saved_attrs = host_attrs;
+    }
+    struct RestoreAttrs {
+        const std::wstring& p;
+        DWORD attrs;
+        ~RestoreAttrs() {
+            if (attrs != INVALID_FILE_ATTRIBUTES)
+                SetFileAttributesW(p.c_str(), attrs);
+        }
+    } restore{host, saved_attrs};
     Handle f;
-    f.h =
-        CreateFileW(target.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    f.h = CreateFileW(target.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (f.h == INVALID_HANDLE_VALUE)
         return os::last_error("cannot create alternate stream", target);
     return produce([&](std::span<const std::uint8_t> b) -> Status {

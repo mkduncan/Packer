@@ -6,6 +6,7 @@
 #include "engine/create.hpp"
 #include "engine/extract.hpp"
 #include "engine/verify.hpp"
+#include "filesystem/os.hpp"
 #include "registry/registry.hpp"
 #include "transforms/transforms.hpp"
 
@@ -112,19 +113,33 @@ public:
 
     void run(std::string group, std::string name, const std::function<Status(std::string&)>& fn) {
         pr_.pause_point(stop_);
-        if (stop_.stop_requested())
+        if (stop_.stop_requested()) {
+            rep_.cancelled = true;
+            skip(std::move(group), std::move(name), "cancelled");
             return;
+        }
         pr_.set_item(name);
         SelftestCheck c{std::move(group), std::move(name)};
         const auto t0 = Clock::now();
         try {
             auto s = fn(c.detail);
+            if (!s && s.error().code == ErrorCode::cancelled) {
+                rep_.cancelled = true;
+                c.skipped = true;
+                c.detail = "cancelled";
+                c.seconds = std::chrono::duration<double>(Clock::now() - t0).count();
+                ++rep_.skipped;
+                rep_.checks.push_back(std::move(c));
+                return;
+            }
             c.passed = s.has_value();
             if (!s)
                 c.detail = s.error().message;
         } catch (const std::exception& e) {
             c.detail = std::string("exception: ") + e.what();
         }
+        if (stop_.stop_requested())
+            rep_.cancelled = true;
         c.seconds = std::chrono::duration<double>(Clock::now() - t0).count();
         (c.passed ? rep_.passed : rep_.failed) += 1;
         ++pr_.done_items;
@@ -456,6 +471,7 @@ void archive_check(Runner& r, std::stop_token stop) {
         std::random_device rd;
         const stdfs::path root =
             stdfs::temp_directory_path() / std::format("packer-selftest-{:08x}{:08x}", rd(), rd());
+        PACKER_TRY_STATUS(fs::os::create_private_directory(root));
         struct Cleanup {
             stdfs::path p;
             ~Cleanup() {
@@ -524,7 +540,9 @@ SelftestReport run_selftest(Progress& progress, std::stop_token stop) {
     transform_checks(r, stop);
     archive_check(r, stop);
     rep.seconds = std::chrono::duration<double>(Clock::now() - t0).count();
-    progress.phase = stop.stop_requested() ? JobPhase::cancelled : JobPhase::finished;
+    if (stop.stop_requested())
+        rep.cancelled = true;
+    progress.phase = rep.cancelled ? JobPhase::cancelled : JobPhase::finished;
     return rep;
 }
 

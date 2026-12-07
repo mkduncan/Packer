@@ -212,7 +212,8 @@ private:
     bool do_directory(std::size_t i);
     bool do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const Digest256& digest,
                  const Entry& meta_from);
-    bool do_alt_streams(const Item& it, const Entry& e);
+    bool do_alt_streams(const Item& it, const Entry& e, const std::filesystem::path& target,
+                        bool advance_before_first = true);
     bool do_hardlink(std::size_t i);
     bool do_link(std::size_t i);
     // Checks the final name before writing; returns false (after reporting)
@@ -420,7 +421,7 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
         it.ok = true;
         ++rep_.resumed;
         pr_.done_bytes += size;
-        return o_.dry_run || do_alt_streams(it, meta_from) || o_.continue_on_error;
+        return o_.dry_run || do_alt_streams(it, meta_from, it.dest) || o_.continue_on_error;
     }
     bool skip = false, replace = false;
     if (!check_existing(it, skip, replace))
@@ -534,6 +535,25 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
         return fail(it, "decoded content does not match the recorded digest; output removed", true);
     }
     const auto commit_start = std::chrono::steady_clock::now();
+    // Write alternate data streams onto the temporary file before committing
+    // so a killed run never exposes a final file missing its streams.
+    if (!meta_from.meta.alt_streams.empty()) {
+        if (o_.alt_streams) {
+            if (o_.durable) {
+                if (auto sc = out->sync_and_close(); !sc) {
+                    out->discard();
+                    return fail(it, sc.error().message);
+                }
+            } else {
+                out->close_handle();
+            }
+        }
+        const bool ok_ads = do_alt_streams(it, meta_from, out->temp_path());
+        if (!ok_ads || (marks_[i] & kFailed) != 0) {
+            out->discard();
+            return !rep_.stopped_early && o_.continue_on_error;
+        }
+    }
     if (auto c = out->commit(replace, o_.durable); !c)
         return fail(it, c.error().message);
     write_seconds += seconds_since(commit_start);
@@ -542,10 +562,11 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
     pr_.add_stage_time("decode and check", std::max(0.0, busy - write_seconds));
     it.ok = true;
     rep_.bytes_written += n;
-    return do_alt_streams(it, meta_from) || o_.continue_on_error;
+    return true;
 }
 
-bool Job::do_alt_streams(const Item& it, const Entry& e) {
+bool Job::do_alt_streams(const Item& it, const Entry& e, const std::filesystem::path& target,
+                         bool advance_before_first) {
     if (e.meta.alt_streams.empty())
         return true;
     if (!o_.alt_streams) {
@@ -554,8 +575,12 @@ bool Job::do_alt_streams(const Item& it, const Entry& e) {
              false);
         return true;
     }
+    bool first = true;
     for (const auto& a : e.meta.alt_streams) {
-        r_.set_stream_step(++cur_file_step_);
+        if (advance_before_first || !first)
+            ++cur_file_step_;
+        first = false;
+        r_.set_stream_step(cur_file_step_);
         const std::string label = it.display + ":" + unicode::to_display_utf8(a.name);
         const bool bad_name = a.name.empty() || a.name.find_first_of(":/\\") != std::string::npos ||
                               a.name.find('\0') != std::string::npos;
@@ -569,7 +594,7 @@ bool Job::do_alt_streams(const Item& it, const Entry& e) {
         }
         Blake3 h;
         std::uint64_t n = 0;
-        auto s = fs::write_named_stream(it.dest, a.name, [&](const fs::ByteSinkFn& sink) -> Status {
+        auto s = fs::write_named_stream(target, a.name, [&](const fs::ByteSinkFn& sink) -> Status {
             return r_.read_stream(
                 a.stream,
                 [&](ByteSpan b) -> Status {
@@ -589,7 +614,7 @@ bool Job::do_alt_streams(const Item& it, const Entry& e) {
             digest = true;
         }
         if (!s) {
-            fs::remove_named_stream(it.dest, a.name);
+            fs::remove_named_stream(target, a.name);
             if (s.error().code == ErrorCode::unsupported) { // the stream is skipped; the file is restored
                 marks_[index_of(it)] |= kDiffers;
                 rep_.warnings.push_back({label, s.error().message, true, index_of(it) + 1});
@@ -689,23 +714,29 @@ Status Job::check_output() {
         if (!it.included || it.dest.empty())
             continue;
         const Entry& e = x_.entries[i];
+        if (e.type == EntryType::directory) {
+            if (o_.alt_streams)
+                for (const auto& a : e.meta.alt_streams)
+                    add(a.size);
+            continue;
+        }
         const Entry* content = &e;
         if (e.type == EntryType::hardlink) {
-            if (o_.links == LinkPolicy::restore)
+            const auto t = static_cast<std::size_t>(e.hardlink_target);
+            if (o_.links == LinkPolicy::restore && items_[t].included)
                 continue;
-            content = &x_.entries[static_cast<std::size_t>(e.hardlink_target)];
+            content = &x_.entries[t];
         } else if (e.type != EntryType::file) {
             continue;
         }
         if (o_.existing == ExistingPolicy::skip && ancestors_exist_and_safe(i) &&
             fs::probe(it.dest) != fs::PathKind::none)
             continue;
-        if (o_.existing == ExistingPolicy::resume && ancestors_exist_and_safe(i) &&
-            fs::probe(it.dest) == fs::PathKind::file)
-            if (const auto f = fs::InputFile::open(it.dest))
-                if (const auto st = f->stamp(); st && st->size == content->size)
-                    continue;
-        add(content->size);
+        const bool resumed = o_.existing == ExistingPolicy::resume && ancestors_exist_and_safe(i) &&
+                             fs::probe(it.dest) == fs::PathKind::file &&
+                             same_content(it.dest, content->size, content->digest, stop_);
+        if (!resumed)
+            add(content->size);
         if (o_.alt_streams)
             for (const auto& a : content->meta.alt_streams)
                 add(a.size);
@@ -736,10 +767,22 @@ Status Job::run() {
         const Entry& e = x_.entries[i];
         if (e.type == EntryType::file) {
             pr_.total_bytes += e.size;
-            for (const auto& a : e.meta.alt_streams)
-                pr_.total_bytes += a.size;
+            if (o_.alt_streams)
+                for (const auto& a : e.meta.alt_streams)
+                    pr_.total_bytes += a.size;
+        } else if (e.type == EntryType::directory) {
+            if (o_.alt_streams)
+                for (const auto& a : e.meta.alt_streams)
+                    pr_.total_bytes += a.size;
         } else if (e.type == EntryType::hardlink) {
-            pr_.total_bytes += x_.entries[static_cast<std::size_t>(e.hardlink_target)].size;
+            const auto t = static_cast<std::size_t>(e.hardlink_target);
+            const Entry& target = x_.entries[t];
+            if (o_.links == LinkPolicy::skip || !items_[t].included) {
+                pr_.total_bytes += target.size;
+                if (o_.alt_streams)
+                    for (const auto& a : target.meta.alt_streams)
+                        pr_.total_bytes += a.size;
+            }
         }
     }
     PACKER_TRY_STATUS(check_output());
@@ -796,6 +839,7 @@ Status Job::run() {
     // cache is told each block's last planned reader.
     std::vector<std::size_t> file_step_start(file_order.size(), 0);
     std::map<std::size_t, std::size_t> hardlink_step_start;
+    std::map<std::size_t, std::size_t> dir_step_start;
     if (!o_.dry_run) {
         std::vector<std::uint64_t> streams;
         for (std::size_t k = 0; k < file_order.size(); ++k) {
@@ -818,6 +862,17 @@ Status Job::run() {
                 if (o_.alt_streams)
                     for (const auto& a : target.meta.alt_streams)
                         streams.push_back(a.stream);
+            }
+        }
+        if (o_.alt_streams) {
+            for (std::size_t i = n; i-- > 0;) {
+                const Entry& e = x_.entries[i];
+                if (!items_[i].included || items_[i].dest.empty() || e.type != EntryType::directory ||
+                    e.meta.alt_streams.empty())
+                    continue;
+                dir_step_start[i] = streams.size();
+                for (const auto& a : e.meta.alt_streams)
+                    streams.push_back(a.stream);
             }
         }
         r_.plan_streams(streams);
@@ -958,11 +1013,21 @@ Status Job::run() {
     }
     if (stop_.stop_requested())
         return make_error(ErrorCode::cancelled, "cancelled");
-    for (std::size_t i = n; i-- > 0;) {
+    for (std::size_t i = n; i-- > 0 && !stopped();) {
         const Item& it = items_[i];
-        if (it.included && it.ok && x_.entries[i].type == EntryType::directory)
-            apply_meta(it, x_.entries[i]);
+        const Entry& e = x_.entries[i];
+        if (!it.included || !it.ok || e.type != EntryType::directory)
+            continue;
+        if (!o_.dry_run && !e.meta.alt_streams.empty()) {
+            if (const auto ds = dir_step_start.find(i); ds != dir_step_start.end())
+                cur_file_step_ = ds->second;
+            if (!do_alt_streams(it, e, it.dest, false) && !o_.continue_on_error)
+                break;
+        }
+        apply_meta(it, e);
     }
+    if (stop_.stop_requested())
+        return make_error(ErrorCode::cancelled, "cancelled");
     return {};
 }
 

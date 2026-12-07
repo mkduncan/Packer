@@ -14,6 +14,11 @@ namespace packer::fs::os {
 std::unexpected<Error> last_error(std::string_view what, const std::filesystem::path& p);
 // Display form of a native path (UTF-8, lossless names shown with U+FFFD).
 std::string display(const std::filesystem::path& p);
+// Directory containing the running executable, or empty if unavailable.
+std::filesystem::path executable_dir();
+// Creates a single new directory with owner-only permissions (0700 on POSIX).
+// Fails if the path already exists or cannot be created.
+Status create_private_directory(const std::filesystem::path& dir);
 
 #if defined(_WIN32)
 // FILETIME (100 ns since 1601) <-> nanoseconds since the Unix epoch.

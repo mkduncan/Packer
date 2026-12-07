@@ -340,6 +340,25 @@ private:
         }
         e.type = EntryType::file;
         e.size = (static_cast<std::uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+        // Capture volume and file index without following reparse points so
+        // creation can detect a source swapped for a link or another file.
+        if (HANDLE ih = CreateFileW(to_native_long_path(p).c_str(), 0,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                    OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            ih != INVALID_HANDLE_VALUE) {
+            BY_HANDLE_FILE_INFORMATION bi{};
+            if (GetFileInformationByHandle(ih, &bi) &&
+                (bi.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) == 0) {
+                FileStamp st;
+                st.size = (static_cast<std::uint64_t>(bi.nFileSizeHigh) << 32) | bi.nFileSizeLow;
+                st.mtime_ns = os::filetime_to_unix_ns(ft64(bi.ftLastWriteTime));
+                st.volume = bi.dwVolumeSerialNumber;
+                st.file_id_lo = (static_cast<std::uint64_t>(bi.nFileIndexHigh) << 32) | bi.nFileIndexLow;
+                st.link_count = bi.nNumberOfLinks;
+                se.stamp = st;
+            }
+            CloseHandle(ih);
+        }
         if (o_.capture_alt_streams)
             alt_streams(p, se);
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_SPARSE_FILE) {
@@ -702,6 +721,19 @@ private:
         if (S_ISREG(st.st_mode)) {
             e.type = EntryType::file;
             e.size = static_cast<std::uint64_t>(st.st_size);
+            FileStamp fs_stamp;
+            fs_stamp.size = e.size;
+#if defined(__APPLE__)
+            fs_stamp.mtime_ns = ns(st.st_mtimespec);
+            fs_stamp.change_ns = ns(st.st_ctimespec);
+#else
+            fs_stamp.mtime_ns = ns(st.st_mtim);
+            fs_stamp.change_ns = ns(st.st_ctim);
+#endif
+            fs_stamp.volume = static_cast<std::uint64_t>(st.st_dev);
+            fs_stamp.file_id_lo = static_cast<std::uint64_t>(st.st_ino);
+            fs_stamp.link_count = static_cast<std::uint32_t>(st.st_nlink);
+            se.stamp = fs_stamp;
 #if defined(SEEK_DATA) && defined(SEEK_HOLE)
             if (e.size > 0 && st.st_blocks >= 0 &&
                 static_cast<std::uint64_t>(st.st_blocks) * 512ull < e.size) {

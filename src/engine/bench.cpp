@@ -6,6 +6,7 @@
 #include "engine/extract.hpp"
 #include "engine/policy.hpp"
 #include "engine/report_json.hpp"
+#include "filesystem/os.hpp"
 #include "registry/registry.hpp"
 #include "transforms/transforms.hpp"
 
@@ -409,15 +410,42 @@ Result<BenchReport> run_benchmark(const BenchOptions& o, Progress& progress, std
     progress.total_items = o.candidates.size();
 
     std::error_code ec;
-    const stdfs::path base = o.work_dir.empty() ? stdfs::temp_directory_path(ec) : o.work_dir;
-    if (ec)
-        return make_error(ErrorCode::io, "no temporary directory: " + ec.message());
     std::mt19937_64 rng(std::random_device{}());
-    const stdfs::path dir = base / std::format("packer-bench-{:016x}", rng());
-    if (!stdfs::create_directories(dir, ec))
-        return make_error(ErrorCode::io,
-                          std::format("cannot create the work directory '{}': {}", path_text(dir),
-                                      ec ? ec.message() : "it already exists"));
+    const std::string dir_name = std::format("packer-bench-{:016x}", rng());
+    stdfs::path dir;
+    if (!o.work_dir.empty()) {
+        stdfs::create_directories(o.work_dir, ec);
+        dir = o.work_dir / dir_name;
+        if (auto s = fs::os::create_private_directory(dir); !s)
+            return make_error(ErrorCode::io, std::format("cannot create the work directory '{}': {}",
+                                                         path_text(dir), s.error().message));
+    } else {
+        // Prefer an owner-only work directory beside the first input; fall back
+        // to the system temporary folder if that location is not writable.
+        bool created = false;
+        stdfs::path first = stdfs::absolute(o.inputs[0], ec).lexically_normal();
+        if (!ec) {
+            if (!first.has_filename() && first.has_parent_path())
+                first = first.parent_path();
+            const stdfs::path beside = first.parent_path();
+            if (!beside.empty()) {
+                const stdfs::path cand = beside / dir_name;
+                if (fs::os::create_private_directory(cand)) {
+                    dir = cand;
+                    created = true;
+                }
+            }
+        }
+        if (!created) {
+            const stdfs::path tmp = stdfs::temp_directory_path(ec);
+            if (ec)
+                return make_error(ErrorCode::io, "no temporary directory: " + ec.message());
+            dir = tmp / dir_name;
+            if (auto s = fs::os::create_private_directory(dir); !s)
+                return make_error(ErrorCode::io, std::format("cannot create the work directory '{}': {}",
+                                                             path_text(dir), s.error().message));
+        }
+    }
     struct Cleanup {
         stdfs::path p;
         ~Cleanup() { remove_quietly(p); }

@@ -41,6 +41,8 @@
 #include <zstd.h>
 
 #if defined(_WIN32)
+#include <aclapi.h>
+#include <sddl.h>
 #include <windows.h>
 #include <winioctl.h>
 #else
@@ -797,6 +799,9 @@ struct Corpus {
         }
         SetFileAttributesW(L(d / "hidden.txt").c_str(), FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_ARCHIVE);
         SetFileAttributesW(L(d / "read-only.txt").c_str(), FILE_ATTRIBUTE_READONLY);
+        auto ad = dir("windows/dir-with-stream");
+        text(ad / "child.txt", "inside a directory with an alternate stream\n");
+        write_text(stdfs::path(ad).wstring() + L":dir-note", "directory alternate stream\n");
         auto ro = dir("windows/read-only-directory");
         text(ro / "inside.txt", "inside a read-only directory\n");
         SetFileAttributesW(L(ro).c_str(), FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY);
@@ -914,6 +919,7 @@ struct Node {
     std::map<std::string, std::string> streams; // name -> digest
     std::string sparse;                         // allocated ranges, when sparse
     std::string link_group;                     // file identity
+    std::string security;                       // SDDL security descriptor (Windows, --security)
 };
 
 std::string digest_of(const stdfs::path& p, std::uint64_t& size) {
@@ -941,7 +947,44 @@ std::int64_t ns_of(const FILETIME& f) {
     return (static_cast<std::int64_t>(t) - 116444736000000000ll) * 100;
 }
 
-void walk(const stdfs::path& base, const stdfs::path& rel, std::map<std::string, Node>& out) {
+void read_streams_win(const stdfs::path& p, std::map<std::string, std::string>& streams) {
+    WIN32_FIND_STREAM_DATA sd;
+    HANDLE s = FindFirstStreamW(L(p).c_str(), FindStreamInfoStandard, &sd, 0);
+    if (s == INVALID_HANDLE_VALUE)
+        return;
+    do {
+        const std::wstring sn = sd.cStreamName;
+        if (sn == L"::$DATA" || !sn.ends_with(L":$DATA"))
+            continue;
+        std::uint64_t ssz = 0;
+        const std::wstring bare = sn.substr(0, sn.size() - 6); // ":name"
+        streams[packer::unicode::wide_to_wtf8(bare)] =
+            digest_of(stdfs::path(L(p) + bare), ssz) + "/" + std::to_string(ssz);
+    } while (FindNextStreamW(s, &sd));
+    FindClose(s);
+}
+
+std::string read_security_win(const stdfs::path& p) {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    constexpr SECURITY_INFORMATION info =
+        OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+    if (GetNamedSecurityInfoW(L(p).c_str(), SE_FILE_OBJECT, info, nullptr, nullptr, nullptr, nullptr, &sd) !=
+            ERROR_SUCCESS ||
+        !sd)
+        return {};
+    LPWSTR sddl = nullptr;
+    std::string out;
+    if (ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, info, &sddl, nullptr) &&
+        sddl) {
+        out = packer::unicode::wide_to_wtf8(sddl);
+        LocalFree(sddl);
+    }
+    LocalFree(sd);
+    return out;
+}
+
+void walk(const stdfs::path& base, const stdfs::path& rel, std::map<std::string, Node>& out,
+          bool security = false) {
     const stdfs::path dir = base / rel;
     WIN32_FIND_DATAW fd;
     HANDLE h =
@@ -986,26 +1029,18 @@ void walk(const stdfs::path& base, const stdfs::path& rel, std::map<std::string,
         }
         if (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             node.kind = 'd';
+            read_streams_win(p, node.streams);
+            if (security)
+                node.security = read_security_win(p);
             out[key] = node;
-            walk(base, r, out);
+            walk(base, r, out, security);
             continue;
         }
         node.kind = 'f';
         node.digest = digest_of(p, node.size);
-        WIN32_FIND_STREAM_DATA sd;
-        HANDLE s = FindFirstStreamW(L(p).c_str(), FindStreamInfoStandard, &sd, 0);
-        if (s != INVALID_HANDLE_VALUE) {
-            do {
-                const std::wstring sn = sd.cStreamName;
-                if (sn == L"::$DATA")
-                    continue;
-                std::uint64_t ssz = 0;
-                const std::wstring bare = sn.substr(0, sn.size() - 6); // ":name"
-                node.streams[packer::unicode::wide_to_wtf8(bare)] =
-                    digest_of(stdfs::path(L(p) + bare), ssz) + "/" + std::to_string(ssz);
-            } while (FindNextStreamW(s, &sd));
-            FindClose(s);
-        }
+        read_streams_win(p, node.streams);
+        if (security)
+            node.security = read_security_win(p);
         HANDLE f =
             CreateFileW(L(p).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                         nullptr, OPEN_EXISTING, 0, nullptr);
@@ -1030,7 +1065,9 @@ void walk(const stdfs::path& base, const stdfs::path& rel, std::map<std::string,
     }
 }
 #else
-void walk(const stdfs::path& base, const stdfs::path& rel, std::map<std::string, Node>& out) {
+void walk(const stdfs::path& base, const stdfs::path& rel, std::map<std::string, Node>& out,
+          bool security = false) {
+    (void)security;
     for (const auto& de : stdfs::directory_iterator(base / rel)) {
         const stdfs::path r = rel / de.path().filename(), p = base / r;
         struct stat st;
@@ -1050,23 +1087,45 @@ void walk(const stdfs::path& base, const stdfs::path& rel, std::map<std::string,
         } else if (S_ISDIR(st.st_mode)) {
             node.kind = 'd';
             out[r.generic_string()] = node;
-            walk(base, r, out);
+            walk(base, r, out, security);
             continue;
         } else {
             node.kind = 'f';
             node.digest = digest_of(p, node.size);
             if (st.st_nlink > 1)
                 node.link_group = std::format("{}:{}", st.st_dev, st.st_ino);
+#if defined(SEEK_DATA) && defined(SEEK_HOLE)
+            if (node.size > 0 && st.st_blocks >= 0 &&
+                static_cast<std::uint64_t>(st.st_blocks) * 512ull < node.size) {
+                const int fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC);
+                if (fd >= 0) {
+                    off_t pos = 0;
+                    const auto end = static_cast<off_t>(node.size);
+                    while (pos < end) {
+                        const off_t data = ::lseek(fd, pos, SEEK_DATA);
+                        if (data < 0 || data >= end)
+                            break;
+                        const off_t hole = ::lseek(fd, data, SEEK_HOLE);
+                        const off_t stop = (hole < 0 || hole > end) ? end : hole;
+                        if (stop > data)
+                            node.sparse += std::format("[{},{})", static_cast<std::uint64_t>(data),
+                                                       static_cast<std::uint64_t>(stop));
+                        pos = stop;
+                    }
+                    ::close(fd);
+                }
+            }
+#endif
         }
         out[r.generic_string()] = node;
     }
 }
 #endif
 
-int cmd_compare(const stdfs::path& a, const stdfs::path& b, bool times, bool attrs) {
+int cmd_compare(const stdfs::path& a, const stdfs::path& b, bool times, bool attrs, bool security) {
     std::map<std::string, Node> A, B;
-    walk(a, {}, A);
-    walk(b, {}, B);
+    walk(a, {}, A, security);
+    walk(b, {}, B, security);
     // Hard-link groups are compared by membership, not by file identity.
     auto groups = [](std::map<std::string, Node>& m) {
         std::map<std::string, std::string> first;
@@ -1111,6 +1170,8 @@ int cmd_compare(const stdfs::path& a, const stdfs::path& b, bool times, bool att
         if (times && (x.mtime != y.mtime || x.btime != y.btime))
             diffs.push_back(std::format("times differ: {} (mtime {} vs {}, btime {} vs {})", show(k), x.mtime,
                                         y.mtime, x.btime, y.btime));
+        if (security && x.security != y.security)
+            diffs.push_back("security descriptor differs: " + show(k));
     }
     for (const auto& [k, y] : B)
         if (!A.contains(k))
@@ -1482,16 +1543,18 @@ int main(int argc, char** argv) {
     if (args.size() == 3 && args[1] == "hostile")
         return cmd_hostile(path(args[2])), 0;
     if (args.size() >= 4 && args[1] == "compare") {
-        bool times = true, attrs = true;
+        bool times = true, attrs = true, security = false;
         for (std::size_t i = 4; i < args.size(); ++i) {
             if (args[i] == "--no-times")
                 times = false;
             else if (args[i] == "--no-attributes")
                 attrs = false;
+            else if (args[i] == "--security")
+                security = true;
             else
                 die("unknown option " + args[i]);
         }
-        return cmd_compare(path(args[2]), path(args[3]), times, attrs);
+        return cmd_compare(path(args[2]), path(args[3]), times, attrs, security);
     }
     if (args.size() == 3 && args[1] == "kat") {
         // Writes the known-answer vector table for `packer selftest`.

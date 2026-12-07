@@ -107,9 +107,30 @@ if(NOT names STREQUAL noticed)
 endif()
 list(LENGTH names nn)
 
-# The packaged CLI runs from the unpacked folder (no installation).
+# The packaged CLI runs from the unpacked folder (no installation) and honours
+# portable.txt from a different working directory.
 execute_process(COMMAND "${p}/packer.exe" version RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "packaged packer.exe version failed: ${rc} ${out}${err}")
+endif()
+set(other_wd "${WORK}/other-cwd")
+file(MAKE_DIRECTORY "${other_wd}")
+execute_process(COMMAND "${p}/packer.exe" profiles export quick "${other_wd}/mine.json"
+                WORKING_DIRECTORY "${other_wd}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "packaged packer.exe profiles export failed: ${rc} ${out}${err}")
+endif()
+file(READ "${other_wd}/mine.json" prof_doc)
+string(REPLACE "\"Quick\"" "\"PortableTest\"" prof_doc "${prof_doc}")
+file(WRITE "${other_wd}/mine.json" "${prof_doc}")
+execute_process(COMMAND "${p}/packer.exe" profiles import "${other_wd}/mine.json"
+                WORKING_DIRECTORY "${other_wd}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "packaged packer.exe profiles import failed: ${rc} ${out}${err}")
+endif()
+file(GLOB portable_profs "${p}/config/profiles/*.json")
+list(LENGTH portable_profs pn)
+if(NOT pn EQUAL 1)
+  message(FATAL_ERROR "expected portable profile under ${p}/config/profiles, found: ${portable_profs}")
 endif()
 message(STATUS "${zip_name}: sha256 ${sha_a} (identical twice), ${nn} libraries in the SBOM and notices")

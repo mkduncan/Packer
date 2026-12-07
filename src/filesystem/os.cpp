@@ -8,6 +8,11 @@
 #include <cerrno>
 #include <cstring>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 namespace packer::fs::os {
@@ -110,5 +115,60 @@ std::unexpected<Error> last_error(std::string_view what, const std::filesystem::
     return make_error(c, std::string(what) + " '" + display(p) + "': " + errno_text(e));
 }
 #endif
+
+std::filesystem::path executable_dir() {
+#if defined(_WIN32)
+    std::wstring buf(512, L'\0');
+    for (;;) {
+        const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        if (n == 0)
+            return {};
+        if (n < buf.size()) {
+            buf.resize(n);
+            return std::filesystem::path(buf).parent_path();
+        }
+        if (buf.size() >= 32768)
+            return {};
+        buf.resize(buf.size() * 2);
+    }
+#elif defined(__APPLE__)
+    std::uint32_t sz = 0;
+    _NSGetExecutablePath(nullptr, &sz);
+    if (sz == 0)
+        return {};
+    std::string buf(sz, '\0');
+    if (_NSGetExecutablePath(buf.data(), &sz) != 0)
+        return {};
+    std::error_code ec;
+    const auto p = std::filesystem::weakly_canonical(std::filesystem::path(buf.c_str()), ec);
+    return (ec ? std::filesystem::path(buf.c_str()) : p).parent_path();
+#else
+    std::string buf(512, '\0');
+    for (;;) {
+        const ssize_t n = ::readlink("/proc/self/exe", buf.data(), buf.size());
+        if (n < 0)
+            return {};
+        if (static_cast<std::size_t>(n) < buf.size()) {
+            buf.resize(static_cast<std::size_t>(n));
+            return std::filesystem::path(buf).parent_path();
+        }
+        if (buf.size() >= 32768)
+            return {};
+        buf.resize(buf.size() * 2);
+    }
+#endif
+}
+
+Status create_private_directory(const std::filesystem::path& dir) {
+#if defined(_WIN32)
+    if (!CreateDirectoryW(dir.c_str(), nullptr))
+        return last_error("cannot create directory", dir);
+    return {};
+#else
+    if (::mkdir(dir.c_str(), 0700) != 0)
+        return last_error("cannot create directory", dir);
+    return {};
+#endif
+}
 
 } // namespace packer::fs::os

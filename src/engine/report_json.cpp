@@ -335,6 +335,7 @@ std::string extract_report_json(const ExtractReport& rep, const std::filesystem:
                  {"alt_streams", rep.alt_streams},
                  {"bytes_written", rep.bytes_written},
                  {"planned_bytes", rep.planned_bytes},
+                 {"blocks_decoded", rep.blocks_decoded},
                  {"skipped", rep.skipped},
                  {"stopped_early", rep.stopped_early},
                  {"index_warning", rep.index_warning},
