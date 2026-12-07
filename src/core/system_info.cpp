@@ -17,6 +17,9 @@
 #include <sys/resource.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
 #endif
 
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
@@ -168,6 +171,13 @@ std::uint64_t process_resident_bytes() {
     PROCESS_MEMORY_COUNTERS pmc{};
     if (K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc))
         return pmc.WorkingSetSize;
+    return 0;
+#elif defined(__APPLE__)
+    mach_task_basic_info_data_t info{};
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) ==
+        KERN_SUCCESS)
+        return static_cast<std::uint64_t>(info.resident_size);
     return 0;
 #else
     std::ifstream statm("/proc/self/statm");

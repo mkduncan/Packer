@@ -17,13 +17,13 @@ Packer `0.2.2`.
 
 | ID | Area | Summary | Status | Commit | Guard / Verification |
 |---|---|---|---|---|---|
-| P1-01 | App 3 B1 (`bzip2-rebuild`) | Restore 0.1.0 archive decoding (removed v1 cumulative block budget in `bzip2_rebuild.cpp`) | implemented-unverified | pending-hash | Unit test (40 × 2 KiB level-9 streams) + 0.1.0 reference archive |
-| P1-02 | App 3 B2–B5, App 4 B10 (Rebuilders) | Aligned forward & inverse budgets across `deflate`, `zstd`, `xz`, `lz4` (removed v1 cap), `brotli`, `lzma`; `limit_exceeded` on resource caps | implemented-unverified | pending-hash | Multi-stream round-trip regression tests per rebuilder |
-| P1-03 | App 1 B1 (`codec.cpp:635`) | Fixed `read_count` streams minimum (`compact ? 2 : 3`) and audited all `read_count` minimums | implemented-unverified | pending-hash | Empty-file & 20-empty-file archive tests across all profiles |
-| P1-04 | App 1 B10 (`codec.cpp`, `format.hpp`, `crypto.cpp`) | Enforced all reader limits on writer side before commit (`validate_index`, `ArchiveKeys::create`); named `max_sparse_ranges = 2^24` and `max_writer_name = 256` | implemented-unverified | pending-hash | Writer over-limit `limit_exceeded` tests + finish->open invariant |
-| P1-05 | App 6 B1 (`file.cpp`, `writer.cpp`, `create.cpp`) | Added `OutputFile::sync_and_close()`; verified synced temp archive in `before_commit` before final rename | implemented-unverified | pending-hash | Fault-injected verify failure + cancel-during-verify tests |
-| P1-06 | App 6 B5 (`extract.cpp`) | Added `ancestors_exist_and_safe()` probing every ancestor directory before leftover sweep and `resume`/`skip` probes | implemented-unverified | pending-hash | Junction (Windows) & symlink (POSIX) leftover-survival test |
-| P1-07 | App 4 B3–B4 (`container_split.cpp`) | Fixed Godot `.pck` integer-wrap OOB read (`pos > in.size() - 4`), v1/v2/v3 header & flag bit 1 semantics, simplified overlap check, TAR PAX size guard, regression seeds | implemented-unverified | pending-hash | Malformed `GDPC` unit test + `fuzz/regressions/transform/pck_*_oob.bin` |
+| P1-01 | App 3 B1 (`bzip2-rebuild`) | Restore 0.1.0 archive decoding (removed v1 cumulative block budget in `bzip2_rebuild.cpp`) | implemented-unverified | `14fec0c` | Unit test (40 × 2 KiB level-9 streams) + 0.1.0 reference archive |
+| P1-02 | App 3 B2–B5, App 4 B10 (Rebuilders) | Aligned forward & inverse budgets across `deflate`, `zstd`, `xz`, `lz4` (removed v1 cap), `brotli`, `lzma`; `limit_exceeded` on resource caps | implemented-unverified | `14fec0c` | Multi-stream round-trip regression tests per rebuilder |
+| P1-03 | App 1 B1 (`codec.cpp:635`) | Fixed `read_count` streams minimum (`compact ? 2 : 3`) and audited all `read_count` minimums | implemented-unverified | `14fec0c` | Empty-file & 20-empty-file archive tests across all profiles |
+| P1-04 | App 1 B10 (`codec.cpp`, `format.hpp`, `crypto.cpp`) | Enforced all reader limits on writer side before commit (`validate_index`, `ArchiveKeys::create`); named `max_sparse_ranges = 2^24` and `max_writer_name = 256` | implemented-unverified | `14fec0c` | Writer over-limit `limit_exceeded` tests + finish->open invariant |
+| P1-05 | App 6 B1 (`file.cpp`, `writer.cpp`, `create.cpp`) | Added `OutputFile::sync_and_close()`; verified synced temp archive in `before_commit` before final rename | implemented-unverified | `14fec0c` | Fault-injected verify failure + cancel-during-verify tests |
+| P1-06 | App 6 B5 (`extract.cpp`) | Added `ancestors_exist_and_safe()` probing every ancestor directory before leftover sweep and `resume`/`skip` probes | implemented-unverified | `14fec0c` | Junction (Windows) & symlink (POSIX) leftover-survival test |
+| P1-07 | App 4 B3–B4 (`container_split.cpp`) | Fixed Godot `.pck` integer-wrap OOB read (`pos > in.size() - 4`), v1/v2/v3 header & flag bit 1 semantics, simplified overlap check, TAR PAX size guard, regression seeds | implemented-unverified | `14fec0c` | Malformed `GDPC` unit test + `fuzz/regressions/transform/pck_*_oob.bin` |
 
 ---
 
@@ -31,18 +31,18 @@ Packer `0.2.2`.
 
 | ID | Area | Summary | Status | Commit | Guard / Verification |
 |---|---|---|---|---|---|
-| A1-01 | Part A §1a (`scan.cpp`, `CHANGELOG.md`) | Deduplicate POSIX `getpwuid_r`/`getgrgid_r` retry helper; document mid-scan cache semantics; accurately scope changelog; stress/TSan proof when Linux CI runs | open | — | 200-run stress loop + Linux TSan (pending CI authorization) |
-| A1-02 | Part A §1b, App 3 B6, App 5 B1 (`deflate_rebuild.cpp`) | Eliminate thread-count & race dependence of `zopfli_budget_` in `first_match` | open | — | Multi-entry Zopfli/libdeflate ZIP test across 1/2/8/16 threads × 50 |
-| A1-03 | Part A §1c (Deterministic deadlines) | Audit wall-clock checks in deterministic mode across rebuilders and optimizer; document work-limit rule | open | — | Deterministic deadline audit + D-0090 |
-| A1-04 | Part A §1d (Host identity & UUID) | Omit host identity (`uid`/`gid`/`owner`/`group`/xattrs/SD) in `--deterministic`; document `derive_uuid` inputs | open | — | Deterministic metadata-omission unit test + `format-v1.md` §3 |
-| A1-05 | Part A §1e (Sanitizers & cross-config CI) | Add Linux TSan/ASan/UBSan and `cross-config.ps1` jobs to `ci.yml`; enrich `test_stress.cpp` corpus | open | — | `ci.yml` + extended `test_stress.cpp` (runs pending CI) |
-| A2-01 | Part A §2 (`os.cpp:84-91`) | Fix non-template `if constexpr` in `errno_text` (breaks macOS/musl XSI `strerror_r`) | open | — | Overloaded `format_strerror` helpers (POSIX/macOS/musl clean) |
-| A2-02 | Part A §2 (macOS L-002 gaps) | Fix `_NSGetExecutablePath`, `mach_task_basic_info`, arch-independent BCJ test inputs, APFS filename/PATH_MAX tests; keep macOS build visible in CI | open | — | `testtool.cpp`, `system_info.cpp`, `test_filters.cpp`, `test_bcj2.cpp` |
-| A3-01 | Part A §3, App 6 A2–A3 (`scan.cpp`, `metadata.cpp`, `cli.cpp`) | Restore Linux xattrs (`lsetxattr`), `--no-security` controls `capture_xattrs`, dynamic `ERANGE` buffers + reported errors | open | — | Linux xattr round-trip & `--no-security` tests |
-| A3-02 | Part A §3 (Static Linux CLI) | Switch `linux-static-core` CI/release build to musl `-static-pie` + Linux hardening check; fix `docs/build.md` glibc note | open | — | `CMakePresets.json`, `scripts/verify-hardening.sh`, `ci.yml`, `release.yml` |
-| A3-03 | Part A §3, App 6 B6, App 1 B9 (`metadata.cpp`, `file.cpp`) | Fix POSIX negative fractional timestamps, umask-respecting mode, parent dir `fsync` + `link()` fallback, POSIX backslash allowance | open | — | POSIX unit tests for negative `mtime_ns`, umask, `a\b` name |
-| A3-04 | Part A §3, App 6 E1 (`test_engine.cpp`) | Add POSIX pre-existing symlink extraction guard & links-created-last tests | open | — | POSIX symlink guard tests in `test_engine.cpp` |
-| A3-05 | Part A §3 (`password.cpp`) | Restore POSIX terminal echo on `SIGINT`/`SIGTERM` | open | — | Signal-safe termios restoration in `password.cpp` |
+| A1-01 | Part A §1a (`scan.cpp`, `CHANGELOG.md`) | Deduplicated POSIX `getpwuid_r`/`getgrgid_r` retry template `lookup_posix_id_name`; documented per-scan cache semantics; changelog update in Step 6 | implemented-unverified | pending-hash | 200-run stress loop + Linux TSan (pending CI authorization) |
+| A1-02 | Part A §1b, App 3 B6, App 5 B1 (`deflate_rebuild.cpp`) | Made `first_match` Zopfli evaluation strictly sequential in index order on coordinating thread; replaced per-batch `std::async` with persistent `BatchPool` | implemented-unverified | pending-hash | Multi-entry Zopfli/libdeflate ZIP test across 1/2/8/16 threads × 50 |
+| A1-03 | Part A §1c (Deterministic deadlines) | Audited all wall-clock checks in transforms & optimizer (all gated on `!deterministic`); cleared `item_deadline_seconds` in `derive_uuid` | implemented-unverified | pending-hash | Deterministic deadline audit + D-0090 |
+| A1-04 | Part A §1d (Host identity & UUID) | Omitted host identity (`uid`/`gid`/`owner`/`group`/xattrs/SD) alongside timestamps in `--deterministic` (`create.cpp`); documented note | implemented-unverified | pending-hash | Deterministic metadata-omission unit test + `format-v1.md` §3 |
+| A1-05 | Part A §1e (Sanitizers & cross-config CI) | Added `linux-asan-ubsan`, `linux-tsan`, `linux-fuzz` presets & `PackerToolchain.cmake` sanitizer modes; CI wiring & stress corpus in Steps 6–7 | open | pending-hash | `ci.yml` + extended `test_stress.cpp` (runs pending CI) |
+| A2-01 | Part A §2 (`os.cpp:84-91`) | Replaced non-template `if constexpr` in `errno_text` with overloaded `format_strerror` helpers (POSIX/macOS/musl clean) | implemented-unverified | pending-hash | Overloaded `format_strerror` helpers |
+| A2-02 | Part A §2 (macOS L-002 gaps) | Implemented `_NSGetExecutablePath` (`testtool.cpp`), `mach_task_basic_info` (`system_info.cpp`), `synthetic_x86_pe` (`test_support.hpp` + BCJ/BCJ2/optimizer tests), APFS/PATH_MAX tests | implemented-unverified | pending-hash | `testtool.cpp`, `system_info.cpp`, `test_bcj2.cpp`, `test_filters.cpp`, `test_optimizer.cpp`, `test_stress.cpp`, `test_analyze.cpp`, `test_engine.cpp` |
+| A3-01 | Part A §3, App 6 A2–A3 (`scan.cpp`, `metadata.cpp`, `cli.cpp`) | Restored Linux xattrs via `lsetxattr` (`security.`/`trusted.` gated on `--restore-security`), wired `--no-security` to `capture_xattrs`, dynamic `ERANGE` buffers + reported errors/discrepancies | implemented-unverified | pending-hash | Linux xattr round-trip & `--no-security` tests |
+| A3-02 | Part A §3 (Static Linux CLI) | Added `linux-musl-static` (`-static-pie`, Full RELRO, NX) preset and `scripts/verify-hardening.sh`; CI/release & docs in Step 6 | implemented-unverified | pending-hash | `CMakePresets.json`, `scripts/verify-hardening.sh`, `ci.yml`, `release.yml` |
+| A3-03 | Part A §3, App 6 B6, App 1 B9 (`metadata.cpp`, `file.cpp`) | Fixed POSIX negative fractional timestamps (`ns_to_timespec`), umask-respecting mode (`current_umask`), parent dir `fsync` + `link()` fallback (`renameat2`/lstat+rename), POSIX backslash allowance | implemented-unverified | pending-hash | POSIX unit tests for negative `mtime_ns`, umask, `a\b` name |
+| A3-04 | Part A §3, App 6 E1 (`test_engine.cpp`) | Add POSIX pre-existing symlink extraction guard & links-created-last tests (in Step 7) | open | — | POSIX symlink guard tests in `test_engine.cpp` |
+| A3-05 | Part A §3 (`password.cpp`) | Added async-signal-safe `sigaction` (`SIGINT`/`SIGTERM`/`SIGHUP`, no `SA_RESTART`) restoring POSIX `termios` echo state | implemented-unverified | pending-hash | Signal-safe termios restoration in `password.cpp` |
 
 ---
 
@@ -66,7 +66,7 @@ Packer `0.2.2`.
 | P2-14 | App 2 A5, B2–B3 (`zpaq.cpp`) | Build reference COMP/HCOMP/PCOMP without full-size encoder allocation; exact pre-postprocessing bound; strict level-2/name/comment/no-SHA1 checks | open | — | ZPAQ strictness & allocation-bounded tests |
 | P2-15 | App 2 A6 (`brotli.cpp`) | Refuse Brotli dependencies ≥ `2^30` bytes on encode and decode | open | — | `2^30` span refusal test |
 | P2-16 | App 2 A7, B4–B6 (`pipeline.cpp`, `filters.cpp`, `kanzi.cpp`) | Run `check_params` in `resolve()` (mapped to `corrupt`); hex unknown-method ID; `xor-delta` `stride` `1..256`; Kanzi 15 zero padding bits check | open | — | Negative param, hex message, `xor-delta` stride 65..256, Kanzi bit-flip tests |
-| P2-17 | App 3 B7–B9 (`xz_rebuild.cpp`, `zstd_rebuild.cpp`, `jpeg_brunsli.cpp`, `bcj2.cpp`, `deflate_rebuild.cpp`) | Resource refusals return `limit_exceeded`; capped zstd inverse custom window against frame size; fixed deflate-rebuild applied note text | implemented-unverified | pending-hash | Error-code & window-cap unit tests |
+| P2-17 | App 3 B7–B9 (`xz_rebuild.cpp`, `zstd_rebuild.cpp`, `jpeg_brunsli.cpp`, `bcj2.cpp`, `deflate_rebuild.cpp`) | Resource refusals return `limit_exceeded`; capped zstd inverse custom window against frame size; fixed deflate-rebuild applied note text | implemented-unverified | `14fec0c` | Error-code & window-cap unit tests |
 
 ---
 

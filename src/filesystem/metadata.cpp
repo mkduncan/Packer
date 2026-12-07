@@ -14,8 +14,13 @@
 #else
 #include <cerrno>
 #include <fcntl.h>
+#include <fstream>
+#include <mutex>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/xattr.h>
+#endif
 #endif
 
 namespace packer::fs {
@@ -26,11 +31,13 @@ std::string invalid_component_reason(std::string_view n) {
     if (n == "." || n == "..")
         return "relative path component";
     for (unsigned char c : n) {
-        if (c == '/' || c == '\\')
+        if (c == '/')
             return "contains a path separator";
         if (c == 0)
             return "contains NUL";
 #if defined(_WIN32)
+        if (c == '\\')
+            return "contains a path separator";
         if (c < 0x20)
             return "contains a control character";
         if (c == ':')
@@ -188,6 +195,8 @@ std::vector<std::string> apply_metadata(const std::filesystem::path& p, const ar
     if ((policy.timestamps || policy.attributes) &&
         !SetFileInformationByHandle(f.h, FileBasicInfo, &bi, sizeof(bi)))
         diffs.push_back(last_error_message(p, "timestamps/attributes not restored on"));
+    if (!m.xattrs.empty() && (policy.attributes || policy.security))
+        diffs.push_back("extended attributes not restored (not supported on Windows)");
     return diffs;
 }
 
@@ -292,6 +301,55 @@ Status create_directory(const std::filesystem::path& p) {
 
 void remove_named_stream(const std::filesystem::path&, std::string_view) {}
 
+namespace {
+
+mode_t current_umask() {
+#if defined(__linux__)
+    // Reading /proc/self/status avoids calling umask(2), which mutates process-wide state.
+    std::ifstream status("/proc/self/status");
+    std::string line;
+    while (std::getline(status, line)) {
+        if (line.starts_with("Umask:")) {
+            std::size_t pos = 6;
+            while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t'))
+                ++pos;
+            unsigned val = 0;
+            bool any = false;
+            while (pos < line.size() && line[pos] >= '0' && line[pos] <= '7') {
+                val = (val << 3) | static_cast<unsigned>(line[pos] - '0');
+                any = true;
+                ++pos;
+            }
+            if (any)
+                return static_cast<mode_t>(val & 0777u);
+        }
+    }
+    return 0022;
+#else
+    static std::mutex mu;
+    std::lock_guard lock(mu);
+    const mode_t m = ::umask(0022);
+    ::umask(m);
+    return m;
+#endif
+}
+
+struct timespec ns_to_timespec(std::int64_t ns) noexcept {
+    // Floor division keeps tv_nsec in [0, 999'999'999] for pre-1970 fractional timestamps.
+    std::int64_t sec = ns / 1000000000LL;
+    std::int64_t rem = ns % 1000000000LL;
+    if (rem < 0) {
+        --sec;
+        rem += 1000000000LL;
+    }
+    struct timespec ts{};
+    ts.tv_sec = static_cast<time_t>(sec);
+    ts.tv_nsec = static_cast<long>(rem);
+    return ts;
+}
+
+} // namespace
+
 std::vector<std::string> apply_metadata(const std::filesystem::path& p, const archive::Metadata& m,
                                         archive::EntryType type, const RestorePolicy& policy) {
     std::vector<std::string> diffs;
@@ -301,23 +359,49 @@ std::vector<std::string> apply_metadata(const std::filesystem::path& p, const ar
                    m.gid ? static_cast<gid_t>(*m.gid) : static_cast<gid_t>(-1)) != 0)
             diffs.push_back("ownership not restored (requires privilege)");
     }
-    if (policy.attributes && m.posix_mode && !link) {
-        mode_t mode = static_cast<mode_t>(*m.posix_mode & (policy.special_bits ? 07777 : 0777));
-        if (chmod(p.c_str(), mode) != 0)
-            diffs.push_back("permissions not restored");
+    if (policy.attributes && !link) {
+        const mode_t mask = current_umask();
+        if (m.posix_mode) {
+            mode_t mode = static_cast<mode_t>(*m.posix_mode & (policy.special_bits ? 07777 : 0777));
+            if (!policy.security)
+                mode &= static_cast<mode_t>(~mask);
+            if (chmod(p.c_str(), mode) != 0)
+                diffs.push_back("permissions not restored");
+        } else if (type == archive::EntryType::file) {
+            // Regular files are created from 0600 temp files; apply default umask when no mode was recorded.
+            const mode_t mode = static_cast<mode_t>(0666 & ~mask);
+            if (chmod(p.c_str(), mode) != 0)
+                diffs.push_back("default permissions not applied");
+        }
+    }
+    if (!m.xattrs.empty() && !link) {
+#if defined(__linux__)
+        for (const auto& [name, value] : m.xattrs) {
+            const bool privileged = name.starts_with("security.") || name.starts_with("trusted.");
+            if (privileged && !policy.security) {
+                diffs.push_back("extended attribute '" + name + "' not restored (use --restore-security)");
+                continue;
+            }
+            if (!privileged && !policy.attributes)
+                continue;
+            const void* ptr = value.empty() ? static_cast<const void*>("") : value.data();
+            if (::lsetxattr(p.c_str(), name.c_str(), ptr, value.size(), 0) != 0)
+                diffs.push_back(
+                    os::last_error("extended attribute '" + name + "' not restored on", p).error().message);
+        }
+#else
+        if (policy.attributes || policy.security)
+            diffs.push_back("extended attributes not restored (not supported on this platform)");
+#endif
     }
     if (policy.timestamps && (m.mtime_ns || m.atime_ns)) {
         struct timespec ts[2];
         ts[0].tv_nsec = UTIME_OMIT;
         ts[1].tv_nsec = UTIME_OMIT;
-        if (m.atime_ns) {
-            ts[0].tv_sec = static_cast<time_t>(*m.atime_ns / 1000000000);
-            ts[0].tv_nsec = static_cast<long>(*m.atime_ns % 1000000000);
-        }
-        if (m.mtime_ns) {
-            ts[1].tv_sec = static_cast<time_t>(*m.mtime_ns / 1000000000);
-            ts[1].tv_nsec = static_cast<long>(*m.mtime_ns % 1000000000);
-        }
+        if (m.atime_ns)
+            ts[0] = ns_to_timespec(*m.atime_ns);
+        if (m.mtime_ns)
+            ts[1] = ns_to_timespec(*m.mtime_ns);
         if (utimensat(AT_FDCWD, p.c_str(), ts, link ? AT_SYMLINK_NOFOLLOW : 0) != 0)
             diffs.push_back("timestamps not restored");
     }

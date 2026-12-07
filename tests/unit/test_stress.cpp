@@ -156,7 +156,12 @@ TEST(Stress, ConcurrentJobsOnManyThreadsAgreeWithOneThread) {
 // path, so the run time grows with the square of the depth.
 TEST(Stress, DeeplyNestedDirectoriesAreArchivedAndRestored) {
     TempDir t;
+#if defined(__APPLE__)
+    // APFS enforces PATH_MAX = 1024 bytes; 400 nested directories fit below it.
+    constexpr int kDepth = 400;
+#else
     constexpr int kDepth = 1200;
+#endif
 #if defined(_WIN32)
     const auto mkdir = [](const stdfs::path& p) {
         return CreateDirectoryW(fs::to_native_long_path(p).c_str(), nullptr) != 0;

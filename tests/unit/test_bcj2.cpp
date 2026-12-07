@@ -9,6 +9,7 @@
 #include "engine/selftest.hpp"
 #include "registry/method_ids.hpp"
 #include "registry/registry.hpp"
+#include "test_support.hpp"
 #include "transforms/transforms.hpp"
 
 #include <filesystem>
@@ -75,7 +76,7 @@ TEST(Bcj2, IsRegisteredAsAStableTransform) {
 }
 
 TEST(Bcj2, ExecutableIsSplitIntoFourStreamsAndRebuiltExactly) {
-    const Bytes exe = read_file(PACKER_TEST_EXE);
+    const Bytes exe = testsupport::synthetic_x86_pe(1200u << 10);
     ASSERT_GT(exe.size(), 1u << 20);
     auto out = tf().forward(exe, {});
     ASSERT_TRUE(out) << out.error().message;
@@ -203,10 +204,8 @@ TEST(Bcj2, MaximumAppliesItToExecutablesAndBalancedDoesNot) {
 
     TempDir t;
     stdfs::create_directories(t / "in");
-    // The first 512 KiB of an executable keep its PE header.
-    const Bytes exe = read_file(PACKER_TEST_EXE);
-    ASSERT_GT(exe.size(), 512u << 10);
-    write_file(t / "in/prog.exe", ByteSpan(exe).first(512u << 10));
+    const Bytes exe = testsupport::synthetic_x86_pe(512u << 10);
+    write_file(t / "in/prog.exe", exe);
     for (const char* name : {"Maximum", "Balanced"}) {
         engine::CreateOptions o;
         o.inputs = {t / "in"};

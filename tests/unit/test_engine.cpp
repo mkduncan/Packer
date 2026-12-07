@@ -322,6 +322,7 @@ TEST(Engine, UnsafeNamesAreRejectedOrMappedNeverEscape) {
     craft(t / "x.pkra", {{"..", 0, archive::EntryType::file, "dotdot"},
                          {"a/b", 0, archive::EntryType::file, "slash"},
                          {"a\\b", 0, archive::EntryType::file, "backslash"},
+                         {"a_b", 0, archive::EntryType::file, "under"},
 #if defined(_WIN32)
                          {"CON", 0, archive::EntryType::file, "device"},
                          {"x:stream", 0, archive::EntryType::file, "ads"},
@@ -339,15 +340,22 @@ TEST(Engine, UnsafeNamesAreRejectedOrMappedNeverEscape) {
     EXPECT_TRUE(contains(x->failures, "relative path component"));
     EXPECT_TRUE(contains(x->failures, "path separator"));
     EXPECT_EQ(get(t / "out/ok.txt"), "fine");
+    EXPECT_EQ(get(t / "out/a_b"), "under");
     // Nothing was written outside the destination.
     EXPECT_FALSE(stdfs::exists(t.path() / "dotdot"));
     std::size_t n = 0;
     for (auto& e : stdfs::recursive_directory_iterator(t / "out"))
         n += e.is_regular_file();
-    EXPECT_EQ(n, 1u);
+#if defined(_WIN32)
+    EXPECT_EQ(n, 2u);
+#else
+    // On POSIX, backslash is a valid ordinary filename character.
+    EXPECT_EQ(get(t / "out/a\\b"), "backslash");
+    EXPECT_EQ(n, 3u);
+#endif
 
-    // Mapping can itself create collisions ("a/b" and "a\b" both become
-    // "a_b"); they are detected and resolved by the collision policy.
+    // Mapping can itself create collisions ("a/b" maps to "a_b", colliding
+    // with existing "a_b"); they are detected and resolved by collision policy.
     o.names = NamePolicy::map;
     o.destination = t / "mapped";
     x = unpack(o);
@@ -360,11 +368,15 @@ TEST(Engine, UnsafeNamesAreRejectedOrMappedNeverEscape) {
     EXPECT_TRUE(x->ok());
     EXPECT_EQ(get(t / "mapped-renamed/__"), "dotdot");
     EXPECT_EQ(get(t / "mapped-renamed/a_b"), "slash");
-    EXPECT_EQ(get(t / "mapped-renamed/a_b (2)"), "backslash");
     EXPECT_TRUE(contains(x->warnings, "renamed to"));
 #if defined(_WIN32)
+    EXPECT_EQ(get(t / "mapped-renamed/a_b (2)"), "backslash");
+    EXPECT_EQ(get(t / "mapped-renamed/a_b (3)"), "under");
     EXPECT_EQ(get(t / "mapped-renamed/CON_"), "device");
     EXPECT_EQ(get(t / "mapped-renamed/x_stream"), "ads");
+#else
+    EXPECT_EQ(get(t / "mapped-renamed/a\\b"), "backslash");
+    EXPECT_EQ(get(t / "mapped-renamed/a_b (2)"), "under");
 #endif
 }
 
@@ -472,7 +484,7 @@ TEST(Engine, CaseCollisionsAreDetected) {
     ASSERT_TRUE(x);
     EXPECT_TRUE(x->ok());
     EXPECT_EQ(get(t / "renamed/exact (2)"), "2");
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
     EXPECT_EQ(get(t / "renamed/name (2).txt"), "lower");
 #endif
 }

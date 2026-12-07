@@ -2,7 +2,9 @@
 // records, duplicate groups, exact and sampled estimates checked against
 // real archives, profile comparison, and target feasibility.
 #include "archive/reader.hpp"
+#include "archive/writer.hpp"
 #include "config/profile.hpp"
+#include "core/hash.hpp"
 #include "engine/analyze.hpp"
 #include "engine/create.hpp"
 #include "engine/inspect.hpp"
@@ -167,6 +169,34 @@ TEST(Analyze, ReportOfLegacyEncodedContentIsValidJson) {
 // as display text.
 TEST(Analyze, ReportOfNamesThatAreNotUnicodeIsValidJson) {
     TempDir t;
+#if defined(__APPLE__)
+    // APFS refuses to create non-UTF-8 filenames on disk (EILSEQ); test display-UTF-8
+    // sanitization through an archive holding raw_bytes entries and an exclude pattern.
+    const auto in = t / "in";
+    put(in / "b.txt", text(5000, 3));
+    const auto archive = t / "bad.pkra";
+    {
+        auto w = archive::ArchiveWriter::create(archive, {.overwrite = true});
+        ASSERT_TRUE(w) << w.error().message;
+        archive::StreamDesc st;
+        st.size = 0;
+        w->index().streams.push_back(st);
+        archive::Entry e;
+        e.name = "\xe9-a.txt";
+        e.name_encoding = archive::NameEncoding::raw_bytes;
+        e.type = archive::EntryType::file;
+        e.stream = 0;
+        e.digest = Blake3::hash({});
+        w->index().entries.push_back(std::move(e));
+        ASSERT_TRUE(w->finish());
+    }
+    auto reader = archive::ArchiveReader::open(archive);
+    ASSERT_TRUE(reader) << reader.error().message;
+    const ArchiveSummary s = summarize(*reader);
+    std::string report;
+    EXPECT_NO_THROW(report = summary_to_json(s));
+    EXPECT_NE(report.find("\xef\xbf\xbd-a.txt"), std::string::npos);
+#else
 #if defined(_WIN32)
     const std::wstring bad(1, static_cast<wchar_t>(0xD800));
     const std::string bad_pattern = "\xed\xa0\x80x*";
@@ -203,6 +233,7 @@ TEST(Analyze, ReportOfNamesThatAreNotUnicodeIsValidJson) {
     const ArchiveSummary s = summarize(*reader);
     EXPECT_TRUE(s.path.ends_with("\xef\xbf\xbd.pkra")) << s.path;
     EXPECT_NO_THROW(report = summary_to_json(s));
+#endif
 }
 
 TEST(Analyze, FullyCompressedInputsGiveAnExactEstimate) {

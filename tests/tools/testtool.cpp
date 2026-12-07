@@ -50,6 +50,9 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 namespace stdfs = std::filesystem;
@@ -430,6 +433,15 @@ Bytes own_executable() {
     wchar_t buf[32768];
     const DWORD n = GetModuleFileNameW(nullptr, buf, 32768);
     stdfs::path self(std::wstring(buf, n));
+#elif defined(__APPLE__)
+    std::uint32_t cap = 4096;
+    std::string buf(cap, '\0');
+    if (_NSGetExecutablePath(buf.data(), &cap) != 0) {
+        buf.resize(cap);
+        if (_NSGetExecutablePath(buf.data(), &cap) != 0)
+            die("cannot locate own executable");
+    }
+    stdfs::path self = stdfs::canonical(stdfs::path(buf.c_str()));
 #else
     stdfs::path self = stdfs::read_symlink("/proc/self/exe");
 #endif

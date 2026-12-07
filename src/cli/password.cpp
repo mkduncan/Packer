@@ -7,6 +7,8 @@
 #include <io.h>
 #include <windows.h>
 #else
+#include <cerrno>
+#include <csignal>
 #include <termios.h>
 #include <unistd.h>
 #endif
@@ -38,6 +40,23 @@ int read_byte(char& c) {
 #endif
 }
 
+#if !defined(_WIN32)
+volatile sig_atomic_t g_tty_active = 0;
+volatile sig_atomic_t g_tty_signal = 0;
+termios g_saved_termios{};
+
+void restore_tty_on_signal(int sig) {
+    if (g_tty_active) {
+        ::tcsetattr(STDIN_FILENO, TCSANOW, &g_saved_termios);
+        g_tty_active = 0;
+        const char nl = '\n';
+        const auto ignored = ::write(STDERR_FILENO, &nl, 1);
+        (void)ignored;
+    }
+    g_tty_signal = sig;
+}
+#endif
+
 // One line of standard input, unbuffered so no copy stays behind in a
 // stream buffer; a trailing CR is dropped.
 Result<archive::SecretBytes> read_line() {
@@ -45,8 +64,13 @@ Result<archive::SecretBytes> read_line() {
     std::size_t n = 0;
     for (char c = 0;;) {
         const int got = read_byte(c);
-        if (got < 0)
+        if (got < 0) {
+#if !defined(_WIN32)
+            if (errno == EINTR)
+                return make_error(ErrorCode::cancelled, "cancelled");
+#endif
             return make_error(ErrorCode::io, "cannot read the password from standard input");
+        }
         if (got == 0 || c == '\n')
             break;
         if (n == kMaxPassword + 1)
@@ -104,13 +128,36 @@ Result<archive::SecretBytes> read_console_password(std::string_view prompt) {
     termios old{};
     if (!isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &old) != 0)
         return std::unexpected(no_console());
+    g_saved_termios = old;
+    g_tty_signal = 0;
+    struct sigaction sa{};
+    sa.sa_handler = restore_tty_on_signal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0; // no SA_RESTART so read() returns EINTR cleanly on interrupt
+    struct sigaction prev_int{}, prev_term{}, prev_hup{};
+    const bool has_int = ::sigaction(SIGINT, &sa, &prev_int) == 0;
+    const bool has_term = ::sigaction(SIGTERM, &sa, &prev_term) == 0;
+    const bool has_hup = ::sigaction(SIGHUP, &sa, &prev_hup) == 0;
     say(prompt);
     termios quiet = old;
     quiet.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+    g_tty_active = 1;
     tcsetattr(STDIN_FILENO, TCSAFLUSH, &quiet);
     auto pw = read_line();
-    tcsetattr(STDIN_FILENO, TCSAFLUSH, &old);
-    say("\n");
+    const bool was_active = g_tty_active != 0;
+    g_tty_active = 0;
+    if (was_active) {
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &old);
+        say("\n");
+    }
+    if (has_int)
+        ::sigaction(SIGINT, &prev_int, nullptr);
+    if (has_term)
+        ::sigaction(SIGTERM, &prev_term, nullptr);
+    if (has_hup)
+        ::sigaction(SIGHUP, &prev_hup, nullptr);
+    if (g_tty_signal != 0)
+        return make_error(ErrorCode::cancelled, "cancelled");
     return pw;
 #endif
 }

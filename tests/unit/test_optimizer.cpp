@@ -9,6 +9,7 @@
 #include "engine/policy.hpp"
 #include "engine/report_json.hpp"
 #include "registry/registry.hpp"
+#include "test_support.hpp"
 
 #include <atomic>
 #include <filesystem>
@@ -761,8 +762,7 @@ TEST(Optimizer, EnabledFiltersComeFromTheProfile) {
 }
 
 TEST(Optimizer, BranchFilterIsChosenForIdentifiedMachineCode) {
-    Bytes raw = read_file(PACKER_TEST_EXE);
-    raw.resize(std::min<std::size_t>(raw.size(), 3u << 20));
+    Bytes raw = testsupport::synthetic_x86_pe(1u << 20);
     BlockHint h = lane("executable");
     h.formats["pe"] = raw.size();
     h.filters["bcj-x86"] = raw.size();
@@ -833,7 +833,7 @@ TEST(Optimizer, UnhelpfulFiltersAreRejectedAndRecorded) {
 
 TEST(Optimizer, FilterChainsRoundTripThroughArchives) {
     TempDir t;
-    Bytes exe = read_file(PACKER_TEST_EXE);
+    Bytes exe = testsupport::synthetic_x86_pe(1u << 20);
     put(t / "in/tool.exe", exe);
     put(t / "in/counters.bin", integer_series(400000, 14));
     auto c = create(smallest(), {t / "in"}, t / "x.pkra", 0, true);

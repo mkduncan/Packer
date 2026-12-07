@@ -22,6 +22,10 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <linux/fs.h>
+#include <sys/syscall.h>
+#endif
 #endif
 
 namespace packer::fs {
@@ -418,12 +422,48 @@ Status OutputFile::commit(bool overwrite, bool durable) {
         return os::last_error("cannot move into place", final_);
 #else
     if (!overwrite) {
-        // link() fails atomically if the target exists.
-        if (::link(temp_.c_str(), final_.c_str()) != 0)
-            return os::last_error("cannot move into place", final_);
-        ::unlink(temp_.c_str());
+        // link() fails atomically with EEXIST if the target exists; fall back
+        // cleanly on filesystems that forbid hard links (e.g. FAT/exFAT/FUSE).
+        if (::link(temp_.c_str(), final_.c_str()) == 0) {
+            ::unlink(temp_.c_str());
+        } else {
+            const int le = errno;
+            if (le == EPERM || le == ENOTSUP || le == EOPNOTSUPP || le == EXDEV) {
+                bool moved = false;
+#if defined(__linux__) && defined(SYS_renameat2) && defined(RENAME_NOREPLACE)
+                if (::syscall(SYS_renameat2, AT_FDCWD, temp_.c_str(), AT_FDCWD, final_.c_str(),
+                              static_cast<unsigned>(RENAME_NOREPLACE)) == 0) {
+                    moved = true;
+                } else if (errno == EEXIST) {
+                    return os::last_error("cannot move into place", final_);
+                }
+#endif
+                if (!moved) {
+                    struct stat st{};
+                    if (::lstat(final_.c_str(), &st) == 0)
+                        return make_error(ErrorCode::already_exists, "cannot move into place '" +
+                                                                         os::display(final_) +
+                                                                         "': target already exists");
+                    if (::rename(temp_.c_str(), final_.c_str()) != 0)
+                        return os::last_error("cannot move into place", final_);
+                }
+            } else {
+                errno = le;
+                return os::last_error("cannot move into place", final_);
+            }
+        }
     } else if (::rename(temp_.c_str(), final_.c_str()) != 0) {
         return os::last_error("cannot move into place", final_);
+    }
+    if (durable) {
+        // Flush parent directory entry so the rename survives power loss.
+        const std::filesystem::path dir =
+            final_.has_parent_path() ? final_.parent_path() : std::filesystem::path(".");
+        const int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dfd >= 0) {
+            (void)::fsync(dfd);
+            ::close(dfd);
+        }
     }
 #endif
     committed_ = true;

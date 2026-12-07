@@ -8,7 +8,6 @@
 #include <cerrno>
 #include <cstring>
 #include <string.h>
-#include <type_traits>
 #endif
 
 namespace packer::fs::os {
@@ -81,13 +80,17 @@ std::uint64_t unix_ns_to_filetime(std::int64_t ns) noexcept {
 }
 #else
 namespace {
+// Overload resolution selects the GNU (`char*`) or XSI (`int`) `strerror_r`
+// form without instantiating the unused branch on macOS or musl.
+[[maybe_unused]] std::string format_strerror(const char* r, const char*, int e) {
+    return r ? std::string(r) : "error " + std::to_string(e);
+}
+[[maybe_unused]] std::string format_strerror(int r, const char* buf, int e) {
+    return r == 0 ? std::string(buf) : "error " + std::to_string(e);
+}
 std::string errno_text(int e) {
     char buf[256]{};
-    const auto r = ::strerror_r(e, buf, sizeof(buf));
-    if constexpr (std::is_pointer_v<decltype(r)>)
-        return r ? std::string(r) : "error " + std::to_string(e);
-    else
-        return r == 0 ? std::string(buf) : "error " + std::to_string(e);
+    return format_strerror(::strerror_r(e, buf, sizeof(buf)), buf, e);
 }
 } // namespace
 

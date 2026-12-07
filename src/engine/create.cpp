@@ -1222,6 +1222,7 @@ std::array<std::uint8_t, 16> derive_uuid(const fs::ScanResult& scan, const confi
     // selection and stay too.
     shaping.resources.max_threads = 0;
     shaping.resources.max_temp_storage_mib = 0;
+    shaping.resources.item_deadline_seconds = 0;
     shaping.optimization.max_concurrent_candidates = 1;
     shaping.optimization.candidate_deadline_ms = 0;
     shaping.optimization.time_budget_seconds = 0;
@@ -1327,26 +1328,38 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     cfg.progress = &pr;
     rep.objective = std::string(config::objective_name(opt.objective)) + ": " + objective_formula(cfg);
     rep.target_ratio = opt.target_archive_ratio;
-    if (o.deterministic && (opt.time_budget_seconds || opt.candidate_deadline_ms))
+    if (o.deterministic &&
+        (opt.time_budget_seconds || opt.candidate_deadline_ms || o.profile.resources.item_deadline_seconds))
         rep.notes.push_back(
-            "deterministic mode: the soft time budget and the candidate deadline do not limit "
-            "candidate evaluation (selection must not depend on timing)");
+            "deterministic mode: wall-clock limits (soft time budget, candidate deadline, and per-item "
+            "deadline) do not limit candidate evaluation so selection never depends on timing");
     WriterOptions wo;
     wo.overwrite = o.overwrite;
     wo.redundant_index = o.profile.verification.redundant_index;
     wo.deterministic = o.deterministic;
     if (o.deterministic) {
-        // D-0088: omit filesystem timestamps (optional Format 1.0/1.1 metadata
-        // records) so identical input bytes, paths, and options produce
-        // byte-identical archives regardless of mtime/btime/atime or checkout time.
+        // D-0088 / D-0090: omit host-dependent metadata (timestamps, ownership,
+        // security descriptors, and extended attributes — all optional Format
+        // 1.0/1.1 records) so identical input bytes, paths, and options produce
+        // byte-identical archives across hosts, accounts, and checkout times.
         for (auto& se : scan.entries) {
             se.entry.meta.mtime_ns.reset();
             se.entry.meta.btime_ns.reset();
             se.entry.meta.atime_ns.reset();
+            se.entry.meta.uid.reset();
+            se.entry.meta.gid.reset();
+            se.entry.meta.owner.reset();
+            se.entry.meta.group.reset();
+            se.entry.meta.security_descriptor.reset();
+            se.entry.meta.xattrs.clear();
         }
         if (o.scan.capture_atime)
             rep.notes.push_back("deterministic mode: filesystem timestamps (mtime, btime, atime) are "
                                 "omitted so archive bytes do not depend on host clock or checkout times");
+        if (o.scan.capture_ownership || o.scan.capture_security || o.scan.capture_xattrs)
+            rep.notes.push_back("deterministic mode: host identity metadata (uid, gid, owner, group, "
+                                "security descriptors, and extended attributes) is omitted for "
+                                "cross-host reproducibility");
         wo.uuid = derive_uuid(scan, o.profile);
     }
     wo.encryption = o.encryption;

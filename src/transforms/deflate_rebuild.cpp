@@ -16,14 +16,16 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <format>
 #include <functional>
-#include <future>
 #include <libdeflate.h>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <thread>
 #include <zlib.h>
 #include <zopfli/deflate.h>
 
@@ -303,10 +305,106 @@ std::uint32_t le32(ByteSpan b, std::size_t at) {
     return le16(b, at) | (le16(b, at + 2) << 16);
 }
 
+// Persistent worker pool reused across candidate batches within one Finder run,
+// avoiding per-batch OS thread creation from std::async.
+class BatchPool {
+public:
+    explicit BatchPool(unsigned threads) : max_workers_(threads > 1 ? std::min(threads - 1, 16u) : 0u) {}
+    ~BatchPool() {
+        {
+            std::lock_guard lock(mu_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        for (auto& t : workers_)
+            if (t.joinable())
+                t.join();
+    }
+    BatchPool(const BatchPool&) = delete;
+    BatchPool& operator=(const BatchPool&) = delete;
+
+    // Runs fn(0)..fn(count-1), executing k=0 on the calling thread and k=1..count-1
+    // across the pool, returning once every task in the batch has finished.
+    void run(std::size_t count, const std::function<void(std::size_t)>& fn) {
+        if (count <= 1 || max_workers_ == 0) {
+            for (std::size_t k = 0; k < count; ++k)
+                fn(k);
+            return;
+        }
+        ensure_started();
+        {
+            std::lock_guard lock(mu_);
+            fn_ = &fn;
+            next_.store(1, std::memory_order_relaxed);
+            total_ = count;
+            active_ = workers_.size();
+            ++generation_;
+        }
+        cv_.notify_all();
+        fn(0);
+        // Help drain remaining items if count > workers_.size() + 1.
+        for (;;) {
+            const std::size_t k = next_.fetch_add(1, std::memory_order_relaxed);
+            if (k >= count)
+                break;
+            fn(k);
+        }
+        std::unique_lock lock(mu_);
+        done_cv_.wait(lock, [&] { return active_ == 0; });
+        fn_ = nullptr;
+    }
+
+private:
+    void ensure_started() {
+        if (!workers_.empty() || max_workers_ == 0)
+            return;
+        workers_.reserve(max_workers_);
+        for (unsigned w = 0; w < max_workers_; ++w) {
+            workers_.emplace_back([this] {
+                std::uint64_t seen = 0;
+                for (;;) {
+                    const std::function<void(std::size_t)>* fn = nullptr;
+                    std::size_t total = 0;
+                    {
+                        std::unique_lock lock(mu_);
+                        cv_.wait(lock, [&] { return stop_ || generation_ != seen; });
+                        if (stop_)
+                            return;
+                        seen = generation_;
+                        fn = fn_;
+                        total = total_;
+                    }
+                    for (;;) {
+                        const std::size_t k = next_.fetch_add(1, std::memory_order_relaxed);
+                        if (k >= total)
+                            break;
+                        (*fn)(k);
+                    }
+                    std::lock_guard lock(mu_);
+                    if (--active_ == 0)
+                        done_cv_.notify_one();
+                }
+            });
+        }
+    }
+
+    unsigned max_workers_ = 0;
+    std::vector<std::thread> workers_;
+    std::mutex mu_;
+    std::condition_variable cv_;
+    std::condition_variable done_cv_;
+    bool stop_ = false;
+    std::uint64_t generation_ = 0;
+    std::size_t total_ = 0;
+    std::size_t active_ = 0;
+    std::atomic<std::size_t> next_{0};
+    const std::function<void(std::size_t)>* fn_ = nullptr;
+};
+
 class Finder {
 public:
     Finder(ByteSpan in, const TransformContext& ctx)
-        : in_(in), ctx_(ctx), threads_(std::max(1u, ctx.threads)) {
+        : in_(in), ctx_(ctx), threads_(std::max(1u, ctx.threads)), pool_(threads_) {
         budget_ =
             ctx.max_expansion > in.size() ? ctx.max_expansion - in.size() : (ctx.max_expansion ? 0 : ~0ull);
     }
@@ -387,65 +485,75 @@ private:
     }
 
     // The first settings in `order` that reproduce `body`. The most likely
-    // (the previous stream's, or the header's hint) is tried alone; the rest
-    // run `threads_` at a time, and a try stops once an earlier one in the
-    // order has matched, so the result is that of trying them one by one.
-    std::optional<ZParams> first_match(const std::vector<ZParams>& order, ByteSpan inflated,
-                                       ByteSpan body) const {
+    // (the previous stream's, or the header's hint) is tried alone; remaining
+    // non-Zopfli candidates run `threads_` at a time with earliest-index tie
+    // breaking, and Zopfli candidates run sequentially on the coordinating
+    // thread in strict index order so `zopfli_budget_` draws are identical at
+    // every thread count.
+    std::optional<ZParams> first_match(const std::vector<ZParams>& order, ByteSpan inflated, ByteSpan body) {
         if (order.empty() || ctx_.expired())
             return std::nullopt;
-        auto allow_candidate = [&](const ZParams& p) -> bool {
+        auto allow_non_zopfli = [&](const ZParams& p) -> bool {
             if (p.strategy == 0x10 && p.level >= 10 && inflated.size() > (64u << 10) && ctx_.deadline &&
                 std::chrono::steady_clock::now() + std::chrono::milliseconds(1500) >= *ctx_.deadline)
                 return false;
-            if (p.strategy < 0x20)
-                return true;
+            return true;
+        };
+        auto try_zopfli = [&](const ZParams& p) -> bool {
             if (inflated.size() > kMaxZopfliTotal - zopfli_matched_bytes_)
                 return false;
-            if (ctx_.deadline) {
-                if (std::chrono::steady_clock::now() + std::chrono::seconds(3) >= *ctx_.deadline)
-                    return false;
-            }
-            std::uint64_t cur = zopfli_budget_.load(std::memory_order_relaxed);
-            while (cur >= inflated.size()) {
-                if (zopfli_budget_.compare_exchange_weak(cur, cur - inflated.size(),
-                                                         std::memory_order_relaxed))
-                    return true;
-            }
-            return false;
+            if (ctx_.deadline && std::chrono::steady_clock::now() + std::chrono::seconds(3) >= *ctx_.deadline)
+                return false;
+            if (zopfli_budget_ < inflated.size())
+                return false;
+            zopfli_budget_ -= inflated.size();
+            return reproduces(inflated, body, p, [&] { return ctx_.expired(); });
         };
-        if (allow_candidate(order[0])) {
+        if (order[0].strategy >= 0x20) {
+            if (try_zopfli(order[0]))
+                return order[0];
+        } else if (allow_non_zopfli(order[0])) {
             if (reproduces(inflated, body, order[0], [&] { return ctx_.expired(); }))
                 return order[0];
         }
-        std::atomic<std::size_t> found = order.size();
-        for (std::size_t next = 1; next < order.size() && found == order.size();) {
+        for (std::size_t idx = 1; idx < order.size();) {
             if (ctx_.expired())
                 return std::nullopt;
-            const std::size_t n = std::min<std::size_t>(threads_, order.size() - next);
-            auto run = [&, next](std::size_t k) {
-                const std::size_t i = next + k;
-                if (!allow_candidate(order[i]))
-                    return;
-                const bool ok =
-                    reproduces(inflated, body, order[i], [&] { return found < i || ctx_.expired(); });
-                if (!ok)
-                    return;
-                std::size_t f = found;
-                while (i < f && !found.compare_exchange_weak(f, i)) {
-                }
-            };
-            std::vector<std::future<void>> others;
-            for (std::size_t k = 1; k < n; ++k)
-                others.push_back(std::async(std::launch::async, run, k));
-            run(0);
-            for (auto& f : others)
-                f.get();
-            next += n;
+            if (order[idx].strategy >= 0x20) {
+                if (try_zopfli(order[idx]))
+                    return order[idx];
+                ++idx;
+                continue;
+            }
+            // Contiguous run of non-Zopfli candidates: safe to evaluate in parallel
+            // without touching zopfli_budget_, picking the lowest matching index.
+            std::size_t run_end = idx + 1;
+            while (run_end < order.size() && order[run_end].strategy < 0x20)
+                ++run_end;
+            std::atomic<std::size_t> found = order.size();
+            for (std::size_t next = idx; next < run_end && found == order.size();) {
+                if (ctx_.expired())
+                    return std::nullopt;
+                const std::size_t n = std::min<std::size_t>(threads_, run_end - next);
+                pool_.run(n, [&](std::size_t k) {
+                    const std::size_t i = next + k;
+                    if (!allow_non_zopfli(order[i]))
+                        return;
+                    const bool ok =
+                        reproduces(inflated, body, order[i], [&] { return found < i || ctx_.expired(); });
+                    if (!ok)
+                        return;
+                    std::size_t f = found;
+                    while (i < f && !found.compare_exchange_weak(f, i)) {
+                    }
+                });
+                next += n;
+            }
+            if (found != order.size())
+                return ctx_.expired() ? std::nullopt : std::optional<ZParams>(order[found]);
+            idx = run_end;
         }
-        if (found == order.size() || ctx_.expired())
-            return std::nullopt;
-        return order[found];
+        return std::nullopt;
     }
 
     bool full() const { return streams.size() >= kMaxStreams; }
@@ -639,9 +747,10 @@ private:
     ByteSpan in_;
     const TransformContext& ctx_;
     unsigned threads_;
+    BatchPool pool_;
     std::uint64_t budget_ = 0;
     std::uint64_t zopfli_matched_bytes_ = 0;
-    mutable std::atomic<std::uint64_t> zopfli_budget_{256u << 10};
+    std::uint64_t zopfli_budget_ = 256u << 10;
     std::size_t table_bytes_ = 8;
     std::optional<ZParams> last_;
     std::vector<Range> covered_, pending_;

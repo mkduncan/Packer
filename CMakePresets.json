@@ -124,6 +124,20 @@
       }
     },
     {
+      "name": "linux-musl-static",
+      "displayName": "Linux x86-64 static PIE CLI (musl toolchain)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "x86_64-linux-musl-gcc",
+        "CMAKE_CXX_COMPILER": "x86_64-linux-musl-g++",
+        "PACKER_BUILD_GUI": "OFF",
+        "CMAKE_C_FLAGS": "-fPIE",
+        "CMAKE_CXX_FLAGS": "-fPIE",
+        "CMAKE_EXE_LINKER_FLAGS": "-static-pie -Wl,-z,relro,-z,now,-z,noexecstack"
+      }
+    },
+    {
       "name": "linux-gui",
       "displayName": "Linux x86-64 GUI, static third-party, libstdc++ and libgcc (GCC)",
       "inherits": "linux-base",
@@ -131,7 +145,45 @@
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_C_COMPILER": "gcc",
         "CMAKE_CXX_COMPILER": "g++",
-        "CMAKE_EXE_LINKER_FLAGS": "-static-libstdc++ -static-libgcc"
+        "CMAKE_EXE_LINKER_FLAGS": "-static-libstdc++ -static-libgcc -Wl,-z,relro,-z,now,-z,noexecstack"
+      }
+    },
+    {
+      "name": "linux-asan-ubsan",
+      "displayName": "Linux x86-64 AddressSanitizer + UBSan (Clang)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "PACKER_SANITIZER": "address_undefined",
+        "PACKER_BUILD_GUI": "ON"
+      }
+    },
+    {
+      "name": "linux-tsan",
+      "displayName": "Linux x86-64 ThreadSanitizer (Clang)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "PACKER_SANITIZER": "thread",
+        "PACKER_BUILD_GUI": "ON"
+      }
+    },
+    {
+      "name": "linux-fuzz",
+      "displayName": "Linux x86-64 libFuzzer + ASan (Clang)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "PACKER_SANITIZER": "fuzzer",
+        "PACKER_BUILD_FUZZERS": "ON",
+        "PACKER_BUILD_GUI": "OFF",
+        "PACKER_BUILD_TESTS": "OFF"
       }
     },
     {
@@ -160,7 +212,12 @@
     { "name": "win-analyze", "configurePreset": "win-analyze" },
     { "name": "win-coverage", "configurePreset": "win-coverage" },
     { "name": "linux-static-core", "configurePreset": "linux-static-core" },
+    { "name": "linux-musl-static", "configurePreset": "linux-musl-static" },
     { "name": "linux-gui", "configurePreset": "linux-gui" },
+    { "name": "linux-clang", "configurePreset": "linux-clang" },
+    { "name": "linux-asan-ubsan", "configurePreset": "linux-asan-ubsan" },
+    { "name": "linux-tsan", "configurePreset": "linux-tsan" },
+    { "name": "linux-fuzz", "configurePreset": "linux-fuzz" },
     { "name": "macos-release", "configurePreset": "macos-release" }
   ],
   "testPresets": [
@@ -182,7 +239,11 @@
     { "name": "win-clangcl-ubsan-full", "inherits": "test-base", "configurePreset": "win-clangcl-ubsan", "filter": { "include": { "label": "^(fast|full)$" } } },
     { "name": "win-coverage-full", "inherits": "test-base", "configurePreset": "win-coverage", "filter": { "include": { "label": "^(fast|full)$" } } },
     { "name": "linux-static-core-full", "inherits": "test-base", "configurePreset": "linux-static-core", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "linux-musl-static-full", "inherits": "test-base", "configurePreset": "linux-musl-static", "filter": { "include": { "label": "^(fast|full)$" } } },
     { "name": "linux-gui-full", "inherits": "test-base", "configurePreset": "linux-gui", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "linux-clang-full", "inherits": "test-base", "configurePreset": "linux-clang", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "linux-asan-ubsan-full", "inherits": "test-base", "configurePreset": "linux-asan-ubsan", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "linux-tsan-full", "inherits": "test-base", "configurePreset": "linux-tsan", "filter": { "include": { "label": "^(fast|full)$" } } },
     { "name": "macos-release-full", "inherits": "test-base", "configurePreset": "macos-release", "filter": { "include": { "label": "^(fast|full)$" } } }
   ]
 }

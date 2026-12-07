@@ -24,7 +24,7 @@ option(PACKER_WARNINGS_AS_ERRORS "Treat first-party warnings as errors" ON)
 option(PACKER_COVERAGE "Instrument first-party code for source-based coverage (clang)" OFF)
 option(PACKER_ANALYZE "Run MSVC code analysis (/analyze) on first-party code" OFF)
 option(PACKER_LTO "ThinLTO across first- and third-party code (clang-cl, lld-link, llvm-lib)" OFF)
-set(PACKER_SANITIZER "none" CACHE STRING "none | address | undefined | fuzzer")
+set(PACKER_SANITIZER "none" CACHE STRING "none | address | undefined | address_undefined | thread | fuzzer")
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include(PackerToolchain)

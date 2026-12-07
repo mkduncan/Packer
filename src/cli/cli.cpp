@@ -814,6 +814,7 @@ int cmd_create(const Args& a) {
     }
     o.scan.capture_security = !a.has("no-security");
     o.scan.capture_ownership = !a.has("no-security");
+    o.scan.capture_xattrs = !a.has("no-security");
     o.scan.capture_alt_streams = !a.has("no-alt-streams");
     o.scan.capture_atime = a.has("atime");
     o.scan.exclude = a.all("exclude");
@@ -956,6 +957,7 @@ int cmd_analyze(const Args& a) {
     }
     o.scan.capture_security = !a.has("no-security");
     o.scan.capture_ownership = !a.has("no-security");
+    o.scan.capture_xattrs = !a.has("no-security");
     o.scan.capture_alt_streams = !a.has("no-alt-streams");
     o.scan.capture_atime = a.has("atime");
     o.scan.exclude = a.all("exclude");

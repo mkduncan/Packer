@@ -5,6 +5,7 @@
 #include "archive/pipeline.hpp"
 #include "codecs/codecs.hpp"
 #include "registry/registry.hpp"
+#include "test_support.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -270,9 +271,7 @@ TEST(Filters, BranchConvertersAgreeWithXz) {
 }
 
 TEST(Filters, BcjX86MakesThisExecutableCompressBetter) {
-    Bytes exe;
-    std::ifstream f(std::filesystem::path(PACKER_TEST_EXE), std::ios::binary);
-    exe.assign(std::istreambuf_iterator<char>(f), {});
+    const Bytes exe = testsupport::synthetic_x86_pe(1u << 20);
     const auto& z = method("lzma2");
     auto plain = z.encode(exe, default_params(z.info()), {});
     auto filtered = z.encode(encode("bcj-x86", exe), default_params(z.info()), {});

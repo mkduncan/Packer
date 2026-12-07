@@ -502,20 +502,21 @@ read_sparse_ranges_posix(const std::filesystem::path& p, std::uint64_t size) {
 }
 #endif
 
-std::optional<std::string> lookup_user_name(uid_t uid) {
-    const long hint = ::sysconf(_SC_GETPW_R_SIZE_MAX);
+template <typename Id, typename Record, typename LookupFn, typename ExtractFn>
+std::optional<std::string> lookup_posix_id_name(Id id, int size_hint_key, LookupFn lookup,
+                                                ExtractFn extract) {
+    const long hint = ::sysconf(size_hint_key);
     std::size_t cap = hint > 0 ? static_cast<std::size_t>(hint) : 4096u;
     cap = std::clamp<std::size_t>(cap, 1024u, 1u << 20);
     std::vector<char> buf(cap);
-    passwd pw{};
-    passwd* res = nullptr;
+    Record rec{};
+    Record* res = nullptr;
     for (int tries = 0; tries < 8;) {
         errno = 0;
-        const int err = ::getpwuid_r(uid, &pw, buf.data(), buf.size(), &res);
+        const int err = lookup(id, &rec, buf.data(), buf.size(), &res);
         if (err == 0) {
-            if (res && res->pw_name)
-                return std::string(res->pw_name);
-            return std::nullopt;
+            const char* name = res ? extract(res) : nullptr;
+            return name ? std::optional<std::string>(name) : std::nullopt;
         }
         if (err == EINTR || (err < 0 && errno == EINTR)) {
             ++tries;
@@ -530,32 +531,14 @@ std::optional<std::string> lookup_user_name(uid_t uid) {
     return std::nullopt;
 }
 
+std::optional<std::string> lookup_user_name(uid_t uid) {
+    return lookup_posix_id_name<uid_t, passwd>(uid, _SC_GETPW_R_SIZE_MAX, ::getpwuid_r,
+                                               [](const passwd* r) { return r->pw_name; });
+}
+
 std::optional<std::string> lookup_group_name(gid_t gid) {
-    const long hint = ::sysconf(_SC_GETGR_R_SIZE_MAX);
-    std::size_t cap = hint > 0 ? static_cast<std::size_t>(hint) : 4096u;
-    cap = std::clamp<std::size_t>(cap, 1024u, 1u << 20);
-    std::vector<char> buf(cap);
-    group gr{};
-    group* res = nullptr;
-    for (int tries = 0; tries < 8;) {
-        errno = 0;
-        const int err = ::getgrgid_r(gid, &gr, buf.data(), buf.size(), &res);
-        if (err == 0) {
-            if (res && res->gr_name)
-                return std::string(res->gr_name);
-            return std::nullopt;
-        }
-        if (err == EINTR || (err < 0 && errno == EINTR)) {
-            ++tries;
-            continue;
-        }
-        if ((err == ERANGE || (err < 0 && errno == ERANGE)) && buf.size() < (1u << 20)) {
-            buf.resize(std::min<std::size_t>(buf.size() * 2, 1u << 20));
-            continue;
-        }
-        return std::nullopt;
-    }
-    return std::nullopt;
+    return lookup_posix_id_name<gid_t, group>(gid, _SC_GETGR_R_SIZE_MAX, ::getgrgid_r,
+                                              [](const group* r) { return r->gr_name; });
 }
 
 class Scanner {
@@ -625,16 +608,67 @@ private:
         }
 #if defined(__linux__)
         if (o_.capture_xattrs && !S_ISLNK(st.st_mode)) {
-            char names[65536];
-            const ssize_t n = llistxattr(p.c_str(), names, sizeof(names));
+            // Query list size and grow dynamically on ERANGE so large xattr lists
+            // are never silently truncated; report non-ENOTSUP failures as issues.
+            std::vector<char> names;
+            ssize_t n = -1;
+            for (int attempt = 0; attempt < 8; ++attempt) {
+                const ssize_t need = ::llistxattr(p.c_str(), nullptr, 0);
+                if (need <= 0) {
+                    n = need;
+                    break;
+                }
+                if (static_cast<std::uint64_t>(need) > archive::limits::max_meta_value) {
+                    issue(p, "extended attribute list exceeds format metadata limit; skipped", false);
+                    n = 0;
+                    break;
+                }
+                names.resize(static_cast<std::size_t>(need));
+                n = ::llistxattr(p.c_str(), names.data(), names.size());
+                if (n >= 0 || errno != ERANGE)
+                    break;
+            }
+            if (n < 0 && errno != ENOTSUP && errno != EOPNOTSUPP && errno != ENODATA) {
+                issue(p, os::last_error("cannot read extended attributes on", p).error().message, false);
+            }
             for (ssize_t i = 0; n > 0 && i < n;) {
-                const std::string key(names + i);
+                const std::string key(names.data() + i);
                 i += static_cast<ssize_t>(key.size()) + 1;
-                Bytes v(65536);
-                const ssize_t m = lgetxattr(p.c_str(), key.c_str(), v.data(), v.size());
-                if (m >= 0) {
+                if (key.empty())
+                    continue;
+                if (key.size() > archive::limits::max_name) {
+                    issue(p, "extended attribute name exceeds limit; skipped", false);
+                    continue;
+                }
+                Bytes v;
+                ssize_t m = -1;
+                bool too_large = false;
+                for (int attempt = 0; attempt < 8; ++attempt) {
+                    const ssize_t need = ::lgetxattr(p.c_str(), key.c_str(), nullptr, 0);
+                    if (need < 0) {
+                        m = need;
+                        break;
+                    }
+                    if (static_cast<std::uint64_t>(need) > archive::limits::max_meta_value) {
+                        too_large = true;
+                        break;
+                    }
+                    v.resize(static_cast<std::size_t>(need));
+                    m = ::lgetxattr(p.c_str(), key.c_str(), v.empty() ? nullptr : v.data(), v.size());
+                    if (m >= 0 || errno != ERANGE)
+                        break;
+                }
+                if (too_large) {
+                    issue(p, "extended attribute '" + key + "' exceeds format metadata limit; skipped",
+                          false);
+                } else if (m >= 0) {
                     v.resize(static_cast<std::size_t>(m));
                     e.meta.xattrs.emplace_back(key, std::move(v));
+                } else if (errno != ENODATA && errno != ENOTSUP && errno != EOPNOTSUPP) {
+                    issue(
+                        p,
+                        os::last_error("cannot read extended attribute '" + key + "' on", p).error().message,
+                        false);
                 }
             }
             std::sort(e.meta.xattrs.begin(), e.meta.xattrs.end(),
@@ -762,6 +796,9 @@ private:
         }
     }
 
+    // Per-scan UID/GID caches keep ownership resolution consistent within one
+    // scan (mid-scan user-database changes do not split names across entries)
+    // and stay strictly private to this single-threaded Scanner instance.
     const std::optional<std::string>& owner_name(uid_t uid) {
         auto [it, inserted] = uid_cache_.try_emplace(uid);
         if (inserted)
