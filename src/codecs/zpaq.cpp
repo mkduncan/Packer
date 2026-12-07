@@ -27,6 +27,11 @@ void libzpaq::error(const char* msg) {
     throw std::runtime_error(msg);
 }
 
+namespace libzpaq {
+// Defined with external linkage in libzpaq.cpp (pinned libzpaq 7.15).
+std::string makeConfig(const char* method, int args[]);
+} // namespace libzpaq
+
 namespace packer::codecs {
 namespace {
 
@@ -132,9 +137,18 @@ public:
     Bytes out;
 };
 
-class NullWriter final : public libzpaq::Writer {
+class BoundedStringWriter final : public libzpaq::Writer {
 public:
-    void put(int) override {}
+    explicit BoundedStringWriter(std::size_t limit) : limit_(limit) {}
+    void put(int c) override {
+        if (out.size() >= limit_)
+            throw std::length_error("segment header string exceeds limit");
+        out.push_back(static_cast<char>(c));
+    }
+    std::string out;
+
+private:
+    std::size_t limit_;
 };
 
 // The programs a block carries: COMP/HCOMP header and PCOMP (empty when the
@@ -157,31 +171,27 @@ Bytes postprocessor_program(libzpaq::Decompresser& d) {
     return std::move(w.out);
 }
 
-// Programs the encoder writes for a level and size argument, taken from a
-// one-byte block encoded with the same model string (cached).
+// Programs the encoder writes for a level and size argument, compiled directly
+// from makeConfig + libzpaq::Compiler without running the encoder or allocating
+// any model/LZ77 tables (cached per (level, a)).
 const Programs& reference_programs(std::int64_t level, int a) {
     static std::mutex mu;
     static std::map<std::pair<std::int64_t, int>, Programs> cache;
     const std::lock_guard lock(mu);
     if (auto it = cache.find({level, a}); it != cache.end())
         return it->second;
-    libzpaq::StringBuffer in(1);
-    in.put('a');
-    BytesWriter block;
-    libzpaq::compressBlock(&in, &block, method_for(level, a).c_str(), nullptr, nullptr, false);
-    SpanReader r(block.out);
-    libzpaq::Decompresser d;
-    d.setInput(&r);
-    if (!d.findBlock())
-        throw std::runtime_error("reference block not found");
-    Programs p = header_programs(d);
-    if (!d.findFilename())
-        throw std::runtime_error("reference segment not found");
-    d.readComment();
-    NullWriter sink;
-    d.setOutput(&sink);
-    (void)d.decompress(0); // loads PCOMP; decodes no data
-    p.pcomp = postprocessor_program(d);
+    const std::string method = method_for(level, a);
+    int args[9] = {0};
+    const std::string config = libzpaq::makeConfig(method.c_str(), args);
+    libzpaq::ZPAQL hz, pz;
+    libzpaq::Compiler(config.c_str(), args, hz, pz, nullptr);
+    Programs p;
+    BytesWriter h, pp;
+    if (!hz.write(&h, false))
+        throw std::runtime_error("reference HCOMP generation failed");
+    p.hcomp = std::move(h.out);
+    if (pz.write(&pp, true))
+        p.pcomp = std::move(pp.out);
     return cache.emplace(std::make_pair(level, a), std::move(p)).first->second;
 }
 
@@ -236,11 +246,19 @@ public:
             return make_error(ErrorCode::corrupt, "zpaq: unexpected dictionary reference");
         // The block must start at offset 0 (libzpaq would otherwise scan past
         // leading bytes for the next locator tag).
-        if (in.size() < sizeof kBlockStart ||
+        if (in.size() < sizeof kBlockStart + 2 ||
             !std::equal(std::begin(kBlockStart), std::end(kBlockStart), in.begin()))
             return make_error(ErrorCode::corrupt, "zpaq: not a ZPAQ block");
         try {
             const Programs& expected = reference_programs(p[0], block_arg_log(out.size()));
+            // libzpaq writes ZPAQ level 2 when COMP has 0 components (levels 1-2)
+            // and level 1 when it has components (levels 3-5), always type 1.
+            const std::uint8_t expected_zpaq_level =
+                (expected.hcomp.size() > 6 && expected.hcomp[6] == 0) ? 2 : 1;
+            if (in[sizeof kBlockStart] != expected_zpaq_level)
+                return make_error(ErrorCode::corrupt, "zpaq: unexpected ZPAQ block level");
+            if (in[sizeof kBlockStart + 1] != 1)
+                return make_error(ErrorCode::corrupt, "zpaq: unexpected ZPAQ block type");
             SpanReader r(in);
             SpanWriter w(out);
             libzpaq::Decompresser d;
@@ -252,24 +270,38 @@ public:
                 return make_error(ErrorCode::corrupt, "zpaq: block model needs more memory than recorded");
             if (header_programs(d).hcomp != expected.hcomp)
                 return make_error(ErrorCode::corrupt, "zpaq: block model differs from the recorded level");
-            if (!d.findFilename())
+            BoundedStringWriter filename(64);
+            if (!d.findFilename(&filename))
                 return make_error(ErrorCode::corrupt, "zpaq: block has no segment");
-            d.readComment();
+            if (!filename.out.empty())
+                return make_error(ErrorCode::corrupt, "zpaq: unexpected segment filename");
+            BoundedStringWriter comment(64);
+            d.readComment(&comment);
+            if (comment.out != std::to_string(out.size()))
+                return make_error(ErrorCode::corrupt, "zpaq: segment comment differs from the recorded size");
             d.setOutput(&w);
             (void)d.decompress(0); // loads PCOMP without running it on data
             if (postprocessor_program(d) != expected.pcomp)
                 return make_error(ErrorCode::corrupt, "zpaq: postprocessor differs from the recorded level");
             // Decode in slices so cancellation is honored and the model's
-            // output before postprocessing stays bounded.
+            // output before postprocessing stays strictly within max_model_bytes.
+            const std::uint64_t limit = max_model_bytes(out.size());
             std::uint64_t decoded = 0;
-            while (d.decompress(1 << 16)) {
+            for (;;) {
                 if (ctx.stop.stop_requested())
                     return make_error(ErrorCode::cancelled, "cancelled");
-                decoded += 1u << 16;
-                if (decoded > max_model_bytes(out.size()))
+                const std::uint64_t rem = limit - decoded;
+                const int step = static_cast<int>(std::min<std::uint64_t>(1u << 16, rem + 1));
+                if (!d.decompress(step))
+                    break;
+                decoded += static_cast<std::uint64_t>(step);
+                if (decoded > limit)
                     return make_error(ErrorCode::corrupt, "zpaq: block decodes to more data than recorded");
             }
-            d.readSegmentEnd();
+            char sha1[21] = {};
+            d.readSegmentEnd(sha1);
+            if (sha1[0] != 0)
+                return make_error(ErrorCode::corrupt, "zpaq: unexpected segment SHA-1");
             if (d.findFilename())
                 return make_error(ErrorCode::corrupt, "zpaq: more than one segment");
             if (w.position() != out.size())

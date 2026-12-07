@@ -4,6 +4,7 @@
 // instead of zstd worker threads so output never depends on thread count.
 // Dictionaries / delta bases are
 // passed as a raw-content prefix (BlockContext::dependencies[0]).
+#include "codecs/alloc.hpp"
 #include "codecs/codecs.hpp"
 #include "registry/method_ids.hpp"
 
@@ -115,18 +116,42 @@ public:
 
     Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p,
                   const BlockContext& ctx) const override {
-        const unsigned long long fcs = ZSTD_getFrameContentSize(in.data(), in.size());
-        if (fcs == ZSTD_CONTENTSIZE_ERROR)
-            return make_error(ErrorCode::corrupt, "zstd: not a zstd frame");
-        if (fcs != ZSTD_CONTENTSIZE_UNKNOWN && fcs != out.size())
+        if (auto st = check_params(p); !st)
+            return make_error(ErrorCode::corrupt, st.error().message);
+        ZSTD_FrameHeader fh{};
+        const std::size_t hr = ZSTD_getFrameHeader(&fh, in.data(), in.size());
+        if (hr != 0)
+            return make_error(ErrorCode::corrupt,
+                              ZSTD_isError(hr) ? "zstd: " + zerr(hr) : "zstd: truncated frame header");
+        if (fh.frameType != ZSTD_frame)
+            return make_error(ErrorCode::corrupt, "zstd: skippable frame is not allowed");
+        if (fh.frameContentSize == ZSTD_CONTENTSIZE_UNKNOWN)
+            return make_error(ErrorCode::corrupt, "zstd: frame content size is required");
+        if (fh.frameContentSize != out.size())
             return make_error(ErrorCode::corrupt, "zstd: frame size differs from the recorded size");
-        std::unique_ptr<ZSTD_DCtx, DCtxDeleter> d(ZSTD_createDCtx());
-        if (!d)
-            return make_error(ErrorCode::out_of_memory, "zstd: cannot create context");
+        if (fh.checksumFlag != 0)
+            return make_error(ErrorCode::corrupt, "zstd: unexpected frame checksum");
+        if (fh.dictID != 0)
+            return make_error(ErrorCode::corrupt, "zstd: unexpected dictionary identifier");
         // Bound decoder memory by the recorded window (or the format maximum).
-        const int wmax =
-            p[p_window_log] != 0 ? static_cast<int>(p[p_window_log]) : ZSTD_WINDOWLOG_LIMIT_DEFAULT + 4;
-        (void)ZSTD_DCtx_setParameter(d.get(), ZSTD_d_windowLogMax, std::min(wmax, 31));
+        const int wmax = p[p_window_log] != 0 ? static_cast<int>(p[p_window_log]) : ZSTD_WINDOWLOG_MAX_64;
+        if (fh.windowSize > (1ull << wmax))
+            return make_error(ErrorCode::corrupt, "zstd: frame window exceeds stored window_log");
+        CappedAllocator cap(decode_memory(p, out.size()));
+        const ZSTD_customMem cmem{&CappedAllocator::alloc_cb, &CappedAllocator::free_cb, &cap};
+        std::unique_ptr<ZSTD_DCtx, DCtxDeleter> d(ZSTD_createDCtx_advanced(cmem));
+        if (!d)
+            return make_error(cap.exceeded() ? ErrorCode::corrupt : ErrorCode::out_of_memory,
+                              cap.exceeded() ? "zstd: frame needs more memory than recorded"
+                                             : "zstd: cannot create context");
+        auto set = [&](ZSTD_dParameter k, int v) -> Status {
+            const std::size_t r = ZSTD_DCtx_setParameter(d.get(), k, v);
+            if (ZSTD_isError(r))
+                return make_error(ErrorCode::corrupt, "zstd: " + zerr(r));
+            return {};
+        };
+        PACKER_TRY_STATUS(set(ZSTD_d_windowLogMax, std::min(wmax, ZSTD_WINDOWLOG_MAX)));
+        PACKER_TRY_STATUS(set(ZSTD_d_stableOutBuffer, 1));
         if (!ctx.dependencies.empty()) {
             const std::size_t r =
                 ZSTD_DCtx_refPrefix(d.get(), ctx.dependencies[0].data(), ctx.dependencies[0].size());
@@ -140,14 +165,17 @@ public:
                 return make_error(ErrorCode::cancelled, "cancelled");
             const std::size_t in_before = ib.pos, out_before = ob.pos;
             const std::size_t r = ZSTD_decompressStream(d.get(), &ob, &ib);
-            if (ZSTD_isError(r))
+            if (ZSTD_isError(r)) {
+                if (cap.exceeded())
+                    return make_error(ErrorCode::corrupt, "zstd: frame needs more memory than recorded");
+                if (cap.out_of_memory())
+                    return make_error(ErrorCode::out_of_memory, "zstd: out of memory");
                 return make_error(ErrorCode::corrupt, "zstd: " + zerr(r));
+            }
             if (r == 0)
                 break; // frame complete and flushed
             if (ib.pos == ib.size && ob.pos < ob.size)
                 return make_error(ErrorCode::corrupt, "zstd: truncated frame");
-            // With the output full, the decoder may still consume trailing
-            // frame bytes (e.g. a checksum); no progress means more content.
             if (ib.pos == in_before && ob.pos == out_before)
                 return make_error(ErrorCode::corrupt, "zstd: frame larger than the recorded size");
         }

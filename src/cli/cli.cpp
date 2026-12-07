@@ -567,10 +567,48 @@ int cmd_profiles(const Args& a) {
                        "' (list, show, validate, export, import, diff, rename, delete)");
 }
 
+template <class T>
+bool parse_number(const std::string& s, T& v) {
+    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    return ec == std::errc() && ptr == s.data() + s.size();
+}
+
+bool parse_read_limits(const Args& a, archive::ReadLimits& lim, std::string& error) {
+    if (auto m = a.value("index-limit")) {
+        std::uint64_t mib = 0;
+        if (!parse_number(*m, mib) || mib == 0 || mib > 4096) {
+            error = "--index-limit needs a size in MiB (1..4096)";
+            return false;
+        }
+        lim.max_index_raw = mib << 20;
+    }
+    if (auto m = a.value("chunk-ref-limit")) {
+        std::uint64_t n = 0;
+        if (!parse_number(*m, n) || n == 0) {
+            error = "--chunk-ref-limit needs a positive integer";
+            return false;
+        }
+        lim.max_chunk_references = n;
+    }
+    if (auto m = a.value("kdf-memory-limit")) {
+        std::uint64_t mib = 0;
+        if (!parse_number(*m, mib) || mib == 0 || mib > (1ull << 24)) {
+            error = "--kdf-memory-limit needs a size in MiB";
+            return false;
+        }
+        lim.max_kdf_memory = mib << 20;
+    }
+    return true;
+}
+
 int cmd_inspect(const Args& a) {
     if (a.positional.size() != 1)
         return usage_error("inspect needs exactly one archive");
-    auto r = archive::ArchiveReader::open(to_path(a.positional[0]), {}, password_source(a));
+    archive::ReadLimits limits;
+    std::string error;
+    if (!parse_read_limits(a, limits, error))
+        return usage_error(error);
+    auto r = archive::ArchiveReader::open(to_path(a.positional[0]), limits, password_source(a));
     if (!r)
         return fail(r.error());
     if (const auto want = a.value("entry")) {
@@ -639,12 +677,6 @@ private:
 };
 
 using engine::method_list;
-
-template <class T>
-bool parse_number(const std::string& s, T& v) {
-    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
-    return ec == std::errc() && ptr == s.data() + s.size();
-}
 
 // Command-line profile overrides. "--set a.b.c=value" goes through the
 // profile's JSON form so every key is validated exactly as in a profile file.
@@ -1139,6 +1171,8 @@ int cmd_extract(const Args& a) {
             return usage_error("--memory-limit needs a size in MiB");
         o.limits.max_block_memory = mib << 20;
     }
+    if (!parse_read_limits(a, o.limits, error))
+        return usage_error(error);
     if (auto t = a.value("threads"); t && !parse_number(*t, o.threads))
         return usage_error("--threads needs a number");
     o.password = password_source(a);
@@ -1201,7 +1235,11 @@ std::string time_text(const std::optional<std::int64_t>& ns) {
 int cmd_list(const Args& a) {
     if (a.positional.size() != 1)
         return usage_error("list needs exactly one archive");
-    auto r = archive::ArchiveReader::open(to_path(a.positional[0]), {}, password_source(a));
+    archive::ReadLimits limits;
+    std::string error;
+    if (!parse_read_limits(a, limits, error))
+        return usage_error(error);
+    auto r = archive::ArchiveReader::open(to_path(a.positional[0]), limits, password_source(a));
     if (!r)
         return fail(r.error());
     const auto& x = r->index();
@@ -1258,6 +1296,9 @@ int cmd_verify(const Args& a) {
         return usage_error("verify needs exactly one archive");
     engine::VerifyOptions o;
     o.structure_only = a.has("structure");
+    std::string error;
+    if (!parse_read_limits(a, o.limits, error))
+        return usage_error(error);
     if (auto t = a.value("threads"); t && !parse_number(*t, o.threads))
         return usage_error("--threads needs a number");
     o.password = password_source(a);
@@ -1594,6 +1635,9 @@ Commands:
       --dry-run                check decoders, memory, names, and conflicts only
       --sync                   flush every file to the device before renaming it into place
       --memory-limit <MiB>     per-block decode memory limit
+      --index-limit <MiB>      maximum decoded index size (1-4096, default 1024)
+      --chunk-ref-limit <n>    maximum chunk references implied by the index (default 2^28)
+      --kdf-memory-limit <MiB> maximum Argon2id memory for encrypted archives (default 1024)
       --max-output <MiB>       refuse an extraction that would write more than this
       --no-space-check         do not refuse an extraction larger than the destination's free space
       --threads <n>            threads decoding blocks ahead of the files written
@@ -1601,9 +1645,11 @@ Commands:
       --items                  list every selected item with its outcome (restored, restored
                                with differences, skipped, failed, not reached)
   list <archive>           list entries
+      --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
   verify <archive>         decode everything to a null sink and check digests
       --structure              check headers, index, and block checksums only
       --threads <n>            threads decoding blocks ahead (default: one per logical processor)
+      --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
   analyze <input>...       classify inputs and estimate archives without writing one
       --profile <p>            profile to estimate (repeatable: compare several; default: Balanced)
       --sample-mib <n>         bytes compressed per profile to measure (default: 32; 0 = heuristics only)
@@ -1636,6 +1682,7 @@ Commands:
       --tree                   list how each transformed file decomposes into streams
       --entry PATH             one entry: streams, blocks, archive bytes attributed,
                                shared content, BLAKE3-256, metadata
+      --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
   codecs                   list block codecs and filters with parameter ranges
   transforms               list stream transformations
   formats                  list every file format identification can report
@@ -1763,11 +1810,32 @@ int run(const std::vector<std::string>& args) {
                                              "no-space-check",
                                              "encrypt",
                                              "password-stdin"};
-        const std::set<std::string> values = {
-            "config-dir", "profile",       "codec",           "level",      "set",   "threads",
-            "exclude",    "on-unreadable", "output",          "existing",   "names", "collisions",
-            "links",      "memory-limit",  "max-output",      "sample-mib", "entry", "repeat",
-            "work-dir",   "ablate",        "compare-profile", "csv",        "sort"};
+        const std::set<std::string> values = {"config-dir",
+                                              "profile",
+                                              "codec",
+                                              "level",
+                                              "set",
+                                              "threads",
+                                              "exclude",
+                                              "on-unreadable",
+                                              "output",
+                                              "existing",
+                                              "names",
+                                              "collisions",
+                                              "links",
+                                              "memory-limit",
+                                              "index-limit",
+                                              "chunk-ref-limit",
+                                              "kdf-memory-limit",
+                                              "max-output",
+                                              "sample-mib",
+                                              "entry",
+                                              "repeat",
+                                              "work-dir",
+                                              "ablate",
+                                              "compare-profile",
+                                              "csv",
+                                              "sort"};
         std::string error;
         auto a = parse(args, 2, flags, values, error);
         if (!a)

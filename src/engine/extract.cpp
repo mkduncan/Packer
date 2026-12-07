@@ -1041,7 +1041,7 @@ Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, std
             const auto* e = Registry::instance().find(m.id);
             if (!list.empty())
                 list += ", ";
-            list += (e ? std::string(e->info.key) : "method " + std::to_string(m.id)) + " v" +
+            list += (e ? std::string(e->info.key) : std::format("method 0x{:04x}", m.id)) + " v" +
                     std::to_string(m.version);
             if (e && e->availability != Availability::available)
                 list += " (" + std::string(e->unavailable_reason) + ")";

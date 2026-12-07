@@ -66,7 +66,8 @@ public:
         if (in.size() != out.size())
             return make_error(ErrorCode::corrupt,
                               std::string(info().key) + ": size differs from the recorded size");
-        PACKER_TRY_STATUS(check_params(p));
+        if (auto st = check_params(p); !st)
+            return make_error(ErrorCode::corrupt, st.error().message);
         inverse(in, out, p);
         return {};
     }
@@ -395,8 +396,8 @@ public:
 // ---- XOR delta: byte-wise XOR difference at a fixed stride (records, IEEE-754 floats)
 
 constexpr ParamSpec kXorDeltaParams[] = {
-    {"distance", "Distance", "Bytes between the values that are XORed (the record or element width).", 1, 64,
-     4, true},
+    {"stride", "Stride", "Bytes between the values that are XORed (the record or element width).", 1, 256, 4,
+     true},
 };
 
 class XorDeltaFilter final : public SameSizeFilter {

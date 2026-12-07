@@ -4,6 +4,7 @@
 #include "registry/registry.hpp"
 
 #include <algorithm>
+#include <format>
 
 namespace packer::archive {
 namespace {
@@ -18,7 +19,7 @@ Result<ResolvedStage> resolve(const Stage& st) {
     const BlockMethod* m = reg.block_method(st.method.id);
     if (!m || !reg.can_decode(st.method.id, st.method.version)) {
         const auto* e = reg.find(st.method.id);
-        std::string name = e ? std::string(e->info.key) : "method 0x" + std::to_string(st.method.id);
+        std::string name = e ? std::string(e->info.key) : std::format("method 0x{:04x}", st.method.id);
         std::string why = e && e->availability != Availability::available
                               ? " (" + std::string(e->unavailable_reason) + ")"
                               : "";
@@ -27,7 +28,20 @@ Result<ResolvedStage> resolve(const Stage& st) {
                                                       " is not available in this build" + why);
     }
     PACKER_TRY_ASSIGN(ParamValues p, parse_params(m->info(), st.params));
+    if (auto st_ok = m->check_params(p); !st_ok)
+        return make_error(ErrorCode::corrupt, st_ok.error().message);
     return ResolvedStage{m, std::move(p)};
+}
+
+Status validate_pipeline_shape(const std::vector<ResolvedStage>& resolved) {
+    for (std::size_t i = 0; i < resolved.size(); ++i) {
+        const bool last = i + 1 == resolved.size();
+        const MethodKind kind = resolved[i].method->info().kind;
+        if (last ? (kind != MethodKind::codec) : (kind != MethodKind::filter))
+            return make_error(ErrorCode::corrupt,
+                              "block: pipeline must be zero or more filters followed by one codec");
+    }
+    return {};
 }
 
 } // namespace
@@ -93,6 +107,7 @@ Status decode_block(ByteSpan payload, const BlockDesc& desc, MutableByteSpan out
         PACKER_TRY_ASSIGN(ResolvedStage r, resolve(st));
         resolved.push_back(std::move(r));
     }
+    PACKER_TRY_STATUS(validate_pipeline_shape(resolved));
     // Only a codec that reads a raw dictionary may be given dependencies,
     // and then only alone (methods.md: filters never read them).
     if (!desc.dependencies.empty() &&
@@ -126,6 +141,17 @@ Status decode_block(ByteSpan payload, const BlockDesc& desc, MutableByteSpan out
 }
 
 Result<std::uint64_t> block_decode_memory(const BlockDesc& desc) {
+    if (desc.stages.empty() || desc.stages.size() > limits::max_stages)
+        return make_error(ErrorCode::corrupt, "block: invalid stage count");
+    std::vector<ResolvedStage> resolved;
+    resolved.reserve(desc.stages.size());
+    std::uint64_t stage_mem = desc.decode_memory;
+    for (const auto& st : desc.stages) {
+        PACKER_TRY_ASSIGN(ResolvedStage r, resolve(st));
+        stage_mem = std::max(stage_mem, r.method->decode_memory(r.params, st.input_size));
+        resolved.push_back(std::move(r));
+    }
+    PACKER_TRY_STATUS(validate_pipeline_shape(resolved));
     std::uint64_t total = desc.raw_size;
     std::uint64_t largest_intermediate = 0;
     for (std::size_t k = 1; k < desc.stages.size(); ++k)
@@ -137,7 +163,7 @@ Result<std::uint64_t> block_decode_memory(const BlockDesc& desc) {
     const auto sum = checked_add(total, *inter);
     if (!sum)
         return make_error(ErrorCode::corrupt, "block: memory overflow");
-    const auto all = checked_add(*sum, desc.decode_memory);
+    const auto all = checked_add(*sum, stage_mem);
     if (!all)
         return make_error(ErrorCode::corrupt, "block: memory overflow");
     return *all;

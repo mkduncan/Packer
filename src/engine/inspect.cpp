@@ -100,8 +100,17 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
                 s.dependency_bytes += x.streams[static_cast<std::size_t>(dep)].size;
         s.raw_block_bytes += b.raw_size;
         s.stored_block_bytes += b.stored_size;
-        if (auto m = block_decode_memory(b))
+        if (auto m = block_decode_memory(b)) {
             s.max_block_decode_memory = std::max(s.max_block_decode_memory, *m);
+        } else {
+            // Unavailable method: fall back to the descriptor's recorded figure.
+            std::uint64_t inter = 0;
+            for (std::size_t k = 1; k < b.stages.size(); ++k)
+                inter = std::max(inter, b.stages[k].input_size);
+            const std::uint64_t mult = b.stages.size() > 2 ? 2 : 1;
+            const std::uint64_t est = b.raw_size + inter * mult + b.decode_memory;
+            s.max_block_decode_memory = std::max(s.max_block_decode_memory, est);
+        }
         for (const auto& st : b.stages)
             ++uses[{st.method.id, st.method.version}].blocks;
     }

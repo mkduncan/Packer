@@ -4,8 +4,7 @@
 #include "core/build_info.hpp"
 
 #include <algorithm>
-#include <exception>
-#include <random>
+#include <sodium.h>
 
 namespace packer::archive {
 
@@ -46,17 +45,9 @@ Result<ArchiveWriter> ArchiveWriter::create(const std::filesystem::path& path, W
         if (options.deterministic)
             return make_error(ErrorCode::invalid_argument,
                               "deterministic archives require a derived identifier");
-        try {
-            std::random_device rd; // cryptographic source on all supported platforms
-            for (std::size_t i = 0; i < 16; i += 4) {
-                const std::uint32_t v = rd();
-                for (std::size_t k = 0; k < 4; ++k)
-                    w.header_.uuid[i + k] = static_cast<std::uint8_t>(v >> (8 * k));
-            }
-        } catch (const std::exception& e) {
-            return make_error(ErrorCode::limit_exceeded,
-                              std::string("random source unavailable: ") + e.what());
-        }
+        if (sodium_init() < 0)
+            return make_error(ErrorCode::internal, "crypto library initialization failed");
+        randombytes_buf(w.header_.uuid.data(), w.header_.uuid.size());
     }
     Bytes key_record;
     if (options.encryption) {

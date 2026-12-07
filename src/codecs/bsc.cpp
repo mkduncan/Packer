@@ -135,10 +135,12 @@ public:
         return out;
     }
 
-    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues&,
+    Status decode(ByteSpan in, MutableByteSpan out, const ParamValues& p,
                   const BlockContext& ctx) const override {
         if (!ctx.dependencies.empty())
             return make_error(ErrorCode::corrupt, "bsc: unexpected dictionary reference");
+        if (auto st = check_params(p); !st)
+            return make_error(ErrorCode::corrupt, st.error().message);
         if (out.empty()) {
             if (in.empty())
                 return {};
@@ -156,6 +158,17 @@ public:
             return make_error(ErrorCode::corrupt, "bsc: block length differs from the payload");
         if (static_cast<std::size_t>(data_size) != out.size())
             return make_error(ErrorCode::corrupt, "bsc: data size differs from the recorded size");
+        // Bound LZP table allocation against the stored parameter before libbsc
+        // allocates (4 << lzpHashSize) bytes (mode word sits at header offset 8).
+        const std::uint32_t mode =
+            static_cast<std::uint32_t>(in[8]) | (static_cast<std::uint32_t>(in[9]) << 8) |
+            (static_cast<std::uint32_t>(in[10]) << 16) | (static_cast<std::uint32_t>(in[11]) << 24);
+        const unsigned hdr_lzp_hash = (mode >> 16) & 0xFFu;
+        const unsigned hdr_lzp_min = (mode >> 8) & 0xFFu;
+        const auto stored_lzp_hash = static_cast<unsigned>(p[p_lzp_hash]);
+        if (stored_lzp_hash == 0 ? (hdr_lzp_hash != 0 || hdr_lzp_min != 0) : (hdr_lzp_hash > stored_lzp_hash))
+            return make_error(ErrorCode::corrupt,
+                              "bsc: block LZP hash size exceeds the recorded lzp_hash parameter");
         const int r = bsc_decompress(in.data(), static_cast<int>(in.size()), out.data(),
                                      static_cast<int>(out.size()), kFeatures);
         if (r != LIBBSC_NO_ERROR)

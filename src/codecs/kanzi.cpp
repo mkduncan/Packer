@@ -169,6 +169,11 @@ Status check_header(ByteSpan in, const ParamValues& p, std::uint64_t raw) {
     }
     if (size != raw)
         return bad("declared size differs from the recorded size");
+    const auto padding = b.take(15);
+    if (!padding)
+        return bad("truncated stream header");
+    if (*padding != 0)
+        return bad("non-zero header padding bits");
     return {};
 }
 

@@ -667,8 +667,12 @@ Status ArchiveReader::read_stream(std::uint64_t id, const ByteSink& sink, std::s
             }
             if (!needed_again)
                 active_chunk_block_.reset();
-            PACKER_TRY_STATUS(sink(ByteSpan(*blk).subspan(static_cast<std::size_t>(ch.offset),
-                                                          static_cast<std::size_t>(ch.length))));
+            const ByteSpan slice = ByteSpan(*blk).subspan(static_cast<std::size_t>(ch.offset),
+                                                          static_cast<std::size_t>(ch.length));
+            if (Blake3::hash(slice) != ch.digest)
+                return make_error(ErrorCode::verification_failed,
+                                  "chunk " + std::to_string(c) + " digest mismatch");
+            PACKER_TRY_STATUS(sink(slice));
         }
     }
     active_chunk_block_.reset();

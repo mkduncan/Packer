@@ -130,6 +130,10 @@ public:
         if (ctx.dependencies.size() > 1)
             return make_error(ErrorCode::invalid_argument,
                               "brotli: at most one raw dictionary dependency is supported");
+        constexpr std::size_t kMaxDictBytes = (std::size_t{1} << 30) - 1;
+        if (!ctx.dependencies.empty() && ctx.dependencies[0].size() > kMaxDictBytes)
+            return make_error(ErrorCode::invalid_argument,
+                              "brotli: raw dictionary exceeds 2^30 - 1 byte limit");
         CappedAllocator mem(UINT64_MAX);
         std::unique_ptr<BrotliEncoderState, EncoderDeleter> s(
             BrotliEncoderCreateInstance(&CappedAllocator::alloc_cb, &CappedAllocator::free_cb, &mem));
@@ -183,6 +187,9 @@ public:
                   const BlockContext& ctx) const override {
         if (ctx.dependencies.size() > 1)
             return make_error(ErrorCode::corrupt, "brotli: too many dictionary references");
+        constexpr std::size_t kMaxDictBytes = (std::size_t{1} << 30) - 1;
+        if (!ctx.dependencies.empty() && ctx.dependencies[0].size() > kMaxDictBytes)
+            return make_error(ErrorCode::corrupt, "brotli: raw dictionary exceeds 2^30 - 1 byte limit");
         bool large = false;
         const int w = stream_window(in, large);
         if (w < 0 || w > effective_window(p) || (large && effective_window(p) <= BROTLI_MAX_WINDOW_BITS))
