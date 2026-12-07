@@ -1,4 +1,4 @@
-// Source tree scanning (Section 20): produces archive entries in pre-order
+// Source tree scanning: produces archive entries in pre-order
 // (every parent before its children) with lossless names and captured
 // metadata. Links are recorded as links and never followed; special files
 // are recorded as metadata entries and never read.
@@ -26,7 +26,7 @@ struct ScanOptions {
     bool capture_xattrs = true;       // POSIX extended attributes
     bool capture_atime = false;       // access time changes on every read; off by default
     std::vector<std::string> exclude; // case-insensitive globs matched against names
-    // Format policy exclusion (Section 15.5): called with each item's path in
+    // Format policy exclusion: called with each item's path in
     // the archive ('/' separators); a non-empty result excludes the item, a
     // directory with everything below it (not read), and is its reason.
     std::function<std::string(std::string_view path, bool directory)> exclude_rule;

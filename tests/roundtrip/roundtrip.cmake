@@ -1,4 +1,4 @@
-# Whole-archive round trip (Section 31.3): extract(create(dataset)) == dataset,
+# Whole-archive round trip: extract(create(dataset)) == dataset,
 # comparing file bytes and, separately, the supported filesystem metadata.
 #   cmake -DCLI=<packer> -DTOOL=<packer_testtool> -DWORK=<dir> -DMODE=<corpus-fast|corpus-full|codec-<key>|huge|deterministic|hostile|cli-contract>
 #         -P roundtrip.cmake
@@ -90,7 +90,7 @@ elseif(MODE STREQUAL "hostile")
     endforeach()
   endif()
 elseif(MODE STREQUAL "cli-contract")
-  # Section 30: documented exit codes and machine-readable output of the
+  # CLI contract (docs/cli.md): documented exit codes and machine-readable output of the
   # archive commands. 0 success, 1 warnings, 2 usage, 3 input/archive error,
   # 4 verification failure, 5 resource limit.
   function(expect_output regex)

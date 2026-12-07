@@ -1,4 +1,4 @@
-// Pre-execution analysis and estimation (Sections 8, 15.7, 22).
+// Pre-execution analysis and estimation.
 //
 // Classifies every input file (bounded reads), finds potential duplicate
 // groups, and estimates the archive for one or more profiles by running the

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 # Creation, extraction, and verification with the process's memory capped
-# (Section 24: excessive resource allocation; D-0047): every run ends with a
+# (excessive resource allocation; D-0047): every run ends with a
 # documented exit code (0; 1 with the failure reported; 5), never a crash or
 # a hang, no run leaves a temporary file, and what a run reports as written
 # restores bit-exactly.

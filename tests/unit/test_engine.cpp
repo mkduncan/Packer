@@ -1,4 +1,4 @@
-// Engine jobs: creation, extraction safety (Section 19.1), verification, and
+// Engine jobs: creation, extraction safety, verification, and
 // policy reporting. Archives with hostile contents are crafted directly with
 // the writer, since a real file system cannot produce them.
 #include "archive/pipeline.hpp"
@@ -362,7 +362,7 @@ TEST(Engine, UnsafeNamesAreRejectedOrMappedNeverEscape) {
 #endif
 }
 
-// Section 15.13: every selected item gets one outcome - restored, restored
+// Every selected item gets one outcome - restored, restored
 // with differences, skipped, failed, or not reached - with the messages
 // about it; the JSON report counts them and lists the items.
 TEST(Engine, EveryExtractedItemHasAnOutcome) {
@@ -578,7 +578,7 @@ TEST(Engine, LockedInputIsSkippedAndReportedOrAborts) {
 }
 #endif
 
-// Section 15.8: the monitor's statistics agree with the job's report.
+// The monitor's statistics agree with the job's report.
 TEST(Engine, LiveStatisticsAgreeWithTheCreationReport) {
     TempDir t;
     std::mt19937 rng(7);
@@ -745,7 +745,7 @@ TEST(Engine, InnerProgressFollowsTheJobsPauseControl) {
     inner.pause_point({});
 }
 
-// Section 15.10: per-entry streams, blocks, attributed archive bytes, shared
+// Per-entry streams, blocks, attributed archive bytes, shared
 // content, content hash, and metadata.
 TEST(Engine, ContentMapAttributesArchiveBytesAndFindsSharedContent) {
     TempDir t;
@@ -822,7 +822,7 @@ TEST(Engine, ContentMapAttributesArchiveBytesAndFindsSharedContent) {
     EXPECT_NE(entry_details_to_text(a).find("same content as 1 other entry"), std::string::npos);
 }
 
-// Section 15.10: a structure check names the entries a damaged block holds.
+// A structure check names the entries a damaged block holds.
 TEST(Engine, StructureCheckNamesTheEntriesOfADamagedBlock) {
     TempDir t;
     std::string text;
@@ -875,7 +875,7 @@ TEST(Engine, StructureCheckNamesTheEntriesOfADamagedBlock) {
     EXPECT_NE(v->problems[1].message.find(std::format("damaged block {}", damaged)), std::string::npos);
 }
 
-// Section 24.1: a report can be shared without its file and folder names.
+// A report can be shared without its file and folder names.
 TEST(Report, NamesAreLeftOutConsistentlyAndMessagesLoseTheirPaths) {
     const std::string in = R"({
         "archive": "C:/Users/someone/a.pkra",
@@ -953,7 +953,7 @@ TEST(Engine, CancellationLeavesNoArchive) {
     EXPECT_FALSE(stdfs::exists(t / "x.pkra"));
 }
 
-// Section 24 (concurrent filesystem mutation): a file that changes while it
+// Concurrent filesystem mutation: a file that changes while it
 // is read is read again; one that keeps changing is reported and left out.
 // Whatever is archived is a state the file really had: it only grows here,
 // so the restored content is a prefix of what it became. Other files are

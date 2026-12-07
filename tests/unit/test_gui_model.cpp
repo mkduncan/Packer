@@ -1,4 +1,4 @@
-// GUI application model (Section 15.1), tested without a window: input
+// GUI application model, tested without a window: input
 // handling, readiness checks, codec overrides, settings persistence, and the
 // full create -> open -> verify -> extract job cycle driven as the interface
 // thread drives it (start, then apply completion events in poll()).
@@ -353,7 +353,7 @@ TEST(GuiModel, TransformationManagerEditsFiltersAndStreamTransforms) {
     m.reset_working();
     EXPECT_FALSE(m.transforms_modified());
 
-    // The Section 15.4 list names only methods the registry knows.
+    // The transformation coverage list names only methods the registry knows.
     EXPECT_EQ(transform_categories().size(), 16u);
     for (const auto& c : transform_categories()) {
         for (const auto k : c.methods)
@@ -429,7 +429,7 @@ TEST(GuiModel, CreateOpenVerifyExtractCycle) {
     EXPECT_TRUE(has_message(m, "Extraction finished", Level::error));
 }
 
-// Section 15.10: the explorer's folder tree and listing, attributed archive
+// The explorer's folder tree and listing, attributed archive
 // bytes, entry details, and damaged entries marked after a verification.
 TEST(GuiModel, ExplorerTreeDetailsAndDamagedEntries) {
     TempDir t;
@@ -579,7 +579,7 @@ TEST(GuiModel, VerifyWarnsAboutADamagedIndexCopy) {
         b.assign(std::istreambuf_iterator<char>(f), {});
     }
     ASSERT_GT(b.size(), 64u);
-    std::uint64_t copy = 0; // trailer field secondary_index_offset (format Section 11)
+    std::uint64_t copy = 0; // trailer field secondary_index_offset (docs/format/format-v1.md)
     for (std::size_t k = 8; k-- > 0;)
         copy = (copy << 8) | static_cast<unsigned char>(b[b.size() - 64 + 16 + k]);
     ASSERT_NE(copy, 0u);
@@ -597,7 +597,7 @@ TEST(GuiModel, VerifyWarnsAboutADamagedIndexCopy) {
     EXPECT_TRUE(has_message(m, "index copy differs", Level::warning));
 }
 
-// Section 15.5: the working profile inherits a saved profile's rules, the
+// The working profile inherits a saved profile's rules, the
 // tester explains them, per-format overrides win, and the creation report
 // lists every excluded item.
 TEST(GuiModel, PolicyRulesInheritOverrideExplainAndReportExclusions) {
@@ -666,7 +666,7 @@ TEST(GuiModel, PolicyRulesInheritOverrideExplainAndReportExclusions) {
     ASSERT_EQ(j.at("excluded").size(), 2u);
     EXPECT_EQ(j.at("excluded")[1].at("path"), "data/x.tmp");
 
-    // Section 24.1: exported reports can leave the names out.
+    // Exported reports can leave the names out.
     auto s = m.settings();
     s.reports.include_file_names = false;
     m.update_settings(s);
@@ -681,7 +681,7 @@ TEST(GuiModel, PolicyRulesInheritOverrideExplainAndReportExclusions) {
     EXPECT_EQ(sj.at("files"), 1);
 }
 
-// Section 15.11: the comparison interface's candidates, the benchmark job
+// The comparison interface's candidates, the benchmark job
 // in the queue and history, row ordering and filtering, and exports.
 TEST(GuiModel, BenchmarkComparesCandidatesInTheQueueSortsFiltersAndExports) {
     TempDir t;
@@ -774,7 +774,7 @@ TEST(GuiModel, BenchmarkComparesCandidatesInTheQueueSortsFiltersAndExports) {
     EXPECT_FALSE(again.export_bench(t / "none.csv")); // no results in this session
 }
 
-// Section 15.9: queued jobs start by priority within the concurrency limit;
+// Queued jobs start by priority within the concurrency limit;
 // job states change only on the interface thread (poll), so the order is
 // observable without timing assumptions.
 TEST(GuiModel, JobQueuePrioritiesLimitsHistoryRetryResumeAndReports) {
@@ -933,7 +933,7 @@ TEST(GuiModel, JobQueuePrioritiesLimitsHistoryRetryResumeAndReports) {
     EXPECT_GT(m2.history()[0].id, last); // identifiers are never reused
 }
 
-// Section 15.8: a running job pauses at a safe point and resumes or is
+// A running job pauses at a safe point and resumes or is
 // cancelled; the monitor samples throughput by direction and keeps the
 // statistics of the job that finished last.
 TEST(GuiModel, MonitorPausesJobsAndSamplesThroughputAndStatistics) {
@@ -1311,7 +1311,7 @@ TEST(GuiModel, SettingsArePersistedAndInvalidOnesRejected) {
     EXPECT_EQ(m2.profile_name(), "Quick");
 }
 
-// Section 15.2: the dashboard summarizes the selection, the settings a
+// The dashboard summarizes the selection, the settings a
 // creation would use, the running and queued jobs, and the sizes of the
 // running creation or, when none runs, of the last one.
 TEST(GuiModel, DashboardSummarizesInputsSettingsJobsAndSizes) {
@@ -1410,7 +1410,7 @@ TEST(GuiModel, DashboardSummarizesInputsSettingsJobsAndSizes) {
     }
 }
 
-// Section 15.14: jobs that finish or fail after running at least the
+// Jobs that finish or fail after running at least the
 // configured time are announced once; cancelled jobs are not.
 TEST(GuiModel, LongRunningJobsAreAnnouncedWhenTheyFinishOrFail) {
     TempDir t;
@@ -1478,9 +1478,9 @@ TEST(GuiModel, LongRunningJobsAreAnnouncedWhenTheyFinishOrFail) {
     EXPECT_EQ(m2.settings().gui.notify_after_seconds, 0u);
 }
 
-// Section 29: the settings' resource ceilings apply to every job's profile;
-// Section 15.14: benchmark work files go to the temporary-storage folder.
-// Section 17: the job queue is bounded.
+// The settings' resource ceilings apply to every job's profile;
+// Benchmark work files go to the temporary-storage folder.
+// The job queue is bounded.
 TEST(GuiModel, TheJobQueueRefusesJobsBeyondItsLimit) {
     TempDir t;
     {
@@ -1499,7 +1499,7 @@ TEST(GuiModel, TheJobQueueRefusesJobsBeyondItsLimit) {
     EXPECT_EQ(again.history().back().summary, "Cancelled before it started");
 }
 
-// Section 17: background priority lowers the jobs' threads, keeps the
+// Background priority lowers the jobs' threads, keeps the
 // interface thread at normal priority, and is saved with the settings.
 TEST(GuiModel, BackgroundPrioritySettingLowersJobsAndIsKept) {
     TempDir t;
@@ -1595,7 +1595,7 @@ TEST(GuiModel, SettingsCeilingsLimitJobsAndTheTempFolderHoldsBenchmarkFiles) {
     EXPECT_TRUE(stdfs::is_empty(t / "work"));
 }
 
-// Section 15.14: a saved window layout from another version or a damaged
+// A saved window layout from another version or a damaged
 // one is preserved beside the original and the default layout is used.
 TEST(GuiLayout, SavedLayoutsRoundTripAndBadOnesAreSetAside) {
     using namespace packer::config;
@@ -1632,7 +1632,7 @@ TEST(GuiLayout, SavedLayoutsRoundTripAndBadOnesAreSetAside) {
     }
 }
 
-// Section 15.14: messages at or above the logging level go to the rotating
+// Messages at or above the logging level go to the rotating
 // diagnostic log; the viewer keeps all of them.
 TEST(GuiModel, DiagnosticLogRotatesAndFollowsTheLoggingLevel) {
     TempDir t;

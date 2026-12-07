@@ -1,4 +1,4 @@
-// Where each entry's content is stored (Section 15.10): its streams, the
+// Where each entry's content is stored: its streams, the
 // blocks and chunks they reference, the archive bytes attributable to it,
 // and the content it shares with other entries; and which entries damaged
 // blocks affect (corruption diagnostics). Built once per opened archive.

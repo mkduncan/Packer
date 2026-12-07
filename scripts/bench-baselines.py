@@ -1,5 +1,5 @@
 # Measures Packer's profiles against external archivers and compressors on
-# the corpora of scripts/bench-corpus.py (Section 23, docs/benchmarks.md).
+# the corpora of scripts/bench-corpus.py (docs/benchmarks.md).
 # A development workflow only: the external programs are separately
 # installed or built benchmark tools that Packer itself never runs.
 #

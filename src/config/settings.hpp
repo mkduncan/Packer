@@ -1,4 +1,4 @@
-// Global settings and configuration storage (Section 29). Files are written
+// Global settings and configuration storage. Files are written
 // atomically. A missing, corrupt, or newer-versioned file falls back to safe
 // defaults; an unreadable file is preserved beside the original and the
 // caller receives a notice to show the user.
@@ -50,20 +50,20 @@ struct Settings {
     struct Gui {
         std::string theme = "dark"; // dark | light | high_contrast
         double font_scale = 1.0;
-        // Completion and failure notices (Section 15.14) for jobs that ran at
+        // Completion and failure notices for jobs that ran at
         // least notify_after_seconds.
         bool notifications = true;
         std::uint32_t notify_after_seconds = 10;
         friend bool operator==(const Gui&, const Gui&) = default;
     } gui;
-    // Diagnostic log files (Section 15.14): "<config>/logs", rotated by size.
+    // Diagnostic log files: "<config>/logs", rotated by size.
     struct Logging {
         std::string level = "info"; // debug | info | warning | error: the least severe level written
         std::uint32_t max_file_kib = 1024;
         std::uint32_t max_files = 5; // the current file and older ones
         friend bool operator==(const Logging&, const Logging&) = default;
     } logging;
-    // Exported reports (Section 24.1): with include_file_names off, file and
+    // Exported reports: with include_file_names off, file and
     // folder names are replaced (engine::report_without_names).
     struct Reports {
         bool include_file_names = true;

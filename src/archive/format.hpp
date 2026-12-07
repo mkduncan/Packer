@@ -120,7 +120,7 @@ struct StreamDesc {
 
 enum class EntryType : std::uint8_t { file = 0, directory = 1, symlink = 2, hardlink = 3, special = 4 };
 
-// Name encodings (Section 20).
+// Name encodings.
 enum class NameEncoding : std::uint8_t {
     utf8 = 0,     // valid UTF-8
     wtf8 = 1,     // Windows UTF-16 with unpaired surrogates, stored as WTF-8

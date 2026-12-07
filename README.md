@@ -7,7 +7,7 @@
 
 **Packer** is an intelligent, content-aware lossless archiver and repacker written in modern C++23. It ships as two fully static, zero-dependency, completely offline executables — a command-line tool (`packer`) and a desktop application (`packer-gui`) — backed by a shared static engine (`packer_engine`).
 
-Unlike conventional archivers that treat every input as an opaque byte stream, Packer inspects files across **1,973 recognized formats**, recursively unpacks supported containers and **17 reversible stream transforms** (DEFLATE across zlib/libdeflate/Zopfli, Zstandard, LZ4, XZ, bzip2, Brotli, Snappy framed, lzip, `.lzma`, JPEG via Brunsli and JPEG XL `jBRD`, PNG, lossless WebP, lossless JPEG XL, BMP/TGA/PGM/PPM, WAV/AIFF/AIFC, ZIP/ZIP64, TAR/PAX, CPIO, ISO 9660, `.deb`, RPM, `.pak`, `.wad`, `.pck`, `ar`/`.lib`, and embedded compressed asset frames), deduplicates identical and similar content across files and containers, and runs a ten-stage adaptive per-block optimizer over **16 codecs** and **16 reversible block filters** to produce compact, independently decodable `.pkra` archives.
+Unlike conventional archivers that treat every input as an opaque byte stream, Packer inspects files across **1,979 recognized formats** (126 hand-written detectors, 1,415 content signatures and refinements, 433 text formats by extension, and 5 extension-hint/fallback keys; about 94 select format-specific processing), recursively unpacks supported containers and **17 reversible stream transforms** (DEFLATE across zlib/libdeflate/Zopfli, Zstandard, LZ4, XZ, bzip2, Brotli, Snappy framed, lzip, `.lzma`, JPEG via Brunsli and JPEG XL `jBRD`, PNG, lossless WebP, lossless JPEG XL, BMP/TGA/PGM/PPM, WAV/AIFF/AIFC, ZIP/ZIP64, TAR/PAX, CPIO, ISO 9660, `.deb`, RPM, `.pak`, `.wad`, `.pck`, `ar`/`.lib`, and embedded compressed asset frames), deduplicates identical and similar content across files and containers, and runs a ten-stage adaptive per-block optimizer over **16 codecs** and **16 reversible block filters** to produce compact, independently decodable `.pkra` archives.
 
 Every transformed representation is inverted and verified against the original bytes before it is committed, and every file is BLAKE3-256 verified on extraction before receiving its final name.
 
@@ -72,7 +72,7 @@ Measured at `0.2.0` (`scripts/bench-baselines.py`, 3 interleaved rounds on Intel
 ### Extensible Codec & Filter Portfolio
 - **16 compiled block codecs**: `store`, `zstd`, `lz4`, `deflate` (libdeflate), `deflate64` (native), `snappy`, `brotli` (including raw dictionaries & Large Window Brotli up to 1 GiB), `lzma2` (liblzma & 7-Zip LZMA SDK), `lzma` (raw LZMA1 with independent `lc`/`lp`/`pb`), `bzip2`, `bsc` (libbsc), `ppmd` (PPMd var.H), `zpaq`, `zopfli`, `lzfse`, and `kanzi`.
 - **16 reversible block filters**: `delta`, `delta-of-delta`, `int-delta`, `xor-delta`, `byte-shuffle`, `bit-shuffle`, `endian-swap`, `rle`, `bcj-x86`, `bcj-arm`, `bcj-armthumb`, `bcj-arm64`, `bcj-riscv`, `bcj-ppc`, `bcj-sparc`, and `bcj-ia64`.
-- **1,973 content-identification formats**: structural validators + signature table routing files into content lanes (`text`, `executable`, `object`, `binary`, `structured`, `media`, `compressed`, etc.).
+- **1,979 content-identification format keys**: 126 hand-written detectors, 1,415 content signatures and refinements, 433 text formats by extension, and 5 extension-hint/fallback keys (about 94 select format-specific processing), routing files into five content lanes (`text`, `executable`, `object`, `compressed`, `binary`).
 
 ### Deduplication, Dictionaries, Delta Coding & Adaptive Optimization
 - **Cross-file & intra-container deduplication**: whole-stream sharing plus FastCDC content-defined chunking addressed by BLAKE3-256.
@@ -86,7 +86,7 @@ Measured at `0.2.0` (`scripts/bench-baselines.py`, 3 interleaved rounds on Intel
 
 ### Security, Integrity & Static Linkage
 - **Zero third-party DLLs & zero networking**: all 28 shipped third-party libraries (25 engine + 3 GUI; 29 pinned including test-only GoogleTest) are statically linked from SHA-256-pinned archives (`/MT` on Windows); both executables import only OS libraries and zero networking libraries.
-- **Exploit mitigations**: 64-bit high-entropy ASLR, DEP/NX, Control Flow Guard, CET shadow-stack compatibility, and pre-committed 1 MiB thread stacks.
+- **Exploit mitigations**: 64-bit high-entropy ASLR, DEP/NX, Control Flow Guard, CET shadow-stack compatibility, and pre-committed 1 MiB thread stacks on Windows (`scripts/verify-hardening.ps1`), plus `-static-pie`, Full RELRO, NX, and stack protector on Linux static-PIE builds (`scripts/verify-hardening.sh`).
 - **Fail-closed untrusted-archive handling**: pre-allocation bounds checks, archive-bomb output and free-space limits (`--max-output`), path-traversal/symlink/junction extraction guards, redundant archive indexes, and optional authenticated encryption (`--encrypt`: Argon2id + XChaCha20-Poly1305 via libsodium).
 
 ---
@@ -111,7 +111,7 @@ packer create secret.pkra ./private --encrypt
 # Opt-in content-fidelity mode (re-encodes non-standard PNG/gz/zst/bz2/xz/ZIP/WebP/JXL; off by default)
 packer create media.pkra ./images --profile Maximum --set optimization.fidelity=content
 
-# Verify archive integrity (full decode + BLAKE3 checks, or --structure for fast header/CRC check)
+# Verify archive integrity (full decode + BLAKE3 checks, or --structure for fast header/checksum check)
 packer verify release.pkra
 
 # Inspect archive structure, stream decomposition tree, or single-entry breakdown
@@ -133,7 +133,7 @@ packer create --help
 
 ### Example CLI Session
 
-Real output from `packer 0.2.0` archiving a sample project containing logs (including a duplicate backup), JSON metrics, JPEG fixtures, documentation, and a gzipped tar archive containing a JPEG (starting in `0.2.1`, `--deterministic` omits file timestamps per [D-0088](docs/decision-log.md#d-0088)):
+Real output from `packer 0.2.0` archiving a sample project containing logs (including a duplicate backup), JSON metrics, JPEG fixtures, documentation, and a gzipped tar archive containing a JPEG (starting in `0.2.1`, `--deterministic` omits file timestamps per [D-0088](docs/decision-log.md#d-0088), and starting in `0.2.2` it also omits host identity and disables time deadlines per [D-0090](docs/decision-log.md#d-0090)):
 
 ```text
 $ packer create sample-project.pkra sample-project --profile Maximum --deterministic
@@ -247,8 +247,8 @@ All 7 built-in profiles enforce bit-exact restoration (`optimization.fidelity = 
 ### Prerequisites & Platform Support
 
 - **Windows x64 (Tier 1, verified locally and in CI)**: Visual Studio 2022 (17.10+) or Visual Studio 2026 with C++ x64 build tools and bundled LLVM (`clang-cl`, `lld-link`, `llvm-lib`), CMake 3.28+, Ninja, Git, and PowerShell 7 (`pwsh`).
-- **Linux x86-64 (Tier 2, built and tested in CI on Ubuntu 24.04 with GCC 14)**: GCC 13+ (CI uses GCC 14), CMake 3.28+, Ninja, and X11/Wayland/OpenGL dev headers for `linux-gui`. Both `linux-static-core` and `linux-gui` (including `fast.Gui.OffscreenSmoke` and `scripts/verify-static.sh`) run in CI; interactive desktop Wayland/X11 sessions and `linux-clang` are untested ([L-001](docs/known-limitations.md#l-001)).
-- **macOS (Tier 3, designed for, untested)**: CMake preset (`macos-release`) and import allowlist exist, but macOS is not built or tested locally or in CI ([L-002](docs/known-limitations.md#l-002)).
+- **Linux x86-64 (Tier 2, built and tested in CI on Ubuntu 24.04 with GCC 14)**: GCC 13+ (CI uses GCC 14), CMake 3.28+, Ninja, and X11/Wayland/OpenGL dev headers for `linux-gui`; `linux-musl-static` builds a zero-glibc `-static-pie` CLI with musl (`scripts/verify-hardening.sh`). Both `linux-static-core` and `linux-gui` (including `fast.Gui.OffscreenSmoke` and `scripts/verify-static.sh`) run in CI; interactive desktop Wayland/X11 sessions and `linux-clang` are untested ([L-001](docs/known-limitations.md#l-001)).
+- **macOS (Tier 3, implemented for CLI/engine, awaiting macOS CI verification)**: CMake preset (`macos-release`), Mach-O/BSD engine portability fixes, and import allowlist exist, but macOS has not yet been built or tested locally or in CI; GUI is out of scope ([L-002](docs/known-limitations.md#l-002)).
 
 All 29 pinned third-party libraries (28 shipped plus test-only GoogleTest) are downloaded automatically on first configure, verified by SHA-256 against [dependencies/manifest.cmake](dependencies/manifest.cmake), and cached under `.deps/dl/` for offline rebuilds.
 
@@ -271,7 +271,10 @@ The portable package is written to `dist/packer-0.2.1-windows-x64.zip` (with `.s
 ### Linux Build (Tier 2, CI-Verified)
 
 ```bash
-# Static CLI + engine only
+# Static-PIE CLI + engine with musl (no glibc runtime dependency)
+cmake --preset linux-musl-static && cmake --build --preset linux-musl-static && ctest --preset linux-musl-static-full
+
+# Static CLI + engine (glibc host)
 cmake --preset linux-static-core && cmake --build --preset linux-static-core && ctest --preset linux-static-core-full
 
 # CLI + desktop GUI (with offscreen GUI smoke test)
@@ -279,7 +282,7 @@ cmake --preset linux-gui && cmake --build --preset linux-gui && ctest --preset l
 
 # Deterministic release tarball (.tar.gz + .sha256, defaults to tar.gz on Linux)
 cmake -DBUILD_DIR=build/linux-gui -DSOURCE_DIR=. -P scripts/package.cmake
-cmake -DBUILD_DIR=build/linux-static-core -DSOURCE_DIR=. -DPKG_SUFFIX=-static -P scripts/package.cmake
+cmake -DBUILD_DIR=build/linux-musl-static -DSOURCE_DIR=. -DPKG_SUFFIX=-static -P scripts/package.cmake
 ```
 
 See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsan`), coverage (`win-coverage`), static analysis (`win-analyze`), libFuzzer (`scripts/fuzz.ps1`), and offline builds.
@@ -294,11 +297,11 @@ See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsa
 ├── dependencies/       # SHA-256-pinned third-party dependency manifest (29 pinned: 28 shipped, 1 test-only)
 ├── docs/               # User manual, format specs, benchmarks, screenshots, threat model, and reports
 ├── fuzz/               # 6 libFuzzer targets, seed generator, and minimized regression inputs
-├── packaging/          # OS dynamic-library import allowlists (Windows/Linux; macOS untested)
+├── packaging/          # OS dynamic-library import allowlists (Windows/Linux; macOS awaiting CI)
 ├── resources/          # Windows application manifest template and PE version resources
 ├── scripts/            # Build, static/hardening verification, doc-count check, packaging, fuzzing, benchmarks
 ├── src/
-│   ├── analysis/       # Content identification (1,973 formats) and structural validators
+│   ├── analysis/       # Content identification (1,979 format keys) and structural validators
 │   ├── archive/        # .pkra v1.0/v1.1 container codec, crypto, graph, reader, writer
 │   ├── cli/            # `packer` command-line interface
 │   ├── codecs/         # 16 block codec adapters and 16 block filters
@@ -321,7 +324,7 @@ Verified on Windows x64 (`clang-cl 22.1.3` ThinLTO and `MSVC 19.51.36263`, zero 
 - **Test suite**: 656 fast/full tests on `win-release` (571 `fast` + 86 `full` labels, including `fast.Docs.CountsAndLinksMatchCode`, with `full.Fuzz.GenerateSeeds` carrying both labels; verified at `0.2.1` / `5f6448a`: 656/656 on `win-release`, `win-msvc-release`, `win-release-cxx26`, `win-debug`, and `win-coverage`, 620/620 on `win-clangcl-ubsan`, 619/619 on `win-asan`, 645/645 on `linux-gui`, and 610/610 on `linux-static-core`) + `>4 GiB` sparse round-trip test + `packer selftest` (140 passed, 0 failed, 3 skipped: license/toolchain-excluded `preflate`, `packmp3`, `packjpg`). Per-preset counts differ only by optional targets and platform checks (GUI off in `win-asan`, `win-clangcl-ubsan`, and `linux-static-core`; CRT heap leak test in `win-debug`/`win-coverage` in place of release packaging; `full.Cli.MemoryCapEndsWithADocumentedExitCode` disabled under ASan shadow memory; Windows-only PE/hardening/junction checks omitted on Linux).
 - **Cross-compiler determinism & reproducibility**: `scripts/cross-config.ps1` verifies byte-identical deterministic archives across Clang and MSVC on 1 and 8 threads across all 7 built-in profiles. Benchmarks are reproducible by script; `clang-cl` release builds are byte-identical when built from the same source path ([L-031](docs/known-limitations.md#l-031)), while different checkout paths embed path-hashed anonymous-namespace RTTI names.
 - **Format compatibility**: 91 permanent reference archives (38 `format-1.0` + 53 `format-1.1`, 410 files and links) verified bit-exact on every run.
-- **Sanitizers & fuzzing**: AddressSanitizer (`619/619`), UndefinedBehaviorSanitizer with fatal checks (`620/620`), Debug CRT leak detection (`656/656`), MSVC `/analyze`, and 6 libFuzzer + ASan targets (300 s/target clean at `0.2.1`; deterministic corpus replay `-runs=0` in gating CI; weekly 300 s/target randomized campaigns in `.github/workflows/fuzz.yml`; regressions replayed in every full run).
+- **Sanitizers & fuzzing**: AddressSanitizer (`619/619` at `0.2.1`), UndefinedBehaviorSanitizer with fatal checks (`620/620` at `0.2.1`), Debug CRT leak detection (`656/656` at `0.2.1`), on-demand MSVC `/analyze` (`win-analyze`), Linux ASan+UBSan and TSan presets (`linux-asan-ubsan`, `linux-tsan`), and 6 libFuzzer + ASan targets (300 s/target clean at `0.2.1`; deterministic corpus replay `-runs=0` in gating CI; weekly 300 s/target randomized campaigns in `.github/workflows/fuzz.yml`; regressions replayed in every full run).
 - **Code coverage**: 87.13% line coverage, 94.17% function coverage, 85.70% region coverage, and 73.77% branch coverage across `38,022` lines in `src/` (656 tests on `win-coverage`; [docs/reports/coverage.md](docs/reports/coverage.md)).
 
 ---

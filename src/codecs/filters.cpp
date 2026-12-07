@@ -1,4 +1,4 @@
-// Block filters (Section 10, D-0026): reversible transforms applied before a
+// Block filters (D-0026): reversible transforms applied before a
 // block's codec. Every filter here is a pure function of the block bytes and
 // its stored parameters, so decoding needs nothing but the payload. Branch
 // converters and the delta filter are the LZMA SDK's public-domain

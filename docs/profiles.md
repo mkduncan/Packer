@@ -27,7 +27,7 @@ Files with a newer version are refused (D-0015).
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `schema_version` | integer | 7 | required |
-| `profile_name` | string | | required, unique |
+| `profile_name` | string | | required, unique (duplicate user profile names and names shadowing a built-in are reported as notices when loading user profiles) |
 | `description` | string | "" | |
 | `experimental` | bool | false | must be true for any experimental-tier method to be enabled |
 | `preservation` | bool | false | only stable, publicly specified formats may be enabled |
@@ -48,19 +48,19 @@ Files with a newer version are refused (D-0015).
 | `resources.max_threads` | 0-1024 | 0 | 0 = all logical processors (more than 256 is capped) |
 | `resources.max_temp_storage_mib` | integer | 0 | limit for the archive's temporary file; 0 = unlimited |
 | `resources.max_task_memory_mib` | 0 or at least 16 | 0 | memory per block task; must hold three solid blocks |
-| `resources.max_decode_memory_mib` | 0 or at least 8 | 0 | decoder memory any block may require |
+| `resources.max_decode_memory_mib` | 0 or at least 8 | 0 | decoder memory any block may require (when non-zero, must be at least `solid.block_mib`, or 1 MiB when solid is off) |
 | `resources.max_dictionary_mib` | integer | 0 | cap on codec windows and dictionaries; 0 = codec settings |
 | `resources.max_nesting_depth` | integer | 8 | 0-16; stream transforms applied to the parts of other stream transforms, at most this deep; 0 = no stream transforms, 1 = on whole items only (docs/optimizer.md) |
 | `resources.max_expansion_ratio` | integer | 64 | 1-1024; the parts of an item's decomposition, at every level, total at most this many times the item's size |
 | `resources.max_expanded_mib` | integer | 1024 | 16-2048; an item and all its decomposition parts total at most this; within the 2 GiB a reader holds by default |
 | `resources.item_deadline_seconds` | integer | 60 | 0-86400; no new stream transform is attempted on an item after this long (0 = none; ignored with `--deterministic`) |
-| `codecs.<key>` | bool or object | from the profile | `{"enabled": bool, "<param>": value}` with the registry's parameter keys (`packer codecs`); Balanced and Custom set `codecs.zstd.window_log = 27` (D-0076), Maximum sets `codecs.brotli.lgwin = 26` (64 MiB), and Extreme sets `codecs.lzma2.dict_log = 28`, `codecs.lzma.dict_log = 28`, `codecs.zstd.window_log = 28`, and `codecs.brotli.lgwin = 28` to span its 256 MiB solid blocks (D-0082, D-0086) |
+| `codecs.<key>` | bool or object | from the profile | `{"enabled": bool, "<param>": value}` with the registry's parameter keys (`packer codecs`); Quick enables `lz4` and `zstd` (with `analysis_depth = 0` and `max_candidates = 1`, only `lz4` is selected unless depth or `--codec` is overridden); Balanced and Custom set `codecs.zstd.window_log = 27` (D-0076); Maximum sets `codecs.zstd.window_log = 26`, `codecs.brotli.lgwin = 26` (64 MiB), and `codecs.ppmd.memory_mib = 64`; Extreme sets `codecs.lzma2.dict_log = 28`, `codecs.lzma.dict_log = 28`, `codecs.zstd.window_log = 28`, `codecs.brotli.lgwin = 28`, and `codecs.ppmd.memory_mib = 256` to span its 256 MiB solid blocks (D-0082, D-0086) |
 | `transforms.<key>` | bool | from the profile | stream transforms (`packer transforms`), e.g. `transforms.deflate-rebuild`, `transforms.jpeg-brunsli`, `transforms.jpeg-jxl`, `transforms.container-split`, `transforms.bcj2-x86`, `transforms.png-unfilter`, `transforms.bzip2-rebuild`, `transforms.wav-flac`, `transforms.zstd-rebuild`, `transforms.lz4-rebuild`, `transforms.xz-rebuild`, `transforms.brotli-rebuild`, `transforms.snappy-rebuild`, `transforms.lzma-rebuild`, `transforms.image-filter`, `transforms.webp-rebuild`, `transforms.jxl-rebuild`; on in Balanced, Maximum, Extreme, and Custom, except `bcj2-x86` and `jpeg-jxl`, which Balanced and Custom leave off (`D-0056`, `D-0087`); a preservation profile may enable only stable public formats, which excludes pinned rebuilders and `jpeg-brunsli` but allows `jpeg-jxl` (`L-016` resolved), `container-split`, `png-unfilter`, `image-filter`, `bcj2-x86`, and `wav-flac`. A transform missing from a profile file is off |
 | `deduplication.enabled` | bool | true | store repeated content once (docs/optimizer.md "Deduplication", D-0034) |
 | `deduplication.chunking` | string | `fastcdc` | `fastcdc` (content-defined chunks), `fixed` (equal-size chunks), or `whole-file` (identical streams only, no chunk references); Quick and Fast Extraction use `whole-file` |
 | `deduplication.average_chunk_kib` | 4-4096 | 8 | FastCDC average (chunks between a quarter and four times this); the size of fixed chunks |
 | `deduplication.scope` | string | `archive` | where a repeat may be found: `archive`, `group` (the same content group or format-rule lane, so a stream never needs another group's blocks), or `file` (within one stream; identical files are not shared) |
-| `deduplication.similarity_detection` | bool | false | delta-code streams of 64 KiB or more against a similar earlier stream when a quick test shows savings (docs/optimizer.md "Similarity detection and delta coding", D-0036); on in Maximum and Extreme; never within the `file` scope; needs analysis depth 1 or more and zstd |
+| `deduplication.similarity_detection` | bool | false | delta-code untransformed streams of 64 KiB or more against a similar earlier stream when a quick test shows savings (docs/optimizer.md "Similarity detection and delta coding", D-0036); on in Maximum and Extreme; never within the `file` scope; needs analysis depth 1 or more and zstd or Brotli |
 | `deduplication.similarity_threshold` | 1-100 | 50 | minimum estimated resemblance (share of shared content features), in percent, for a delta base |
 | `deduplication.max_delta_depth` | 1-8 | 2 | longest chain of delta blocks extracting one stream may need to decode |
 | `dictionaries.enabled` | bool | true | train a shared dictionary per lane and store it when its measured savings exceed its cost (docs/optimizer.md "Shared dictionaries", D-0035); needs analysis depth 1 or more |

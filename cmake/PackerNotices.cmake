@@ -1,4 +1,4 @@
-# Third-party notices (Sections 15.14, 26): the license text of every
+# Third-party notices: the license text of every
 # dependency the executables link, taken from the fetched (hash-verified)
 # sources at configure time. Writes <build>/THIRD_PARTY_NOTICES.txt and the
 # byte array that src/core/notices.cpp embeds, so the CLI (`packer notices`)

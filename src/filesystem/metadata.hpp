@@ -1,4 +1,4 @@
-// Restoring filesystem metadata and creating links (Sections 19.1, 20). Every
+// Restoring filesystem metadata and creating links. Every
 // function reports what could not be reproduced instead of failing silently.
 #pragma once
 
@@ -46,7 +46,7 @@ Status create_directory(const std::filesystem::path& p);
 // Removes an alternate data stream (best effort, used after a failed write).
 void remove_named_stream(const std::filesystem::path& file, std::string_view name);
 
-// Name-component validity for the destination platform (Section 19.1).
+// Name-component validity for the destination platform.
 // Returns an empty string when acceptable, otherwise the reason.
 std::string invalid_component_reason(std::string_view wtf8_name);
 

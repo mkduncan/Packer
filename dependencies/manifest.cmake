@@ -46,7 +46,7 @@ packer_dep(NAME xz VERSION 5.8.4
   SHA256 0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9
   SPDX 0BSD TIER core DIST permissive
   HOMEPAGE https://tukaani.org/xz/ MECHANISM "${_M}; liblzma only"
-  PURPOSE "LZMA2 codec; its BCJ converters cross-check the block filters in tests")
+  PURPOSE "LZMA2 and raw LZMA1 (0x0010) decoding, pinned encoder for xz-rebuild and lzma-rebuild; BCJ converters cross-check block filters in tests")
 
 packer_dep(NAME libdeflate VERSION 1.24
   URL https://github.com/ebiggers/libdeflate/releases/download/v1.24/libdeflate-1.24.tar.gz
@@ -87,8 +87,8 @@ packer_dep(NAME lzmasdk VERSION 25.01
   URL https://www.7-zip.org/a/lzma2501.7z
   SHA256 cbc3babd589d971e45971d787ff100be8aaa5eab15b2694497ec3e447009e1f2
   SPDX LicenseRef-Public-Domain TIER extended DIST permissive
-  HOMEPAGE https://www.7-zip.org/sdk.html MECHANISM "${_M}; PPMd, branch-converter, and delta sources only"
-  PURPOSE "PPMd variant H codec, BCJ and delta block filters")
+  HOMEPAGE https://www.7-zip.org/sdk.html MECHANISM "${_M}; PPMd, branch-converter, delta, BCJ2, and LZMA/LZMA2 encoder sources only (C/Ppmd7*.c, Bra*.c, Delta.c, Bcj2*.c, Lzma*.c, LzFind*.c, CpuArch.c)"
+  PURPOSE "PPMd variant H codec, BCJ and delta block filters, BCJ2 transform, and LZMA1/LZMA2 encoders")
 
 packer_dep(NAME zpaq VERSION 7.15
   URL https://github.com/zpaq/zpaq/archive/refs/tags/7.15.tar.gz

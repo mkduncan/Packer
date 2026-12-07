@@ -1,4 +1,4 @@
-// Recursive decomposition (Section 11, D-0033); see decompose.hpp.
+// Recursive decomposition (D-0033); see decompose.hpp.
 #include "engine/decompose.hpp"
 
 #include "engine/dedup.hpp"

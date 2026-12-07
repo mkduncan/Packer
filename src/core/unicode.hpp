@@ -1,4 +1,4 @@
-// UTF-8 everywhere internally (Section 3). Windows names that contain unpaired
+// UTF-8 everywhere internally. Windows names that contain unpaired
 // UTF-16 surrogates are carried as WTF-8 (generalised UTF-8 that may encode
 // surrogate code points), which converts back to the identical UTF-16 code
 // units; POSIX names that are not valid UTF-8 are carried as raw bytes.

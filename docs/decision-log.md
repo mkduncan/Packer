@@ -2223,7 +2223,7 @@ decision gets a new entry that supersedes the old one.
   5.8.3/5.8.4 fixes concern functions Packer does not call; libzpaq's
   reported issue is in lrzip's copy and the adapter only runs its own
   postprocessor programs. Updating needs new source archives downloaded,
-  which needs the operator's approval here: recorded as L-032, with the
+  which needs maintainer approval here: recorded as L-032, with the
   update procedure in the same document.
 - **C++26:** `win-release-cxx26` (`/std:c++latest`, MSVC 19.51.36263) builds
   with no warnings under `/W4 /WX` and passes 453/453 tests of the fast and
@@ -2237,7 +2237,7 @@ decision gets a new entry that supersedes the old one.
 
 - **Question:** the vulnerability review of D-0054 found a relevant
   advisory (Brotli CVE-2026-111497) and decoder fixes in three other
-  libraries (L-032). The operator approved downloading the new source
+  libraries (L-032). The maintainer approved downloading the new source
   archives on 2026-11-24 (Q-6). Can they be applied without changing what
   existing archives decode to?
 - **Downloads** (release or tag archives; SHA-256 recorded in
@@ -2283,7 +2283,7 @@ decision gets a new entry that supersedes the old one.
 <a id="d-0056"></a>
 ## D-0056 More lossless algorithms; BCJ2 x86 branch conversion (post-release)
 
-- **Question:** the operator asked on 2026-11-24 for more lossless
+- **Question:** the maintainer asked on 2026-11-24 for more lossless
   algorithms: generic ones (Kanzi, Deflate64, and others) and ones for
   specific file types (named as examples: an oxipng-like PNG optimizer and
   UPX for Win32 executables), from C/C++ sources or purely static libraries
@@ -2295,7 +2295,7 @@ decision gets a new entry that supersedes the old one.
   divided?
 - **Scope decision:** this supersedes the Phase 1 audit's exclusion of
   Zopfli, LZFSE, and Kanzi as redundant (docs/dependency-audit.md): the
-  operator wants them available. Work is done in batches, each implemented,
+  maintainer wants them available. Work is done in batches, each implemented,
   verified (full tier, the affected fuzz targets, sanitizers), and committed
   before the next: A, BCJ2 and Deflate64 (D-0057); B, PNG scanline
   unfiltering and bzip2 stream rebuilding; C, Kanzi, Zopfli, LZFSE; D, WAV
@@ -2356,7 +2356,7 @@ decision gets a new entry that supersedes the old one.
 <a id="d-0057"></a>
 ## D-0057 Deflate64 codec, native (post-release)
 
-- **Question:** the operator selected Deflate64 (ZIP method 9). Is there a
+- **Question:** the maintainer selected Deflate64 (ZIP method 9). Is there a
   library to integrate?
 - **Findings:** no permissively licensed encoder exists. 7-Zip's Deflate64
   encoder and decoder are LGPL-2.1; zlib's `contrib/infback9` is a decoder
@@ -2487,7 +2487,7 @@ decision gets a new entry that supersedes the old one.
 <a id="d-0059"></a>
 ## D-0059 Zopfli, LZFSE, and Kanzi codecs (post-release)
 
-- **Question:** batch C of D-0056. The operator selected Kanzi, Zopfli, and
+- **Question:** batch C of D-0056. The maintainer selected Kanzi, Zopfli, and
   LZFSE as additional generic codecs. How is each added so that its blocks
   decode exactly, within declared memory, from untrusted archives?
 - **Libraries:** Zopfli 1.0.3 (Apache-2.0, the encoder library only), lzfse
@@ -2545,7 +2545,7 @@ decision gets a new entry that supersedes the old one.
   Kanzi 2.5.3's inverse transforms corrupted the heap while decoding the
   blocks, where no adapter check reaches. Kanzi 2.6.0 lists hardening
   against invalid and tampered bitstreams, with bound checks in the ROLZ,
-  LZ, LZP, and other inverse transforms. Until the operator approved the
+  LZ, LZP, and other inverse transforms. Until the maintainer approved the
   download (Q-7), kanzi was not compiled and `0x000F` was reserved (L-034,
   now closed). Each library built alone with a decoding harness: the
   stream (fuzz/regressions/codec/kanzi-2.5.3-heap-corruption.bin, now
@@ -2648,7 +2648,7 @@ decision gets a new entry that supersedes the old one.
 <a id="d-0060"></a>
 ## D-0060 WAVE PCM audio as FLAC (post-release)
 
-- **Question:** batch D of D-0056. The operator named WAV via FLAC among
+- **Question:** batch D of D-0056. The maintainer named WAV via FLAC among
   the format-specific methods. How are WAVE files stored as FLAC so that
   extraction restores every byte and the stored stream decodes anywhere?
 - **Library:** libFLAC 1.5.0 (BSD-3-Clause; the latest release,
@@ -2737,7 +2737,7 @@ decision gets a new entry that supersedes the old one.
 <a id="d-0061"></a>
 ## D-0061 Keeping the original when a transform does not pay (post-release)
 
-- **Question:** the operator asked that data no technique makes smaller be
+- **Question:** the maintainer asked that data no technique makes smaller be
   kept as it is, so that an archive never inflates it. Blocks already fall
   back to stored raw bytes ([docs/optimizer.md](optimizer.md) "Bounded worst case"), but a stream
   transform that inflates data (deflate-rebuild, bzip2-rebuild) is applied
@@ -2827,7 +2827,7 @@ decision gets a new entry that supersedes the old one.
 <a id="d-0062"></a>
 ## D-0062 Archive bombs (post-release)
 
-- **Question:** the operator asked that exploits such as DEFLATE and ZIP
+- **Question:** the maintainer asked that exploits such as DEFLATE and ZIP
   bombs be caught and prevented. Two directions: archiving a bomb (an
   input that inflates far beyond its size, which stream transforms open),
   and extracting one (an archive that writes far more than it holds).
@@ -2896,7 +2896,7 @@ decision gets a new entry that supersedes the old one.
 <a id="d-0063"></a>
 ## D-0063 Compact index (post-release)
 
-- **Question:** the operator reported that LZMA2 with a large dictionary
+- **Question:** the maintainer reported that LZMA2 with a large dictionary
   (7-Zip ultra) still beats Packer on varied data. Measured per corpus
   (docs/benchmarks.md "Against 7-Zip ultra"): Maximum was already smaller
   on audio, logs, mixed files, public texts, PNG files, and a varied set of
@@ -2975,7 +2975,7 @@ decision gets a new entry that supersedes the old one.
 <a id="d-0064"></a>
 ## D-0064 Index bombs (post-release)
 
-- **Question:** following the operator's note on archive bombs (D-0062),
+- **Question:** following the maintainer's note on archive bombs (D-0062),
   can a small index make the reader itself work without bound?
 - **Audit:** chunk ranges may repeat and overlap (D-0034), so the chunk
   references a stream makes are not bounded by the chunks the index holds:
@@ -3147,7 +3147,7 @@ decision gets a new entry that supersedes the old one.
     the password of the open archive for its extraction and verification
     jobs. All copies Packer makes are in guarded memory zeroed on release
     (`SecretBytes`); copies held by the console and by Dear ImGui's edit
-    buffer are L-034. A wrong password, a missing one, and an altered key
+    buffer are L-036. A wrong password, a missing one, and an altered key
     record are `authentication_failed`, exit 3.
   - Encryption and deterministic mode exclude each other (the key and salt
     are random); the writer, the CLI, and the GUI refuse the combination.
@@ -3292,7 +3292,7 @@ decision gets a new entry that supersedes the old one.
   exclusions.
 
 <a id="d-0069"></a>
-## D-0069 Opt-in content-fidelity canonical PNG re-encoding (post-release, operator decision Q-8)
+## D-0069 Opt-in content-fidelity canonical PNG re-encoding (post-release, maintainer decision Q-8)
 
 - **Question:** PNG files written by encoders other than reference zlib
   (7-Zip, zopfli, oxipng, libdeflate, older zlib builds) are not reproduced
@@ -3300,7 +3300,7 @@ decision gets a new entry that supersedes the old one.
   unreachable even though the decoded image pixels are identical. Can an
   explicit opt-in fidelity mode re-encode such files into a canonical form
   while preserving bit-exact restoration as the unconditional default?
-- **Operator decision (Q-8):** approved as opt-in `optimization.fidelity =
+- **Maintainer decision (Q-8):** approved as opt-in `optimization.fidelity =
   "content"`, off (`"bytes"`) in every built-in profile.
 - **Design:**
   - `transforms::png_reencode` (`src/transforms/png_reencode.cpp`): parses a
@@ -3335,9 +3335,9 @@ decision gets a new entry that supersedes the old one.
   the transform, profile, index, and archive fuzz corpora.
 
 <a id="d-0070"></a>
-## D-0070 Shipped Windows builds by clang-cl, lld-link, and ThinLTO (post-release, operator direction)
+## D-0070 Shipped Windows builds by clang-cl, lld-link, and ThinLTO (post-release, maintainer direction)
 
-- **Question:** the operator asked that Packer be compiled and linked by
+- **Question:** the maintainer asked that Packer be compiled and linked by
   Clang and LLVM with high optimization instead of MSVC. Until now MSVC
   19.51 (cl.exe, link.exe, lib.exe; `/O2 /Ob2`, no link-time code
   generation) built every shipped executable, and clang-cl 22.1.3 only the
@@ -3460,7 +3460,7 @@ decision gets a new entry that supersedes the old one.
   waste large ones); the format and readers are unchanged either way.
 
 <a id="d-0072"></a>
-## D-0072 Static library members shared with object files; COFF objects in their own lane (post-release, operator report)
+## D-0072 Static library members shared with object files; COFF objects in their own lane (post-release, maintainer report)
 
 - **Question:** a real build tree (560,690,049 bytes, 4,431 files, an MSVC CMake build with `.git`) is
   32,428,221 bytes as a 7-Zip archive (LZMA2, 256 MiB dictionary, one
@@ -3528,9 +3528,9 @@ decision gets a new entry that supersedes the old one.
   above).
 
 <a id="d-0073"></a>
-## D-0073 Format identification extended to 1,897 formats by a signature database (post-release, operator direction)
+## D-0073 Format identification extended to 1,897 formats by a signature database (post-release, maintainer direction)
 
-- **Question:** the operator asked that identification cover more than
+- **Question:** the maintainer asked that identification cover more than
   1,000 file format types. It reported 124 keys from hand-written
   detectors (src/analysis/identify.cpp), several of them generic
   (`source` for every programming language, `xml`, `zip`, `text`).
@@ -3618,9 +3618,9 @@ decision gets a new entry that supersedes the old one.
   against real files).
 
 <a id="d-0074"></a>
-## D-0074 Size guard for the balanced objective (post-release, operator report)
+## D-0074 Size guard for the balanced objective (post-release, maintainer report)
 
-- **Question:** on the operator's build tree (D-0072) Balanced stored two
+- **Question:** on the maintainer's build tree (D-0072) Balanced stored two
   blocks with lz4 where zstd 9 was several times smaller. Under
   size/(10 MB/s) + 0.5 x compression time + decompression time, the time
   lz4 saves on a 4 MiB block is worth about 46 KB of size, so on
@@ -3690,7 +3690,7 @@ decision gets a new entry that supersedes the old one.
 <a id="d-0076"></a>
 ## D-0076 Balanced: zstd window as large as the block (post-release)
 
-- **Question:** the plan for the operator's build tree (step 3) proposed
+- **Question:** the plan for the maintainer's build tree (step 3) proposed
   `codecs.zstd.long=1` for Balanced, expecting the zstd window to grow
   from 4 to 32 MiB.
 - **Facts:** on the build tree (560,690,049 bytes, 4,431 files;
@@ -3901,7 +3901,7 @@ decision gets a new entry that supersedes the old one.
   absolute-path functions are kept.
 
 <a id="d-0080"></a>
-## D-0080 Formats found on real files (post-release, operator direction)
+## D-0080 Formats found on real files (post-release, maintainer direction)
 
 - **Question:** the real-file scans of D-0077 left extensions that no
   format claims and files that were only `unknown`, `text`, `xml`, or a
@@ -4228,7 +4228,7 @@ decision gets a new entry that supersedes the old one.
       exploration testing `(lc=0, lp=2, pb=2)` on word-aligned binary/RISC
       blocks.
     - `xor-delta` (`0x004A`, stride `1..256`), `int-delta` (`0x004B`,
-      little-endian 16/32/64-bit integer delta), `bcj-ppc` (`0x004C`, PowerPC),
+      ZigZag-encoded difference of little-endian 16/32/64-bit integers), `bcj-ppc` (`0x004C`, PowerPC),
       `bcj-sparc` (`0x004D`, SPARC), `bcj-ia64` (`0x004E`, IA-64), and
       `endian-swap` (`0x004F`, 16/32/64-bit byte-order reversal), wired into
       ELF/Mach-O/PE architecture hints and Stage 6 optimizer candidate chains.
@@ -4425,3 +4425,49 @@ decision gets a new entry that supersedes the old one.
 - **Verification:** Zero `sleep_for` calls remain in `tests/unit/`; all
   pause/deadline/GUI-model/signature/LZ4 unit tests and deterministic fuzz
   replays pass across Windows and Linux CI presets, including `win-coverage`.
+
+<a id="d-0090"></a>
+## D-0090 Deterministic host-identity omission, deadline policy, and 2026-12-06 laptop-only BSC investigation (2026-12-07)
+
+- **Deterministic host identity and deadlines:**
+  - *Question:* Even after `D-0088` omitted filesystem timestamps under
+    `--deterministic`, archiving the same tree on two machines or under two
+    user accounts still emitted different `uid`/`gid`/`owner`/`group` records
+    on POSIX and different Windows security descriptors (`m_win_sd`), and
+    wall-clock deadlines (`hard_time_limit`, `soft_time_budget`,
+    `candidate_deadline`, `per_item_deadline`) could still alter codec or
+    transform choices between faster and slower machines. Additionally,
+    `deflate-rebuild` previously dispatched Zopfli candidates on a shared
+    worker pool whose thread count changed trial scheduling.
+  - *Decision:* Under `--deterministic`, `create_archive` omits host identity
+    metadata (`uid`, `gid`, `owner`, `group`, `win_sd`) in addition to
+    timestamps (`mtime`, `btime`, `atime`), clears wall-clock time budgets and
+    deadlines so candidate selection cannot race against host speed, derives
+    the archive UUID strictly from Packer version, shaping profile settings,
+    and entry structure (`parent`, `type`, `size`, `link_target`,
+    alternate-stream count, and `name` — excluding `mtime` and host identity),
+    and runs `deflate-rebuild` Zopfli candidates through a deterministic
+    sequential `BatchPool`. Format 1.0/1.1 is unchanged because all omitted
+    metadata records are optional.
+- **2026-12-06 laptop-only `bsc` investigation:**
+  - *Facts:* On 2026-12-06, running `full.RoundTrip.Codec.bsc` under
+    `win-coverage` (clang-cl Debug, `/Od`) on the maintainer's Windows 10 22H2
+    laptop (Honor MagicBook, Intel Core i5-1135G7 Tiger Lake, 16 GiB RAM)
+    reproduced a deterministic user-mode access violation (`0xC0000005`) in
+    `libbsc 3.4.1`'s `bsc_qlfc_static_decode` (`ProbabilityCounter::UpdateBit`)
+    followed within a minute by three system crashes (two hard lockups and one
+    `IRQL_NOT_LESS_OR_EQUAL` `0xA` in `nt!MiAllocateWsle` with 8 GiB RAM free).
+    Windows RAM diagnostics and `sfc` passed; release-build single-threaded
+    `--codec bsc` succeeded on the same corpus.
+  - *Cross-machine verification:* Temporary diagnostic CI runs
+    (`47682751322` and `47687348291` on `origin/main` with the identical
+    `clang-cl 22.1.3` compiler and generated corpus) passed `win-release`,
+    clang-cl Debug, and `win-coverage` on AMD EPYC 7763 and AMD EPYC 9V45
+    runners, and again under Intel SDE 10.13.1 emulating Tiger Lake (`-tgl`).
+  - *Decision:* Because the fault does not reproduce on independent hardware
+    or under Tiger Lake emulation and was accompanied by kernel crashes that
+    user-mode code cannot trigger by itself, treat it as a probable hardware,
+    firmware, or OS fault on that specific laptop. Do **not** add speculative
+    workarounds to `src/codecs/bsc.cpp` or `libbsc`; keep `win-coverage` in
+    `.github/workflows/ci.yml` as the continuous regression guard for Debug
+    clang-cl `full.RoundTrip.Codec.bsc`.

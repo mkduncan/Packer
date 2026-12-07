@@ -1,5 +1,5 @@
 // Machine-readable job reports: what `packer <command> --json` prints and what
-// the GUI saves with each finished job and exports (Section 15.9). Each
+// the GUI saves with each finished job and exports. Each
 // function returns two-space indented JSON ending in a newline.
 #pragma once
 
@@ -31,7 +31,7 @@ std::string verify_report_json(const VerifyReport& r, bool structure_only);
 std::string bench_report_json(const BenchReport& r, bool settings);
 
 // The report with its file and folder names left out, for sharing it
-// (Section 24.1): each name becomes "<name N>" (one N per name, wherever it
+//: each name becomes "<name N>" (one N per name, wherever it
 // appears, messages included), and what message_without_names removes is
 // removed from every other string. Fails when `report` is not a JSON object.
 Result<std::string> report_without_names(std::string_view report);

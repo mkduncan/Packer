@@ -1,4 +1,4 @@
-// Command-line interface (Section 30). Arguments arrive as UTF-8 (WTF-8 on
+// Command-line interface. Arguments arrive as UTF-8 (WTF-8 on
 // Windows, so unpaired surrogates in file names survive). Results go to
 // stdout, diagnostics to stderr.
 #pragma once

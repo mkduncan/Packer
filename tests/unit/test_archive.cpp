@@ -248,7 +248,7 @@ TEST(Archive, AbandonedWriterLeavesNothing) {
     EXPECT_TRUE(stdfs::is_empty(dir.path()));
 }
 
-// Section 31.7 (crash recovery): a killed run's temporary file is removed; one
+// Crash recovery: a killed run's temporary file is removed; one
 // a running writer holds, and files that are not temporaries of the named
 // outputs, are left alone.
 TEST(Archive, LeftoverTemporariesAreRemovedUnlessInUseOrUnrelated) {

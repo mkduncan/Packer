@@ -1,4 +1,4 @@
-// Integrated benchmarking (Sections 15.11, 23): candidate construction, real
+// Integrated benchmarking: candidate construction, real
 // archive/extract/compare runs with repeated-run statistics, environment
 // records, exports, and failure handling.
 #include "config/profile.hpp"

@@ -1,5 +1,5 @@
 // Raw storage: the built-in method that is always available and cannot be
-// disabled (Section 6). It is the verified fallback for incompressible input.
+// disabled. It is the verified fallback for incompressible input.
 #include "codecs/codecs.hpp"
 #include "registry/method_ids.hpp"
 

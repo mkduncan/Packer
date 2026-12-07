@@ -1,4 +1,4 @@
-// Archive verification (Section 30 "verify", Section 2.6 post-write pass):
+// Archive verification (`packer verify` and post-write verification pass):
 // full mode decodes every stream to a null sink and checks every digest;
 // structure mode checks headers, the index, and every block payload checksum
 // without decoding.

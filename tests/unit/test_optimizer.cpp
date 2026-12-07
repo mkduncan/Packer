@@ -1,4 +1,4 @@
-// Adaptive optimizer (Section 13): selection by objective, hard limits,
+// Adaptive optimizer: selection by objective, hard limits,
 // format rules, content lanes, deadlines, targets, and the bounded worst case.
 #include "archive/reader.hpp"
 #include "archive_builders.hpp"
@@ -324,7 +324,7 @@ TEST(Optimizer, FormatRulesForceStoreAndCodecs) {
     }
 }
 
-// Section 15.5: priority, per-aspect conflict resolution, directory
+// Priority, per-aspect conflict resolution, directory
 // inheritance, overrides, and the explanation of a policy.
 TEST(Policy, PrioritiesAspectsDirectoriesAndExplanations) {
     config::Profile p = builtin("Balanced");
@@ -391,7 +391,7 @@ TEST(Policy, PrioritiesAspectsDirectoriesAndExplanations) {
     EXPECT_FALSE(exclusion_rule(builtin("Balanced")));
 }
 
-// Section 15.5: exclusion rules remove items entirely and the report lists
+// Exclusion rules remove items entirely and the report lists
 // every one; solid:<name> groups related files into shared blocks.
 TEST(Policy, ExclusionsAreListedAndSolidGroupsShareBlocks) {
     TempDir t;
@@ -589,9 +589,9 @@ TEST(Optimizer, TemporaryStorageLimitWritesNoArchive) {
     EXPECT_FALSE(stdfs::exists(t / "x.pkra"));
 }
 
-// Section 13 gate: stored size <= raw + 4 KiB per archive + (256 bytes + 2x
-// the name) per item + 160 bytes per block (docs/optimizer.md), also for
-// files that stream transforms open (D-0061).
+// Bounded worst-case overhead gate (docs/optimizer.md): stored size <= raw + 4 KiB per archive + (256 bytes +
+// 2x the name) per item + 160 bytes per block (docs/optimizer.md), also for files that stream transforms open
+// (D-0061).
 TEST(Optimizer, BoundedWorstCaseOverhead) {
     TempDir t;
     std::uint64_t raw = 0, items = 0, names = 0;

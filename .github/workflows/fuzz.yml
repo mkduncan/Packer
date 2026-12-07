@@ -1,7 +1,7 @@
 # Scheduled and manually dispatched open-ended libFuzzer + ASan campaign (D-0016, D-0089).
 # Kept separate from gating CI (.github/workflows/ci.yml) so randomized mutation
-# runs never cause flaky PR/push builds, while always uploading fuzz-artifacts/
-# (report, logs, and any crash/timeout/OOM inputs) for diagnosis and minimization.
+# runs never cause flaky PR/push builds, while persisting and minimizing the
+# discovered corpus between weekly runs and always uploading fuzz-artifacts/.
 name: fuzz
 on:
   schedule:
@@ -18,10 +18,13 @@ on:
         required: false
         default: 'index,archive,profile,codec,identify,transform'
         type: string
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
-  fuzz:
+  fuzz-windows:
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
@@ -32,7 +35,13 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - name: Run libFuzzer + ASan campaign
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz-corpus-persist
+          key: fuzz-corpus-win-${{ github.run_id }}
+          restore-keys: |
+            fuzz-corpus-win-
+      - name: Run Windows libFuzzer + ASan campaign
         shell: pwsh
         env:
           FUZZ_SECONDS: ${{ inputs.seconds_per_target || '300' }}
@@ -44,7 +53,73 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: fuzz-artifacts
+          name: fuzz-artifacts-windows
           path: fuzz-artifacts/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  fuzz-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/linux-fuzz/corpus-persist
+          key: fuzz-corpus-linux-${{ github.run_id }}
+          restore-keys: |
+            fuzz-corpus-linux-
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang pkg-config
+      - name: Build seedgen and Linux libFuzzer + ASan targets
+        run: |
+          cmake --preset linux-clang -DPACKER_BUILD_GUI=OFF -DPACKER_BUILD_TESTS=OFF
+          cmake --build --preset linux-clang --target packer_fuzz_seedgen
+          cmake --preset linux-fuzz
+          cmake --build --preset linux-fuzz
+          ./build/linux-clang/fuzz/packer_fuzz_seedgen build/linux-fuzz/seed-corpus
+      - name: Run Linux libFuzzer + ASan campaign and minimize persistent corpus
+        env:
+          FUZZ_SECONDS: ${{ inputs.seconds_per_target || '300' }}
+          FUZZ_TARGETS: ${{ inputs.targets || 'index,archive,profile,codec,identify,transform' }}
+        run: |
+          set -euo pipefail
+          mkdir -p fuzz-artifacts-linux build/linux-fuzz/corpus-persist
+          IFS=',' read -ra targets <<< "$FUZZ_TARGETS"
+          for t in "${targets[@]}"; do
+            mkdir -p "fuzz-artifacts-linux/$t" "build/linux-fuzz/corpus-persist/$t" "build/linux-fuzz/work/$t"
+            dict_arg=""
+            if [ -f "fuzz/dictionaries/${t}.dict" ]; then
+              dict_arg="-dict=fuzz/dictionaries/${t}.dict"
+            fi
+            reg_dir="fuzz/regressions/$t"
+            [ -d "$reg_dir" ] || reg_dir=""
+            "./build/linux-fuzz/fuzz/fuzz_${t}" \
+              -max_total_time="$FUZZ_SECONDS" \
+              -timeout=15 \
+              -artifact_prefix="fuzz-artifacts-linux/$t/" \
+              $dict_arg \
+              "build/linux-fuzz/work/$t" \
+              "build/linux-fuzz/corpus-persist/$t" \
+              "build/linux-fuzz/seed-corpus/$t" \
+              $reg_dir
+            mkdir -p "build/linux-fuzz/merged/$t"
+            "./build/linux-fuzz/fuzz/fuzz_${t}" -merge=1 \
+              "build/linux-fuzz/merged/$t" \
+              "build/linux-fuzz/corpus-persist/$t" \
+              "build/linux-fuzz/work/$t"
+            rm -rf "build/linux-fuzz/corpus-persist/$t"
+            mv "build/linux-fuzz/merged/$t" "build/linux-fuzz/corpus-persist/$t"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: fuzz-artifacts-linux
+          path: fuzz-artifacts-linux/
           retention-days: 30
           if-no-files-found: ignore

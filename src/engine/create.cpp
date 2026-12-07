@@ -713,7 +713,7 @@ private:
         return {};
     }
 
-    // Live statistics of a written block (Section 15.8): its method, the
+    // Live statistics of a written block: its method, the
     // candidates considered, and its archive bytes shared among its formats.
     void record_block(const Pending& p, const std::string& method, std::size_t candidates,
                       std::uint64_t stored) {
@@ -1501,7 +1501,7 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
         return make_error(ErrorCode::already_exists,
                           "'" + fs::os::display(o.output) +
                               "' already exists and replacing it was not requested");
-    // Hard time limit (Section 13.2): a watchdog cancels the job; cancellation
+    // Hard time limit: a watchdog cancels the job; cancellation
     // writes no archive. It covers scanning, compression, and the commit,
     // excluding time spent paused (D-0086).
     pr.reset(JobPhase::scanning);

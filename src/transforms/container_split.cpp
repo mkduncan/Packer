@@ -1,4 +1,4 @@
-// Container decomposition (Section 11, D-0033). Separates pieces of a stream
+// Container decomposition (D-0033). Separates pieces of a stream
 // so that each can be identified, transformed, and compressed on its own:
 // regular TAR members, stored (method 0) ZIP entries, ar members, or the
 // sub-streams a caller names. The derived stream's parts are the skeleton (every byte

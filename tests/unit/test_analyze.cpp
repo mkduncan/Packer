@@ -1,4 +1,4 @@
-// Pre-execution analysis and estimation (Sections 8, 22): classification
+// Pre-execution analysis and estimation: classification
 // records, duplicate groups, exact and sampled estimates checked against
 // real archives, profile comparison, and target feasibility.
 #include "archive/reader.hpp"

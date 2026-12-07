@@ -1,6 +1,7 @@
 # Reference archives
 
-Permanent archives written by released versions of Packer (Section 18).
+Permanent archives written by released versions of Packer
+([docs/format/compatibility.md](../../docs/format/compatibility.md)).
 Every later build must restore each of them bit-exactly:
 `fast.Compat.ReferenceArchivesRestoreBitExactly` checks that each archive is
 unchanged (SHA-256), passes `packer verify`, and extracts to exactly the

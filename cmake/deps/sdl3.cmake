@@ -1,7 +1,7 @@
 packer_fetch(sdl3)
 # Static SDL3 restricted to what the GUI uses: video, events, renderer (with
 # the software fallback), and native file dialogs. Audio, joystick, haptics,
-# sensors, cameras, HIDAPI, and the GPU API are disabled (Section 15.1).
+# sensors, cameras, HIDAPI, and the GPU API are disabled.
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)

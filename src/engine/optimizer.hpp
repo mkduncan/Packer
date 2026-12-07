@@ -1,6 +1,6 @@
-// Adaptive block optimizer (Section 13, D-0022).
+// Adaptive block optimizer (D-0022).
 //
-// Each solid block's representation is chosen in the stages of Section 13.1:
+// Each solid block's representation is chosen in the ten optimizer stages (docs/optimizer.md):
 // candidate filtering against hard limits (dictionary, decoder memory),
 // compressibility estimation (entropy and a fast probe), representative
 // sampling, parameter exploration, full compression of the most promising
@@ -108,7 +108,7 @@ inline constexpr double kIncompressibleEntropy = 7.9;
 inline constexpr std::uint64_t kMinTransformInput = 64;
 inline constexpr std::uint64_t kMaxTransformInput = 256ull << 20;
 // Bytes the parts of an item's decomposition may total at every level
-// (Section 11): at most resources.max_expansion_ratio x the item's size, and
+//: at most resources.max_expansion_ratio x the item's size, and
 // together with the item at most resources.max_expanded_mib.
 std::uint64_t decomposition_budget(const config::Profile& p, std::uint64_t item_size);
 

@@ -83,7 +83,7 @@ void add_unavailable(Registry& r, std::uint16_t id, std::string_view key, std::s
 const Registry& Registry::instance() {
     static const Registry reg = [] {
         Registry r;
-        // ---- compiled modules (explicit list; Section 4.1, 16) ----
+        // ---- compiled modules (explicit list) ----
         add_block(r, codecs::store());
         add_block(r, codecs::zstd());
         add_block(r, codecs::lz4());

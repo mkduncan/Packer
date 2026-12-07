@@ -41,7 +41,7 @@ Result<VerifyReport> verify_archive(const std::filesystem::path& path, const Ver
     const Index& x = r.index();
     rep.missing_methods = r.missing_methods();
     if (!rep.missing_methods.empty()) {
-        // Report every missing capability before decoding anything (Section 19.1).
+        // Report every missing capability before decoding anything.
         for (const auto& m : rep.missing_methods) {
             const auto* e = Registry::instance().find(m.id);
             rep.problems.push_back(

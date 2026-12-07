@@ -263,7 +263,7 @@ std::string status_label(const MethodInfo& i) {
     return s;
 }
 
-// Algorithm manager (Section 15.3): every codec compiled into this build with
+// Algorithm manager: every codec compiled into this build with
 // its characteristics, enabled state, and parameters.
 void algorithms_panel(Model& m, UiState& ui) {
     if (ui.focus_algorithms) {
@@ -392,7 +392,7 @@ void algorithms_panel(Model& m, UiState& ui) {
     ImGui::End();
 }
 
-// Transformation manager (Section 15.4): block filters and stream transforms
+// Transformation manager: block filters and stream transforms
 // of the working profile, with applicability, constraints, and the reason a
 // transformation cannot be enabled or would have no effect.
 void transforms_panel(Model& m, UiState& ui) {
@@ -513,7 +513,7 @@ void transforms_panel(Model& m, UiState& ui) {
     ImGui::End();
 }
 
-// The main dashboard (Section 15.2).
+// The main dashboard.
 void dashboard_panel(Model& m, UiState& ui, Platform& platform) {
     if (ui.focus_dashboard) {
         ImGui::SetNextWindowFocus();
@@ -922,7 +922,7 @@ bool contains_nocase(std::string_view text, std::string_view query) {
                        [&](char a, char b) { return lower(a) == lower(b); }) != text.end();
 }
 
-// ---- Archive explorer (Section 15.10): the folder tree, the listing of a
+// ---- Archive explorer: the folder tree, the listing of a
 // folder (or of every entry matching the filter), and one entry's details.
 ImVec4 problem_color() noexcept {
     return col_error();
@@ -1904,7 +1904,7 @@ void decision_tree(const engine::BlockDecision& d) {
     ImGui::TreePop();
 }
 
-// Format policies (Section 15.5, D-0041): the working profile's rules with
+// Format policies (D-0041): the working profile's rules with
 // their priorities, the rules it inherits, a form adding rules, and the
 // rule tester explaining which rules apply to a path and which are overridden.
 void policy_panel(Model& m, UiState& ui) {
@@ -2538,9 +2538,9 @@ void selftest_window(Model& m, UiState& ui) {
     ImGui::End();
 }
 
-// Job queue manager (Section 15.9): queue with priorities and a concurrency
+// Job queue manager: queue with priorities and a concurrency
 // limit, history with saved reports, retry, resume, export.
-// Real-time operation monitor (Section 15.8): charts over the last samples
+// Real-time operation monitor: charts over the last samples
 // and the statistics of a running job, or of the job that finished last.
 constexpr double kMiB = 1024.0 * 1024.0;
 
@@ -2596,7 +2596,7 @@ void bar_plot(const char* title, const char* unit, std::vector<std::pair<std::st
     ImPlot::EndPlot();
 }
 
-// Algorithm comparison (Section 15.11, D-0042): candidates run through real
+// Algorithm comparison (D-0042): candidates run through real
 // creation and extraction on identical input; results in a sortable,
 // filterable table with charts and CSV/JSON export.
 void bench_panel(Model& m, UiState& ui, Platform& platform) {
@@ -3338,9 +3338,9 @@ void jobs_panel(Model& m, UiState& ui, Platform& platform) {
     ImGui::End();
 }
 
-// Log viewer (Section 15.8): severity filters and search over the messages
+// Log viewer: severity filters and search over the messages
 // of this session; the diagnostic log files keep them across sessions
-// (Section 15.14).
+//.
 void logging_level_combo(Model& m) {
     auto st = m.settings();
     const char* levels[] = {"debug", "info", "warning", "error"};
@@ -3661,7 +3661,7 @@ void apply_theme(const std::string& theme) {
 }
 
 void draw(Model& m, UiState& ui, Platform& platform) {
-    // Monitor samples (Section 15.8) twice a second; the status bar shows the latest.
+    // Monitor samples twice a second; the status bar shows the latest.
     if (const double now = ImGui::GetTime(); now >= ui.next_sample) {
         ui.usage = sample_process_usage();
         m.sample_monitor(now, ui.usage.resident_bytes, ui.usage.cpu_percent);

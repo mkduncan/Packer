@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Verifies the exploit mitigations and the absence of networking imports in
-  Windows executables (Section 24.1, 24.2).
+  Windows executables.
 
 .DESCRIPTION
   For every executable given, `dumpbin /headers` must report the
@@ -54,7 +54,7 @@ foreach ($a in $Artifacts) {
         if (-not $present) { $failed = $true }
     }
     # Stacks committed when a thread starts, so running out of memory is an
-    # error and not a stack overflow (Section 24, D-0065).
+    # error and not a stack overflow (D-0065).
     $reserve = $headers | ForEach-Object { if ("$_" -match '^\s*([0-9A-F]+) size of stack reserve') { $Matches[1] } } |
         Select-Object -First 1
     $commit = $headers | ForEach-Object { if ("$_" -match '^\s*([0-9A-F]+) size of stack commit') { $Matches[1] } } |

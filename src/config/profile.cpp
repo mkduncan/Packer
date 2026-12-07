@@ -553,7 +553,7 @@ std::vector<Issue> validate_profile(const Profile& p) {
         err("resources.max_task_memory_mib", "smaller than three solid blocks (" +
                                                  std::to_string(3ull * p.solid.block_mib) +
                                                  " MiB); lower solid.block_mib or raise the limit");
-    // Extreme but valid configurations (Section 15.6) get warnings.
+    // Extreme but valid configurations get warnings.
     if (p.resources.max_threads > 256)
         warn("resources.max_threads", "more than 256 threads is capped at 256");
     if (p.solid.block_mib > 1024)

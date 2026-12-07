@@ -1,4 +1,4 @@
-// Container decomposition and recursion (Section 11, D-0033): container-split
+// Container decomposition and recursion (D-0033): container-split
 // separates TAR members, stored ZIP entries, and nested sub-streams exactly;
 // archives decompose containers level by level (ZIP-based documents, tar.gz,
 // ZIP in ZIP) within the profile's depth and expansion limits, restore every
@@ -503,7 +503,7 @@ TEST(Decomposition, DepthLimitEndsTheDescent) {
         << notes(zip->report);
 }
 
-// Section 15.5: depth rules limit nested processing per format (e.g. the
+// Depth rules limit nested processing per format (e.g. the
 // archives of untrusted inputs), wherever the format is found.
 TEST(Decomposition, FormatRulesLimitNestedProcessingPerType) {
     config::Profile p = builtin("Balanced");

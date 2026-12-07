@@ -1,4 +1,4 @@
-// Format identification and content inspection (Section 8, D-0005).
+// Format identification and content inspection (D-0005).
 //
 // Classification is content-first: signatures are confirmed by structural
 // validators where the format allows it, text is recognized by its byte
@@ -57,7 +57,7 @@ std::string_view compressibility_name(Compressibility c) noexcept;
 enum class Risk : std::uint8_t { low, medium, high };
 std::string_view risk_name(Risk r) noexcept;
 
-// Structured classification record (Section 8).
+// Structured classification record.
 struct Classification {
     std::string format = "unknown";      // stable key, e.g. "png", "text", "pe", "docx"
     std::string base_format = "unknown"; // detector key before signature/extension refinement (e.g. "ooxml")

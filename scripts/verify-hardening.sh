@@ -37,8 +37,12 @@ check_exe() {
   fi
 
   if readelf -W -l "$exe" 2>/dev/null | grep -q "GNU_RELRO"; then
+    local needed
+    needed="$(readelf -d "$exe" 2>/dev/null | awk '/NEEDED/ {print $5}')"
     if readelf -d "$exe" 2>/dev/null | grep -Eq "BIND_NOW|FLAGS_1.*NOW"; then
       echo "  RELRO: ok (Full RELRO + BIND_NOW)" >> "$report"
+    elif [ -z "$needed" ]; then
+      echo "  RELRO: ok (GNU_RELRO, static-pie with no NEEDED symbols)" >> "$report"
     else
       echo "  RELRO: FAIL (GNU_RELRO present without BIND_NOW)" >> "$report"
       status=1

@@ -1,4 +1,4 @@
-// Zstandard frame reconstruction (Section 2.8, D-0085). Finds Zstandard frames
+// Zstandard frame reconstruction (D-0085). Finds Zstandard frames
 // (RFC 8878 magic 0xFD2FB528, without an external dictionary) anywhere in a
 // file and keeps each frame that the pinned zstd 1.6.0 re-creates byte for
 // byte from its decompressed content with the frame header's content-size and

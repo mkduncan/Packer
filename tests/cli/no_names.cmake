@@ -1,4 +1,4 @@
-# --no-names (Section 24.1): JSON reports of create, extract, and verify name
+# --no-names: JSON reports of create, extract, and verify name
 # no file or folder of the job.
 # -DPACKER=<packer> -DTOOL=<packer_testtool> -DWORK=<scratch directory>
 execute_process(COMMAND "${TOOL}" remove "${WORK}")

@@ -40,24 +40,29 @@ CHANGELOG.md becomes `[x.y.z] - <date>`.
 `.github/workflows/release.yml` runs on version tags (`v*`, or manual
 `workflow_dispatch` for dry-run packaging):
 
-1. **Tag validation:** confirms the tag matches `project(Packer VERSION x.y.z)`
-   in `CMakeLists.txt` and has a matching `## [x.y.z]` section in `CHANGELOG.md`.
+1. **Tag validation & CI gate:** confirms the tag matches `project(Packer VERSION x.y.z)`
+   in `CMakeLists.txt` and has a matching `## [x.y.z]` section in `CHANGELOG.md`,
+   and requires the reusable `.github/workflows/ci.yml` (`workflow_call`) suite to
+   pass before packaging and publishing.
 2. **Windows x64 (Tier 1):** builds `win-release` (`clang-cl` + ThinLTO), runs
    the full test tier (`ctest --preset win-release-full`), runs static-link and
    hardening verification, and packages `packer-<version>-windows-x64.zip` +
    `.sha256` + SPDX 2.3 SBOM (`sbom-windows-x64.spdx.json`).
-3. **Linux x86-64 (Tier 2):** builds `linux-gui` and `linux-static-core`
-   (`Ubuntu 24.04`, GCC 14), runs both full test tiers (`linux-gui-full`,
-   `linux-static-core-full`) and `scripts/verify-static.sh`, and packages
+3. **Linux x86-64 (Tier 2):** builds `linux-gui` (`Ubuntu 24.04`, GCC 14) and
+   `linux-musl-static` (musl `-static-pie`, avoiding static glibc linkage), runs
+   both full test tiers (`linux-gui-full`, `linux-musl-static-full`) plus
+   `scripts/verify-static.sh` and `scripts/verify-hardening.sh`, and packages
    `packer-<version>-linux-x64.tar.gz` and
    `packer-<version>-linux-x64-static.tar.gz` with `.sha256` files and
    SPDX 2.3 SBOMs (`sbom-linux-x64.spdx.json`, `sbom-linux-x64-static.spdx.json`).
-4. **Release publication:** publishes a GitHub Release with notes extracted from
-   `CHANGELOG.md` and attaches all release bundles, `.sha256` files, standalone
-   `THIRD_PARTY_NOTICES.txt`, per-platform SPDX 2.3 SBOMs, and combined
-   `SHA256SUMS.txt`.
+4. **Release publication & provenance:** emits GitHub build-provenance
+   attestations (`actions/attest-build-provenance`), creates the GitHub Release
+   as a draft with notes extracted from `CHANGELOG.md`, uploads all release
+   bundles, `.sha256` files, standalone `THIRD_PARTY_NOTICES.txt`, per-platform
+   SPDX 2.3 SBOMs, and combined `SHA256SUMS.txt`, verifies the uploaded asset
+   set, and then promotes the draft release to published.
 
-macOS packages are not produced because macOS builds are untested (L-002).
+macOS packages are not produced until `macos-release` passes CI verification (L-002).
 
 ## Reproducibility
 
@@ -117,7 +122,8 @@ secret `PACKER_SIGN_PFX_BASE64` (base64), its password from
 A signature contains a time stamp, so signed executables of two builds always
 differ; reproducibility is checked on the unsigned build outputs.
 
-**macOS (Tier 3, untested):** a macOS release would need a Developer ID
+**macOS (Tier 3, awaiting CI verification):** a macOS release would need a Developer ID
 certificate, the hardened runtime (`codesign --options runtime`), and
-notarization (`notarytool`), all with operator-supplied credentials. No
-macOS build has been built or tested (L-002), so these steps are planned only.
+notarization (`notarytool`), all with maintainer-supplied credentials. CLI/engine
+macOS portability fixes are implemented (`macos-release`), but no macOS build
+has yet passed CI verification (L-002), so these steps remain planned only.

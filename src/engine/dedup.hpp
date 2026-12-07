@@ -1,4 +1,4 @@
-// Deduplication (Section 12, D-0034): chunking strategies, scopes, and the
+// Deduplication (D-0034): chunking strategies, scopes, and the
 // streaming boundary finder. Chunk boundaries are a writer-side choice; the
 // archive records chunks by block, offset, length, and BLAKE3-256 digest, and
 // equal content is recognized only by equal digests.

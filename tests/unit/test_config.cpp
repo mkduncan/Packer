@@ -169,7 +169,7 @@ TEST(Profiles, ValidationAgainstRegistry) {
     EXPECT_FALSE(has_errors(validate_profile(w)));
 }
 
-// Section 15.5: rule priorities, the new patterns and actions, and rule
+// Rule priorities, the new patterns and actions, and rule
 // inheritance between profiles.
 TEST(Profiles, FormatRulePrioritiesActionsAndInheritance) {
     const auto parsed =
@@ -337,7 +337,7 @@ TEST(Settings, RoundTripAndValidation) {
     EXPECT_GE(bad.notices.size(), 3u);
 }
 
-// Section 15.14: the temporary-storage folder; Section 29: global resource
+// Global settings: temporary-storage folder and global resource
 // ceilings, which lower a job profile's limits but never raise them.
 TEST(Settings, TempFolderAndResourceCeilings) {
     Settings s;
@@ -389,7 +389,7 @@ TEST(Settings, TempFolderAndResourceCeilings) {
     EXPECT_EQ(r4.max_temp_storage_mib, 0u); // no ceiling
 }
 
-// Section 15.14: the logging level and the log files' rotation limits.
+// The logging level and the log files' rotation limits.
 TEST(Settings, LoggingRoundTripsAndInvalidValuesFallBackToDefaults) {
     Settings s;
     s.logging.level = "debug";

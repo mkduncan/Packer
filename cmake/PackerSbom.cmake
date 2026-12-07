@@ -1,4 +1,4 @@
-# Software bill of materials (Section 24.3): an SPDX 2.3 JSON document of
+# Software bill of materials: an SPDX 2.3 JSON document of
 # the executables and every third-party library this configuration links,
 # from dependencies/manifest.cmake (version, pinned archive URL and SHA-256,
 # license, homepage, package URL). Writes <build>/sbom.spdx.json.in at

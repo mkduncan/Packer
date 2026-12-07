@@ -6,7 +6,7 @@ upstream release archive actually downloaded on 2026-11-18; archive SHA-256
 values are pinned in `dependencies/manifest.cmake`. License statements were
 read from the license files and the headers of the files that are linked, not
 from repository metadata. This audit is engineering due diligence, not legal
-advice; items marked **counsel** need review by the operator's counsel.
+advice; items marked **counsel** need review by legal counsel.
 
 Tiers: **core** (mandatory), **extended** (included when validated),
 **experimental** (opt-in), **excluded**. Distribution: **P** = Permissive
@@ -20,7 +20,7 @@ Research Build.
 | Zstandard | 1.6.0 | BSD-3-Clause (dual with GPL-2.0; BSD chosen) — `LICENSE` | `lib/{common,compress,decompress,dictBuilder}` | C sources, own target | core / P | codec, dictionaries, prefix delta, **pinned encoder** for `zstd-rebuild` (D-0085) | archive SHA-256 matches upstream `.sha256` file |
 | LZ4 | 1.10.0 | BSD-2-Clause for `lib/` — `lib/LICENSE`; rest GPL-2.0+ — root `LICENSE` | `lib/lz4.c`, `lz4hc.c` only | C sources | core / P | fast codec, **pinned encoder** for `lz4-rebuild` (D-0085) | split license: `programs/` never linked |
 | Brotli | 1.2.1 | MIT — `LICENSE` | `c/common`, `c/enc`, `c/dec` | C sources | core / P | text codec | 1.2.0 chosen over 1.1.0 (newer decoder hardening); 1.2.1 for CVE-2026-111497 (D-0055) |
-| liblzma (XZ Utils) | 5.8.4 | 0BSD for liblzma — `COPYING` | `src/liblzma/**` | C sources, own config.h | core / P | LZMA2 codec, **pinned encoder** for `xz-rebuild` (D-0085); its BCJ converters cross-check the block filters in tests | not 5.6.0/5.6.1 (CVE-2024-3094); 5.8.1 fixes CVE-2025-31115; 5.8.3 CVE-2026-34743; 5.8.4 GHSA-5qpq-xqfv-j9pg |
+| liblzma (XZ Utils) | 5.8.4 | 0BSD for liblzma — `COPYING` | `src/liblzma/**` | C sources, own config.h | core / P | LZMA2 and raw LZMA1 (`lzma`, `0x0010`) decoding, **pinned encoder** for `xz-rebuild` and `lzma-rebuild` (D-0085, D-0086); its BCJ converters cross-check the block filters in tests | not 5.6.0/5.6.1 (CVE-2024-3094); 5.8.1 fixes CVE-2025-31115; 5.8.3 CVE-2026-34743; 5.8.4 GHSA-5qpq-xqfv-j9pg |
 | libdeflate | 1.24 | MIT — `COPYING` | `lib/**` | C sources | core / P | fast whole-buffer DEFLATE codec | |
 | zlib (reference) | 1.3.1 | Zlib — `LICENSE` | all library sources | C sources, symbol-prefixed | core / P | **pinned encoder** for DEFLATE reconstruction ([docs/format/compatibility.md](format/compatibility.md)) | archive SHA-256 matches zlib.net publication |
 | Brunsli | commit c18b962 (2026-09-10) | MIT — `LICENSE` | `c/common/*.cc`, `c/dec/*.cc`, `c/enc/*.cc` | C++ sources, empty export macro | core / P | **pinned decoder** for lossless JPEG repacking (D-0028) | commit archive pinned by SHA-256: the only release (v0.1, 2020) predates 115 commits of decoder hardening; uses the project's brotli |
@@ -75,7 +75,7 @@ Research Build.
 | First-party license | Effect on permitted dependency set |
 |---|---|
 | All rights reserved / proprietary (default) | Permissive set only (as above). LGPL components would require relinkable objects; GPL excluded. |
-| MIT / BSD / Apache-2.0 | Same permissive set; Apache-2.0 NOTICE handling required for libbsc, BLAKE3 (if Apache branch chosen; CC0 branch used). |
+| MIT / BSD / Apache-2.0 | Same permissive set; Apache-2.0 NOTICE handling required for libbsc, BLAKE3 (if Apache branch chosen; CC0 branch used). On Linux, `linux-musl-static` links against MIT-licensed musl rather than static LGPL glibc. |
 | LGPL-3.0 | Could add BZip3, packJPG, packMP3 to the extended build. |
 | GPL-3.0 | Could add PAQ8/CMIX to an experimental build (subject to determinism verification). |
 

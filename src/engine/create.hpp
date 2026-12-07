@@ -1,7 +1,7 @@
-// Archive creation job (Sections 2, 12, 19, 20): scan inputs, read file
+// Archive creation job: scan inputs, read file
 // contents with change detection, pack them into solid blocks, encode each
 // block, verify it through the complete inverse pipeline before it is
-// written (Section 2.6), write the index, commit atomically, and optionally
+// written, write the index, commit atomically, and optionally
 // re-read and verify the finished archive.
 #pragma once
 
@@ -55,7 +55,7 @@ struct CreateReport {
     double seconds = 0;
     bool post_write_verified = false;
     std::vector<ItemIssue> issues;
-    // Items exclusion rules and --exclude patterns left out (Section 15.5); a
+    // Items exclusion rules and --exclude patterns left out; a
     // directory is listed once, with nothing below it read.
     std::vector<fs::ScanExclusion> excluded;
     std::vector<std::string> methods;        // "zstd(level=9) x12"

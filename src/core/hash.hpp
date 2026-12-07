@@ -1,6 +1,6 @@
 // Integrity primitives (D-0010): BLAKE3-256 content digests, XXH3-64 structure
 // checksums. Unkeyed digests detect accidental corruption only; they do not
-// authenticate an archive against deliberate modification (Section 24).
+// authenticate an archive against deliberate modification.
 #pragma once
 
 #include "core/bytes.hpp"

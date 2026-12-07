@@ -57,11 +57,13 @@ def parse_dependencies(root: Path) -> dict:
 def parse_method_ids(root: Path) -> dict:
     txt = (root / "src" / "registry" / "method_ids.hpp").read_text(encoding="utf-8")
     codecs, filters, transforms = [], [], []
+    id_map: dict[int, str] = {}
     for m in re.finditer(r"inline constexpr std::uint16_t\s+(\w+)\s*=\s*(0x[0-9A-Fa-f]+);", txt):
         name, raw_hex = m.group(1), m.group(2)
         if name.endswith("_reserved") or name.endswith("_first"):
             continue
         val = int(raw_hex, 16)
+        id_map[val] = name
         if 0x0000 <= val <= 0x003F:
             codecs.append(name)
         elif 0x0040 <= val <= 0x007F:
@@ -74,6 +76,7 @@ def parse_method_ids(root: Path) -> dict:
         "filters": len(filters),
         "transforms": len(transforms),
         "stream_rebuilders": len(rebuilders),
+        "id_map": id_map,
     }
 
 
@@ -211,6 +214,8 @@ def query_packer(packer: Path, run_selftest: bool) -> dict:
     ver = run_json("version", "--json")
     caps = run_json("capabilities")
     fmts = run_json("formats", "--json")
+    codecs_json = run_json("codecs", "--json")
+    transforms_json = run_json("transforms", "--json")
     profs = run_json("profiles", "list", "--json")
     profile_specs = {}
     for p in profs:
@@ -234,10 +239,12 @@ def query_packer(packer: Path, run_selftest: bool) -> dict:
     info = {
         "version": ver["version"],
         "formats": len(fmts),
+        "formats_rows": fmts,
         "codecs": len(avail["codec"]),
         "filters": len(avail["filter"]),
         "transforms": len(avail["transform"]),
         "stream_rebuilders": sum(1 for t in avail["transform"] if t.endswith("-rebuild")),
+        "methods_detail": codecs_json + transforms_json,
         "profiles": len(profs),
         "profile_specs": profile_specs,
         "help_text": help_text,
@@ -386,18 +393,228 @@ def check_anchors(root: Path) -> list[str]:
 
 def check_dangling_spec_refs(root: Path) -> list[str]:
     errors = []
-    pat = re.compile(r"\b(Sections?\s+\d+(?:\.\d+)?(?:\s*,\s*\d+(?:\.\d+)?)*|Q-2)\b", re.M)
+    pat = re.compile(r"\b(Sections?\s+\d+(?:\.\d+)?(?:\s*(?:,|and)\s*\d+(?:\.\d+)?)*|Q-2)\b", re.M)
     for f in all_markdown_files(root):
         if f.name == "format-v1.md":
             continue
         txt = f.read_text(encoding="utf-8")
         for m in pat.finditer(txt):
-            before = txt[max(0, m.start() - 35):m.start()]
-            if "format-v1.md" in before:
+            before = txt[max(0, m.start() - 40):m.start()].lower()
+            if any(k in before for k in ("format-v1.md", "rfc", "iso", "iec")):
                 continue
             line_no = txt[:m.start()].count("\n") + 1
             tok = re.sub(r"\s+", " ", m.group(0))
             errors.append(f"{f.relative_to(root)}:{line_no}: dangling internal specification reference '{tok}'")
+
+    # Also scan first-party source, tests, fuzz, cmake, and scripts (excluding this script).
+    code_pat = re.compile(r"\bSections?\s+\d+(?:\.\d+)?")
+    self_path = (root / "scripts" / "check-docs-counts.py").resolve()
+    for top in ("src", "tests", "fuzz", "cmake", "scripts"):
+        base = root / top
+        if not base.exists():
+            continue
+        for f in sorted(base.rglob("*")):
+            if not f.is_file() or f.resolve() == self_path:
+                continue
+            if f.suffix in (".pkra", ".bin", ".png", ".jpg", ".bmp", ".gz", ".zip", ".webp", ".jxl"):
+                continue
+            try:
+                txt = f.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            for m in code_pat.finditer(txt):
+                line_start = txt.rfind("\n", 0, m.start()) + 1
+                line_end = txt.find("\n", m.end())
+                line_text = txt[line_start: len(txt) if line_end < 0 else line_end].lower()
+                if any(k in line_text for k in ("format-v1.md", "rfc ", "iso/", "iec ")):
+                    continue
+                line_no = txt[:m.start()].count("\n") + 1
+                errors.append(
+                    f"{f.relative_to(root)}:{line_no}: dangling internal specification reference '{m.group(0)}'"
+                )
+    return errors
+
+
+def parse_methods_doc(root: Path) -> dict[str, dict]:
+    """Parse docs/format/methods.md sections: id, version, and parameter table rows."""
+    txt = (root / "docs" / "format" / "methods.md").read_text(encoding="utf-8")
+    headings = list(re.finditer(r"^##\s+([^\n(]+?)\s*\(([^)]+)\)\s*$", txt, re.M))
+    out: dict[str, dict] = {}
+    for idx, hm in enumerate(headings):
+        names_part = hm.group(1).strip()
+        meta_part = hm.group(2).strip()
+        block = txt[hm.end(): headings[idx + 1].start() if idx + 1 < len(headings) else len(txt)]
+        vm = re.search(r"version\s+(\d+)", meta_part)
+        version = int(vm.group(1)) if vm else None
+
+        # Collect explicit hex IDs and inclusive hex ranges (e.g. `0x0043`–`0x0047`).
+        ids: list[int] = []
+        for rm in re.finditer(r"`?(0x[0-9A-Fa-f]+)`?\s*[–-]\s*`?(0x[0-9A-Fa-f]+)`?|`?(0x[0-9A-Fa-f]+)`?", meta_part):
+            if rm.group(1) and rm.group(2):
+                lo, hi = int(rm.group(1), 16), int(rm.group(2), 16)
+                ids.extend(range(lo, hi + 1))
+            elif rm.group(3):
+                ids.append(int(rm.group(3), 16))
+
+        # Parse parameter table (`| # | Key | Range | Default | Stored |`) if present.
+        params: list[dict] = []
+        in_table = False
+        for line in block.splitlines():
+            if re.match(r"^\|\s*#\s*\|\s*Key\s*\|\s*Range\s*\|\s*Default\s*\|\s*Stored\s*\|", line):
+                in_table = True
+                continue
+            if in_table:
+                if not line.startswith("|"):
+                    in_table = False
+                    continue
+                cols = [c.strip() for c in line.strip().strip("|").split("|")]
+                if len(cols) < 5 or cols[0].startswith("---"):
+                    continue
+                if not cols[0].isdigit():
+                    continue
+                key = cols[1].strip("` ")
+                rng_m = re.match(r"(-?\d+)\.\.(-?\d+)", cols[2])
+                def_m = re.match(r"(-?\d+)", cols[3])
+                stored = cols[4].lower().startswith("yes")
+                params.append({
+                    "index": int(cols[0]),
+                    "key": key,
+                    "min": int(rng_m.group(1)) if rng_m else None,
+                    "max": int(rng_m.group(2)) if rng_m else None,
+                    "default": int(def_m.group(1)) if def_m else None,
+                    "stored": stored,
+                })
+
+        names = [n.strip("` ") for n in names_part.split(",")]
+        for i, name in enumerate(names):
+            mid = ids[i] if i < len(ids) else (ids[0] if len(ids) == 1 else None)
+            out[name] = {"id": mid, "version": version, "params": params}
+    return out
+
+
+def check_methods_doc_parity(root: Path, derived: dict) -> list[str]:
+    errors = []
+    doc_methods = parse_methods_doc(root)
+    doc_ids = {v["id"]: k for k, v in doc_methods.items() if v["id"] is not None}
+
+    # Static check: every compiled method ID in method_ids.hpp appears in docs/format/methods.md.
+    for mid, cname in sorted(derived["method_ids"]["id_map"].items()):
+        if mid not in doc_ids:
+            errors.append(
+                f"docs/format/methods.md: missing heading for method_ids.hpp entry '{cname}' (0x{mid:04X})"
+            )
+
+    # Live check: when --packer is given, compare every available method's ID, version,
+    # and codec/filter ParamSpec table against docs/format/methods.md.
+    live = derived.get("live")
+    if live and "methods_detail" in live:
+        for m in live["methods_detail"]:
+            if m.get("availability") != "available":
+                continue
+            key = m["key"]
+            if key not in doc_methods:
+                errors.append(f"docs/format/methods.md: missing section for available method '{key}'")
+                continue
+            dm = doc_methods[key]
+            if dm["id"] != m["id"]:
+                errors.append(
+                    f"docs/format/methods.md: '{key}' id 0x{dm['id'] or 0:04X} != live 0x{m['id']:04X}"
+                )
+            if dm["version"] != m["version"]:
+                errors.append(
+                    f"docs/format/methods.md: '{key}' version {dm['version']} != live {m['version']}"
+                )
+            if m.get("kind") in ("codec", "filter"):
+                live_params = m.get("parameters", [])
+                doc_params = dm["params"]
+                if len(live_params) != len(doc_params):
+                    errors.append(
+                        f"docs/format/methods.md: '{key}' documents {len(doc_params)} parameters "
+                        f"but live code has {len(live_params)}"
+                    )
+                    continue
+                for idx, (lp, dp) in enumerate(zip(live_params, doc_params)):
+                    if dp["index"] != idx or dp["key"] != lp["key"]:
+                        errors.append(
+                            f"docs/format/methods.md: '{key}' param #{idx} is '{dp['key']}' "
+                            f"(#{dp['index']}), live is '{lp['key']}'"
+                        )
+                    if dp["min"] != lp["min"] or dp["max"] != lp["max"]:
+                        errors.append(
+                            f"docs/format/methods.md: '{key}.{lp['key']}' range "
+                            f"{dp['min']}..{dp['max']} != live {lp['min']}..{lp['max']}"
+                        )
+                    if dp["default"] != lp["default"]:
+                        errors.append(
+                            f"docs/format/methods.md: '{key}.{lp['key']}' default "
+                            f"{dp['default']} != live {lp['default']}"
+                        )
+                    if dp["stored"] != bool(lp["stored"]):
+                        errors.append(
+                            f"docs/format/methods.md: '{key}.{lp['key']}' stored={dp['stored']} "
+                            f"!= live stored={bool(lp['stored'])}"
+                        )
+    return errors
+
+
+def check_formats_table_parity(root: Path, live: dict | None) -> list[str]:
+    errors = []
+    ftxt = (root / "docs" / "formats.md").read_text(encoding="utf-8")
+
+    # Parse category summary table and full format rows.
+    cat_summary: dict[str, int] = {}
+    for m in re.finditer(r"^\|\s*([^|`][^|]*?)\s*\|\s*(\d+)\s*\|$", ftxt, re.M):
+        cat = m.group(1).strip()
+        if cat != "Category":
+            cat_summary[cat] = int(m.group(2))
+
+    doc_rows: dict[str, dict] = {}
+    cat_actual: dict[str, int] = {}
+    current_cat: str | None = None
+    for line in ftxt.splitlines():
+        hm = re.match(r"^##\s+(.+?)\s*$", line)
+        if hm:
+            current_cat = hm.group(1).strip()
+            continue
+        if not line.startswith("| `") or current_cat is None:
+            continue
+        cols = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        if len(cols) < 4:
+            continue
+        key = cols[0].strip("` ")
+        basis = cols[2]
+        exts = cols[3].replace("\\|", "|")
+        doc_rows[key] = {"category": current_cat, "basis": basis, "extensions": exts}
+        cat_actual[current_cat] = cat_actual.get(current_cat, 0) + 1
+
+    if cat_summary != cat_actual:
+        errors.append(f"docs/formats.md: category summary counts {cat_summary} != actual rows {cat_actual}")
+
+    if live and "formats_rows" in live:
+        live_rows = {
+            r["key"]: {
+                "category": r["category"],
+                "basis": r["basis"],
+                "extensions": r.get("extensions", ""),
+            }
+            for r in live["formats_rows"]
+        }
+        missing = sorted(set(live_rows) - set(doc_rows))
+        extra = sorted(set(doc_rows) - set(live_rows))
+        if missing:
+            errors.append(f"docs/formats.md: missing {len(missing)} keys from live `packer formats`: {missing[:10]}")
+        if extra:
+            errors.append(f"docs/formats.md: {len(extra)} keys absent from live `packer formats`: {extra[:10]}")
+        mismatches = 0
+        for k in sorted(set(live_rows) & set(doc_rows)):
+            if live_rows[k] != doc_rows[k]:
+                mismatches += 1
+                if mismatches <= 10:
+                    errors.append(
+                        f"docs/formats.md: row '{k}' mismatch: doc={doc_rows[k]} != live={live_rows[k]}"
+                    )
+        if mismatches > 10:
+            errors.append(f"docs/formats.md: ... and {mismatches - 10} more row mismatches")
     return errors
 
 
@@ -642,7 +859,28 @@ def check_docs(root: Path, derived: dict, packer_path: Path | None) -> list[str]
     if live and packer_path is not None:
         errors.extend(check_cli_help_parity(root, packer_path, live["help_text"]))
 
-    # 10. All relative Markdown links, D-/L- anchors, dangling spec refs, and cited commit hashes
+    # 10. Methods doc parity (static IDs + live parameter tables) and formats.md row parity
+    errors.extend(check_methods_doc_parity(root, derived))
+    errors.extend(check_formats_table_parity(root, live))
+
+    # 11. Optional CI-generated metrics JSON cross-check
+    ci_metrics = derived.get("ci_metrics")
+    if ci_metrics:
+        if "win_release_full" in ci_metrics and "win_release_fast" in ci_metrics:
+            ft = ci_metrics["win_release_full"]
+            fa = ci_metrics["win_release_fast"]
+            require(
+                "README.md",
+                rf"{ft} fast/full tests on `win-release` \({fa} `fast`",
+                f"CI metrics win-release test count ({ft} fast/full, {fa} fast)",
+            )
+            require(
+                "docs/feature-coverage-matrix.md",
+                rf"`ctest --preset win-release-full` runs {ft} fast/full tests \({fa} fast",
+                f"CI metrics feature matrix test count ({ft} fast/full, {fa} fast)",
+            )
+
+    # 12. All relative Markdown links, D-/L- anchors, dangling spec refs, and cited commit hashes
     errors.extend(check_links(root))
     errors.extend(check_anchors(root))
     errors.extend(check_dangling_spec_refs(root))
@@ -657,6 +895,8 @@ def main() -> int:
     ap.add_argument("--build-dir", type=Path, help="path to CMake build directory for CTest count verification")
     ap.add_argument("--ctest", default="ctest", help="path to ctest executable")
     ap.add_argument("--run-selftest", action="store_true", help="also run `packer selftest --json`")
+    ap.add_argument("--ci-metrics", type=Path, help="optional CI-generated test/coverage metrics JSON to cross-check")
+    ap.add_argument("--write-metrics", type=Path, help="write derived CTest/coverage/live metrics JSON to this path")
     ap.add_argument("--check", action="store_true", help="fail if documentation drifts or links break")
     ap.add_argument("--json", action="store_true", help="print derived counts as JSON")
     a = ap.parse_args()
@@ -677,11 +917,34 @@ def main() -> int:
         derived["live"] = query_packer(packer_resolved, a.run_selftest)
     if a.build_dir:
         derived["ctest"] = query_ctest(a.build_dir.resolve(), a.ctest)
+    if a.ci_metrics:
+        derived["ci_metrics"] = json.loads(a.ci_metrics.resolve().read_text(encoding="utf-8"))
+
+    if a.write_metrics:
+        metrics_out = {
+            "version": derived["version"],
+            "coverage": derived["coverage"],
+        }
+        if "ctest" in derived:
+            metrics_out["ctest"] = derived["ctest"]
+            if derived["ctest"].get("is_win_release_headline"):
+                metrics_out["win_release_full"] = derived["ctest"]["full_tier"]
+                metrics_out["win_release_fast"] = derived["ctest"]["fast"]
+        if "live" in derived:
+            metrics_out["formats"] = derived["live"]["formats"]
+            metrics_out["profiles"] = derived["live"]["profiles"]
+            if "selftest" in derived["live"]:
+                metrics_out["selftest"] = derived["live"]["selftest"]
+        a.write_metrics.parent.mkdir(parents=True, exist_ok=True)
+        a.write_metrics.write_text(json.dumps(metrics_out, indent=2) + "\n", encoding="utf-8")
 
     if a.json:
         out = dict(derived)
+        out["method_ids"] = {k: v for k, v in derived["method_ids"].items() if k != "id_map"}
         if "live" in out:
-            out["live"] = {k: v for k, v in out["live"].items() if k != "help_text"}
+            out["live"] = {
+                k: v for k, v in out["live"].items() if k not in ("help_text", "formats_rows", "methods_detail")
+            }
         print(json.dumps(out, indent=2))
     elif not a.check:
         deps = derived["dependencies"]

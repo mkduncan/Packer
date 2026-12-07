@@ -1,5 +1,5 @@
 # The process killed (no cleanup runs) while creating and while extracting
-# (Section 31.7, crash recovery): no incomplete output remains under a final
+# Crash recovery: no incomplete output remains under a final
 # name, and the next run removes the temporary files the killed run left and
 # reports them.
 # -DPACKER=<packer> -DTOOL=<packer_testtool> -DWORK=<scratch directory>

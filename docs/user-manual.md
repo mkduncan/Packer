@@ -86,22 +86,30 @@ Packer never opens network connections.
   protecting the archive, and a lost password cannot be recovered. An
   encrypted archive is never deterministic.
 - **Deterministic mode** (`--deterministic`, or the Create panel option):
-  identical input bytes, paths, non-timestamp metadata, settings, and Packer
-  version always give the exact same archive byte for byte, regardless of file
-  timestamps (`mtime`, `btime`, `atime` are omitted in deterministic mode),
-  thread count, or timing (`D-0088`). Without it, host timestamps are stored
-  and time limits may lead to different (equally correct) choices on different
-  runs.
+  identical input bytes, paths, non-timestamp/non-host-identity metadata,
+  settings, and Packer version always give the exact same archive byte for
+  byte, regardless of file timestamps (`mtime`, `btime`, `atime`), host
+  identity (`uid`, `gid`, owner/group names, Windows security descriptors, and
+  extended attributes are all omitted in deterministic mode), thread count, or
+  timing (`D-0088`, `D-0090`). Without it, host metadata is stored and time
+  limits may lead to different (equally correct) choices on different runs.
 - **Exact restoration**: by default (`optimization.fidelity = "bytes"`),
   extraction gives back the exact same bytes, names, times, attributes,
-  alternate data streams, sparse regions, and links that were archived.
-  Opt-in content fidelity (`--set optimization.fidelity=content`) allows
-  non-standard PNG, single-member `.gz`, single-frame `.zst`, single-stream
-  `.bz2`, single-stream `.xz`, single-volume ZIP/JAR/OOXML/EPUB/ODF, lossless
-  `.webp`, and lossless `.jxl` files
-  to be re-encoded into smaller equivalent files with identical decoded content,
-  recording the original size and digest on each re-encoded entry. Security
-  descriptors are restored only when you ask.
+  Windows file and directory alternate data streams, Linux user extended
+  attributes, and sparse regions that were archived. Symbolic links, junctions,
+  and hard links are skipped by default and restored when you pass
+  `--links restore` (or enable link restoration in Settings); POSIX special
+  files (FIFOs, device nodes, sockets) are archived as metadata records and
+  are never created on extraction. Opt-in content fidelity
+  (`--set optimization.fidelity=content`) allows non-standard PNG,
+  single-member `.gz`, single-frame `.zst`, single-stream `.bz2`,
+  single-stream `.xz`, single-volume ZIP/JAR/APK/OOXML/EPUB/ODF, lossless
+  `.webp`, and lossless `.jxl` files to be re-encoded into smaller equivalent
+  files with identical decoded content, recording the original size and digest
+  on each re-encoded entry. Windows security descriptors, POSIX ownership, and
+  Linux `security.`/`trusted.` extended attributes are restored only when you
+  enable `--restore-security` (and POSIX setuid/setgid/sticky mode bits only
+  with `--restore-special-bits`).
 
 ## 3. The desktop application
 
@@ -114,31 +122,35 @@ layout is saved when you close the window.
 
 | Panel | Use it to |
 |---|---|
-| Dashboard | see the current job, recent results, and shortcuts |
-| Create archive | choose inputs, output, and profile; estimate the result; start the job |
-| Archive | browse an opened archive: entries, metadata, methods, blocks, shared content; extract all or a selection; verify |
+| Dashboard | see the current job, recent results, shortcuts, and quick profile estimate |
+| Create archive | choose inputs, output, and profile; start the job |
+| Archive | browse an opened archive (mouse or keyboard): entries, metadata, methods, blocks, shared content; extract all or a selection; verify |
 | Profiles | use, save, duplicate, rename, delete, import, export, and compare profiles |
 | Algorithms | choose codecs and their parameters for the working profile |
 | Transformations | switch reversible transformations (JPEG repacking, DEFLATE rebuilding, container splitting, filters) and see why one does not apply |
 | Format policies | per-format rules (by extension, path, or detected type) that choose methods or exclude files; a tester shows which rule applies to a path |
-| Resources | time, processor, memory, and temporary-storage limits; deduplication, similarity, and nesting limits |
-| Strategy planner | the optimizer's goal (size, speed, extraction speed) and how hard it searches |
+| Resources | the optimizer's goal and analysis depth; time, processor, memory, and temporary-storage limits; deduplication, similarity, and nesting limits |
+| Strategy planner | compare profiles and estimate the result (size range, time, confidence, candidate strategies per sample) before creating an archive |
 | Monitor | live throughput, progress, and resource use of the running job |
 | Jobs | the job queue and history; pause or resume the queue or a job, cancel a job; export reports; background priority |
 | Benchmark | compare codecs, profiles, or features on your own files (section 4, `bench`) |
 | Messages | warnings and errors of all jobs, with the affected files |
-| Settings (File > Settings...) | theme, text size, default profile, resource ceilings for every job, work folder, diagnostic log, notifications, whether exported reports include names |
+| Settings (File > Settings...) | theme, text size, default profile, extraction overwrite/link/metadata defaults, resource ceilings for every job, work folder, diagnostic log, notifications, whether exported reports include names |
 
 Opening an encrypted archive asks for its password; the Create panel's
-Encrypt option asks for the new archive's password twice and forgets it
-once the job is queued.
+Encrypt option asks for the new archive's password twice and clears the
+in-memory password as soon as the job finishes (retrying an encrypted creation
+asks for the password again).
 
 Help > Self-test runs the same known-answer checks as `packer selftest`;
 Help > About shows the version, the build, and the license notices.
 
-Jobs run in the background and the window stays responsive. Closing the
-window cancels running jobs; jobs still queued are kept as records you can
-queue again in the next session. A cancelled job leaves no partial archive
+Jobs run in the background and the window stays responsive; you can drop new
+files onto the window while jobs are running. Closing the window while jobs
+are running or queued asks for confirmation first; confirming cancels running
+jobs. Completed and cancelled jobs are kept as history records across sessions
+(queued jobs from a closed session are kept as records rather than
+automatically re-run on restart). A cancelled job leaves no partial archive
 and no incomplete extracted file.
 
 ## 4. The command line
@@ -200,7 +212,9 @@ Archives from other people are untrusted input. Packer:
 - refuses names Windows cannot represent safely, or maps them with
   `--names map`; reports names that differ only in letter case
   (`--collisions rename` renames them);
-- skips links and special files unless you pass `--links restore`;
+- skips symbolic links, junctions, and hard links by default and creates them
+  as recorded only with `--links restore`; special files (FIFOs, device nodes,
+  sockets) are never created on extraction;
 - never replaces an existing file unless you choose `--existing overwrite`
   (or `skip`, or `resume`);
 - writes each file under a temporary name and renames it only when it is

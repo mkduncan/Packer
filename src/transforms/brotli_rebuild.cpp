@@ -1,4 +1,4 @@
-// Brotli stream reconstruction (Section 2.8). Decodes Brotli streams (RFC 7932
+// Brotli stream reconstruction (pinned encoder). Decodes Brotli streams (RFC 7932
 // and Large Window Brotli) starting at the beginning of an input stream and
 // keeps each concatenated stream that the pinned reference Brotli 1.2.1
 // encoder reproduces byte for byte from its decompressed content at the

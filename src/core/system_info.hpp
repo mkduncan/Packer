@@ -1,5 +1,5 @@
 // Host description and process resource use, recorded with benchmark
-// results (Section 23), and the process's scheduling priority (Section 17).
+// results, and the process's scheduling priority.
 #pragma once
 
 #include "core/error.hpp"

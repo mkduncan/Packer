@@ -1,4 +1,4 @@
-// File I/O with source-data safety (Section 2.9): inputs are opened
+// File I/O with source-data safety: inputs are opened
 // read-only and never modified; outputs are written under a temporary name in
 // the destination directory and moved into place only on commit.
 #pragma once
@@ -32,7 +32,7 @@ struct FileStamp {
 
 // Converts a path to the form the OS API expects; on Windows this is an
 // absolute "\\?\" path so that names longer than MAX_PATH work regardless of
-// the system's LongPathsEnabled setting (Section 20).
+// the system's LongPathsEnabled setting.
 std::wstring to_native_long_path(const std::filesystem::path& p);
 
 // Bytes the caller may still write on the volume that holds `p`, or its
@@ -135,7 +135,7 @@ struct Leftover {
 std::vector<Leftover> remove_leftover_temporaries(const std::filesystem::path& dir,
                                                   const std::set<std::filesystem::path>& names);
 
-// Fault injection for tests (Section 31.7): a hook fails chosen file
+// Fault injection for tests: a hook fails chosen file
 // operations with an operating-system error code, as a full volume, a failing
 // disk, or a denied permission would. Nothing in the CLI or the GUI installs
 // one; without a hook every operation runs normally.

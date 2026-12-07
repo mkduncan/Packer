@@ -1,6 +1,6 @@
 include(GoogleTest)
 
-# Tier labels (Section 31.8): fast = every change, full = before phase
+# Tier labels: fast = every change, full = before phase
 # completion, extended = fuzzing/stress/large corpora.
 function(packer_add_test_executable name tier)
   add_executable(${name} ${ARGN})
@@ -98,7 +98,7 @@ target_link_libraries(packer_dep_link_probe PRIVATE packer::options packer_zstd 
 add_test(NAME full.Deps.StaticLinkProbe COMMAND packer_dep_link_probe)
 set_tests_properties(full.Deps.StaticLinkProbe PROPERTIES LABELS full)
 
-# ---- Static-link verification (Section 31.6) ---------------------------------
+# ---- Static-link verification ---------------------------------
 if(WIN32 AND MSVC)
   find_program(PACKER_PWSH NAMES pwsh powershell REQUIRED)
   # The verifier must reject an artifact that imports the DLL CRT.
@@ -125,7 +125,7 @@ if(WIN32 AND MSVC)
     COMMAND ${PACKER_PWSH} -NoProfile -File "${PROJECT_SOURCE_DIR}/scripts/verify-static.ps1"
             -BuildDir "${CMAKE_BINARY_DIR}" -Artifacts "${_artifacts}" ${_sanitizer_runtime})
   set_tests_properties(full.StaticLink.ReleaseArtifactsPassAllowlist PROPERTIES LABELS full)
-  # Exploit mitigations and no networking imports (Section 24.1, 24.2).
+  # Exploit mitigations and no networking imports.
   set(_shipped "$<TARGET_FILE:packer_cli>")
   if(TARGET packer_gui)
     list(APPEND _shipped "$<TARGET_FILE:packer_gui>")
@@ -134,7 +134,7 @@ if(WIN32 AND MSVC)
     COMMAND ${PACKER_PWSH} -NoProfile -File "${PROJECT_SOURCE_DIR}/scripts/verify-hardening.ps1"
             -Artifacts "${_shipped}" -Report "${CMAKE_BINARY_DIR}/hardening-report.txt")
   set_tests_properties(full.Security.ReleaseArtifactsAreHardenedAndOffline PROPERTIES LABELS full)
-  # The portable release package (Section 27): complete, reproducible, with
+  # The portable release package: complete, reproducible, with
   # the SPDX SBOM. Release builds without instrumentation only.
   if(TARGET packer_gui AND CMAKE_BUILD_TYPE STREQUAL "Release" AND PACKER_SANITIZER STREQUAL "none" AND NOT PACKER_COVERAGE)
     add_test(NAME full.Package.PortablePackageIsCompleteAndReproducible
@@ -158,7 +158,7 @@ if(WIN32 AND MSVC)
     PASS_REGULAR_EXPRESSION "networking imports +ws2_32.dll")
 endif()
 
-# ---- Single-copy dependency check (Section 4.9) -----------------------------
+# ---- Single-copy dependency check -----------------------------
 if(WIN32 AND MSVC)
   find_program(PACKER_LLVM_NM NAMES llvm-nm HINTS "$ENV{VCINSTALLDIR}/Tools/Llvm/x64/bin")
   if(PACKER_LLVM_NM)
@@ -188,7 +188,7 @@ if(WIN32 AND MSVC)
   endif()
 endif()
 
-# ---- CLI behavior: commands, JSON output, stable exit codes (Section 30) ----
+# ---- CLI behavior: commands, JSON output, stable exit codes ----
 function(packer_cli_test name code)
   cmake_parse_arguments(T "" "REGEX;REJECT;FIXTURE" "ARGS" ${ARGN})
   set(defs -DEXPECT_CODE=${code})
@@ -347,7 +347,7 @@ packer_cli_test(AnalyzeJson 0
 packer_cli_test(AnalyzeRejectsBadSampleBudget 2
   ARGS analyze "${CMAKE_CURRENT_SOURCE_DIR}/data" --sample-mib lots --config-dir ${_cfg} REGEX "sample-mib")
 
-# ---- Whole-archive round trips through the CLI (Sections 31.3, 31.4) --------
+# ---- Whole-archive round trips through the CLI --------
 add_executable(packer_testtool tools/testtool.cpp)
 target_link_libraries(packer_testtool PRIVATE packer_engine packer_zstd)
 # The engine-library example of docs/integration-guide.md, compiled and run.
@@ -374,14 +374,14 @@ foreach(codec zstd lz4 deflate snappy brotli lzma2 lzma bzip2 bsc ppmd zpaq defl
 endforeach()
 packer_roundtrip_test(extended Over4GiB huge TIMEOUT 3600)
 
-# ---- Full-tier unit tests (Section 31.7): multi-thread stress, corruption sweep.
+# ---- Full-tier unit tests: multi-thread stress, corruption sweep.
 packer_add_test_executable(packer_full_unit_tests full unit/test_stress.cpp unit/test_corruption.cpp)
 # Memory-leak detection with the debug CRT heap, which only Debug builds have.
 if(MSVC AND CMAKE_BUILD_TYPE STREQUAL "Debug")
   packer_add_test_executable(packer_leak_tests full unit/test_leaks.cpp)
 endif()
 
-# ---- Processor paths and a DEFLATE differential test (Section 31.7, D-0052).
+# ---- Processor paths and a DEFLATE differential test (D-0052).
 # Test-only copies of BLAKE3 (its dispatcher with a helper that selects each
 # implementation) and libdeflate (with its test switch
 # LIBDEFLATE_DISABLE_CPU_FEATURES), built from the same sources with the same
@@ -423,7 +423,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^([Aa][Mm][Dd]64|x86_64|[Xx]86|i[3-6]86)$")
   set_tests_properties(full.SimdPaths.EveryProcessorPathGivesTheSameResults PROPERTIES LABELS full)
 endif()
 
-# ---- GUI (Section 15): application model without a window, then an offscreen
+# ---- GUI: application model without a window, then an offscreen
 # end-to-end run of the real executable with the software renderer.
 if(TARGET packer_gui)
   packer_add_test_executable(packer_gui_tests fast unit/test_gui_model.cpp)

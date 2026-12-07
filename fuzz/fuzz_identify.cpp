@@ -1,4 +1,4 @@
-// Fuzz target: format identification (Section 8). The first byte selects the
+// Fuzz target: format identification. The first byte selects the
 // file name (extension hints); the rest is the file head. Classification must
 // never crash, must stay within its read bound, and must produce a coherent
 // record whose text is valid UTF-8 (reports are JSON).

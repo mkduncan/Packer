@@ -1,4 +1,4 @@
-// Fuzz target: stream transforms (Section 31.7), whose inverse parses stored
+// Fuzz target: stream transforms, whose inverse parses stored
 // parameters and parts from archives. Inverse mode feeds arbitrary
 // parameters, parts, and recorded size; the inverse must fail cleanly or
 // produce exactly the recorded size, never crash or hang. Forward mode runs

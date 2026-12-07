@@ -1,4 +1,4 @@
-// Brunsli JPEG repacking (Sections 2.8, 7, 31.2; D-0028): every synthetic
+// Brunsli JPEG repacking (D-0028): every synthetic
 // fixture (baseline 4:4:4 and 4:2:0 with partial MCUs, grayscale,
 // progressive, optimized tables, restart markers, Exif and comment, CMYK)
 // is repacked smaller and rebuilt bit-exactly; inputs that are not JPEG are

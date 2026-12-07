@@ -32,7 +32,7 @@ TEST(Corruption, EveryFlippedBitAndTruncationIsDetectedOrHarmless) {
     ASSERT_TRUE(create(t / "in", t / "x.pkra"));
     const std::string good = get(t / "x.pkra");
     ASSERT_GT(good.size(), 500u);
-    // Trailer (format Section 11): primary and secondary index offsets, record size.
+    // Trailer (docs/format/format-v1.md): primary and secondary index offsets, record size.
     const std::size_t trailer = good.size() - 64;
     const std::uint64_t copy = u64_at(good, trailer + 16), record = u64_at(good, trailer + 24);
     ASSERT_NE(copy, 0u);

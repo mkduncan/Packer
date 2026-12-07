@@ -1,4 +1,4 @@
-// Multi-thread stress (Section 31.7): several creation, extraction, and
+// Multi-thread stress: several creation, extraction, and
 // verification jobs run at once in one process, each on its own thread
 // count, and every result must equal the single-threaded one: archives byte
 // for byte (deterministic mode), restored files bit for bit. Cross-

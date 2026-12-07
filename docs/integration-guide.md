@@ -25,7 +25,10 @@ The CLI is a stable contract (docs/cli.md lists every command and option):
 - **Configuration:** `--profile <name|file.json>` selects a profile,
   `--set key=value` overrides one setting (keys in docs/profiles.md),
   `--config-dir <dir>` isolates user profiles and settings from the
-  current user's. The CLI never prompts.
+  current user's. The CLI prompts only for a password when creating
+  (`--encrypt`) or opening an encrypted archive while standard input is an
+  interactive console and `--password-stdin` is absent (writing to the console
+  / standard error without echo); it never prompts for confirmations.
 - **Cancellation:** Ctrl+C, Ctrl+Break, and termination signals cancel the
   job cleanly (exit 5, no partial output). `--background` lowers priority.
 - **Paths:** Unicode on every platform; archive paths in reports use `/`.
@@ -66,9 +69,12 @@ codes.
 | `analyze_inputs(...)`, `run_benchmark(...)`, `run_selftest(...)`, `summarize(ArchiveReader)` | the `analyze`, `bench`, `selftest`, and `inspect` commands (see analyze.hpp, bench.hpp, selftest.hpp, inspect.hpp) |
 
 A job runs on the calling thread and starts its own worker threads.
-`CreateOptions::threads`, `ExtractOptions::threads`, and
-`VerifyOptions::threads` bound them (0 = profile setting, then all logical
-processors). Give each job its own `Progress`: its atomic counters, phase,
+`CreateOptions::threads` bounds creation workers (0 = profile
+`resources.max_threads`, then all logical processors, capped at 256).
+`ExtractOptions::threads` and `VerifyOptions::threads` have no profile setting
+and bound read-ahead block-decoding workers directly (0 = all logical
+processors, capped at 256; 1 = decode on the calling thread). Give each job
+its own `Progress`: its atomic counters, phase,
 and current item can be read from any thread while the job runs (the GUI's
 Monitor panel does this), and `pause_requested` pauses the job at its next
 safe point. To cancel, pass a `std::stop_token` and request a stop from its
@@ -96,15 +102,20 @@ create.inputs = {work / "input"};
 create.output = work / "example.pkra";
 create.profile = *config::find_builtin("Balanced");
 create.deterministic = true;
-engine::Progress progress;
-Result<engine::CreateReport> created = engine::create_archive(create, progress);
+engine::Progress create_progress;
+const Result<engine::CreateReport> created = engine::create_archive(create, create_progress);
 if (!created) { /* created.error().code, created.error().message */ }
+
+engine::Progress verify_progress;
+const Result<engine::VerifyReport> verified =
+    engine::verify_archive(create.output, engine::VerifyOptions{}, verify_progress);
+if (!verified || !verified->ok()) { /* handle verification failure */ }
 
 engine::ExtractOptions extract;
 extract.archive = create.output;
 extract.destination = work / "out";
 engine::Progress extract_progress;
-Result<engine::ExtractReport> extracted = engine::extract_archive(extract, extract_progress);
+const Result<engine::ExtractReport> extracted = engine::extract_archive(extract, extract_progress);
 bool ok = extracted && extracted->ok();
 ```
 

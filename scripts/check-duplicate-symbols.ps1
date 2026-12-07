@@ -3,7 +3,7 @@
   Fails when two static libraries in the link define the same external symbol.
 
 .DESCRIPTION
-  Static linking puts every dependency in one symbol namespace (Section 4.9).
+  Static linking puts every dependency in one symbol namespace.
   MSVC's linker silently takes the first definition it finds in a library, so
   this check lists the defined external symbols of every given .lib with
   llvm-nm and reports any symbol defined by more than one library.

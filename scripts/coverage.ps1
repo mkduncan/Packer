@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Code-coverage measurement for first-party code (Section 31.7, D-0052):
+  Code-coverage measurement for first-party code (D-0052):
   runs the fast and full test tiers of the win-coverage build (clang-cl
   source-based coverage) and reports line, function, region, and branch
   coverage of src/ only. Run inside scripts/msvc-env.cmd after

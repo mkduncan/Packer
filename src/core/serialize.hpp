@@ -1,4 +1,4 @@
-// Explicit little-endian binary serialization (Section 17): no raw object
+// Explicit little-endian binary serialization: no raw object
 // memory is ever written. Readers are bounds-checked and reject non-minimal
 // varints so that every value has exactly one encoding.
 #pragma once

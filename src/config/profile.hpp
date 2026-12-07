@@ -1,4 +1,4 @@
-// Versioned compression profiles (Sections 14, 29). Parameter names and ranges
+// Versioned compression profiles. Parameter names and ranges
 // are not hard-coded here: they come from the capability registry, so a
 // profile is validated against exactly the methods compiled into this build.
 #pragma once
@@ -18,7 +18,7 @@ namespace packer::config {
 
 inline constexpr int kProfileSchemaVersion = 7;
 
-// Optimization objectives (Section 13.4). Objectives are soft preferences;
+// Optimization objectives. Objectives are soft preferences;
 // budgets and limits (time, memory, size, savings) are hard constraints.
 enum class Objective : std::uint8_t {
     minimize_size,    // smallest archive
@@ -49,7 +49,7 @@ struct MethodSetting {
     friend bool operator==(const MethodSetting&, const MethodSetting&) = default;
 };
 
-// Per-format processing policy (Section 15.5, D-0041). `pattern` is a
+// Per-format processing policy (D-0041). `pattern` is a
 // case-insensitive glob ('*', '?') over the file name, or
 //   path:<glob>  the item's path in the archive ('/' separators),
 //   dir:<glob>   a directory's name: the directory and everything below it,
@@ -110,7 +110,7 @@ struct Profile {
         std::uint64_t max_task_memory_mib = 0;   // per block task; 0 = automatic
         std::uint64_t max_decode_memory_mib = 0; // decoder memory any block may require; 0 = unlimited
         std::uint64_t max_dictionary_mib = 0;    // codec window/dictionary cap; 0 = codec settings
-        // Recursive decomposition (Section 11), per archived item: stream
+        // Recursive decomposition, per archived item: stream
         // transforms applied to the parts of other transforms, at most this
         // deep (0 = no stream transforms, 1 = on items only); the parts at
         // every level may total at most ratio x the item's size, and the item
@@ -127,7 +127,7 @@ struct Profile {
     std::map<std::string, MethodSetting> codecs; // codecs and block filters
     std::map<std::string, bool> transforms;      // stream transforms
 
-    // Deduplication and delta coding (Section 12, D-0034). chunking:
+    // Deduplication and delta coding (D-0034). chunking:
     // fastcdc | fixed | whole-file; scope: archive | group (content group) |
     // file. Similar streams (estimated resemblance >= similarity_threshold
     // percent) are delta-coded against an earlier one; a reference chain is
@@ -143,7 +143,7 @@ struct Profile {
         friend bool operator==(const Deduplication&, const Deduplication&) = default;
     } deduplication;
 
-    // Shared compression dictionaries trained per content group (Section 12).
+    // Shared compression dictionaries trained per content group.
     // training_effort: 1 fast, 2 normal, 3 thorough.
     struct Dictionaries {
         bool enabled = true;
@@ -160,9 +160,9 @@ struct Profile {
     } solid;
 
     struct Verification {
-        // Verification before commit (Section 2.6) is unconditional and has no key.
+        // Verification before commit is unconditional and has no key.
         bool post_write_archive_verification = true;
-        // A second copy of the index before the trailer (format Section 12).
+        // A second copy of the index before the trailer (docs/format/format-v1.md).
         bool redundant_index = true;
         friend bool operator==(const Verification&, const Verification&) = default;
     } verification;

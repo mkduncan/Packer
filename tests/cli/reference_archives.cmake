@@ -1,4 +1,4 @@
-# Section 18: every reference archive (tests/reference-archives/<set>/) is
+# Compatibility (docs/format/compatibility.md): every reference archive (tests/reference-archives/<set>/) is
 # unchanged, verifies, and restores bit-exactly, files and symbolic links,
 # with nothing missing and nothing extra.
 # -DPACKER=<packer> -DTOOL=<packer_testtool> -DREF=<tests/reference-archives> -DWORK=<scratch directory>

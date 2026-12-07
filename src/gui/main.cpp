@@ -259,7 +259,7 @@ public:
         case 7:
             if (!m.last_selftest() || !m.last_selftest()->ok())
                 return fail("self-test failed (see messages)");
-            // Four jobs queued at once, run through the queue (Section 15.9);
+            // Four jobs queued at once, run through the queue;
             // the creation last, so the monitor shows its statistics.
             history_before_ = m.history().size();
             m.pause_queue(true);
@@ -366,7 +366,7 @@ public:
                     return fail("the rule tester does not apply the directory rule");
             }
             {
-                // The explorer (Section 15.10) on a damaged copy: one byte
+                // The explorer on a damaged copy: one byte
                 // in the middle of a block's payload.
                 const auto damaged = dir_ / "smoke-damaged.pkra";
                 std::error_code ec;
@@ -423,7 +423,7 @@ public:
         case 12:
             if (frame - explorer_frame_ < 6)
                 return false;
-            // The comparison interface (Section 15.11): three codecs and an
+            // The comparison interface: three codecs and an
             // ablation pair on the "sub" folder, two runs each.
             m.bench.inputs = {dir_ / "input" / "sub"};
             m.bench.codecs = {"store", "zstd:level=3", "lzma2"};
@@ -454,7 +454,7 @@ public:
         case 14:
             if (frame - bench_frame_ < 6)
                 return false;
-            // A completion notice (Section 15.14): every job is announced
+            // A completion notice: every job is announced
             // while the threshold is 0.
             set_notify_after(m, 0);
             m.output = dir_ / "smoke-notify.pkra";
@@ -468,7 +468,7 @@ public:
                     return t.notice.kind == JobKind::create && t.notice.state == JobState::done;
                 }))
                 return fail("the finished creation was not announced");
-            // The dashboard (Section 15.2) with the creation's figures.
+            // The dashboard with the creation's figures.
             if (const auto d = m.dashboard();
                 !d.have_sizes || d.live || d.output_bytes == 0 || d.budgets.empty())
                 return fail("the dashboard shows no figures of the last creation");
@@ -479,7 +479,7 @@ public:
         case 16: {
             if (frame - dashboard_frame_ < 6)
                 return false;
-            // Per-item results (Section 15.13): the damaged copy extracted past
+            // Per-item results: the damaged copy extracted past
             // failures into a folder that already holds one of its files.
             std::error_code ec;
             stdfs::create_directories(dir_ / "output-damaged" / "input", ec);
@@ -628,7 +628,7 @@ int main(int argc, char** argv) {
     }
     SDL_Renderer* renderer = opt.software ? nullptr : SDL_CreateRenderer(window, nullptr);
     if (!renderer)
-        renderer = SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER); // fallback (Section 15.1)
+        renderer = SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER); // fallback
     if (!renderer) {
         report(std::string("cannot create a renderer: ") + SDL_GetError(), true);
         SDL_DestroyWindow(window);

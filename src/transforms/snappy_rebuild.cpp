@@ -1,4 +1,4 @@
-// Snappy framed stream reconstruction (Section 2.8). Finds Snappy framed
+// Snappy framed stream reconstruction. Finds Snappy framed
 // streams (10-byte stream identifier chunk FF 06 00 00 "sNaPpY" followed by
 // CRC-32C-verified compressed 0x00 and uncompressed 0x01 chunks) anywhere in a
 // file and keeps each stream whose compressed chunks match the pinned snappy

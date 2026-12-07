@@ -1,4 +1,4 @@
-// Built-in self-test (Section 30): known-answer and round-trip checks for
+// Built-in self-test: known-answer and round-trip checks for
 // every compiled codec, filter, and transformation, the integrity hashes,
 // and a whole-archive round trip, run on the current machine.
 #pragma once
@@ -33,7 +33,7 @@ struct SelftestReport {
 };
 
 // Known-answer vector: a block payload produced once by an encoder and
-// decoded by every later build (decoder longevity, Section 18). The
+// decoded by every later build (decoder longevity, docs/format/compatibility.md). The
 // plaintext is selftest_plaintext().
 struct KnownAnswer {
     std::string_view codec;
@@ -42,7 +42,7 @@ struct KnownAnswer {
     std::string_view payload_hex; // block payload
 };
 
-// Known-answer vector of a stream transform (Section 2.8): `original` was
+// Known-answer vector of a stream transform (pinned encoders): `original` was
 // produced once by the pinned encoder; the inverse must rebuild it from the
 // stored parameters and parts, and forward must derive them again. The
 // transform-specific parts are listed in selftest_transform_vectors.inc.

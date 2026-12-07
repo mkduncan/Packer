@@ -1,4 +1,4 @@
-// Persistent, rotating diagnostic log (Section 15.14). Lines are appended to
+// Persistent, rotating diagnostic log. Lines are appended to
 // "<dir>/packer-gui.log"; when a line would take the file past its size
 // limit, the file becomes "packer-gui.1.log" (older files shift up by one)
 // and a new file is started, keeping at most `max_files` files.

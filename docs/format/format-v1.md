@@ -1,8 +1,8 @@
 # Packer archive format, version 1.1 (`.pkra`)
 
 Status: normative for format 1.1. Format 1.0 is 1.1 without mandatory
-feature bit 3 (compact_index, D-0063); an archive without it is read by
-every 1.0 reader. The reference implementation is
+feature bits 3 (`compact_index`, D-0063) and 32 (`encryption`, D-0067); an
+archive without them is read by every 1.0 reader. The reference implementation is
 `src/archive/format.hpp` and `src/archive/codec.cpp`; where this document and
 the code disagree, that is a defect to be fixed in one of them, recorded in
 the decision log.
@@ -49,21 +49,36 @@ the decision log.
 
 Blocks occupy `[data_begin, primary_index_offset)` in increasing offset
 order with no overlap; gaps are permitted but never written by the reference writer.
-The archive is created under a temporary name and renamed into place only
-after the trailer is written and the file is synced, so a file with a valid
-trailer is complete.
+The archive is created under a temporary name, synced, and — when post-write
+verification is enabled — verified in full before being renamed into place, so
+a file at the final archive path is complete and verified.
 
 ## 3. Archive identifier and checksum seed
 
 The header carries a 16-byte `uuid`. Writers generate it from a
-cryptographically secure random source, except in deterministic mode, where
-it must be derived from the inputs and settings so that identical inputs
-produce identical archives.
+cryptographically secure random source (libsodium `randombytes_buf` in the
+reference writer), except in deterministic mode, where it is derived so that
+identical inputs and settings produce identical archives.
+
+The reference writer derives the deterministic `uuid` as the first 16 bytes of
+the BLAKE3-256 digest over length-prefixed encodings of: the application
+version, the canonical JSON of the output-shaping profile settings (omitting
+profile name/description, thread count, temp-storage limit, deadlines/time
+budgets, and verification toggles), and for each scanned entry in archive
+order its `(parent, type, size, link_target, alt_stream_count)` tuple and
+entry name. File content bytes are not hashed into `uuid` because the header
+is written before blocks are streamed; deterministic archives also omit
+filesystem timestamps (`mtime`, `btime`, `atime`) and host identity metadata
+(`uid`, `gid`, `owner`, `group`, Windows security descriptors, and extended
+attributes; see D-0088 and D-0090). Consequently, two deterministic archives
+with identical tree metadata and shaping settings share a `uuid` and checksum
+seed even if their file contents differ; every file, chunk, and derived stream
+is still verified against its BLAKE3-256 digest.
 
 `seed = le64(uuid[0..8]) XOR le64(uuid[8..16])` seeds the block-header,
-block-payload, and index checksums. Consequently a block or index copied
-from a different archive fails verification instead of being silently
-accepted.
+block-payload, and index checksums, binding blocks and indexes to an archive's
+identifier so blocks copied from another archive with a different `uuid` fail
+verification instead of being silently accepted.
 
 ## 4. Header (64 bytes, offset 0)
 
@@ -76,19 +91,22 @@ accepted.
 | 16 | u64 | mandatory_features | see 4.1 |
 | 24 | u64 | optional_features | see 4.2 |
 | 32 | u16 | min_reader_major | 1 |
-| 34 | u16 | min_reader_minor | 0 |
+| 34 | u16 | min_reader_minor | 0 or 1 (1 whenever mandatory bit 3 or bit 32 is set) |
 | 36 | u8[16] | uuid | |
-| 52 | u32 | reserved | 0 |
+| 52 | u32 | reserved | 0 (non-zero is corrupt) |
 | 56 | u64 | header_checksum | `xxh3(bytes[0..56), 0)` |
 
 The magic's first byte is non-ASCII and it contains CR LF and SUB so that
 text-mode transfer corruption is detected immediately.
 
-A reader refuses the archive (error class *unsupported*) when
+A reader refuses the archive with error class *corrupt* when `format_major` is
+0 or `reserved` is non-zero, and with error class *unsupported* when
+`format_major` is greater than the major version it implements (1), when
 `(min_reader_major, min_reader_minor)` is greater than the format version it
 implements, or when `mandatory_features` contains a bit it does not
 implement. A writer sets `min_reader_*` to the lowest format version able to
-read what it wrote.
+read what it wrote (`1.0` when neither bit 3 nor bit 32 is set, `1.1`
+otherwise).
 
 ### 4.1 Mandatory feature bits
 
@@ -202,8 +220,9 @@ A block is a 48-byte block header followed by `stored_size` payload bytes.
 | 40 | u64 | header_checksum = `xxh3(bytes[0..40), seed)` |
 
 The block header duplicates the index's descriptor so that blocks can be
-located and checked by a salvage tool when the index is lost. A reader
-compares every field with the index descriptor and rejects any mismatch.
+located and checked independently if the index is lost (no standalone salvage
+tool is shipped yet). A reader compares every field with the index descriptor
+and rejects any mismatch.
 In an encrypted archive `stored_size` and `payload_checksum` describe the
 sealed payload, and `raw_size` is 0: the decoded size is recorded only in
 the sealed index.
@@ -212,11 +231,17 @@ the sealed index.
 
 A block is produced by a **pipeline** of 1 to 8 stages applied in order:
 zero or more *filters* (reversible transforms such as delta or byte shuffle)
-followed by exactly one *codec*. Each stage records the method identifier,
+followed by exactly one *codec*. A reader rejects any pipeline that does not
+have this shape (for example, two codecs or a pipeline ending in a filter) as
+*corrupt*. Each stage records the method identifier,
 method version, its serialized stored parameters (Section 6), and the size
 of the data entering that stage. Decoding applies the stages in reverse
 order; the decoded size of stage *k* must equal its recorded input size, and
-the size entering stage 0 equals `raw_size`.
+the size entering stage 0 equals `raw_size`. Readers validate every stage's
+stored parameters against its method schema and recompute the stage decoder
+memory requirement from the validated parameters before checking resource
+limits (an archive cannot bypass memory limits by recording a smaller
+`decode_memory`).
 
 Codecs decode into a buffer of exactly the recorded size and must report an
 error when the encoded data would produce more or fewer bytes.
@@ -241,6 +266,7 @@ version *N* of a method decodes every version 1..*N*.
 | `0x0001`-`0x003F` | general-purpose codecs |
 | `0x0040`-`0x007F` | block filters |
 | `0x0080`-`0x00FF` | stream transforms (precompression, repacking) |
+| `0x0100`-`0x3FFF` | reserved for future assignment |
 | `0x4000`-`0x7FFF` | experimental methods |
 | `0x8000`-`0xFFFF` | private use; never written by release builds |
 
@@ -292,8 +318,11 @@ Each entry name is one path component (no separators). `name_encoding`:
 | 1 | wtf8 | WTF-8: UTF-8 that may encode unpaired UTF-16 surrogates (Windows names) |
 | 2 | raw_bytes | arbitrary bytes (POSIX names that are not valid UTF-8) |
 
-Readers restore names exactly from these encodings. Extraction refuses
-components that are empty, `.`, `..`, contain a path separator or NUL, or
+Readers validate that `utf8` names are well-formed UTF-8 and `wtf8` names are
+well-formed WTF-8 during index validation (rejecting invalid sequences as
+*corrupt*), and restore names exactly from these encodings. Extraction refuses
+components that are empty, `.`, `..`, contain a path separator (`/` on all
+platforms, and `\` on Windows) or NUL, or
 are invalid on the target platform, and reports them instead of altering
 them silently (see [docs/threat-model.md](../threat-model.md) and `D-0018`).
 
@@ -311,13 +340,16 @@ POSIX) in the `link_target` field.
 | 8 | u64 | raw_size (decoded index body size, at most 4 GiB) |
 | 16 | u64 | stored_size (payload bytes following this header) |
 | 24 | u32 | compression: 0 = none, 1 = Zstandard frame |
-| 28 | u32 | reserved = 0 |
+| 28 | u32 | reserved = 0 (non-zero is corrupt) |
 | 32 | u64 | raw_checksum = `xxh3(index body, seed)` |
 | 40 | u64 | header_checksum = `xxh3(bytes[0..40), seed)` |
 
-With compression 1 the payload is a single Zstandard frame whose frame
-content size must be present and equal `raw_size`. Readers enforce a
-configurable limit on `raw_size` before allocating.
+With compression 0, `raw_size` must equal `stored_size` (any mismatch is
+*corrupt*). With compression 1, the payload must be a single Zstandard frame
+with no trailing bytes (`ZSTD_findFrameCompressedSize == payload_size`) whose
+frame content size is present and equals `raw_size`; trailing bytes or
+additional frames are *corrupt*. Readers enforce a configurable limit on
+`raw_size` (`--index-limit`, default 1 GiB) before allocating.
 
 In an encrypted archive the payload is the sealed form of what would
 otherwise be stored (the frame or the body), `raw_size` is 0, and
@@ -328,7 +360,7 @@ opened payload's length (compression 0) or its frame content size
 ### 8.2 Index body
 
 ```
-u8      body_format = 1
+u8      body_format = 1 (any other value is corrupt)
 varint  mandatory_features   (must equal the header's)
 varint  optional_features
 str     writer               (<= 256 bytes; diagnostics only)
@@ -337,8 +369,9 @@ section*
 
 Each section is `varint tag` + `bytes payload` (payload at most 4 GiB), where
 `tag = (section_number << 1) | optional_bit`. Section numbers must be
-strictly increasing. An unknown section with the optional bit set is
-skipped; an unknown section without it makes the archive *unsupported*.
+strictly increasing. Known section numbers (1–5) are dispatched by number
+regardless of `optional_bit`; an unknown section with the optional bit set is
+skipped, and an unknown section without it makes the archive *unsupported*.
 Each section's payload must be consumed exactly. Sections 2-5 are required.
 
 | Number | Section |
@@ -445,9 +478,17 @@ unchanged.
 
 **Metadata** - `varint record_count` (<= 65536), then records of
 `varint tag` + `bytes value` (value <= 64 MiB), `tag = (number << 1) |
-optional_bit`. Unknown optional records are preserved by tools that rewrite
-indexes and otherwise ignored; an unknown mandatory record makes the archive
-unsupported.
+optional_bit`. Records may appear in any order. Known record numbers (1–14)
+are dispatched by number regardless of `optional_bit`; unknown optional
+records are preserved by tools that rewrite indexes and otherwise ignored, and
+an unknown mandatory record makes the archive *unsupported* (without retrying
+the secondary index copy). Writers emit each scalar record (1–10, 14) at most
+once; if a scalar record repeats, readers take the last value. Records 11
+(extended attribute) and 12 (alternate data stream) may repeat once per
+attribute or stream, and record 13 appends sparse ranges. Inside records 11
+and 12, `name` is bounded by `65536` bytes (`max_name`); inside record 13,
+`count` is bounded by `2^24` ranges (`max_sparse_ranges`) in addition to the
+`64 MiB` value limit.
 
 | Number | Opt | Record | Value encoding |
 |---:|:-:|---|---|
@@ -455,15 +496,15 @@ unsupported.
 | 2 | yes | btime (creation) | svarint ns |
 | 3 | yes | atime | svarint ns |
 | 4 | yes | Windows attributes | varint (<= 0xFFFFFFFF) |
-| 5 | yes | POSIX mode | varint |
-| 6 | yes | uid | varint |
-| 7 | yes | gid | varint |
+| 5 | yes | POSIX mode | varint (<= 0xFFFFFFFF) |
+| 6 | yes | uid | varint (<= 0xFFFFFFFF) |
+| 7 | yes | gid | varint (<= 0xFFFFFFFF) |
 | 8 | yes | owner name | raw text |
 | 9 | yes | group name | raw text |
 | 10 | yes | Windows security descriptor | self-relative SD bytes |
-| 11 | yes | extended attribute | str name, bytes value |
-| 12 | **no** | alternate data stream | str name, varint size, varint stream_id, digest |
-| 13 | yes | sparse data ranges | varint count, (varint offset, varint length)* |
+| 11 | yes | extended attribute | str name (<= 65536 bytes), bytes value |
+| 12 | **no** | alternate data stream | str name (<= 65536 bytes), varint size, varint stream_id, digest |
+| 13 | yes | sparse data ranges | varint count (<= 2^24), (varint offset, varint length)* |
 | 14 | yes | content origin | varint kind, varint size, digest |
 
 Alternate data streams are mandatory because their content falls under the
@@ -532,22 +573,28 @@ A reader validates the decoded index completely before trusting any value:
    deepest block its dependency streams read (through derived streams'
    inputs).
 6. Every entry's parent is 0 or an earlier directory entry; path nesting is
-   at most 4096; names are non-empty; a file's stream exists and has the
+   at most 4096 parent directory links (depth 0 for top-level entries, i.e. at
+   most 4097 path components); names are non-empty and well-formed for their
+   `name_encoding` (`utf8` / `wtf8`); a file's stream exists and has the
    file's size; a hard link targets an earlier file entry; every alternate
    stream references an existing stream of the recorded size.
 7. The index's `mandatory_features` equal the header's.
 
-Content verification (`verify`, extraction): every reconstructed file is
-checked against its entry digest, every derived stream against its stream
-digest, and every block payload against its checksum before decoding.
+Content verification (`verify`, extraction, and dependency loading): every
+reconstructed file is checked against its entry digest, every chunk read from
+a block against its chunk digest (`verification_failed` on mismatch), every
+derived stream against its stream digest, and every block payload against its
+checksum before decoding.
 
 Walk accounting (informative; D-0064): a chunk range may repeat any number
-of times, so validation sums lengths and finds highest blocks per range,
-not per chunk, and the reference reader refuses (limit exceeded) an index
+of times, so validation sums lengths and computes highest blocks and
+dependency depths per range (via prefix sums and segment trees in
+`O((B + C + R) log C)` time), not per chunk, and the reference reader refuses
+(*limit exceeded*) an index
 whose chunk references, counting each stored stream's ranges once and each
 file's, alternate stream's, and block dependency's through derived streams
-per use, exceed a configurable limit (default 2^28), so that no walk over
-the index is longer than that.
+per use, exceed a configurable limit (`--chunk-ref-limit`, default `2^28`), so
+that no walk over the index is longer than that.
 
 Reconstruction accounting (informative; src/archive/graph.cpp): the streams
 form a typed graph (derived streams name their method, version, and inputs).
@@ -562,9 +609,13 @@ decoding.
 
 ## 10. Limits
 
+Both writers and readers enforce these limits (writers fail with
+*limit exceeded* before committing an archive that would exceed any of them):
+
 | Quantity | Limit |
 |---|---|
-| decoded index body | 4 GiB (readers also apply a configurable lower limit, default 1 GiB) |
+| decoded index body | 4 GiB (readers also apply `--index-limit`, default 1 GiB) |
+| writer string | 256 bytes |
 | block raw size | 4 GiB |
 | entries / blocks | 2^31 |
 | chunks / streams | 2^32 |
@@ -575,13 +626,17 @@ decoding.
 | transform inputs | 2^20 |
 | derived-stream nesting | 32 |
 | name / link target | 65536 bytes |
-| path depth | 4096 |
+| path depth (parent links) | 4096 (at most 4097 components) |
 | metadata records per entry | 65536 |
 | metadata value | 64 MiB |
+| sparse data ranges per entry | 2^24 |
 
 Readers additionally enforce configurable resource limits: per-block decode
-memory (`raw_size` + intermediate buffers + `decode_memory`), the largest
-stream reconstructed in memory, and total work.
+memory (`raw_size` + intermediate buffers + recomputed `decode_memory`, via
+`--memory-limit`), the largest stream reconstructed in memory, total work,
+index body size (`--index-limit`), index chunk references
+(`--chunk-ref-limit`), and Argon2id key-derivation memory
+(`--kdf-memory-limit`).
 
 ## 11. Trailer (64 bytes, at archive_size - 64)
 

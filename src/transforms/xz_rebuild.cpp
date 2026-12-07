@@ -1,4 +1,4 @@
-// XZ stream reconstruction (Section 2.8, D-0085). Finds .xz streams (6-byte
+// XZ stream reconstruction (D-0085). Finds.xz streams (6-byte
 // header magic FD 37 7A 58 5A 00 plus CRC32-verified stream flags) anywhere in
 // a file and keeps each stream that the pinned liblzma 5.8.4 re-creates byte
 // for byte with `lzma_easy_encoder` at presets 0..9 (normal or extreme) and

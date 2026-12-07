@@ -1,9 +1,10 @@
 # Release pipeline: runs on version tags (vX.Y.Z) or manual dispatch.
-# Builds the static release artifacts for every platform verified in CI
-# (Windows x64 via clang-cl ThinLTO and Linux x86-64 via GCC 14), runs the
-# full test tier and static/hardening verification, and attaches the archives,
-# THIRD_PARTY_NOTICES.txt, SPDX 2.3 SBOMs, and SHA-256 checksums to a GitHub
-# Release. See docs/release.md.
+# Gates publication on full CI (.github/workflows/ci.yml via workflow_call),
+# builds the static release artifacts for every platform verified in CI
+# (Windows x64 via clang-cl ThinLTO, Linux x86-64 GUI via GCC 14, and Linux
+# x86-64 musl static-PIE), emits GitHub build-provenance attestations, verifies
+# all uploaded assets on a draft GitHub Release, and promotes it to published.
+# See docs/release.md.
 name: release
 
 on:
@@ -18,6 +19,7 @@ permissions:
 jobs:
   verify-version:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.check.outputs.version }}
     steps:
@@ -45,9 +47,18 @@ jobs:
             exit 1
           fi
 
-  windows:
+  ci:
     needs: verify-version
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    needs: [verify-version, ci]
     runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,7 +67,7 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - name: signing certificate (disabled until operator supplies credentials)
+      - name: signing certificate (disabled until maintainer supplies credentials)
         if: vars.PACKER_SIGNING_ENABLED == 'true'
         shell: pwsh
         env:
@@ -81,6 +92,12 @@ jobs:
           $stage = "dist/packer-$ver-windows-x64"
           Copy-Item "$stage/THIRD_PARTY_NOTICES.txt" "dist/THIRD_PARTY_NOTICES.txt"
           Copy-Item "$stage/sbom.spdx.json" "dist/sbom-windows-x64.spdx.json"
+      - name: Attest build provenance (Windows x64)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/packer-*-windows-x64.zip
+            dist/sbom-windows-x64.spdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows-x64
@@ -90,15 +107,14 @@ jobs:
             dist/THIRD_PARTY_NOTICES.txt
             dist/sbom-windows-x64.spdx.json
 
-  linux:
-    needs: verify-version
+  linux-gui:
+    needs: [verify-version, ci]
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { preset: linux-gui, suffix: "", sbom_name: "sbom-linux-x64.spdx.json" }
-          - { preset: linux-static-core, suffix: "-static", sbom_name: "sbom-linux-x64-static.spdx.json" }
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,27 +125,80 @@ jobs:
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
       - name: Install toolchain and GUI build dependencies
         run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
-      - name: Configure, build, and test (${{ matrix.preset }})
-        run: cmake --preset ${{ matrix.preset }} -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 && cmake --build --preset ${{ matrix.preset }} && ctest --preset ${{ matrix.preset }}-full
-      - name: Verify static linkage
-        run: bash scripts/verify-static.sh build/${{ matrix.preset }}
+      - name: Configure, build, and test (linux-gui)
+        run: cmake --preset linux-gui -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 && cmake --build --preset linux-gui && ctest --preset linux-gui-full
+      - name: Verify static linkage and ELF hardening
+        run: |
+          bash scripts/verify-static.sh build/linux-gui
+          bash scripts/verify-hardening.sh build/linux-gui
       - name: Package portable tarball
         run: |
-          cmake -DBUILD_DIR=build/${{ matrix.preset }} -DSOURCE_DIR=. -DPKG_SUFFIX="${{ matrix.suffix }}" -P scripts/package.cmake
+          cmake -DBUILD_DIR=build/linux-gui -DSOURCE_DIR=. -P scripts/package.cmake
           ver="${{ needs.verify-version.outputs.version }}"
-          cp "dist/packer-${ver}-linux-x64${{ matrix.suffix }}/sbom.spdx.json" "dist/${{ matrix.sbom_name }}"
+          cp "dist/packer-${ver}-linux-x64/sbom.spdx.json" "dist/sbom-linux-x64.spdx.json"
+      - name: Attest build provenance (Linux GUI)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/packer-*-linux-x64.tar.gz
+            dist/sbom-linux-x64.spdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-${{ matrix.preset }}
+          name: release-linux-gui
           path: |
-            dist/packer-*-linux-x64*.tar.gz
-            dist/packer-*-linux-x64*.tar.gz.sha256
-            dist/${{ matrix.sbom_name }}
+            dist/packer-*-linux-x64.tar.gz
+            dist/packer-*-linux-x64.tar.gz.sha256
+            dist/sbom-linux-x64.spdx.json
+
+  linux-musl-static:
+    needs: [verify-version, ci]
+    runs-on: ubuntu-24.04
+    container:
+      image: alpine:3.21
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - run: apk add --no-cache git bash cmake ninja g++ python3 binutils file linux-headers
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Configure, build, and test (linux-musl-static)
+        run: cmake --preset linux-musl-static -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ && cmake --build --preset linux-musl-static && ctest --preset linux-musl-static-full
+      - name: Verify static linkage and ELF hardening
+        run: |
+          bash scripts/verify-static.sh build/linux-musl-static
+          bash scripts/verify-hardening.sh build/linux-musl-static
+      - name: Package portable static-PIE tarball
+        run: |
+          cmake -DBUILD_DIR=build/linux-musl-static -DSOURCE_DIR=. -DPKG_SUFFIX="-static" -P scripts/package.cmake
+          ver="${{ needs.verify-version.outputs.version }}"
+          cp "dist/packer-${ver}-linux-x64-static/sbom.spdx.json" "dist/sbom-linux-x64-static.spdx.json"
+      - name: Attest build provenance (Linux musl static-PIE)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/packer-*-linux-x64-static.tar.gz
+            dist/sbom-linux-x64-static.spdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux-musl-static
+          path: |
+            dist/packer-*-linux-x64-static.tar.gz
+            dist/packer-*-linux-x64-static.tar.gz.sha256
+            dist/sbom-linux-x64-static.spdx.json
 
   publish:
-    needs: [verify-version, windows, linux]
+    needs: [verify-version, windows, linux-gui, linux-musl-static]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -147,6 +216,7 @@ jobs:
             cd release-assets
             rm -f SHA256SUMS.txt
             sha256sum $(LC_ALL=C ls -1 | grep -v '\.sha256$') > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
           python3 - "$ver" "${GITHUB_REPOSITORY}" "${GITHUB_REF_NAME}" <<'PY'
@@ -165,8 +235,9 @@ jobs:
               "\n\n### Verification & Signing\n\n"
               "Release binaries are currently **unsigned** (code signing is prepared in "
               f"[`docs/release.md`]({base}/docs/release.md) and disabled until signing credentials "
-              "are provisioned; Windows SmartScreen may warn on first launch). Verify downloaded "
-              f"artifacts against `SHA256SUMS.txt` (or the per-artifact `.sha256` file) before use "
+              "are provisioned; Windows SmartScreen may warn on first launch). GitHub build-provenance "
+              "attestations are published alongside each release archive. Verify downloaded artifacts "
+              f"against `SHA256SUMS.txt` (or the per-artifact `.sha256` file) before use "
               f"(see [`SECURITY.md`]({base}/SECURITY.md)):\n\n"
               "```powershell\n"
               "# Windows (PowerShell)\n"
@@ -180,16 +251,24 @@ jobs:
           )
           pathlib.Path("release-notes.md").write_text(notes, encoding="utf-8")
           PY
-      - name: Publish GitHub Release
+      - name: Create draft release, verify uploaded assets, and promote
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" release-assets/* --clobber
-          else
-            gh release create "$tag" release-assets/* \
-              --title "Packer ${tag}" \
-              --notes-file release-notes.md
+            echo "Release ${tag} already exists; refusing to overwrite published assets." >&2
+            exit 1
           fi
+          gh release create "$tag" release-assets/* \
+            --draft \
+            --title "Packer ${tag}" \
+            --notes-file release-notes.md
+          expected_count="$(ls -1 release-assets | wc -l | tr -d ' ')"
+          uploaded_count="$(gh release view "$tag" --json assets --jq '.assets | length')"
+          if [ "$uploaded_count" != "$expected_count" ]; then
+            echo "Asset count mismatch: expected ${expected_count}, uploaded ${uploaded_count}" >&2
+            exit 1
+          fi
+          gh release edit "$tag" --draft=false

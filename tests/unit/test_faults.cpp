@@ -1,4 +1,4 @@
-// Fault injection (Section 31.7): a full volume, failing reads, and denied
+// Fault injection: a full volume, failing reads, and denied
 // permissions during creation and extraction, injected with the file layer's
 // test hook. Every run either fails with the operating system's error or
 // reports the affected items; no final name ever holds an incomplete file,

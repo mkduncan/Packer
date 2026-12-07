@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Authenticode signing of the release executables (Section 27; docs/release.md).
+  Authenticode signing of the release executables (docs/release.md).
   Prepared and disabled: it signs only with -Enable and operator-supplied
   credentials, which are never stored in the repository.
 .DESCRIPTION

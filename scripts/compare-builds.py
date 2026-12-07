@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare two Windows build trees of one revision (Section 27, D-0054, L-031).
+"""Compare two Windows build trees of one revision (D-0054, L-031).
 
 Reports, for every COFF object in BUILD_A with a counterpart in BUILD_B,
 whether its code and data are identical. Debug sections (.debug$*) and their

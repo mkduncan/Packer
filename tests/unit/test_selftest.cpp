@@ -1,4 +1,4 @@
-// Built-in self-test (Section 30): every check passes on this build, and
+// Built-in self-test: every check passes on this build, and
 // every compiled codec and filter has a known-answer vector that later builds decode.
 #include "engine/selftest.hpp"
 #include "registry/registry.hpp"
@@ -46,7 +46,7 @@ TEST(Selftest, EveryCompiledCodecHasAPassingKnownAnswerAndRoundTrip) {
     }
     for (const auto& e : Registry::instance().methods())
         if (e.info.kind == MethodKind::transform && e.availability == Availability::available) {
-            EXPECT_TRUE(kat.contains(std::string(e.info.key))) << e.info.key; // pinned encoders (Section 2.8)
+            EXPECT_TRUE(kat.contains(std::string(e.info.key))) << e.info.key; // pinned encoders
         }
 }
 

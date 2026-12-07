@@ -1,4 +1,4 @@
-# full.Package.PortablePackageIsCompleteAndReproducible (Sections 24.3, 27,
+# full.Package.PortablePackageIsCompleteAndReproducible (docs/release.md,
 # 34 criterion 30): scripts/package.cmake run twice into separate
 # directories gives byte-identical zips; the package holds both executables
 # (identical to the build's), the notices, a valid SPDX SBOM naming every

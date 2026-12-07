@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Static-link verification for Linux/macOS release artifacts (Section 4.8).
+# Static-link verification for Linux/macOS release artifacts.
 # Linux: every executable must be fully static (no PT_INTERP / NEEDED entries)
 # for the core build, or depend only on the libraries in
 # packaging/linux-lib-allowlist.txt for the GUI build.

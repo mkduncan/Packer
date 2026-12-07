@@ -99,7 +99,7 @@ bool is_within(const std::filesystem::path& p, const std::filesystem::path& dir)
     return a != p.end();
 }
 
-// Temporary files a killed earlier run left (Section 31.7, crash recovery).
+// Temporary files a killed earlier run left (crash recovery).
 void leftover_messages(Model& m, const std::vector<fs::Leftover>& v) {
     for (const auto& l : v) {
         if (l.removed)

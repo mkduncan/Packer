@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Cross-configuration test (Section 31.7, D-0052): two builds of Packer (for
+  Cross-configuration test (D-0052): two builds of Packer (for
   example MSVC and clang-cl) create deterministic archives of the same input
   with every built-in profile on 1 and 8 threads. All four archives of a
   profile must be identical byte for byte, and each build must verify and

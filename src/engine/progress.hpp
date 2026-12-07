@@ -1,5 +1,5 @@
 // Thread-safe job progress shared between engine threads and the UI/CLI
-// (Section 15.1: the interface never blocks on engine work; it polls this).
+// (the interface never blocks on engine work; it polls this).
 #pragma once
 
 #include <atomic>
@@ -29,7 +29,7 @@ enum class JobPhase : int {
 };
 const char* job_phase_name(JobPhase p) noexcept;
 
-// Statistics for the live monitor (Section 15.8). The engine adds to them as
+// Statistics for the live monitor. The engine adds to them as
 // work completes; readers take a copy.
 struct LiveStats {
     struct Savings {
@@ -64,7 +64,7 @@ struct Progress {
     std::atomic<std::uint64_t> temp_limit{0};    // their limit (0: none)
     std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
 
-    // Pause control (Section 15.8): set by the interface; the engine waits at
+    // Pause control: set by the interface; the engine waits at
     // its next safe point (between files, blocks, or buffers on the job's
     // coordinating thread). Work already handed to other threads finishes.
     std::atomic<bool> pause_requested{false};

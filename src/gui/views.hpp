@@ -23,7 +23,7 @@ struct UiState {
     bool confirm_quit_busy = false;
     bool request_quit = false;
     char entry_filter[256] = {};
-    // Archive explorer (Section 15.10), reset when another archive opens.
+    // Archive explorer, reset when another archive opens.
     std::uint64_t explorer_generation = 0;
     std::uint64_t explorer_dir = 0;            // folder listed: 0 = root, otherwise entry index + 1
     std::vector<bool> explorer_open;           // per entry: folder expanded in the tree
@@ -53,7 +53,7 @@ struct UiState {
     char name_buf[128] = {};
     char desc_buf[256] = {};
     bool confirm_delete_profile = false;
-    // Format policies panel (Section 15.5).
+    // Format policies panel.
     bool focus_policies = false;
     char rule_pattern[128] = {};
     int rule_action = 0;      // index of the action kind
@@ -62,7 +62,7 @@ struct UiState {
     char rule_test[256] = {}; // path tested
     bool rule_test_dir = false;
     char rule_files[128] = {}; // filter over the analyzed files
-    // Benchmark panel (Section 15.11).
+    // Benchmark panel.
     bool focus_bench = false;
     int bench_codec = 0;          // index into the codec list of the "add" row
     int bench_level = 0;          // its leading parameter
@@ -72,7 +72,7 @@ struct UiState {
     int bench_chart = 0;                      // metric charted
     int bench_sort_column = 2;                // BenchColumn
     bool bench_sort_ascending = true;
-    // Completion and failure notices shown in the corner (Section 15.14).
+    // Completion and failure notices shown in the corner.
     struct Toast {
         Notification notice;
         double until = 0; // ImGui time it disappears

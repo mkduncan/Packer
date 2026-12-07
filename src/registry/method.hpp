@@ -1,4 +1,4 @@
-// Codec, filter, and stream-transform interfaces (Sections 6, 10, 16).
+// Codec, filter, and stream-transform interfaces.
 //
 // Every method has a permanent 16-bit identifier that is never reused for a
 // different bitstream, plus a version. Parameters are described by a schema
@@ -63,7 +63,7 @@ struct MethodInfo {
     bool has_decoder = true;
     bool whole_buffer = true;             // requires whole-buffer access (blocks are size-bounded)
     bool safe_for_untrusted = true;       // decoder hardened against malformed input
-    bool pinned_encoder = false;          // inverse re-runs a pinned encoder (Section 2.8)
+    bool pinned_encoder = false;          // inverse re-runs a pinned encoder
     bool stable_public_format = false;    // eligible for the Archive Preservation profile
     bool raw_dictionary = false;          // codec reads one dependency as raw dictionary content
     std::uint64_t max_input = 1ull << 32; // largest supported raw block / stream size
@@ -147,7 +147,7 @@ struct TransformOutput {
     std::string note; // human-readable explanation for decision records
     // Optional, empty or one entry per part: offsets (ascending, the first 0)
     // where independent sub-streams of the part begin, for further
-    // decomposition (Section 11).
+    // decomposition.
     std::vector<std::vector<std::uint64_t>> part_boundaries;
     std::vector<PartHint> hints;
     bool terminal_parts = false; // parts are leaf representations; skip unhinted child transforms

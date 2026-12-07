@@ -1,4 +1,4 @@
-// Shared dictionaries (Section 12, D-0035): trained from a lane's first
+// Shared dictionaries (D-0035): trained from a lane's first
 // block, stored only when the measured savings pay for the dictionary,
 // read by zstd in the lane's later blocks, restored bit-exactly, and
 // deterministic. Solid compression: files share blocks, larger blocks find

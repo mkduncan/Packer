@@ -1,4 +1,4 @@
-// LZ4 frame reconstruction (Section 2.8, D-0085). Finds LZ4 frames (magic
+// LZ4 frame reconstruction (D-0085). Finds LZ4 frames (magic
 // 0x184D2204, version 01, without an external dictionary) anywhere in a file
 // and keeps each frame that the pinned lz4 1.10.0 re-creates byte for byte
 // from its decompressed content with the frame header's block size, linkage,

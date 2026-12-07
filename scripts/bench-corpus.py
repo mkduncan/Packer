@@ -1,4 +1,4 @@
-# Assembles the benchmark corpora of docs/benchmarks.md (Section 23) from
+# Assembles the benchmark corpora of docs/benchmarks.md from
 # files this repository already fetches or builds, plus seeded generated
 # data, so every corpus can be rebuilt with one command and no download:
 #

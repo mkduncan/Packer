@@ -1,4 +1,4 @@
-// Deduplication (Section 12, D-0034): chunk boundaries are content-defined
+// Deduplication (D-0034): chunk boundaries are content-defined
 // and independent of how a stream is fed; identical files share one stream;
 // repeated chunks are stored once within the configured scope, also after
 // shifts; archives restore bit-exactly and stay deterministic.

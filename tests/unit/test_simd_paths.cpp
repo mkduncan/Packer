@@ -1,5 +1,5 @@
 // Cross-configuration decoding across processor paths and a DEFLATE
-// differential test (Section 31.7, D-0052). Packer has no SIMD code of its
+// differential test (D-0052). Packer has no SIMD code of its
 // own; BLAKE3 and libdeflate choose theirs at run time. BLAKE3's
 // implementations are selected in turn here and checked against the upstream
 // test vectors; libdeflate's are chosen once per process, so

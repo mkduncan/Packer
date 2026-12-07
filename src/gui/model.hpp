@@ -1,4 +1,4 @@
-// GUI application state (Section 15.1): everything the interface shows or
+// GUI application state: everything the interface shows or
 // edits lives here, separate from rendering, so it can be tested without a
 // window. Archival work runs on engine threads; the interface thread only
 // issues commands and applies completion events in poll(), never blocking.
@@ -42,7 +42,7 @@ const char* job_kind_name(JobKind k) noexcept;
 enum class JobState : std::uint8_t { queued, running, done, failed, cancelled };
 const char* job_state_name(JobState s) noexcept;
 
-// A queued, running, or finished job (Section 15.9). Finished jobs form the
+// A queued, running, or finished job. Finished jobs form the
 // history, kept across sessions in <config>/jobs/history.json with each
 // job's saved report in <config>/jobs/<id>.json.
 struct JobInfo {
@@ -98,7 +98,7 @@ struct EntryRow {
     std::uint64_t parent = 0; // 0 = archive root, otherwise (entry index + 1) of its directory
     archive::EntryType type = archive::EntryType::file;
     std::uint64_t size = 0;   // directories: the content below them
-    std::uint64_t stored = 0; // archive bytes attributed (Section 15.10); directories: below them
+    std::uint64_t stored = 0; // archive bytes attributed; directories: below them
     std::uint64_t below = 0;  // directories: entries below them
     std::string codecs;       // of the blocks holding the content; "-" when none
     std::optional<std::int64_t> mtime_ns;
@@ -121,7 +121,7 @@ struct JobStatus {
     std::uint64_t memory_in_use = 0, temp_bytes = 0, temp_limit = 0;
 };
 
-// One sample of the live monitor (Section 15.8), taken a few times a second.
+// One sample of the live monitor, taken a few times a second.
 struct MonitorSample {
     double t = 0;                     // seconds on the caller's clock
     double compress_bps = 0;          // input bytes per second read by creations
@@ -143,7 +143,7 @@ struct JobStatistics {
     engine::LiveStats stats;
 };
 
-// The main dashboard (Section 15.2): the input selection, the settings a
+// The main dashboard: the input selection, the settings a
 // creation would use, and the state of the jobs.
 struct Dashboard {
     std::size_t inputs = 0;
@@ -172,7 +172,7 @@ struct Dashboard {
     double cpu_percent = 0;
 };
 
-// A completion or failure notice for a long-running job (Section 15.14).
+// A completion or failure notice for a long-running job.
 struct Notification {
     std::uint64_t job = 0;
     JobKind kind = JobKind::none;
@@ -181,7 +181,7 @@ struct Notification {
     double seconds = 0;
 };
 
-// Columns of the benchmark results (Section 15.11).
+// Columns of the benchmark results.
 enum class BenchColumn : std::uint8_t {
     candidate,
     kind,
@@ -203,7 +203,7 @@ double bench_value(const engine::BenchResult& x, BenchColumn c);
 std::vector<std::size_t> bench_rows(const engine::BenchReport& r, std::string_view filter, unsigned kinds,
                                     BenchColumn column, bool ascending);
 
-// One codec's settings in the algorithm manager (Section 15.3).
+// One codec's settings in the algorithm manager.
 struct CodecChoice {
     bool enabled = false;
     std::vector<std::int64_t> params; // index-aligned with the codec's ParamSpecs
@@ -224,11 +224,11 @@ std::vector<std::string> codec_keys(std::string_view query, CodecGroup group);
 std::string level_range(const MethodInfo& info);
 
 // Reversible transformations offered by the transformation manager
-// (Section 15.4): block filters (profile `codecs` entries of kind filter) and
+//: block filters (profile `codecs` entries of kind filter) and
 // stream transforms (`transforms`), in registry order, unavailable ones
 // included.
 std::vector<std::string> transform_keys();
-// The Section 15.4 list: each requested transformation with the registry
+// Transformation coverage list: each requested transformation with the registry
 // methods that implement it (possibly none) and, when none is available, why.
 struct TransformCategory {
     const char* name;
@@ -238,7 +238,7 @@ struct TransformCategory {
 const std::vector<TransformCategory>& transform_categories();
 
 // Resource, objective, and strategy settings of the working profile
-// (Sections 15.5-15.7): loaded from the selected profile, edited in the
+// (docs/profiles.md): loaded from the selected profile, edited in the
 // resources panel and the strategy planner, applied by effective_profile.
 struct Tuning {
     config::Profile::Optimization optimization;
@@ -409,7 +409,7 @@ public:
         return last_create_;
     }
 
-    // ---- strategy planner (Section 15.7)
+    // ---- strategy planner
     std::vector<std::string> compare_profiles; // estimated alongside the working profile
     std::uint32_t sample_mib = 32;
     bool start_analyze();
@@ -423,13 +423,13 @@ public:
     // Per-format overrides are rules of the highest priority, so they win
     // over every profile rule of the same aspect.
     void override_format(const std::string& format, const std::string& action);
-    // Rule tester (Section 15.5): which of the job profile's rules apply to
+    // Rule tester: which of the job profile's rules apply to
     // `path` (in the archive) and why; `c` is its detected type when known.
     [[nodiscard]] std::vector<std::string> explain_rules(std::string_view path, bool directory,
                                                          const analysis::Classification* c = nullptr) const;
     [[nodiscard]] std::string format_override(const std::string& format) const; // "auto" when none
 
-    // ---- profile manager (Section 15.12)
+    // ---- profile manager
     [[nodiscard]] const config::Profile* find_profile(const std::string& name) const;
     // Saves the working settings (codecs, override, tuning) as a user profile and selects it.
     Status save_profile_as(const std::string& name, const std::string& description, bool overwrite);
@@ -440,7 +440,7 @@ public:
     Status export_profile(const std::string& name, const std::filesystem::path& file) const;
     void reset_working(); // codecs, override, and tuning back to the selected profile
 
-    // ---- algorithm comparison (Section 15.11, D-0042)
+    // ---- algorithm comparison (D-0042)
     struct BenchSetup {
         std::vector<std::filesystem::path> inputs; // empty: the archive inputs
         std::vector<std::string> codecs; // "key[:param=value]...", each alone on the working profile's blocks
@@ -480,7 +480,7 @@ public:
     [[nodiscard]] const std::optional<engine::ArchiveSummary>& summary() const noexcept { return summary_; }
     [[nodiscard]] const std::vector<EntryRow>& entries() const noexcept { return entries_; }
     std::vector<bool> selected; // per entry, for selective extraction
-    // Explorer (Section 15.10). Entries in `parent` (0 = archive root,
+    // Explorer. Entries in `parent` (0 = archive root,
     // otherwise entry index + 1): directories first, then by name.
     [[nodiscard]] const std::vector<std::size_t>& children(std::uint64_t parent) const;
     // Streams, blocks, attributed archive bytes, shared content, digest, and
@@ -509,7 +509,7 @@ public:
     // Writes the last extraction report as JSON.
     Status export_extract_report(const std::filesystem::path& file) const;
 
-    // ---- jobs (Section 15.9). Creation, extraction, verification, analysis,
+    // ---- jobs. Creation, extraction, verification, analysis,
     // and self-tests are queued and started up to settings().queue.
     // max_concurrent_jobs at a time; opening an archive starts at once.
     // Queued and running jobs in the order they run (running first).
@@ -542,7 +542,7 @@ public:
     Status export_report(std::uint64_t id, const std::filesystem::path& file) const;
     void clear_history();
 
-    // ---- live monitor (Section 15.8)
+    // ---- live monitor
     // Pauses or resumes a job at its next safe point (opening an archive has
     // none); a queued job holds at its first one once it starts. Cancel works
     // while paused.
@@ -564,7 +564,7 @@ public:
 
     // ---- messages. Every message is kept for the log viewer (the last
     // kMessageLimit); those at or above settings().logging.level are also
-    // appended to the rotating diagnostic log in log_dir() (Section 15.14).
+    // appended to the rotating diagnostic log in log_dir().
     [[nodiscard]] const std::deque<Message>& messages() const noexcept { return messages_; }
     static constexpr std::size_t kMessageLimit = 2000;
     // Queued and running jobs (opening an archive not counted); more are refused.

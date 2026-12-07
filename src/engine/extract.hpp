@@ -1,4 +1,4 @@
-// Extraction job (Sections 19, 19.1, 20). Every required decoder and the
+// Extraction job. Every required decoder and the
 // recorded decode memory are checked before anything is decoded; output is
 // confined to the destination, never written through a redirection, each file
 // is written under a temporary name, verified against its BLAKE3 digest, and
@@ -66,7 +66,7 @@ struct ExtractOptions {
     archive::PasswordSource password; // encrypted archives
 };
 
-// What happened to a selected entry (Section 15.13).
+// What happened to a selected entry.
 enum class ItemOutcome : std::uint8_t {
     restored, // written as recorded (in a dry run: would be)
     differs,  // written, with a reported difference: metadata not restored, renamed, written as a copy, ...

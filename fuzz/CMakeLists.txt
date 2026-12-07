@@ -1,4 +1,4 @@
-# Fuzz targets (Section 31.7). Every parser gets a target in the phase that
+# Fuzz targets. Every parser gets a target in the phase that
 # introduces it. Two build modes:
 #  - PACKER_BUILD_FUZZERS (win-fuzz preset): libFuzzer + ASan executables
 #    fuzz_<name>, driven by scripts/fuzz.ps1 for the minimum campaign.

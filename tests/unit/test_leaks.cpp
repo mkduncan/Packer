@@ -1,4 +1,4 @@
-// Memory-leak detection (Section 31.7) with the debug CRT heap (Debug builds
+// Memory-leak detection with the debug CRT heap (Debug builds
 // with MSVC; the test is registered only there). After a warm-up round fills
 // every lazily created table and cache, more rounds of the same jobs must
 // leave no allocation behind.

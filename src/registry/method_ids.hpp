@@ -1,4 +1,4 @@
-// Permanent method identifiers (Section 6, 17.1). An identifier is never
+// Permanent method identifiers. An identifier is never
 // reused for a different bitstream format, and a retired identifier stays
 // reserved forever. Ranges:
 //   0x0000-0x003F  block codecs

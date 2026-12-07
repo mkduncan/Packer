@@ -205,7 +205,7 @@ struct Args {
     }
 };
 
-// A JSON report, without file and folder names under --no-names (Section 24.1).
+// A JSON report, without file and folder names under --no-names.
 std::string report(const Args& a, std::string text) {
     return a.has("no-names") ? engine::report_without_names(text).value() : text;
 }
@@ -782,7 +782,7 @@ std::string decision_text(const engine::BlockDecision& d) {
     return s;
 }
 
-// Temporary files a killed earlier run left (Section 31.7, crash recovery).
+// Temporary files a killed earlier run left (crash recovery).
 void leftovers_text(const std::vector<fs::Leftover>& v) {
     for (const auto& l : v) {
         if (l.removed)
@@ -797,7 +797,7 @@ bool kept_any(const std::vector<fs::Leftover>& v) {
     return std::ranges::any_of(v, [](const fs::Leftover& l) { return !l.removed; });
 }
 
-// Every item exclusion rules left out (Section 15.5).
+// Every item exclusion rules left out.
 std::string excluded_text(const std::vector<fs::ScanExclusion>& v) {
     if (v.empty())
         return {};
@@ -1337,7 +1337,7 @@ int cmd_verify(const Args& a) {
     return rep.index_warning.empty() ? exit_success : exit_warnings;
 }
 
-// Rule tester (Section 15.5): which format rules apply to each path and why.
+// Rule tester: which format rules apply to each path and why.
 int cmd_rules(const Args& a) {
     if (a.positional.empty())
         return usage_error("rules <path>... [--profile <p>]");
@@ -1628,7 +1628,7 @@ Commands:
                                e.g. --set solid.block_mib=64
       --threads <n>            worker threads (default: profile, then all)
       --exclude <glob>         skip matching names (repeatable)
-      --deterministic          reproducible output (derived identifier, omits timestamps)
+      --deterministic          reproducible output (derived identifier, omits timestamps and host identity)
       --encrypt                encrypt contents, names, and metadata (Argon2id and
                                XChaCha20-Poly1305); the password is typed twice on the
                                console without echo, or given with --password-stdin

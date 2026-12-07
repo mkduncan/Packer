@@ -96,7 +96,7 @@ if(PACKER_SANITIZER STREQUAL "fuzzer")
   set_target_properties(packer_cli PROPERTIES EXCLUDE_FROM_ALL ON)
 endif()
 
-# Desktop GUI (Section 15): the application model is a separate library so it
+# Desktop GUI: the application model is a separate library so it
 # can be unit-tested without a window; rendering links SDL3 + Dear ImGui.
 if(PACKER_BUILD_GUI)
   add_library(packer_gui_model STATIC gui/model.cpp gui/i18n.cpp gui/diagnostic_log.cpp)

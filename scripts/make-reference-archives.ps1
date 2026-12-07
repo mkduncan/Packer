@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Writes a new set of reference archives (Section 18) and its manifest.
+  Writes a new set of reference archives (docs/format/compatibility.md) and its manifest.
 
 .DESCRIPTION
   For a release whose archives have no reference set yet. Writes every seed

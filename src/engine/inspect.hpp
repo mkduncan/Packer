@@ -1,4 +1,4 @@
-// Archive inspection (Section 30 "inspect"): structure, methods, required
+// Archive inspection (`packer inspect`): structure, methods, required
 // capabilities, and compatibility, without decoding content. Shared by the
 // CLI and the GUI archive explorer.
 #pragma once

@@ -1,4 +1,4 @@
-// Helpers for the fault-injection and corruption tests (Section 31.7).
+// Helpers for the fault-injection and corruption tests.
 #pragma once
 
 #include "config/profile.hpp"

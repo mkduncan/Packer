@@ -5,7 +5,7 @@
 // changes libbzip2's output. The derived stream's parts are the residual (the
 // input without those streams' bytes) and the concatenated decompressed data;
 // its parameters are the stream table (docs/format/methods.md). Method
-// version 1 is bound to libbzip2 1.0.8 (Section 2.8).
+// version 1 is bound to libbzip2 1.0.8.
 #include "codecs/codecs.hpp"
 #include "core/checked.hpp"
 #include "core/serialize.hpp"

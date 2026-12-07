@@ -1,4 +1,4 @@
-// Explicit integer overflow checking (Section 3).
+// Explicit integer overflow checking.
 #pragma once
 
 #include <cstdint>

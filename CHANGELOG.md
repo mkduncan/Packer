@@ -5,13 +5,86 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+### Added
+- `linux-musl-static` (`-static-pie`, Full RELRO, NX, zero glibc runtime linkage),
+  `linux-asan-ubsan`, `linux-tsan`, and `linux-fuzz` CMake presets along with
+  `scripts/verify-hardening.sh` for ELF security verification.
+- CLI reader-limit flags `--index-limit`, `--chunk-ref-limit`, and
+  `--kdf-memory-limit` on `extract`, `list`, `verify`, and `inspect`.
+- `container-split` support for RPM v3/v4 packages (splitting lead + signature
+  header + main header + compressed payload) and multi-rebuilder ZIP chains
+  (methods 8, 12, 14, 93, 95) alongside a 256 MiB ceiling on large uncompressed
+  container parts.
+- Linux extended attribute capture and restoration (`user.*` by default;
+  `security.*` gated behind `--restore-security` / skipped by `--no-security`)
+  with symlink-safe `lsetxattr` and `ERANGE` retry handling.
+- `docs/CONFORMANCE.md` conformance ledger tracing every audit finding across
+  format, codecs, transforms, optimizer, CLI, GUI, docs, and CI.
+
+### Changed
+- `--deterministic` now also omits host identity (`uid`, `gid`, `owner`, `group`,
+  Windows security descriptors) and disables wall-clock time budgets and
+  candidate deadlines (`D-0090`), and `deflate-rebuild` caps Zopfli trials
+  deterministically across thread counts via a shared sequential `BatchPool`.
+- Renamed `xor-delta` parameter key from `distance` to `stride` (`1..256`) and
+  tightened reader validation across the container, index, and codec decoders:
+  - Per-chunk `ChunkDesc::digest` verification before serving chunk data;
+  - Strict pipeline shape validation (`filters* + 1 codec`), recomputed
+    `block_decode_memory`, and `check_params` enforcement on decode;
+  - Strict validation of header `format_major` / `reserved`, unknown mandatory
+    metadata (`unsupported`), trailing Zstd index frames, bounded incremental
+    index decoding, `O((B+C+R) log C)` segment-tree walk-depth accounting, and
+    UTF-8/WTF-8 name validation;
+  - Strict Zstd (known size, no skippable/checksum frames), BSC (`lzp_hash`
+    validation), ZPAQ (program/model/SHA-1/bounds validation), Brotli (`2^30`
+    span cap), and Kanzi (exact byte consumption and padding checks).
+- Non-deterministic archive UUIDs now use `libsodium`'s `randombytes_buf`.
+- Consolidated duplicate `TempDir` helpers across unit tests into
+  `tests/unit/test_helpers.hpp` and refreshed format, method, optimizer,
+  profile, CLI, threat-model, and known-limitations documentation (including
+  permanent `L-NNN` tombstones and `L-036`/`L-037`/`L-038`).
+
 ### Fixed
-- Replaced non-thread-safe POSIX `getpwuid` / `getgrgid` and `std::strerror`
-  calls in `src/filesystem/scan.cpp` and `src/filesystem/os.cpp` with
-  reentrant `getpwuid_r` / `getgrgid_r` (plus per-scan UID/GID caching) and
-  `strerror_r`, eliminating a data race when multiple creation jobs run
-  concurrently in one process (caught by
-  `full.Stress.ConcurrentJobsOnManyThreadsAgreeWithOneThread` on Linux).
+- **Compatibility & data safety:**
+  - Restored `bzip2-rebuild` v1 compatibility for `0.1.0`-style streams and
+    aligned forward/inverse work budgets across `deflate-rebuild`,
+    `zstd-rebuild`, `xz-rebuild`, `lz4-rebuild`, `brotli-rebuild`, and
+    `lzma-rebuild`;
+  - Fixed empty-file compact-index self-rejection (entries with zero streams)
+    and enforced writer-side index count/size limits cleanly with
+    `limit_exceeded`;
+  - Enforced verify-before-rename on archive creation (`OutputFile` /
+    `ArchiveWriter` / `create_archive`) so a failed post-write check never
+    replaces or leaves a final archive path;
+  - Fixed extraction ancestor symlink/junction safety checks before temporary
+    file sweep and `--existing resume` probes, and restored safe POSIX
+    `termios` state on signals, negative `mtime_ns`, umask permissions, parent
+    `fsync`, hard-link fallback, and literal POSIX `\` names;
+  - Fixed an out-of-bounds offset wrap in Godot `.pck` container parsing,
+    `jpeg-brunsli`/`bcj2-x86` `limit_exceeded` reporting, and `png-unfilter` v1
+    rejection of predictor 2.
+- **POSIX multi-job concurrency (0.2.0–0.2.1):** replaced non-thread-safe POSIX
+  `getpwuid` / `getgrgid` and `std::strerror` calls in `src/filesystem/scan.cpp`
+  and `src/filesystem/os.cpp` with reentrant `getpwuid_r` / `getgrgid_r` (plus
+  per-scan UID/GID caching) and `strerror_r` (XSI/GNU overloads). This is a
+  plausible fix for concurrent-job crashes on Linux (`3181f16`, not yet
+  stress-proven under TSan until CI runs).
+- **macOS (`L-002`):** implemented `mach_task_basic_info` process memory
+  sampling, `_NSGetExecutablePath` binary lookup, and `synthetic_x86_pe` test
+  fixture support so CLI/engine builds cleanly on macOS (awaiting macOS CI
+  verification).
+- **Optimizer, CLI, identification, and GUI:** fixed `max_decode_memory_mib`
+  validation, delta solid-seal margin, resemblance tie-breaking, per-command
+  CLI option scoping, stdout-only JSON separation, `arrow`/`parquet` category
+  classification (`scientific data`), legacy 8-bit text detection, GUI
+  localization key lifetime and printf format validation, and `history.json`
+  bounds checks.
+- **Investigation note (2026-12-06, no code change):** a deterministic
+  user-mode access violation in `libbsc` (`bsc_qlfc_static_decode`) under
+  `win-coverage` Debug — accompanied by three OS crashes — reproduced only on
+  the maintainer's i5-1135G7 laptop and passed cleanly on AMD EPYC 7763/9V45 CI
+  runners and under Intel SDE `-tgl` (`D-0090`). No workaround was added;
+  `win-coverage` in CI remains the regression guard.
 
 ## [0.2.1] - 2026-12-06
 
@@ -180,7 +253,7 @@ publicly; `v0.2.0` is the first public Git tag.)
 - Phase 0: repository skeleton, CMake presets (Windows/Linux/macOS, C++23/26,
   sanitizers, fuzzing, coverage), pinned FetchContent dependency mechanism,
   GoogleTest/CTest tiers, static-link verifier with import allowlist, CI
-  definition, build documentation, decision log, progress ledger.
+  definition, build documentation, decision log, and project tracking notes.
 - Phase 1: dependency audit and pinned manifest (zstd, LZ4, Brotli, liblzma,
   libdeflate, reference zlib, Snappy, libbsc, bzip2, PPMd, libzpaq, BLAKE3,
   xxHash, nlohmann/json, SDL3, Dear ImGui, ImPlot), static-link probe, and

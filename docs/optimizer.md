@@ -38,13 +38,16 @@ nested processing below a matching stream (`store` implies none);
 (`packer rules` and the GUI rule tester explain the outcome for a path).
 
 Each lane fills solid blocks of `solid.block_mib` (1 MiB when solid
-compression is off). Every full block is optimized on a worker thread.
+compression is off). A lane's open block may also be sealed early when the
+open-block memory budget (`max_memory_mib / 3`) is reached or when an earlier
+open block holds bytes needed by a delta base. Every full block is optimized on
+a worker thread.
 
 ## Stored cost
 
 The optimizer compares candidates by the bytes they add to the archive:
 
-`StoredCost = payload + block header (48 bytes) + the block descriptor in both index copies`
+`StoredCost = payload + block header (48 bytes) + the block descriptor in the index (two copies when verification.redundant_index is true, one copy when false)`
 
 (`block_overhead`, src/engine/optimizer.cpp). Codec parameters are part of
 the descriptor, so they are counted. A stream transform's derived-stream
@@ -146,8 +149,10 @@ registry; methods.md) the lane's common strings at the start of every block
   most `dictionaries.size_kib`.
 - **Benefit test:** before each later block of the lane is given its id,
   its first MiB and its first 2 MiB are compressed by the lane's
-  dictionary-capable candidates with and without the dictionary; the
-  savings of the second MiB are extrapolated over the rest of the block
+  dictionary-capable candidates with and without the dictionary, and compared
+  against the lane's strongest non-dictionary rival codec (so a dictionary is
+  not stored when a rival codec without a dictionary already wins the block);
+  the savings of the second MiB are extrapolated over the rest of the block
   (text gains mostly at a block's start, machine code throughout: on the
   binaries corpus a dictionary read by four 4 MiB blocks saved 799 KB while
   their first MiBs predicted 88 KB). The savings add up until they
@@ -191,9 +196,11 @@ stream against a similar earlier stream, so near-copies whose every chunk
 differs (rebuilt executables, edited documents) are stored as the
 differences. Within the file scope there is none.
 
-- **Sketch:** every stream of 64 KiB up to a quarter of the delta-base
-  budget whose lane can use it (analysis depth >= 1, a lane given to a
-  codec, zstd among its candidates) is read whole and sketched: a gear
+- **Sketch:** every untransformed file stream (streams with no stream
+  transform candidate; decomposition parts are not sketched) of 64 KiB up to a
+  quarter of the delta-base budget whose lane can use it (analysis depth >= 1,
+  a lane given to a codec, zstd or Brotli among its candidates) is read whole
+  and sketched: a gear
   fingerprint marks anchors about every 256 bytes, the 32 bytes ending at
   each anchor are hashed with XXH3-64, and the 64 smallest distinct hashes
   are kept (bottom-k MinHash). Resemblance is the share of the 64 smallest
@@ -203,24 +210,26 @@ differences. Within the file scope there is none.
 - **Base:** an inverted index from hash to stream finds the 16 kept streams
   sharing the most hashes; the one with the highest resemblance at or above
   `similarity_threshold`, whose chain of delta blocks is shorter than
-  `max_delta_depth`, is the base (the most recent on ties; the same lane in
-  the group scope). Kept streams and their content use at most an eighth of
+  `max_delta_depth`, is the base (the most recent stream on ties; the same lane
+  in the group scope). Kept streams and their content use at most an eighth of
   the memory budget, dropped oldest first.
 - **Left to the codec:** when the whole base is in the open block the new
   stream would join, the stream fits in it, and the distance is within the
   longest history among the profile's codecs, the solid block's codec will
   find the base itself, so the stream is stored as usual.
-- **Quick test:** zstd at its default level compresses the bytes chunk
-  deduplication would store for the stream (its chunks the scope does not
-  hold) alone, and the whole stream after the base with long-distance
-  matching and a window spanning both. The delta is made only when the
-  second plus a block's header and descriptor is smaller.
+- **Quick test:** zstd (level clamped to 1–6; or Brotli clamped to 1–5 when
+  zstd is not enabled) compresses the bytes chunk deduplication would store
+  for the stream (its chunks the scope does not hold) alone, and the whole
+  stream after the base with long-distance matching and a window spanning both.
+  The delta is made only when the second plus a block's header and descriptor
+  is smaller — and, when making the delta would force an open block holding
+  the base to seal early, saves at least 1/32 of the unsaved stream size.
 - **Delta block:** the stream gets a block of its own (lane `delta
   (<lane>)`). Open blocks holding part of the base are sealed first, since a
   block reads only earlier blocks. The optimizer measures the lane's
   candidates as usual and every admitted candidate that reads a raw
-  dictionary (zstd, lz4) also with the base, with zstd's window widened to
-  span base and block and long-distance matching on (as zstd's
+  dictionary (zstd, lz4, brotli) also with the base, with zstd's window widened
+  to span base and block and long-distance matching on (as zstd's
   `--patch-from`), within `resources.max_dictionary_mib`; a variant whose
   decoder memory plus the base exceeds `resources.max_decode_memory_mib`
   is skipped. The smallest measured result is kept, so a block that does
@@ -271,11 +280,13 @@ Where the baseline wins:
   delta coding splits streams out of the 32 MiB solid blocks that zstd and
   LZMA2 would have matched across (L-021); the reason similarity detection
   is off in Balanced.
-- **versions, Maximum (+0.33% against all off):** the build outputs repeat
-  each other more than 4 MiB apart within one 64 MiB block; the codec-reach
-  rule leaves only repeats within the shortest codec history (Brotli's
-  4 MiB window) to the codecs, so the farther repeats become chunk
-  references that LZMA2 and BSC would have matched (L-022).
+- **versions, Maximum (+0.33% against all off, pre-D-0086 measurement):**
+  in the 0.1.0 Maximum profile measured here, Brotli used its default 4 MiB
+  window (`lgwin = 22`), so the codec-reach rule left only repeats within 4 MiB
+  to the codecs and turned farther repeats inside one 64 MiB block into chunk
+  references (L-022). Since D-0086, Maximum sets `codecs.brotli.lgwin = 26`
+  (64 MiB) so Brotli's window matches its 64 MiB solid block; the table above
+  retains the original Phase 8 measurements pending a full re-run.
 
 The logs corpus has no repeated chunks or similar streams; the archives
 are identical. Times were measured while a fuzz campaign used the same
@@ -287,9 +298,9 @@ machine and are not compared here.
 |---|---|---|
 | 1 | Lightweight inspection | Each stream is classified from at most 64 KiB of its head (below); the block records its most common formats. |
 | 2 | Compressibility estimation | Order-0 entropy of the block sample. For the `compressed` lane, or entropy of at least 7.9 bits/byte, a fast LZ4 probe on 64 KiB decides: if it saves less than 1%, the block is stored. |
-| 3 | Candidate filtering | Enabled codecs, ordered by the lane's preference. Hard limits are applied: the dictionary cap first lowers parameters and otherwise excludes the codec; decoder memory and `check_params` exclude. The best `max_candidates` by modeled cost are kept. |
-| 4 | Representative sampling | The block, or 4 evenly spaced 256 KiB slices when it is larger than 1 MiB, compressed by each candidate (`max_concurrent_candidates` at a time). When the sample is the whole block, the result is kept and reused in stage 7. |
-| 5 | Parameter exploration | Depth 2 or more: the level of the best sampled candidate is varied: halfway toward its maximum for size-leaning objectives (and the maximum itself at depth 3), or halfway toward its minimum otherwise. The variants are sampled. |
+| 3 | Candidate filtering | Enabled codecs, ordered by the lane's preference (`analysis::codec_preference`). `admit` applies hard limits with three parameter rewrites where supported: lowering dictionary/window size to fit `max_dictionary_mib`, lowering memory/window parameters to fit `max_decode_memory_mib`, and enforcing codec-specific parameter rules; codecs that still exceed decoder memory, `max_input`, or `check_params` are excluded. The best `max_candidates` by modeled cost are kept. |
+| 4 | Representative sampling | Skipped when `analysis_depth == 0` or when there is only one candidate and no filter candidates. Otherwise the block (or 4 evenly spaced 256 KiB slices when larger than 1 MiB) is compressed by each candidate (`max_concurrent_candidates` at a time), skipping candidates whose modeled time alone cannot beat the best measured score (`D-0046`). When the sample is the whole block, the result is kept and reused in stage 7. |
+| 5 | Parameter exploration | Depth 2 or more: the level of the best sampled candidate is varied (halfway toward its maximum for size-leaning objectives and the maximum itself at depth 3, or halfway toward its minimum otherwise), and any codec-defined `alternatives` (such as alternative encoders or strategies) are sampled as well. |
 | 6 | Reversible transformation evaluation | Block filters before the best sampled codec (below). A filter+codec chain is kept only when its sample is at least 1% smaller than the codec's alone; it then competes in stage 7 by measured cost. |
 | 7 | Full compression | The `max_full` best candidates by rank: 1 at depth 0-1, 2 at depth 2, 3 at depth 3. The count is reduced so that the raw block, every full result, and a decode check fit in `max_task_memory_mib`. Unmeasured contenders run concurrently within the block's granted threads and memory budget, and their results are merged in contender order so `--deterministic` output stays independent of thread count (D-0083). |
 | 8 | Archive-cost calculation | The exact stored cost of each fully compressed candidate. |
@@ -319,20 +330,25 @@ block sample before stage 4, at most three:
 1. **Branch converters** that identification recommends for machine code
    making up at least a quarter of the block (x86/x86-64 PE and ELF:
    `bcj-x86`; AArch64: `bcj-arm64`; 32-bit ARM: `bcj-armthumb` and
-   `bcj-arm`; RISC-V: `bcj-riscv`). At most two.
-2. **Numeric filters** for lanes that are neither `text` nor `compressed`, or
-   when identification recommends `delta` (PCM WAVE, uncompressed BMP,
-   NumPy arrays). On up to 256 KiB of the sample, each of `delta` (distance
-   1, 2, 3, 4, 8), `delta-of-delta` (width 1, 2, 4, 8), and `byte-shuffle`
-   (element 2, 4, 8) is applied and scored by the order-0 entropy of its
-   output (for byte shuffle, the mean entropy of its byte planes, since a
-   permutation keeps the histogram). Each filter's best width is a candidate
-   when it lowers the entropy by at least 0.3 bits/byte; the two largest
-   gains are kept.
+   `bcj-arm`; RISC-V: `bcj-riscv`; PowerPC: `bcj-ppc`; SPARC: `bcj-sparc`;
+   IA-64: `bcj-ia64`). At most two.
+2. **Numeric filters** (skipped when `analysis_depth == 0` or the block sample
+   is smaller than 4096 bytes) for lanes that are neither `text` nor
+   `compressed`, or when identification recommends `delta` (PCM WAVE,
+   uncompressed BMP, NumPy arrays). On up to 256 KiB of the sample, each
+   enabled filter among `delta` (distance 1, 2, 3, 4, 8), `delta-of-delta`
+   (width 1, 2, 4, 8), `xor-delta` (stride 1, 2, 4, 8), `int-delta`
+   (width 2, 4, 8), `byte-shuffle` (element 2, 4, 8), `bit-shuffle`
+   (element 2, 4, 8), and `endian-swap` (width 2, 4, 8) is applied and scored
+   by the order-0 entropy of its output (for byte shuffle and bit shuffle, the
+   mean entropy of its output planes, since a permutation keeps the overall
+   byte histogram; for endian-swap, the delta entropy of consecutive
+   elements). Each filter's best width is a candidate when it lowers entropy
+   by at least 0.3 bits/byte; the two largest gains are kept.
 3. **RLE** when at least half the sample's bytes repeat their predecessor,
    tried only before bzip2, bsc, or ppmd (LZ matches already code runs).
 
-Each candidate is sampled with the best sampled codec and its parameters
+No block filters are tried at `analysis_depth == 0`. Each candidate is sampled with the best sampled codec and its parameters
 (with one codec candidate, a filter candidate is reason enough to sample).
 Filter time is modeled at 1500 MB/s in both directions (400 MB/s for bit
 shuffle). A rejected chain is recorded as `filtered` with both sample
@@ -465,26 +481,36 @@ way. The modeled index uses the parts' real digests, so repeated content
 (the same image in several documents) is modeled as create writes it.
 
 Profiles: the built-in profiles with transformations on (Balanced, Maximum,
-Extreme, Custom) enable `deflate-rebuild`, `jpeg-brunsli`,
+Extreme, Custom) enable all 17 stream transforms listed in
+[docs/profiles.md](profiles.md) (`deflate-rebuild`, `jpeg-brunsli`,
 `container-split`, `png-unfilter`, `bzip2-rebuild`, `wav-flac`,
-`zstd-rebuild`, `lz4-rebuild`, and `xz-rebuild`; Quick,
-Fast Extraction, and Archive Preservation do not.
-`bcj2-x86` is on in Maximum and Extreme only: its call and jump streams suit
-their LZMA-family and BWT codecs, while with Balanced's zstd it changed
-executables by -0.6% to +0.5% (D-0056).
-`deflate-rebuild`, `bzip2-rebuild`, `zstd-rebuild`, `lz4-rebuild`,
-`xz-rebuild`, and `jpeg-brunsli` are not stable public formats (each
-depends on a pinned implementation), so a preservation profile may not
-enable them; `container-split`, `png-unfilter`, `bcj2-x86`, and `wav-flac` are
-public. When opt-in `optimization.fidelity = "content"` is set, PNG,
-single-member `.gz`, and single-frame `.zst` files that pinned stream
+`zstd-rebuild`, `lz4-rebuild`, `xz-rebuild`, `brotli-rebuild`,
+`snappy-rebuild`, `lzma-rebuild`, `image-filter`, `webp-rebuild`,
+`jxl-rebuild`, plus `bcj2-x86` and `jpeg-jxl` in Maximum and Extreme;
+Quick, Fast Extraction, and Archive Preservation leave stream transforms off
+by default). `bcj2-x86` is on in Maximum and Extreme only: its call and jump
+streams suit their LZMA-family and BWT codecs, while with Balanced's zstd it
+changed executables by -0.6% to +0.5% (D-0056).
+Pinned-encoder transforms (`deflate-rebuild`, `bzip2-rebuild`, `zstd-rebuild`,
+`lz4-rebuild`, `xz-rebuild`, `brotli-rebuild`, `snappy-rebuild`,
+`lzma-rebuild`, `webp-rebuild`, `jxl-rebuild`, and `jpeg-brunsli`) are not
+stable public formats and may not be enabled in a preservation profile;
+`container-split`, `png-unfilter`, `image-filter`, `bcj2-x86`, `wav-flac`,
+and `jpeg-jxl` (ISO/IEC 18181) are public. When opt-in
+`optimization.fidelity = "content"` is set, PNG, single-member `.gz`,
+single-frame `.zst`, single-stream `.bz2`, single-stream `.xz`, single-volume
+ZIP/JAR/APK/OOXML/EPUB/ODF containers (matched via `base_format` as well as
+`format`), lossless `.webp`, and lossless `.jxl` files that pinned stream
 rebuilders did not decompose are re-encoded with the pinned encoder, verified
 to decode to identical bytes, decomposed, and kept only when estimated smaller
-than the original, recording provenance in metadata record 14 (D-0069, D-0085).
+than the original, recording provenance in metadata record 14 (D-0069, D-0085,
+D-0086, D-0087).
 
-A transform is applied whenever it reproduces the stream: its benefit is not
-measured against storing the original, and the time of its inverse during
-extraction is not charged to the objective (known-limitations.md L-014).
+Transforms that do not expand the stream (`bcj2-x86`, `container-split`,
+`jpeg-brunsli`, `jpeg-jxl`, `wav-flac`) are kept whenever they reproduce the
+stream without a per-file benefit test, while expanding transforms are
+controlled by `optimization.transform_guard` (above); inverse time during
+extraction is not charged to the block objective (known-limitations.md L-014).
 
 ## Objectives
 
@@ -514,9 +540,10 @@ Measured times are not used, so the choice does not depend on machine load
 The size guard keeps the balanced score from preferring a fast codec whose
 output is much larger: the time a block saves with lz4 instead of zstd
 is worth at most about 50 KB of size per 4 MiB block at 10 MB/s, so on
-redundant data lz4 could win at several times zstd's size. The reference
-candidates (modeled at 20 MB/s or faster: lz4, zstd up to level 15, bsc,
-lzfse, kanzi levels 0-4) are
+redundant data lz4 could win at several times zstd's size. The reference candidates — every candidate whose modeled encode speed is at
+least 20 MB/s (for example `store`, `lz4`, `snappy`, `zstd` up to level 15,
+`deflate` up to level 6, `deflate64` up to level 3, `brotli` up to quality 4,
+`bsc`, `lzfse`, and `kanzi` levels 0–4) — are
 all sampled before any candidate is pruned, and only candidates within
 the guard set the pruning bar, so pruning never removes the candidate the
 guard would select. A guarded candidate's note says so ("ranked last").
@@ -536,14 +563,21 @@ solid block (D-0082).
 These are never traded against the objective:
 
 - **Decoder memory** (`max_decode_memory_mib`): candidates needing more are
-  excluded, so the archive extracts within that memory.
+  excluded, so the archive extracts within that memory. This also applies to
+  the `store` fallback: if `max_decode_memory_mib` is smaller than the raw
+  block size, profile validation rejects the configuration (or block
+  optimization fails naming `resources.max_decode_memory_mib` and
+  `solid.block_mib`).
 - **Dictionary size** (`max_dictionary_mib`): parameters are lowered to fit,
   or the codec is excluded.
 - **Task memory** (`max_task_memory_mib`): limits how many candidates are
   compressed in full. Validation requires room for three solid blocks.
-- **Total memory** (`max_memory_mib`, default 2 GiB): one third holds the
-  open blocks of the lanes, and the rest bounds the actual byte footprint
-  (`3 x raw_size`) of blocks in flight (D-0083).
+- **Total memory** (`max_memory_mib`, default 2 GiB): bounds Packer's modeled
+  job footprint — one third holds the open blocks of the lanes, up to one
+  sixteenth holds the chunk deduplication index, up to one eighth holds delta
+  bases, and the remainder bounds the byte footprint (`3 x raw_size`) of
+  blocks in flight (D-0083). It does not impose an OS-level RSS cap on
+  third-party codec/transform internal scratch allocations (see L-027).
 - **Temporary storage** (`max_temp_storage_mib`): if the archive's temporary
   file would grow beyond it, the job fails and writes nothing
   (`fast.Optimizer.TemporaryStorageLimitWritesNoArchive`).
@@ -586,8 +620,10 @@ The selection depends only on:
 - the lane;
 - the profile.
 
-Sizes are measured and times modeled. With `--deterministic` (D-0013), archives are
-byte-identical for any thread count and any `max_concurrent_candidates`
+Sizes are measured and times modeled. With `--deterministic` (D-0013, D-0088,
+D-0090), timestamps and host identity metadata are omitted, time deadlines are
+disabled, and archives are byte-identical for any thread count and any
+`max_concurrent_candidates`
 (`fast.Optimizer.DeterministicOutputIndependentOfThreadsAndConcurrency`).
 
 ## Bounded worst case
@@ -596,8 +632,10 @@ A codec is chosen only when its whole stored cost is below the cost of
 storing the block raw. The comparison includes the payload, the header, and
 the descriptors with the codec's parameters and decoder memory
 (`fast.Optimizer.CodecIsChosenOnlyWhenItsStoredCostBeatsStoringRaw`). A
-block therefore never costs more than storing it raw, and the archive is
-never larger than its raw content plus a fixed overhead:
+block therefore never costs more than storing it raw, and — provided no shared
+dictionary block was stored and no kept-unmeasured stream transform expanded
+the data — the archive is never larger than its raw content plus a fixed
+overhead:
 
 `archive bytes <= raw bytes + 4 KiB per archive + (256 bytes + 2 x name length) per item + 160 bytes per block`
 
@@ -605,10 +643,11 @@ never larger than its raw content plus a fixed overhead:
   the two index copies.
 - **Per item:** the entry record in both index copies: name, type, size,
   timestamps, attributes, and stream references.
-- **Per block:** at most the store overhead: a 48-byte header plus a
-  38-byte store descriptor in each index copy, 124 bytes in total. That
-  figure assumes 5-byte varints, which cover blocks up to the 4095 MiB
-  maximum.
+- **Per block:** at most the store overhead: a 48-byte header, a 38-byte
+  store descriptor in each index copy, and a ~40-byte chunk descriptor when
+  a stream spans the block (up to ~164 bytes uncompressed; compressed index
+  entries keep total overhead below 160 bytes per block). That figure assumes
+  5-byte varints, which cover blocks up to the 4095 MiB maximum.
 
 Metadata beyond the default capture counts as item content, like file
 data. This covers security descriptors (opt-in), alternate-stream names,
@@ -633,7 +672,7 @@ It returns a structured record:
 Classification is content-first:
 
 - Signatures are confirmed by structural validators where the format allows
-  it. Examples: PNG chunk CRCs, ZIP local and central headers, TAR header
+  it. Examples: PNG IHDR CRC, the first ZIP local header, TAR header
   checksums, PE and ELF headers.
 - A damaged header lowers the confidence.
 - Text is recognized by its byte statistics: UTF-8, UTF-16 with a BOM, and
@@ -653,23 +692,26 @@ but never correctness.
 more profiles without writing it. The method is described in docs/cli.md
 (`analyze`). In short:
 
-- **Classification:** each file's head is classified (and its tail too,
-  above 128 KiB).
+- **Classification:** each file's head (up to 64 KiB) is classified; above
+  128 KiB, the tail is hashed for duplicate detection.
 - **Duplicates:** exact duplicates and likely duplicates (same size, head,
   and tail) are grouped. Hard links are counted once.
 - **Sizes:** each profile's lanes are formed as creation forms them. Real
   blocks, or evenly spaced parts of them, are compressed by the real
-  optimizer within the sample budget. Lanes that fit the budget are estimated
-  exactly. The others get a range from the spread of their samples (at least
-  ±2%). Lanes without samples use format heuristics (±50%) and are labeled
-  heuristic.
+  optimizer within the sample budget. Lanes that fit the budget are measured
+  in full (note: cross-block chunk deduplication and similarity deltas are not
+  modeled identically to `create`, so even full-lane measurements remain
+  estimates rather than byte-exact predictions). The others get a range from
+  the spread of their samples (at least ±2%). Lanes without samples use format
+  heuristics (±50%) and are labeled heuristic.
 - **Overhead:** the header, the trailer, and a model of the index are added.
 - **Time, memory, and temporary storage:** the stage model above is applied
   to the measured sample times, the measured read rate, the thread count,
   and the memory budget.
-- **Confidence:** high when every lane is exact, or when every lane is
-  measured with real-size samples covering at least half the bytes. Medium
-  when every lane is measured. Low otherwise.
+- **Confidence:** high when every lane is measured in full, or when every lane
+  is measured with real-size samples covering at least half the bytes. Medium
+  when every lane is measured and either at least 5% of bytes were covered or
+  at least four samples were taken. Low otherwise.
 
 Estimates are labeled as estimates, with `"guarantee": false` in JSON.
 `fast.Analyze.SampledEstimateRangeContainsTheActualArchive` checks that

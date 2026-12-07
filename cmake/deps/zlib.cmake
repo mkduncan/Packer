@@ -1,7 +1,7 @@
 packer_fetch(zlib)
-# Reference zlib is the pinned encoder for DEFLATE reconstruction (Section 2.8).
+# Reference zlib is the pinned encoder for DEFLATE reconstruction.
 # Z_PREFIX gives every symbol a z_ prefix so this copy cannot collide with any
-# other DEFLATE implementation in the link (Section 4.9).
+# other DEFLATE implementation in the link.
 set(ZL "${zlib_SOURCE_DIR}")
 add_library(packer_zlib STATIC
   "${ZL}/adler32.c" "${ZL}/compress.c" "${ZL}/crc32.c" "${ZL}/deflate.c" "${ZL}/infback.c"

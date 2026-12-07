@@ -1098,7 +1098,7 @@ Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, std
     rep.index_warning = r.index_warning();
     const auto& x = r.index();
 
-    // Section 19.1: every decoder present and every block's decode memory
+    // Extraction preconditions: every decoder present and every block's decode memory
     // within the limit, checked before any byte is decoded.
     if (const auto missing = r.missing_methods(); !missing.empty()) {
         std::string list;

@@ -1,4 +1,4 @@
-// Block pipelines (Section 10): a block is encoded by zero or more reversible
+// Block pipelines: a block is encoded by zero or more reversible
 // filters followed by exactly one codec. The same decode routine serves
 // extraction, verification, and the writer's own post-encode check, so the
 // path that verifies an archive is the path that restores it.

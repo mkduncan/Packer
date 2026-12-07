@@ -1,4 +1,4 @@
-// Fuzz target: block codec and block filter decoders (Section 31.7), the
+// Fuzz target: block codec and block filter decoders, the
 // parsers that read stage payloads from archives. Decode mode feeds arbitrary payloads with any
 // in-range parameters and recorded size; the decoder must fail cleanly or
 // produce exactly that size, never crash, hang, or exceed the recorded

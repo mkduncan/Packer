@@ -1,4 +1,4 @@
-// Deduplication chunking (Section 12, D-0034); see dedup.hpp.
+// Deduplication chunking (D-0034); see dedup.hpp.
 #include "engine/dedup.hpp"
 
 #include "analysis/identify.hpp"

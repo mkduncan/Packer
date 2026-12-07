@@ -1,4 +1,4 @@
-// Compile-time platform gating (Section 3): 64-bit little-endian only.
+// Compile-time platform gating: 64-bit little-endian only.
 #pragma once
 
 #include <bit>

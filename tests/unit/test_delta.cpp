@@ -1,4 +1,4 @@
-// Similarity detection and delta coding (Section 12, D-0036): sketches
+// Similarity detection and delta coding (D-0036): sketches
 // estimate resemblance, a stream similar to an earlier one is coded against
 // it in a block of its own when the quick test shows savings, chains stay
 // within max_delta_depth, a base the solid block's codec reaches is left to

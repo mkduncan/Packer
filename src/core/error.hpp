@@ -1,4 +1,4 @@
-// Structured error propagation (Section 3): every fallible engine operation
+// Structured error propagation: every fallible engine operation
 // returns Result<T>; no exception crosses a C ABI or thread boundary.
 #pragma once
 

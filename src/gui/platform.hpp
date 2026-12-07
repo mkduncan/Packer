@@ -1,4 +1,4 @@
-// Thin platform adapters for the GUI (Section 15.1): native file dialogs,
+// Thin platform adapters for the GUI: native file dialogs,
 // opening a folder in the system file manager, and process resource usage.
 #pragma once
 

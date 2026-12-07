@@ -39,14 +39,14 @@ elseif(MSVC)
 endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-# The baseline build never uses C++ modules or `import std` (Section 3).
+# The baseline build never uses C++ modules or `import std`.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 if(MSVC)
-  # Static CRT/STL for every target, first- and third-party alike (Section 4.3).
+  # Static CRT/STL for every target, first- and third-party alike.
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   # Reproducible objects: no timestamps, source paths mapped to a fixed prefix.
   add_compile_options(/Brepro /utf-8 /Zc:__cplusplus)
@@ -67,7 +67,7 @@ if(MSVC)
   if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo)$")
     add_link_options(/OPT:REF /OPT:ICF)
   endif()
-  # Never value-changing floating point (Section 3). clang-cl's /fp:precise
+  # Never value-changing floating point. clang-cl's /fp:precise
   # contracts a*b+c into one rounding where the target has FMA and rejects
   # turning that off after it; clang's default model is otherwise the same.
   if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -75,7 +75,7 @@ if(MSVC)
   else()
     add_compile_options(/fp:precise)
   endif()
-  # Exploit mitigations for third-party code too (Section 24.2): Control Flow
+  # Exploit mitigations for third-party code too: Control Flow
   # Guard checks its indirect calls, and buffer security checks are on
   # (first-party options are in PackerTargets.cmake).
   add_compile_options(/guard:cf /GS)

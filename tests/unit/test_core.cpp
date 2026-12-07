@@ -153,7 +153,7 @@ TEST(Unicode, RawByteNamesRoundTrip) {
     EXPECT_TRUE(is_valid_utf8(display));
 }
 
-// Sections 15.14, 26: every library the engine links has a section with its
+// Every library the engine links has a section with its
 // license text; test-only libraries are not listed.
 TEST(Notices, ListEveryLinkedLibraryWithItsLicenseText) {
     const std::string_view text = notices::third_party_notices();
@@ -195,7 +195,7 @@ TEST(SystemInfo, DescribesTheHostAndThisProcess) {
     EXPECT_GT(sysinfo::process_cpu_seconds(), before);
 }
 
-// Section 17: the background-priority modes, and the processor features the
+// The background-priority modes, and the processor features the
 // dispatching libraries choose among.
 TEST(SystemInfo, BackgroundPriorityModesAndProcessorFeatures) {
     const auto s = sysinfo::system_info();

@@ -1,6 +1,6 @@
 packer_fetch(brunsli)
 # Brunsli lossless JPEG repacking: its decoder is the pinned JPEG writer for
-# exact reconstruction (Section 2.8). Built against the project's brotli.
+# exact reconstruction. Built against the project's brotli.
 set(BR "${brunsli_SOURCE_DIR}/c")
 file(GLOB _brunsli_src "${BR}/common/*.cc" "${BR}/dec/*.cc" "${BR}/enc/*.cc")
 add_library(packer_brunsli STATIC ${_brunsli_src})

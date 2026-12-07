@@ -1,4 +1,4 @@
-// Statically populated capability registry (Section 16). The table is built
+// Statically populated capability registry. The table is built
 // from an explicit, compile-time list of modules (registry.cpp) so that no
 // registration depends on static-initialization order or on the linker
 // keeping otherwise-unreferenced objects. The GUI and CLI derive every list

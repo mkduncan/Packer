@@ -1,4 +1,4 @@
-// DEFLATE reconstruction (Sections 2.8, 7, 31.2; D-0027): the pinned encoder
+// DEFLATE reconstruction (D-0027): the pinned encoder
 // matches independently computed zlib 1.3.1 output, every container kind is
 // found and rebuilt bit-exactly, foreign encoders and damaged streams are
 // left alone, and the inverse rejects malformed parameters. Archives store

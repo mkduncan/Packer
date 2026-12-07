@@ -1,4 +1,4 @@
-# Ctrl+Break while creating and while extracting (Section 24: unexpected
+# Ctrl+Break while creating and while extracting (unexpected
 # process termination, unsafe temporary files): the CLI cancels the job,
 # exits 5, and leaves no temporary file, and an interrupted creation leaves
 # no archive and keeps an archive it was replacing.

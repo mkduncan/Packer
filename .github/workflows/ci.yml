@@ -1,18 +1,24 @@
 # Continuous integration. Every job runs the same scripts as a local build:
 #   pwsh scripts/build.ps1 -Preset <preset> -Tier <tier> [-Verify] [-Package]
 # Code signing is prepared and disabled: it runs only when the repository
-# variable PACKER_SIGNING_ENABLED is 'true' and the operator has stored the
-# certificate secrets (docs/release.md). Nothing is published.
+# variable PACKER_SIGNING_ENABLED is 'true' and the maintainer has stored the
+# certificate secrets (docs/release.md). Nothing is published here.
 name: ci
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_call:
   workflow_dispatch:
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
   format:
     runs-on: windows-2025
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Ensure pinned clang-format 22.1.3 is installed
@@ -37,8 +43,10 @@ jobs:
       - name: Check clang-format across first-party C/C++ sources
         shell: pwsh
         run: ./scripts/check-format.ps1
+
   windows:
     runs-on: windows-2025
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -57,7 +65,7 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - name: signing certificate (disabled until the operator supplies credentials)
+      - name: signing certificate (disabled until the maintainer supplies credentials)
         if: matrix.package && vars.PACKER_SIGNING_ENABLED == 'true'
         shell: pwsh
         env:
@@ -76,6 +84,15 @@ jobs:
           ${{ matrix.verify && '-Verify' || '' }}
           ${{ matrix.package && vars.PACKER_SIGNING_ENABLED == 'true' && '-Sign' || '' }}
           ${{ matrix.package && '-Package' || '' }}
+      - name: emit CI metrics JSON
+        if: matrix.preset == 'win-release'
+        shell: pwsh
+        run: >
+          python scripts/check-docs-counts.py
+          --packer build/win-release/src/packer.exe
+          --build-dir build/win-release
+          --run-selftest
+          --write-metrics build/metrics-win-release.json
       - name: stress-verify BenchAblationJson determinism (200 runs)
         if: matrix.preset == 'win-release' || matrix.preset == 'win-clangcl-ubsan' || matrix.preset == 'win-asan'
         shell: pwsh
@@ -93,12 +110,41 @@ jobs:
           path: fuzz-artifacts/
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.preset == 'win-release'
+        with:
+          name: metrics-win-release
+          path: build/metrics-win-release.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.package
         with:
           name: packer-windows-x64
           path: |
             dist/*.zip
             dist/*.zip.sha256
+
+  win-cross-config:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: build win-release and win-msvc-release
+        shell: pwsh
+        run: |
+          ./scripts/build.ps1 -Preset win-release -Tier none
+          ./scripts/build.ps1 -Preset win-msvc-release -Tier none
+      - name: verify byte-identical deterministic archives across clang-cl and MSVC
+        shell: pwsh
+        run: >
+          & cmd /c "scripts\msvc-env.cmd pwsh -NoProfile -File scripts/cross-config.ps1
+          -BuildA build/win-release -BuildB build/win-msvc-release -Inputs tests/data,docs,src"
+
   win-coverage:
     runs-on: windows-2025
     timeout-minutes: 90
@@ -118,14 +164,25 @@ jobs:
         run: |
           & cmd /c "scripts\msvc-env.cmd pwsh -NoProfile -File scripts/coverage.ps1 -Report build/coverage.txt -Jobs 4"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: emit coverage metrics JSON
+        if: success()
+        shell: pwsh
+        run: >
+          python scripts/check-docs-counts.py
+          --build-dir build/win-coverage
+          --write-metrics build/metrics-win-coverage.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: win-coverage-report
-          path: build/coverage.txt
+          path: |
+            build/coverage.txt
+            build/metrics-win-coverage.json
           if-no-files-found: ignore
+
   linux:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -141,3 +198,86 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
       - run: cmake --preset ${{ matrix.preset }} -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 && cmake --build --preset ${{ matrix.preset }} && ctest --preset ${{ matrix.preset }}-full
       - run: bash scripts/verify-static.sh build/${{ matrix.preset }}
+      - if: matrix.preset == 'linux-gui'
+        run: bash scripts/verify-hardening.sh build/${{ matrix.preset }}
+      - run: python3 scripts/check-docs-counts.py --build-dir build/${{ matrix.preset }} --write-metrics build/metrics-${{ matrix.preset }}.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: metrics-${{ matrix.preset }}
+          path: build/metrics-${{ matrix.preset }}.json
+          if-no-files-found: ignore
+
+  linux-musl-static:
+    runs-on: ubuntu-24.04
+    container:
+      image: alpine:3.21
+    timeout-minutes: 60
+    steps:
+      - run: apk add --no-cache git bash cmake ninja g++ python3 binutils file linux-headers
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: cmake --preset linux-musl-static -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ && cmake --build --preset linux-musl-static && ctest --preset linux-musl-static-full
+      - run: bash scripts/verify-static.sh build/linux-musl-static
+      - run: bash scripts/verify-hardening.sh build/linux-musl-static
+
+  linux-sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [linux-asan-ubsan, linux-tsan]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - name: Configure, build, and test (${{ matrix.preset }})
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: cmake --preset ${{ matrix.preset }} && cmake --build --preset ${{ matrix.preset }} && ctest --preset ${{ matrix.preset }}-full
+
+  clang-tidy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang clang-tidy pkg-config
+      - name: Configure compile_commands.json and run clang-tidy on src/
+        run: |
+          cmake --preset linux-clang -DPACKER_BUILD_GUI=OFF -DPACKER_BUILD_TESTS=OFF
+          cmake --build --preset linux-clang --target packer_engine packer_cli
+          find src -maxdepth 3 -name '*.cpp' ! -path 'src/gui/*' -print0 | xargs -0 -n 4 -P 4 clang-tidy -p build/linux-clang --quiet
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: brew install ninja
+      - run: cmake --preset macos-release -DPACKER_BUILD_GUI=OFF && cmake --build --preset macos-release && ctest --preset macos-release-full
+      - run: bash scripts/verify-static.sh build/macos-release

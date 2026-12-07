@@ -1,4 +1,4 @@
-// Archive reader and reconstruction model (Sections 9, 17, 19). Every size,
+// Archive reader and reconstruction model. Every size,
 // offset, reference, and dependency in the index is validated before use.
 // Streams are reconstructed by decoding the blocks that hold their chunks
 // (stored streams) or by inverting a stream transform over earlier streams
@@ -74,7 +74,7 @@ public:
     // Checks the header and the payload checksum without decoding.
     Status check_block_payload(std::uint64_t id);
     // For verification: fails when the secondary index record is not a
-    // byte-identical copy of the primary one (format Section 12), so lost
+    // byte-identical copy of the primary one (docs/format/format-v1.md), so lost
     // redundancy is reported. Ok without a copy, or when the copy is in use.
     Status check_index_copy() const;
 

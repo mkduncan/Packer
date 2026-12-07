@@ -1,4 +1,4 @@
-// Shared dictionaries (Section 12; D-0035): a dictionary trained from a
+// Shared dictionaries (D-0035): a dictionary trained from a
 // lane's first block with zstd's ZDICT trainers, stored as a stream in a
 // block of its own, and read as raw content by the codecs that support it
 // (zstd, lz4) in the lane's later blocks. It is stored only when its

@@ -1,4 +1,4 @@
-// Lossless JPEG repacking with Brunsli (Sections 2.8 and 7, D-0028). The
+// Lossless JPEG repacking with Brunsli (D-0028). The
 // derived stream's one part is the Brunsli stream; the inverse is Brunsli's
 // decoder, whose JPEG writer re-creates the original bytes. Method version 1
 // is bound to the pinned Brunsli commit: its writer is the pinned encoder of

@@ -1,4 +1,4 @@
-// Format policy resolution (Section 15.5, D-0041): which of a profile's
+// Format policy resolution (D-0041): which of a profile's
 // format rules apply to an item, which are overridden, and why.
 #pragma once
 

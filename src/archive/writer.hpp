@@ -1,7 +1,7 @@
 // Low-level archive writer: appends encoded blocks, then writes the index
 // (primary and, by default, a redundant secondary copy) and the trailer. The
 // archive is built under a temporary name and moved into place only after it
-// has been completely written and synced (Section 2.9).
+// has been completely written and synced.
 #pragma once
 
 #include "archive/crypto.hpp"

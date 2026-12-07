@@ -1,5 +1,5 @@
 #pragma once
-// Typed transformation graph of an archive index (Sections 2.4 and 11).
+// Typed transformation graph of an archive index.
 // Every derived stream is a node naming its method and version and its
 // inputs, which are explicit dependencies; stored streams are the leaves.
 // Building the graph rejects missing inputs, dependency cycles (whatever the

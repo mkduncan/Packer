@@ -1,4 +1,4 @@
-// Block filters (Section 10, D-0026): round trips at boundary sizes and every
+// Block filters (D-0026): round trips at boundary sizes and every
 // parameter value, determinism, malformed input, known answers that pin each
 // filter's output format, the pipeline with a codec, and agreement of the
 // BCJ converters with xz's independent implementation.

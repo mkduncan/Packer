@@ -7,7 +7,7 @@ Complete user, format, developer, security, and verification documentation for *
 - [User Manual](user-manual.md) — Portable installation, concepts, GUI walkthrough, CLI workflows, profiles, safe extraction, and troubleshooting.
 - [CLI Reference](cli.md) — Every command, option, JSON output schema, and exit code.
 - [Profiles](profiles.md) — Built-in profiles (`Quick`, `Balanced`, `Maximum`, `Extreme`, `Archive Preservation`, `Fast Extraction`, `Custom`), JSON schema v7, and format policy rules.
-- [Supported Formats](formats.md) — Full catalog of the 1,973 file formats recognized by content identification.
+- [Supported Formats](formats.md) — Full catalog of the 1,979 file formats recognized by content identification (about 94 select format-specific processing).
 
 ## Compression Engine & Benchmarks
 

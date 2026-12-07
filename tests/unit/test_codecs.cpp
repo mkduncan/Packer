@@ -1,4 +1,4 @@
-// Codec tests (Section 31.1): decode(encode(data)) == data for every level and
+// Codec tests: decode(encode(data)) == data for every level and
 // a documented representative set of parameter combinations, boundary sizes,
 // empty, single-byte, and incompressible input; corrupt and truncated input is
 // rejected without crashing.
@@ -255,7 +255,7 @@ TEST(Zstd, ThroughThePipelineWithVerifiedParameters) {
     EXPECT_GE(*mem, raw.size());
 }
 
-// ---- Every compiled codec (Section 6 adapter contract, Section 31.1) -------
+// ---- Every compiled codec (codec adapter contract) -------
 // The same matrix runs for each available registry codec, so a new adapter is
 // covered as soon as it is registered.
 namespace {

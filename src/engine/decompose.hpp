@@ -1,4 +1,4 @@
-// Recursive decomposition of one stream (Section 11, D-0033), shared by
+// Recursive decomposition of one stream (D-0033), shared by
 // create, which stores the result, and analyze, which estimates it.
 #pragma once
 

@@ -1,4 +1,4 @@
-// DEFLATE reconstruction (Sections 2.8 and 7, D-0027). Finds DEFLATE streams
+// DEFLATE reconstruction (D-0027). Finds DEFLATE streams
 // in gzip members, ZIP entries (method 8), PNG image data, and zlib streams
 // anywhere in a file, and keeps each stream that the pinned reference zlib
 // 1.3.1 re-creates byte for byte from its inflated data with some setting of
@@ -6,7 +6,7 @@
 // the residual (the input without those streams' bytes) and the concatenated
 // inflated data; its parameters are the stream table (docs/format/methods.md).
 // Method version 1 is bound to zlib 1.3.1: another encoder version needs a
-// new method version, and version 1 must stay decodable (Section 2.8).
+// new method version, and version 1 must stay decodable.
 #include "core/checked.hpp"
 #include "core/serialize.hpp"
 #include "registry/method_ids.hpp"

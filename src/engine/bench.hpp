@@ -1,4 +1,4 @@
-// Integrated benchmarking (Sections 15.11, 23, D-0042): every candidate
+// Integrated benchmarking (D-0042): every candidate
 // archives the same inputs through the complete creation pipeline, the
 // archive is extracted and compared with the inputs, and each candidate is
 // run several times so times are reported as statistics.
@@ -137,7 +137,7 @@ ExtractionComparison compare_extraction(std::span<const std::filesystem::path> i
                                         const std::filesystem::path& dest, std::uint64_t expected_files,
                                         std::stop_token stop = {});
 
-// One row per candidate with the measured columns (Section 15.11 export).
+// One row per candidate with the measured columns (benchmark CSV export).
 std::string bench_report_csv(const BenchReport& r);
 
 } // namespace packer::engine

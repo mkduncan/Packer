@@ -1,11 +1,18 @@
 # Command-line interface
 
 The CLI (`packer`, `packer.exe`) uses the same engine library as the GUI.
-Results go to standard output, diagnostics to standard error. The CLI never
-prompts and never emits color or progress animation when its output is not a
-terminal. Arguments and paths are handled as Unicode on every platform; on
-Windows the UTF-16 command line is converted losslessly (names containing
-unpaired surrogates survive).
+Results go to standard output, diagnostics to standard error. The CLI prompts
+only for a password when creating (`--encrypt`) or opening an encrypted archive
+while standard input is an interactive console and `--password-stdin` is not
+given (the prompt is written to the console / standard error with echo
+disabled); it never prompts for confirmations or other input, and never emits
+color or progress animation when its output is not a terminal. Options accept
+`--name value` or `--name=value`, `-h` is an alias for `--help`, `--` ends
+option parsing so positional paths starting with `-` can be passed, invoking
+bare `packer` with no command prints usage and exits 2, and passing an option
+that the chosen command does not accept exits 2. Arguments and paths are
+handled as Unicode on every platform; on Windows the UTF-16 command line is
+converted losslessly (names containing unpaired surrogates survive).
 
 `--background`, accepted by every command, lowers the process's processor,
 I/O, and memory priority before any work (Windows background processing
@@ -95,7 +102,7 @@ running Packer process is still writing is kept and reported as a warning
 | `verify <archive> [--structure] [--threads <n>] [--json]` | available | full: decode every block and check every digest (`--threads`: decoding ahead as for `extract`); `--structure`: index, block headers, and payload checksums without decoding, and for each damaged block the entries whose content it holds or that read it through a dependent block (one problem per entry, at most 1,000; `affected_entries` in `--json` counts all). Both modes also compare the index copy with the index and warn (exit 1) when they differ |
 | `analyze <input>...` | available | classify inputs and estimate archives for one or more profiles without writing one; options below |
 | `rules <path>... [--profile <p>] [--set ...] [--json]` | available | the format-rule tester (see [docs/profiles.md](profiles.md)): for each path, taken as its path in the archive (as typed when relative, else its file name), every matching rule in evaluation order with whether it applies or which rule overrides it, then the outcome: archived or excluded, the method, nested processing, the solid group, and the lane. Existing files are read (first 64 KiB) to detect their type for `type:` and `mime:` rules; directories and paths that do not exist are tested with name, path, and directory rules. Inherited rules (`format_rules_from`) name their profile. `--json`: `items[]` with `matches[]` (`rule`, `pattern`, `action`, `priority`, `aspect`, `applies`, `overridden_by`, `inherited_from`), `excluded`, `method`, `depth_limit`, `solid_group`, `lane`, `detected` |
-| `bench <input>... [--codec <key[:param=value]...>]... [--compare-profile <p>]... [--ablate <features>\|all] [--repeat <n>] [--sort ...] [--csv <file>] [--work-dir <dir>] [--deterministic] [--json [--settings]]` | available | integrated benchmark (see [docs/benchmarks.md](benchmarks.md); D-0042): each candidate archives the same inputs through the complete creation pipeline (post-write verification off), the archive is extracted with every digest verified, and the first run's extraction is compared with the inputs byte for byte; `--repeat` runs (default 3, at most 20) give mean, minimum, maximum, and standard deviation of the times. Candidates: `--codec` (one codec alone on the base profile's block layout, with filters, stream transforms, deduplication, dictionaries, delta coding, and format rules choosing a method off; parameters by name, e.g. `zstd:level=19`; default: every available codec), `--compare-profile` (a complete profile), `--ablate` (the base profile as reference and once without each of deduplication, dictionaries, deltas, filters, transforms, solid; features the base has off are noted). Columns: archive size, ratio, overhead (archive minus block payloads), compression and extraction time and MiB/s, peak memory (process resident-set growth sampled every 2 ms), round trip. Records the processor, logical processors, memory, OS, build, and every library version; `--json` adds per-run values, CPU use, temporary storage, chosen methods (`--settings`: each candidate's complete profile). Exit 4 when a round trip fails, 1 when a candidate could not run |
+| `bench <input>... [--profile <p>] [--set <k>=<v>]... [--threads <n>] [--codec <key[:param=value]...>]... [--compare-profile <p>]... [--ablate <features>\|all] [--repeat <n>] [--sort ...] [--csv <file>] [--work-dir <dir>] [--deterministic] [--json [--settings]]` | available | integrated benchmark (see [docs/benchmarks.md](benchmarks.md); D-0042): each candidate archives the same inputs through the complete creation pipeline (post-write verification off), the archive is extracted with every digest verified, and the first run's extraction is compared with the inputs byte for byte; `--repeat` runs (default 3, at most 20) give mean, minimum, maximum, and standard deviation of the times. Candidates: `--codec` (one codec alone on the base profile's block layout, with filters, stream transforms, deduplication, dictionaries, delta coding, and format rules choosing a method off; parameters by name, e.g. `zstd:level=19`; default: every available codec), `--compare-profile` (a complete profile), `--ablate` (the base profile as reference and once without each of deduplication, dictionaries, deltas, filters, transforms, solid; features the base has off are noted). Columns: archive size, ratio, overhead (archive minus block payloads), compression and extraction time and MiB/s, peak memory (process resident-set growth sampled every 2 ms), round trip. Records the processor, logical processors, memory, OS, build, and every library version; `--json` adds per-run values, CPU use, temporary storage, chosen methods (`--settings`: each candidate's complete profile). Exit 4 when a round trip fails, 1 when a candidate could not run or the profile had warnings |
 | `selftest [--json]` | available | known-answer and round-trip checks on this machine: BLAKE3 and XXH3 published digests; every compiled codec decodes its embedded known-answer vector (src/engine/selftest_vectors.inc, never regenerated, so later builds prove they still decode old payloads); every available stream transform decodes its known-answer vectors (src/engine/selftest_transform_vectors.inc: stored parameters and parts rebuild the original exactly, older method versions included, and the forward transform derives the current version's vector again); every codec and filter round-trips six inputs at default parameters and the extremes of its first parameter; every available transformation is reversed; a small archive is created, verified, and extracted. Unavailable methods are listed as skipped with the reason. Exit 0 when every check passes, 4 otherwise |
 
 ### create
@@ -107,10 +114,10 @@ running Packer process is still writing is kept and reported as a warning
 | `--set <key>=<value>` | override a profile key by its JSON path (repeatable), e.g. `--set codecs.zstd.window_log=27`, `--set codecs.ppmd.enabled=true`, `--set solid.block_mib=64`; a key the profile does not have is a usage error |
 | `--threads <n>` | worker threads (default: profile, then all logical processors) |
 | `--exclude <glob>` | skip items whose name matches (repeatable); each is listed with the profile's `exclude` rules under "excluded" in the report (`excluded` in `--json`: `path`, `rule`, `directory`); an excluded directory is listed once and nothing below it is read |
-| `--deterministic` | byte-identical output for identical input bytes, paths, non-timestamp metadata, and settings, independent of filesystem timestamps (omitted in deterministic mode), thread count, and timing (`D-0088`) |
+| `--deterministic` | byte-identical output for identical input bytes, paths, non-timestamp/non-host-identity metadata, and settings, independent of filesystem timestamps, host identity (uid/gid/owner/group, Windows security descriptors, and extended attributes are omitted), thread count, and timing (`D-0088`, `D-0090`) |
 | `--encrypt` | encrypt contents, names, metadata, and index with Argon2id + XChaCha20-Poly1305; password typed twice on the console without echo, or read from stdin with `--password-stdin` |
 | `--on-unreadable skip\|abort` | unreadable inputs are skipped and reported (default) or abort the job |
-| `--no-security`, `--no-alt-streams`, `--atime` | metadata capture switches |
+| `--no-security`, `--no-alt-streams`, `--atime` | metadata capture switches: by default Windows captures timestamps (`mtime`, `btime`), file attributes, file & directory alternate data streams, sparse ranges, and security descriptors; POSIX captures timestamps (`mtime`, `btime` where supported), mode, `uid`/`gid`/owner/group, sparse ranges, and (on Linux) extended attributes. `--no-security` disables Windows security descriptors, POSIX ownership, and Linux extended attributes; `--no-alt-streams` skips Windows ADS; `--atime` opts into access-time capture |
 | `--no-verify` | skip the post-write verification pass (blocks are always verified before they are written) |
 | `--explain` | print each block's decision record: content, entropy, every candidate with its stage, sample and stored sizes, and the reason for the choice, after one line per stream transform attempt (`transform <method> on <item>[ part <path>] (depth <n>): <note>`) (always included in `--json`) |
 | `--overwrite` | replace an existing archive (otherwise refused before any work, exit 3) |
@@ -216,13 +223,16 @@ inputs are reported as warnings (exit 1), as `create` would skip them.
 | `--existing fail\|skip\|overwrite\|resume`, `--overwrite` | existing destination files (default `fail`: the item fails, exit 3; `skip` reports a warning, exit 1; `resume` continues an interrupted extraction: a regular file whose size and BLAKE3 digest match the entry is kept and still gets its metadata and alternate streams, anything else is replaced; files are renamed into place only once complete, so a kept file is never a partial one) |
 | `--names reject\|map` | names the destination cannot hold safely (`..`, device names, reserved characters, trailing dot/space); `map` renames and reports each change |
 | `--collisions reject\|rename` | entries whose names are equal on this file system |
-| `--links skip\|restore` | symbolic links, junctions, hard links, special files |
-| `--restore-security`, `--restore-special-bits` | opt-in privileged metadata |
-| `--no-timestamps`, `--no-attributes`, `--no-alt-streams` | metadata restore switches |
+| `--links skip\|restore` | symbolic links, junctions, and hard links are skipped by default (`skip`) and created as recorded with `restore`; special files (FIFOs, device nodes, sockets) are recorded in the index on POSIX and are never created on extraction (always skipped and reported) |
+| `--restore-security`, `--restore-special-bits` | opt-in privileged metadata: `--restore-security` restores Windows security descriptors, POSIX `lchown` ownership, and Linux `security.` / `trusted.` extended attributes (ordinary `user.` Linux xattrs are restored by default); `--restore-special-bits` preserves POSIX setuid/setgid/sticky mode bits (cleared by default) |
+| `--no-timestamps`, `--no-attributes`, `--no-alt-streams` | metadata restore switches (`--no-alt-streams` skips both file and directory ADS on Windows) |
 | `--continue-on-error` | continue past per-item failures (default: stop at the first) |
 | `--dry-run` | check decoders, memory, names, conflicts, and the free space and output limit; write nothing; prints the bytes the extraction would write |
 | `--sync` | flush each file to the device before renaming it into place (D-0018) |
 | `--memory-limit <MiB>` | per-block decode memory limit; checked for every block before anything is written (exit 5) |
+| `--index-limit <MiB>` | maximum decoded index body size in MiB (default 1024; also accepted by `verify`, `list`, `inspect`; exit 5 on limit exceeded) |
+| `--chunk-ref-limit <n>` | maximum expanded chunk references validated when opening an index (default 268435456 / `2^28`; also accepted by `verify`, `list`, `inspect`; exit 5 on limit exceeded) |
+| `--kdf-memory-limit <MiB>` | maximum Argon2id KDF memory in MiB permitted when opening an encrypted archive (default 1024; also accepted by `verify`, `list`, `inspect`; exit 5 on limit exceeded) |
 | `--max-output <MiB>` | refuse, before anything is written (exit 5), an extraction that would write more than this: the declared sizes of the selected files and their alternate streams, and of hard links written as copies, without the files `--existing skip` or `resume` keeps (D-0062) |
 | `--no-space-check` | do not refuse an extraction whose declared sizes exceed the destination volume's free space (checked by default, exit 5; D-0062), for example on a compressed or deduplicating volume |
 | `--threads <n>` | threads decoding blocks ahead of the files being written (D-0046; default: one per logical processor, at most 256 are started; `1`: decode on the writing thread); blocks decoded ahead and not yet written hold at most 512 MiB of decode memory, one block at a time when a block needs more. Results, messages, and exit codes do not depend on it |
@@ -244,10 +254,14 @@ GUI saves the same report for every job (as it does `create`, `verify`,
 every item.
 
 Exit codes for `extract`: 0 all restored; 1 restored with warnings (skips,
-renamed names, metadata that could not be applied); 3 at least one item
-failed; 4 a digest mismatch; 5 memory limit, or an item failed for lack of
-memory. For `verify`: 3 when a required
-method is missing, 4 for any integrity problem. These are exercised by
+renamed names, metadata that could not be applied); 3 archive could not be
+opened (missing file, corrupt header/index, wrong password, unsupported
+feature/method) or at least one item failed; 4 a content/chunk/stream digest
+mismatch or block payload corruption during decoding; 5 memory/index/KDF/output
+limit reached, or cancelled. For `verify`: 3 when the archive cannot be opened
+(missing file, corrupt header/index, wrong password, or missing required
+method/feature), 4 for any block-payload, decoding, or content digest
+integrity problem. Core contract cases are exercised by
 `full.RoundTrip.CliContract`.
 
 Common options: `--json`, `--no-names`, `--config-dir <dir>` (overrides the

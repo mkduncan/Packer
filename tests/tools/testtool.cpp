@@ -1,4 +1,4 @@
-// Test support tool (Section 31.3, 31.4).
+// Test support tool.
 //
 //   packer_testtool corpus <dir> [--tier fast|full]   deterministic synthetic test corpus
 //   packer_testtool huge <dir>                        sparse file larger than 4 GiB (extended tier)
@@ -1186,7 +1186,7 @@ int cmd_compare(const stdfs::path& a, const stdfs::path& b, bool times, bool att
 
 // Exits 0 when every file under <partial> that has a final name (not a
 // temporary file) has the content of the same file under <source>: what an
-// interrupted extraction left is complete (Section 31.7, crash recovery).
+// interrupted extraction left is complete (crash recovery).
 int cmd_complete(const stdfs::path& source, const stdfs::path& partial) {
     std::map<std::string, Node> A, B;
     walk(source, {}, A);
@@ -1421,7 +1421,7 @@ int cmd_interrupt(const stdfs::path& dir, const std::vector<std::string>& cmd) {
 
 // Kills the program (TerminateProcess; POSIX: SIGKILL) once a temporary file
 // of at least <min-bytes> bytes appeared under <dir>, so that it runs no
-// cleanup (Section 31.7, crash recovery), and lists the temporary files left.
+// cleanup (crash recovery), and lists the temporary files left.
 // Exits 0 when the program was killed, 1 when it ended first.
 int cmd_kill(const stdfs::path& dir, std::uint64_t min_bytes, const std::vector<std::string>& cmd) {
     auto due = [&] {

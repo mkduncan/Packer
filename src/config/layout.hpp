@@ -1,4 +1,4 @@
-// Saved GUI window layout (Section 15.14): Dear ImGui's ini text after a
+// Saved GUI window layout: Dear ImGui's ini text after a
 // version line. A missing file, or one that is damaged or from another
 // layout version, gives the default layout; a damaged or other-version file
 // is first preserved beside the original (preserve_unreadable).

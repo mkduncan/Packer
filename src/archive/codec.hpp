@@ -48,7 +48,7 @@ Bytes encode_index_body(const Index& index);
 Result<Index> decode_index_body(ByteSpan body);
 
 // Bytes an encrypted archive spends on encryption: its key record and the
-// authentication tags of its blocks and index copies (Section 25).
+// authentication tags of its blocks and index copies.
 std::uint64_t encryption_overhead(const Index& index, const Trailer& trailer, std::uint32_t segment_log);
 
 // Complete index record (header + possibly compressed body), sealed with
@@ -58,7 +58,7 @@ Result<Index> decode_index_record(ByteSpan record, std::uint64_t seed, std::uint
                                   const ArchiveKeys* keys = nullptr);
 
 // Structural validation of a decoded index against the archive layout
-// (Section 17: validate all sizes, offsets, references, and dependency
+// (validate all sizes, offsets, references, and dependency
 // relationships before trusting them). `data_end` is the offset where the
 // block region ends (start of the primary index).
 Status validate_index(const Index& index, std::uint64_t data_begin, std::uint64_t data_end);
