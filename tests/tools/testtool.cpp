@@ -1026,7 +1026,11 @@ void walk(const stdfs::path& base, const stdfs::path& rel, std::map<std::string,
             continue;
         Node node;
         node.attrs = st.st_mode & 07777;
+#if defined(__APPLE__)
+        node.mtime = static_cast<std::int64_t>(st.st_mtimespec.tv_sec) * kSec + st.st_mtimespec.tv_nsec;
+#else
         node.mtime = static_cast<std::int64_t>(st.st_mtim.tv_sec) * kSec + st.st_mtim.tv_nsec;
+#endif
         if (S_ISLNK(st.st_mode)) {
             node.kind = 'l';
             node.target = stdfs::read_symlink(p).string();
