@@ -101,12 +101,15 @@ def count_reference_archives(root: Path) -> dict:
 
 def parse_cli_parser_options(root: Path) -> set[str]:
     txt = (root / "src" / "cli" / "cli.cpp").read_text(encoding="utf-8")
-    opts = set()
-    for kind in ("flags", "values"):
-        m = re.search(rf"const std::set<std::string>\s+{kind}\s*=\s*\{{([^}}]+)\}};", txt, re.S)
-        if not m:
-            raise RuntimeError(f"Could not parse CLI {kind} set from src/cli/cli.cpp")
-        opts.update(re.findall(r'"([^"]+)"', m.group(1)))
+    m = re.search(r"bool command_options\([^)]*\)\s*\{(.*?)\n\}", txt, re.S)
+    if not m:
+        raise RuntimeError("Could not locate command_options() in src/cli/cli.cpp")
+    body = m.group(1)
+    opts: set[str] = set()
+    for block in re.finditer(r"(?:flags|values)(?:\s*=\s*\{|\s*\.insert\s*\(\s*\{?)([^});]+)", body, re.S):
+        opts.update(re.findall(r'"([a-z][a-z0-9-]*)"', block.group(1)))
+    if not opts:
+        raise RuntimeError("Could not parse CLI options from command_options() in src/cli/cli.cpp")
     return opts
 
 
@@ -474,13 +477,20 @@ def parse_methods_doc(root: Path) -> dict[str, dict]:
                     continue
                 key = cols[1].strip("` ")
                 rng_m = re.match(r"(-?\d+)\.\.(-?\d+)", cols[2])
+                if rng_m:
+                    p_min, p_max = int(rng_m.group(1)), int(rng_m.group(2))
+                else:
+                    # Choice list such as "1, 2, 4, 8" or "2, 4, or 8".
+                    head = cols[2].split("(", 1)[0]
+                    nums = [int(n) for n in re.findall(r"-?\d+", head)]
+                    p_min, p_max = (min(nums), max(nums)) if nums else (None, None)
                 def_m = re.match(r"(-?\d+)", cols[3])
                 stored = cols[4].lower().startswith("yes")
                 params.append({
                     "index": int(cols[0]),
                     "key": key,
-                    "min": int(rng_m.group(1)) if rng_m else None,
-                    "max": int(rng_m.group(2)) if rng_m else None,
+                    "min": p_min,
+                    "max": p_max,
                     "default": int(def_m.group(1)) if def_m else None,
                     "stored": stored,
                 })

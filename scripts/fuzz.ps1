@@ -22,7 +22,7 @@
 #>
 param(
     [int]$SecondsPerTarget = 300,
-    [string[]]$Targets = @("index", "archive", "profile", "codec", "identify", "transform"),
+    [string[]]$Targets = @("index", "archive", "profile", "codec", "identify", "transform", "extract", "cli", "gui_files"),
     [string]$Preset = "win-fuzz",
     [string]$SeedPreset = "win-release",
     [switch]$DeterministicReplay,
@@ -91,11 +91,16 @@ foreach ($t in $Targets) {
     Copy-Item -Path (Join-Path $seeds "$t/*") -Destination $work -Force
     if ($t -eq "identify") { Copy-Item -Path (Join-Path $seeds "identify-signatures/*") -Destination $work -Force }
     $regress = Join-Path $root "fuzz/regressions/$t"
+    New-Item -ItemType Directory -Force $regress | Out-Null
+    $dict = Join-Path $root "fuzz/dictionaries/$t.dict"
     $log = Join-Path $artifacts "$t.log"
     $before = @(Get-ChildItem $crashes -File).Count
     $budgetArg = if ($DeterministicReplay) { "-runs=0" } else { "-max_total_time=$SecondsPerTarget" }
     $args = @($work, $regress, $budgetArg, "-timeout=10", "-rss_limit_mb=2048",
               "-print_final_stats=1", "-artifact_prefix=$crashes\")
+    if ((-not $DeterministicReplay) -and (Test-Path -LiteralPath $dict)) {
+        $args += "-dict=$dict"
+    }
     $p = Start-Process -FilePath $exe.FullName -ArgumentList $args -NoNewWindow -Wait -PassThru `
         -RedirectStandardError $log -RedirectStandardOutput "$log.out"
     $after = @(Get-ChildItem $crashes -File).Count

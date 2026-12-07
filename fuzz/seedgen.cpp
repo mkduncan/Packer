@@ -1,7 +1,8 @@
 // Generates the seed corpora for the fuzz targets from the current format
 // implementation, so seeds never drift from what the writer produces.
 //   packer_fuzz_seedgen <output-dir>
-// Creates <output-dir>/{index,archive,profile,codec,identify,identify-signatures,transform}/.
+// Creates
+// <output-dir>/{index,archive,profile,codec,identify,identify-signatures,transform,extract,cli,gui_files}/.
 #include "analysis/signatures.hpp"
 #include "archive/codec.hpp"
 #include "archive/pipeline.hpp"
@@ -19,6 +20,7 @@
 #include "transforms/transforms.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -336,6 +338,277 @@ Bytes stored_zip_of(const std::string& name, const Bytes& data) {
     return zip_of(name, data, data, 0);
 }
 
+void put_le16(Bytes& b, std::uint16_t v) {
+    b.push_back(static_cast<std::uint8_t>(v));
+    b.push_back(static_cast<std::uint8_t>(v >> 8));
+}
+
+void put_le64(Bytes& b, std::uint64_t v) {
+    for (int i = 0; i < 8; ++i)
+        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+}
+
+void put_both16(Bytes& b, std::uint16_t v) {
+    put_le16(b, v);
+    b.push_back(static_cast<std::uint8_t>(v >> 8));
+    b.push_back(static_cast<std::uint8_t>(v));
+}
+
+void put_both32(Bytes& b, std::uint32_t v) {
+    put_le32(b, v);
+    put_be32(b, v);
+}
+
+Bytes cpio_of(const std::string& name, const Bytes& data) {
+    Bytes out;
+    auto entry = [&](const std::string& n, ByteSpan d, std::uint32_t mode) {
+        const std::string hdr = std::format(
+            "070701{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}", 1u, mode,
+            0u, 0u, 1u, 0u, static_cast<std::uint32_t>(d.size()), 0u, 0u, 0u, 0u,
+            static_cast<std::uint32_t>(n.size() + 1), 0u);
+        out.insert(out.end(), hdr.begin(), hdr.end());
+        out.insert(out.end(), n.begin(), n.end());
+        out.push_back(0);
+        out.resize((out.size() + 3) & ~std::size_t{3}, 0);
+        out.insert(out.end(), d.begin(), d.end());
+        out.resize((out.size() + 3) & ~std::size_t{3}, 0);
+    };
+    entry(name, data, 0100644);
+    entry("TRAILER!!!", {}, 0);
+    return out;
+}
+
+Bytes ar_of(const std::vector<std::pair<std::string, Bytes>>& members) {
+    std::string s = "!<arch>\n";
+    for (const auto& [name, data] : members) {
+        s += std::format("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", name, 0, 0, 0, 644, data.size());
+        s.append(reinterpret_cast<const char*>(data.data()), data.size());
+        if (data.size() & 1)
+            s += '\n';
+    }
+    return Bytes(s.begin(), s.end());
+}
+
+Bytes zip64_of(const std::string& name, const Bytes& data) {
+    Bytes z;
+    const std::uint32_t crc = crc32_ieee(data);
+    put_le32(z, 0x04034B50u);
+    put_le16(z, 45);
+    put_le16(z, 0);
+    put_le16(z, 0);
+    put_le16(z, 0);
+    put_le16(z, 0);
+    put_le32(z, crc);
+    put_le32(z, 0xFFFFFFFFu);
+    put_le32(z, 0xFFFFFFFFu);
+    put_le16(z, static_cast<std::uint16_t>(name.size()));
+    put_le16(z, 20);
+    z.insert(z.end(), name.begin(), name.end());
+    put_le16(z, 0x0001);
+    put_le16(z, 16);
+    put_le64(z, data.size());
+    put_le64(z, data.size());
+    z.insert(z.end(), data.begin(), data.end());
+
+    const std::uint64_t cd_off = z.size();
+    Bytes cd;
+    put_le32(cd, 0x02014B50u);
+    put_le16(cd, 45);
+    put_le16(cd, 45);
+    put_le16(cd, 0);
+    put_le16(cd, 0);
+    put_le16(cd, 0);
+    put_le16(cd, 0);
+    put_le32(cd, crc);
+    put_le32(cd, 0xFFFFFFFFu);
+    put_le32(cd, 0xFFFFFFFFu);
+    put_le16(cd, static_cast<std::uint16_t>(name.size()));
+    put_le16(cd, 28);
+    put_le16(cd, 0);
+    put_le16(cd, 0);
+    put_le16(cd, 0);
+    put_le32(cd, 0);
+    put_le32(cd, 0xFFFFFFFFu);
+    cd.insert(cd.end(), name.begin(), name.end());
+    put_le16(cd, 0x0001);
+    put_le16(cd, 24);
+    put_le64(cd, data.size());
+    put_le64(cd, data.size());
+    put_le64(cd, 0);
+    z.insert(z.end(), cd.begin(), cd.end());
+
+    const std::uint64_t z64_off = z.size();
+    put_le32(z, 0x06064B50u);
+    put_le64(z, 44);
+    put_le16(z, 45);
+    put_le16(z, 45);
+    put_le32(z, 0);
+    put_le32(z, 0);
+    put_le64(z, 1);
+    put_le64(z, 1);
+    put_le64(z, cd.size());
+    put_le64(z, cd_off);
+    put_le32(z, 0x07064B50u);
+    put_le32(z, 0);
+    put_le64(z, z64_off);
+    put_le32(z, 1);
+    put_le32(z, 0x06054B50u);
+    put_le16(z, 0);
+    put_le16(z, 0);
+    put_le16(z, 0xFFFF);
+    put_le16(z, 0xFFFF);
+    put_le32(z, 0xFFFFFFFFu);
+    put_le32(z, 0xFFFFFFFFu);
+    put_le16(z, 0);
+    return z;
+}
+
+Bytes pax_tar_of(const std::string& name, const Bytes& data) {
+    const std::string body = std::format(" size={}\n", data.size());
+    std::size_t rec_len = body.size() + 1;
+    if (std::to_string(rec_len).size() + body.size() != rec_len)
+        rec_len = body.size() + std::to_string(rec_len + 1).size();
+    const std::string rec = std::format("{}{}", rec_len, body);
+    Bytes t;
+    auto add = [&](std::string_view n, char kind, std::size_t sz, ByteSpan p) {
+        Bytes h(512, 0);
+        std::memcpy(h.data(), n.data(), std::min<std::size_t>(n.size(), 99));
+        std::memcpy(h.data() + 100, "0000644", 7);
+        const std::string osz = std::format("{:011o}", sz);
+        std::memcpy(h.data() + 124, osz.data(), 11);
+        h[156] = static_cast<std::uint8_t>(kind);
+        std::memcpy(h.data() + 257, "ustar", 5);
+        std::memset(h.data() + 148, ' ', 8);
+        unsigned sum = 0;
+        for (const auto c : h)
+            sum += c;
+        const std::string cs = std::format("{:06o}", sum);
+        std::memcpy(h.data() + 148, cs.data(), 6);
+        h[154] = 0;
+        t.insert(t.end(), h.begin(), h.end());
+        t.insert(t.end(), p.begin(), p.end());
+        t.resize((t.size() + 511) / 512 * 512, 0);
+    };
+    add("PaxHeader/item", 'x', rec.size(), as_bytes(rec));
+    add(name, '0', 0, data);
+    t.resize(t.size() + 1024, 0);
+    return t;
+}
+
+Bytes iso9660_of(const Bytes& data) {
+    const std::uint32_t secs = static_cast<std::uint32_t>((data.size() + 2047) / 2048);
+    Bytes iso((19 + secs) * 2048, 0);
+    iso[0x8000] = 0x01;
+    std::memcpy(iso.data() + 0x8001, "CD001\x01", 6);
+    Bytes bs;
+    put_both16(bs, 2048);
+    std::memcpy(iso.data() + 0x8000 + 128, bs.data(), 4);
+    auto write_rec = [&](std::size_t at, std::uint32_t lba, std::uint32_t len, std::uint8_t flags,
+                         std::string_view name) {
+        const auto rlen = static_cast<std::uint8_t>((33 + name.size() + 1) & ~1u);
+        iso[at] = rlen;
+        Bytes pair;
+        put_both32(pair, lba);
+        put_both32(pair, len);
+        std::memcpy(iso.data() + at + 2, pair.data(), 16);
+        iso[at + 25] = flags;
+        iso[at + 32] = static_cast<std::uint8_t>(name.size());
+        std::memcpy(iso.data() + at + 33, name.data(), name.size());
+        return rlen;
+    };
+    write_rec(0x8000 + 156, 18, 2048, 0x02, std::string_view("\0", 1));
+    iso[0x8800] = 0xFF;
+    std::memcpy(iso.data() + 0x8801, "CD001\x01", 6);
+    std::size_t dp = 18 * 2048;
+    dp += write_rec(dp, 18, 2048, 0x02, std::string_view("\0", 1));
+    write_rec(dp, 19, static_cast<std::uint32_t>(data.size()), 0x00, "ITEM.BIN;1");
+    std::memcpy(iso.data() + 19 * 2048, data.data(), data.size());
+    return iso;
+}
+
+Bytes pak_of(const std::string& name, const Bytes& data) {
+    Bytes pak{'P', 'A', 'C', 'K'};
+    const std::uint32_t dir_off = static_cast<std::uint32_t>(12 + data.size());
+    put_le32(pak, dir_off);
+    put_le32(pak, 64);
+    pak.insert(pak.end(), data.begin(), data.end());
+    Bytes entry(64, 0);
+    std::memcpy(entry.data(), name.data(), std::min<std::size_t>(name.size(), 55));
+    const std::uint32_t off = 12, sz = static_cast<std::uint32_t>(data.size());
+    std::memcpy(entry.data() + 56, &off, 4);
+    std::memcpy(entry.data() + 60, &sz, 4);
+    pak.insert(pak.end(), entry.begin(), entry.end());
+    return pak;
+}
+
+Bytes wad_of(const std::string& lump_name, const Bytes& data) {
+    Bytes wad{'P', 'W', 'A', 'D'};
+    put_le32(wad, 1);
+    put_le32(wad, static_cast<std::uint32_t>(12 + data.size()));
+    wad.insert(wad.end(), data.begin(), data.end());
+    put_le32(wad, 12);
+    put_le32(wad, static_cast<std::uint32_t>(data.size()));
+    Bytes nm(8, 0);
+    std::memcpy(nm.data(), lump_name.data(), std::min<std::size_t>(lump_name.size(), 8));
+    wad.insert(wad.end(), nm.begin(), nm.end());
+    return wad;
+}
+
+Bytes pck_of(std::uint32_t ver, const std::string& path, const Bytes& data) {
+    Bytes pck{'G', 'D', 'P', 'C'};
+    put_le32(pck, ver);
+    put_le32(pck, 4);
+    put_le32(pck, 2);
+    put_le32(pck, 0);
+    if (ver >= 2) {
+        put_le32(pck, 0); // flags
+        put_le64(pck, 0); // file_base (patched below)
+    }
+    pck.resize(pck.size() + 64, 0); // reserved
+    put_le32(pck, 1);               // file count
+    const std::uint32_t plen = static_cast<std::uint32_t>((path.size() + 3) & ~std::size_t{3});
+    put_le32(pck, plen);
+    pck.insert(pck.end(), path.begin(), path.end());
+    pck.resize(pck.size() + (plen - path.size()), 0);
+    const std::size_t off_pos = pck.size();
+    put_le64(pck, 0);
+    put_le64(pck, data.size());
+    pck.resize(pck.size() + 16, 0); // md5
+    if (ver >= 2)
+        put_le32(pck, 0); // entry flags
+    const std::uint64_t data_off = pck.size();
+    if (ver >= 2) {
+        for (int i = 0; i < 8; ++i)
+            pck[24 + i] = static_cast<std::uint8_t>(data_off >> (8 * i));
+    } else {
+        for (int i = 0; i < 8; ++i)
+            pck[off_pos + i] = static_cast<std::uint8_t>(data_off >> (8 * i));
+    }
+    pck.insert(pck.end(), data.begin(), data.end());
+    return pck;
+}
+
+Bytes rpm_of(const Bytes& payload) {
+    Bytes rpm(96, 0);
+    rpm[0] = 0xED;
+    rpm[1] = 0xAB;
+    rpm[2] = 0xEE;
+    rpm[3] = 0xDB;
+    rpm[4] = 3; // major
+    rpm[5] = 0; // minor
+    auto append_hdr = [&](std::size_t pad_mod) {
+        rpm.insert(rpm.end(), {0x8E, 0xAD, 0xE8, 0x01, 0, 0, 0, 0});
+        put_be32(rpm, 0); // 0 index entries
+        put_be32(rpm, 0); // 0 store bytes
+        if (pad_mod > 1 && (rpm.size() % pad_mod) != 0)
+            rpm.resize(((rpm.size() + pad_mod - 1) / pad_mod) * pad_mod, 0);
+    };
+    append_hdr(8); // signature header (8-byte padded)
+    append_hdr(1); // main header
+    rpm.insert(rpm.end(), payload.begin(), payload.end());
+    return rpm;
+}
+
 // Streams the transforms recognise: DEFLATE containers written by the pinned
 // zlib, the JPEG of the jpeg-brunsli known-answer vector, containers that
 // hold it (container-split; nested in gzip for deflate-rebuild), x86
@@ -416,6 +689,42 @@ std::vector<std::pair<std::string, Bytes>> transform_samples() {
         v.emplace_back("webp", std::move(*wp));
     if (auto jx = engine::jxl_rebuild_kat_input())
         v.emplace_back("jxl", std::move(*jx));
+
+    // Additional container-split seeds: ZIP64, PAX TAR, SVR4 CPIO, ISO 9660,
+    // Quake PAK, Doom WAD, Godot PCK v1/v2, ar, .deb, and RPM v3/v4.
+    const Bytes payload(1024, 'P');
+    v.emplace_back("zip64", zip64_of("item.bin", payload));
+    v.emplace_back("pax-tar", pax_tar_of("item.bin", payload));
+    v.emplace_back("cpio", cpio_of("usr/item.bin", payload));
+    v.emplace_back("iso9660", iso9660_of(payload));
+    v.emplace_back("quake-pak", pak_of("maps/e1m1.bsp", payload));
+    v.emplace_back("doom-wad", wad_of("E1M1", payload));
+    v.emplace_back("godot-pck1", pck_of(1, "res://asset.bin", payload));
+    v.emplace_back("godot-pck2", pck_of(2, "res://asset.bin", payload));
+    v.emplace_back("ar-lib", ar_of({{"obj1.o", payload}, {"obj2.o", plain}}));
+    const Bytes deb_ver{'2', '.', '0', '\n'};
+    v.emplace_back("deb", ar_of({{"debian-binary", deb_ver}, {"data.tar", tar_of({{"a.bin", payload}})}}));
+    if (auto gz = gzip_of(cpio_of("usr/bin/a", payload)))
+        v.emplace_back("rpm", rpm_of(*gz));
+
+    // Multi-stream rebuilder seeds (concatenated frames/streams).
+    auto concat2 = [](const Result<Bytes>& s) -> std::optional<Bytes> {
+        if (!s)
+            return std::nullopt;
+        Bytes d = *s;
+        d.insert(d.end(), s->begin(), s->end());
+        return d;
+    };
+    if (auto bz2 = concat2(engine::bzip2_rebuild_kat_input()))
+        v.emplace_back("bzip2-multi", std::move(*bz2));
+    if (auto zs2 = concat2(engine::zstd_rebuild_kat_input()))
+        v.emplace_back("zstd-multi", std::move(*zs2));
+    if (auto lz2 = concat2(engine::lz4_rebuild_kat_input()))
+        v.emplace_back("lz4-multi", std::move(*lz2));
+    if (auto xz2 = concat2(engine::xz_rebuild_kat_input()))
+        v.emplace_back("xz-multi", std::move(*xz2));
+    if (auto sn2 = concat2(engine::snappy_rebuild_kat_input()))
+        v.emplace_back("snappy-multi", std::move(*sn2));
     return v;
 }
 
@@ -429,8 +738,8 @@ int main(int argc, char** argv) {
     const stdfs::path out = argv[1];
     std::error_code ec;
     // Emptied first, so seeds an earlier version wrote elsewhere do not stay.
-    for (const char* d :
-         {"index", "archive", "profile", "codec", "identify", "identify-signatures", "transform"}) {
+    for (const char* d : {"index", "archive", "profile", "codec", "identify", "identify-signatures",
+                          "transform", "extract", "cli", "gui_files"}) {
         stdfs::remove_all(out / d, ec);
         stdfs::create_directories(out / d, ec);
     }
@@ -569,8 +878,8 @@ int main(int argc, char** argv) {
     // transform: forward inputs for the parsers, and inverse inputs from
     // their outputs; one archive with a derived stream per transform.
     const auto samples = transform_samples();
-    if (samples.size() != 25) {
-        std::fprintf(stderr, "seed transform: %zu of 25 samples\n", samples.size());
+    if (samples.size() < 40) {
+        std::fprintf(stderr, "seed transform: only %zu samples generated (expected >= 40)\n", samples.size());
         ++failures;
     }
     const auto& transform_list = fuzz::transform_list();
@@ -855,6 +1164,66 @@ int main(int argc, char** argv) {
         }
         stdfs::remove_all(in, ec);
     }
+
+    // extract: archive seeds prefixed with policy mode bytes, plus a hostile-name archive.
+    {
+        std::uint8_t mode = 0;
+        for (const auto& entry : stdfs::directory_iterator(out / "archive", ec)) {
+            if (!entry.is_regular_file())
+                continue;
+            Bytes bytes;
+            if (!fs::read_whole_file(entry.path(), bytes, 1u << 20))
+                continue;
+            Bytes prefixed;
+            prefixed.reserve(1 + bytes.size());
+            prefixed.push_back(mode);
+            prefixed.insert(prefixed.end(), bytes.begin(), bytes.end());
+            put(out / "extract" / (entry.path().stem().string() + ".extract"), prefixed);
+            mode = static_cast<std::uint8_t>((mode + 17) & 0x7F);
+        }
+    }
+
+    // cli: NUL-separated argv lists exercising commands, flags, --set overrides, and limits.
+    {
+        auto put_cli = [&](const std::string& name, const std::vector<std::string>& argv) {
+            Bytes buf;
+            for (std::size_t i = 0; i < argv.size(); ++i) {
+                if (i > 0)
+                    buf.push_back(0);
+                buf.insert(buf.end(), argv[i].begin(), argv[i].end());
+            }
+            put(out / "cli" / (name + ".argv"), buf);
+        };
+        put_cli("create", {"create", "out.pkra", "in", "--profile", "Balanced", "--set", "solid.block_mib=16",
+                           "--deterministic", "--threads", "2"});
+        put_cli("extract", {"extract", "a.pkra", "--output", "out", "--existing", "resume", "--names", "map",
+                            "--collisions", "rename", "--index-limit", "16", "--chunk-ref-limit", "10000",
+                            "--kdf-memory-limit", "64"});
+        put_cli("bench", {"bench", "in", "--codec", "zstd:level=3", "--ablate", "deduplication,solid",
+                          "--repeat", "2", "--sort", "none"});
+        put_cli("rules", {"rules", "a/b.txt", "c.png", "--set", "codecs.zstd.level=9"});
+        put_cli("help", {"help", "extract"});
+        put_cli("inspect", {"inspect", "a.pkra", "--tree", "--json", "--index-limit", "8"});
+    }
+
+    // gui_files: byte 0 selects settings (0), layout (1), language.json (2), history.json (3).
+    {
+        auto put_gui = [&](const std::string& name, std::uint8_t kind, std::string_view text) {
+            Bytes b;
+            b.reserve(1 + text.size());
+            b.push_back(kind);
+            b.insert(b.end(), text.begin(), text.end());
+            put(out / "gui_files" / name, b);
+        };
+        put_gui("settings.seed", 0, settings);
+        put_gui("layout.seed", 1, layout);
+        put_gui("language.seed", 2,
+                R"json({"Create archive":"Archiv erstellen","%d of %d items (%s)":"%d von %d (%s)"})json");
+        put_gui(
+            "history.seed", 3,
+            R"json({"schema_version":1,"jobs":[{"id":1,"kind":"create","state":"done","target":"a.pkra","summary":"ok","exit_code":0}]})json");
+    }
+
     std::printf("seed corpora written to %s (%d failures)\n", out.string().c_str(), failures);
     return failures == 0 ? 0 : 1;
 }

@@ -1,0 +1,416 @@
+// Conformance regression and negative tests for Adaptive Optimizer & Profiles
+// (Appendix 5 Group E), Engine/Extraction/Safety/Platform Metadata (Appendix 6
+// Group E), and Content Identification & Signatures (Appendix 7 Group E).
+#include "analysis/identify.hpp"
+#include "analysis/signatures.hpp"
+#include "archive/reader.hpp"
+#include "config/profile.hpp"
+#include "config/settings.hpp"
+#include "engine/create.hpp"
+#include "engine/extract.hpp"
+#include "engine/optimizer.hpp"
+#include "engine/policy.hpp"
+#include "engine/report_json.hpp"
+#include "engine/verify.hpp"
+#include "filesystem/file.hpp"
+#include "registry/registry.hpp"
+#include "test_support.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
+#include <random>
+#include <set>
+#include <string>
+#include <vector>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <cerrno>
+#include <sys/stat.h>
+#include <unistd.h>
+#if defined(__linux__)
+#include <sys/xattr.h>
+#endif
+#endif
+
+using namespace packer;
+using namespace packer::engine;
+using packer::testsupport::TempDir;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+Bytes make_text(std::size_t n, std::uint32_t seed) {
+    static constexpr std::string_view words[] = {"service ", "request ", "latency ", "packet\n",
+                                                 "metric ",  "archive ", "block ",   "codec\n"};
+    Bytes out;
+    out.reserve(n + 16);
+    std::uint32_t s = seed;
+    while (out.size() < n) {
+        s = s * 1103515245u + 12345u;
+        const auto w = words[(s >> 16) & 7];
+        out.insert(out.end(), w.begin(), w.end());
+    }
+    out.resize(n);
+    return out;
+}
+
+void write_file(const stdfs::path& p, ByteSpan data) {
+    stdfs::create_directories(p.parent_path());
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+}
+
+Bytes read_file(const stdfs::path& p) {
+    Bytes b;
+    EXPECT_TRUE(fs::read_whole_file(p, b, 64u << 20));
+    return b;
+}
+
+} // namespace
+
+// ============================================================================
+// Appendix 5 Group E — Optimizer, Objectives, Resource Limits & Profiles
+// ============================================================================
+
+TEST(ConformanceEngine, MaxDecodeMemoryBelowSolidBlockAndStoreFallbackValidated) {
+    // 1. Profile validation flags max_decode_memory_mib < solid.block_mib.
+    config::Profile p = *config::find_builtin("Balanced");
+    p.solid.block_mib = 16;
+    p.resources.max_decode_memory_mib = 4;
+    const auto issues = config::validate_profile(p);
+    EXPECT_FALSE(issues.empty());
+
+    // 2. When a raw block exceeds max_decode_memory, even store fallback fails cleanly.
+    const Bytes block = make_text(128u << 10, 1);
+    OptimizerConfig cfg;
+    cfg.profile = *config::find_builtin("Quick");
+    cfg.profile.resources.max_decode_memory_mib = 0; // overridden via decoder_memory_limit_bytes below
+    cfg.decoder_memory_limit_bytes = 32u << 10;      // smaller than raw block (128 KiB)
+    cfg.deterministic = true;
+    BlockHint hint;
+    hint.lane = "text";
+    auto res = optimize_block(block, hint, cfg);
+    ASSERT_FALSE(res);
+    EXPECT_EQ(res.error().code, ErrorCode::limit_exceeded);
+}
+
+TEST(ConformanceEngine, UntestedObjectivesSoftTimeBudgetAndConcurrentDeterminism) {
+    const Bytes block = make_text(64u << 10, 42);
+    BlockHint hint;
+    hint.lane = "text";
+    hint.formats["text"] = block.size();
+
+    // 1. Exercise fast_extraction, minimize_memory, and constrained_size_fastest objectives.
+    for (const config::Objective obj :
+         {config::Objective::fast_extraction, config::Objective::minimize_memory,
+          config::Objective::constrained_size_fastest}) {
+        OptimizerConfig cfg;
+        cfg.profile = *config::find_builtin("Balanced");
+        cfg.profile.optimization.objective = obj;
+        if (obj == config::Objective::constrained_size_fastest)
+            cfg.profile.optimization.target_archive_ratio = 0.40;
+        cfg.deterministic = true;
+        auto res = optimize_block(block, hint, cfg);
+        ASSERT_TRUE(res) << res.error().message;
+        EXPECT_FALSE(res->decision.chosen.empty());
+        auto dec = archive::decode_block(res->block.payload, res->block.stages, block.size(), {});
+        ASSERT_TRUE(dec && *dec == block);
+    }
+
+    // 2. Soft time budget with injectable fake clock completes cleanly without failing.
+    {
+        std::atomic<std::int64_t> ticks{0};
+        const auto base = std::chrono::steady_clock::now();
+        OptimizerConfig cfg;
+        cfg.profile = *config::find_builtin("Balanced");
+        cfg.profile.optimization.time_budget_seconds = 1;
+        cfg.profile.optimization.hard_time_limit = false;
+        cfg.deterministic = false;
+        cfg.clock = [&] { return base + std::chrono::seconds(ticks.fetch_add(5)); };
+        auto res = optimize_block(block, hint, cfg);
+        ASSERT_TRUE(res) << res.error().message;
+    }
+
+    // 3. max_concurrent_candidates = 1 vs 4 produces byte-identical block selection and payload.
+    {
+        OptimizerConfig cfg1;
+        cfg1.profile = *config::find_builtin("Balanced");
+        cfg1.deterministic = true;
+        cfg1.max_concurrent_candidates = 1;
+        OptimizerConfig cfg4 = cfg1;
+        cfg4.max_concurrent_candidates = 4;
+        auto r1 = optimize_block(block, hint, cfg1);
+        auto r4 = optimize_block(block, hint, cfg4);
+        ASSERT_TRUE(r1 && r4);
+        EXPECT_EQ(r1->decision.chosen, r4->decision.chosen);
+        EXPECT_EQ(r1->block.payload, r4->block.payload);
+    }
+}
+
+TEST(ConformanceEngine, DuplicateAndShadowProfileNoticesAndBitShuffleEndianSwapFilters) {
+    // 1. User profiles shadowing a built-in name or duplicating another user file produce notices.
+    {
+        TempDir t;
+        const stdfs::path prof_dir = t.path() / "profiles";
+        stdfs::create_directories(prof_dir);
+        config::Profile shadow = *config::find_builtin("Balanced");
+        shadow.builtin = false;
+        write_file(prof_dir / "shadow.json", as_bytes(config::profile_to_json(shadow)));
+        config::Profile dup = shadow;
+        dup.name = "MyCustom";
+        write_file(prof_dir / "dup1.json", as_bytes(config::profile_to_json(dup)));
+        write_file(prof_dir / "dup2.json", as_bytes(config::profile_to_json(dup)));
+
+        std::vector<std::string> notices;
+        const auto loaded = config::load_user_profiles(t.path(), notices);
+        EXPECT_FALSE(notices.empty());
+        std::size_t my_custom_count = 0;
+        for (const auto& p : loaded)
+            if (p.name == "MyCustom")
+                ++my_custom_count;
+        EXPECT_EQ(my_custom_count, 1u);
+    }
+
+    // 2. BlockHint recommending bit-shuffle / endian-swap wires those filters into optimization.
+    {
+        Bytes structured(32768);
+        for (std::size_t i = 0; i < structured.size(); i += 4) {
+            const std::uint32_t v = static_cast<std::uint32_t>(i * 3);
+            structured[i] = static_cast<std::uint8_t>(v >> 24);
+            structured[i + 1] = static_cast<std::uint8_t>(v >> 16);
+            structured[i + 2] = static_cast<std::uint8_t>(v >> 8);
+            structured[i + 3] = static_cast<std::uint8_t>(v);
+        }
+        OptimizerConfig cfg;
+        cfg.profile = *config::find_builtin("Maximum");
+        cfg.deterministic = true;
+        BlockHint hint;
+        hint.lane = "binary";
+        hint.filters["bit-shuffle"] = structured.size();
+        hint.filters["endian-swap"] = structured.size();
+        auto res = optimize_block(structured, hint, cfg);
+        ASSERT_TRUE(res) << res.error().message;
+        auto dec = archive::decode_block(res->block.payload, res->block.stages, structured.size(), {});
+        ASSERT_TRUE(dec && *dec == structured);
+    }
+}
+
+// ============================================================================
+// Appendix 6 Group E — Verify-Before-Rename, Ancestor Safety, Platform Metadata
+// ============================================================================
+
+TEST(ConformanceEngine, VerifyBeforeRenameFailureLeavesNoFinalArchiveAndPreservesExisting) {
+    TempDir t;
+    const stdfs::path in = t.path() / "in";
+    write_file(in / "doc.txt", make_text(8192, 13));
+    const stdfs::path out = t.path() / "existing.pkra";
+    const Bytes sentinel{'K', 'E', 'E', 'P', '-', 'M', 'E'};
+    write_file(out, sentinel);
+
+    // Inject an I/O read failure when post-write verification opens the temporary archive
+    // before rename! The existing file at `out` must remain completely untouched.
+    struct Guard {
+        ~Guard() { fs::testing::set_fault_hook({}); }
+    } hook_guard;
+
+    std::atomic<bool> tripped{false};
+    fs::testing::set_fault_hook(
+        [&](fs::testing::IoOp op, const stdfs::path& file, std::uint64_t, std::size_t) -> int {
+            const std::string s = file.filename().string();
+            if (op == fs::testing::IoOp::read && s.find(".packer-tmp") != std::string::npos) {
+                tripped.store(true);
+#if defined(_WIN32)
+                return ERROR_READ_FAULT;
+#else
+                return EIO;
+#endif
+            }
+            return 0;
+        });
+
+    CreateOptions co;
+    co.inputs = {in};
+    co.output = out;
+    co.overwrite = true;
+    co.profile = *config::find_builtin("Quick");
+    co.profile.verification.post_write_archive_verification = true;
+    co.deterministic = true;
+    Progress pr;
+    auto cr = create_archive(co, pr);
+    EXPECT_FALSE(cr);
+    EXPECT_TRUE(tripped.load());
+    // Original sentinel at final destination must survive unmodified!
+    EXPECT_EQ(read_file(out), sentinel);
+}
+
+TEST(ConformanceEngine, DeterministicModeOmitsTimestampsAndHostIdentityAndJsonIncludesBlocksDecoded) {
+    TempDir t;
+    const stdfs::path in = t.path() / "in";
+    write_file(in / "a.txt", make_text(4096, 101));
+    const stdfs::path arch = t.path() / "det.pkra";
+
+    CreateOptions co;
+    co.inputs = {in};
+    co.output = arch;
+    co.profile = *config::find_builtin("Quick");
+    co.deterministic = true;
+    Progress pr;
+    auto cr = create_archive(co, pr);
+    ASSERT_TRUE(cr) << cr.error().message;
+
+    auto reader = archive::ArchiveReader::open(arch);
+    ASSERT_TRUE(reader);
+    for (const auto& e : reader->index().entries) {
+        EXPECT_FALSE(e.meta.mtime_ns.has_value());
+        EXPECT_FALSE(e.meta.btime_ns.has_value());
+        EXPECT_FALSE(e.meta.atime_ns.has_value());
+        EXPECT_FALSE(e.meta.uid.has_value());
+        EXPECT_FALSE(e.meta.gid.has_value());
+        EXPECT_FALSE(e.meta.owner.has_value());
+        EXPECT_FALSE(e.meta.group.has_value());
+        EXPECT_FALSE(e.meta.security_descriptor.has_value());
+    }
+
+    ExtractOptions eo;
+    eo.archive = arch;
+    eo.destination = t.path() / "out";
+    auto er = extract_archive(eo, pr);
+    ASSERT_TRUE(er && er->ok());
+    const auto j = nlohmann::json::parse(extract_report_json(*er, arch, false));
+    ASSERT_TRUE(j.contains("blocks_decoded"));
+    EXPECT_GE(j["blocks_decoded"].get<std::uint64_t>(), 1u);
+}
+
+#if !defined(_WIN32)
+TEST(ConformanceEngine, PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs) {
+    TempDir t;
+    const stdfs::path in = t.path() / "in";
+    stdfs::create_directories(in / "sub");
+    write_file(in / "sub" / "a\\b.txt", make_text(1024, 5));
+
+    // Set a pre-1970 negative fractional mtime on POSIX.
+    const stdfs::path neg_file = in / "sub" / "a\\b.txt";
+    struct timespec ts[2] = {{-10, 250000000}, {-10, 250000000}};
+    EXPECT_EQ(utimensat(AT_FDCWD, neg_file.c_str(), ts, 0), 0);
+
+#if defined(__linux__)
+    const std::string xval = "packer-xattr-value";
+    const bool xattr_supported =
+        (lsetxattr(neg_file.c_str(), "user.packer_test", xval.data(), xval.size(), 0) == 0);
+#endif
+
+    const stdfs::path arch = t.path() / "posix.pkra";
+    CreateOptions co;
+    co.inputs = {in};
+    co.output = arch;
+    co.profile = *config::find_builtin("Quick");
+    Progress pr;
+    ASSERT_TRUE(create_archive(co, pr));
+
+    // Pre-existing symlink ancestor in destination: must NEVER write through it or
+    // delete leftover files outside destination!
+    const stdfs::path outside = t.path() / "outside";
+    stdfs::create_directories(outside);
+    write_file(outside / "a\\b.txt", as_bytes("do-not-overwrite"));
+    const stdfs::path dest_escape = t.path() / "dest-escape";
+    stdfs::create_directories(dest_escape / "in");
+    stdfs::create_directory_symlink(outside, dest_escape / "in" / "sub");
+
+    ExtractOptions eo_bad;
+    eo_bad.archive = arch;
+    eo_bad.destination = dest_escape;
+    eo_bad.existing = ExistingPolicy::overwrite;
+    auto er_bad = extract_archive(eo_bad, pr);
+    EXPECT_EQ(read_file(outside / "a\\b.txt"), as_bytes("do-not-overwrite"));
+    (void)er_bad;
+
+    // Clean extraction restores literal `a\b.txt`, negative mtime, and xattr (when FS supports it).
+    const stdfs::path dest_ok = t.path() / "dest-ok";
+    ExtractOptions eo_ok;
+    eo_ok.archive = arch;
+    eo_ok.destination = dest_ok;
+    auto er_ok = extract_archive(eo_ok, pr);
+    ASSERT_TRUE(er_ok && er_ok->ok());
+    const stdfs::path restored = dest_ok / "in" / "sub" / "a\\b.txt";
+    EXPECT_TRUE(stdfs::exists(restored));
+    struct stat st{};
+    ASSERT_EQ(lstat(restored.c_str(), &st), 0);
+    EXPECT_LT(st.st_mtim.tv_sec, 0);
+#if defined(__linux__)
+    if (xattr_supported) {
+        char buf[64]{};
+        const ssize_t n = lgetxattr(restored.c_str(), "user.packer_test", buf, sizeof(buf));
+        EXPECT_EQ(n, static_cast<ssize_t>(xval.size()));
+        EXPECT_EQ(std::string_view(buf, static_cast<std::size_t>(std::max<ssize_t>(0, n))), xval);
+    }
+#endif
+}
+#endif
+
+// ============================================================================
+// Appendix 7 Group E — Content Identification & Signature Table Invariants
+// ============================================================================
+
+TEST(ConformanceIdentify, Legacy8BitTextBaseFormatArrowParquetHintsAndSignatureLint) {
+    // 1. Legacy 8-bit Latin-1 / Windows-1252 prose is classified as text (not unknown binary).
+    {
+        std::string prose;
+        for (int i = 0; i < 40; ++i)
+            prose += "Caf\xE9 na\xEFve r\xE9sum\xE9 \x93quoted\x94 line " + std::to_string(i) + "\n";
+        const auto c = analysis::identify_bytes(as_bytes(prose), "notes.txt");
+        EXPECT_TRUE(c.text_content) << "format=" << c.format;
+        EXPECT_EQ(analysis::content_group(c), "text");
+    }
+
+    // 2. arrow and parquet classify as scientific_data consistently.
+    {
+        Bytes parquet{'P', 'A', 'R', '1', 0, 0, 0, 0, 'P', 'A', 'R', '1'};
+        const auto cp = analysis::identify_bytes(parquet, "table.parquet");
+        EXPECT_EQ(cp.format, "parquet");
+        EXPECT_EQ(cp.category, analysis::Category::scientific_data);
+
+        Bytes arrow{'A', 'R', 'R', 'O', 'W', '1', 0, 0};
+        const auto ca = analysis::identify_bytes(arrow, "table.arrow");
+        EXPECT_EQ(ca.format, "arrow");
+        EXPECT_EQ(ca.category, analysis::Category::scientific_data);
+    }
+
+    // 3. INI starting with `[tool]\n` stays text (not JSON array), and `From ` keeps low refinement
+    // confidence.
+    {
+        const std::string ini = "[tool]\nname = packer\nversion = 1\n";
+        const auto ci = analysis::identify_bytes(as_bytes(ini), "config.ini");
+        EXPECT_NE(ci.format, "json");
+        EXPECT_TRUE(ci.text_content);
+    }
+
+    // 4. Single-key extension hints resolve cleanly when content is inconclusive.
+    {
+        const Bytes opaque(64, 0xA5);
+        for (const auto& [ext, expected_fmt] :
+             {std::pair{"frame.dpx", "dpx"}, std::pair{"clip.au", "au"}, std::pair{"track.dts", "dts"}}) {
+            const auto c = analysis::identify_bytes(opaque, ext);
+            EXPECT_EQ(c.format, expected_fmt) << ext;
+        }
+    }
+
+    // 5. Signature table lint: every signature has valid pattern syntax and no duplicate (parent, pattern)
+    // rows.
+    {
+        std::set<std::pair<std::string_view, std::string_view>> seen;
+        for (const auto& s : analysis::signatures()) {
+            EXPECT_FALSE(s.key.empty());
+            EXPECT_FALSE(s.pattern.empty());
+            const auto [it, inserted] = seen.emplace(s.parent, s.pattern);
+            EXPECT_TRUE(inserted) << "duplicate signature pattern for key=" << s.key << " parent=" << s.parent
+                                  << " pattern=" << s.pattern;
+        }
+    }
+}

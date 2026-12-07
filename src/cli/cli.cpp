@@ -1779,7 +1779,144 @@ bool wants_subcommand_help(const std::vector<std::string>& args) {
     return false;
 }
 
+bool command_options(const std::string& cmd, std::set<std::string>& flags, std::set<std::string>& values,
+                     bool& cancellable) {
+    flags = {"background"};
+    values.clear();
+    cancellable = false;
+    if (cmd == "version" || cmd == "--version" || cmd == "-V" || cmd == "codecs" || cmd == "transforms" ||
+        cmd == "formats" || cmd == "capabilities") {
+        flags.insert("json");
+    } else if (cmd == "notices") {
+        // No additional options.
+    } else if (cmd == "profiles") {
+        flags.insert({"json", "overwrite"});
+        values.insert("config-dir");
+    } else if (cmd == "create") {
+        cancellable = true;
+        flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "deterministic", "encrypt",
+                      "password-stdin", "no-security", "no-alt-streams", "atime", "no-verify", "explain"});
+        values.insert(
+            {"config-dir", "profile", "codec", "level", "set", "threads", "exclude", "on-unreadable"});
+    } else if (cmd == "extract") {
+        cancellable = true;
+        flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "password-stdin", "no-timestamps",
+                      "no-attributes", "no-alt-streams", "restore-security", "restore-special-bits",
+                      "continue-on-error", "dry-run", "sync", "no-space-check", "items"});
+        values.insert({"output", "existing", "names", "collisions", "links", "memory-limit", "index-limit",
+                       "chunk-ref-limit", "kdf-memory-limit", "max-output", "threads"});
+    } else if (cmd == "list") {
+        flags.insert({"json", "password-stdin"});
+        values.insert({"index-limit", "chunk-ref-limit", "kdf-memory-limit"});
+    } else if (cmd == "verify") {
+        cancellable = true;
+        flags.insert({"json", "no-names", "progress", "quiet", "password-stdin", "structure"});
+        values.insert({"threads", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
+    } else if (cmd == "inspect") {
+        flags.insert({"json", "password-stdin", "tree"});
+        values.insert({"entry", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
+    } else if (cmd == "analyze") {
+        cancellable = true;
+        flags.insert({"json", "no-names", "progress", "quiet", "no-security", "no-alt-streams", "atime",
+                      "files", "explain"});
+        values.insert({"config-dir", "profile", "codec", "level", "set", "threads", "exclude", "sample-mib"});
+    } else if (cmd == "rules") {
+        flags.insert("json");
+        values.insert({"config-dir", "profile", "codec", "level", "set", "threads"});
+    } else if (cmd == "bench") {
+        cancellable = true;
+        flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "deterministic", "settings"});
+        values.insert({"config-dir", "profile", "codec", "level", "set", "threads", "compare-profile",
+                       "ablate", "repeat", "sort", "csv", "work-dir"});
+    } else if (cmd == "selftest") {
+        cancellable = true;
+        flags.insert({"json", "progress", "quiet"});
+    } else {
+        return false;
+    }
+    return true;
+}
+
 } // namespace
+
+int fuzz_parse_args(const std::vector<std::string>& args) {
+    try {
+        const auto full_help = [] {
+            return std::vformat(kHelp, std::make_format_args(build_info::cli_name));
+        };
+        if (args.size() < 2)
+            return exit_usage;
+        const std::string& cmd = args[1];
+        if (cmd == "help" || cmd == "--help" || cmd == "-h") {
+            if (args.size() >= 3 && cmd == "help" && !args[2].starts_with('-'))
+                (void)command_help(full_help(), args[2]);
+            return exit_success;
+        }
+        if (wants_subcommand_help(args)) {
+            (void)command_help(full_help(), cmd);
+            return exit_success;
+        }
+        std::set<std::string> flags, values;
+        bool cancellable = false;
+        if (!command_options(cmd, flags, values, cancellable))
+            return exit_usage;
+        std::string error;
+        auto a = parse(args, 2, flags, values, error);
+        if (!a)
+            return exit_usage;
+        archive::ReadLimits lim;
+        if (!parse_read_limits(*a, lim, error))
+            return exit_usage;
+        if (cmd == "create" || cmd == "analyze" || cmd == "rules" || cmd == "bench") {
+            const config::Profile base = *config::find_builtin("Balanced");
+            Args base_args = *a;
+            if (cmd == "bench")
+                base_args.values.erase("codec");
+            auto prof = apply_overrides(base, base_args);
+            if (!prof)
+                return exit_usage;
+            (void)config::validate_profile(*prof);
+            if (cmd == "bench") {
+                for (const auto& spec : a->all("codec"))
+                    (void)engine::codec_candidate(*prof, spec);
+                for (const auto& item : a->all("ablate")) {
+                    for (const auto& tok : split_list(item))
+                        (void)tok;
+                }
+            }
+            if (cmd == "rules") {
+                for (const auto& p : a->positional) {
+                    engine::PolicySubject sub;
+                    sub.path = p;
+                    (void)engine::resolve_policy(*prof, sub);
+                }
+            }
+        }
+        if (auto m = a->value("memory-limit")) {
+            std::uint64_t mib = 0;
+            if (!parse_number(*m, mib))
+                return exit_usage;
+        }
+        if (auto m = a->value("max-output")) {
+            std::uint64_t mib = 0;
+            if (!parse_number(*m, mib))
+                return exit_usage;
+        }
+        if (auto m = a->value("repeat")) {
+            unsigned r = 0;
+            if (!parse_number(*m, r) || r == 0 || r > 20)
+                return exit_usage;
+        }
+        if (auto m = a->value("sample-mib")) {
+            std::uint64_t s = 0;
+            if (!parse_number(*m, s))
+                return exit_usage;
+        }
+        return exit_success;
+    } catch (...) {
+        return exit_internal;
+    }
+}
 
 int run(const std::vector<std::string>& args) {
     try {
@@ -1799,62 +1936,10 @@ int run(const std::vector<std::string>& args) {
             return exit_success;
         }
         // Per-command option sets so flags a command does not accept exit 2.
-        std::set<std::string> flags = {"background"};
-        std::set<std::string> values;
+        std::set<std::string> flags, values;
         bool cancellable = false;
-        if (cmd == "version" || cmd == "--version" || cmd == "-V" || cmd == "codecs" || cmd == "transforms" ||
-            cmd == "formats" || cmd == "capabilities") {
-            flags.insert("json");
-        } else if (cmd == "notices") {
-            // No additional options.
-        } else if (cmd == "profiles") {
-            flags.insert({"json", "overwrite"});
-            values.insert("config-dir");
-        } else if (cmd == "create") {
-            cancellable = true;
-            flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "deterministic", "encrypt",
-                          "password-stdin", "no-security", "no-alt-streams", "atime", "no-verify",
-                          "explain"});
-            values.insert(
-                {"config-dir", "profile", "codec", "level", "set", "threads", "exclude", "on-unreadable"});
-        } else if (cmd == "extract") {
-            cancellable = true;
-            flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "password-stdin",
-                          "no-timestamps", "no-attributes", "no-alt-streams", "restore-security",
-                          "restore-special-bits", "continue-on-error", "dry-run", "sync", "no-space-check",
-                          "items"});
-            values.insert({"output", "existing", "names", "collisions", "links", "memory-limit",
-                           "index-limit", "chunk-ref-limit", "kdf-memory-limit", "max-output", "threads"});
-        } else if (cmd == "list") {
-            flags.insert({"json", "password-stdin"});
-            values.insert({"index-limit", "chunk-ref-limit", "kdf-memory-limit"});
-        } else if (cmd == "verify") {
-            cancellable = true;
-            flags.insert({"json", "no-names", "progress", "quiet", "password-stdin", "structure"});
-            values.insert({"threads", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
-        } else if (cmd == "inspect") {
-            flags.insert({"json", "password-stdin", "tree"});
-            values.insert({"entry", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
-        } else if (cmd == "analyze") {
-            cancellable = true;
-            flags.insert({"json", "no-names", "progress", "quiet", "no-security", "no-alt-streams", "atime",
-                          "files", "explain"});
-            values.insert(
-                {"config-dir", "profile", "codec", "level", "set", "threads", "exclude", "sample-mib"});
-        } else if (cmd == "rules") {
-            flags.insert("json");
-            values.insert({"config-dir", "profile", "codec", "level", "set", "threads"});
-        } else if (cmd == "bench") {
-            cancellable = true;
-            flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "deterministic", "settings"});
-            values.insert({"config-dir", "profile", "codec", "level", "set", "threads", "compare-profile",
-                           "ablate", "repeat", "sort", "csv", "work-dir"});
-        } else if (cmd == "selftest") {
-            cancellable = true;
-            flags.insert({"json", "progress", "quiet"});
-        } else {
+        if (!command_options(cmd, flags, values, cancellable))
             return usage_error("unknown command '" + cmd + "'");
-        }
         std::string error;
         auto a = parse(args, 2, flags, values, error);
         if (!a)

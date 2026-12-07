@@ -14,9 +14,9 @@ on:
         default: '300'
         type: string
       targets:
-        description: 'Comma-separated targets (index,archive,profile,codec,identify,transform)'
+        description: 'Comma-separated targets (index,archive,profile,codec,identify,transform,extract,cli,gui_files)'
         required: false
-        default: 'index,archive,profile,codec,identify,transform'
+        default: 'index,archive,profile,codec,identify,transform,extract,cli,gui_files'
         type: string
 concurrency:
   group: fuzz-${{ github.ref }}
@@ -45,7 +45,7 @@ jobs:
         shell: pwsh
         env:
           FUZZ_SECONDS: ${{ inputs.seconds_per_target || '300' }}
-          FUZZ_TARGETS: ${{ inputs.targets || 'index,archive,profile,codec,identify,transform' }}
+          FUZZ_TARGETS: ${{ inputs.targets || 'index,archive,profile,codec,identify,transform,extract,cli,gui_files' }}
         run: >
           ./scripts/fuzz.ps1
           -SecondsPerTarget ([int]$env:FUZZ_SECONDS)
@@ -86,7 +86,7 @@ jobs:
       - name: Run Linux libFuzzer + ASan campaign and minimize persistent corpus
         env:
           FUZZ_SECONDS: ${{ inputs.seconds_per_target || '300' }}
-          FUZZ_TARGETS: ${{ inputs.targets || 'index,archive,profile,codec,identify,transform' }}
+          FUZZ_TARGETS: ${{ inputs.targets || 'index,archive,profile,codec,identify,transform,extract,cli,gui_files' }}
         run: |
           set -euo pipefail
           mkdir -p fuzz-artifacts-linux build/linux-fuzz/corpus-persist

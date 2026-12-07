@@ -51,6 +51,9 @@ packer_add_test_executable(packer_unit_tests fast
   unit/test_selftest.cpp
   unit/test_registry.cpp
   unit/test_version.cpp
+  unit/test_conformance_format.cpp
+  unit/test_conformance_transforms.cpp
+  unit/test_conformance_engine.cpp
 )
 # Format samples shared with the identification fuzz seeds.
 target_include_directories(packer_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/fuzz")
@@ -346,6 +349,28 @@ packer_cli_test(AnalyzeJson 0
   REGEX "\"guarantee\": false.*\"records\"")
 packer_cli_test(AnalyzeRejectsBadSampleBudget 2
   ARGS analyze "${CMAKE_CURRENT_SOURCE_DIR}/data" --sample-mib lots --config-dir ${_cfg} REGEX "sample-mib")
+packer_cli_test(OptionScopingRejectsForeignFlag 2
+  ARGS version --deterministic REGEX "unknown option")
+packer_cli_test(FormatsListsBasisAndCount 0
+  ARGS formats REGEX "detector.*signature.*1979 formats")
+packer_cli_test(ReaderLimitsAcceptedOnInspect 0
+  ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --index-limit 16 --chunk-ref-limit 100000 --kdf-memory-limit 64 --json
+  REGEX "\"decodable\": true" FIXTURE fuzz_seeds)
+packer_cli_test(ReaderLimitsRejectZeroIndexLimit 2
+  ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --index-limit 0
+  REGEX "index-limit" FIXTURE fuzz_seeds)
+packer_cli_test(ExtractMaxOutputZeroIsUsage 2
+  ARGS extract "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --output "${CMAKE_CURRENT_BINARY_DIR}/cli-maxout"
+       --dry-run --max-output 0
+  REGEX "max-output" FIXTURE fuzz_seeds)
+packer_cli_test(ExtractDryRunFlagsAccepted 1
+  ARGS extract "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --output "${CMAKE_CURRENT_BINARY_DIR}/cli-dryrun"
+       --dry-run --no-space-check --max-output 10 --collisions rename --no-timestamps --no-attributes --no-alt-streams --sync
+  REGEX "bytes would be written.*dry run for" FIXTURE fuzz_seeds)
+packer_cli_test(CreateExplainNoVerifyExcludeAtime 0
+  ARGS create "${CMAKE_CURRENT_BINARY_DIR}/cli-explain.pkra" "${CMAKE_CURRENT_SOURCE_DIR}/data/profiles"
+       --profile Quick --overwrite --deterministic --no-verify --explain --exclude "invalid.json" --atime --on-unreadable abort --quiet
+  REGEX "created .*cli-explain\\.pkra")
 
 # ---- Whole-archive round trips through the CLI --------
 add_executable(packer_testtool tools/testtool.cpp)

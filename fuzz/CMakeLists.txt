@@ -4,7 +4,7 @@
 #    fuzz_<name>, driven by scripts/fuzz.ps1 for the minimum campaign.
 #  - PACKER_BUILD_TESTS: <name> replay drivers that run the seed corpus plus
 #    deterministic mutations as part of the full test tier.
-set(PACKER_FUZZ_TARGETS index archive profile codec identify transform)
+set(PACKER_FUZZ_TARGETS index archive profile codec identify transform extract cli gui_files)
 
 add_executable(packer_fuzz_seedgen seedgen.cpp)
 target_link_libraries(packer_fuzz_seedgen PRIVATE packer_engine)
@@ -19,6 +19,11 @@ if(PACKER_BUILD_FUZZERS)
   foreach(t ${PACKER_FUZZ_TARGETS})
     add_executable(fuzz_${t} fuzz_${t}.cpp)
     target_link_libraries(fuzz_${t} PRIVATE packer_engine)
+    if(t STREQUAL "cli")
+      target_link_libraries(fuzz_${t} PRIVATE packer_cli_lib)
+    elseif(t STREQUAL "gui_files")
+      target_link_libraries(fuzz_${t} PRIVATE packer_gui_model)
+    endif()
     if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
       target_compile_options(fuzz_${t} PRIVATE /fsanitize=fuzzer)
       target_link_options(fuzz_${t} PRIVATE /fsanitize=fuzzer)
@@ -35,14 +40,18 @@ if(PACKER_BUILD_TESTS)
   foreach(t ${PACKER_FUZZ_TARGETS})
     add_executable(packer_fuzz_${t}_replay fuzz_${t}.cpp replay_main.cpp)
     target_link_libraries(packer_fuzz_${t}_replay PRIVATE packer_engine)
+    if(t STREQUAL "cli")
+      target_link_libraries(packer_fuzz_${t}_replay PRIVATE packer_cli_lib)
+    elseif(t STREQUAL "gui_files")
+      target_link_libraries(packer_fuzz_${t}_replay PRIVATE packer_gui_model)
+    endif()
     # Committed crash reproducers live in fuzz/regressions/<target>/.
-    # The archive target does file I/O per execution, and the codec and
-    # transform targets decode up to 1 MiB per execution, so they get fewer
-    # mutations.
+    # The archive, extract, codec, and transform targets do file I/O or decode
+    # up to 1 MiB per execution, so they get fewer mutations.
     set(_mutations 2000)
-    if(t STREQUAL "archive" OR t STREQUAL "codec")
+    if(t STREQUAL "archive" OR t STREQUAL "codec" OR t STREQUAL "gui_files")
       set(_mutations 500)
-    elseif(t STREQUAL "transform")
+    elseif(t STREQUAL "transform" OR t STREQUAL "extract")
       set(_mutations 150)
     endif()
     if(NOT PACKER_SANITIZER STREQUAL "none")

@@ -21,4 +21,9 @@ enum ExitCode : int {
 
 int run(const std::vector<std::string>& args);
 
+// Side-effect-free parser/validator entry point for fuzzing (no stdout/stderr,
+// no disk I/O, no signal handlers). Exercises command routing, per-command
+// option sets, --set overrides, codec/ablation/policy specs, and read limits.
+int fuzz_parse_args(const std::vector<std::string>& args);
+
 } // namespace packer::cli

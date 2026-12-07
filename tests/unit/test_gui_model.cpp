@@ -9,6 +9,7 @@
 #include "engine/content_map.hpp"
 #include "engine/selftest.hpp"
 #include "engine/verify.hpp"
+#include "gui/i18n.hpp"
 #include "gui/model.hpp"
 #include "test_support.hpp"
 #include "transforms/transforms.hpp"
@@ -1815,4 +1816,82 @@ TEST(GuiModel, AboutInfoExposesProjectVersionAndNotices) {
     TempDir t;
     Model m(t / "cfg");
     EXPECT_TRUE(has_message(m, std::string("Packer ") + PACKER_EXPECTED_VERSION + " started", Level::info));
+}
+
+TEST(GuiModel, TranslationsSurviveTemporaryKeysAndRejectInvalidPrintf) {
+    TempDir t;
+    const stdfs::path cat = t / "language.json";
+    {
+        std::ofstream f(cat, std::ios::binary | std::ios::trunc);
+        f << R"json({
+            "Create archive": "Archiv erstellen",
+            "%d of %d items (%s)": "%d von %d Eintraegen (%s)",
+            "Progress %d%%": "Fortschritt %s%n"
+        })json";
+    }
+    struct Guard {
+        ~Guard() { clear_catalog(); }
+    } reset_guard;
+    ASSERT_TRUE(load_catalog(cat));
+
+    // Translated strings survive lookups with temporary std::string buffers (no pointer dangling).
+    const std::string key1 = "Create archive";
+    EXPECT_STREQ(T(key1.c_str()), "Archiv erstellen");
+    const std::string key2 = "%d of %d items (%s)";
+    EXPECT_STREQ(T(key2.c_str()), "%d von %d Eintraegen (%s)");
+    // Entry with mismatched/dangerous printf conversion specifiers (%s%n vs %d%%) must be rejected!
+    EXPECT_STREQ(T("Progress %d%%"), "Progress %d%%");
+}
+
+TEST(GuiModel, SampleProcessUsageThemeContrastAndDisplayScale) {
+    const ProcessUsage u = sample_process_usage();
+    EXPECT_GT(u.resident_bytes, 0u);
+    EXPECT_GE(u.cpu_percent, 0.0);
+
+    // All three themes must achieve WCAG 2.1 AA contrast >= 4.5:1 for all semantic status colours.
+    for (const char* theme : {"dark", "light", "high_contrast"}) {
+        const ThemePalette p = theme_palette(theme);
+        EXPECT_GE(wcag_contrast(p.success, p.window_bg), 4.5) << theme;
+        EXPECT_GE(wcag_contrast(p.warning, p.window_bg), 4.5) << theme;
+        EXPECT_GE(wcag_contrast(p.error, p.window_bg), 4.5) << theme;
+        EXPECT_GE(wcag_contrast(p.info, p.window_bg), 4.5) << theme;
+        EXPECT_GE(wcag_contrast(p.muted, p.window_bg), 4.5) << theme;
+    }
+
+    EXPECT_GE(compute_display_scale(0.0f), 0.5f);
+    EXPECT_LE(compute_display_scale(100.0f), 4.0f);
+    EXPECT_FLOAT_EQ(compute_display_scale(1.5f), 1.5f);
+}
+
+TEST(GuiModel, HistoryJsonBoundsAndMalformedRecoveryAndExtractSettings) {
+    TempDir t;
+    // Malformed history.json must not crash Model construction.
+    stdfs::create_directories(t / "bad");
+    {
+        std::ofstream f(t / "bad/history.json", std::ios::binary | std::ios::trunc);
+        f << "{not valid json [[[";
+    }
+    {
+        Model m(t / "bad");
+        EXPECT_TRUE(m.jobs().empty());
+    }
+
+    // Extraction settings from config::Settings propagate into Model::extract_options.
+    {
+        Model m(t / "cfg");
+        auto s = m.settings();
+        s.extraction.restore_timestamps = false;
+        s.extraction.restore_attributes = false;
+        s.extraction.restore_alt_streams = false;
+        s.extraction.restore_links = true;
+        s.extraction.overwrite = "overwrite";
+        m.update_settings(s);
+
+        Model m2(t / "cfg");
+        EXPECT_FALSE(m2.extract_options.metadata.timestamps);
+        EXPECT_FALSE(m2.extract_options.metadata.attributes);
+        EXPECT_FALSE(m2.extract_options.alt_streams);
+        EXPECT_EQ(m2.extract_options.links, engine::LinkPolicy::restore);
+        EXPECT_EQ(m2.extract_options.existing, engine::ExistingPolicy::overwrite);
+    }
 }

@@ -120,8 +120,8 @@ private:
 // Suffix of temporary files: "<final name>.<12 hex digits>.packer-tmp".
 inline constexpr std::string_view kTempMarker = ".packer-tmp";
 
-// A temporary file a killed earlier run left next to an output (Section
-// 31.7, crash recovery): removed, or kept with the reason.
+// A temporary file a killed earlier run left next to an output (crash
+// recovery): removed, or kept with the reason.
 struct Leftover {
     std::filesystem::path path;
     bool removed = false;

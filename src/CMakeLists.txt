@@ -85,9 +85,12 @@ target_include_directories(packer_engine PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(packer_engine PUBLIC packer::options PRIVATE packer_zstd packer_lz4 packer_libdeflate packer_snappy packer_brotli packer_lzma packer_bzip2 packer_libbsc packer_ppmd packer_lzma_filters packer_lzma_enc packer_libsodium packer_zlib packer_brunsli packer_zpaq packer_zopfli packer_lzfse packer_kanzi packer_flac packer_charls packer_webp packer_jxl packer_blake3 packer_xxhash packer_json)
 
-add_executable(packer_cli cli/main.cpp cli/cli.cpp cli/password.cpp)
+add_library(packer_cli_lib STATIC cli/cli.cpp cli/password.cpp)
+target_link_libraries(packer_cli_lib PUBLIC packer_engine PRIVATE packer_json)
+
+add_executable(packer_cli cli/main.cpp)
 set_target_properties(packer_cli PROPERTIES OUTPUT_NAME "${PACKER_CLI_NAME}")
-target_link_libraries(packer_cli PRIVATE packer_engine packer_json)
+target_link_libraries(packer_cli PRIVATE packer_cli_lib)
 packer_configure_executable(packer_cli)
 
 # Coverage-instrumented fuzz builds only produce libFuzzer executables; other
@@ -96,17 +99,18 @@ if(PACKER_SANITIZER STREQUAL "fuzzer")
   set_target_properties(packer_cli PROPERTIES EXCLUDE_FROM_ALL ON)
 endif()
 
-# Desktop GUI: the application model is a separate library so it
-# can be unit-tested without a window; rendering links SDL3 + Dear ImGui.
-if(PACKER_BUILD_GUI)
-  add_library(packer_gui_model STATIC gui/model.cpp gui/i18n.cpp gui/diagnostic_log.cpp)
-  target_link_libraries(packer_gui_model PUBLIC packer_engine PRIVATE packer_json)
+# Desktop GUI model: pure C++ library (no SDL3/Dear ImGui) shared by packer-gui,
+# GUI model unit tests, and the gui_files fuzz target.
+add_library(packer_gui_model STATIC gui/model.cpp gui/i18n.cpp gui/diagnostic_log.cpp)
+target_link_libraries(packer_gui_model PUBLIC packer_engine PRIVATE packer_json)
 
+# Desktop GUI: rendering links SDL3 + Dear ImGui.
+if(PACKER_BUILD_GUI)
   add_executable(packer_gui WIN32 gui/main.cpp gui/views.cpp gui/platform.cpp)
   set_target_properties(packer_gui PROPERTIES OUTPUT_NAME "${PACKER_GUI_NAME}")
   target_link_libraries(packer_gui PRIVATE packer_gui_model packer_imgui)
   packer_configure_executable(packer_gui)
   if(PACKER_SANITIZER STREQUAL "fuzzer")
-    set_target_properties(packer_gui packer_gui_model PROPERTIES EXCLUDE_FROM_ALL ON)
+    set_target_properties(packer_gui PROPERTIES EXCLUDE_FROM_ALL ON)
   endif()
 endif()

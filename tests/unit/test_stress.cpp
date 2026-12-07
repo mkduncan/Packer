@@ -6,6 +6,7 @@
 #include "config/profile.hpp"
 #include "engine/create.hpp"
 #include "engine/extract.hpp"
+#include "engine/selftest.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
 #include "test_support.hpp"
@@ -79,6 +80,18 @@ TEST(Stress, ConcurrentJobsOnManyThreadsAgreeWithOneThread) {
         }
         files.emplace_back(std::format("in/d{}/f{:02}.dat", f % 4, f), s);
         put(t.path() / files.back().first, s);
+    }
+    // Also exercise concurrent decomposition (deflate-rebuild, bzip2-rebuild, zstd-rebuild)
+    // alongside raw files under multi-threaded stress and TSan.
+    if (auto gz = deflate_rebuild_kat_input()) {
+        std::string gs(gz->begin(), gz->end());
+        files.emplace_back("in/containers/sample.gz", gs);
+        put(t.path() / files.back().first, gs);
+    }
+    if (auto zs = zstd_rebuild_kat_input()) {
+        std::string zss(zs->begin(), zs->end());
+        files.emplace_back("in/containers/sample.zst", zss);
+        put(t.path() / files.back().first, zss);
     }
     const auto in = t.path() / "in";
     ASSERT_TRUE(create(in, t.path() / "ref.pkra", 1));
