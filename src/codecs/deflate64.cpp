@@ -186,7 +186,7 @@ int decode_symbol(BitReader& br, const Huffman& h) {
         const int count = h.count[len];
         if (code - count < first) {
             br.drop(len);
-            return h.symbol[static_cast<std::size_t>(index + (code - first))];
+            return h.symbol[static_cast<std::size_t>(index) + static_cast<std::size_t>(code - first)];
         }
         index += count;
         first = (first + count) << 1;

@@ -1802,11 +1802,13 @@ void resources_panel(Model& m, UiState& ui) {
     ImGui::EndDisabled();
 
     ImGui::SeparatorText(T("Objective and priorities"));
-    const char* cur = config::objective_name(t.optimization.objective).data();
-    if (ImGui::BeginCombo(T("Objective"), cur)) {
-        for (const auto o : config::kAllObjectives)
-            if (ImGui::Selectable(config::objective_name(o).data(), o == t.optimization.objective))
+    const std::string cur(config::objective_name(t.optimization.objective));
+    if (ImGui::BeginCombo(T("Objective"), cur.c_str())) {
+        for (const auto o : config::kAllObjectives) {
+            const std::string label(config::objective_name(o));
+            if (ImGui::Selectable(label.c_str(), o == t.optimization.objective))
                 t.optimization.objective = o;
+        }
         ImGui::EndCombo();
     }
     {

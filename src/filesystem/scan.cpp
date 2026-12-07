@@ -140,9 +140,11 @@ Result<std::string> read_link_target(const std::filesystem::path& p, DWORD tag) 
         len = rb->mount.substitute_length;
     }
     const std::size_t header = static_cast<std::size_t>(reinterpret_cast<const std::uint8_t*>(base) - buf);
-    if (header + off + len > got)
+    if (header + off + len > got || (off % sizeof(WCHAR)) != 0 || (len % sizeof(WCHAR)) != 0)
         return make_error(ErrorCode::corrupt, "malformed reparse data");
-    return unicode::wide_to_wtf8(std::wstring_view(base + off / sizeof(WCHAR), len / sizeof(WCHAR)));
+    const std::size_t off_chars = static_cast<std::size_t>(off) / sizeof(WCHAR);
+    const std::size_t len_chars = static_cast<std::size_t>(len) / sizeof(WCHAR);
+    return unicode::wide_to_wtf8(std::wstring_view(base + off_chars, len_chars));
 }
 
 std::optional<Bytes> read_security(const std::filesystem::path& p) {

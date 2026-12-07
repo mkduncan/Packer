@@ -184,7 +184,8 @@ const Programs& reference_programs(std::int64_t level, int a) {
     int args[9] = {0};
     const std::string config = libzpaq::makeConfig(method.c_str(), args);
     libzpaq::ZPAQL hz, pz;
-    libzpaq::Compiler(config.c_str(), args, hz, pz, nullptr);
+    const libzpaq::Compiler compiler(config.c_str(), args, hz, pz, nullptr);
+    (void)compiler;
     Programs p;
     BytesWriter h, pp;
     if (!hz.write(&h, false))

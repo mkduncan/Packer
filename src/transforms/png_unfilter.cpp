@@ -451,6 +451,8 @@ public:
                     return std::optional<TransformOutput>{};
                 filters.push_back(static_cast<std::uint8_t>(t));
                 ++counts[static_cast<std::size_t>(t)];
+                if (rb == 0)
+                    continue;
                 std::uint8_t* cur = pixels.data() + op;
                 const std::uint8_t* prev = y ? cur - rb : nullptr;
                 for (std::size_t x = 0; x < rb; ++x) {

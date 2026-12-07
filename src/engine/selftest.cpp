@@ -1120,8 +1120,11 @@ Result<std::string> generate_transform_known_answers(ByteSpan jpeg) {
         TransformContext tc;
         tc.hint = hint;
         PACKER_TRY_ASSIGN(const auto fwd, e->transform->forward(original, tc));
+        if (!fwd)
+            return make_error(ErrorCode::internal,
+                              std::string(key) + " did not apply to its known-answer input");
         const std::vector<Bytes> computed = computed_parts(key);
-        bool ok = fwd && fwd->parts.size() > computed.size() && fwd->parts.size() - computed.size() <= 4;
+        bool ok = fwd->parts.size() > computed.size() && fwd->parts.size() - computed.size() <= 4;
         const std::size_t stored = ok ? fwd->parts.size() - computed.size() : 0;
         for (std::size_t i = 0; ok && i < computed.size(); ++i)
             ok = fwd->parts[stored + i] == computed[i];
