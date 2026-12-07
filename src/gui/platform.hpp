@@ -2,6 +2,8 @@
 // opening a folder in the system file manager, and process resource usage.
 #pragma once
 
+#include "gui/model.hpp"
+
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -35,13 +37,6 @@ public:
 private:
     SDL_Window* window_;
 };
-
-struct ProcessUsage {
-    std::uint64_t resident_bytes = 0;
-    double cpu_percent = 0; // of all logical processors, since the previous sample
-};
-// Samples process memory and CPU use; call at most a few times per second.
-ProcessUsage sample_process_usage();
 
 std::filesystem::path path_from_utf8(const char* s);
 std::string utf8_from_path(const std::filesystem::path& p);

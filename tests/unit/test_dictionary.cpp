@@ -10,6 +10,7 @@
 #include "engine/extract.hpp"
 #include "engine/inspect.hpp"
 #include "engine/verify.hpp"
+#include "test_support.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -30,22 +31,7 @@ Bytes read_file(const stdfs::path& p) {
     return Bytes(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
 
-class TempDir {
-public:
-    TempDir() {
-        std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-dict-" + std::to_string(rd()) + std::to_string(rd()));
-        stdfs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        stdfs::remove_all(path_, ec);
-    }
-    stdfs::path operator/(const char* s) const { return path_ / s; }
-
-private:
-    stdfs::path path_;
-};
+using packer::testsupport::TempDir;
 
 void put(const stdfs::path& p, const std::string& s) {
     stdfs::create_directories(p.parent_path());

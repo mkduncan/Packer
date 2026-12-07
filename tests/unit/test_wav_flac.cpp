@@ -9,6 +9,7 @@
 #include "engine/extract.hpp"
 #include "registry/method_ids.hpp"
 #include "registry/registry.hpp"
+#include "test_support.hpp"
 #include "transforms/transforms.hpp"
 
 #include <FLAC/stream_decoder.h>
@@ -270,22 +271,7 @@ void write_file(const stdfs::path& p, ByteSpan b) {
     f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
 }
 
-class TempDir {
-public:
-    TempDir() {
-        std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-wav-" + std::to_string(rd()) + std::to_string(rd()));
-        stdfs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        stdfs::remove_all(path_, ec);
-    }
-    stdfs::path operator/(const char* s) const { return path_ / s; }
-
-private:
-    stdfs::path path_;
-};
+using packer::testsupport::TempDir;
 
 } // namespace
 

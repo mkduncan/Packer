@@ -10,6 +10,7 @@
 #include "engine/extract.hpp"
 #include "registry/method_ids.hpp"
 #include "registry/registry.hpp"
+#include "test_support.hpp"
 #include "transforms/transforms.hpp"
 
 #include <filesystem>
@@ -77,22 +78,7 @@ Bytes brunsli_header(std::uint64_t w, std::uint64_t h, std::uint64_t version_com
     return b;
 }
 
-class TempDir {
-public:
-    TempDir() {
-        std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-jpeg-" + std::to_string(rd()) + std::to_string(rd()));
-        stdfs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        stdfs::remove_all(path_, ec);
-    }
-    stdfs::path operator/(const char* s) const { return path_ / s; }
-
-private:
-    stdfs::path path_;
-};
+using packer::testsupport::TempDir;
 
 } // namespace
 

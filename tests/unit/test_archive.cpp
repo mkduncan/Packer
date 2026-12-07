@@ -5,6 +5,7 @@
 #include "codecs/codecs.hpp"
 #include "filesystem/file.hpp"
 #include "registry/method_ids.hpp"
+#include "test_support.hpp"
 
 #include <filesystem>
 #include <gtest/gtest.h>
@@ -16,22 +17,7 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-class TempDir {
-public:
-    TempDir() {
-        std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-test-" + std::to_string(rd()) + std::to_string(rd()));
-        stdfs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        stdfs::remove_all(path_, ec);
-    }
-    const stdfs::path& path() const { return path_; }
-
-private:
-    stdfs::path path_;
-};
+using packer::testsupport::TempDir;
 
 Bytes pattern(std::size_t n, std::uint32_t seed) {
     Bytes b(n);

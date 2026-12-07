@@ -62,7 +62,8 @@ TEST(Leaks, RepeatedJobsLeaveNoAllocationBehind) {
     put(t / "in/copy/a.bin", get(t / "in/a.bin")); // whole-file deduplication
     stdfs::copy_file(stdfs::path(PACKER_TEST_SOURCE_DIR) / "tests/data/jpeg/progressive.jpg",
                      t / "in/photo.jpg");
-    round(t); // warm-up
+    round(t); // warm-up 1: populate lazy registries, caches, and CRT state
+    round(t); // warm-up 2: settle into steady state
     _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
     _CrtMemState before{}, after{}, diff{};
@@ -74,12 +75,13 @@ TEST(Leaks, RepeatedJobsLeaveNoAllocationBehind) {
                                static_cast<std::ptrdiff_t>(before.lCounts[_NORMAL_BLOCK]);
     const auto leaked_bytes = static_cast<std::ptrdiff_t>(after.lSizes[_NORMAL_BLOCK]) -
                               static_cast<std::ptrdiff_t>(before.lSizes[_NORMAL_BLOCK]);
-    if ((leaked_blocks > 0 || leaked_bytes > 0) && _CrtMemDifference(&diff, &before, &after)) {
+    if ((leaked_blocks != 0 || leaked_bytes != 0) && _CrtMemDifference(&diff, &before, &after)) {
         _CrtMemDumpStatistics(&diff);
         _CrtMemDumpAllObjectsSince(&before);
     }
     RecordProperty("leaked_blocks", static_cast<int>(leaked_blocks));
     RecordProperty("leaked_bytes", static_cast<int>(leaked_bytes));
-    EXPECT_LE(leaked_blocks, 0) << "allocations left behind by 3 rounds of jobs";
-    EXPECT_LE(leaked_bytes, 0);
+    // Exact zero check so a negative fluctuation cannot mask a genuine leak.
+    EXPECT_EQ(leaked_blocks, 0) << "allocations left behind by 3 rounds of jobs";
+    EXPECT_EQ(leaked_bytes, 0);
 }

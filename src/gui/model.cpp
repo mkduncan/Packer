@@ -4,6 +4,7 @@
 #include "archive/reader.hpp"
 #include "core/build_info.hpp"
 #include "core/notices.hpp"
+#include "core/system_info.hpp"
 #include "core/unicode.hpp"
 #include "engine/policy.hpp"
 #include "engine/report_json.hpp"
@@ -13,11 +14,13 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <set>
 #include <unordered_map>
 
 #if defined(_WIN32)
@@ -211,6 +214,18 @@ Model::Model(std::filesystem::path config_dir, std::function<void()> wake)
     if (std::none_of(profiles_.begin(), profiles_.end(), [&](const auto& p) { return p.name == name; }))
         name = "Balanced";
     select_profile(std::move(name));
+    if (settings_.extraction.overwrite == "skip")
+        extract_options.existing = engine::ExistingPolicy::skip;
+    else if (settings_.extraction.overwrite == "overwrite")
+        extract_options.existing = engine::ExistingPolicy::overwrite;
+    else if (settings_.extraction.overwrite == "rename") {
+        extract_options.existing = engine::ExistingPolicy::fail;
+        extract_options.collisions = engine::CollisionPolicy::rename;
+    } else {
+        extract_options.existing = engine::ExistingPolicy::fail;
+    }
+    extract_options.links =
+        settings_.extraction.restore_links ? engine::LinkPolicy::restore : engine::LinkPolicy::skip;
     extract_options.metadata.timestamps = settings_.extraction.restore_timestamps;
     extract_options.metadata.attributes = settings_.extraction.restore_attributes;
     extract_options.metadata.security = settings_.extraction.restore_security;
@@ -472,7 +487,7 @@ std::vector<std::string> transform_keys() {
 
 const std::vector<TransformCategory>& transform_categories() {
     static const std::vector<TransformCategory> c = {
-        {"Precomp-based precompression",
+        {"Compressed-stream rebuilders",
          {"deflate-rebuild", "bzip2-rebuild", "zstd-rebuild", "lz4-rebuild", "xz-rebuild", "brotli-rebuild",
           "snappy-rebuild", "lzma-rebuild", "webp-rebuild", "jxl-rebuild"},
          ""},
@@ -941,9 +956,10 @@ bool Model::start_create(bool overwrite_confirmed) {
     std::error_code ec;
     auto writes = std::filesystem::absolute(output, ec).lexically_normal();
     std::string profile = o.profile.name + (codec.empty() ? "" : " (codec " + codec + ")");
-    enqueue(
-        JobKind::create, "Create " + display_of(output), std::move(profile),
-        [o = std::move(o), pw](engine::Progress& pr, std::stop_token st) {
+    const std::string title = "Create " + display_of(output);
+    auto make_create_work = [](engine::CreateOptions opts,
+                               std::shared_ptr<const archive::SecretBytes> secret_pw) -> Work {
+        return [o = std::move(opts), pw = std::move(secret_pw)](engine::Progress& pr, std::stop_token st) {
             auto r = engine::create_archive(o, pr, st);
             JobOutcome out;
             if (!r) {
@@ -966,8 +982,25 @@ bool Model::start_create(bool overwrite_confirmed) {
                 m.last_create_ = r;
             };
             return out;
-        },
-        {}, false, std::move(writes));
+        };
+    };
+    SecretRetry retry_factory;
+    std::filesystem::path retry_target;
+    if (pw) {
+        engine::CreateOptions retry_opts = o;
+        retry_opts.encryption.reset(); // never retain any pointer to SecretBytes across runs
+        retry_target = o.output;
+        retry_factory = [retry_opts = std::move(retry_opts), title, profile, writes,
+                         make_create_work](Model& m, std::shared_ptr<const archive::SecretBytes> fresh_pw) {
+            engine::CreateOptions run_opts = retry_opts;
+            run_opts.encryption = archive::EncryptOptions{fresh_pw->view()};
+            m.enqueue(JobKind::create, title, profile, make_create_work(std::move(run_opts), fresh_pw), {},
+                      false, writes, true, {}, retry_opts.output);
+        };
+    }
+    const bool is_secret = static_cast<bool>(pw);
+    enqueue(JobKind::create, title, std::move(profile), make_create_work(std::move(o), std::move(pw)), {},
+            false, std::move(writes), is_secret, std::move(retry_factory), std::move(retry_target));
     return true;
 }
 
@@ -1396,16 +1429,23 @@ void Model::submit_archive_password() {
     auto pw = archive::SecretBytes::copy(archive_password_input.view());
     archive_password_input.clear();
     const auto path = std::exchange(password_wanted_, {});
+    auto action = std::exchange(pending_password_action_, {});
     if (!pw) {
         message(Level::error, pw.error().message);
         return;
     }
-    open_archive(path, std::make_shared<const archive::SecretBytes>(std::move(*pw)));
+    auto secret = std::make_shared<const archive::SecretBytes>(std::move(*pw));
+    if (action) {
+        action(*this, std::move(secret));
+        return;
+    }
+    open_archive(path, std::move(secret));
 }
 
 void Model::cancel_archive_password() {
     archive_password_input.clear();
     password_wanted_.clear();
+    pending_password_action_ = {};
 }
 
 void Model::open_archive(const std::filesystem::path& path,
@@ -1615,7 +1655,8 @@ Status Model::export_extract_report(const std::filesystem::path& file) const {
 // -------------------------------------------------------------------- jobs
 
 std::uint64_t Model::enqueue(JobKind kind, std::string title, std::string profile, Work work, Work resume,
-                             bool interactive, std::filesystem::path writes) {
+                             bool interactive, std::filesystem::path writes, bool secret,
+                             SecretRetry secret_retry, std::filesystem::path secret_target) {
     if (!interactive && static_cast<std::size_t>(std::count_if(jobs_.begin(), jobs_.end(), [](const auto& x) {
                             return !x->interactive;
                         })) >= kMaxJobs) {
@@ -1632,6 +1673,9 @@ std::uint64_t Model::enqueue(JobKind kind, std::string title, std::string profil
     j->info.queued_at = unix_now();
     j->work = std::move(work);
     j->resume = std::move(resume);
+    j->secret = secret;
+    j->secret_retry = std::move(secret_retry);
+    j->secret_target = std::move(secret_target);
     j->interactive = interactive;
     j->writes = std::move(writes);
     Job& job = *j;
@@ -1745,15 +1789,27 @@ void Model::finish(std::uint64_t id, JobOutcome outcome) {
 }
 
 void Model::record(Job& j) {
-    j.info.retryable = static_cast<bool>(j.work);
-    j.info.resumable = j.resume && j.info.started_at != 0 &&
-                       (j.info.state == JobState::cancelled || j.info.state == JobState::failed);
-    again_[j.info.id] = {std::move(j.work), std::move(j.resume)};
+    if (j.secret) {
+        // Release the password-holding closures immediately so no SecretBytes
+        // copy remains reachable after the job ends; Retry prompts again.
+        j.work = {};
+        j.resume = {};
+        j.info.retryable = static_cast<bool>(j.secret_retry);
+        j.info.resumable = false;
+        if (j.secret_retry)
+            again_secret_[j.info.id] = {std::move(j.secret_target), std::move(j.secret_retry)};
+    } else {
+        j.info.retryable = static_cast<bool>(j.work);
+        j.info.resumable = j.resume && j.info.started_at != 0 &&
+                           (j.info.state == JobState::cancelled || j.info.state == JobState::failed);
+        again_[j.info.id] = {std::move(j.work), std::move(j.resume)};
+    }
     history_.push_back(j.info);
     while (history_.size() > kHistoryLimit) {
         std::error_code ec;
         std::filesystem::remove(report_file(config_dir_, history_.front().id), ec);
         again_.erase(history_.front().id);
+        again_secret_.erase(history_.front().id);
         history_.erase(history_.begin());
     }
     if (!defer_history_save_)
@@ -2016,10 +2072,17 @@ void Model::cancel() {
 }
 
 bool Model::retry_job(std::uint64_t id) {
-    const auto it = again_.find(id);
     const auto h =
         std::find_if(history_.begin(), history_.end(), [&](const JobInfo& i) { return i.id == id; });
-    if (it == again_.end() || !it->second.first || h == history_.end())
+    if (h == history_.end())
+        return false;
+    if (const auto sit = again_secret_.find(id); sit != again_secret_.end() && sit->second.second) {
+        password_wanted_ = sit->second.first;
+        pending_password_action_ = sit->second.second;
+        return true;
+    }
+    const auto it = again_.find(id);
+    if (it == again_.end() || !it->second.first)
         return false;
     const auto [work, resume] = it->second;
     enqueue(h->kind, h->title, h->profile, work, resume);
@@ -2072,6 +2135,7 @@ void Model::clear_history() {
         std::filesystem::remove(report_file(config_dir_, h.id), ec);
     history_.clear();
     again_.clear();
+    again_secret_.clear();
     save_history();
 }
 
@@ -2080,43 +2144,63 @@ void Model::load_history() {
     std::error_code ec;
     if (!std::filesystem::exists(file, ec))
         return;
-    std::string text;
-    {
-        std::ifstream f(file, std::ios::binary); // closed before a rename below
-        text.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    Bytes raw;
+    constexpr std::uint64_t kMaxHistoryBytes = 16u << 20;
+    if (auto s = fs::read_whole_file(file, raw, kMaxHistoryBytes); !s) {
+        std::filesystem::rename(file, jobs_dir(config_dir_) / "history.json.bad", ec);
+        message(Level::warning, "The job history could not be read (" + s.error().message +
+                                    "); it was set aside as jobs/history.json.bad.");
+        return;
     }
-    const auto j = nlohmann::json::parse(text, nullptr, false);
-    if (j.is_discarded() || !j.is_object() || !j.contains("jobs") || !j["jobs"].is_array()) {
+    const auto j = nlohmann::json::parse(raw.begin(), raw.end(), nullptr, false);
+    const int schema =
+        j.is_object() && j.contains("schema_version") && j["schema_version"].is_number_integer()
+            ? j["schema_version"].get<int>()
+            : 0;
+    if (j.is_discarded() || !j.is_object() || schema != 1 || !j.contains("jobs") || !j["jobs"].is_array()) {
         std::filesystem::rename(file, jobs_dir(config_dir_) / "history.json.bad", ec);
         message(Level::warning,
-                "The job history could not be read; it was set aside as jobs/history.json.bad.");
+                "The job history could not be read or uses an unsupported schema; it was set aside as "
+                "jobs/history.json.bad.");
         return;
     }
     constexpr JobKind kinds[] = {JobKind::create,  JobKind::extract,  JobKind::verify,
                                  JobKind::analyze, JobKind::selftest, JobKind::bench};
     constexpr JobState states[] = {JobState::done, JobState::failed, JobState::cancelled};
+    constexpr std::uint64_t kMaxJobId = 1'000'000'000'000ull;
+    auto cap = [](std::string s, std::size_t max_len) {
+        if (s.size() > max_len)
+            s.resize(max_len);
+        return s;
+    };
+    std::set<std::uint64_t> seen_ids;
     for (const auto& r : j["jobs"]) {
         try {
+            if (!r.is_object())
+                continue;
             JobInfo i;
             i.id = r.at("id").get<std::uint64_t>();
+            if (i.id == 0 || i.id > kMaxJobId || !seen_ids.insert(i.id).second)
+                continue;
             const auto kind = r.at("kind").get<std::string>();
             const auto state = r.at("state").get<std::string>();
             const auto k = std::find_if(std::begin(kinds), std::end(kinds),
                                         [&](JobKind x) { return kind == job_kind_name(x); });
             const auto st = std::find_if(std::begin(states), std::end(states),
                                          [&](JobState x) { return state == job_state_name(x); });
-            if (k == std::end(kinds) || st == std::end(states) || i.id == 0)
+            if (k == std::end(kinds) || st == std::end(states))
                 continue;
             i.kind = *k;
             i.state = *st;
-            i.title = r.at("title").get<std::string>();
-            i.profile = r.value("profile", std::string());
-            i.priority = r.value("priority", 0);
+            i.title = cap(r.at("title").get<std::string>(), 1024);
+            i.profile = cap(r.value("profile", std::string()), 256);
+            i.priority = std::clamp(r.value("priority", 0), -99, 99);
             i.queued_at = r.value("queued_at", std::int64_t{0});
             i.started_at = r.value("started_at", std::int64_t{0});
             i.finished_at = r.value("finished_at", std::int64_t{0});
-            i.seconds = r.value("seconds", 0.0);
-            i.summary = r.value("summary", std::string());
+            const double sec = r.value("seconds", 0.0);
+            i.seconds = std::isfinite(sec) && sec >= 0.0 ? sec : 0.0;
+            i.summary = cap(r.value("summary", std::string()), 4096);
             i.has_report = r.value("report", false);
             next_id_ = std::max(next_id_, i.id + 1);
             history_.push_back(std::move(i));
@@ -2172,6 +2256,60 @@ bool Model::wait_job_paused(std::uint64_t id, std::chrono::milliseconds timeout)
             return ok;
         }
     return false;
+}
+
+ProcessUsage sample_process_usage() {
+    ProcessUsage u;
+    u.resident_bytes = sysinfo::process_resident_bytes();
+    static std::mutex mu;
+    static bool initialized = false;
+    static double last_cpu = 0.0;
+    static auto last_wall = std::chrono::steady_clock::now();
+    const double cpu = sysinfo::process_cpu_seconds();
+    const auto now = std::chrono::steady_clock::now();
+    const unsigned cpus = std::max(1u, std::thread::hardware_concurrency());
+    std::lock_guard lock(mu);
+    if (initialized) {
+        const double wall = std::chrono::duration<double>(now - last_wall).count();
+        if (wall > 0.0 && cpu >= last_cpu)
+            u.cpu_percent = 100.0 * (cpu - last_cpu) / wall / static_cast<double>(cpus);
+    }
+    initialized = true;
+    last_cpu = cpu;
+    last_wall = now;
+    return u;
+}
+
+float compute_display_scale(float reported_scale) noexcept {
+    if (!std::isfinite(reported_scale) || reported_scale < 1.0f)
+        return 1.0f;
+    return std::min(reported_scale, 4.0f);
+}
+
+ThemePalette theme_palette(std::string_view theme) noexcept {
+    if (theme == "light") {
+        // ImGui::StyleColorsLight() ImGuiCol_WindowBg = (0.94, 0.94, 0.94)
+        return {{0.94f, 0.94f, 0.94f, 1.0f}, {0.05f, 0.42f, 0.08f, 1.0f}, {0.55f, 0.31f, 0.00f, 1.0f},
+                {0.72f, 0.08f, 0.08f, 1.0f}, {0.06f, 0.30f, 0.68f, 1.0f}, {0.34f, 0.34f, 0.34f, 1.0f}};
+    }
+    if (theme == "high_contrast") {
+        // High-contrast ImGuiCol_WindowBg = (0, 0, 0)
+        return {{0.00f, 0.00f, 0.00f, 1.0f}, {0.45f, 1.00f, 0.45f, 1.0f}, {1.00f, 0.90f, 0.20f, 1.0f},
+                {1.00f, 0.50f, 0.50f, 1.0f}, {0.55f, 0.85f, 1.00f, 1.0f}, {0.80f, 0.80f, 0.80f, 1.0f}};
+    }
+    // ImGui::StyleColorsDark() ImGuiCol_WindowBg = (0.06, 0.06, 0.06)
+    return {{0.06f, 0.06f, 0.06f, 1.0f}, {0.38f, 0.90f, 0.42f, 1.0f}, {1.00f, 0.80f, 0.25f, 1.0f},
+            {1.00f, 0.48f, 0.46f, 1.0f}, {0.52f, 0.78f, 1.00f, 1.0f}, {0.68f, 0.68f, 0.68f, 1.0f}};
+}
+
+double wcag_contrast(ColorRgba a, ColorRgba b) noexcept {
+    auto lin = [](float c) {
+        const double v = std::clamp(static_cast<double>(c), 0.0, 1.0);
+        return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    auto lum = [&](ColorRgba x) { return 0.2126 * lin(x.r) + 0.7152 * lin(x.g) + 0.0722 * lin(x.b); };
+    const double l1 = lum(a), l2 = lum(b);
+    return (std::max(l1, l2) + 0.05) / (std::min(l1, l2) + 0.05);
 }
 
 } // namespace packer::gui

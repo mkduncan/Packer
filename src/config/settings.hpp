@@ -38,10 +38,12 @@ struct Settings {
         bool restore_attributes = true;
         bool restore_security = false; // ACLs/ownership need explicit opt-in
         bool restore_alt_streams = true;
-        bool restore_links = true;
+        bool restore_links = false;
         friend bool operator==(const Extraction&, const Extraction&) = default;
     } extraction;
     struct Verification {
+        // Retained for schema_version 1 compatibility; extraction always
+        // verifies every restored file against its BLAKE3-256 digest.
         bool verify_after_extract = true;
         friend bool operator==(const Verification&, const Verification&) = default;
     } verification;
@@ -91,10 +93,10 @@ struct ConfigLocation {
     std::filesystem::path dir;
     bool portable = false;
 };
-// Portable mode: a file named "packer.portable" beside the executable keeps
-// configuration in "<exe dir>/config". Otherwise the per-user location:
-// %APPDATA%\Packer, $XDG_CONFIG_HOME/packer (~/.config/packer),
-// ~/Library/Application Support/Packer.
+// Portable mode: a file named "portable.txt" (or legacy "packer.portable")
+// beside the executable keeps configuration in "<exe dir>/config". Otherwise
+// the per-user location: %APPDATA%\Packer, $XDG_CONFIG_HOME/packer
+// (~/.config/packer), ~/Library/Application Support/Packer.
 ConfigLocation config_location(const std::filesystem::path& executable_dir);
 
 LoadResult load_settings_file(const std::filesystem::path& file);

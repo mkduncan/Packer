@@ -5,6 +5,7 @@
 #include "engine/create.hpp"
 #include "engine/extract.hpp"
 #include "filesystem/file.hpp"
+#include "test_support.hpp"
 
 #include <cerrno>
 #include <filesystem>
@@ -34,24 +35,7 @@ constexpr int kReadError = EIO;
 constexpr int kDenied = EACCES;
 #endif
 
-class TempDir {
-public:
-    TempDir() {
-        std::random_device rd;
-        path_ =
-            stdfs::temp_directory_path() / ("packer-faults-" + std::to_string(rd()) + std::to_string(rd()));
-        stdfs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        stdfs::remove_all(path_, ec);
-    }
-    stdfs::path operator/(const char* s) const { return path_ / s; }
-    const stdfs::path& path() const { return path_; }
-
-private:
-    stdfs::path path_;
-};
+using packer::testsupport::TempDir;
 
 // Installs a fault hook for the lifetime of the guard.
 struct FaultGuard {

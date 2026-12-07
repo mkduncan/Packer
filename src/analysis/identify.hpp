@@ -59,7 +59,8 @@ std::string_view risk_name(Risk r) noexcept;
 
 // Structured classification record (Section 8).
 struct Classification {
-    std::string format = "unknown"; // stable key, e.g. "png", "text", "pe"
+    std::string format = "unknown";      // stable key, e.g. "png", "text", "pe", "docx"
+    std::string base_format = "unknown"; // detector key before signature/extension refinement (e.g. "ooxml")
     std::string description = "Unidentified binary data";
     std::string mime = "application/octet-stream";
     Category category = Category::binary;
@@ -91,6 +92,10 @@ double entropy(ByteSpan data) noexcept;
 // libraries), "compressed" (already compressed or encoded media), or
 // "binary".
 std::string_view content_group(const Classification& c) noexcept;
+
+// Codec preference order for a content group / optimizer lane; shared between
+// Classification::candidate_codecs and the block optimizer.
+std::span<const std::string_view> codec_preference(std::string_view content_group) noexcept;
 
 // The registered method that implements a recommended transformation name
 // ("deflate-recompress" -> "deflate-rebuild"); the name itself otherwise.

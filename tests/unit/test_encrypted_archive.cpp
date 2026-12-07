@@ -7,6 +7,7 @@
 #include "engine/create.hpp"
 #include "engine/extract.hpp"
 #include "engine/verify.hpp"
+#include "test_support.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -20,22 +21,7 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-class TempDir {
-public:
-    TempDir() {
-        std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-enc-" + std::to_string(rd()) + std::to_string(rd()));
-        stdfs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        stdfs::remove_all(path_, ec);
-    }
-    stdfs::path operator/(const char* s) const { return path_ / s; }
-
-private:
-    stdfs::path path_;
-};
+using packer::testsupport::TempDir;
 
 Bytes read_file(const stdfs::path& p) {
     std::ifstream f(p, std::ios::binary);

@@ -418,7 +418,7 @@ std::optional<Match> detect_coff(ByteSpan h, std::uint64_t file_size) {
                 "none", "COFF sections and symbol table");
 }
 
-std::optional<Match> detect_executable(ByteSpan h) {
+std::optional<Match> detect_executable(ByteSpan h, bool head_is_text) {
     if (has(h, 0, "MZ")) {
         const std::uint32_t pe = le32(h, 0x3c);
         if (pe >= 0x40 && static_cast<std::size_t>(pe) + 24 <= h.size() && has(h, pe, {'P', 'E', 0, 0})) {
@@ -431,8 +431,9 @@ std::optional<Match> detect_executable(ByteSpan h) {
             m.transforms = branch_filter_for(mach);
             return m;
         }
-        return make("mz", "DOS executable (MZ)", "application/x-dosexec", Category::executable,
-                    Confidence::medium, "MZ signature without a PE header in the inspected bytes");
+        if (!head_is_text)
+            return make("mz", "DOS executable (MZ)", "application/x-dosexec", Category::executable,
+                        Confidence::medium, "MZ signature without a PE header in the inspected bytes");
     }
     if (has(h, 0, {0x7f, 'E', 'L', 'F'})) {
         const auto cls = u8(h, 4), data = u8(h, 5), ver = u8(h, 6);
@@ -624,7 +625,7 @@ std::optional<Match> detect_image(ByteSpan h, std::uint64_t size) {
     return std::nullopt;
 }
 
-std::optional<Match> detect_av(ByteSpan h, std::uint64_t size) {
+std::optional<Match> detect_av(ByteSpan h, std::uint64_t size, bool head_is_text) {
     if (has(h, 0, "RIFF") && h.size() >= 12) {
         const std::uint64_t riff = static_cast<std::uint64_t>(le32(h, 4)) + 8;
         const bool size_ok = riff <= size + 1;
@@ -675,17 +676,22 @@ std::optional<Match> detect_av(ByteSpan h, std::uint64_t size) {
     if (has(h, 0, "FLV") && u8(h, 3) == 1)
         return make("flv", "Flash video", "video/x-flv", Category::video, Confidence::high,
                     "FLV header version 1", "video codec (varies)");
-    if (h.size() > 376 && h[0] == 0x47 && h[188] == 0x47 && h[376] == 0x47)
-        return make("mpeg-ts", "MPEG transport stream", "video/mp2t", Category::video, Confidence::high,
-                    "sync byte at three consecutive 188-byte packets", "video codec (varies)",
-                    "188-byte TS packets");
+    if (!head_is_text && h.size() > 376 && h[0] == 0x47 && h[188] == 0x47 && h[376] == 0x47 &&
+        (h.size() <= 564 || h[564] == 0x47)) {
+        // Every TS packet header has a non-zero adaptation_field_control (bits 5..4 of byte 3).
+        const bool ts_ok = ((h[3] >> 4) & 3u) != 0 && ((h[191] >> 4) & 3u) != 0 && ((h[379] >> 4) & 3u) != 0;
+        if (ts_ok)
+            return make("mpeg-ts", "MPEG transport stream", "video/mp2t", Category::video, Confidence::medium,
+                        "sync byte at consecutive 188-byte packets with valid TS headers",
+                        "video codec (varies)", "188-byte TS packets");
+    }
     if (has(h, 0, {0, 0, 1, 0xba}))
         return make("mpeg-ps", "MPEG program stream", "video/mpeg", Category::video, Confidence::medium,
                     "pack start code", "MPEG video");
     if (has(h, 0, {0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11}))
         return make("asf", "ASF/WMV/WMA media", "video/x-ms-asf", Category::video, Confidence::high,
                     "ASF header GUID", "Windows Media codec");
-    if (has(h, 0, "fLaC")) {
+    if (has(h, 0, "fLaC") && !head_is_text) {
         Match m = make("flac", "FLAC audio", "audio/flac", Category::audio, Confidence::high,
                        "fLaC signature with a STREAMINFO block", "lossless (FLAC)",
                        "FLAC metadata blocks and frames");
@@ -750,7 +756,7 @@ std::optional<Match> detect_av(ByteSpan h, std::uint64_t size) {
 
 // ---- archives, compression, documents, databases, science, firmware ----
 
-std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
+std::optional<Match> detect_other(ByteSpan h, std::uint64_t size, bool head_is_text) {
     if (has(h, 0, {0x9f, 'P', 'K', 'R', 'A', 0x0d, 0x0a, 0x1a}))
         return make("pkra", "Packer archive", "application/x-packer-archive", Category::archive,
                     Confidence::high, "Packer archive header magic", "per-block (see 'packer inspect')",
@@ -801,13 +807,14 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
         return m;
     }
     if (has(h, 0, "070701") || has(h, 0, "070702") || has(h, 0, "070707") || le16(h, 0) == 0x71c7) {
-        Match m = make("cpio", "cpio archive", "application/x-cpio", Category::archive, Confidence::medium,
-                       "cpio magic", "none", "cpio members");
+        const bool bin_cpio = !has(h, 0, "070701") && !has(h, 0, "070702") && !has(h, 0, "070707");
+        Match m = make("cpio", "cpio archive", "application/x-cpio", Category::archive,
+                       bin_cpio ? Confidence::low : Confidence::medium, "cpio magic", "none", "cpio members");
         if (has(h, 0, "070701") || has(h, 0, "070702"))
             m.transforms = {"container-decompose"};
         return m;
     }
-    if (has(h, 0, "xar!")) {
+    if (has(h, 0, "xar!") && !head_is_text) {
         Match m = make("xar", "XAR archive", "application/x-xar", Category::archive, Confidence::high,
                        "xar magic", "zlib (table of contents)");
         m.transforms = {"deflate-recompress"};
@@ -899,7 +906,7 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
     }
     if (has(h, 0, {0x1f, 0x9d}))
         return make("compress", "Unix compress (.Z) data", "application/x-compress", Category::compressed,
-                    Confidence::medium, "LZW magic", "LZW");
+                    Confidence::low, "LZW magic", "LZW");
     if (h.size() >= 13 && h[0] == 0x5d && h[1] == 0 && h[2] == 0) {
         Match m = make("lzma", "LZMA-alone compressed data", "application/x-lzma", Category::compressed,
                        Confidence::low, "typical LZMA properties byte and dictionary size", "LZMA");
@@ -925,7 +932,7 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
     if (has(h, 0, "AT&TFORM") && has(h, 12, "DJV"))
         return make("djvu", "DjVu document", "image/vnd.djvu", Category::document, Confidence::high,
                     "AT&T FORM with DjVu type", "wavelet/JB2");
-    if (has(h, 0, "ITSF"))
+    if (has(h, 0, "ITSF") && !head_is_text)
         return make("chm", "Compiled HTML help", "application/vnd.ms-htmlhelp", Category::document,
                     Confidence::high, "ITSF signature", "LZX");
 
@@ -968,7 +975,7 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
         m.transforms = {"deflate-recompress"};
         return m;
     }
-    if (has(h, 0, "PAR1")) {
+    if (has(h, 0, "PAR1") && !head_is_text) {
         Match m =
             make("parquet", "Apache Parquet data", "application/vnd.apache.parquet", Category::scientific,
                  Confidence::medium, "PAR1 magic", "per column chunk (snappy/zstd/gzip typical)");
@@ -981,7 +988,7 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
         m.transforms = {"zstd-recompress", "lz4-recompress"};
         return m;
     }
-    if (has(h, 0, "GRIB"))
+    if (has(h, 0, "GRIB") && !head_is_text)
         return make("grib", "GRIB meteorological data", "application/x-grib", Category::scientific,
                     Confidence::medium, "GRIB magic", "packed values");
 
@@ -1007,7 +1014,7 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
         m.transforms = {"deflate-recompress", "lz4-recompress", "zstd-recompress", "xz-recompress"};
         return m;
     }
-    if (has(h, 0, "hsqs") || has(h, 0, "sqsh")) {
+    if ((has(h, 0, "hsqs") || has(h, 0, "sqsh")) && !head_is_text) {
         Match m = make("squashfs", "SquashFS file system image", "application/x-squashfs", Category::firmware,
                        Confidence::medium, "SquashFS magic", "gzip/xz/zstd/lz4 blocks");
         m.transforms = {"zstd-recompress", "xz-recompress", "deflate-recompress", "lz4-recompress"};
@@ -1034,7 +1041,7 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
         be16(h, 4) <= 64)
         return make("font", "TrueType/OpenType font", "font/ttf", Category::firmware, Confidence::medium,
                     "sfnt version with a plausible table count", "none", "sfnt tables");
-    if (has(h, 0, "ttcf"))
+    if (has(h, 0, "ttcf") && !head_is_text)
         return make("ttc", "TrueType font collection", "font/collection", Category::firmware,
                     Confidence::high, "ttcf tag");
     if (has(h, 36, "acsp"))
@@ -1221,8 +1228,37 @@ TextInfo text_info(ByteSpan h, bool truncated) {
         }
     }
     t.is_text = bad * 100 <= end;
-    if (t.encoding.empty())
-        t.encoding = high ? "UTF-8" : "ASCII";
+    if (t.is_text) {
+        if (t.encoding.empty())
+            t.encoding = high ? "UTF-8" : "ASCII";
+        return t;
+    }
+    // Legacy single-byte 8-bit text (CP1252, ISO-8859-1, CP1251, KOI8-R, ...):
+    // no NUL (already returned above), <= 1% non-whitespace C0 controls,
+    // high bytes present, whitespace/punctuation consistent with prose, and
+    // entropy below compressed/random binary data.
+    std::size_t c0_bad = 0, high_bytes = 0, ws = 0, ascii_print = 0;
+    for (std::size_t i = 0; i < end; ++i) {
+        const std::uint8_t c = h[i];
+        if (c == 0)
+            return t;
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f')
+            ++ws;
+        else if (c < 0x20 || c == 0x7f)
+            ++c0_bad;
+        else if (c < 0x7f)
+            ++ascii_print;
+        else
+            ++high_bytes;
+    }
+    const bool plausible_8bit = high_bytes > 0 && c0_bad * 100 <= end &&
+                                (end < 32 ? (c0_bad == 0 && ws >= 1)
+                                          : (ws * 100 >= end * 2 && (ws + ascii_print) * 100 >= end * 5 &&
+                                             entropy(h.first(end)) < 7.2));
+    if (plausible_8bit) {
+        t.is_text = true;
+        t.encoding = "8-bit text";
+    }
     return t;
 }
 
@@ -1315,9 +1351,19 @@ std::optional<Match> detect_text(ByteSpan h, std::uint64_t size, const std::stri
     }
     if (i < h.size() && (h[i] == '{' || h[i] == '[')) {
         const std::size_t j = skip_ws(h, i + 1);
+        auto json_kw = [&](std::string_view kw) {
+            if (!has(h, j, kw))
+                return false;
+            const std::size_t after = j + kw.size();
+            if (after >= h.size())
+                return true;
+            const std::uint8_t c = h[after];
+            return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',' || c == ']' || c == '}' ||
+                   c == ':';
+        };
         const bool plausible = j < h.size() && (h[j] == '"' || h[j] == '{' || h[j] == '[' || h[j] == ']' ||
                                                 h[j] == '}' || (h[j] >= '0' && h[j] <= '9') || h[j] == '-' ||
-                                                h[j] == 't' || h[j] == 'f' || h[j] == 'n');
+                                                json_kw("true") || json_kw("false") || json_kw("null"));
         if (plausible && ext != "c" && ext != "cpp")
             return text("json", "JSON data", "application/json", Category::structured, Confidence::medium,
                         "begins with a JSON value");
@@ -1411,24 +1457,12 @@ bool textual(Category c) {
 }
 
 std::vector<std::string> codecs_for(const Classification& c) {
+    std::vector<std::string> out;
     if (c.compressibility == Compressibility::none)
-        return {"store", "lz4", "zstd"};
-    if (textual(c.category) || c.text_content)
-        return {"ppmd", "bsc", "lzma2", "brotli", "zstd", "bzip2", "zpaq", "deflate", "lz4", "snappy"};
-    switch (c.category) {
-    case Category::executable:
-        return {"lzma2", "zstd", "brotli", "bsc", "zpaq", "deflate", "lz4", "snappy"};
-    case Category::image:
-    case Category::audio:
-    case Category::video:
-    case Category::archive:
-    case Category::compressed:
-        if (c.existing_compression != "none" && !c.existing_compression.starts_with("none"))
-            return {"store", "zstd", "lz4"};
-        return {"lzma2", "bsc", "zstd", "ppmd", "zpaq", "brotli", "lz4"};
-    default:
-        return {"lzma2", "zstd", "bsc", "ppmd", "brotli", "zpaq", "bzip2", "deflate", "lz4", "snappy"};
-    }
+        out.emplace_back("store");
+    for (const std::string_view k : codec_preference(content_group(c)))
+        out.emplace_back(k);
+    return out;
 }
 
 void append_unique(std::vector<std::string>& v, std::string_view key) {
@@ -1491,25 +1525,27 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
     c.entropy = entropy(h);
 
     std::optional<Match> m;
+    std::string base_key;
     bool text_content = false;
     if (h.empty()) {
         m = make("empty", "Empty file", "application/x-empty", Category::binary, Confidence::high,
                  "zero length");
     } else {
-        m = detect_executable(h);
+        const TextInfo ti = text_info(h, file_size > h.size());
+        const bool head_is_text = ti.is_text;
+        m = detect_executable(h, head_is_text);
         if (!m)
             m = detect_zip(h, file_size);
         if (!m)
             m = detect_image(h, file_size);
         if (!m)
-            m = detect_av(h, file_size);
+            m = detect_av(h, file_size, head_is_text);
         if (!m)
-            m = detect_other(h, file_size);
+            m = detect_other(h, file_size, head_is_text);
         if (!m)
             m = detect_coff(h, file_size);
         if (!m)
             if (const Signature* s = match_signature(h, "")) {
-                const bool head_is_text = text_info(h, file_size > h.size()).is_text;
                 if (head_is_text && textual_signature(*s))
                     s = match_signature(h, "", true);
                 if (s) {
@@ -1527,14 +1563,13 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
         Bytes narrowed;
         ByteSpan th = h;
         if (!m) {
-            const TextInfo t = text_info(h, file_size > h.size());
-            if (t.is_text && t.encoding.starts_with("UTF-16")) {
-                narrowed = narrow_utf16(h, t.encoding);
+            if (ti.is_text && ti.encoding.starts_with("UTF-16")) {
+                narrowed = narrow_utf16(h, ti.encoding);
                 if (auto n = detect_text(narrowed, file_size / 2, ext)) {
                     th = narrowed;
                     if (n->key != "text") {
                         n->evidence =
-                            n->evidence.substr(0, n->evidence.rfind("; ")) + "; " + t.encoding + " text";
+                            n->evidence.substr(0, n->evidence.rfind("; ")) + "; " + ti.encoding + " text";
                         m = std::move(n);
                     }
                 }
@@ -1554,6 +1589,8 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
             m = detect_zlib(h);
         if (!m)
             m = detect_brotli(h, file_size);
+        if (m)
+            base_key = m->key;
         // A signature or text format that names the detected container or
         // text more exactly.
         if (m && !m->damaged) {
@@ -1565,6 +1602,7 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
                 m->description = s->description;
                 m->mime = s->mime;
                 m->category = s->category;
+                m->confidence = std::min(m->confidence, s->confidence);
                 if (s->compression != "none")
                     m->compression = s->compression;
                 m->evidence += "; signature " + std::string(s->pattern);
@@ -1611,6 +1649,7 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
                 m->transforms = {"snappy-recompress"};
         }
         c.format = m->key;
+        c.base_format = base_key.empty() ? m->key : base_key;
         c.description = m->description;
         c.mime = m->mime;
         c.category = m->category;
@@ -1702,6 +1741,28 @@ std::string_view content_group(const Classification& c) noexcept {
     if (c.category == Category::executable)
         return "executable";
     return "binary";
+}
+
+std::span<const std::string_view> codec_preference(std::string_view group) noexcept {
+    static constexpr std::string_view text[] = {"ppmd",      "bsc",     "lzma2", "lzma", "kanzi",
+                                                "brotli",    "zstd",    "bzip2", "zpaq", "zopfli",
+                                                "deflate64", "deflate", "lzfse", "lz4",  "snappy"};
+    static constexpr std::string_view exe[] = {"lzma2", "lzma", "zstd",   "brotli",    "bsc",
+                                               "kanzi", "zpaq", "zopfli", "deflate64", "deflate",
+                                               "lzfse", "lz4",  "snappy", "ppmd",      "bzip2"};
+    static constexpr std::string_view packed[] = {"lz4",       "zstd",   "snappy", "lzfse", "deflate",
+                                                  "deflate64", "brotli", "lzma2",  "lzma",  "bzip2",
+                                                  "bsc",       "ppmd",   "kanzi",  "zpaq",  "zopfli"};
+    static constexpr std::string_view general[] = {"lzma2",     "lzma",    "zstd",  "bsc",   "ppmd",
+                                                   "kanzi",     "brotli",  "zpaq",  "bzip2", "zopfli",
+                                                   "deflate64", "deflate", "lzfse", "lz4",   "snappy"};
+    if (group == "text")
+        return text;
+    if (group == "executable" || group == "object")
+        return exe;
+    if (group == "compressed")
+        return packed;
+    return general;
 }
 
 std::string_view transform_method(std::string_view t) noexcept {

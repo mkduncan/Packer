@@ -1144,8 +1144,14 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                     origin_kind = 5;
                     d.allow_reencoding(
                         [&](std::uint64_t max) { return transforms::xz_reencode(whole, max); });
-                } else if (cls.format == "zip" || cls.format == "jar" || cls.format == "apk" ||
-                           cls.format == "ooxml" || cls.format == "epub" || cls.format == "odf") {
+                } else if ([](std::string_view k) {
+                               return k == "zip" || k == "jar" || k == "apk" || k == "ooxml" || k == "epub" ||
+                                      k == "odf";
+                           }(cls.format) ||
+                           [](std::string_view k) {
+                               return k == "zip" || k == "jar" || k == "apk" || k == "ooxml" || k == "epub" ||
+                                      k == "odf";
+                           }(cls.base_format)) {
                     origin_kind = 6;
                     d.allow_reencoding(
                         [&](std::uint64_t max) { return transforms::zip_reencode(whole, max); });
@@ -1253,6 +1259,231 @@ std::array<std::uint8_t, 16> derive_uuid(const fs::ScanResult& scan, const confi
     return u;
 }
 
+// Phase 1b: strip host-dependent metadata (timestamps, ownership, security
+// descriptors, and extended attributes) in deterministic mode (D-0088 / D-0090).
+void apply_deterministic_stripping(fs::ScanResult& scan, const CreateOptions& o, CreateReport& rep,
+                                   WriterOptions& wo) {
+    for (auto& se : scan.entries) {
+        se.entry.meta.mtime_ns.reset();
+        se.entry.meta.btime_ns.reset();
+        se.entry.meta.atime_ns.reset();
+        se.entry.meta.uid.reset();
+        se.entry.meta.gid.reset();
+        se.entry.meta.owner.reset();
+        se.entry.meta.group.reset();
+        se.entry.meta.security_descriptor.reset();
+        se.entry.meta.xattrs.clear();
+    }
+    if (o.scan.capture_atime)
+        rep.notes.push_back("deterministic mode: filesystem timestamps (mtime, btime, atime) are "
+                            "omitted so archive bytes do not depend on host clock or checkout times");
+    if (o.scan.capture_ownership || o.scan.capture_security || o.scan.capture_xattrs)
+        rep.notes.push_back("deterministic mode: host identity metadata (uid, gid, owner, group, "
+                            "security descriptors, and extended attributes) is omitted for "
+                            "cross-host reproducibility");
+    wo.uuid = derive_uuid(scan, o.profile);
+}
+
+// Phase 2: read, classify, transform, deduplicate, and ingest every scanned
+// entry and its alternate streams into the block builder and index.
+Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, ArchiveWriter& w, Builder& b,
+                           SharedStreams& shared, SimilarStreams& similar, unsigned threads,
+                           const std::function<bool()>& check_hard_limit,
+                           const std::function<Error(const Error&)>& failed, CreateReport& rep, Progress& pr,
+                           std::stop_token stop) {
+    Index& x = w.index();
+    std::vector<std::uint64_t> ref(scan.entries.size(), 0);
+    std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>, std::uint64_t> link_targets;
+    const std::filesystem::path out_abs = std::filesystem::absolute(o.output).lexically_normal();
+
+    auto read_time = [&, t = std::chrono::steady_clock::now(), blocked = 0.0]() mutable {
+        const auto now = std::chrono::steady_clock::now();
+        pr.add_stage_time(
+            "read, identify, and deduplicate",
+            std::max(0.0, std::chrono::duration<double>(now - t).count() - (b.blocked_seconds - blocked)));
+        t = now;
+        blocked = b.blocked_seconds;
+    };
+    std::vector<std::string> paths(scan.entries.size());
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        const Entry& en = scan.entries[i].entry;
+        const std::string n = unicode::to_display_utf8(en.name);
+        paths[i] = en.parent ? paths[static_cast<std::size_t>(en.parent - 1)] + "/" + n : n;
+    }
+    for (std::size_t i = 0; i < scan.entries.size(); ++i) {
+        read_time();
+        pr.pause_point(stop);
+        (void)check_hard_limit();
+        if (stop.stop_requested()) {
+            w.abandon();
+            return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+        }
+        fs::ScanEntry& se = scan.entries[i];
+        Entry e = se.entry;
+        if (e.parent != 0) {
+            e.parent = ref[static_cast<std::size_t>(e.parent - 1)];
+            if (e.parent == 0)
+                continue; // parent was dropped
+        }
+        const std::string shown = fs::os::display(se.source);
+        pr.set_item(shown);
+        auto item_error = [&](const Error& err) -> Status {
+            if (err.code == ErrorCode::cancelled || o.unreadable == UnreadablePolicy::abort) {
+                w.abandon();
+                if (err.code == ErrorCode::cancelled)
+                    return std::unexpected(failed(err));
+                return std::unexpected(Error{err.code, shown + ": " + err.message});
+            }
+            rep.issues.push_back({shown, err.message, true});
+            ++pr.warnings;
+            return {};
+        };
+        if (e.type == EntryType::file) {
+            if (same_path(se.source, out_abs))
+                continue; // an existing archive being replaced
+            fs::FileStamp st;
+            auto r = read_stream_into(b, shared, similar, x, se.source, paths[i], o.profile, o.deterministic,
+                                      o.profile.optimization.fidelity == config::Fidelity::content, se.stamp,
+                                      &st, pr, stop, threads);
+            if (!r) {
+                PACKER_TRY_STATUS(item_error(r.error()));
+                continue;
+            }
+            if (st.link_count > 1) {
+                const auto key = std::make_tuple(st.volume, st.file_id_lo, st.file_id_hi);
+                if (auto it = link_targets.find(key); it != link_targets.end()) {
+                    if (r->fresh) {
+                        x.streams.pop_back();
+                        shared.forget(r->stream);
+                        similar.forget(r->stream);
+                    }
+                    e.type = EntryType::hardlink;
+                    e.hardlink_target = it->second;
+                    e.size = 0;
+                    x.entries.push_back(std::move(e));
+                    ref[i] = x.entries.size();
+                    ++rep.hardlinks;
+                    ++pr.done_items;
+                    continue;
+                }
+                link_targets.emplace(key, x.entries.size());
+            }
+            e.size = r->size;
+            e.stream = r->stream;
+            e.digest = r->digest;
+            e.meta.content_origin = r->origin;
+            rep.input_bytes += r->origin ? r->origin->size : r->size;
+            if (r->origin)
+                ++rep.reencoded_files;
+            ++rep.files;
+        }
+        bool alt_failed = false;
+        for (const auto& a : se.alt_streams) {
+#if defined(_WIN32)
+            std::filesystem::path ap = se.source.native() + L":" + unicode::wtf8_to_wide(a.name);
+#else
+            std::filesystem::path ap = se.source;
+#endif
+            auto r =
+                read_stream_into(b, shared, similar, x, ap, paths[i] + ":" + unicode::to_display_utf8(a.name),
+                                 o.profile, o.deterministic, false, std::nullopt, nullptr, pr, stop, threads);
+            if (!r) {
+                PACKER_TRY_STATUS(
+                    item_error(Error{r.error().code, "alternate stream '" + unicode::to_display_utf8(a.name) +
+                                                         "': " + r.error().message}));
+                alt_failed = true;
+                break;
+            }
+            e.meta.alt_streams.push_back({a.name, r->size, r->stream, r->digest});
+            rep.input_bytes += r->size;
+        }
+        if (alt_failed && e.type == EntryType::file)
+            continue;
+        if (e.type == EntryType::directory)
+            ++rep.directories;
+        if (e.type == EntryType::symlink)
+            ++rep.links;
+        if (e.type == EntryType::special)
+            ++rep.specials;
+        x.entries.push_back(std::move(e));
+        ref[i] = x.entries.size();
+        ++pr.done_items;
+    }
+    read_time();
+    return {};
+}
+
+// Phase 4: populate final summary statistics, deduplication, dictionary, and
+// delta-coding notes on CreateReport after commit succeeds.
+void populate_create_report(CreateReport& rep, std::uint64_t archive_size, const ArchiveWriter& w, Builder& b,
+                            const SharedStreams& shared, const SimilarStreams& similar,
+                            const DedupSettings& dedup, std::uint64_t budget) {
+    rep.archive_bytes = archive_size;
+    rep.encryption_overhead_bytes = w.encryption_overhead();
+    rep.blocks = b.blocks;
+    rep.stored_blocks = b.stored_blocks;
+    for (const auto& [m, n] : b.methods)
+        rep.methods.push_back(std::format("{} x{}", m, n));
+    rep.decisions = std::move(b.decisions);
+    rep.transforms = std::move(b.transforms);
+    if (dedup.enabled) {
+        rep.dedup.strategy = std::string(chunking_name(dedup.chunking));
+        if (dedup.chunked())
+            rep.dedup.strategy += std::format(", {} KiB average", dedup.sizes.avg >> 10);
+        rep.dedup.strategy += std::format(", {} scope", scope_name(dedup.scope));
+        if (dedup.chunked() && dedup.codec_reach)
+            rep.dedup.strategy +=
+                std::format(", repeats within {} KiB of a block left to its codec", dedup.codec_reach >> 10);
+    }
+    rep.dedup.duplicate_chunks = b.duplicate_chunks;
+    rep.dedup.duplicate_chunk_bytes = b.duplicate_chunk_bytes;
+    rep.dedup.shared_streams = shared.shared;
+    rep.dedup.shared_stream_bytes = shared.shared_bytes;
+    rep.dedup.index_full = b.dedup_index_full;
+    rep.dictionaries = {b.dictionaries_trained, b.dictionaries, b.dictionary_bytes, b.dictionary_blocks,
+                        std::move(b.dictionary_notes)};
+    rep.deltas = {b.similar_streams, b.delta_blocks, b.delta_bytes, b.delta_reading_base, {}};
+    if (dedup.similarity) {
+        auto& dn = rep.deltas.notes;
+        dn.push_back(std::format(
+            "similarity threshold {}%, delta chains of at most {}; streams of {} KiB to {} MiB "
+            "looked up",
+            dedup.threshold, dedup.max_delta_depth, kMinSimilarSize >> 10, (budget / 8 / 4) >> 20));
+        if (b.delta_blocks)
+            dn.push_back(std::format(
+                "{} streams delta-coded; the quick test (zstd level 1-6 or brotli level 1-5) estimated {} "
+                "bytes saved",
+                b.delta_blocks, b.delta_estimated_savings));
+        if (b.delta_left_to_codec)
+            dn.push_back(
+                std::format("{} similar streams left to the codec: the whole base is in the same open block "
+                            "within its reach",
+                            b.delta_left_to_codec));
+        if (b.delta_not_paying)
+            dn.push_back(
+                std::format("{} similar streams stored as usual: the quick test showed no savings beyond a "
+                            "block's overhead",
+                            b.delta_not_paying));
+        if (b.delta_early_seals)
+            dn.push_back(std::format("{} open blocks sealed early so that a delta block could read its base",
+                                     b.delta_early_seals));
+        if (b.delta_blocks > b.delta_reading_base)
+            dn.push_back(std::format("{} delta blocks measured smaller without their base",
+                                     b.delta_blocks - b.delta_reading_base));
+        if (similar.dropped)
+            dn.push_back(
+                std::format("{} streams dropped from the delta bases (oldest first) to stay within {} MiB",
+                            similar.dropped, (budget / 8) >> 20));
+    }
+    if (b.dedup_index_full)
+        rep.notes.push_back(
+            "deduplication: the chunk digest index reached its share of resources.max_memory_mib; "
+            "later chunks were stored without being indexed");
+    if (rep.target_ratio && rep.input_bytes)
+        rep.target_met =
+            static_cast<double>(archive_size) <= *rep.target_ratio * static_cast<double>(rep.input_bytes);
+}
+
 } // namespace
 
 Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::stop_token external_stop) {
@@ -1348,33 +1579,10 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     wo.overwrite = o.overwrite;
     wo.redundant_index = o.profile.verification.redundant_index;
     wo.deterministic = o.deterministic;
-    if (o.deterministic) {
-        // D-0088 / D-0090: omit host-dependent metadata (timestamps, ownership,
-        // security descriptors, and extended attributes — all optional Format
-        // 1.0/1.1 records) so identical input bytes, paths, and options produce
-        // byte-identical archives across hosts, accounts, and checkout times.
-        for (auto& se : scan.entries) {
-            se.entry.meta.mtime_ns.reset();
-            se.entry.meta.btime_ns.reset();
-            se.entry.meta.atime_ns.reset();
-            se.entry.meta.uid.reset();
-            se.entry.meta.gid.reset();
-            se.entry.meta.owner.reset();
-            se.entry.meta.group.reset();
-            se.entry.meta.security_descriptor.reset();
-            se.entry.meta.xattrs.clear();
-        }
-        if (o.scan.capture_atime)
-            rep.notes.push_back("deterministic mode: filesystem timestamps (mtime, btime, atime) are "
-                                "omitted so archive bytes do not depend on host clock or checkout times");
-        if (o.scan.capture_ownership || o.scan.capture_security || o.scan.capture_xattrs)
-            rep.notes.push_back("deterministic mode: host identity metadata (uid, gid, owner, group, "
-                                "security descriptors, and extended attributes) is omitted for "
-                                "cross-host reproducibility");
-        wo.uuid = derive_uuid(scan, o.profile);
-    }
+    if (o.deterministic)
+        apply_deterministic_stripping(scan, o, rep, wo);
     wo.encryption = o.encryption;
-    // Temporary files a killed earlier run left for this archive (Section 31.7).
+    // Temporary files a killed earlier run left for this archive (crash recovery).
     rep.leftovers = fs::remove_leftover_temporaries(o.output.has_parent_path() ? o.output.parent_path() : ".",
                                                     {o.output.filename()});
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(o.output, wo));
@@ -1391,145 +1599,16 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     const std::uint64_t inflight_budget = budget > open_budget ? budget - open_budget : 0;
     const std::uint64_t temp_limit = o.profile.resources.max_temp_storage_mib << 20;
     pr.temp_limit = temp_limit;
-    // The chunk digest index may use a sixteenth of the memory budget (about
-    // 128 bytes per chunk); beyond it new chunks are stored without being
-    // indexed, so later copies of them are not recognized.
     DedupSettings dedup = dedup_settings(o.profile);
     dedup.codec_reach = codec_reach(cfg, block_size);
     dedup.longest_reach = codec_reach(cfg, block_size, true);
     Builder b(w, cfg, block_size, threads, inflight_budget, open_budget, temp_limit, dedup,
               static_cast<std::size_t>(budget / 16 / 128), pr, stop);
     SharedStreams shared(dedup, pr);
-    // Delta bases may hold an eighth of the memory budget.
     SimilarStreams similar(dedup, budget / 8, pr);
 
-    Index& x = w.index();
-    // scan index -> final entry reference (index + 1), 0 when dropped
-    std::vector<std::uint64_t> ref(scan.entries.size(), 0);
-    std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>, std::uint64_t>
-        link_targets; // identity -> entry idx
-    const std::filesystem::path out_abs = std::filesystem::absolute(o.output).lexically_normal();
-
-    // Time on this thread not spent waiting for encoders or writing blocks:
-    // reading, identification, transforms, chunking, and deduplication.
-    auto read_time = [&, t = std::chrono::steady_clock::now(), blocked = 0.0]() mutable {
-        const auto now = std::chrono::steady_clock::now();
-        pr.add_stage_time(
-            "read, identify, and deduplicate",
-            std::max(0.0, std::chrono::duration<double>(now - t).count() - (b.blocked_seconds - blocked)));
-        t = now;
-        blocked = b.blocked_seconds;
-    };
-    // Paths in the archive: format rules match them (path: and dir: patterns).
-    std::vector<std::string> paths(scan.entries.size());
-    for (std::size_t i = 0; i < paths.size(); ++i) {
-        const Entry& en = scan.entries[i].entry;
-        const std::string n = unicode::to_display_utf8(en.name);
-        paths[i] = en.parent ? paths[static_cast<std::size_t>(en.parent - 1)] + "/" + n : n;
-    }
-    for (std::size_t i = 0; i < scan.entries.size(); ++i) {
-        read_time();
-        pr.pause_point(stop);
-        (void)check_hard_limit();
-        if (stop.stop_requested()) {
-            w.abandon();
-            return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
-        }
-        fs::ScanEntry& se = scan.entries[i];
-        Entry e = se.entry;
-        if (e.parent != 0) {
-            e.parent = ref[static_cast<std::size_t>(e.parent - 1)];
-            if (e.parent == 0)
-                continue; // parent was dropped
-        }
-        const std::string shown = fs::os::display(se.source);
-        pr.set_item(shown);
-        auto item_error = [&](const Error& err) -> Status {
-            if (err.code == ErrorCode::cancelled || o.unreadable == UnreadablePolicy::abort) {
-                w.abandon();
-                if (err.code == ErrorCode::cancelled)
-                    return std::unexpected(failed(err));
-                return std::unexpected(Error{err.code, shown + ": " + err.message});
-            }
-            rep.issues.push_back({shown, err.message, true});
-            ++pr.warnings;
-            return {};
-        };
-        if (e.type == EntryType::file) {
-            if (same_path(se.source, out_abs))
-                continue; // an existing archive being replaced
-            fs::FileStamp st;
-            auto r = read_stream_into(b, shared, similar, x, se.source, paths[i], o.profile, o.deterministic,
-                                      o.profile.optimization.fidelity == config::Fidelity::content, se.stamp,
-                                      &st, pr, stop, threads);
-            if (!r) {
-                PACKER_TRY_STATUS(item_error(r.error()));
-                continue;
-            }
-            // Hard links: identical file identity with more than one link is
-            // stored once; later names become hard-link entries.
-            if (st.link_count > 1) {
-                const auto key = std::make_tuple(st.volume, st.file_id_lo, st.file_id_hi);
-                if (auto it = link_targets.find(key); it != link_targets.end()) {
-                    if (r->fresh) { // content already stored with the first name
-                        x.streams.pop_back();
-                        shared.forget(r->stream);
-                        similar.forget(r->stream);
-                    }
-                    e.type = EntryType::hardlink;
-                    e.hardlink_target = it->second;
-                    e.size = 0;
-                    x.entries.push_back(std::move(e));
-                    ref[i] = x.entries.size();
-                    ++rep.hardlinks;
-                    ++pr.done_items;
-                    continue;
-                }
-                link_targets.emplace(key, x.entries.size());
-            }
-            e.size = r->size;
-            e.stream = r->stream;
-            e.digest = r->digest;
-            e.meta.content_origin = r->origin;
-            rep.input_bytes += r->origin ? r->origin->size : r->size;
-            if (r->origin)
-                ++rep.reencoded_files;
-            ++rep.files;
-        }
-        // Alternate data streams are content under the same contract.
-        bool alt_failed = false;
-        for (const auto& a : se.alt_streams) {
-#if defined(_WIN32)
-            std::filesystem::path ap = se.source.native() + L":" + unicode::wtf8_to_wide(a.name);
-#else
-            std::filesystem::path ap = se.source;
-#endif
-            auto r =
-                read_stream_into(b, shared, similar, x, ap, paths[i] + ":" + unicode::to_display_utf8(a.name),
-                                 o.profile, o.deterministic, false, std::nullopt, nullptr, pr, stop, threads);
-            if (!r) {
-                PACKER_TRY_STATUS(
-                    item_error(Error{r.error().code, "alternate stream '" + unicode::to_display_utf8(a.name) +
-                                                         "': " + r.error().message}));
-                alt_failed = true;
-                break;
-            }
-            e.meta.alt_streams.push_back({a.name, r->size, r->stream, r->digest});
-            rep.input_bytes += r->size;
-        }
-        if (alt_failed && e.type == EntryType::file)
-            continue;
-        if (e.type == EntryType::directory)
-            ++rep.directories;
-        if (e.type == EntryType::symlink)
-            ++rep.links;
-        if (e.type == EntryType::special)
-            ++rep.specials;
-        x.entries.push_back(std::move(e));
-        ref[i] = x.entries.size();
-        ++pr.done_items;
-    }
-    read_time();
+    PACKER_TRY_STATUS(ingest_scan_entries(scan, o, w, b, shared, similar, threads, check_hard_limit, failed,
+                                          rep, pr, stop));
     auto fin = b.finish();
     if (!fin) {
         w.abandon();
@@ -1604,70 +1683,7 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     }
     pr.add_stage_time("index and finish", std::max(0.0, seconds_since(finish_start) - verify_seconds));
     pr.temp_bytes = 0;
-    rep.archive_bytes = *size;
-    rep.encryption_overhead_bytes = w.encryption_overhead();
-    rep.blocks = b.blocks;
-    rep.stored_blocks = b.stored_blocks;
-    for (const auto& [m, n] : b.methods)
-        rep.methods.push_back(std::format("{} x{}", m, n));
-    rep.decisions = std::move(b.decisions);
-    rep.transforms = std::move(b.transforms);
-    if (dedup.enabled) {
-        rep.dedup.strategy = std::string(chunking_name(dedup.chunking));
-        if (dedup.chunked())
-            rep.dedup.strategy += std::format(", {} KiB average", dedup.sizes.avg >> 10);
-        rep.dedup.strategy += std::format(", {} scope", scope_name(dedup.scope));
-        if (dedup.chunked() && dedup.codec_reach)
-            rep.dedup.strategy +=
-                std::format(", repeats within {} KiB of a block left to its codec", dedup.codec_reach >> 10);
-    }
-    rep.dedup.duplicate_chunks = b.duplicate_chunks;
-    rep.dedup.duplicate_chunk_bytes = b.duplicate_chunk_bytes;
-    rep.dedup.shared_streams = shared.shared;
-    rep.dedup.shared_stream_bytes = shared.shared_bytes;
-    rep.dedup.index_full = b.dedup_index_full;
-    rep.dictionaries = {b.dictionaries_trained, b.dictionaries, b.dictionary_bytes, b.dictionary_blocks,
-                        std::move(b.dictionary_notes)};
-    rep.deltas = {b.similar_streams, b.delta_blocks, b.delta_bytes, b.delta_reading_base, {}};
-    if (dedup.similarity) {
-        auto& dn = rep.deltas.notes;
-        dn.push_back(std::format(
-            "similarity threshold {}%, delta chains of at most {}; streams of {} KiB to {} MiB "
-            "looked up",
-            dedup.threshold, dedup.max_delta_depth, kMinSimilarSize >> 10, (budget / 8 / 4) >> 20));
-        if (b.delta_blocks)
-            dn.push_back(std::format(
-                "{} streams delta-coded; the quick test (zstd level 1-6 or brotli level 1-5) estimated {} "
-                "bytes saved",
-                b.delta_blocks, b.delta_estimated_savings));
-        if (b.delta_left_to_codec)
-            dn.push_back(
-                std::format("{} similar streams left to the codec: the whole base is in the same open block "
-                            "within its reach",
-                            b.delta_left_to_codec));
-        if (b.delta_not_paying)
-            dn.push_back(
-                std::format("{} similar streams stored as usual: the quick test showed no savings beyond a "
-                            "block's overhead",
-                            b.delta_not_paying));
-        if (b.delta_early_seals)
-            dn.push_back(std::format("{} open blocks sealed early so that a delta block could read its base",
-                                     b.delta_early_seals));
-        if (b.delta_blocks > b.delta_reading_base)
-            dn.push_back(std::format("{} delta blocks measured smaller without their base",
-                                     b.delta_blocks - b.delta_reading_base));
-        if (similar.dropped)
-            dn.push_back(
-                std::format("{} streams dropped from the delta bases (oldest first) to stay within {} MiB",
-                            similar.dropped, (budget / 8) >> 20));
-    }
-    if (b.dedup_index_full)
-        rep.notes.push_back(
-            "deduplication: the chunk digest index reached its share of resources.max_memory_mib; "
-            "later chunks were stored without being indexed");
-    if (rep.target_ratio && rep.input_bytes)
-        rep.target_met =
-            static_cast<double>(*size) <= *rep.target_ratio * static_cast<double>(rep.input_bytes);
+    populate_create_report(rep, *size, w, b, shared, similar, dedup, budget);
     pr.output_bytes = *size;
     rep.seconds = pr.elapsed_seconds();
     pr.phase = JobPhase::finished;

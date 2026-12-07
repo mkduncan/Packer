@@ -10,8 +10,12 @@
 namespace packer::gui {
 
 // Loads a translation catalog; returns false (keeping English) when the file
-// is missing or invalid.
+// is missing or invalid. Entries whose printf conversion specifiers disagree
+// with their English key are rejected so translated text can never cause
+// format-string mismatches.
 bool load_catalog(const std::filesystem::path& file);
+// Clears any loaded translation catalog (restores built-in English strings).
+void clear_catalog();
 const char* T(const char* english);
 
 } // namespace packer::gui

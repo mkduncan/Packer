@@ -6,6 +6,7 @@
 #include "config/profile.hpp"
 #include "engine/create.hpp"
 #include "engine/extract.hpp"
+#include "test_support.hpp"
 
 #include <filesystem>
 #include <format>
@@ -31,23 +32,7 @@ void write_file(const stdfs::path& p, ByteSpan b) {
     f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
 }
 
-class TempDir {
-public:
-    TempDir() {
-        std::random_device rd;
-        path_ =
-            stdfs::temp_directory_path() / ("packer-guard-" + std::to_string(rd()) + std::to_string(rd()));
-        stdfs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        stdfs::remove_all(path_, ec);
-    }
-    stdfs::path operator/(const char* s) const { return path_ / s; }
-
-private:
-    stdfs::path path_;
-};
+using packer::testsupport::TempDir;
 
 // Log lines: timestamps, levels, and messages with numbers.
 Bytes log_text(std::size_t n) {

@@ -287,6 +287,33 @@ struct AboutInfo {
 };
 AboutInfo about_info();
 
+struct ProcessUsage {
+    std::uint64_t resident_bytes = 0;
+    double cpu_percent = 0; // of all logical processors, since the previous sample
+};
+// Samples process memory and CPU use across Windows, Linux, and macOS.
+ProcessUsage sample_process_usage();
+
+// Normalizes an OS-reported display scale factor to a safe UI scaling range.
+float compute_display_scale(float reported_scale) noexcept;
+
+struct ColorRgba {
+    float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
+};
+struct ThemePalette {
+    ColorRgba window_bg;
+    ColorRgba success;
+    ColorRgba warning;
+    ColorRgba error;
+    ColorRgba info;
+    ColorRgba muted;
+};
+// Status colours per theme ("dark", "light", "high_contrast"), chosen for
+// >= 4.5:1 WCAG 2.1 contrast against the theme's window background.
+ThemePalette theme_palette(std::string_view theme) noexcept;
+// WCAG 2.1 contrast ratio (1..21) between two opaque sRGB colours.
+double wcag_contrast(ColorRgba a, ColorRgba b) noexcept;
+
 class Model {
 public:
     // `config_dir` holds settings, profiles, and the GUI layout. `wake` is
@@ -549,17 +576,22 @@ public:
 
 private:
     using Work = std::function<JobOutcome(engine::Progress&, std::stop_token)>;
+    using SecretRetry = std::function<void(Model&, std::shared_ptr<const archive::SecretBytes>)>;
     struct Job {
         JobInfo info;
         Work work;
-        Work resume;                  // extraction: the same job with the resume policy
+        Work resume;              // extraction: the same job with the resume policy
+        SecretRetry secret_retry; // encrypted job retry: asks for a fresh password, holds no secret
+        std::filesystem::path secret_target;
+        bool secret = false;          // drops work/resume closures immediately on finish so no secret lingers
         bool interactive = false;     // starts at once and is not kept in the history
         std::filesystem::path writes; // creation: the archive it writes
         std::unique_ptr<engine::Progress> progress = std::make_unique<engine::Progress>();
         std::jthread worker;
     };
     std::uint64_t enqueue(JobKind kind, std::string title, std::string profile, Work work, Work resume = {},
-                          bool interactive = false, std::filesystem::path writes = {});
+                          bool interactive = false, std::filesystem::path writes = {}, bool secret = false,
+                          SecretRetry secret_retry = {}, std::filesystem::path secret_target = {});
     void schedule();
     void launch(Job& j);
     [[nodiscard]] static JobStatus status_of(const Job& j);
@@ -618,6 +650,8 @@ private:
     std::vector<std::unique_ptr<Job>> jobs_; // queued and running, in queue order
     std::vector<JobInfo> history_;
     std::map<std::uint64_t, std::pair<Work, Work>> again_; // finished jobs of this session: retry, resume
+    std::map<std::uint64_t, std::pair<std::filesystem::path, SecretRetry>> again_secret_;
+    SecretRetry pending_password_action_;
     std::uint64_t next_id_ = 1;
     bool paused_ = false;
     // Applies settings_.queue.background_priority; called on the interface

@@ -47,11 +47,6 @@ public:
     [[nodiscard]] const Bytes& data() const noexcept { return buf_; }
     [[nodiscard]] Bytes take() noexcept { return std::move(buf_); }
     [[nodiscard]] std::size_t size() const noexcept { return buf_.size(); }
-    // Overwrites 8 bytes at an earlier position (used for header checksums).
-    void patch_u64(std::size_t pos, std::uint64_t v) {
-        for (int i = 0; i < 8; ++i)
-            buf_[pos + i] = static_cast<std::uint8_t>(v >> (8 * i));
-    }
 
 private:
     void put_le(std::uint64_t v, int n) {
@@ -167,16 +162,12 @@ private:
     std::string_view context_;
 };
 
-// Fixed-width little-endian helpers for in-place header fields.
+// Fixed-width little-endian helper for in-place header fields.
 inline std::uint64_t load_le64(const std::uint8_t* p) noexcept {
     std::uint64_t v = 0;
     for (int i = 0; i < 8; ++i)
         v |= static_cast<std::uint64_t>(p[i]) << (8 * i);
     return v;
-}
-inline void store_le64(std::uint8_t* p, std::uint64_t v) noexcept {
-    for (int i = 0; i < 8; ++i)
-        p[i] = static_cast<std::uint8_t>(v >> (8 * i));
 }
 
 } // namespace packer

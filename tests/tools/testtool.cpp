@@ -1349,15 +1349,24 @@ int cmd_interrupt(const stdfs::path& dir, const std::vector<std::string>& cmd) {
     if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NEW_PROCESS_GROUP, nullptr,
                         nullptr, &si, &pi))
         die("cannot start " + cmd[0]);
-    while (WaitForSingleObject(pi.hProcess, 5) == WAIT_TIMEOUT) {
-        if (!interrupted && !temp_files().empty()) {
+    while (!interrupted && WaitForSingleObject(pi.hProcess, 5) == WAIT_TIMEOUT) {
+        if (!temp_files().empty()) {
             if (!GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pi.dwProcessId)) {
                 TerminateProcess(pi.hProcess, 99);
                 die("cannot send Ctrl+Break (this process has no console)");
             }
             interrupted = true;
+            break;
         }
         if (clock::now() > deadline) {
+            TerminateProcess(pi.hProcess, 99);
+            die("the program did not end within 300 s");
+        }
+    }
+    if (interrupted) {
+        const auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::max(clock::duration::zero(), deadline - clock::now()));
+        if (WaitForSingleObject(pi.hProcess, static_cast<DWORD>(rem.count())) == WAIT_TIMEOUT) {
             TerminateProcess(pi.hProcess, 99);
             die("the program did not end within 300 s");
         }
@@ -1383,12 +1392,17 @@ int cmd_interrupt(const stdfs::path& dir, const std::vector<std::string>& cmd) {
     for (;;) {
         if (waitpid(pid, &status, WNOHANG) == pid)
             break;
-        if (!interrupted && !temp_files().empty()) {
+        if (!temp_files().empty()) {
             kill(pid, SIGINT);
             interrupted = true;
+            // Block directly on the child handle until it exits.
+            if (waitpid(pid, &status, 0) < 0)
+                die("waitpid failed");
+            break;
         }
         if (clock::now() > deadline) {
             kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
             die("the program did not end within 300 s");
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -1430,15 +1444,20 @@ int cmd_kill(const stdfs::path& dir, std::uint64_t min_bytes, const std::vector<
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
         die("cannot start " + cmd[0]);
-    while (WaitForSingleObject(pi.hProcess, 1) == WAIT_TIMEOUT) {
-        if (!killed && due()) {
+    while (!killed && WaitForSingleObject(pi.hProcess, 1) == WAIT_TIMEOUT) {
+        if (due()) {
             TerminateProcess(pi.hProcess, 99);
             killed = true;
+            break;
         }
         if (clock::now() > deadline) {
             TerminateProcess(pi.hProcess, 99);
             die("the program did not end within 300 s");
         }
+    }
+    if (killed) {
+        if (WaitForSingleObject(pi.hProcess, 30000) == WAIT_TIMEOUT)
+            die("killed program did not terminate within 30 s");
     }
     DWORD c = 0;
     GetExitCodeProcess(pi.hProcess, &c);
@@ -1461,12 +1480,16 @@ int cmd_kill(const stdfs::path& dir, std::uint64_t min_bytes, const std::vector<
     for (;;) {
         if (waitpid(pid, &status, WNOHANG) == pid)
             break;
-        if (!killed && due()) {
+        if (due()) {
             kill(pid, SIGKILL);
             killed = true;
+            if (waitpid(pid, &status, 0) < 0)
+                die("waitpid failed");
+            break;
         }
         if (clock::now() > deadline) {
             kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
             die("the program did not end within 300 s");
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));

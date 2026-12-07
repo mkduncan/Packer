@@ -12,6 +12,7 @@
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
 #include "registry/method_ids.hpp"
+#include "test_support.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -36,26 +37,7 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-class TempDir {
-public:
-    TempDir() {
-        std::random_device rd;
-        path_ =
-            stdfs::temp_directory_path() / ("packer-engine-" + std::to_string(rd()) + std::to_string(rd()));
-        stdfs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        for (auto& e : stdfs::recursive_directory_iterator(path_, ec))
-            stdfs::permissions(e.path(), stdfs::perms::owner_write, stdfs::perm_options::add, ec);
-        stdfs::remove_all(path_, ec);
-    }
-    const stdfs::path& path() const { return path_; }
-    stdfs::path operator/(const char* s) const { return path_ / s; }
-
-private:
-    stdfs::path path_;
-};
+using packer::testsupport::TempDir;
 
 void put(const stdfs::path& p, std::string_view s) {
     stdfs::create_directories(p.parent_path());

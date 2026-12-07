@@ -46,10 +46,6 @@ inline std::unexpected<Error> make_error(ErrorCode code, std::string message) {
     return std::unexpected<Error>(Error{code, std::move(message)});
 }
 
-inline Status ok_status() {
-    return {};
-}
-
 } // namespace packer
 
 // Propagates an error from an expression yielding Result<T>/Status.

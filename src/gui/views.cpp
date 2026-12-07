@@ -21,6 +21,29 @@
 namespace packer::gui {
 namespace {
 
+ThemePalette& active_palette() {
+    static ThemePalette p = theme_palette("dark");
+    return p;
+}
+ImVec4 to_imvec(ColorRgba c) noexcept {
+    return ImVec4(c.r, c.g, c.b, c.a);
+}
+ImVec4 col_success() noexcept {
+    return to_imvec(active_palette().success);
+}
+ImVec4 col_warning() noexcept {
+    return to_imvec(active_palette().warning);
+}
+ImVec4 col_error() noexcept {
+    return to_imvec(active_palette().error);
+}
+ImVec4 col_info() noexcept {
+    return to_imvec(active_palette().info);
+}
+ImVec4 col_muted() noexcept {
+    return to_imvec(active_palette().muted);
+}
+
 // Items exclusion rules left out (a folder once, with everything below it).
 void excluded_list(const std::vector<fs::ScanExclusion>& v, const char* label) {
     if (v.empty())
@@ -261,8 +284,7 @@ void algorithms_panel(Model& m, UiState& ui) {
         m.reset_codecs();
     ImGui::EndDisabled();
     if (!m.codec.empty())
-        ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "%s '%s'; %s", T("The Create panel uses only"),
-                           m.codec.c_str(),
+        ImGui::TextColored(col_warning(), "%s '%s'; %s", T("The Create panel uses only"), m.codec.c_str(),
                            T("the enabled states below apply when it is set back to the enabled codecs."));
 
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
@@ -440,7 +462,7 @@ void transforms_panel(Model& m, UiState& ui) {
             if (i.whole_buffer)
                 add("whole stream in memory");
             if (i.pinned_encoder)
-                add("pinned implementation (Section 2.8)");
+                add("pinned encoder implementation");
             add(i.stable_public_format ? "stable public format" : "not for preservation profiles");
             if (e->availability == Availability::available && !i.safe_for_untrusted)
                 add("not for untrusted input");
@@ -449,10 +471,10 @@ void transforms_panel(Model& m, UiState& ui) {
             cell(c);
             if (!blocker.empty()) {
                 ImGui::TableNextColumn();
-                ImGui::TextColored(ImVec4(1, 0.6f, 0.2f, 1), "%s", blocker.c_str());
+                ImGui::TextColored(col_warning(), "%s", blocker.c_str());
             } else if (!inactive.empty()) {
                 ImGui::TableNextColumn();
-                ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s", inactive.c_str());
+                ImGui::TextColored(col_warning(), "%s", inactive.c_str());
             } else {
                 cell(it->second ? T("enabled") : T("disabled"));
             }
@@ -464,7 +486,7 @@ void transforms_panel(Model& m, UiState& ui) {
         ImGui::EndTable();
     }
 
-    if (ImGui::CollapsingHeader(T("Section 15.4 coverage"))) {
+    if (ImGui::CollapsingHeader(T("Transformation coverage"))) {
         if (ImGui::BeginTable("coverage", 2,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) {
             ImGui::TableSetupColumn(T("Requested transformation"));
@@ -556,7 +578,7 @@ void dashboard_panel(Model& m, UiState& ui, Platform& platform) {
                                     T("expected"), format_bytes(d.estimate_expected), d.estimate_confidence,
                                     T("confidence")));
             if (d.estimate_stale)
-                ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s",
+                ImGui::TextColored(col_warning(), "%s",
                                    T("The inputs or settings changed since this estimate."));
         } else {
             label_value(T("Estimated compressibility"), T("not estimated yet"));
@@ -574,7 +596,7 @@ void dashboard_panel(Model& m, UiState& ui, Platform& platform) {
                                   ? d.profile
                                   : std::format("{} ({} {})", d.profile, T("objective"), d.objective));
     if (!d.profile_problem.empty())
-        ImGui::TextColored(ImVec4(1, 0.55f, 0.3f, 1), "%s", d.profile_problem.c_str());
+        ImGui::TextColored(col_error(), "%s", d.profile_problem.c_str());
     if (!d.budgets.empty() &&
         ImGui::BeginTable("budgets", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
         for (const auto& [label, value] : d.budgets) {
@@ -651,7 +673,7 @@ void toasts(UiState& ui) {
                          ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking);
         ImGui::PushTextWrapPos(pad * 26);
         const bool ok = t.notice.state == JobState::done;
-        ImGui::TextColored(ok ? ImVec4(0.45f, 0.85f, 0.45f, 1) : ImVec4(1, 0.45f, 0.35f, 1), "%s",
+        ImGui::TextColored(ok ? col_success() : col_error(), "%s",
                            std::format("{} {} ({})", job_kind_name(t.notice.kind),
                                        ok ? T("finished") : T("failed"), format_duration(t.notice.seconds))
                                .c_str());
@@ -731,7 +753,7 @@ void create_panel(Model& m, UiState& ui, Platform& platform) {
                 ImGui::TextWrapped("%s: %s", T("File types"), types.c_str());
             }
             if (t.issues)
-                ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "%s: %llu", T("Unreadable items"),
+                ImGui::TextColored(col_warning(), "%s: %llu", T("Unreadable items"),
                                    static_cast<unsigned long long>(t.issues));
         }
     }
@@ -783,7 +805,7 @@ void create_panel(Model& m, UiState& ui, Platform& platform) {
 
     const auto ready = m.create_readiness();
     for (const auto& p : ready.problems)
-        ImGui::TextColored(ImVec4(1, 0.55f, 0.3f, 1), "- %s", p.c_str());
+        ImGui::TextColored(col_error(), "- %s", p.c_str());
     ImGui::BeginDisabled(!ready.ready());
     const std::string create_label =
         std::string(m.busy() ? T("Queue archive") : T("Create archive")) + "##create";
@@ -902,7 +924,9 @@ bool contains_nocase(std::string_view text, std::string_view query) {
 
 // ---- Archive explorer (Section 15.10): the folder tree, the listing of a
 // folder (or of every entry matching the filter), and one entry's details.
-const ImVec4 kProblemColor(1, 0.4f, 0.4f, 1);
+ImVec4 problem_color() noexcept {
+    return col_error();
+}
 
 void explorer_sync(const Model& m, UiState& ui) {
     if (ui.explorer_generation == m.archive_generation() && ui.explorer_open.size() == m.entries().size())
@@ -975,7 +999,7 @@ void explorer_tree(const Model& m, UiState& ui) {
                 ImGui::Indent(static_cast<float>(r.depth) * ImGui::GetStyle().IndentSpacing);
             const bool problems = e ? e->problems > 0 : m.problem_entries() > 0;
             if (problems)
-                ImGui::PushStyleColor(ImGuiCol_Text, kProblemColor);
+                ImGui::PushStyleColor(ImGuiCol_Text, problem_color());
             ImGui::SetNextItemOpen(open, ImGuiCond_Always);
             const bool now =
                 ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<std::uintptr_t>(r.dir + 1)), flags,
@@ -984,7 +1008,10 @@ void explorer_tree(const Model& m, UiState& ui) {
                 ImGui::PopStyleColor();
             if (e && now != open)
                 ui.explorer_open[static_cast<std::size_t>(r.dir - 1)] = now;
-            if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+            if ((ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) ||
+                (ImGui::IsItemFocused() &&
+                 (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter) ||
+                  ImGui::IsKeyPressed(ImGuiKey_Space))))
                 ui.explorer_dir = r.dir;
             if (problems && ImGui::IsItemHovered())
                 ImGui::SetTooltip("%llu %s",
@@ -1064,11 +1091,14 @@ void explorer_listing(Model& m, UiState& ui) {
                 m.selected[i] = sel;
             ImGui::SameLine();
             const float x = ImGui::GetCursorPosX();
-            if (ImGui::Selectable("##row", ui.explorer_entry == i,
-                                  ImGuiSelectableFlags_AllowDoubleClick |
-                                      ImGuiSelectableFlags_AllowOverlap)) {
+            const bool activated =
+                ImGui::Selectable("##row", ui.explorer_entry == i,
+                                  ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap);
+            const bool key_enter = ImGui::IsItemFocused() && (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+                                                              ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
+            if (activated || key_enter) {
                 explorer_select(m, ui, i);
-                if (dir && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                if (dir && (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) || key_enter))
                     go = i + 1;
             }
             if (e.problems && ImGui::IsItemHovered())
@@ -1078,7 +1108,7 @@ void explorer_listing(Model& m, UiState& ui) {
                                       : e.problem.c_str());
             ImGui::SameLine(x);
             if (e.problems)
-                ImGui::PushStyleColor(ImGuiCol_Text, kProblemColor);
+                ImGui::PushStyleColor(ImGuiCol_Text, problem_color());
             ImGui::TextUnformatted(flat ? e.path.c_str() : (dir ? e.name + "/" : e.name).c_str());
             if (e.problems)
                 ImGui::PopStyleColor();
@@ -1127,9 +1157,9 @@ void explorer_details(Model& m, UiState& ui) {
     const bool dir = d.type == archive::EntryType::directory;
     ImGui::TextUnformatted(d.path.c_str());
     if (!e.problem.empty())
-        ImGui::TextColored(kProblemColor, "%s: %s", T("Damaged"), e.problem.c_str());
+        ImGui::TextColored(problem_color(), "%s: %s", T("Damaged"), e.problem.c_str());
     else if (e.problems)
-        ImGui::TextColored(kProblemColor, "%llu %s", static_cast<unsigned long long>(e.problems),
+        ImGui::TextColored(problem_color(), "%llu %s", static_cast<unsigned long long>(e.problems),
                            T("entries below it have problems"));
     if (dir) {
         ImGui::Text("%s   %s: %llu   %s: %s   %s: %s", type_label(d.type), T("Entries below"),
@@ -1341,7 +1371,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
         ImGui::SameLine();
         const std::string label =
             std::format("{} ({})###problems_only", T("Only entries with problems"), m.problem_entries());
-        ImGui::PushStyleColor(ImGuiCol_Text, kProblemColor);
+        ImGui::PushStyleColor(ImGuiCol_Text, problem_color());
         ImGui::Checkbox(label.c_str(), &ui.explorer_problems_only);
         ImGui::PopStyleColor();
     }
@@ -1419,15 +1449,21 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
         o.limits.max_block_memory = static_cast<std::uint64_t>(mem_mib) << 20;
     const bool any_selected = std::find(m.selected.begin(), m.selected.end(), true) != m.selected.end();
     if (ImGui::Button(T("Extract all"))) {
-        if (o.existing == engine::ExistingPolicy::overwrite && !o.dry_run)
+        if (o.existing == engine::ExistingPolicy::overwrite && !o.dry_run) {
             ui.confirm_overwrite_extract = true;
-        else if (m.start_extract(false))
+            ui.confirm_overwrite_extract_selected = false;
+        } else if (m.start_extract(false))
             ui.extract_reveal = m.extract_generation() + 1;
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(!any_selected);
-    if (ImGui::Button(T("Extract selected")) && m.start_extract(true))
-        ui.extract_reveal = m.extract_generation() + 1;
+    if (ImGui::Button(T("Extract selected"))) {
+        if (o.existing == engine::ExistingPolicy::overwrite && !o.dry_run) {
+            ui.confirm_overwrite_extract = true;
+            ui.confirm_overwrite_extract_selected = true;
+        } else if (m.start_extract(true))
+            ui.extract_reveal = m.extract_generation() + 1;
+    }
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button(T("Verify")))
@@ -1442,7 +1478,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
     if (ImGui::BeginPopupModal(T("Overwrite files?"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted(T("Existing files in the destination will be replaced."));
         if (ImGui::Button(T("Overwrite"))) {
-            if (m.start_extract(false))
+            if (m.start_extract(ui.confirm_overwrite_extract_selected))
                 ui.extract_reveal = m.extract_generation() + 1;
             ImGui::CloseCurrentPopup();
         }
@@ -1456,13 +1492,13 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
 
     if (const auto& r = m.last_verify()) {
         ImGui::SeparatorText(T("Verification"));
-        ImGui::TextColored(r->ok() ? ImVec4(0.4f, 0.9f, 0.4f, 1) : ImVec4(1, 0.4f, 0.4f, 1), "%s",
-                           r->ok() ? T("Passed") : T("FAILED"));
+        ImGui::TextColored(r->ok() ? col_success() : col_error(), "%s", r->ok() ? T("Passed") : T("FAILED"));
         ImGui::Text("%llu %s, %llu %s, %s", static_cast<unsigned long long>(r->entries_checked), T("entries"),
                     static_cast<unsigned long long>(r->blocks_checked), T("blocks"),
                     format_bytes(r->bytes_checked).c_str());
         if (r->affected_entries || m.problem_entries())
-            ImGui::TextColored(kProblemColor, "%llu %s", static_cast<unsigned long long>(m.problem_entries()),
+            ImGui::TextColored(problem_color(), "%llu %s",
+                               static_cast<unsigned long long>(m.problem_entries()),
                                T("entries marked in the listing"));
         for (std::size_t k = 0; k < r->problems.size(); ++k) {
             const auto& p = r->problems[k];
@@ -1496,10 +1532,9 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
         if (r->reencoded)
             ImGui::TextWrapped("%llu %s", static_cast<unsigned long long>(r->reencoded),
                                T("files restored as content-identical re-encodings of their originals"));
-        // Per-item results (Section 15.13), filtered by outcome.
-        static const ImVec4 kOutcomeColor[engine::kItemOutcomes] = {
-            ImVec4(0.45f, 0.85f, 0.45f, 1), ImVec4(0.95f, 0.8f, 0.3f, 1), ImVec4(0.6f, 0.75f, 1, 1),
-            ImVec4(1, 0.45f, 0.35f, 1), ImVec4(0.7f, 0.7f, 0.7f, 1)};
+        // Per-item results, filtered by outcome.
+        const ImVec4 outcome_color[engine::kItemOutcomes] = {col_success(), col_warning(), col_info(),
+                                                             col_error(), col_muted()};
         for (std::size_t k = 0; k < engine::kItemOutcomes; ++k) {
             const auto outcome = static_cast<engine::ItemOutcome>(k);
             const auto n = r->count(outcome);
@@ -1507,7 +1542,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
                 continue;
             if (k)
                 ImGui::SameLine();
-            ImGui::PushStyleColor(ImGuiCol_Text, kOutcomeColor[k]);
+            ImGui::PushStyleColor(ImGuiCol_Text, outcome_color[k]);
             ImGui::Checkbox(
                 std::format("{} ({})##outcome{}", T(engine::item_outcome_name(outcome)), n, k).c_str(),
                 &ui.extract_show[k]);
@@ -1542,7 +1577,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
                     ImGui::TableNextColumn();
                     ImGui::TextUnformatted(type_label(x.type));
                     ImGui::TableNextColumn();
-                    ImGui::TextColored(kOutcomeColor[static_cast<std::size_t>(x.outcome)], "%s",
+                    ImGui::TextColored(outcome_color[static_cast<std::size_t>(x.outcome)], "%s",
                                        T(engine::item_outcome_name(x.outcome)));
                     ImGui::TableNextColumn();
                     if (k < m.extract_notes().size())
@@ -1589,10 +1624,9 @@ bool u32_control(const char* label, std::uint32_t& v, std::uint32_t lo, std::uin
 
 void issue_lines(const std::vector<config::Issue>& issues) {
     for (const auto& i : issues)
-        ImGui::TextColored(i.severity == config::Severity::error ? ImVec4(1, 0.45f, 0.45f, 1)
-                                                                 : ImVec4(1, 0.8f, 0.3f, 1),
-                           "%s %s: %s", i.severity == config::Severity::error ? T("Error") : T("Warning"),
-                           i.path.c_str(), i.message.c_str());
+        ImGui::TextColored(i.severity == config::Severity::error ? col_error() : col_warning(), "%s %s: %s",
+                           i.severity == config::Severity::error ? T("Error") : T("Warning"), i.path.c_str(),
+                           i.message.c_str());
 }
 
 void resources_panel(Model& m, UiState& ui) {
@@ -1968,12 +2002,11 @@ void policy_panel(Model& m, UiState& ui) {
     if (remove)
         rules.erase(rules.begin() + static_cast<std::ptrdiff_t>(*remove));
     if (!job)
-        ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", job.error().message.c_str());
+        ImGui::TextColored(col_error(), "%s", job.error().message.c_str());
     for (const auto& i : m.tuning_issues())
         if (i.path.starts_with("format_rules"))
-            ImGui::TextColored(i.severity == config::Severity::error ? ImVec4(1, 0.4f, 0.4f, 1)
-                                                                     : ImVec4(1, 0.8f, 0.3f, 1),
-                               "%s: %s", i.path.c_str(), i.message.c_str());
+            ImGui::TextColored(i.severity == config::Severity::error ? col_error() : col_warning(), "%s: %s",
+                               i.path.c_str(), i.message.c_str());
 
     ImGui::SeparatorText(T("Add a rule"));
     static const char* kinds[] = {"exclude", "include",       "auto",   "store",
@@ -2109,7 +2142,7 @@ void planner_panel(Model& m, UiState& ui) {
         return;
     }
     if (m.analysis_stale())
-        ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s",
+        ImGui::TextColored(col_warning(), "%s",
                            T("Settings or inputs changed since this analysis; analyze again."));
     ImGui::Text("%llu %s, %llu %s, %s; %s %.2f s", static_cast<unsigned long long>(r->files), T("files"),
                 static_cast<unsigned long long>(r->directories), T("folders"), format_bytes(r->bytes).c_str(),
@@ -2186,7 +2219,7 @@ void planner_panel(Model& m, UiState& ui) {
                     ImGui::Text("%s (%zu x %s)", T(lane_source(l)), l.samples,
                                 format_bytes(l.sample_block).c_str());
                 else
-                    ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s", T(lane_source(l)));
+                    ImGui::TextColored(col_warning(), "%s", T(lane_source(l)));
             }
             ImGui::EndTable();
         }
@@ -2489,9 +2522,7 @@ void selftest_window(Model& m, UiState& ui) {
             for (const auto& c : r->checks) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                const ImVec4 col = c.skipped  ? ImVec4(0.7f, 0.7f, 0.7f, 1)
-                                   : c.passed ? ImVec4(0.4f, 0.9f, 0.4f, 1)
-                                              : ImVec4(1, 0.4f, 0.4f, 1);
+                const ImVec4 col = c.skipped ? col_muted() : c.passed ? col_success() : col_error();
                 ImGui::TextColored(col, "%s",
                                    c.skipped  ? T("skipped")
                                    : c.passed ? T("passed")
@@ -2721,7 +2752,7 @@ void bench_panel(Model& m, UiState& ui, Platform& platform) {
     std::vector<std::string> notes;
     const auto cands = m.bench_candidates(&notes);
     if (!cands)
-        ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", cands.error().message.c_str());
+        ImGui::TextColored(col_error(), "%s", cands.error().message.c_str());
     const bool has_input = !b.inputs.empty() || !m.inputs().empty();
     ImGui::BeginDisabled(!cands || cands->empty() || !has_input);
     if (ImGui::Button(T("Run benchmark")))
@@ -2833,7 +2864,7 @@ void bench_panel(Model& m, UiState& ui, Platform& platform) {
             ImGui::TextUnformatted(std::string(engine::bench_kind_name(x.kind)).c_str());
             if (!x.error.empty()) {
                 ImGui::TableSetColumnIndex(11);
-                ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: %s", T("not run"), x.error.c_str());
+                ImGui::TextColored(col_warning(), "%s: %s", T("not run"), x.error.c_str());
                 continue;
             }
             ImGui::TableNextColumn();
@@ -2860,11 +2891,10 @@ void bench_panel(Model& m, UiState& ui, Platform& platform) {
             ImGui::Text("%.0f%%", x.cpu_percent.mean);
             ImGui::TableNextColumn();
             if (x.round_trip_ok)
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.4f, 1), T("verified (%llu files)"),
+                ImGui::TextColored(col_success(), T("verified (%llu files)"),
                                    static_cast<unsigned long long>(x.compared_files));
             else
-                ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s: %s", T("FAILED"),
-                                   x.round_trip_note.c_str());
+                ImGui::TextColored(col_error(), "%s: %s", T("FAILED"), x.round_trip_note.c_str());
         }
         ImGui::EndTable();
     }
@@ -3193,12 +3223,26 @@ void jobs_panel(Model& m, UiState& ui, Platform& platform) {
     ImGui::Text("%zu %s", hist.size(), T("finished jobs (kept across sessions with their reports)"));
     ImGui::SameLine();
     ImGui::BeginDisabled(hist.empty());
-    if (ImGui::SmallButton(T("Clear history"))) {
-        m.clear_history();
-        ui.job_selected = ui.report_loaded = 0;
-        ui.report_text.clear();
-    }
+    if (ImGui::SmallButton(T("Clear history")))
+        ui.confirm_clear_history = true;
     ImGui::EndDisabled();
+    if (ui.confirm_clear_history) {
+        ImGui::OpenPopup(T("Clear job history?"));
+        ui.confirm_clear_history = false;
+    }
+    if (ImGui::BeginPopupModal(T("Clear job history?"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted(T("All saved job records and reports will be deleted."));
+        if (ImGui::Button(T("Clear history"))) {
+            m.clear_history();
+            ui.job_selected = ui.report_loaded = 0;
+            ui.report_text.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(T("Cancel")))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
     const JobInfo* sel = nullptr;
     if (ImGui::BeginTable("history", 6,
                           ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
@@ -3224,9 +3268,9 @@ void jobs_panel(Model& m, UiState& ui, Platform& platform) {
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(h.title.c_str());
             ImGui::TableNextColumn();
-            const ImVec4 c = h.state == JobState::done     ? ImVec4(0.4f, 0.9f, 0.4f, 1)
-                             : h.state == JobState::failed ? ImVec4(1, 0.45f, 0.45f, 1)
-                                                           : ImVec4(1, 0.8f, 0.3f, 1);
+            const ImVec4 c = h.state == JobState::done     ? col_success()
+                             : h.state == JobState::failed ? col_error()
+                                                           : col_warning();
             ImGui::TextColored(c, "%s", job_state_name(h.state));
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(local_time(h.finished_at, "%Y-%m-%d %H:%M:%S").c_str());
@@ -3361,8 +3405,8 @@ void log_panel(Model& m, UiState& ui, Platform& platform) {
     while (clip.Step())
         for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
             const Message& msg = *shown[static_cast<std::size_t>(i)];
-            const ImVec4 c = msg.level == Level::error     ? ImVec4(1, 0.45f, 0.45f, 1)
-                             : msg.level == Level::warning ? ImVec4(1, 0.8f, 0.3f, 1)
+            const ImVec4 c = msg.level == Level::error     ? col_error()
+                             : msg.level == Level::warning ? col_warning()
                              : msg.level == Level::debug   ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)
                                                            : ImGui::GetStyleColorVec4(ImGuiCol_Text);
             const std::string t = local_time(std::chrono::system_clock::to_time_t(msg.when), "%H:%M:%S");
@@ -3465,6 +3509,31 @@ void settings_window(Model& m, UiState& ui, Platform& platform) {
             }
         ImGui::EndCombo();
     }
+    ImGui::SeparatorText(T("Default extraction options"));
+    const char* overwrites[] = {"ask", "skip", "overwrite", "rename"};
+    int oi =
+        static_cast<int>(std::find(std::begin(overwrites), std::end(overwrites), s.extraction.overwrite) -
+                         std::begin(overwrites));
+    if (oi > 3)
+        oi = 0;
+    if (ImGui::Combo(T("Existing files"), &oi, overwrites, 4)) {
+        s.extraction.overwrite = overwrites[oi];
+        changed = true;
+    }
+    if (ImGui::Checkbox(T("Restore timestamps"), &s.extraction.restore_timestamps))
+        changed = true;
+    if (ImGui::Checkbox(T("Restore file attributes / permissions"), &s.extraction.restore_attributes))
+        changed = true;
+    if (ImGui::Checkbox(T("Restore security descriptors / ownership"), &s.extraction.restore_security))
+        changed = true;
+    if (ImGui::Checkbox(T("Restore alternate data streams"), &s.extraction.restore_alt_streams))
+        changed = true;
+    if (ImGui::Checkbox(T("Restore symbolic and hard links"), &s.extraction.restore_links))
+        changed = true;
+    ImGui::BeginDisabled(true);
+    bool always_verify = true;
+    ImGui::Checkbox(T("Verify every extracted file against BLAKE3 (always enforced)"), &always_verify);
+    ImGui::EndDisabled();
     ImGui::SeparatorText(T("Resource ceilings"));
     ImGui::TextWrapped("%s", T("Limits for every job: a profile may use less, never more."));
     int ceiling_threads = static_cast<int>(s.resources.max_threads);
@@ -3571,6 +3640,7 @@ void explorer_show(const Model& m, UiState& ui, std::size_t entry) {
 }
 
 void apply_theme(const std::string& theme) {
+    active_palette() = theme_palette(theme);
     if (theme == "light") {
         ImGui::StyleColorsLight();
     } else if (theme == "high_contrast") {
@@ -3638,8 +3708,12 @@ void draw(Model& m, UiState& ui, Platform& platform) {
             if (ImGui::MenuItem(T("Open configuration folder")))
                 platform.reveal(m.config_dir());
             ImGui::Separator();
-            if (ImGui::MenuItem(T("Exit"), "Alt+F4"))
-                ui.request_quit = true;
+            if (ImGui::MenuItem(T("Exit"), "Alt+F4")) {
+                if (m.busy())
+                    ui.confirm_quit_busy = true;
+                else
+                    ui.request_quit = true;
+            }
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(T("View"))) {
@@ -3687,7 +3761,7 @@ void draw(Model& m, UiState& ui, Platform& platform) {
         }
         if (m.queue_paused()) {
             ImGui::Separator();
-            ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s", T("queue paused"));
+            ImGui::TextColored(col_warning(), "%s", T("queue paused"));
         }
         ImGui::Separator();
         ImGui::TextDisabled("%s %s  CPU %.0f%%", T("Memory"), format_bytes(ui.usage.resident_bytes).c_str(),
@@ -3747,6 +3821,21 @@ void draw(Model& m, UiState& ui, Platform& platform) {
     selftest_window(m, ui);
     about_window(ui);
     settings_window(m, ui, platform);
+    if (ui.confirm_quit_busy) {
+        ImGui::OpenPopup(T("Jobs are still running"));
+        ui.confirm_quit_busy = false;
+    }
+    if (ImGui::BeginPopupModal(T("Jobs are still running"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted(T("Closing now will cancel running and queued jobs."));
+        if (ImGui::Button(T("Cancel jobs and quit"))) {
+            ui.request_quit = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(T("Keep running")))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
     for (auto& n : m.take_notifications()) {
         ui.toasts.push_back({std::move(n), ImGui::GetTime() + 8.0});
         platform.attention();

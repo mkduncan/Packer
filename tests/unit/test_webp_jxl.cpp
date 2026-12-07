@@ -13,6 +13,7 @@
 #include "engine/verify.hpp"
 #include "registry/method_ids.hpp"
 #include "registry/registry.hpp"
+#include "test_support.hpp"
 #include "transforms/pixel_codecs.hpp"
 #include "transforms/transforms.hpp"
 
@@ -34,24 +35,7 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-class TempDir {
-public:
-    TempDir() {
-        std::random_device rd;
-        path_ =
-            stdfs::temp_directory_path() / ("packer-webp-jxl-" + std::to_string(rd()) + std::to_string(rd()));
-        stdfs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        stdfs::remove_all(path_, ec);
-    }
-    const stdfs::path& path() const { return path_; }
-    stdfs::path operator/(const char* s) const { return path_ / s; }
-
-private:
-    stdfs::path path_;
-};
+using packer::testsupport::TempDir;
 
 void write_bytes(const stdfs::path& p, ByteSpan b) {
     stdfs::create_directories(p.parent_path());

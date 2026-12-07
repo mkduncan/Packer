@@ -52,8 +52,11 @@ bool rule_matches(const config::FormatRule& r, const PolicySubject& s) {
         if (!s.c)
             return false;
         const std::string_view t = pat.substr(5);
-        return t == s.c->format || t == analysis::category_name(s.c->category) ||
-               t == analysis::content_group(*s.c);
+        const bool is_zip_container = s.c->base_format == "zip" || s.c->base_format == "ooxml" ||
+                                      s.c->base_format == "odf" || s.c->base_format == "jar" ||
+                                      s.c->base_format == "apk" || s.c->base_format == "epub";
+        return t == s.c->format || t == s.c->base_format || (t == "zip" && is_zip_container) ||
+               t == analysis::category_name(s.c->category) || t == analysis::content_group(*s.c);
     }
     if (pat.starts_with("mime:"))
         return s.c && fs::glob_match(pat.substr(5), s.c->mime);

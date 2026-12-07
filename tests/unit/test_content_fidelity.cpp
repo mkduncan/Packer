@@ -8,6 +8,7 @@
 #include "engine/bench.hpp"
 #include "engine/create.hpp"
 #include "engine/extract.hpp"
+#include "test_support.hpp"
 #include "transforms/transforms.hpp"
 
 #include <cmath>
@@ -34,23 +35,7 @@ void write_file(const stdfs::path& p, ByteSpan b) {
     f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
 }
 
-class TempDir {
-public:
-    TempDir() {
-        std::random_device rd;
-        path_ =
-            stdfs::temp_directory_path() / ("packer-fidelity-" + std::to_string(rd()) + std::to_string(rd()));
-        stdfs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        stdfs::remove_all(path_, ec);
-    }
-    stdfs::path operator/(const char* s) const { return path_ / s; }
-
-private:
-    stdfs::path path_;
-};
+using packer::testsupport::TempDir;
 
 void put_be32(Bytes& b, std::uint32_t v) {
     for (int s = 24; s >= 0; s -= 8)

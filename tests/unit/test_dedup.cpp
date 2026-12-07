@@ -12,6 +12,7 @@
 #include "engine/extract.hpp"
 #include "engine/inspect.hpp"
 #include "engine/verify.hpp"
+#include "test_support.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -51,22 +52,7 @@ Bytes jpeg() {
     return read_file(stdfs::path(PACKER_TEST_SOURCE_DIR) / "tests/data/jpeg/baseline-444.jpg");
 }
 
-class TempDir {
-public:
-    TempDir() {
-        std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-dd-" + std::to_string(rd()) + std::to_string(rd()));
-        stdfs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        stdfs::remove_all(path_, ec);
-    }
-    stdfs::path operator/(const char* s) const { return path_ / s; }
-
-private:
-    stdfs::path path_;
-};
+using packer::testsupport::TempDir;
 
 void put(const stdfs::path& p, const Bytes& b) {
     stdfs::create_directories(p.parent_path());

@@ -10,6 +10,7 @@
 #include "engine/selftest.hpp"
 #include "engine/verify.hpp"
 #include "gui/model.hpp"
+#include "test_support.hpp"
 #include "transforms/transforms.hpp"
 
 #include <algorithm>
@@ -34,23 +35,7 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-class TempDir {
-public:
-    TempDir() {
-        std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-gui-" + std::to_string(rd()) + std::to_string(rd()));
-        stdfs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        stdfs::remove_all(path_, ec);
-    }
-    const stdfs::path& path() const { return path_; }
-    stdfs::path operator/(const char* s) const { return path_ / s; }
-
-private:
-    stdfs::path path_;
-};
+using packer::testsupport::TempDir;
 
 void put(const stdfs::path& p, std::string_view s) {
     stdfs::create_directories(p.parent_path());

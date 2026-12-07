@@ -247,7 +247,7 @@ set_tests_properties(full.Cli.EncryptedArchivesTakeThePasswordFromStdinOrTheCons
 add_test(NAME full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
           "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/interrupt" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/interrupt.cmake")
-set_tests_properties(full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles PROPERTIES LABELS full)
+set_tests_properties(full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles PROPERTIES LABELS full RUN_SERIAL TRUE)
 set(_min_cap_mib 12)
 if(PACKER_SANITIZER STREQUAL "undefined")
   # UBSan check-location tables add ~4.6 MiB of writable .data pages at image load.
@@ -272,7 +272,7 @@ set_tests_properties(fast.Compat.ReferenceArchivesRestoreBitExactly PROPERTIES L
 add_test(NAME full.Cli.KilledRunsLeaveNoIncompleteOutput
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
           "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/crash-recovery" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/crash_recovery.cmake")
-set_tests_properties(full.Cli.KilledRunsLeaveNoIncompleteOutput PROPERTIES LABELS full)
+set_tests_properties(full.Cli.KilledRunsLeaveNoIncompleteOutput PROPERTIES LABELS full RUN_SERIAL TRUE)
 packer_cli_test(InspectArchive 0 ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --json
   REGEX "\"decodable\": true" FIXTURE fuzz_seeds)
 packer_cli_test(VerifyAtBackgroundPriority 0

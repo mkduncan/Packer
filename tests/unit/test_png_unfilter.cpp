@@ -12,6 +12,7 @@
 #include "engine/extract.hpp"
 #include "registry/method_ids.hpp"
 #include "registry/registry.hpp"
+#include "test_support.hpp"
 #include "transforms/transforms.hpp"
 
 #include <algorithm>
@@ -291,22 +292,7 @@ std::size_t near_byte(const Bytes& jls) {
     return 0;
 }
 
-class TempDir {
-public:
-    TempDir() {
-        std::random_device rd;
-        path_ = stdfs::temp_directory_path() / ("packer-png-" + std::to_string(rd()) + std::to_string(rd()));
-        stdfs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        stdfs::remove_all(path_, ec);
-    }
-    stdfs::path operator/(const char* s) const { return path_ / s; }
-
-private:
-    stdfs::path path_;
-};
+using packer::testsupport::TempDir;
 
 } // namespace
 

@@ -15,6 +15,7 @@
 #include <SDL3/SDL_main.h>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -93,38 +94,72 @@ void report(const std::string& text, bool error) {
 // The SDL user event that wakes the frame loop.
 Uint32 g_wake_event = 0;
 
-void load_fonts(float scale) {
+std::string load_fonts(float scale) {
     ImGuiIO& io = ImGui::GetIO();
+    io.Fonts->Clear();
     ImFontConfig cfg;
     cfg.OversampleH = 2;
     ImFont* font = nullptr;
+    std::string loaded;
+    std::error_code ec;
+    auto try_base = [&](const stdfs::path& p, float px) -> bool {
+        if (!stdfs::exists(p, ec))
+            return false;
+        const std::string utf8 = packer::gui::utf8_from_path(p);
+        font = io.Fonts->AddFontFromFileTTF(utf8.c_str(), px, &cfg);
+        if (font) {
+            loaded = utf8;
+            return true;
+        }
+        return false;
+    };
+    auto try_merge = [&](const stdfs::path& p, float px) {
+        if (!font || !stdfs::exists(p, ec))
+            return;
+        ImFontConfig merge;
+        merge.MergeMode = true;
+        const std::string utf8 = packer::gui::utf8_from_path(p);
+        io.Fonts->AddFontFromFileTTF(utf8.c_str(), px, &merge);
+    };
 #if defined(_WIN32)
     wchar_t windir[MAX_PATH];
     const UINT n = GetWindowsDirectoryW(windir, MAX_PATH);
     if (n > 0 && n < MAX_PATH) {
         const stdfs::path fonts = stdfs::path(windir) / "Fonts";
-        std::error_code ec;
-        const auto ui = fonts / "segoeui.ttf";
-        if (stdfs::exists(ui, ec))
-            font = io.Fonts->AddFontFromFileTTF(packer::unicode::wide_to_wtf8(ui.native()).c_str(),
-                                                17.0f * scale, &cfg);
+        try_base(fonts / "segoeui.ttf", 17.0f * scale);
         // Merge CJK glyphs so archive entry names in those scripts render.
-        for (const char* cjk : {"msyh.ttc", "YuGothM.ttc", "malgun.ttf"}) {
-            const auto f = fonts / cjk;
-            if (font && stdfs::exists(f, ec)) {
-                ImFontConfig merge;
-                merge.MergeMode = true;
-                io.Fonts->AddFontFromFileTTF(packer::unicode::wide_to_wtf8(f.native()).c_str(), 17.0f * scale,
-                                             &merge);
-            }
-        }
+        for (const char* cjk : {"msyh.ttc", "YuGothM.ttc", "malgun.ttf"})
+            try_merge(fonts / cjk, 17.0f * scale);
     }
+#elif defined(__APPLE__)
+    for (const char* p : {"/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc",
+                          "/System/Library/Fonts/Supplemental/Arial.ttf"})
+        if (try_base(p, 16.0f * scale))
+            break;
+    for (const char* cjk :
+         {"/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc"})
+        try_merge(cjk, 16.0f * scale);
+#else
+    for (const char* p :
+         {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
+          "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+          "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+          "/usr/share/fonts/opentype/noto/NotoSans-Regular.ttf",
+          "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"})
+        if (try_base(p, 16.0f * scale))
+            break;
+    for (const char* cjk : {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"})
+        try_merge(cjk, 16.0f * scale);
 #endif
     if (!font) {
         ImFontConfig def;
         def.SizePixels = 13.0f * scale;
         io.Fonts->AddFontDefault(&def);
+        loaded = "built-in default ASCII font (no system font found)";
     }
+    return loaded;
 }
 
 // --smoke-test: drives a complete create -> open -> verify -> extract cycle,
@@ -580,8 +615,9 @@ int main(int argc, char** argv) {
     }
     g_wake_event = SDL_RegisterEvents(1);
 
-    const float scale =
-        opt.smoke ? 1.0f : std::max(1.0f, SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay()));
+    float scale =
+        opt.smoke ? 1.0f
+                  : packer::gui::compute_display_scale(SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay()));
     SDL_Window* window = SDL_CreateWindow(
         packer::build_info::product_name, static_cast<int>(1280 * scale), static_cast<int>(820 * scale),
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
@@ -626,9 +662,16 @@ int main(int argc, char** argv) {
             e.type = g_wake_event;
             SDL_PushEvent(&e);
         });
-        packer::gui::apply_theme(model.settings().gui.theme);
-        ImGui::GetStyle().ScaleAllSizes(scale);
-        load_fonts(scale);
+        const ImGuiStyle base_style = ImGui::GetStyle();
+        auto apply_scale = [&](float new_scale) {
+            scale = new_scale;
+            ImGui::GetStyle() = base_style;
+            packer::gui::apply_theme(model.settings().gui.theme);
+            ImGui::GetStyle().ScaleAllSizes(scale);
+            const std::string font_desc = load_fonts(scale);
+            model.message(packer::gui::Level::info, "UI font: " + font_desc);
+        };
+        apply_scale(scale);
         model.message(packer::gui::Level::info, std::string(packer::build_info::product_name) + " " +
                                                     packer::build_info::version + " - " +
                                                     SDL_GetCurrentVideoDriver() + ", renderer " +
@@ -699,19 +742,31 @@ int main(int argc, char** argv) {
             while (got) {
                 last_activity = std::chrono::steady_clock::now();
                 ImGui_ImplSDL3_ProcessEvent(&e);
-                if (e.type == SDL_EVENT_QUIT)
-                    running = false;
+                if (e.type == SDL_EVENT_QUIT) {
+                    if (model.busy() && !opt.smoke)
+                        ui.confirm_quit_busy = true;
+                    else
+                        running = false;
+                }
                 if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
-                    e.window.windowID == SDL_GetWindowID(window))
-                    running = false;
+                    e.window.windowID == SDL_GetWindowID(window)) {
+                    if (model.busy() && !opt.smoke)
+                        ui.confirm_quit_busy = true;
+                    else
+                        running = false;
+                }
+                if ((e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED ||
+                     e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) &&
+                    e.window.windowID == SDL_GetWindowID(window) && !opt.smoke) {
+                    const float next_scale =
+                        packer::gui::compute_display_scale(SDL_GetWindowDisplayScale(window));
+                    if (std::abs(next_scale - scale) > 0.01f)
+                        apply_scale(next_scale);
+                }
                 if (e.type == SDL_EVENT_DROP_FILE && e.drop.data)
                     dropped.push_back(packer::gui::path_from_utf8(e.drop.data));
                 if (e.type == SDL_EVENT_DROP_COMPLETE && !dropped.empty()) {
-                    if (!model.busy())
-                        open_paths(dropped);
-                    else
-                        model.message(packer::gui::Level::warning,
-                                      "A job is running; dropped items were ignored.");
+                    open_paths(dropped);
                     dropped.clear();
                 }
                 got = SDL_PollEvent(&e);

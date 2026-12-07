@@ -32,11 +32,12 @@ constexpr DetectorFormat kDetectorFormats[] = {
     {"android-boot", "Android boot image", Category::firmware, "img"},
     {"apk", "Android package (ZIP container)", Category::executable, "apk"},
     {"ar", "ar archive (static library)", Category::executable, "a lib"},
-    {"arrow", "Apache Arrow IPC file", Category::database, "arrow"},
+    {"arrow", "Apache Arrow IPC file", Category::scientific, "arrow"},
     {"asf", "ASF/WMV/WMA media", Category::video, "asf wmv wma"},
     {"avi", "AVI video", Category::video, "avi"},
     {"avif", "AVIF image", Category::image, "avif"},
     {"bmp", "BMP image", Category::image, "bmp"},
+    {"brotli", "Brotli-compressed data", Category::compressed, "br"},
     {"bzip2", "bzip2-compressed data", Category::compressed, "bz2"},
     {"cab", "Microsoft Cabinet", Category::archive, "cab"},
     {"cfg", "Configuration text (.cfg)", Category::structured, "cfg"},
@@ -106,7 +107,7 @@ constexpr DetectorFormat kDetectorFormats[] = {
     {"ole", "OLE compound file", Category::document, ""},
     {"ooxml", "Office Open XML document (ZIP container)", Category::document, ""},
     {"opus", "Opus audio (Ogg)", Category::audio, "opus"},
-    {"parquet", "Apache Parquet data", Category::database, "parquet"},
+    {"parquet", "Apache Parquet data", Category::scientific, "parquet"},
     {"pdf", "PDF document", Category::document, "pdf"},
     {"pe", "Windows executable or DLL (PE)", Category::executable,
      "exe dll sys mui winmd pyd rll node tlb olb iltoc ildll"},
@@ -399,9 +400,11 @@ const Index& index() {
             for (auto e : words(s.extensions)) {
                 if (taken.contains(e) || ambiguous.contains(e))
                     continue;
-                if (one.contains(e)) {
-                    one.erase(e);
-                    ambiguous.insert(e);
+                if (const auto it = one.find(e); it != one.end()) {
+                    if (it->second->key != s.key) {
+                        one.erase(it);
+                        ambiguous.insert(e);
+                    }
                 } else {
                     one[e] = &s;
                 }
@@ -527,6 +530,12 @@ std::vector<FormatInfo> known_formats() {
     for (const auto& t : kTextFormats)
         add(t.key, t.description, t.category, "text by extension (" + std::string(t.content) + " content)",
             t.extensions);
+    // Extension-hint and fallback keys returned by classify().
+    add("database", "Database file", Category::database, "extension hint", "db");
+    add("bin", "Binary data", Category::binary, "extension hint", "bin");
+    add("firmware", "Disk or firmware image", Category::firmware, "extension hint", "img");
+    add("raw", "Raw data", Category::binary, "extension hint", "raw");
+    add("unknown", "Unidentified binary data", Category::binary, "fallback", "");
     return v;
 }
 

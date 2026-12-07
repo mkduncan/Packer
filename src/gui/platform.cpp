@@ -3,17 +3,7 @@
 #include "core/unicode.hpp"
 
 #include <SDL3/SDL.h>
-#include <algorithm>
-#include <chrono>
 #include <memory>
-#include <thread>
-
-#if defined(_WIN32)
-// clang-format off
-#include <windows.h>
-#include <psapi.h>
-// clang-format on
-#endif
 
 namespace packer::gui {
 
@@ -103,30 +93,6 @@ void Platform::reveal(const std::filesystem::path& folder) {
         if (c == '\\')
             c = '/';
     SDL_OpenURL(url.c_str());
-}
-
-ProcessUsage sample_process_usage() {
-    ProcessUsage u;
-#if defined(_WIN32)
-    PROCESS_MEMORY_COUNTERS pmc{};
-    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
-        u.resident_bytes = pmc.WorkingSetSize;
-    static ULONGLONG last_cpu = 0;
-    static auto last_wall = std::chrono::steady_clock::now();
-    FILETIME c, e, k, us;
-    if (GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &us)) {
-        const ULONGLONG cpu = ((static_cast<ULONGLONG>(k.dwHighDateTime) << 32) | k.dwLowDateTime) +
-                              ((static_cast<ULONGLONG>(us.dwHighDateTime) << 32) | us.dwLowDateTime);
-        const auto now = std::chrono::steady_clock::now();
-        const double wall = std::chrono::duration<double>(now - last_wall).count();
-        static const unsigned cpus = std::max(1u, std::thread::hardware_concurrency());
-        if (last_cpu && wall > 0)
-            u.cpu_percent = 100.0 * (static_cast<double>(cpu - last_cpu) / 1e7) / wall / cpus;
-        last_cpu = cpu;
-        last_wall = now;
-    }
-#endif
-    return u;
 }
 
 } // namespace packer::gui

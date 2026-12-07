@@ -18,6 +18,9 @@ struct UiState {
     bool show_log = true;
     bool confirm_overwrite_archive = false;
     bool confirm_overwrite_extract = false;
+    bool confirm_overwrite_extract_selected = false;
+    bool confirm_clear_history = false;
+    bool confirm_quit_busy = false;
     bool request_quit = false;
     char entry_filter[256] = {};
     // Archive explorer (Section 15.10), reset when another archive opens.
@@ -28,7 +31,6 @@ struct UiState {
     std::optional<engine::EntryDetails> explorer_details;
     bool explorer_problems_only = false;
     bool explorer_reveal = false; // scroll the listing and the panel to the entry shown
-    std::string last_error_popup;
     // Focus requests from menu actions / drops.
     bool focus_dashboard = false;
     bool focus_create = false;

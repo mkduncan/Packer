@@ -140,7 +140,7 @@ const Registry& Registry::instance() {
                         "LGPL-3.0; not part of the permissive distribution (L-004)");
         add_unavailable(r, method_id::preflate_reserved, "preflate",
                         "Preflate (diff-based DEFLATE reconstruction)", MethodKind::transform, "Apache-2.0",
-                        Availability::not_compiled, "preflate-rs needs a Rust toolchain (Q-2); see L-003");
+                        Availability::not_compiled, "preflate-rs requires a Rust toolchain; see L-003");
         add_unavailable(r, method_id::mp3_packmp3_reserved, "packmp3", "packMP3", MethodKind::transform,
                         "LGPL-3.0", Availability::excluded_license, "LGPL-3.0 (L-005)");
         add_unavailable(r, method_id::jpeg_packjpg_reserved, "packjpg", "packJPG", MethodKind::transform,

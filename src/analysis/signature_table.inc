@@ -490,8 +490,6 @@
 {"parallels-hdd-ext", "Parallels extended disk image", "application/octet-stream", Category::firmware, "none", "hdd hds", "", "0=576974686f7546726553706163457874", Confidence::medium},
 {"bochs-hd", "Bochs virtual disk image", "application/octet-stream", Category::firmware, "none", "img", "", "0=426f636873205669727475616c20484420496d616765", Confidence::medium},
 {"ciso", "Compressed ISO (CSO)", "application/octet-stream", Category::firmware, "deflate", "cso ciso", "", "0=4349534f;4=18000000", Confidence::medium},
-// ---- games ----
-{"ciso", "Compressed ISO (CSO) disc image", "application/octet-stream", Category::firmware, "deflate", "cso ciso", "", "0=4349534f18000000", Confidence::medium},
 // ---- archives-disks ----
 {"ziso", "ZISO compressed ISO", "application/octet-stream", Category::firmware, "LZ4", "zso", "", "0=5a49534f", Confidence::medium},
 {"dax", "DAX compressed ISO", "application/octet-stream", Category::firmware, "deflate", "dax", "", "0=44415800", Confidence::medium},
@@ -652,8 +650,6 @@
 {"ocaml-cmt", "OCaml typed tree", "application/octet-stream", Category::executable, "none", "cmt cmti", "", "0=43616d6c3139393954", Confidence::medium},
 {"hashlink", "HashLink bytecode", "application/octet-stream", Category::executable, "none", "hl", "", "0=484c42", Confidence::low},
 {"minidump", "Windows minidump", "application/x-dmp", Category::binary, "none", "dmp mdmp", "", "0=4d444d50;4=93a7", Confidence::medium},
-// ---- firmware-system ----
-{"minidump", "Windows minidump", "application/octet-stream", Category::binary, "none", "dmp mdmp", "", "0=4d444d5093a7", Confidence::medium},
 // ---- executables ----
 {"pdb-msf7", "Microsoft program database (MSF 7.00)", "application/x-ms-pdb", Category::binary, "none", "pdb idb iltocpdb ilpdb", "", "0=4d6963726f736f667420432f432b2b204d534620372e30300d0a1a4453000000", Confidence::medium},
 {"pdb-msf7", "Microsoft program database 2.00", "application/x-ms-pdb", Category::binary, "none", "pdb", "", "0=4d6963726f736f667420432f432b2b2070726f6772616d20646174616261736520322e30300d0a1a4a470000", Confidence::medium},
@@ -949,10 +945,6 @@
 {"pcap", "libpcap packet capture (little-endian)", "application/vnd.tcpdump.pcap", Category::binary, "none", "pcap cap dmp", "", "0=d4c3b2a1;4=02000400", Confidence::medium},
 {"pcap", "libpcap nanosecond capture (big-endian)", "application/vnd.tcpdump.pcap", Category::binary, "none", "pcap", "", "0=a1b23c4d;4=00020004", Confidence::medium},
 {"pcap", "libpcap nanosecond capture (little-endian)", "application/vnd.tcpdump.pcap", Category::binary, "none", "pcap", "", "0=4d3cb2a1;4=02000400", Confidence::medium},
-// ---- security-web ----
-{"pcap", "pcap packet capture (little-endian)", "application/vnd.tcpdump.pcap", Category::binary, "none", "pcap cap dmp", "", "0=d4c3b2a102000400", Confidence::medium},
-{"pcap", "pcap packet capture (big-endian)", "application/vnd.tcpdump.pcap", Category::binary, "none", "pcap cap", "", "0=a1b2c3d400020004", Confidence::medium},
-{"pcap", "pcap packet capture (nanosecond)", "application/vnd.tcpdump.pcap", Category::binary, "none", "pcap", "", "0=4d3cb2a102000400", Confidence::medium},
 // ---- data-db-geo ----
 {"pcap-modified-le", "Modified (Kuznetzov) libpcap capture", "application/vnd.tcpdump.pcap", Category::binary, "none", "pcap", "", "0=34cdb2a1;4=02000400", Confidence::medium},
 {"pcapng", "PCAP Next Generation capture (little-endian)", "application/x-pcapng", Category::binary, "none", "pcapng ntar", "", "0=0a0d0d0a;8=4d3c2b1a", Confidence::medium},

@@ -170,28 +170,9 @@ Stage stage_for(const MethodInfo& info, const ParamValues& p, std::uint64_t raw_
     return st;
 }
 
-// Content-group preference: the order in which codecs are tried and kept
-// when max_candidates truncates the list.
+// Content-group preference: shared with analysis::Classification::candidate_codecs.
 std::span<const std::string_view> preference(std::string_view lane) {
-    static constexpr std::string_view text[] = {"ppmd",      "bsc",     "lzma2", "lzma", "kanzi",
-                                                "brotli",    "zstd",    "bzip2", "zpaq", "zopfli",
-                                                "deflate64", "deflate", "lzfse", "lz4",  "snappy"};
-    static constexpr std::string_view exe[] = {"lzma2", "lzma", "zstd",   "brotli",    "bsc",
-                                               "kanzi", "zpaq", "zopfli", "deflate64", "deflate",
-                                               "lzfse", "lz4",  "snappy", "ppmd",      "bzip2"};
-    static constexpr std::string_view packed[] = {"lz4",       "zstd",   "snappy", "lzfse", "deflate",
-                                                  "deflate64", "brotli", "lzma2",  "lzma",  "bzip2",
-                                                  "bsc",       "ppmd",   "kanzi",  "zpaq",  "zopfli"};
-    static constexpr std::string_view general[] = {"lzma2",     "lzma",    "zstd",  "bsc",   "ppmd",
-                                                   "kanzi",     "brotli",  "zpaq",  "bzip2", "zopfli",
-                                                   "deflate64", "deflate", "lzfse", "lz4",   "snappy"};
-    if (lane == "text")
-        return text;
-    if (lane == "executable" || lane == "object")
-        return exe;
-    if (lane == "compressed")
-        return packed;
-    return general;
+    return analysis::codec_preference(lane);
 }
 
 bool is_level_key(std::string_view k) {
