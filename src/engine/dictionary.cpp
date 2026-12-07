@@ -203,7 +203,7 @@ DeltaEstimate delta_estimate(ByteSpan target, ByteSpan fresh, ByteSpan base, con
     ParamValues p;
     for (const std::string_view key : {"zstd", "brotli"}) {
         for (const auto& c : cfg.candidates)
-            if (c.method->info.key == key) {
+            if (c.method && c.method->info.key == key) {
                 e = c.method;
                 p = c.params;
                 break;

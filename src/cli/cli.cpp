@@ -1497,10 +1497,10 @@ int cmd_bench(const Args& a) {
         std::vector<std::string> features = split_list(*ab);
         if (features.size() == 1 && features[0] == "all")
             features.assign(engine::kAblationFeatures.begin(), engine::kAblationFeatures.end());
-        auto v = engine::ablation_candidates(*prof, features, skipped);
-        if (!v)
-            return usage_error(v.error().message);
-        for (auto& c : *v)
+        auto ab_candidates = engine::ablation_candidates(*prof, features, skipped);
+        if (!ab_candidates)
+            return usage_error(ab_candidates.error().message);
+        for (auto& c : *ab_candidates)
             o.candidates.push_back(std::move(c));
     }
     if (o.candidates.empty())

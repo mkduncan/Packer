@@ -443,8 +443,10 @@ std::vector<std::uint8_t> code_lengths(std::span<const std::uint32_t> freq, unsi
         kraft += std::uint64_t{bl_count[b]} << (max_bits - b);
     for (std::uint64_t excess = kraft - (std::uint64_t{1} << max_bits); excess > 0; --excess) {
         unsigned bits = max_bits - 1;
-        while (bl_count[bits] == 0)
+        while (bits > 1 && bl_count[bits] == 0)
             --bits;
+        if (bl_count[bits] == 0)
+            break;
         --bl_count[bits];
         bl_count[bits + 1] += 2;
         --bl_count[max_bits];

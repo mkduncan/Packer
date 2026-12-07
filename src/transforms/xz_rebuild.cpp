@@ -149,9 +149,8 @@ void inspect_first_block_header(ByteSpan in, Unpacked& u) {
                 u.dict_size = lo->dict_size;
             }
         }
+        lzma_filters_free(filters, nullptr);
     }
-    for (std::size_t k = 0; k < LZMA_FILTERS_MAX && filters[k].id != LZMA_VLI_UNKNOWN; ++k)
-        std::free(filters[k].options);
 }
 
 std::optional<Unpacked> decompress_one(ByteSpan in, std::uint64_t max_out, std::uint64_t& produced) {
