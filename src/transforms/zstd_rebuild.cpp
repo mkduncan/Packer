@@ -200,7 +200,31 @@ bool reproduces(ByteSpan data, ByteSpan body, const ZstdParams& p,
     return done && pos == body.size();
 }
 
-std::vector<ZstdParams> search_order(std::uint8_t hdr_flags, std::uint8_t hdr_wlog,
+// Bounds custom windowLog against the frame's uncompressed size so an untrusted
+// archive cannot ask the inverse to allocate a 512 MiB window for a tiny frame.
+bool custom_window_within_limit(const ZstdParams& p, std::uint64_t ulen) {
+    if ((p.flags & f_custom_wlog) == 0)
+        return true;
+    const std::uint64_t win = std::uint64_t{1} << p.window_log;
+    const std::uint64_t cap = std::max<std::uint64_t>(8ull << 20, ulen <= (~0ull / 4) ? ulen * 4 : ~0ull);
+    return win <= cap;
+}
+
+std::uint64_t frame_win_cost(const ZstdParams& p, std::uint64_t ulen) {
+    const std::uint64_t raw_win = std::uint64_t{1} << (p.window_log ? std::min<std::uint8_t>(p.window_log, 29)
+                                                                    : (p.level >= 20 ? 25u : 23u));
+    // Pledged frames clamp zstd's working window to the frame size.
+    if (p.flags & (f_one_shot | f_content_size))
+        return std::min(raw_win, std::max<std::uint64_t>(ulen, 64ull << 10));
+    return raw_win;
+}
+
+std::uint64_t zstd_window_budget(std::uint64_t total_data) {
+    const std::uint64_t scaled = total_data <= (~0ull / 64) ? total_data * 64 : ~0ull;
+    return std::max<std::uint64_t>(512ull << 20, scaled);
+}
+
+std::vector<ZstdParams> search_order(std::uint8_t hdr_flags, std::uint8_t hdr_wlog, std::uint64_t ulen,
                                      const std::optional<ZstdParams>& last) {
     static constexpr int kLevels[] = {3, 1,  6,  9,  19, 5,  12, 15, 2,  4,  7,
                                       8, 10, 11, 13, 14, 16, 17, 18, 20, 21, 22};
@@ -210,7 +234,8 @@ std::vector<ZstdParams> search_order(std::uint8_t hdr_flags, std::uint8_t hdr_wl
         if (std::find_if(v.begin(), v.end(), [&](const ZstdParams& q) { return q == p; }) == v.end())
             v.push_back(p);
     };
-    if (last && (last->flags & (f_checksum | f_content_size)) == hdr_flags)
+    if (last && (last->flags & (f_checksum | f_content_size)) == hdr_flags &&
+        custom_window_within_limit(*last, ulen))
         push(*last);
     for (const int lv : kLevels) {
         if (has_fcs) {
@@ -220,7 +245,9 @@ std::vector<ZstdParams> search_order(std::uint8_t hdr_flags, std::uint8_t hdr_wl
             push({lv, hdr_flags, 0});
         }
     }
-    if (hdr_wlog >= 10 && hdr_wlog <= 29) {
+    if (hdr_wlog >= 10 && hdr_wlog <= 29 &&
+        custom_window_within_limit({1, static_cast<std::uint8_t>(hdr_flags | f_custom_wlog), hdr_wlog},
+                                   ulen)) {
         const std::uint8_t wflags = static_cast<std::uint8_t>(hdr_flags | f_custom_wlog);
         for (const int lv : kLevels) {
             if (has_fcs) {
@@ -273,13 +300,19 @@ public:
             }
             const ByteSpan body = in_.subspan(pos, u->body);
             if (body.size() >= kMinBody && table_bytes_ + 38 <= kMaxParams) {
-                if (const auto p =
-                        first_match(search_order(u->hdr_flags, u->hdr_wlog, last_), u->data, body)) {
-                    last_ = *p;
-                    table_bytes_ += 38;
-                    streams.push_back({pos, body.size(), *p, std::move(u->data)});
-                    pos += u->body;
-                    continue;
+                if (const auto p = first_match(search_order(u->hdr_flags, u->hdr_wlog, u->data.size(), last_),
+                                               u->data, body)) {
+                    const std::uint64_t wc = frame_win_cost(*p, u->data.size());
+                    const std::uint64_t new_data = total_data_ + u->data.size();
+                    if (wc <= zstd_window_budget(new_data) - total_win_) {
+                        last_ = *p;
+                        total_data_ = new_data;
+                        total_win_ += wc;
+                        table_bytes_ += 38;
+                        streams.push_back({pos, body.size(), *p, std::move(u->data)});
+                        pos += u->body;
+                        continue;
+                    }
                 }
                 if (!ctx_.expired())
                     ++unmatched;
@@ -328,6 +361,8 @@ private:
     const TransformContext& ctx_;
     unsigned threads_;
     std::uint64_t budget_ = 0;
+    std::uint64_t total_data_ = 0;
+    std::uint64_t total_win_ = 0;
     std::size_t table_bytes_ = 8;
     std::optional<ZstdParams> last_;
 };
@@ -424,7 +459,7 @@ public:
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
         std::uint64_t rp = 0, dp = 0, total_win = 0;
-        const std::uint64_t max_total_win = std::max<std::uint64_t>(512ull << 20, data.size() * 64);
+        const std::uint64_t max_total_win = zstd_window_budget(data.size());
         const std::uint16_t ver = ctx.method_version == 0 ? 2 : ctx.method_version;
         for (std::uint64_t i = 0; i < count; ++i) {
             if (ctx.stop.stop_requested())
@@ -441,11 +476,16 @@ public:
             const ZstdParams p{level, flags, wlog};
             if (!valid_params(p, ver))
                 return corrupt("invalid zstd parameters");
-            const std::uint64_t win_cost =
-                1ull << (wlog ? std::min<std::uint8_t>(wlog, 27) : (level >= 20 ? 25u : 23u));
-            if (win_cost > max_total_win - total_win)
-                return corrupt("cumulative zstd window budget exceeded");
-            total_win += win_cost;
+            if (ver >= 2) {
+                if (!custom_window_within_limit(p, ulen))
+                    return make_error(ErrorCode::limit_exceeded,
+                                      "zstd-rebuild: custom window exceeds the frame size limit");
+                const std::uint64_t win_cost = frame_win_cost(p, ulen);
+                if (win_cost > max_total_win - total_win)
+                    return make_error(ErrorCode::limit_exceeded,
+                                      "zstd-rebuild: cumulative zstd window budget exceeded");
+                total_win += win_cost;
+            }
             if (gap > residual.size() - rp)
                 return corrupt("residual gap out of range");
             if (ulen > data.size() - dp)

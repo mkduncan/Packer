@@ -76,6 +76,10 @@ public:
     Status write_at(std::uint64_t offset, ByteSpan data);
     [[nodiscard]] std::uint64_t position() const noexcept { return pos_; }
     Status sync();
+    // Flushes and closes the temporary file without committing or deleting it,
+    // so another reader (e.g. post-write verification) can open `temp_path()`
+    // before `commit()` moves it into place.
+    Status sync_and_close();
     // Marks the file sparse: ranges never written read as zeros and occupy
     // no space (Windows needs the flag; POSIX file systems do this natively).
     Status set_sparse();

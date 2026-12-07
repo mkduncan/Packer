@@ -215,6 +215,11 @@ bool reproduces(ByteSpan data, ByteSpan body, const BrotliParams& p, const Trans
     return done && pos == body.size();
 }
 
+std::uint64_t brotli_window_budget(std::uint64_t total_data) {
+    const std::uint64_t scaled = total_data <= (~0ull / 64) ? total_data * 64 : ~0ull;
+    return std::max<std::uint64_t>(1ull << 30, scaled);
+}
+
 struct Stream {
     std::uint64_t offset = 0, length = 0;
     BrotliParams p;
@@ -268,6 +273,8 @@ public:
         std::vector<Stream> streams;
         std::size_t unmatched = 0;
         std::size_t table_bytes = 8;
+        std::uint64_t total_data = 0;
+        std::uint64_t total_win = 0;
         std::optional<BrotliParams> last;
 
         // Brotli has no framing magic, so streams are decoded back-to-back starting at offset 0.
@@ -280,7 +287,10 @@ public:
             budget -= std::min(budget, produced);
             if (!u || u->body < kMinBody)
                 break;
-            if (u->data.size() < kMinUnpacked || table_bytes + 36 > kMaxParams) {
+            const std::uint64_t win_cost = 1ull << std::min<std::uint8_t>(u->lgwin, 30);
+            const std::uint64_t new_data = total_data + u->data.size();
+            if (u->data.size() < kMinUnpacked || table_bytes + 36 > kMaxParams ||
+                win_cost > brotli_window_budget(new_data) - total_win) {
                 pos += u->body;
                 continue;
             }
@@ -312,6 +322,8 @@ public:
                     break;
                 if (reproduces(u->data, body, cand, ctx)) {
                     last = cand;
+                    total_data = new_data;
+                    total_win += win_cost;
                     table_bytes += 36;
                     streams.push_back({pos, body.size(), cand, std::move(u->data)});
                     matched = true;
@@ -380,7 +392,7 @@ public:
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 512ull << 20)));
         std::uint64_t rp = 0, dp = 0, total_win = 0;
-        const std::uint64_t max_total_win = std::max<std::uint64_t>(1ull << 30, data.size() * 64);
+        const std::uint64_t max_total_win = brotli_window_budget(data.size());
         for (std::uint64_t i = 0; i < count; ++i) {
             if (ctx.stop.stop_requested())
                 return make_error(ErrorCode::cancelled, "cancelled");
@@ -395,7 +407,8 @@ public:
                 return corrupt("invalid Brotli stream parameters");
             const std::uint64_t win_cost = 1ull << std::min<std::uint8_t>(lgwin, 30);
             if (win_cost > max_total_win - total_win)
-                return corrupt("cumulative Brotli window budget exceeded");
+                return make_error(ErrorCode::limit_exceeded,
+                                  "brotli-rebuild: cumulative Brotli window budget exceeded");
             total_win += win_cost;
             PACKER_TRY_ASSIGN(const std::uint64_t ulen, r.varint());
             PACKER_TRY_ASSIGN(const std::uint64_t gap, r.varint());

@@ -64,9 +64,11 @@ inline constexpr std::uint64_t max_dependency_depth =
 inline constexpr std::uint64_t max_transform_inputs = 1u << 20;
 inline constexpr std::uint64_t max_derived_depth = 32;
 inline constexpr std::uint64_t max_name = 64 * 1024;
+inline constexpr std::uint64_t max_writer_name = 256;
 inline constexpr std::uint64_t max_path_depth = 4096;
 inline constexpr std::uint64_t max_meta_value = 64ull << 20;
 inline constexpr std::uint64_t max_meta_records = 1u << 16;
+inline constexpr std::uint64_t max_sparse_ranges = 1u << 24;
 } // namespace limits
 
 struct MethodRef {

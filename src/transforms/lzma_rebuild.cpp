@@ -141,6 +141,41 @@ bool valid_stream_params(const LzmaStreamParams& p) {
     return p.dict_size >= LZMA_DICT_SIZE_MIN && p.dict_size <= kMaxDecoderMem;
 }
 
+std::uint64_t lzma_dict_budget(std::uint64_t total_data) {
+    const std::uint64_t scaled = total_data <= (~0ull / 16) ? total_data * 16 : ~0ull;
+    return std::max<std::uint64_t>(512ull << 20, scaled);
+}
+
+std::uint64_t lzma_encoder_mem(const LzmaStreamParams& p) {
+    if (!valid_stream_params(p))
+        return UINT64_MAX;
+    lzma_options_lzma opt{};
+    if (lzma_lzma_preset(&opt, to_lzma_preset(p.preset_code)))
+        return UINT64_MAX;
+    if (p.flavor == 0x00) {
+        std::uint32_t d = 0;
+        if (!decode_lzip_ds(p.ds_byte, d))
+            return UINT64_MAX;
+        opt.dict_size = d;
+        opt.lc = 3;
+        opt.lp = 0;
+        opt.pb = 2;
+        const lzma_filter filters[] = {{LZMA_FILTER_LZMA1, &opt}, {LZMA_VLI_UNKNOWN, nullptr}};
+        return lzma_raw_encoder_memusage(filters);
+    }
+    std::uint32_t lc = 0, lp = 0, pb = 0;
+    if (!decode_props_byte(p.props_byte, lc, lp, pb))
+        return UINT64_MAX;
+    opt.lc = lc;
+    opt.lp = lp;
+    opt.pb = pb;
+    opt.dict_size = p.dict_size;
+    const std::uint8_t base_f = static_cast<std::uint8_t>(p.flavor & 0x7Fu);
+    opt.ext_flags = (base_f == 1 || (p.flavor & 0x80u) != 0) ? LZMA_LZMA1EXT_ALLOW_EOPM : 0;
+    const lzma_filter filters[] = {{LZMA_FILTER_LZMA1EXT, &opt}, {LZMA_VLI_UNKNOWN, nullptr}};
+    return lzma_raw_encoder_memusage(filters);
+}
+
 template <typename Sink>
 bool run_lzma_stream(ByteSpan data, const LzmaStreamParams& p, Sink&& sink) {
     if (!valid_stream_params(p))
@@ -550,6 +585,8 @@ private:
             }
             if (actual_crc != ze.crc || plain->size() <= ze.csize)
                 continue;
+            if (dict_size > lzma_dict_budget(total_data_ + plain->size()) - total_dict_)
+                continue;
 
             const auto flavor = static_cast<std::uint8_t>(0x03u | (has_eopm ? 0x80u : 0u));
             bool matched = false;
@@ -562,6 +599,8 @@ private:
                 const LzmaStreamParams lp{flavor, code, 0, props, vmaj, vmin, dict_size};
                 if (reproduces(*plain, body, lp, ctx_)) {
                     last_preset_ = code;
+                    total_data_ += plain->size();
+                    total_dict_ += dict_size;
                     table_bytes_ += 44;
                     covered_.push_back({ze.offset, ze.offset + ze.csize});
                     streams.push_back({ze.offset, ze.csize, lp, std::move(*plain)});
@@ -605,7 +644,8 @@ private:
             const ByteSpan body = in_.subspan(pos, u->body);
             std::uint32_t lzip_dict = 0;
             if (body.size() >= kMinBody && u->data.size() > body.size() && table_bytes_ + 36 <= kMaxParams &&
-                decode_lzip_ds(u->ds_byte, lzip_dict)) {
+                decode_lzip_ds(u->ds_byte, lzip_dict) &&
+                lzip_dict <= lzma_dict_budget(total_data_ + u->data.size()) - total_dict_) {
                 bool matched = false;
                 for (const std::uint8_t code : candidate_presets()) {
                     if (ctx_.expired())
@@ -616,6 +656,8 @@ private:
                     const LzmaStreamParams lp{0x00, code, u->ds_byte, 0x5D, 0, 0, 0};
                     if (reproduces(u->data, body, lp, ctx_)) {
                         last_preset_ = code;
+                        total_data_ += u->data.size();
+                        total_dict_ += lzip_dict;
                         table_bytes_ += 36;
                         streams.push_back({pos, body.size(), lp, std::move(u->data)});
                         matched = true;
@@ -668,6 +710,8 @@ private:
         }
         if (!plain || plain->size() <= in_.size())
             return;
+        if (dict_size > lzma_dict_budget(total_data_ + plain->size()) - total_dict_)
+            return;
 
         bool matched = false;
         for (const std::uint8_t code : candidate_presets()) {
@@ -679,6 +723,8 @@ private:
             const LzmaStreamParams p{flavor, code, 0, props, 0, 0, dict_size};
             if (reproduces(*plain, in_, p, ctx_)) {
                 last_preset_ = code;
+                total_data_ += plain->size();
+                total_dict_ += dict_size;
                 table_bytes_ += 44;
                 streams.push_back({0, in_.size(), p, std::move(*plain)});
                 matched = true;
@@ -692,6 +738,8 @@ private:
     ByteSpan in_;
     const TransformContext& ctx_;
     std::uint64_t budget_ = 0;
+    std::uint64_t total_data_ = 0;
+    std::uint64_t total_dict_ = 0;
     std::size_t table_bytes_ = 8;
     std::optional<std::uint8_t> last_preset_;
     std::vector<std::pair<std::size_t, std::size_t>> covered_;
@@ -801,7 +849,7 @@ public:
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
         std::uint64_t rp = 0, dp = 0, total_dict = 0;
-        const std::uint64_t max_total_dict = std::max<std::uint64_t>(128ull << 20, data.size() * 16);
+        const std::uint64_t max_total_dict = lzma_dict_budget(data.size());
         for (std::uint64_t i = 0; i < count; ++i) {
             if (ctx.stop.stop_requested())
                 return make_error(ErrorCode::cancelled, "cancelled");
@@ -823,11 +871,16 @@ public:
             }
             if (!valid_stream_params(p))
                 return corrupt("invalid LZMA1 stream parameters");
+            const std::uint64_t enc_mem = lzma_encoder_mem(p);
+            if (enc_mem == UINT64_MAX || enc_mem > kMaxEncoderMem)
+                return make_error(ErrorCode::limit_exceeded,
+                                  "lzma-rebuild: encoder memory exceeds the 768 MiB limit");
             std::uint32_t eff_dict = p.dict_size;
             if (p.flavor == 0x00 && !decode_lzip_ds(p.ds_byte, eff_dict))
                 return corrupt("invalid lzip dictionary");
             if (eff_dict > max_total_dict - total_dict)
-                return corrupt("cumulative LZMA1 dictionary budget exceeded");
+                return make_error(ErrorCode::limit_exceeded,
+                                  "lzma-rebuild: cumulative LZMA1 dictionary budget exceeded");
             total_dict += eff_dict;
             PACKER_TRY_ASSIGN(const std::uint64_t ulen, r.varint());
             PACKER_TRY_ASSIGN(const std::uint64_t gap, r.varint());

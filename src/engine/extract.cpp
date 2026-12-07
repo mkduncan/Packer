@@ -179,6 +179,27 @@ private:
     bool parent_ok(const Entry& e) const {
         return e.parent == 0 || items_[static_cast<std::size_t>(e.parent - 1)].ok;
     }
+    // True iff every ancestor directory between `o_.destination` and `items_[i]`
+    // currently exists as a real directory (never a symlink/junction or file).
+    bool ancestors_exist_and_safe(std::size_t i) {
+        std::vector<std::size_t> chain;
+        for (std::uint64_t p = x_.entries[i].parent; p != 0;
+             p = x_.entries[static_cast<std::size_t>(p - 1)].parent)
+            chain.push_back(static_cast<std::size_t>(p - 1));
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+            const std::size_t anc = *it;
+            if (dir_safe_[anc] == 0)
+                return false;
+            if (dir_safe_[anc] == -1) {
+                const bool ok =
+                    !items_[anc].dest.empty() && fs::probe(items_[anc].dest) == fs::PathKind::directory;
+                dir_safe_[anc] = ok ? 1 : 0;
+                if (!ok)
+                    return false;
+            }
+        }
+        return true;
+    }
     void apply_meta(const Item& it, const Entry& e) {
         if (o_.dry_run)
             return;
@@ -206,6 +227,7 @@ private:
     ExtractReport& rep_;
     std::vector<Item> items_;
     std::vector<std::uint8_t> marks_ = std::vector<std::uint8_t>(items_.size());
+    std::vector<std::int8_t> dir_safe_ = std::vector<std::int8_t>(items_.size(), -1);
     std::size_t cur_file_step_ = 0;
 
 public:
@@ -675,9 +697,11 @@ Status Job::check_output() {
         } else if (e.type != EntryType::file) {
             continue;
         }
-        if (o_.existing == ExistingPolicy::skip && fs::probe(it.dest) != fs::PathKind::none)
+        if (o_.existing == ExistingPolicy::skip && ancestors_exist_and_safe(i) &&
+            fs::probe(it.dest) != fs::PathKind::none)
             continue;
-        if (o_.existing == ExistingPolicy::resume)
+        if (o_.existing == ExistingPolicy::resume && ancestors_exist_and_safe(i) &&
+            fs::probe(it.dest) == fs::PathKind::file)
             if (const auto f = fs::InputFile::open(it.dest))
                 if (const auto st = f->stamp(); st && st->size == content->size)
                     continue;
@@ -733,14 +757,23 @@ Status Job::run() {
                           "destination '" + fs::os::display(o_.destination) + "' is not a directory");
 
     // Temporary files a killed earlier run left for the files this run
-    // writes (Section 31.7): one listing per existing directory.
+    // writes: one listing per existing directory whose ancestor chain has no
+    // symbolic links or junctions.
     if (!o_.dry_run) {
         std::map<std::filesystem::path, std::set<std::filesystem::path>> names;
-        for (std::size_t i = 0; i < n; ++i)
-            if (items_[i].included && !items_[i].dest.empty() && x_.entries[i].type == EntryType::file)
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!items_[i].included || items_[i].dest.empty())
+                continue;
+            const Entry& e = x_.entries[i];
+            const bool writes_file = e.type == EntryType::file ||
+                                     (e.type == EntryType::hardlink &&
+                                      (o_.links == LinkPolicy::skip ||
+                                       !items_[static_cast<std::size_t>(e.hardlink_target)].included));
+            if (writes_file && ancestors_exist_and_safe(i))
                 names[items_[i].dest.parent_path()].insert(items_[i].dest.filename());
+        }
         for (const auto& [dir, files] : names)
-            if (fs::probe(dir) == fs::PathKind::directory)
+            if (fs::probe(dir) == fs::PathKind::directory || dir == o_.destination)
                 for (auto& l : fs::remove_leftover_temporaries(dir, files))
                     rep_.leftovers.push_back(std::move(l));
     }

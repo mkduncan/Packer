@@ -151,8 +151,10 @@ std::optional<ContainerLayout> tar_layout(ByteSpan in) {
         const std::uint8_t type = h[156];
         const std::uint64_t data = pos + 512;
         if (type == 'x' || type == 'g' || type == 'L' || type == 'K') {
+            if (*hdr_size > (~0ull - 511) || *hdr_size > in.size())
+                break;
             const std::uint64_t blocks = (*hdr_size + 511) / 512 * 512;
-            if (*hdr_size > in.size() || blocks > in.size() - data)
+            if (blocks > in.size() - data)
                 break;
             if (type == 'x' || type == 'g') {
                 const auto ov = parse_pax_size(
@@ -580,40 +582,56 @@ std::optional<ContainerLayout> wad_layout(ByteSpan in) {
     return l;
 }
 
-// Godot Engine resource pack ("GDPC", pack format v1 and v2, unencrypted).
+// Godot Engine resource pack ("GDPC", pack format v1, v2, and v3, unencrypted).
 std::optional<ContainerLayout> pck_layout(ByteSpan in) {
-    if (in.size() < 92 || std::memcmp(in.data(), "GDPC", 4) != 0)
+    if (in.size() < 88 || std::memcmp(in.data(), "GDPC", 4) != 0)
         return std::nullopt;
     const std::uint32_t pack_ver = le32(in, 4);
-    if (pack_ver != 1 && pack_ver != 2)
+    if (pack_ver != 1 && pack_ver != 2 && pack_ver != 3)
         return std::nullopt;
+    std::uint64_t header_end = 0;
     std::uint64_t file_base = 0;
-    std::uint64_t pos = 0;
+    std::uint64_t dir_start = 0;
     if (pack_ver == 1) {
-        pos = 4 + 4 + 12 + 64; // 84
-    } else {
+        header_end = 84; // magic(4) + ver(4) + engine_ver(12) + reserved(64)
+        dir_start = 84;
+    } else if (pack_ver == 2) {
         if (in.size() < 100)
             return std::nullopt;
         const std::uint32_t pack_flags = le32(in, 20);
         if (pack_flags & 1u)
-            return std::nullopt; // encrypted directory
+            return std::nullopt; // PACK_DIR_ENCRYPTED
+        // Bit 1 (PACK_REL_FILEBASE) marks file_base relative to the PCK start (offset 0 here).
         file_base = le64(in, 24);
-        pos = (pack_flags & 2u) ? le64(in, 32) : std::uint64_t{96};
+        header_end = 96; // magic(4) + ver(4) + engine_ver(12) + flags(4) + file_base(8) + reserved(64)
+        dir_start = 96;
+    } else {
+        if (in.size() < 108)
+            return std::nullopt;
+        const std::uint32_t pack_flags = le32(in, 20);
+        if (pack_flags & 1u)
+            return std::nullopt; // PACK_DIR_ENCRYPTED
+        file_base = le64(in, 24);
+        header_end = 104; // v2 header + u64 dir_offset at byte 32
+        dir_start = le64(in, 32);
+        if (dir_start < header_end)
+            return std::nullopt;
     }
-    if (pos + 4 > in.size())
+    if (in.size() < 4 || dir_start > in.size() - 4)
         return std::nullopt;
+    std::uint64_t pos = dir_start;
     const std::uint32_t count = le32(in, pos);
     pos += 4;
     if (count == 0 || count > kMaxPieces)
         return std::nullopt;
     ContainerLayout l;
     l.kind = "PCK";
+    const std::uint64_t entry_tail = (pack_ver >= 2 ? 36u : 32u);
     for (std::uint32_t i = 0; i < count; ++i) {
-        if (pos + 4 > in.size())
+        if (pos > in.size() - 4)
             return std::nullopt;
         const std::uint32_t path_len = le32(in, pos);
         pos += 4;
-        const std::uint64_t entry_tail = (pack_ver == 2 ? 36u : 32u);
         if (path_len == 0 || path_len > 4096 || path_len + entry_tail > in.size() - pos)
             return std::nullopt;
         pos += path_len;
@@ -621,22 +639,25 @@ std::optional<ContainerLayout> pck_layout(ByteSpan in) {
         const std::uint64_t f_len = le64(in, pos + 8);
         pos += 16 + 16; // ofs + size + md5
         std::uint32_t eflags = 0;
-        if (pack_ver == 2) {
+        if (pack_ver >= 2) {
             eflags = le32(in, pos);
             pos += 4;
         }
-        if (eflags & 1u)
-            continue; // encrypted file
+        if (eflags & 3u)
+            continue; // encrypted file (bit 0) or removal marker (bit 1)
         const auto abs_ofs = checked_add(file_base, rel_ofs);
         if (!abs_ofs || *abs_ofs > in.size() || f_len > in.size() - *abs_ofs)
             return std::nullopt;
         if (f_len >= kMinPiece)
             l.pieces.push_back({*abs_ofs, f_len});
     }
-    for (const auto& pc : l.pieces)
-        if (pc.offset < pos && !(pack_ver == 2 && pc.offset >= 96 && pc.offset + pc.length <= pos - 4))
-            if (pack_ver == 1 || pc.offset < 96)
-                return std::nullopt;
+    const std::uint64_t dir_end = pos;
+    for (const auto& pc : l.pieces) {
+        if (pc.offset < header_end)
+            return std::nullopt;
+        if (pc.offset < dir_end && dir_start < pc.offset + pc.length)
+            return std::nullopt;
+    }
     l.pieces = sort_disjoint(std::move(l.pieces));
     return l;
 }
@@ -749,7 +770,7 @@ std::optional<ContainerLayout> container_layout(ByteSpan input) {
         if (auto w = wad_layout(input))
             return w;
     }
-    if (input.size() >= 92 && std::memcmp(input.data(), "GDPC", 4) == 0) {
+    if (input.size() >= 88 && std::memcmp(input.data(), "GDPC", 4) == 0) {
         if (auto g = pck_layout(input))
             return g;
     }

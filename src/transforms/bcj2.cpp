@@ -113,7 +113,8 @@ public:
         if (!params.empty())
             return corrupt("unexpected parameters");
         if (expected_size > kMaxInput)
-            return corrupt("recorded size exceeds the method's limit");
+            return make_error(ErrorCode::limit_exceeded,
+                              "bcj2-x86: recorded size exceeds the method's limit");
         const ByteSpan main = parts[BCJ2_STREAM_MAIN], call = parts[BCJ2_STREAM_CALL],
                        jump = parts[BCJ2_STREAM_JUMP], rc = parts[BCJ2_STREAM_RC];
         if (call.size() % 4 != 0 || jump.size() % 4 != 0)

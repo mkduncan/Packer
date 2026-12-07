@@ -197,6 +197,34 @@ std::optional<Unpacked> decompress_one(ByteSpan in, std::uint64_t max_out, std::
     return r;
 }
 
+std::uint64_t xz_dict_budget(std::uint64_t total_data) {
+    const std::uint64_t scaled = total_data <= (~0ull / 16) ? total_data * 16 : ~0ull;
+    return std::max<std::uint64_t>(512ull << 20, scaled);
+}
+
+std::uint64_t xz_encoder_mem(const XzParams& p) {
+    if (!p.buffered && !is_custom_chain(p))
+        return lzma_easy_encoder_memusage(to_lzma_preset(p.preset_code));
+    lzma_options_lzma lo{};
+    if (lzma_lzma_preset(&lo, to_lzma_preset(p.preset_code)))
+        return UINT64_MAX;
+    if (p.dict_size != 0)
+        lo.dict_size = p.dict_size;
+    lzma_options_delta dop{};
+    dop.type = LZMA_DELTA_TYPE_BYTE;
+    dop.dist = static_cast<std::uint32_t>(p.delta_dist) + 1;
+    lzma_filter filters[3]{};
+    std::size_t fi = 0;
+    if (p.pre_filter != 0) {
+        filters[fi].id = p.pre_filter;
+        filters[fi].options = p.pre_filter == LZMA_FILTER_DELTA ? static_cast<void*>(&dop) : nullptr;
+        ++fi;
+    }
+    filters[fi++] = {LZMA_FILTER_LZMA2, &lo};
+    filters[fi] = {LZMA_VLI_UNKNOWN, nullptr};
+    return lzma_raw_encoder_memusage(filters);
+}
+
 template <typename Sink>
 bool run_xz(ByteSpan data, const XzParams& p, Sink&& sink) {
     if (!valid_preset_code(p.preset_code) || !valid_check(p.check) || !valid_prefilter(p.pre_filter))
@@ -354,12 +382,16 @@ public:
                         const std::uint32_t d = preset_dict_size(code);
                         if (u->dict_size != 0 && d != u->dict_size)
                             continue;
+                        if (d > xz_dict_budget(total_data_ + u->data.size()) - total_dict_)
+                            continue;
                         if (ctx_.deadline && d > (16u << 20) &&
                             std::chrono::steady_clock::now() + std::chrono::seconds(2) >= *ctx_.deadline)
                             continue;
                         const XzParams p{code, u->check, 0, 0, 0, u->buffered};
                         if (reproduces(u->data, body, p, ctx_)) {
                             last_preset_ = code;
+                            total_data_ += u->data.size();
+                            total_dict_ += d;
                             table_bytes_ += 36;
                             streams.push_back({pos, body.size(), p, std::move(u->data)});
                             matched = true;
@@ -372,6 +404,8 @@ public:
                         if (ctx_.expired())
                             return;
                         const std::uint32_t d = u->dict_size != 0 ? u->dict_size : preset_dict_size(code);
+                        if (d > xz_dict_budget(total_data_ + u->data.size()) - total_dict_)
+                            continue;
                         if (ctx_.deadline && d > (16u << 20) &&
                             std::chrono::steady_clock::now() + std::chrono::seconds(2) >= *ctx_.deadline)
                             break;
@@ -381,6 +415,8 @@ public:
                             continue;
                         if (reproduces(u->data, body, p, ctx_)) {
                             last_preset_ = code;
+                            total_data_ += u->data.size();
+                            total_dict_ += d;
                             table_bytes_ += 44;
                             streams.push_back({pos, body.size(), p, std::move(u->data)});
                             matched = true;
@@ -402,6 +438,8 @@ private:
     ByteSpan in_;
     const TransformContext& ctx_;
     std::uint64_t budget_ = 0;
+    std::uint64_t total_data_ = 0;
+    std::uint64_t total_dict_ = 0;
     std::size_t table_bytes_ = 8;
     std::optional<std::uint8_t> last_preset_;
 };
@@ -503,7 +541,7 @@ public:
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
         std::uint64_t rp = 0, dp = 0, total_dict = 0;
-        const std::uint64_t max_total_dict = std::max<std::uint64_t>(128ull << 20, data.size() * 16);
+        const std::uint64_t max_total_dict = xz_dict_budget(data.size());
         const std::uint16_t ver = ctx.method_version == 0 ? 2 : ctx.method_version;
         for (std::uint64_t i = 0; i < count; ++i) {
             if (ctx.stop.stop_requested())
@@ -532,10 +570,21 @@ public:
             PACKER_TRY_ASSIGN(const std::uint64_t clen, r.varint());
             if (!valid_preset_code(preset_code) || !valid_check(check))
                 return corrupt("invalid xz parameters");
-            const std::uint32_t eff_dict = xp.dict_size != 0 ? xp.dict_size : preset_dict_size(preset_code);
-            if (eff_dict > max_total_dict - total_dict)
-                return corrupt("cumulative xz dictionary budget exceeded");
-            total_dict += eff_dict;
+            if (xp.buffered && ulen > kMaxBufferedBytes)
+                return make_error(ErrorCode::limit_exceeded,
+                                  "xz-rebuild: buffered stream exceeds the size limit");
+            const std::uint64_t enc_mem = xz_encoder_mem(xp);
+            if (enc_mem == UINT64_MAX || enc_mem > kMaxEncoderMem)
+                return make_error(ErrorCode::limit_exceeded,
+                                  "xz-rebuild: encoder memory exceeds the 768 MiB limit");
+            if (ver >= 2) {
+                const std::uint32_t eff_dict =
+                    xp.dict_size != 0 ? xp.dict_size : preset_dict_size(preset_code);
+                if (eff_dict > max_total_dict - total_dict)
+                    return make_error(ErrorCode::limit_exceeded,
+                                      "xz-rebuild: cumulative xz dictionary budget exceeded");
+                total_dict += eff_dict;
+            }
             if (gap > residual.size() - rp)
                 return corrupt("residual gap out of range");
             if (ulen > data.size() - dp)

@@ -32,11 +32,12 @@ namespace {
 
 constexpr std::size_t kMinBody = 64; // smaller streams do not repay their table entry
 constexpr std::size_t kMaxStreams = 4096;
-constexpr std::size_t kMaxSegments = 1u << 16; // per stream (PNG image data chunks)
-constexpr std::size_t kMaxParams = 65536;      // derived-stream parameter limit (format-v1)
-constexpr std::size_t kChunk = 16384;          // deflate output granularity, forward and inverse
-constexpr std::size_t kFeed = 1u << 30;        // input bytes handed to zlib per call
-constexpr std::size_t kMaxZopfli = 64u << 10;  // upper bound on Zopfli stream size (forward and inverse)
+constexpr std::size_t kMaxSegments = 1u << 16;     // per stream (PNG image data chunks)
+constexpr std::size_t kMaxParams = 65536;          // derived-stream parameter limit (format-v1)
+constexpr std::size_t kChunk = 16384;              // deflate output granularity, forward and inverse
+constexpr std::size_t kFeed = 1u << 30;            // input bytes handed to zlib per call
+constexpr std::size_t kMaxZopfli = 64u << 10;      // upper bound per Zopfli stream (forward and inverse)
+constexpr std::size_t kMaxZopfliTotal = 64u << 10; // upper bound on matched Zopfli bytes per record
 
 // strategy >> 4 selects the pinned encoder family in method version 2:
 //   0x00..0x04  zlib 1.3.1 (level 1-9, mem_level 1-9, window_bits 9-15, strategy 0-4)
@@ -374,6 +375,8 @@ private:
                                                     inf->data.size(), last_),
                                        inf->data, body)) {
             last_ = *p;
+            if (p->strategy >= 0x20)
+                zopfli_matched_bytes_ += inf->data.size();
             table_bytes_ += table;
             streams.push_back({std::move(segs), *p, std::move(inf->data)});
             return r;
@@ -397,6 +400,8 @@ private:
                 return false;
             if (p.strategy < 0x20)
                 return true;
+            if (inflated.size() > kMaxZopfliTotal - zopfli_matched_bytes_)
+                return false;
             if (ctx_.deadline) {
                 if (std::chrono::steady_clock::now() + std::chrono::seconds(3) >= *ctx_.deadline)
                     return false;
@@ -635,6 +640,7 @@ private:
     const TransformContext& ctx_;
     unsigned threads_;
     std::uint64_t budget_ = 0;
+    std::uint64_t zopfli_matched_bytes_ = 0;
     mutable std::atomic<std::uint64_t> zopfli_budget_{256u << 10};
     std::size_t table_bytes_ = 8;
     std::optional<ZParams> last_;
@@ -721,12 +727,34 @@ public:
             if (f.png_stream && streams[k].segments.front().offset == *f.png_stream)
                 out.hints.push_back(
                     {1, starts[k], "png-unfilter", Bytes(f.png_header.begin(), f.png_header.end())});
+        bool used_zlib = false, used_libdeflate = false, used_zopfli = false;
+        for (const auto& s : streams) {
+            if ((s.p.strategy & 0xF0) == 0)
+                used_zlib = true;
+            else if (s.p.strategy == 0x10)
+                used_libdeflate = true;
+            else if (s.p.strategy >= 0x20)
+                used_zopfli = true;
+        }
+        std::string encoders;
+        auto add_enc = [&](std::string_view name) {
+            if (!encoders.empty())
+                encoders += ", ";
+            encoders += name;
+        };
+        if (used_zlib)
+            add_enc("zlib 1.3.1");
+        if (used_libdeflate)
+            add_enc("libdeflate 1.24");
+        if (used_zopfli)
+            add_enc("Zopfli 1.0.3");
         out.note =
-            std::format("{} DEFLATE stream{} rebuilt with zlib 1.3.1: {} compressed bytes, {} inflated",
-                        streams.size(), streams.size() == 1 ? "" : "s", body, inflated.size());
+            std::format("{} DEFLATE stream{} rebuilt with {}: {} compressed bytes, {} inflated",
+                        streams.size(), streams.size() == 1 ? "" : "s", encoders, body, inflated.size());
         if (f.unmatched)
-            out.note += std::format("; {} stream{} not reproducible by zlib 1.3.1 kept as is", f.unmatched,
-                                    f.unmatched == 1 ? "" : "s");
+            out.note +=
+                std::format("; {} stream{} not reproducible by the pinned DEFLATE encoders kept as is",
+                            f.unmatched, f.unmatched == 1 ? "" : "s");
         out.params = w.take();
         out.parts.push_back(std::move(residual));
         out.parts.push_back(std::move(inflated));
@@ -773,8 +801,9 @@ public:
             if (!valid(p, isize, ver))
                 return corrupt("invalid DEFLATE encoder settings");
             if (p.strategy >= 0x20) {
-                if (isize > kMaxZopfli - zopfli_bytes)
-                    return corrupt("Zopfli stream budget exceeded");
+                if (isize > kMaxZopfliTotal - zopfli_bytes)
+                    return make_error(ErrorCode::limit_exceeded,
+                                      "deflate-rebuild: Zopfli stream budget exceeded");
                 zopfli_bytes += isize;
             }
             if (isize > inflated.size() - ip)

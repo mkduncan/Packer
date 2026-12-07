@@ -112,7 +112,8 @@ Result<std::uint64_t> ArchiveWriter::add_block(const EncodedBlock& block,
     return bh.block_id;
 }
 
-Result<std::uint64_t> ArchiveWriter::finish(const std::function<Status(std::uint64_t)>& before_commit) {
+Result<std::uint64_t> ArchiveWriter::finish(
+    const std::function<Status(std::uint64_t, const std::filesystem::path&)>& before_commit) {
     finalize_index_metadata(index_);
     if (keys_)
         index_.mandatory_features |= mandatory::encryption;
@@ -139,9 +140,9 @@ Result<std::uint64_t> ArchiveWriter::finish(const std::function<Status(std::uint
     header_.min_reader_minor =
         (index_.mandatory_features & (mandatory::compact_index | mandatory::encryption)) ? 1 : 0;
     PACKER_TRY_STATUS(out_.write_at(0, encode_header(header_)));
+    PACKER_TRY_STATUS(out_.sync_and_close());
     if (before_commit)
-        PACKER_TRY_STATUS(before_commit(t.archive_size));
-    PACKER_TRY_STATUS(out_.sync());
+        PACKER_TRY_STATUS(before_commit(t.archive_size, out_.temp_path()));
     PACKER_TRY_STATUS(out_.commit(options_.overwrite));
     return t.archive_size;
 }

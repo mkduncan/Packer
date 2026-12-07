@@ -373,6 +373,14 @@ Status OutputFile::sync() {
     return {};
 }
 
+Status OutputFile::sync_and_close() {
+    if (handle_ != -1) {
+        PACKER_TRY_STATUS(sync());
+        close();
+    }
+    return {};
+}
+
 Status OutputFile::set_sparse() {
 #if defined(PACKER_OS_WINDOWS)
     DWORD got = 0;
@@ -397,9 +405,11 @@ Status OutputFile::set_size(std::uint64_t size) {
 }
 
 Status OutputFile::commit(bool overwrite, bool durable) {
-    if (durable)
-        PACKER_TRY_STATUS(sync());
-    close();
+    if (handle_ != -1) {
+        if (durable)
+            PACKER_TRY_STATUS(sync());
+        close();
+    }
 #if defined(PACKER_OS_WINDOWS)
     // Write-through waits for the rename to reach the disk; only a durable
     // commit pays for that (one flush per extracted file otherwise).

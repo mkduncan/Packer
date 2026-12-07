@@ -60,9 +60,13 @@ public:
 
     // Validates the index, writes index records and trailer, syncs, and
     // atomically moves the archive into place. Returns the archive size.
-    // `before_commit` sees the final size once everything is written and may
-    // veto the commit (the caller then abandons the temporary file).
-    Result<std::uint64_t> finish(const std::function<Status(std::uint64_t archive_size)>& before_commit = {});
+    // `before_commit` runs after the temporary file is flushed and closed
+    // (so it can be opened for read/verification on Windows as well as POSIX),
+    // sees the final size and temporary path, and may veto the commit (the
+    // caller then abandons the temporary file).
+    Result<std::uint64_t>
+    finish(const std::function<Status(std::uint64_t archive_size, const std::filesystem::path& temp_path)>&
+               before_commit = {});
     // Deletes the temporary file.
     void abandon() noexcept { out_.discard(); }
 

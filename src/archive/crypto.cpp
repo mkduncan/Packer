@@ -231,6 +231,9 @@ Result<ArchiveKeys> ArchiveKeys::create(std::string_view password, std::uint64_t
                                         std::uint64_t memlimit, const std::array<std::uint8_t, 16>& uuid,
                                         EncryptionRecord& record) {
     PACKER_TRY_STATUS(ready());
+    if (opslimit < crypto_pwhash_argon2id_OPSLIMIT_MIN || opslimit > kMaxOpslimit ||
+        memlimit < crypto_pwhash_argon2id_MEMLIMIT_MIN || memlimit > crypto_pwhash_argon2id_MEMLIMIT_MAX)
+        return make_error(ErrorCode::invalid_argument, "encryption: Argon2id parameters out of range");
     record = {};
     record.opslimit = opslimit;
     record.memlimit = memlimit;

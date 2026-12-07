@@ -17,13 +17,13 @@ Packer `0.2.2`.
 
 | ID | Area | Summary | Status | Commit | Guard / Verification |
 |---|---|---|---|---|---|
-| P1-01 | App 3 B1 (`bzip2-rebuild`) | Restore 0.1.0 archive decoding (remove/re-scope v1 cumulative block budget) | open | — | Unit test (40 × 2 KiB level-9 streams) + 0.1.0 reference archive |
-| P1-02 | App 3 B2–B5, App 4 B10 (Rebuilders) | Align forward & inverse budgets across deflate (Zopfli), zstd, xz, lz4, brotli, lzma; report resource caps as `limit_exceeded` | open | — | Multi-stream round-trip regression tests per rebuilder |
-| P1-03 | App 1 B1 (`codec.cpp:635`) | Fix `read_count` streams minimum (`compact ? 2 : 3`) and audit all `read_count` minimums | open | — | Empty-file & 20-empty-file archive tests across all profiles |
-| P1-04 | App 1 B10 (`codec.cpp:906`, `scan.cpp`) | Enforce all reader limits on writer side before commit; reconcile `2^24` sparse-range cap | open | — | Writer over-limit `limit_exceeded` tests + finish->open invariant |
-| P1-05 | App 6 B1 (`writer.cpp`, `create.cpp`) | Verify synced temporary archive before renaming to final path | open | — | Fault-injected verify failure + cancel-during-verify tests |
-| P1-06 | App 6 B5 (`extract.cpp`) | Probe destination directories for redirects before leftover sweep and `resume` size probe | open | — | Junction (Windows) & symlink (POSIX) leftover-survival test |
-| P1-07 | App 4 B3–B4 (`container_split.cpp`) | Fix Godot `.pck` integer-wrap OOB read + flag bit 1 semantics + sibling parser audit | open | — | Malformed `GDPC` unit test + `fuzz/regressions/transform` seed |
+| P1-01 | App 3 B1 (`bzip2-rebuild`) | Restore 0.1.0 archive decoding (removed v1 cumulative block budget in `bzip2_rebuild.cpp`) | implemented-unverified | pending-hash | Unit test (40 × 2 KiB level-9 streams) + 0.1.0 reference archive |
+| P1-02 | App 3 B2–B5, App 4 B10 (Rebuilders) | Aligned forward & inverse budgets across `deflate`, `zstd`, `xz`, `lz4` (removed v1 cap), `brotli`, `lzma`; `limit_exceeded` on resource caps | implemented-unverified | pending-hash | Multi-stream round-trip regression tests per rebuilder |
+| P1-03 | App 1 B1 (`codec.cpp:635`) | Fixed `read_count` streams minimum (`compact ? 2 : 3`) and audited all `read_count` minimums | implemented-unverified | pending-hash | Empty-file & 20-empty-file archive tests across all profiles |
+| P1-04 | App 1 B10 (`codec.cpp`, `format.hpp`, `crypto.cpp`) | Enforced all reader limits on writer side before commit (`validate_index`, `ArchiveKeys::create`); named `max_sparse_ranges = 2^24` and `max_writer_name = 256` | implemented-unverified | pending-hash | Writer over-limit `limit_exceeded` tests + finish->open invariant |
+| P1-05 | App 6 B1 (`file.cpp`, `writer.cpp`, `create.cpp`) | Added `OutputFile::sync_and_close()`; verified synced temp archive in `before_commit` before final rename | implemented-unverified | pending-hash | Fault-injected verify failure + cancel-during-verify tests |
+| P1-06 | App 6 B5 (`extract.cpp`) | Added `ancestors_exist_and_safe()` probing every ancestor directory before leftover sweep and `resume`/`skip` probes | implemented-unverified | pending-hash | Junction (Windows) & symlink (POSIX) leftover-survival test |
+| P1-07 | App 4 B3–B4 (`container_split.cpp`) | Fixed Godot `.pck` integer-wrap OOB read (`pos > in.size() - 4`), v1/v2/v3 header & flag bit 1 semantics, simplified overlap check, TAR PAX size guard, regression seeds | implemented-unverified | pending-hash | Malformed `GDPC` unit test + `fuzz/regressions/transform/pck_*_oob.bin` |
 
 ---
 
@@ -66,7 +66,7 @@ Packer `0.2.2`.
 | P2-14 | App 2 A5, B2–B3 (`zpaq.cpp`) | Build reference COMP/HCOMP/PCOMP without full-size encoder allocation; exact pre-postprocessing bound; strict level-2/name/comment/no-SHA1 checks | open | — | ZPAQ strictness & allocation-bounded tests |
 | P2-15 | App 2 A6 (`brotli.cpp`) | Refuse Brotli dependencies ≥ `2^30` bytes on encode and decode | open | — | `2^30` span refusal test |
 | P2-16 | App 2 A7, B4–B6 (`pipeline.cpp`, `filters.cpp`, `kanzi.cpp`) | Run `check_params` in `resolve()` (mapped to `corrupt`); hex unknown-method ID; `xor-delta` `stride` `1..256`; Kanzi 15 zero padding bits check | open | — | Negative param, hex message, `xor-delta` stride 65..256, Kanzi bit-flip tests |
-| P2-17 | App 3 B7–B9 (`xz_rebuild.cpp`, `zstd_rebuild.cpp`, `jpeg_brunsli.cpp`, `bcj2.cpp`, `deflate_rebuild.cpp`) | Resource refusals return `limit_exceeded`; cap zstd inverse custom window; fix deflate-rebuild applied note text | open | — | Error-code & window-cap unit tests |
+| P2-17 | App 3 B7–B9 (`xz_rebuild.cpp`, `zstd_rebuild.cpp`, `jpeg_brunsli.cpp`, `bcj2.cpp`, `deflate_rebuild.cpp`) | Resource refusals return `limit_exceeded`; capped zstd inverse custom window against frame size; fixed deflate-rebuild applied note text | implemented-unverified | pending-hash | Error-code & window-cap unit tests |
 
 ---
 

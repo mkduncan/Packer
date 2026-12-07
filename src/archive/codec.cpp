@@ -203,7 +203,8 @@ Status decode_metadata(Reader& r, Metadata& m) {
             break;
         }
         case m_sparse: {
-            PACKER_TRY_ASSIGN(const std::uint64_t c, read_count(v, 1u << 24, 2, "sparse ranges"));
+            PACKER_TRY_ASSIGN(const std::uint64_t c,
+                              read_count(v, limits::max_sparse_ranges, 2, "sparse ranges"));
             for (std::uint64_t i = 0; i < c; ++i) {
                 PACKER_TRY_ASSIGN(const std::uint64_t off, v.varint());
                 PACKER_TRY_ASSIGN(const std::uint64_t len, v.varint());
@@ -233,6 +234,106 @@ Status decode_metadata(Reader& r, Metadata& m) {
 
 std::unexpected<Error> invalid(std::string what) {
     return make_error(ErrorCode::corrupt, "index: " + what);
+}
+
+std::unexpected<Error> over_limit(std::string what) {
+    return make_error(ErrorCode::limit_exceeded, "index: " + what);
+}
+
+std::uint64_t varint_len(std::uint64_t v) noexcept {
+    std::uint64_t n = 1;
+    while (v >= 0x80) {
+        v >>= 7;
+        ++n;
+    }
+    return n;
+}
+
+Status validate_metadata_limits(const Metadata& m, std::size_t entry_index) {
+    std::uint64_t count = 0;
+    if (m.mtime_ns)
+        ++count;
+    if (m.btime_ns)
+        ++count;
+    if (m.atime_ns)
+        ++count;
+    if (m.win_attributes)
+        ++count;
+    if (m.posix_mode)
+        ++count;
+    if (m.uid)
+        ++count;
+    if (m.gid)
+        ++count;
+    if (m.owner) {
+        if (m.owner->size() > limits::max_meta_value)
+            return over_limit("entry " + std::to_string(entry_index) + " owner exceeds metadata value limit");
+        ++count;
+    }
+    if (m.group) {
+        if (m.group->size() > limits::max_meta_value)
+            return over_limit("entry " + std::to_string(entry_index) + " group exceeds metadata value limit");
+        ++count;
+    }
+    if (m.security_descriptor) {
+        if (m.security_descriptor->size() > limits::max_meta_value)
+            return over_limit("entry " + std::to_string(entry_index) +
+                              " security descriptor exceeds metadata value limit");
+        ++count;
+    }
+    if (m.xattrs.size() > limits::max_meta_records - count)
+        return over_limit("entry " + std::to_string(entry_index) + " exceeds metadata record limit");
+    count += m.xattrs.size();
+    for (const auto& [name, val] : m.xattrs) {
+        if (name.size() > limits::max_name)
+            return over_limit("entry " + std::to_string(entry_index) + " xattr name exceeds limit");
+        if (val.size() > limits::max_meta_value)
+            return over_limit("entry " + std::to_string(entry_index) + " xattr value exceeds limit");
+        const std::uint64_t enc = varint_len(name.size()) + name.size() + varint_len(val.size()) + val.size();
+        if (enc > limits::max_meta_value)
+            return over_limit("entry " + std::to_string(entry_index) + " xattr record exceeds value limit");
+    }
+    if (m.alt_streams.size() > limits::max_meta_records - count)
+        return over_limit("entry " + std::to_string(entry_index) + " exceeds metadata record limit");
+    count += m.alt_streams.size();
+    for (const auto& a : m.alt_streams) {
+        if (a.name.size() > limits::max_name)
+            return over_limit("entry " + std::to_string(entry_index) +
+                              " alternate stream name exceeds limit");
+        const std::uint64_t enc =
+            varint_len(a.name.size()) + a.name.size() + varint_len(a.size) + varint_len(a.stream) + 32;
+        if (enc > limits::max_meta_value)
+            return over_limit("entry " + std::to_string(entry_index) +
+                              " alternate stream record exceeds value limit");
+    }
+    if (!m.sparse_data_ranges.empty()) {
+        if (count >= limits::max_meta_records)
+            return over_limit("entry " + std::to_string(entry_index) + " exceeds metadata record limit");
+        ++count;
+        if (m.sparse_data_ranges.size() > limits::max_sparse_ranges)
+            return over_limit("entry " + std::to_string(entry_index) + " sparse range count exceeds limit");
+        std::uint64_t enc = varint_len(m.sparse_data_ranges.size());
+        for (const auto& [off, len] : m.sparse_data_ranges) {
+            enc += varint_len(off) + varint_len(len);
+            if (enc > limits::max_meta_value)
+                return over_limit("entry " + std::to_string(entry_index) +
+                                  " sparse map exceeds metadata value limit");
+        }
+    }
+    if (m.content_origin) {
+        if (count >= limits::max_meta_records)
+            return over_limit("entry " + std::to_string(entry_index) + " exceeds metadata record limit");
+        ++count;
+    }
+    if (m.unknown_optional.size() > limits::max_meta_records - count)
+        return over_limit("entry " + std::to_string(entry_index) + " exceeds metadata record limit");
+    for (const auto& [tag, val] : m.unknown_optional) {
+        (void)tag;
+        if (val.size() > limits::max_meta_value)
+            return over_limit("entry " + std::to_string(entry_index) +
+                              " optional metadata record exceeds value limit");
+    }
+    return {};
 }
 
 } // namespace
@@ -552,7 +653,7 @@ Result<Index> decode_index_body(ByteSpan body) {
         return make_error(ErrorCode::unsupported, "index: unsupported body format " + std::to_string(fmt));
     PACKER_TRY_ASSIGN(x.mandatory_features, r.varint());
     PACKER_TRY_ASSIGN(x.optional_features, r.varint());
-    PACKER_TRY_ASSIGN(x.writer, r.str(256));
+    PACKER_TRY_ASSIGN(x.writer, r.str(limits::max_writer_name));
     const bool compact = (x.mandatory_features & mandatory::compact_index) != 0;
     std::uint64_t last_number = 0;
     std::uint32_t seen = 0;
@@ -632,7 +733,8 @@ Result<Index> decode_index_body(ByteSpan body) {
             break;
         }
         case s_streams: {
-            PACKER_TRY_ASSIGN(const std::uint64_t n, read_count(s, limits::max_streams, 3, "streams"));
+            PACKER_TRY_ASSIGN(const std::uint64_t n,
+                              read_count(s, limits::max_streams, compact ? 2 : 3, "streams"));
             x.streams.resize(static_cast<std::size_t>(n));
             // Compact: a stored stream's size is the sum of its chunks'
             // lengths, from prefix sums so that no range is walked.
@@ -906,10 +1008,28 @@ std::uint64_t chunk_references(const Index& x) {
 Status validate_index(const Index& x, std::uint64_t data_begin, std::uint64_t data_end) {
     if (x.mandatory_features & ~mandatory::known)
         return make_error(ErrorCode::unsupported, "index: unknown mandatory features");
+    if (x.writer.size() > limits::max_writer_name)
+        return over_limit("writer string exceeds limit");
+    if (x.required_methods.size() > (1u << 16))
+        return over_limit("required method count exceeds limit");
+    if (x.blocks.size() > limits::max_blocks)
+        return over_limit("block count exceeds limit");
+    if (x.chunks.size() > limits::max_chunks)
+        return over_limit("chunk count exceeds limit");
+    if (x.streams.size() > limits::max_streams)
+        return over_limit("stream count exceeds limit");
+    if (x.entries.size() > limits::max_entries)
+        return over_limit("entry count exceeds limit");
     // Blocks: ordered, non-overlapping, inside the data region, consistent stages.
     std::uint64_t cursor = data_begin;
     for (std::size_t i = 0; i < x.blocks.size(); ++i) {
         const auto& b = x.blocks[i];
+        if (b.raw_size > limits::max_block_raw)
+            return over_limit("block " + std::to_string(i) + " raw size exceeds limit");
+        if (b.stages.size() > limits::max_stages)
+            return over_limit("block " + std::to_string(i) + " stage count exceeds limit");
+        if (b.dependencies.size() > limits::max_dependencies)
+            return over_limit("block " + std::to_string(i) + " dependency count exceeds limit");
         if (b.offset < cursor)
             return invalid("block " + std::to_string(i) + " overlaps or is out of order");
         const auto end = checked_add(b.offset, kBlockHeaderSize);
@@ -922,9 +1042,14 @@ Status validate_index(const Index& x, std::uint64_t data_begin, std::uint64_t da
         for (auto d : b.dependencies)
             if (d >= x.streams.size())
                 return invalid("block " + std::to_string(i) + " dependency out of range");
-        for (const auto& st : b.stages)
+        for (const auto& st : b.stages) {
+            if (st.params.size() > limits::max_params)
+                return over_limit("block " + std::to_string(i) + " stage parameters exceed limit");
+            if (st.input_size > limits::max_block_raw)
+                return over_limit("block " + std::to_string(i) + " stage input size exceeds limit");
             if (!std::binary_search(x.required_methods.begin(), x.required_methods.end(), st.method))
                 return invalid("block method not listed in required methods");
+        }
     }
     // Chunks lie within their block's raw data.
     for (std::size_t i = 0; i < x.chunks.size(); ++i) {
@@ -967,6 +1092,8 @@ Status validate_index(const Index& x, std::uint64_t data_begin, std::uint64_t da
     for (std::size_t i = 0; i < x.streams.size(); ++i) {
         const auto& s = x.streams[i];
         if (s.kind == StreamKind::stored) {
+            if (s.chunks.size() > limits::max_chunks)
+                return over_limit("stream " + std::to_string(i) + " chunk range count exceeds limit");
             std::uint64_t total = 0;
             for (const auto& r : s.chunks) {
                 const auto last = checked_add(r.first, r.count);
@@ -985,6 +1112,10 @@ Status validate_index(const Index& x, std::uint64_t data_begin, std::uint64_t da
             if (total != s.size)
                 return invalid("stream " + std::to_string(i) + " size mismatch");
         } else {
+            if (s.params.size() > limits::max_params)
+                return over_limit("derived stream " + std::to_string(i) + " parameters exceed limit");
+            if (s.inputs.size() > limits::max_transform_inputs)
+                return over_limit("derived stream " + std::to_string(i) + " input count exceeds limit");
             if (s.inputs.empty())
                 return invalid("derived stream without inputs");
             for (auto in : s.inputs) {
@@ -1055,10 +1186,16 @@ Status validate_index(const Index& x, std::uint64_t data_begin, std::uint64_t da
         }
         if (e.name.empty())
             return invalid("entry " + std::to_string(i) + " has an empty name");
+        if (e.name.size() > limits::max_name)
+            return over_limit("entry " + std::to_string(i) + " name exceeds limit");
         switch (e.type) {
         case EntryType::file:
             if (e.stream >= x.streams.size() || x.streams[static_cast<std::size_t>(e.stream)].size != e.size)
                 return invalid("entry " + std::to_string(i) + " content stream invalid");
+            break;
+        case EntryType::symlink:
+            if (e.link_target.size() > limits::max_name)
+                return over_limit("entry " + std::to_string(i) + " link target exceeds limit");
             break;
         case EntryType::hardlink:
             if (e.hardlink_target >= i ||
@@ -1068,6 +1205,7 @@ Status validate_index(const Index& x, std::uint64_t data_begin, std::uint64_t da
         default:
             break;
         }
+        PACKER_TRY_STATUS(validate_metadata_limits(e.meta, i));
         for (const auto& a : e.meta.alt_streams)
             if (a.stream >= x.streams.size() || x.streams[static_cast<std::size_t>(a.stream)].size != a.size)
                 return invalid("entry " + std::to_string(i) + " alternate stream invalid");

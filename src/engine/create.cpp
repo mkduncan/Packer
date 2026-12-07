@@ -1523,9 +1523,11 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
         w.abandon();
         return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
     }
-    // Size limits are checked on the final size before the archive replaces anything.
+    // Size limits and post-write verification run on the synced temporary file
+    // before it is renamed to the final archive name (threat-model.md).
     const auto finish_start = std::chrono::steady_clock::now();
-    auto size = w.finish([&](std::uint64_t archive_size) -> Status {
+    double verify_seconds = 0.0;
+    auto size = w.finish([&](std::uint64_t archive_size, const std::filesystem::path& temp_path) -> Status {
         if (temp_limit && archive_size > temp_limit)
             return make_error(
                 ErrorCode::limit_exceeded,
@@ -1542,6 +1544,33 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
                             archive_size,
                             static_cast<double>(archive_size) / static_cast<double>(rep.input_bytes),
                             *opt.target_archive_ratio));
+        watchdog = {};
+        if (o.profile.verification.post_write_archive_verification) {
+            pr.phase = JobPhase::verifying;
+            const auto verify_start = std::chrono::steady_clock::now();
+            Progress vp;
+            vp.pause_from = &pr;
+            VerifyOptions vo;
+            vo.threads = threads;
+            if (o.encryption)
+                vo.password = [&o] { return archive::SecretBytes::copy(o.encryption->password); };
+            if (o.profile.resources.max_memory_mib)
+                vo.decode_ahead_bytes =
+                    std::min(vo.decode_ahead_bytes, std::uint64_t{o.profile.resources.max_memory_mib} << 20);
+            auto vr = verify_archive(temp_path, vo, vp, external_stop);
+            verify_seconds = seconds_since(verify_start);
+            pr.add_stage_time("verify", verify_seconds);
+            if (!vr)
+                return std::unexpected(vr.error());
+            if (!vr->ok()) {
+                std::string why;
+                for (const auto& p : vr->problems)
+                    why += "\n  " + p.path + ": " + p.message;
+                return make_error(ErrorCode::verification_failed,
+                                  "the written archive failed post-write verification:" + why);
+            }
+            rep.post_write_verified = true;
+        }
         return {};
     });
     watchdog = {};
@@ -1549,7 +1578,7 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
         w.abandon();
         return std::unexpected(failed(size.error()));
     }
-    pr.add_stage_time("index and finish", seconds_since(finish_start));
+    pr.add_stage_time("index and finish", std::max(0.0, seconds_since(finish_start) - verify_seconds));
     pr.temp_bytes = 0;
     rep.archive_bytes = *size;
     rep.encryption_overhead_bytes = w.encryption_overhead();
@@ -1616,30 +1645,6 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
         rep.target_met =
             static_cast<double>(*size) <= *rep.target_ratio * static_cast<double>(rep.input_bytes);
     pr.output_bytes = *size;
-
-    if (o.profile.verification.post_write_archive_verification) {
-        pr.phase = JobPhase::verifying;
-        const auto verify_start = std::chrono::steady_clock::now();
-        Progress vp;
-        vp.pause_from = &pr;
-        VerifyOptions vo;
-        vo.threads = threads;
-        if (o.encryption)
-            vo.password = [&o] { return archive::SecretBytes::copy(o.encryption->password); };
-        if (o.profile.resources.max_memory_mib)
-            vo.decode_ahead_bytes =
-                std::min(vo.decode_ahead_bytes, std::uint64_t{o.profile.resources.max_memory_mib} << 20);
-        PACKER_TRY_ASSIGN(const VerifyReport v, verify_archive(o.output, vo, vp, external_stop));
-        pr.add_stage_time("verify", seconds_since(verify_start));
-        if (!v.ok()) {
-            std::string why;
-            for (const auto& p : v.problems)
-                why += "\n  " + p.path + ": " + p.message;
-            return make_error(ErrorCode::verification_failed,
-                              "the written archive failed post-write verification:" + why);
-        }
-        rep.post_write_verified = true;
-    }
     rep.seconds = pr.elapsed_seconds();
     pr.phase = JobPhase::finished;
     return rep;

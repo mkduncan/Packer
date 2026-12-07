@@ -478,8 +478,7 @@ public:
             return corrupt("empty frame table");
         Bytes out;
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
-        std::uint64_t rp = 0, dp = 0, total_work = 0;
-        const std::uint64_t max_total_work = std::max<std::uint64_t>(128ull << 20, data.size() * 16);
+        std::uint64_t rp = 0, dp = 0;
         for (std::uint64_t i = 0; i < count; ++i) {
             if (ctx.stop.stop_requested())
                 return make_error(ErrorCode::cancelled, "cancelled");
@@ -492,11 +491,6 @@ public:
             const Lz4Params p{level, flg, bd};
             if (!valid_level(p.level) || !valid_header_bytes(p.flg, p.bd))
                 return corrupt("invalid LZ4 frame parameters");
-            const bool linked_hc = ((p.flg & 0x20u) == 0) && p.level > 0 && ulen > 0;
-            const std::uint64_t work_cost = ulen + (linked_hc ? 262144ull : 1024ull);
-            if (work_cost > max_total_work - total_work)
-                return corrupt("cumulative LZ4 work budget exceeded");
-            total_work += work_cost;
             if (gap > residual.size() - rp)
                 return corrupt("residual gap out of range");
             if (ulen > data.size() - dp)

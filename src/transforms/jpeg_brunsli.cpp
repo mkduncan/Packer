@@ -250,7 +250,8 @@ public:
         if (!params.empty())
             return corrupt("unexpected parameters");
         if (expected_size > kMaxInput)
-            return corrupt("recorded size exceeds the method's limit");
+            return make_error(ErrorCode::limit_exceeded,
+                              "jpeg-brunsli: recorded size exceeds the method's limit");
         const auto h = brunsli_header(parts[0]);
         if (!h)
             return corrupt("invalid Brunsli header");
