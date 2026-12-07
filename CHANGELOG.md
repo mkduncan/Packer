@@ -5,6 +5,14 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+### Fixed
+- Replaced non-thread-safe POSIX `getpwuid` / `getgrgid` and `std::strerror`
+  calls in `src/filesystem/scan.cpp` and `src/filesystem/os.cpp` with
+  reentrant `getpwuid_r` / `getgrgid_r` (plus per-scan UID/GID caching) and
+  `strerror_r`, eliminating a data race when multiple creation jobs run
+  concurrently in one process (caught by
+  `full.Stress.ConcurrentJobsOnManyThreadsAgreeWithOneThread` on Linux).
+
 ## [0.2.1] - 2026-12-06
 
 ### Added

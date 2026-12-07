@@ -20,6 +20,7 @@
 #include <pwd.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <unordered_map>
 #if defined(__linux__)
 #include <sys/xattr.h>
 #endif
@@ -501,6 +502,62 @@ read_sparse_ranges_posix(const std::filesystem::path& p, std::uint64_t size) {
 }
 #endif
 
+std::optional<std::string> lookup_user_name(uid_t uid) {
+    const long hint = ::sysconf(_SC_GETPW_R_SIZE_MAX);
+    std::size_t cap = hint > 0 ? static_cast<std::size_t>(hint) : 4096u;
+    cap = std::clamp<std::size_t>(cap, 1024u, 1u << 20);
+    std::vector<char> buf(cap);
+    passwd pw{};
+    passwd* res = nullptr;
+    for (int tries = 0; tries < 8;) {
+        errno = 0;
+        const int err = ::getpwuid_r(uid, &pw, buf.data(), buf.size(), &res);
+        if (err == 0) {
+            if (res && res->pw_name)
+                return std::string(res->pw_name);
+            return std::nullopt;
+        }
+        if (err == EINTR || (err < 0 && errno == EINTR)) {
+            ++tries;
+            continue;
+        }
+        if ((err == ERANGE || (err < 0 && errno == ERANGE)) && buf.size() < (1u << 20)) {
+            buf.resize(std::min<std::size_t>(buf.size() * 2, 1u << 20));
+            continue;
+        }
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> lookup_group_name(gid_t gid) {
+    const long hint = ::sysconf(_SC_GETGR_R_SIZE_MAX);
+    std::size_t cap = hint > 0 ? static_cast<std::size_t>(hint) : 4096u;
+    cap = std::clamp<std::size_t>(cap, 1024u, 1u << 20);
+    std::vector<char> buf(cap);
+    group gr{};
+    group* res = nullptr;
+    for (int tries = 0; tries < 8;) {
+        errno = 0;
+        const int err = ::getgrgid_r(gid, &gr, buf.data(), buf.size(), &res);
+        if (err == 0) {
+            if (res && res->gr_name)
+                return std::string(res->gr_name);
+            return std::nullopt;
+        }
+        if (err == EINTR || (err < 0 && errno == EINTR)) {
+            ++tries;
+            continue;
+        }
+        if ((err == ERANGE || (err < 0 && errno == ERANGE)) && buf.size() < (1u << 20)) {
+            buf.resize(std::min<std::size_t>(buf.size() * 2, 1u << 20));
+            continue;
+        }
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
 class Scanner {
 public:
     Scanner(const ScanOptions& o, std::stop_token stop, const ScanProgress& progress)
@@ -561,10 +618,10 @@ private:
         if (o_.capture_ownership) {
             e.meta.uid = static_cast<std::uint32_t>(st.st_uid);
             e.meta.gid = static_cast<std::uint32_t>(st.st_gid);
-            if (const passwd* pw = getpwuid(st.st_uid))
-                e.meta.owner = pw->pw_name;
-            if (const group* gr = getgrgid(st.st_gid))
-                e.meta.group = gr->gr_name;
+            if (const auto& usr = owner_name(st.st_uid))
+                e.meta.owner = *usr;
+            if (const auto& grp = group_name(st.st_gid))
+                e.meta.group = *grp;
         }
 #if defined(__linux__)
         if (o_.capture_xattrs && !S_ISLNK(st.st_mode)) {
@@ -705,11 +762,27 @@ private:
         }
     }
 
+    const std::optional<std::string>& owner_name(uid_t uid) {
+        auto [it, inserted] = uid_cache_.try_emplace(uid);
+        if (inserted)
+            it->second = lookup_user_name(uid);
+        return it->second;
+    }
+
+    const std::optional<std::string>& group_name(gid_t gid) {
+        auto [it, inserted] = gid_cache_.try_emplace(gid);
+        if (inserted)
+            it->second = lookup_group_name(gid);
+        return it->second;
+    }
+
     const ScanOptions& o_;
     std::stop_token stop_;
     const ScanProgress& progress_;
     ScanResult r_;
     std::set<DirId> ancestors_;
+    std::unordered_map<uid_t, std::optional<std::string>> uid_cache_;
+    std::unordered_map<gid_t, std::optional<std::string>> gid_cache_;
 };
 
 #endif

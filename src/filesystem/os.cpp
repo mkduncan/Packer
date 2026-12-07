@@ -7,6 +7,8 @@
 #else
 #include <cerrno>
 #include <cstring>
+#include <string.h>
+#include <type_traits>
 #endif
 
 namespace packer::fs::os {
@@ -78,6 +80,17 @@ std::uint64_t unix_ns_to_filetime(std::int64_t ns) noexcept {
     return static_cast<std::uint64_t>(q + 116444736000000000LL);
 }
 #else
+namespace {
+std::string errno_text(int e) {
+    char buf[256]{};
+    const auto r = ::strerror_r(e, buf, sizeof(buf));
+    if constexpr (std::is_pointer_v<decltype(r)>)
+        return r ? std::string(r) : "error " + std::to_string(e);
+    else
+        return r == 0 ? std::string(buf) : "error " + std::to_string(e);
+}
+} // namespace
+
 std::unexpected<Error> last_error(std::string_view what, const std::filesystem::path& p) {
     const int e = errno;
     ErrorCode c = ErrorCode::io;
@@ -91,7 +104,7 @@ std::unexpected<Error> last_error(std::string_view what, const std::filesystem::
         c = ErrorCode::out_of_memory;
     else if (e == ENOTSUP || e == EOPNOTSUPP)
         c = ErrorCode::unsupported;
-    return make_error(c, std::string(what) + " '" + display(p) + "': " + std::strerror(e));
+    return make_error(c, std::string(what) + " '" + display(p) + "': " + errno_text(e));
 }
 #endif
 
