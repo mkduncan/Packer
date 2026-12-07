@@ -32,6 +32,10 @@ else()
     $<$<BOOL:${PACKER_WARNINGS_AS_ERRORS}>:-Werror>)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(packer_project_options INTERFACE -Wl,-z,relro,-z,now,-z,noexecstack)
+  elseif(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+    # Apple Clang's libc++ gates std::stop_token and std::jthread behind -fexperimental-library.
+    target_compile_options(packer_project_options INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fexperimental-library>)
+    target_link_options(packer_project_options INTERFACE -fexperimental-library)
   endif()
 endif()
 
