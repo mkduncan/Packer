@@ -211,10 +211,27 @@ std::optional<ContainerLayout> zip_layout(ByteSpan in) {
         const std::uint64_t z64_rel = le64(in, loc + 8);
         // Support both zero-prefixed and SFX-prefixed ZIP64: the ZIP64 EOCD record
         // ends immediately before the locator (`z64_pos + 12 + rec_size == loc`).
+        // With a non-zero SFX prefix `base`, `z64_pos = base + z64_rel` and
+        // `z_cd_off + z_cd_size == z64_rel`.
         std::optional<std::uint64_t> z64_pos;
         if (z64_rel <= loc - 56 && le32(in, z64_rel) == 0x06064B50u && le64(in, z64_rel + 4) >= 44 &&
             le64(in, z64_rel + 4) <= loc - 12 - z64_rel && z64_rel + 12 + le64(in, z64_rel + 4) == loc) {
             z64_pos = z64_rel;
+        } else {
+            const std::uint64_t min_cand = loc > 56 + 4096 ? std::max(z64_rel, loc - 56 - 4096) : z64_rel;
+            for (std::uint64_t cand = loc - 56 + 1; cand-- > min_cand;) {
+                if (le32(in, cand) != 0x06064B50u)
+                    continue;
+                const std::uint64_t rec_size = le64(in, cand + 4);
+                if (rec_size < 44 || rec_size > loc - 12 - cand || cand + 12 + rec_size != loc)
+                    continue;
+                const std::uint64_t z_cd_size = le64(in, cand + 40);
+                const std::uint64_t z_cd_off = le64(in, cand + 48);
+                if (z_cd_size <= z64_rel && z_cd_off == z64_rel - z_cd_size) {
+                    z64_pos = cand;
+                    break;
+                }
+            }
         }
         if (!z64_pos)
             return std::nullopt;
@@ -238,6 +255,7 @@ std::optional<ContainerLayout> zip_layout(ByteSpan in) {
     const std::uint64_t base = cd - cd_off; // bytes prepended to the archive (self-extracting stubs)
     ContainerLayout l;
     l.kind = "ZIP";
+    bool has_deflate = false, has_zstd = false, has_bzip2 = false, has_xz = false, has_lzma = false;
     for (std::uint64_t p = cd, n = 0; n < entries; ++n) {
         if (p + 46 > cd_end || le32(in, p) != 0x02014B50)
             return std::nullopt;
@@ -291,16 +309,15 @@ std::optional<ContainerLayout> zip_layout(ByteSpan in) {
         }
         if (method == 8) {
             l.deflated_entries = true;
-            l.skeleton_transform = "deflate-rebuild";
-        } else if (l.skeleton_transform.empty()) {
-            if (method == 93)
-                l.skeleton_transform = "zstd-rebuild";
-            else if (method == 12)
-                l.skeleton_transform = "bzip2-rebuild";
-            else if (method == 95)
-                l.skeleton_transform = "xz-rebuild";
-            else if (method == 14)
-                l.skeleton_transform = "lzma-rebuild";
+            has_deflate = true;
+        } else if (method == 93) {
+            has_zstd = true;
+        } else if (method == 12) {
+            has_bzip2 = true;
+        } else if (method == 95) {
+            has_xz = true;
+        } else if (method == 14) {
+            has_lzma = true;
         }
         if (method != 0 || (flags & 1) || csize != usize || csize < kMinPiece)
             continue;
@@ -309,11 +326,32 @@ std::optional<ContainerLayout> zip_layout(ByteSpan in) {
         const std::uint64_t local = base + local_rel;
         if (local + 30 > cd || le32(in, local) != 0x04034B50)
             continue;
-        const std::uint64_t data = local + 30 + le16(in, local + 26) + le16(in, local + 28);
+        const std::uint32_t l_flags = le16(in, local + 6);
+        const std::uint32_t l_method = le16(in, local + 8);
+        const std::uint64_t l_name = le16(in, local + 26);
+        const std::uint64_t l_extra = le16(in, local + 28);
+        if (l_method != method || (l_flags & 1u) != (flags & 1u) || l_name != name)
+            continue;
+        if ((l_flags & 0x08u) == 0) {
+            const std::uint32_t l_csize = le32(in, local + 18), l_usize = le32(in, local + 22);
+            if ((l_csize != 0xFFFFFFFFu && l_csize != csize) || (l_usize != 0xFFFFFFFFu && l_usize != usize))
+                continue;
+        }
+        const std::uint64_t data = local + 30 + l_name + l_extra;
         if (data > cd || csize > cd - data)
             continue;
         l.pieces.push_back({data, csize});
     }
+    if (has_deflate)
+        l.skeleton_transforms.push_back("deflate-rebuild");
+    if (has_zstd)
+        l.skeleton_transforms.push_back("zstd-rebuild");
+    if (has_bzip2)
+        l.skeleton_transforms.push_back("bzip2-rebuild");
+    if (has_xz)
+        l.skeleton_transforms.push_back("xz-rebuild");
+    if (has_lzma)
+        l.skeleton_transforms.push_back("lzma-rebuild");
     l.pieces = sort_disjoint(std::move(l.pieces));
     return l;
 }
@@ -749,6 +787,49 @@ public:
     }
 };
 
+// RPM v3/v4 package: 96-byte lead (0xEDABEEDB), 8-byte-aligned signature
+// header section, main header section, then the compressed payload (gzip, xz,
+// zstd, bzip2, or lzma wrapping a cpio archive).
+std::optional<std::uint64_t> rpm_header_end(ByteSpan in, std::uint64_t pos, bool pad_to_8) {
+    if (pos > in.size() || in.size() - pos < 16)
+        return std::nullopt;
+    if (in[static_cast<std::size_t>(pos)] != 0x8Eu || in[static_cast<std::size_t>(pos + 1)] != 0xADu ||
+        in[static_cast<std::size_t>(pos + 2)] != 0xE8u || in[static_cast<std::size_t>(pos + 3)] != 0x01u)
+        return std::nullopt;
+    if (le32(in, pos + 4) != 0)
+        return std::nullopt;
+    const std::uint64_t nindex = be32(in, pos + 8);
+    const std::uint64_t hsize = be32(in, pos + 12);
+    if (nindex > 1000000)
+        return std::nullopt;
+    const std::uint64_t raw_size = 16 + nindex * 16 + hsize;
+    const std::uint64_t padded = pad_to_8 ? ((raw_size + 7u) & ~std::uint64_t{7}) : raw_size;
+    if (padded < raw_size || padded > in.size() - pos)
+        return std::nullopt;
+    return pos + padded;
+}
+
+std::optional<ContainerLayout> rpm_layout(ByteSpan in) {
+    if (in.size() < 96 + 32)
+        return std::nullopt;
+    if (in[0] != 0xEDu || in[1] != 0xABu || in[2] != 0xEEu || in[3] != 0xDBu)
+        return std::nullopt;
+    if (in[4] != 3 && in[4] != 4)
+        return std::nullopt;
+    const auto main_off = rpm_header_end(in, 96, true);
+    if (!main_off)
+        return std::nullopt;
+    const auto payload_off = rpm_header_end(in, *main_off, false);
+    if (!payload_off)
+        return std::nullopt;
+    const std::uint64_t payload_len = in.size() - *payload_off;
+    ContainerLayout l;
+    l.kind = "RPM";
+    if (payload_len >= kMinPiece)
+        l.pieces.push_back({*payload_off, payload_len});
+    return l;
+}
+
 } // namespace
 
 std::optional<ContainerLayout> container_layout(ByteSpan input) {
@@ -756,6 +837,11 @@ std::optional<ContainerLayout> container_layout(ByteSpan input) {
         return zip_layout(input);
     if (input.size() >= 8 && std::memcmp(input.data(), "!<arch>\n", 8) == 0)
         return ar_layout(input);
+    if (input.size() >= 128 && input[0] == 0xEDu && input[1] == 0xABu && input[2] == 0xEEu &&
+        input[3] == 0xDBu) {
+        if (auto r = rpm_layout(input))
+            return r;
+    }
     if (input.size() >= 110 && cpio_header_ok(input.first(110)))
         return cpio_layout(input);
     if (input.size() >= 0x8800 && input[0x8000] == 0x01 &&

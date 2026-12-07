@@ -1,16 +1,19 @@
 #include "analysis/identify.hpp"
 
 #include "analysis/signatures.hpp"
+#include "codecs/alloc.hpp"
 #include "core/hash.hpp"
 #include "core/unicode.hpp"
 #include "registry/registry.hpp"
 
 #include <algorithm>
 #include <array>
+#include <brotli/decode.h>
 #include <cctype>
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <memory>
 #include <optional>
 
 namespace packer::analysis {
@@ -813,9 +816,21 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size) {
     if (has(h, 0, {0xed, 0xab, 0xee, 0xdb})) {
         Match m = make("rpm", "RPM package", "application/x-rpm", Category::archive, Confidence::high,
                        "RPM lead magic", "gzip/xz/zstd/lzma payload");
-        m.transforms = {"zstd-recompress", "xz-recompress", "deflate-recompress", "bzip2-recompress",
-                        "lzma-recompress"};
+        m.transforms = {"container-decompose", "zstd-recompress",  "xz-recompress",
+                        "deflate-recompress",  "bzip2-recompress", "lzma-recompress"};
         return m;
+    }
+    if (h.size() >= 12 && has(h, 0, "PACK")) {
+        const std::uint64_t dir_off = le32(h, 4);
+        const std::uint64_t dir_len = le32(h, 8);
+        if (dir_off >= 12 && dir_len >= 64 && dir_len % 64 == 0 && dir_off <= size &&
+            dir_len <= size - dir_off) {
+            Match m = make("quake-pak", "Quake PAK archive", "application/octet-stream", Category::archive,
+                           Confidence::medium, "PACK magic with valid directory offset and size", "none",
+                           "Quake PAK directory and entries");
+            m.transforms = {"container-decompose"};
+            return m;
+        }
     }
     if (has(h, 0, std::string_view("MSWIM\0\0\0", 8)))
         return make("wim", "Windows imaging file", "application/x-ms-wim", Category::archive,
@@ -1065,15 +1080,63 @@ std::optional<Match> detect_tga(ByteSpan h, std::uint64_t size) {
     const std::uint64_t pix_bytes = std::uint64_t{width} * std::uint64_t{height} * (bpp / 8u);
     const bool v2_footer = h.size() == size && h.size() >= 44 &&
                            has(h, h.size() - 18, std::string_view("TRUEVISION-XFILE.\0", 18));
-    if (!v2_footer && (rle || data_off + pix_bytes != size))
+    // Files larger than the 64 KiB head cannot be checked for the tail footer
+    // directly; accept uncompressed TGA v2 sizes (26-byte footer + optional
+    // developer/extension area) so image-filter can validate the real footer.
+    const bool large_v2_size = !rle && h.size() < size && size >= data_off + pix_bytes + 26 &&
+                               size - (data_off + pix_bytes) <= (64u << 10);
+    if (!v2_footer && !large_v2_size && (rle || data_off + pix_bytes != size))
         return std::nullopt;
-    Match m =
-        make("tga", "Truevision TGA image", "image/x-tga", Category::image,
-             v2_footer ? Confidence::high : Confidence::medium,
-             v2_footer ? "TGA header and TRUEVISION-XFILE footer" : "TGA header matching exact file size",
-             rle ? "RLE" : "none", "TGA raster");
+    Match m = make("tga", "Truevision TGA image", "image/x-tga", Category::image,
+                   v2_footer ? Confidence::high : Confidence::medium,
+                   v2_footer       ? "TGA header and TRUEVISION-XFILE footer"
+                   : large_v2_size ? "TGA header matching uncompressed raster plus TGA v2 footer"
+                                   : "TGA header matching exact file size",
+                   rle ? "RLE" : "none", "TGA raster");
     if (!rle)
         m.transforms = {"image-recompress", "delta"};
+    return m;
+}
+
+// Checked after text and zlib: Brotli has no magic bytes, so probe-decode
+// under a small memory cap to detect raw Brotli streams (including unnamed
+// container parts).
+std::optional<Match> detect_brotli(ByteSpan h, std::uint64_t size) {
+    if (h.size() < 8)
+        return std::nullopt;
+    codecs::CappedAllocator cap(2u << 20);
+    struct DecDel {
+        void operator()(BrotliDecoderState* s) const noexcept { BrotliDecoderDestroyInstance(s); }
+    };
+    std::unique_ptr<BrotliDecoderState, DecDel> s(BrotliDecoderCreateInstance(
+        &codecs::CappedAllocator::alloc_cb, &codecs::CappedAllocator::free_cb, &cap));
+    if (!s)
+        return std::nullopt;
+    std::array<std::uint8_t, 4096> buf{};
+    std::size_t avail_in = h.size();
+    const std::uint8_t* next_in = h.data();
+    std::size_t produced = 0;
+    BrotliDecoderResult res = BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT;
+    for (int iters = 0; iters < 4 && res == BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT; ++iters) {
+        std::size_t avail_out = buf.size();
+        std::uint8_t* next_out = buf.data();
+        res = BrotliDecoderDecompressStream(s.get(), &avail_in, &next_in, &avail_out, &next_out, nullptr);
+        produced += buf.size() - avail_out;
+    }
+    if (res == BROTLI_DECODER_RESULT_ERROR)
+        return std::nullopt;
+    const std::size_t consumed = h.size() - avail_in;
+    const bool whole_ok = h.size() == size && res == BROTLI_DECODER_RESULT_SUCCESS && avail_in == 0 &&
+                          produced >= 16 && produced >= h.size();
+    const bool prefix_ok =
+        h.size() < size &&
+        (res == BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT || res == BROTLI_DECODER_RESULT_NEEDS_MORE_INPUT) &&
+        produced >= 4096 && consumed >= 64 && produced > consumed;
+    if (!whole_ok && !prefix_ok)
+        return std::nullopt;
+    Match m = make("brotli", "Brotli-compressed data", "application/x-brotli", Category::compressed,
+                   whole_ok ? Confidence::medium : Confidence::low, "Brotli stream decode probe", "brotli");
+    m.transforms = {"brotli-recompress"};
     return m;
 }
 
@@ -1489,6 +1552,8 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
                                     std::end(kTextStructures);
         if (!m)
             m = detect_zlib(h);
+        if (!m)
+            m = detect_brotli(h, file_size);
         // A signature or text format that names the detected container or
         // text more exactly.
         if (m && !m->damaged) {

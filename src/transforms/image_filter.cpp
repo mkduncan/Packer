@@ -296,11 +296,54 @@ Bytes jls_encode(std::uint64_t width, std::uint64_t rows, std::uint8_t channels,
     return out;
 }
 
+bool jls_ends_at_eoi(ByteSpan s) {
+    if (s.size() < 4 || s[0] != 0xFF || s[1] != 0xD8)
+        return false;
+    std::size_t pos = 2;
+    while (pos + 2 <= s.size()) {
+        if (s[pos] != 0xFF)
+            return false;
+        while (pos < s.size() && s[pos] == 0xFF)
+            ++pos;
+        if (pos >= s.size())
+            return false;
+        const std::uint8_t m = s[pos++];
+        if (m == 0xD9)
+            return pos == s.size();
+        if (m == 0x00 || (m >= 0xD0 && m <= 0xD7) || m == 0x01)
+            continue;
+        if (pos + 2 > s.size())
+            return false;
+        const std::size_t len = (std::size_t{s[pos]} << 8) | s[pos + 1];
+        if (len < 2 || len > s.size() - pos)
+            return false;
+        pos += len;
+        if (m == 0xDA) {
+            while (pos < s.size()) {
+                if (s[pos] != 0xFF) {
+                    ++pos;
+                    continue;
+                }
+                if (pos + 1 >= s.size())
+                    return false;
+                if (s[pos + 1] < 0x80) {
+                    pos += 2;
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+    return false;
+}
+
 Result<Bytes> jls_decode(std::uint64_t width, std::uint64_t height, std::uint8_t channels, ByteSpan stream,
                          std::uint64_t expected_bytes) {
     auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "image-filter: " + what); };
     if (stream.empty() || (channels != 1 && channels != 3))
         return corrupt("invalid JPEG-LS stream");
+    if (!jls_ends_at_eoi(stream))
+        return corrupt("trailing data or missing EOI in JPEG-LS stream");
     const std::unique_ptr<charls_jpegls_decoder, decltype(&charls_jpegls_decoder_destroy)> d(
         charls_jpegls_decoder_create(), &charls_jpegls_decoder_destroy);
     if (!d)

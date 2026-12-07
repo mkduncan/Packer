@@ -69,6 +69,7 @@ public:
     // offered only the named transform.
     struct Hint {
         std::string_view transform;
+        std::vector<std::string_view> next_transforms{};
         ByteSpan context{};
         TransformOutput* ready = nullptr;
         const std::vector<std::uint64_t>* boundaries = nullptr;
@@ -127,11 +128,13 @@ private:
     Result<std::optional<std::uint64_t>> attempt(const StreamTransform& tf, const Bytes& data,
                                                  const Digest256* digest, std::uint32_t depth,
                                                  const std::string& part, ByteSpan context,
-                                                 TransformOutput* ready);
+                                                 TransformOutput* ready,
+                                                 std::span<const std::string_view> next_hints = {},
+                                                 std::vector<std::string_view>* fallback_hints = nullptr);
     Result<std::optional<std::uint64_t>> apply(const StreamTransform& tf, const Bytes& data,
                                                TransformOutput out, const Digest256* digest,
                                                std::uint32_t depth, const std::string& part,
-                                               std::string_view skeleton_hint,
+                                               std::span<const std::string_view> skeleton_hints,
                                                std::vector<std::optional<TransformOutput>>* ready = nullptr);
 
     DecompositionSink* sink_;

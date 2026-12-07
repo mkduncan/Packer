@@ -55,7 +55,10 @@ std::optional<std::uint64_t> coefficient_memory(const JpegGeometry& g) {
     std::uint64_t blocks = 0;
     for (const auto& c : g.comps)
         blocks += cols * c.h * rows * c.v;
-    return blocks * kBytesPerBlock;
+    // Match inverse()'s JXL_DEC_BASIC_INFO upper bound (which lacks chroma
+    // subsampling factors) so forward never emits a stream inverse refuses.
+    const std::uint64_t full_blocks = ((g.width + 7ull) / 8ull) * ((g.height + 7ull) / 8ull) * g.comps.size();
+    return std::max(blocks, full_blocks) * kBytesPerBlock;
 }
 
 std::optional<JpegGeometry> jpeg_geometry(ByteSpan in) {

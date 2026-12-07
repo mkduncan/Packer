@@ -379,16 +379,37 @@ std::vector<Profile> load_user_profiles(const std::filesystem::path& dir, std::v
     const auto pdir = dir / "profiles";
     if (!std::filesystem::is_directory(pdir, ec))
         return out;
-    for (const auto& de : std::filesystem::directory_iterator(pdir, ec)) {
-        if (de.path().extension() != ".json")
-            continue;
-        auto r = load_profile_file(de.path());
+    std::vector<std::filesystem::path> files;
+    for (const auto& de : std::filesystem::directory_iterator(pdir, ec))
+        if (de.path().extension() == ".json")
+            files.push_back(de.path());
+    std::sort(files.begin(), files.end());
+    auto norm = [](std::string s) {
+        for (auto& ch : s)
+            ch = static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch);
+        std::replace(s.begin(), s.end(), ' ', '-');
+        return s;
+    };
+    std::vector<std::pair<std::string, std::string>> seen; // (normalized name, filename)
+    for (const auto& file : files) {
+        auto r = load_profile_file(file);
         if (!r) {
-            notices.push_back("profile " + de.path().filename().string() + " ignored: " + r.error().message);
+            notices.push_back("profile " + file.filename().string() + " ignored: " + r.error().message);
             continue;
         }
         for (const auto& i : r->issues)
-            notices.push_back("profile " + de.path().filename().string() + ": " + i.path + ": " + i.message);
+            notices.push_back("profile " + file.filename().string() + ": " + i.path + ": " + i.message);
+        const std::string key = norm(r->profile.name);
+        if (find_builtin(r->profile.name))
+            notices.push_back("profile " + file.filename().string() + ": name '" + r->profile.name +
+                              "' shadows a built-in profile");
+        for (const auto& [prev_key, prev_file] : seen)
+            if (prev_key == key) {
+                notices.push_back("profile " + file.filename().string() + ": duplicate profile name '" +
+                                  r->profile.name + "' (also in " + prev_file + ")");
+                break;
+            }
+        seen.emplace_back(key, file.filename().string());
         r->profile.builtin = false;
         out.push_back(std::move(r->profile));
     }

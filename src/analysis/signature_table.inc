@@ -1322,7 +1322,7 @@
 {"doom-iwad", "Doom PWAD patch data", "application/x-doom", Category::archive, "none", "wad", "", "0=50574144", Confidence::medium},
 {"quake-wad2", "Quake WAD2 texture archive", "application/octet-stream", Category::archive, "none", "wad", "", "0=57414432", Confidence::medium},
 {"halflife-wad3", "Half-Life WAD3 texture archive", "application/octet-stream", Category::archive, "none", "wad", "", "0=57414433", Confidence::medium},
-{"quake-pak", "Quake PAK archive", "application/octet-stream", Category::archive, "none", "pak", "", "0=5041434b;7=00", Confidence::low},
+{"quake-pak", "Quake PAK archive", "application/octet-stream", Category::archive, "none", "pak", "", "0=5041434b", Confidence::low},
 {"quake2-bsp", "Quake II BSP map", "application/octet-stream", Category::binary, "none", "bsp", "", "0=4942535026000000", Confidence::medium},
 {"quake3-bsp", "Quake III BSP map", "application/octet-stream", Category::binary, "none", "bsp", "", "0=494253502e000000", Confidence::medium},
 {"source-bsp", "Valve Source BSP map", "application/octet-stream", Category::binary, "none", "bsp", "", "0=56425350", Confidence::medium},

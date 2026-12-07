@@ -277,6 +277,49 @@ Bytes jls_encode(const Header& h, ByteSpan samples, std::uint64_t rows) {
     return out;
 }
 
+// Verifies a JPEG-LS codestream ends at its first EOI marker (FF D9) with no
+// trailing bytes (CharLS stops at EOI without checking the remaining buffer).
+bool jls_ends_at_eoi(ByteSpan s) {
+    if (s.size() < 4 || s[0] != 0xFF || s[1] != 0xD8)
+        return false;
+    std::size_t pos = 2;
+    while (pos + 2 <= s.size()) {
+        if (s[pos] != 0xFF)
+            return false;
+        while (pos < s.size() && s[pos] == 0xFF)
+            ++pos;
+        if (pos >= s.size())
+            return false;
+        const std::uint8_t m = s[pos++];
+        if (m == 0xD9)
+            return pos == s.size();
+        if (m == 0x00 || (m >= 0xD0 && m <= 0xD7) || m == 0x01)
+            continue;
+        if (pos + 2 > s.size())
+            return false;
+        const std::size_t len = (std::size_t{s[pos]} << 8) | s[pos + 1];
+        if (len < 2 || len > s.size() - pos)
+            return false;
+        pos += len;
+        if (m == 0xDA) { // SOS: scan data uses 0xFF followed by <0x80 for bit-stuffing
+            while (pos < s.size()) {
+                if (s[pos] != 0xFF) {
+                    ++pos;
+                    continue;
+                }
+                if (pos + 1 >= s.size())
+                    return false;
+                if (s[pos + 1] < 0x80) {
+                    pos += 2;
+                    continue;
+                }
+                break; // marker found
+            }
+        }
+    }
+    return false;
+}
+
 // Decodes the JPEG-LS stream of h's pixels into `size` bytes of the coder's
 // samples. The frame must be the one jls_encode writes: h's dimensions,
 // depth, and channels, its interleave mode, lossless, no color transform.
@@ -284,6 +327,8 @@ Result<Bytes> jls_decode(const Header& h, ByteSpan stream, std::uint64_t size) {
     auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "png-unfilter: " + what); };
     if (stream.empty())
         return corrupt("the JPEG-LS stream is empty");
+    if (!jls_ends_at_eoi(stream))
+        return corrupt("trailing data or missing EOI in JPEG-LS stream");
     const std::unique_ptr<charls_jpegls_decoder, decltype(&charls_jpegls_decoder_destroy)> d(
         charls_jpegls_decoder_create(), &charls_jpegls_decoder_destroy);
     if (!d)
@@ -533,6 +578,9 @@ public:
         const auto l = layout(h);
         if (!l)
             return corrupt("invalid image header");
+        const std::uint16_t ver = ctx.method_version == 0 ? 2 : ctx.method_version;
+        if (pred == jpeg_ls && ver < 2)
+            return corrupt("JPEG-LS predictor requires png-unfilter version 2");
         if (pred > jpeg_ls || (pred == med_green && !predictable(h)) || (pred == jpeg_ls && !jls_codable(h)))
             return corrupt("invalid predictor");
         if (parts[0].size() != l->rows || (pred != jpeg_ls && parts[1].size() != l->pixel_bytes) ||

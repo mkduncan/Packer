@@ -895,10 +895,7 @@ int cmd_create(const Args& a) {
                 "  encrypted: {} bytes of key record and authentication tags, included in the size\n",
                 rep.encryption_overhead_bytes));
         if (rep.reencoded_files)
-            out(std::format(
-                "  re-encoded: {} PNG files are stored with their image data deflated again; "
-                "extraction restores the same image data, not the same bytes (fidelity content)\n",
-                rep.reencoded_files));
+            out(std::format("  re-encoded: {} files (content fidelity)\n", rep.reencoded_files));
         out("  objective: " + rep.objective + "\n");
         out(excluded_text(rep.excluded));
         if (!rep.dedup.strategy.empty())
@@ -906,14 +903,21 @@ int cmd_create(const Args& a) {
                 "  deduplication ({}): {} repeated chunks ({} bytes), {} shared streams ({} bytes)\n",
                 rep.dedup.strategy, rep.dedup.duplicate_chunks, rep.dedup.duplicate_chunk_bytes,
                 rep.dedup.shared_streams, rep.dedup.shared_stream_bytes));
-        if (rep.dictionaries.trained)
-            out(std::format("  dictionaries: {} trained, {} stored ({} bytes), read by {} blocks\n",
-                            rep.dictionaries.trained, rep.dictionaries.stored, rep.dictionaries.stored_bytes,
-                            rep.dictionaries.blocks_using));
-        if (!rep.deltas.notes.empty())
+        if (rep.dictionaries.trained || !rep.dictionaries.notes.empty()) {
+            if (rep.dictionaries.trained)
+                out(std::format("  dictionaries: {} trained, {} stored ({} bytes), read by {} blocks\n",
+                                rep.dictionaries.trained, rep.dictionaries.stored,
+                                rep.dictionaries.stored_bytes, rep.dictionaries.blocks_using));
+            for (const auto& n : rep.dictionaries.notes)
+                out("    " + n + "\n");
+        }
+        if (!rep.deltas.notes.empty()) {
             out(std::format("  deltas: {} similar streams, {} delta-coded ({} bytes), {} read their base\n",
                             rep.deltas.similar, rep.deltas.stored, rep.deltas.stored_bytes,
                             rep.deltas.blocks_using));
+            for (const auto& n : rep.deltas.notes)
+                out("    " + n + "\n");
+        }
         if (!rep.transforms.empty()) {
             std::map<std::string, std::pair<std::size_t, std::size_t>> by; // method -> applied, tried
             for (const auto& t : rep.transforms) {
@@ -925,8 +929,9 @@ int cmd_create(const Args& a) {
                 out(std::format("  transforms: {} applied to {} of {} streams\n", m, n.first, n.second));
         }
         if (rep.target_ratio)
-            out(std::format("  target ratio {:.3f}: {} (achieved {:.3f}; best effort)\n", *rep.target_ratio,
-                            rep.target_met ? "met" : "not met", ratio));
+            out(std::format("  target ratio {:.3f}: {} (achieved {:.3f}; {})\n", *rep.target_ratio,
+                            rep.target_met ? "met" : "not met", ratio,
+                            o.profile.optimization.target_is_best_effort ? "best effort" : "required"));
         for (const auto& n : rep.notes)
             out("  note: " + n + "\n");
         if (a.has("explain")) {
@@ -1214,9 +1219,7 @@ int cmd_extract(const Args& a) {
             not_reached ? std::format(", {} not reached", not_reached) : "",
             rep.resumed ? std::format("  {} files already in place were kept (resume)\n", rep.resumed) : ""));
         if (rep.reencoded)
-            out(std::format("  {} files were restored as re-encodings: same image data, other bytes than the "
-                            "originals (fidelity content)\n",
-                            rep.reencoded));
+            out(std::format("  re-encoded: {} files (content fidelity)\n", rep.reencoded));
     }
     if (!rep.ok())
         return rep.digest_failure ? exit_verification : rep.resource_failure ? exit_resource : exit_input;

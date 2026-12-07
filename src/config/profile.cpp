@@ -532,6 +532,11 @@ std::vector<Issue> validate_profile(const Profile& p) {
         err("resources.max_task_memory_mib", "exceeds resources.max_memory_mib");
     if (p.resources.max_decode_memory_mib != 0 && p.resources.max_decode_memory_mib < 8)
         err("resources.max_decode_memory_mib", "must be 0 (unlimited) or at least 8");
+    const std::uint64_t min_decode_mib = p.solid.enabled ? p.solid.block_mib : 1;
+    if (p.resources.max_decode_memory_mib != 0 && p.resources.max_decode_memory_mib < min_decode_mib)
+        err("resources.max_decode_memory_mib",
+            "smaller than solid.block_mib (" + std::to_string(min_decode_mib) +
+                " MiB); raise resources.max_decode_memory_mib or lower solid.block_mib");
     // Decomposition limits stay within what a reader with default limits can
     // reconstruct (2 GiB held at once, archive nesting at most 32).
     if (p.resources.max_nesting_depth > 16)

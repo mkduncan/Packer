@@ -133,6 +133,13 @@ Result<Bytes> webp_lossless_decode(ByteSpan stream, std::uint32_t width, std::ui
     auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "webp: " + what); };
     if (stream.size() < 20)
         return corrupt("truncated WebP stream");
+    if (std::memcmp(stream.data(), "RIFF", 4) != 0 || std::memcmp(stream.data() + 8, "WEBP", 4) != 0)
+        return corrupt("not a WebP RIFF container");
+    const std::uint64_t riff_size =
+        static_cast<std::uint32_t>(stream[4]) | (static_cast<std::uint32_t>(stream[5]) << 8) |
+        (static_cast<std::uint32_t>(stream[6]) << 16) | (static_cast<std::uint32_t>(stream[7]) << 24);
+    if (riff_size + 8 != stream.size())
+        return corrupt("WebP RIFF size differs from stream length (trailing or truncated bytes)");
     if (width == 0 || height == 0 || width > kWebpMaxDim || height > kWebpMaxDim)
         return corrupt("invalid WebP dimensions");
     if (channels != 3 && channels != 4)

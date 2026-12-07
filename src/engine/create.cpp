@@ -867,15 +867,19 @@ public:
         std::sort(order.begin(), order.end(), std::greater<>());
         std::optional<Base> best;
         std::uint32_t best_r = 0;
+        std::uint64_t best_id = 0;
         for (std::size_t k = 0; k < std::min<std::size_t>(order.size(), 16); ++k) {
-            const Item& it = items_[static_cast<std::size_t>(order[k].second - first_)];
+            const std::uint64_t id = order[k].second;
+            const Item& it = items_[static_cast<std::size_t>(id - first_)];
             if (group_ && it.lane != lane)
                 continue;
             const std::uint32_t r = resemblance(s, it.sketch);
-            if (r < threshold_ || (best && r <= best_r) || !usable(it.stream))
+            if (r < threshold_ || (best && (r < best_r || (r == best_r && id <= best_id))) ||
+                !usable(it.stream))
                 continue;
             best = Base{it.stream, it.content};
             best_r = r;
+            best_id = id;
         }
         return best;
     }
@@ -1625,10 +1629,10 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
             "looked up",
             dedup.threshold, dedup.max_delta_depth, kMinSimilarSize >> 10, (budget / 8 / 4) >> 20));
         if (b.delta_blocks)
-            dn.push_back(
-                std::format("{} streams delta-coded; the quick test (zstd, default level) estimated {} bytes "
-                            "saved",
-                            b.delta_blocks, b.delta_estimated_savings));
+            dn.push_back(std::format(
+                "{} streams delta-coded; the quick test (zstd level 1-6 or brotli level 1-5) estimated {} "
+                "bytes saved",
+                b.delta_blocks, b.delta_estimated_savings));
         if (b.delta_left_to_codec)
             dn.push_back(
                 std::format("{} similar streams left to the codec: the whole base is in the same open block "

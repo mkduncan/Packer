@@ -229,7 +229,10 @@ Result<std::uint64_t> Decomposer::place(const Bytes& data, const analysis::Class
             if (id)
                 return *id;
         }
-        for (const StreamTransform* tf : candidates(data, c, hint)) {
+        std::vector<std::string_view> extra_chain;
+        std::vector<const StreamTransform*> cands = candidates(data, c, hint);
+        for (std::size_t ci = 0; ci < cands.size(); ++ci) {
+            const StreamTransform* tf = cands[ci];
             if (deadline_ && std::chrono::steady_clock::now() >= *deadline_) {
                 TransformRecord rec = record(*tf, depth, part);
                 rec.note =
@@ -238,11 +241,31 @@ Result<std::uint64_t> Decomposer::place(const Bytes& data, const analysis::Class
                 break;
             }
             const bool named = tf->info().key == hint.transform;
+            std::vector<std::string_view> tail;
+            if (named) {
+                tail = hint.next_transforms;
+            } else if (const auto it = std::find(hint.next_transforms.begin(), hint.next_transforms.end(),
+                                                 tf->info().key);
+                       it != hint.next_transforms.end()) {
+                tail.assign(it + 1, hint.next_transforms.end());
+            } else if (const auto it2 = std::find(extra_chain.begin(), extra_chain.end(), tf->info().key);
+                       it2 != extra_chain.end()) {
+                tail.assign(it2 + 1, extra_chain.end());
+            }
+            std::vector<std::string_view> fallback;
             PACKER_TRY_ASSIGN(const auto id,
                               attempt(*tf, data, digest, depth, part, named ? hint.context : ByteSpan{},
-                                      named ? hint.ready : nullptr));
+                                      named ? hint.ready : nullptr, tail, &fallback));
             if (id)
                 return *id;
+            if (!fallback.empty()) {
+                extra_chain = std::move(fallback);
+                for (const auto key : extra_chain) {
+                    if (const StreamTransform* next_tf = hinted(key, data.size()))
+                        if (std::find(cands.begin(), cands.end(), next_tf) == cands.end())
+                            cands.push_back(next_tf);
+                }
+            }
         }
     }
     return sink_->store(data, c);
@@ -393,8 +416,14 @@ Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, 
 std::vector<const StreamTransform*>
 Decomposer::candidates(const Bytes& data, const analysis::Classification& c, const Hint& hint) const {
     std::vector<const StreamTransform*> out;
-    if (const StreamTransform* tf = hinted(hint.transform, data.size()))
-        out.push_back(tf);
+    auto push = [&](std::string_view key) {
+        if (const StreamTransform* tf = hinted(key, data.size()))
+            if (std::find(out.begin(), out.end(), tf) == out.end())
+                out.push_back(tf);
+    };
+    push(hint.transform);
+    for (const auto k : hint.next_transforms)
+        push(k);
     if (hint.remainder)
         return out;
     for (const auto* tf : stream_transform_candidates(profile_, c, name_, data.size()))
@@ -521,8 +550,10 @@ Result<std::optional<TransformOutput>> Decomposer::run(const StreamTransform& tf
 Result<std::optional<std::uint64_t>> Decomposer::attempt(const StreamTransform& tf, const Bytes& data,
                                                          const Digest256* digest, std::uint32_t depth,
                                                          const std::string& part, ByteSpan context,
-                                                         TransformOutput* ready) {
-    std::string_view skeleton_hint;
+                                                         TransformOutput* ready,
+                                                         std::span<const std::string_view> next_hints,
+                                                         std::vector<std::string_view>* fallback_hints) {
+    std::vector<std::string_view> skeleton_hints(next_hints.begin(), next_hints.end());
     std::optional<TransformOutput> out;
     TransformRecord rec = record(tf, depth, part);
     if (&tf == &transforms::container_split()) {
@@ -530,10 +561,18 @@ Result<std::optional<std::uint64_t>> Decomposer::attempt(const StreamTransform& 
         // splitting would change nothing but the layout. Pieces separated for
         // sharing with identical streams (ar members) need neither.
         const auto layout = transforms::container_layout(data);
+        auto collect_skel = [&] {
+            std::vector<std::string_view> sk = layout->skeleton_transforms;
+            if (sk.empty() && layout->deflated_entries)
+                sk.push_back("deflate-rebuild");
+            return sk;
+        };
         if (!layout) {
             rec.note = "not applied: no container the transform can split";
         } else if (layout->pieces.empty()) {
             rec.note = std::format("not applied: the {} holds no stored members to separate", layout->kind);
+            if (fallback_hints)
+                *fallback_hints = collect_skel();
         } else if (layout->for_deduplication) {
             for_dedup_ = true;
             PACKER_TRY_ASSIGN(TransformOutput o, transforms::container_split_output(data, layout->pieces));
@@ -552,14 +591,13 @@ Result<std::optional<std::uint64_t>> Decomposer::attempt(const StreamTransform& 
             if (pieces.empty()) {
                 rec.note = std::format("not applied: none of the {} {} pieces has a transformation to try",
                                        layout->pieces.size(), layout->kind);
+                if (fallback_hints)
+                    *fallback_hints = collect_skel();
             } else {
                 PACKER_TRY_ASSIGN(TransformOutput o, transforms::container_split_output(data, pieces));
                 o.note = layout->kind + ": " + o.note;
                 out = std::move(o);
-                if (!layout->skeleton_transform.empty())
-                    skeleton_hint = layout->skeleton_transform;
-                else if (layout->deflated_entries)
-                    skeleton_hint = "deflate-rebuild";
+                skeleton_hints = collect_skel();
             }
         }
     } else if (ready) {
@@ -571,7 +609,7 @@ Result<std::optional<std::uint64_t>> Decomposer::attempt(const StreamTransform& 
         records_.push_back(std::move(rec));
         return std::optional<std::uint64_t>{};
     }
-    return apply(tf, data, std::move(*out), digest, depth, part, skeleton_hint);
+    return apply(tf, data, std::move(*out), digest, depth, part, skeleton_hints);
 }
 
 // Verifies `out` against `data` and, when it reproduces it within the
@@ -580,7 +618,7 @@ Result<std::optional<std::uint64_t>> Decomposer::attempt(const StreamTransform& 
 Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf, const Bytes& data,
                                                        TransformOutput out, const Digest256* digest,
                                                        std::uint32_t depth, const std::string& part,
-                                                       std::string_view skeleton_hint,
+                                                       std::span<const std::string_view> skeleton_hints,
                                                        std::vector<std::optional<TransformOutput>>* ready) {
     TransformRecord rec = record(tf, depth, part);
     std::uint64_t total = 0;
@@ -613,8 +651,10 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
     for (std::size_t i = 0; i < out.parts.size(); ++i) {
         Hint h;
         h.remainder = i == 0 || out.terminal_parts;
-        if (i == 0)
-            h.transform = skeleton_hint;
+        if (i == 0 && !skeleton_hints.empty()) {
+            h.transform = skeleton_hints.front();
+            h.next_transforms.assign(skeleton_hints.begin() + 1, skeleton_hints.end());
+        }
         if (ready && i < ready->size() && (*ready)[i])
             h.ready = &*(*ready)[i];
         if (i < out.part_boundaries.size())

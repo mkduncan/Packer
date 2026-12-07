@@ -159,6 +159,7 @@ struct OptimizerConfig {
     bool dictionaries = false;
     std::uint64_t dictionary_size = 0; // bytes
     std::uint32_t dictionary_effort = 2;
+    bool redundant_index = true;
     bool deterministic = false;
     std::optional<std::chrono::steady_clock::time_point> soft_deadline;
     const Progress* progress = nullptr; // optional: excludes paused time from soft_deadline
@@ -190,10 +191,10 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                                       std::stop_token stop, unsigned threads = 1);
 
 // Archive bytes a block occupies besides its payload: the block header plus
-// its descriptor in both index copies (offset varint counted as 5 bytes).
+// its descriptor in one or two index copies (offset varint counted as 5 bytes).
 std::uint64_t block_overhead(const std::vector<archive::Stage>& stages, std::uint64_t raw_size,
                              std::uint64_t payload, std::uint64_t decode_memory,
-                             std::span<const std::uint64_t> dependencies = {});
+                             std::span<const std::uint64_t> dependencies = {}, bool redundant_index = true);
 
 std::string describe_stages(const std::vector<archive::Stage>& stages);
 

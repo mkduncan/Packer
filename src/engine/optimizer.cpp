@@ -330,6 +330,14 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
                         h += analysis::entropy(
                             ByteSpan(*enc).subspan(static_cast<std::size_t>(k) * plane, plane));
                     h /= static_cast<double>(w);
+                } else if (key == "bit-shuffle") {
+                    const std::size_t planes = 8u * static_cast<std::size_t>(w);
+                    const std::size_t groups = enc->size() / planes;
+                    if (groups < 64)
+                        continue;
+                    for (std::size_t k = 0; k < planes; ++k)
+                        h += analysis::entropy(ByteSpan(*enc).subspan(k * groups, groups));
+                    h /= static_cast<double>(planes);
                 } else {
                     h = analysis::entropy(*enc);
                 }
@@ -347,6 +355,35 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
         consider("int-delta", {2, 4, 8});
         consider("delta-of-delta", {1, 2, 4, 8});
         consider("byte-shuffle", {2, 4, 8});
+        consider("bit-shuffle", {1, 2, 4, 8});
+        if (const auto* es = enabled("endian-swap")) {
+            // Propose endian-swap when big-endian byte-swapping improves
+            // integer-delta entropy over unswapped little-endian ordering.
+            if (const auto* id = Registry::instance().find("int-delta"); id && id->block) {
+                std::optional<Scored> best;
+                for (const std::int64_t w : {std::int64_t{2}, std::int64_t{4}}) {
+                    ParamValues ep = es->params;
+                    ep[0] = w;
+                    ParamValues ip{w};
+                    auto raw_d = id->block->encode(slice, ip, {});
+                    auto swapped = es->method->block->encode(slice, ep, {});
+                    if (!raw_d || !swapped)
+                        continue;
+                    auto swap_d = id->block->encode(*swapped, ip, {});
+                    if (!swap_d)
+                        continue;
+                    const double hr = analysis::entropy(*raw_d), hs = analysis::entropy(*swap_d);
+                    if (hr - hs >= 0.3 && (!best || hr - hs > best->gain))
+                        best =
+                            Scored{hr - hs,
+                                   {es->method, ep,
+                                    std::format("big-endian {}-byte words ({:.2f} vs {:.2f} delta entropy)",
+                                                w, hs, hr)}};
+                }
+                if (best)
+                    scored.push_back(std::move(*best));
+            }
+        }
         std::stable_sort(scored.begin(), scored.end(),
                          [](const Scored& a, const Scored& b) { return a.gain > b.gain; });
         for (std::size_t i = 0; i < scored.size() && i < 2 && out.size() < 3; ++i)
@@ -424,7 +461,8 @@ void BlockHint::add(const analysis::Classification& c, std::uint64_t bytes) {
 }
 
 std::uint64_t block_overhead(const std::vector<Stage>& stages, std::uint64_t raw_size, std::uint64_t payload,
-                             std::uint64_t decode_memory, std::span<const std::uint64_t> dependencies) {
+                             std::uint64_t decode_memory, std::span<const std::uint64_t> dependencies,
+                             bool redundant_index) {
     std::uint64_t desc = 5 + varint_len(payload) + varint_len(raw_size) + varint_len(decode_memory) + 8 +
                          varint_len(stages.size()) + varint_len(dependencies.size());
     for (const auto dep : dependencies)
@@ -432,7 +470,7 @@ std::uint64_t block_overhead(const std::vector<Stage>& stages, std::uint64_t raw
     for (const auto& st : stages)
         desc += varint_len(st.method.id) + varint_len(st.method.version) + varint_len(st.params.size()) +
                 st.params.size() + varint_len(st.input_size);
-    return kBlockHeaderSize + 2 * desc;
+    return kBlockHeaderSize + (redundant_index ? 2 : 1) * desc;
 }
 
 std::string describe_stages(const std::vector<Stage>& stages) {
@@ -538,6 +576,7 @@ OptimizerConfig make_optimizer_config(const config::Profile& p, bool determinist
     c.dictionaries = p.dictionaries.enabled;
     c.dictionary_size = std::uint64_t{p.dictionaries.size_kib} << 10;
     c.dictionary_effort = p.dictionaries.training_effort;
+    c.redundant_index = p.verification.redundant_index;
     c.deterministic = deterministic;
     if (!deterministic && o.time_budget_seconds)
         c.soft_deadline =
@@ -622,14 +661,22 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         trials.clear();
     };
     auto store = [&](std::string reason) -> Result<OptimizedBlock> {
-        const StageSpec s{reg.block_method(0), {}};
+        const BlockMethod* sm = reg.block_method(0);
+        const std::uint64_t sm_mem = sm->decode_memory({}, raw.size());
+        if (cfg.max_decode_memory && sm_mem > cfg.max_decode_memory)
+            return make_error(ErrorCode::limit_exceeded,
+                              std::format("block ({}) exceeds resources.max_decode_memory_mib ({} MiB) even "
+                                          "when stored raw; raise resources.max_decode_memory_mib or lower "
+                                          "solid.block_mib",
+                                          size_text(sm_mem), cfg.max_decode_memory >> 20));
+        const StageSpec s{sm, {}};
         PACKER_TRY_ASSIGN(EncodedBlock eb, encode_block(raw, std::span(&s, 1), ctx));
         PACKER_TRY_STATUS(verify_encoded(raw, eb, ctx));
         record();
         out.stored_raw = true;
         d.chosen = describe_stages(eb.stages);
-        d.stored_cost =
-            eb.payload.size() + block_overhead(eb.stages, raw.size(), eb.payload.size(), eb.decode_memory);
+        d.stored_cost = eb.payload.size() + block_overhead(eb.stages, raw.size(), eb.payload.size(),
+                                                           eb.decode_memory, {}, cfg.redundant_index);
         d.reason = std::move(reason);
         out.block = std::move(eb);
         return std::move(out);
@@ -650,7 +697,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         stages.push_back(stage_for(t.method->info, t.params, raw.size()));
         t.r.stored_cost = static_cast<std::uint64_t>(t.estimated_payload) +
                           block_overhead(stages, raw.size(), static_cast<std::uint64_t>(t.estimated_payload),
-                                         t.r.decode_memory, deps_of(t));
+                                         t.r.decode_memory, deps_of(t), cfg.redundant_index);
         t.r.score = cost(cfg, static_cast<double>(t.r.stored_cost), t.r.encode_seconds, t.r.decode_seconds,
                          static_cast<double>(t.r.decode_memory));
     };
@@ -865,7 +912,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         const ByteSpan bytes = ByteSpan(sample).first(std::min<std::size_t>(sample.size(), 64u << 10));
         if (probe && probe->block) {
             auto pr = probe->block->encode(bytes, default_params(probe->info), ctx);
-            if (pr && pr->size() * 100 >= bytes.size() * 99)
+            if (pr && pr->size() * 100 > bytes.size() * 99)
                 return store(std::format(
                     "incompressible: entropy {:.2f} bits/byte, fast probe saved {:.1f}%", d.entropy,
                     100.0 * (1.0 - static_cast<double>(pr->size()) / static_cast<double>(bytes.size()))));
@@ -1198,8 +1245,9 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             continue;
         // Stage 8: actual archive cost.
         t.r.payload = t.full->payload.size();
-        t.r.stored_cost = t.r.payload + block_overhead(t.full->stages, raw.size(), t.r.payload,
-                                                       t.full->decode_memory, deps_of(t));
+        t.r.stored_cost =
+            t.r.payload + block_overhead(t.full->stages, raw.size(), t.r.payload, t.full->decode_memory,
+                                         deps_of(t), cfg.redundant_index);
         t.r.measured = true;
         t.r.stage = "compressed";
         t.estimated_payload = static_cast<double>(t.r.payload);
@@ -1223,7 +1271,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     const MethodInfo& store_info = reg.find("store")->info;
     const std::uint64_t raw_cost =
         raw.size() + block_overhead({stage_for(store_info, {}, raw.size())}, raw.size(), raw.size(),
-                                    reg.block_method(0)->decode_memory({}, raw.size()));
+                                    reg.block_method(0)->decode_memory({}, raw.size()), {},
+                                    cfg.redundant_index);
     while (true) {
         auto b = best_index([](const Trial& t) { return t.r.measured && t.full; });
         if (!b)

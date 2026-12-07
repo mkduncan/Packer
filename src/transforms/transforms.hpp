@@ -75,11 +75,11 @@ struct Piece {
 // ar members (object files in static libraries) of at least 512 bytes, sorted
 // and disjoint.
 struct ContainerLayout {
-    std::string kind; // "TAR", "ZIP", "deb", or "ar"
+    std::string kind; // "TAR", "ZIP", "deb", "ar", "RPM", etc.
     std::vector<Piece> pieces;
     bool deflated_entries = false; // ZIP: entries compressed with DEFLATE remain in the skeleton
-    std::string_view
-        skeleton_transform; // ZIP: transform to try on compressed entries remaining in the skeleton
+    // ZIP: ordered transforms to try on compressed entries remaining in the skeleton.
+    std::vector<std::string_view> skeleton_transforms;
     // ar: the members are separated for sharing with identical streams (the
     // object files a library was built from), not for a transformation.
     bool for_deduplication = false;
