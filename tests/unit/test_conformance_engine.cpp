@@ -33,6 +33,7 @@
 #else
 #include <cerrno>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #if defined(__linux__)
@@ -272,6 +273,122 @@ TEST(ConformanceEngine, VerifyBeforeRenameFailureLeavesNoFinalArchiveAndPreserve
     EXPECT_TRUE(tripped.load());
     // Original sentinel at final destination must survive unmodified!
     EXPECT_EQ(read_file(out), sentinel);
+}
+
+TEST(ConformanceEngine, TempFileRemainsLockedAgainstConcurrentSweepAndWriteDuringVerify) {
+    // Regression for D-03: during post-write verification (before commit), the temporary
+    // archive handle/lock must remain held so a concurrent packer sweep cannot unlink it
+    // and no other process can open it for writing.
+    TempDir t;
+    const stdfs::path in = t.path() / "in";
+    write_file(in / "payload.txt", make_text(32768, 42));
+    const stdfs::path out = t.path() / "locked.pkra";
+
+    struct Guard {
+        ~Guard() { fs::testing::set_fault_hook({}); }
+    } hook_guard;
+
+    std::atomic<bool> checked{false};
+    bool sweep_removed = false;
+    bool write_open_succeeded = false;
+    std::string sweep_reason;
+    fs::testing::set_fault_hook(
+        [&](fs::testing::IoOp op, const stdfs::path& file, std::uint64_t, std::size_t) -> int {
+            const std::string s = file.filename().string();
+            if (op == fs::testing::IoOp::read && s.find(".packer-tmp") != std::string::npos &&
+                !checked.exchange(true)) {
+                // 1. Concurrent sweep in the same directory must NOT remove the live temp file.
+                const auto swept = fs::remove_leftover_temporaries(out.parent_path(), {out.filename()});
+                for (const auto& l : swept) {
+                    if (l.removed)
+                        sweep_removed = true;
+                    sweep_reason = l.reason;
+                }
+            // 2. Opening the temp file for write (Windows) or exclusive flock (POSIX) must fail.
+#if defined(_WIN32)
+                HANDLE h = CreateFileW(fs::to_native_long_path(file).c_str(), GENERIC_WRITE,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (h != INVALID_HANDLE_VALUE) {
+                    write_open_succeeded = true;
+                    CloseHandle(h);
+                }
+#else
+                const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
+                if (fd >= 0) {
+                    if (::flock(fd, LOCK_EX | LOCK_NB) == 0) {
+                        write_open_succeeded = true;
+                        ::flock(fd, LOCK_UN);
+                    }
+                    ::close(fd);
+                }
+#endif
+            }
+            return 0;
+        });
+
+    CreateOptions co;
+    co.inputs = {in};
+    co.output = out;
+    co.profile = *config::find_builtin("Quick");
+    co.profile.verification.post_write_archive_verification = true;
+    co.deterministic = true;
+    Progress pr;
+    auto cr = create_archive(co, pr);
+    ASSERT_TRUE(cr) << cr.error().message;
+    EXPECT_TRUE(checked.load());
+    EXPECT_FALSE(sweep_removed) << "concurrent sweep deleted live temp file mid-verify!";
+    EXPECT_FALSE(write_open_succeeded) << "temp file was unlocked for write/lock mid-verify!";
+    EXPECT_NE(sweep_reason.find("in use"), std::string::npos) << sweep_reason;
+    EXPECT_TRUE(stdfs::exists(out));
+    auto vr = verify_archive(out, {}, pr);
+    ASSERT_TRUE(vr && vr->ok());
+}
+
+TEST(ConformanceEngine, CancelDuringPostWriteVerifyLeavesNoFinalArchiveAndPreservesExisting) {
+    // Regression for P1-05 / D-03: cancellation triggered during post-write verification
+    // must abort cleanly with ErrorCode::cancelled, preserve any pre-existing final archive,
+    // and clean up the temporary file.
+    TempDir t;
+    const stdfs::path in = t.path() / "in";
+    write_file(in / "doc.txt", make_text(32768, 99));
+    const stdfs::path out = t.path() / "existing.pkra";
+    const Bytes sentinel{'P', 'R', 'E', 'S', 'E', 'R', 'V', 'E'};
+    write_file(out, sentinel);
+
+    struct Guard {
+        ~Guard() { fs::testing::set_fault_hook({}); }
+    } hook_guard;
+
+    std::stop_source ss;
+    std::atomic<bool> tripped{false};
+    fs::testing::set_fault_hook(
+        [&](fs::testing::IoOp op, const stdfs::path& file, std::uint64_t, std::size_t) -> int {
+            const std::string s = file.filename().string();
+            if (op == fs::testing::IoOp::read && s.find(".packer-tmp") != std::string::npos) {
+                tripped.store(true);
+                ss.request_stop();
+            }
+            return 0;
+        });
+
+    CreateOptions co;
+    co.inputs = {in};
+    co.output = out;
+    co.overwrite = true;
+    co.profile = *config::find_builtin("Quick");
+    co.profile.verification.post_write_archive_verification = true;
+    co.deterministic = true;
+    Progress pr;
+    auto cr = create_archive(co, pr, ss.get_token());
+    ASSERT_FALSE(cr);
+    EXPECT_EQ(cr.error().code, ErrorCode::cancelled);
+    EXPECT_TRUE(tripped.load());
+    EXPECT_EQ(read_file(out), sentinel);
+    for (const auto& de : stdfs::directory_iterator(t.path())) {
+        EXPECT_EQ(de.path().filename().string().find(".packer-tmp"), std::string::npos)
+            << "leftover temporary file: " << de.path();
+    }
 }
 
 TEST(ConformanceEngine, DeterministicModeOmitsTimestampsAndHostIdentityAndJsonIncludesBlocksDecoded) {

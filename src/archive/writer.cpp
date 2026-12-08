@@ -131,7 +131,9 @@ Result<std::uint64_t> ArchiveWriter::finish(
     header_.min_reader_minor =
         (index_.mandatory_features & (mandatory::compact_index | mandatory::encryption)) ? 1 : 0;
     PACKER_TRY_STATUS(out_.write_at(0, encode_header(header_)));
-    PACKER_TRY_STATUS(out_.sync_and_close());
+    // Keep the temporary file handle/lock open through before_commit verification and
+    // commit() so no other process can modify or sweep the temp file before rename (D-03).
+    PACKER_TRY_STATUS(out_.sync());
     if (before_commit)
         PACKER_TRY_STATUS(before_commit(t.archive_size, out_.temp_path()));
     PACKER_TRY_STATUS(out_.commit(options_.overwrite));

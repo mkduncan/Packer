@@ -7,10 +7,12 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <mutex>
 #include <random>
 #include <utility>
+#include <vector>
 
 #if defined(PACKER_OS_WINDOWS)
 #include <windows.h>
@@ -344,8 +346,10 @@ Result<OutputFile> OutputFile::create_temp_for(const std::filesystem::path& fina
         if (const int e = injected(testing::IoOp::create, final_path, 0, 0))
             return fail_with(e, "cannot create temporary file", tmp);
 #if defined(PACKER_OS_WINDOWS)
-        HANDLE h = CreateFileW(to_native_long_path(tmp).c_str(), GENERIC_WRITE | DELETE, 0, nullptr,
-                               CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        // Share read-only (no write, no delete) so our own post-write verifier can
+        // read the synced temporary file while no other process can modify or unlink it.
+        HANDLE h = CreateFileW(to_native_long_path(tmp).c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_READ,
+                               nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (h == INVALID_HANDLE_VALUE) {
             if (GetLastError() == ERROR_FILE_EXISTS)
                 continue;
@@ -450,17 +454,67 @@ Status OutputFile::set_size(std::uint64_t size) {
 }
 
 Status OutputFile::commit(bool overwrite, bool durable) {
+#if defined(PACKER_OS_WINDOWS)
+    const std::wstring dst = to_native_long_path(final_);
     if (handle_ != -1) {
         if (durable)
             PACKER_TRY_STATUS(sync());
+        // Rename the still-open handle via FileRenameInfo so no gap exists between
+        // verification and commit during which another process could modify or sweep
+        // the temporary file (D-03).
+        auto rename_open = [&](HANDLE h) -> bool {
+            const std::size_t name_bytes = dst.size() * sizeof(wchar_t);
+            const std::size_t info_bytes =
+                offsetof(FILE_RENAME_INFO, FileName) + name_bytes + sizeof(wchar_t);
+            std::vector<std::uint8_t> buf(info_bytes, 0);
+            auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buf.data());
+            info->ReplaceIfExists = overwrite ? TRUE : FALSE;
+            info->RootDirectory = nullptr;
+            info->FileNameLength = static_cast<DWORD>(name_bytes);
+            std::memcpy(info->FileName, dst.data(), name_bytes);
+            return SetFileInformationByHandle(h, FileRenameInfo, info, static_cast<DWORD>(info_bytes)) !=
+                   FALSE;
+        };
+        HANDLE h = reinterpret_cast<HANDLE>(handle_);
+        if (rename_open(h)) {
+            close();
+            committed_ = true;
+            return {};
+        }
+        const DWORD first_err = GetLastError();
+        if (overwrite && first_err == ERROR_ACCESS_DENIED) {
+            const DWORD attrs = GetFileAttributesW(dst.c_str());
+            if (attrs != INVALID_FILE_ATTRIBUTES &&
+                (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0 &&
+                (attrs & FILE_ATTRIBUTE_READONLY) != 0) {
+                if (SetFileAttributesW(dst.c_str(), attrs & ~FILE_ATTRIBUTE_READONLY)) {
+                    if (rename_open(h)) {
+                        close();
+                        committed_ = true;
+                        return {};
+                    }
+                    const DWORD retry_err = GetLastError();
+                    SetFileAttributesW(dst.c_str(), attrs);
+                    SetLastError(retry_err);
+                } else {
+                    SetLastError(first_err);
+                }
+            } else {
+                SetLastError(first_err);
+            }
+            return os::last_error("cannot move into place", final_);
+        }
+        if (first_err != ERROR_INVALID_FUNCTION && first_err != ERROR_NOT_SUPPORTED) {
+            SetLastError(first_err);
+            return os::last_error("cannot move into place", final_);
+        }
+        // Fallback only for filesystems that do not support FileRenameInfo.
         close();
     }
-#if defined(PACKER_OS_WINDOWS)
     // Write-through waits for the rename to reach the disk; only a durable
     // commit pays for that (one flush per extracted file otherwise).
     const DWORD flags = (durable ? MOVEFILE_WRITE_THROUGH : 0) | (overwrite ? MOVEFILE_REPLACE_EXISTING : 0);
     const std::wstring src = to_native_long_path(temp_);
-    const std::wstring dst = to_native_long_path(final_);
     if (!MoveFileExW(src.c_str(), dst.c_str(), flags)) {
         const DWORD first_err = GetLastError();
         if (overwrite && first_err == ERROR_ACCESS_DENIED) {
@@ -486,6 +540,10 @@ Status OutputFile::commit(bool overwrite, bool durable) {
         return os::last_error("cannot move into place", final_);
     }
 #else
+    // Keep the open descriptor and its flock(LOCK_EX) held across the rename/link
+    // so remove_leftover_temporaries cannot sweep the temp file between verify and commit.
+    if (handle_ != -1 && durable)
+        PACKER_TRY_STATUS(sync());
     if (!overwrite) {
         // link() fails atomically with EEXIST if the target exists; fall back
         // cleanly on filesystems that forbid hard links (e.g. FAT/exFAT/FUSE).
@@ -530,6 +588,7 @@ Status OutputFile::commit(bool overwrite, bool durable) {
             ::close(dfd);
         }
     }
+    close();
 #endif
     committed_ = true;
     return {};

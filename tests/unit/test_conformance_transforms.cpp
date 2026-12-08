@@ -410,44 +410,54 @@ TEST(ConformanceTransforms, ZstdRebuildLdmWindowCapAndVersionChecksAndExpiredDea
 // ============================================================================
 
 TEST(ConformanceTransforms, VerifyBeforeCommitCatchesCorruptedTransformInverse) {
-    // Guards Packer's central invariant: every transform output is inverted and
-    // compared byte-for-byte against the original before anything is derived/committed.
-    const Bytes a = make_text(1024, 1);
-    const Bytes b = make_text(1024, 2);
-    const Bytes tar = testdata::tar_file({{"a.txt", a}, {"b.txt", b}});
-    auto good_out = transforms::container_split().forward(tar, {});
+    // Guards Packer's central invariant (decompose.cpp:640, App 4 E13 / D-3): every
+    // transform output is inverted and compared byte-for-byte against the original
+    // before anything is derived/committed. Using deflate-rebuild via hint.ready with
+    // one tampered residual byte guarantees tf.inverse() SUCCEEDS with the exact
+    // expected size while differing by 1 byte, so ONLY the `*back != data` check
+    // catches it (deleting that comparison causes this test to fail).
+    const auto gz_res = engine::deflate_rebuild_kat_input();
+    ASSERT_TRUE(gz_res) << gz_res.error().message;
+    const Bytes& gz = *gz_res;
+    auto good_out = transforms::deflate_rebuild().forward(gz, {});
     ASSERT_TRUE(good_out && *good_out);
 
-    // Tamper with one byte inside a separated part so container-split's inverse
-    // returns bytes that differ from `tar`.
     TransformOutput tampered = std::move(**good_out);
     ASSERT_GE(tampered.parts.size(), 2u);
-    ASSERT_FALSE(tampered.parts[1].empty());
-    tampered.parts[1][0] ^= 0xFF;
+    ASSERT_FALSE(tampered.parts[0].empty());
+    tampered.parts[0][0] ^= 0xFF;
+
+    // Sanity check: inverse succeeds on the tampered parts and returns exact size,
+    // differing only in byte content, so `!back` alone cannot catch the mismatch.
+    const std::vector<ByteSpan> tampered_spans(tampered.parts.begin(), tampered.parts.end());
+    auto direct_inv = transforms::deflate_rebuild().inverse(tampered_spans, tampered.params, gz.size(), {});
+    ASSERT_TRUE(direct_inv) << direct_inv.error().message;
+    ASSERT_EQ(direct_inv->size(), gz.size());
+    ASSERT_NE(*direct_inv, gz);
 
     RecordingSink sink;
     std::vector<TransformRecord> records;
     config::Profile prof = *config::find_builtin("Balanced");
     prof.optimization.transform_guard = false;
 
-    Decomposer dec(sink, records, prof, "sample.tar", std::nullopt, {}, tar.size(), 1);
+    Decomposer dec(sink, records, prof, "sample.gz", std::nullopt, {}, gz.size(), 1);
     Decomposer::Hint hint;
-    hint.transform = "container-split";
+    hint.transform = "deflate-rebuild";
     hint.ready = &tampered;
 
-    const auto cls = analysis::classify(tar, tar.size(), "sample.tar");
-    auto id = dec.put(tar, cls, nullptr, 0, "", hint);
+    const auto cls = analysis::classify(gz, gz.size(), "sample.gz");
+    auto id = dec.put(gz, cls, nullptr, 0, "", hint);
     ASSERT_TRUE(id) << id.error().message;
 
     // Must NOT commit a derived stream; must store the original raw bytes untouched.
     EXPECT_EQ(sink.derived_count, 0u);
     ASSERT_EQ(sink.stored.size(), 1u);
-    EXPECT_EQ(sink.stored[0], tar);
+    EXPECT_EQ(sink.stored[0], gz);
 
     bool saw_mismatch_note = false;
     for (const auto& rec : records) {
-        if (rec.method == "container-split" && !rec.applied &&
-            rec.note.find("the inverse did not reproduce the stream") != std::string::npos) {
+        if (rec.method == "deflate-rebuild" && !rec.applied &&
+            rec.note == "not applied: the inverse did not reproduce the stream") {
             saw_mismatch_note = true;
         }
     }
