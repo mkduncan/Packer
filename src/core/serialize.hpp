@@ -33,6 +33,7 @@ public:
     void svarint(std::int64_t v) {
         varint((static_cast<std::uint64_t>(v) << 1) ^ static_cast<std::uint64_t>(v >> 63));
     }
+    void reserve(std::size_t n) { buf_.reserve(n); }
     void raw(ByteSpan b) {
         if (b.empty())
             return;

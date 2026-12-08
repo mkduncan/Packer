@@ -411,6 +411,7 @@ TEST(Format, DerivedStreamDepthIsBounded) {
 TEST(Format, HugeCountsAreRejectedBeforeAllocation) {
     // A blocks section claiming 2^31 blocks in a few bytes must fail fast.
     Writer w;
+    w.reserve(64);
     w.u8(1);
     w.varint(0);
     w.varint(0);
