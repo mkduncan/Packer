@@ -223,7 +223,7 @@ packer_cli_test(HelpTopic 0 ARGS help extract REGEX "usage: packer extract.*--ex
 packer_cli_test(HelpWithoutCommandIsUsage 2 REGEX "Exit codes")
 packer_cli_test(UnknownCommand 2 ARGS frobnicate REGEX "unknown command")
 packer_cli_test(UnknownOption 2 ARGS codecs --nope REGEX "unknown option")
-packer_cli_test(CapabilitiesJson 0 ARGS capabilities REGEX "\"archive_writer\".*\"store\"")
+packer_cli_test(CapabilitiesJson 0 ARGS capabilities REGEX "\"archive_format\": \"1\\.1\".*\"archive_writer\".*\"store\"")
 packer_cli_test(CodecsListsStore 0 ARGS codecs REGEX "store")
 packer_cli_test(TransformsReportUnavailable 0 ARGS transforms --json REGEX "not_compiled")
 packer_cli_test(ProfilesList 0 ARGS profiles list --config-dir ${_cfg} REGEX "Archive Preservation")
@@ -278,6 +278,12 @@ add_test(NAME full.Cli.KilledRunsLeaveNoIncompleteOutput
 set_tests_properties(full.Cli.KilledRunsLeaveNoIncompleteOutput PROPERTIES LABELS full RUN_SERIAL TRUE)
 packer_cli_test(InspectArchive 0 ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --json
   REGEX "\"decodable\": true" FIXTURE fuzz_seeds)
+packer_cli_test(VerifyChunkRefLimitEnforced 5
+  ARGS verify "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --chunk-ref-limit 1
+  REGEX "limit_exceeded.*chunk references" FIXTURE fuzz_seeds)
+packer_cli_test(VerifyIndexAndKdfLimitsAccepted 0
+  ARGS verify "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --index-limit 1 --kdf-memory-limit 64
+  REGEX "full verification passed" FIXTURE fuzz_seeds)
 packer_cli_test(VerifyAtBackgroundPriority 0
   ARGS verify "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --background
   REGEX "full verification passed" REJECT "warning" FIXTURE fuzz_seeds)

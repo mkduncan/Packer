@@ -437,13 +437,26 @@ TEST(Settings, CorruptOrNewerFilesFallBackAndArePreserved) {
 }
 
 TEST(Settings, PortableModeUsesExecutableDirectory) {
-    const auto dir = temp_dir();
-    EXPECT_FALSE(config_location(dir).portable);
-    ASSERT_TRUE(fs::write_file_atomic(dir / "packer.portable", {}, true).has_value());
-    const auto loc = config_location(dir);
-    EXPECT_TRUE(loc.portable);
-    EXPECT_EQ(loc.dir, dir / "config");
-    stdfs::remove_all(dir);
+    // Shipped package marker name (portable.txt, App 6 B2 / App 7 B1).
+    {
+        const auto dir = temp_dir();
+        EXPECT_FALSE(config_location(dir).portable);
+        ASSERT_TRUE(fs::write_file_atomic(dir / "portable.txt", {}, true).has_value());
+        const auto loc = config_location(dir);
+        EXPECT_TRUE(loc.portable);
+        EXPECT_EQ(loc.dir, dir / "config");
+        stdfs::remove_all(dir);
+    }
+    // Legacy marker name fallback (packer.portable) also continues to work.
+    {
+        const auto dir = temp_dir();
+        EXPECT_FALSE(config_location(dir).portable);
+        ASSERT_TRUE(fs::write_file_atomic(dir / "packer.portable", {}, true).has_value());
+        const auto loc = config_location(dir);
+        EXPECT_TRUE(loc.portable);
+        EXPECT_EQ(loc.dir, dir / "config");
+        stdfs::remove_all(dir);
+    }
 }
 
 #if defined(_WIN32)

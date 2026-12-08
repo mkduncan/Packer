@@ -785,3 +785,118 @@ TEST(ConformanceTransforms, RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases) 
         EXPECT_EQ(trail_back.error().code, ErrorCode::corrupt);
     }
 }
+
+TEST(ConformanceTransforms, InverseBoundsAndContainerParamsLimit) {
+    // 1. App 4 B9 & E19: jpeg-jxl inverse rejects wrong part count, huge declared size,
+    //    and corrupt codestream cleanly.
+    {
+        const auto& tf = transforms::jpeg_jxl();
+        const Bytes garbage{0xFF, 0x0A, 0x00, 0x01, 0x02};
+        const std::array<ByteSpan, 1> one{ByteSpan(garbage)};
+        auto bad_parts = tf.inverse({}, {}, 100, {});
+        ASSERT_FALSE(bad_parts);
+        EXPECT_EQ(bad_parts.error().code, ErrorCode::corrupt);
+        auto too_big = tf.inverse(one, {}, tf.info().max_input + 1, {});
+        ASSERT_FALSE(too_big);
+        EXPECT_TRUE(too_big.error().code == ErrorCode::limit_exceeded ||
+                    too_big.error().code == ErrorCode::corrupt);
+        auto bad_cs = tf.inverse(one, {}, 1024, {});
+        ASSERT_FALSE(bad_cs);
+        EXPECT_EQ(bad_cs.error().code, ErrorCode::corrupt);
+    }
+
+    // 2. App 4 E16: image-filter inverse rejects wrong part count, truncated params, and
+    //    bad predictor version/mode.
+    {
+        const auto& tf = transforms::image_filter();
+        auto bad_parts = tf.inverse({}, {}, 64, {});
+        ASSERT_FALSE(bad_parts);
+        EXPECT_EQ(bad_parts.error().code, ErrorCode::corrupt);
+        const Bytes p0(16, 0), p1(64, 0);
+        const std::array<ByteSpan, 2> two{ByteSpan(p0), ByteSpan(p1)};
+        auto empty_p = tf.inverse(two, {}, 64, {});
+        ASSERT_FALSE(empty_p);
+        EXPECT_EQ(empty_p.error().code, ErrorCode::corrupt);
+        const Bytes bad_mode{99, 1, 1, 3, 8, 0};
+        auto bm = tf.inverse(two, bad_mode, 64, {});
+        ASSERT_FALSE(bm);
+        EXPECT_EQ(bm.error().code, ErrorCode::corrupt);
+    }
+
+    // 3. App 4 E17: webp-rebuild and jxl-rebuild inverse reject wrong part count,
+    //    oversized declared size (> 128 MiB), and truncated params.
+    for (const auto* tf : {&transforms::webp_rebuild(), &transforms::jxl_rebuild()}) {
+        const Bytes p0(32, 0), p1(64, 0);
+        const std::array<ByteSpan, 2> two{ByteSpan(p0), ByteSpan(p1)};
+        auto bp = tf->inverse({}, {}, 128, {});
+        ASSERT_FALSE(bp);
+        EXPECT_EQ(bp.error().code, ErrorCode::corrupt);
+        auto big = tf->inverse(two, {}, (128ull << 20) + 1, {});
+        ASSERT_FALSE(big);
+        EXPECT_TRUE(big.error().code == ErrorCode::corrupt || big.error().code == ErrorCode::limit_exceeded);
+        auto trunc = tf->inverse(two, Bytes{1, 2}, 128, {});
+        ASSERT_FALSE(trunc);
+        EXPECT_EQ(trunc.error().code, ErrorCode::corrupt);
+    }
+
+    // 4. App 4 E18: brotli-rebuild inverse rejects empty table, bad quality/lgwin, and truncation.
+    {
+        const auto& tf = transforms::brotli_rebuild();
+        const Bytes p0(8, 0), p1(64, 'a');
+        const std::array<ByteSpan, 2> two{ByteSpan(p0), ByteSpan(p1)};
+        auto empty_tbl = tf.inverse(two, Bytes{0}, 72, {});
+        ASSERT_FALSE(empty_tbl);
+        EXPECT_EQ(empty_tbl.error().code, ErrorCode::corrupt);
+        // count=1, quality=99 (invalid >11), lgwin=22, mode=0, dsize=64, gap=0, len=10
+        Writer w;
+        w.varint(1);
+        w.u8(99);
+        w.u8(22);
+        w.u8(0);
+        w.varint(64);
+        w.varint(0);
+        w.varint(10);
+        auto bad_q = tf.inverse(two, w.take(), 72, {});
+        ASSERT_FALSE(bad_q);
+        EXPECT_EQ(bad_q.error().code, ErrorCode::corrupt);
+    }
+
+    // 5. App 4 E20: wav-flac inverse rejects wrong part count and truncated/bad parameters.
+    {
+        const auto& tf = transforms::wav_flac();
+        const Bytes p0(44, 0), p1(32, 0);
+        const std::array<ByteSpan, 2> two{ByteSpan(p0), ByteSpan(p1)};
+        auto bp = tf.inverse({}, {}, 128, {});
+        ASSERT_FALSE(bp);
+        EXPECT_EQ(bp.error().code, ErrorCode::corrupt);
+        auto trunc = tf.inverse(two, Bytes{1}, 128, {});
+        ASSERT_FALSE(trunc);
+        EXPECT_EQ(trunc.error().code, ErrorCode::corrupt);
+    }
+
+    // 6. App 4 E21: container-split parameter table is capped at 64 KiB; excess pieces stay
+    //    in the skeleton and the inverse still reconstructs the entire input bit-exactly.
+    {
+        // 40,000 pieces separated by a 128-byte gap (2-byte varint each => 80,000 B > 64 KiB).
+        const std::size_t n_pieces = 40000;
+        const std::size_t stride = 64 + 128;
+        Bytes big(n_pieces * stride, 0x2A);
+        std::vector<transforms::Piece> pieces;
+        pieces.reserve(n_pieces);
+        for (std::size_t i = 0; i < n_pieces; ++i) {
+            big[i * stride] = static_cast<std::uint8_t>(i & 0xFF);
+            pieces.push_back({i * stride + 128, 64});
+        }
+        auto out = transforms::container_split_output(big, pieces);
+        ASSERT_TRUE(out) << out.error().message;
+        EXPECT_LE(out->params.size(), 65536u);
+        EXPECT_LT(out->parts.size() - 1, n_pieces) << "expected parameter limit to cap separated piece count";
+        std::vector<ByteSpan> spans;
+        spans.reserve(out->parts.size());
+        for (const auto& pt : out->parts)
+            spans.emplace_back(pt);
+        auto back = transforms::container_split().inverse(spans, out->params, big.size(), {});
+        ASSERT_TRUE(back) << back.error().message;
+        EXPECT_EQ(*back, big);
+    }
+}

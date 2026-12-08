@@ -645,7 +645,15 @@ TEST(ConformanceEngine, PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs)
     EXPECT_TRUE(stdfs::exists(restored));
     struct stat st{};
     ASSERT_EQ(lstat(restored.c_str(), &st), 0);
-    EXPECT_LT(st.st_mtim.tv_sec, 0);
+    EXPECT_EQ(st.st_mtim.tv_sec, -10);
+    EXPECT_EQ(st.st_mtim.tv_nsec, 250000000);
+    // App 6 B4: InputFile::open_source rejects a FIFO without blocking with changed_during_read.
+    const stdfs::path fifo_path = t.path() / "nonblocking.fifo";
+    if (mkfifo(fifo_path.c_str(), 0600) == 0) {
+        auto fifo_res = fs::InputFile::open_source(fifo_path);
+        ASSERT_FALSE(fifo_res);
+        EXPECT_EQ(fifo_res.error().code, ErrorCode::changed_during_read);
+    }
 #if defined(__linux__)
     if (xattr_supported) {
         char buf[64]{};
