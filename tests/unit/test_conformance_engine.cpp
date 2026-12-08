@@ -91,12 +91,19 @@ Result<Bytes> decode_encoded(const archive::EncodedBlock& eb) {
 // ============================================================================
 
 TEST(ConformanceEngine, MaxDecodeMemoryBelowSolidBlockAndStoreFallbackValidated) {
-    // 1. Profile validation flags max_decode_memory_mib < solid.block_mib.
+    // 1. Profile validation flags max_decode_memory_mib < solid.block_mib in isolation
+    //    (both >= 8 MiB so the existing ">= 8 MiB" rule passes and ONLY the new rule fires).
     config::Profile p = *config::find_builtin("Balanced");
-    p.solid.block_mib = 16;
-    p.resources.max_decode_memory_mib = 4;
+    p.solid.block_mib = 32;
+    p.resources.max_decode_memory_mib = 16;
     const auto issues = config::validate_profile(p);
-    EXPECT_FALSE(issues.empty());
+    ASSERT_FALSE(issues.empty());
+    bool saw_solid_rule = false;
+    for (const auto& iss : issues)
+        if (iss.message.find("solid") != std::string::npos ||
+            iss.path.find("max_decode_memory") != std::string::npos)
+            saw_solid_rule = true;
+    EXPECT_TRUE(saw_solid_rule);
 
     // 2. When a raw block exceeds max_decode_memory, even store fallback fails cleanly.
     const Bytes block = make_text(128u << 10, 1);
@@ -116,33 +123,64 @@ TEST(ConformanceEngine, UntestedObjectivesSoftTimeBudgetAndConcurrentDeterminism
     hint.lane = "text";
     hint.formats["text"] = block.size();
 
-    // 1. Exercise fast_extraction, minimize_memory, and constrained_size objectives.
-    for (const config::Objective obj :
-         {config::Objective::fast_extraction, config::Objective::minimize_memory,
-          config::Objective::constrained_size}) {
-        config::Profile prof = *config::find_builtin("Balanced");
-        prof.optimization.objective = obj;
-        if (obj == config::Objective::constrained_size)
-            prof.optimization.target_archive_ratio = 0.40;
-        OptimizerConfig cfg = make_optimizer_config(prof, true, std::chrono::steady_clock::now());
-        auto res = optimize_block(block, hint, cfg, {});
+    // 1. Real selection assertions for fast_extraction, minimize_memory, and constrained_size (App 5 E2).
+    config::Profile max_prof = *config::find_builtin("Maximum");
+    auto res_max = optimize_block(
+        block, hint, make_optimizer_config(max_prof, true, std::chrono::steady_clock::now()), {});
+    ASSERT_TRUE(res_max);
+
+    {
+        config::Profile prof = *config::find_builtin("Maximum");
+        prof.optimization.objective = config::Objective::fast_extraction;
+        auto res = optimize_block(block, hint,
+                                  make_optimizer_config(prof, true, std::chrono::steady_clock::now()), {});
         ASSERT_TRUE(res) << res.error().message;
-        EXPECT_FALSE(res->decision.chosen.empty());
+        EXPECT_EQ(res->decision.chosen.find("zpaq"), std::string::npos) << res->decision.chosen;
+        EXPECT_EQ(res->decision.chosen.find("ppmd"), std::string::npos) << res->decision.chosen;
+        auto dec = decode_encoded(res->block);
+        ASSERT_TRUE(dec && *dec == block);
+    }
+    {
+        config::Profile prof = *config::find_builtin("Maximum");
+        prof.optimization.objective = config::Objective::minimize_memory;
+        auto res = optimize_block(block, hint,
+                                  make_optimizer_config(prof, true, std::chrono::steady_clock::now()), {});
+        ASSERT_TRUE(res) << res.error().message;
+        EXPECT_LE(res->block.decode_memory, res_max->block.decode_memory);
+        auto dec = decode_encoded(res->block);
+        ASSERT_TRUE(dec && *dec == block);
+    }
+    {
+        config::Profile prof = *config::find_builtin("Balanced");
+        prof.optimization.objective = config::Objective::constrained_size;
+        prof.optimization.target_archive_ratio = 0.40;
+        auto res = optimize_block(block, hint,
+                                  make_optimizer_config(prof, true, std::chrono::steady_clock::now()), {});
+        ASSERT_TRUE(res) << res.error().message;
+        EXPECT_LE(static_cast<double>(res->block.payload.size()), 0.40 * static_cast<double>(block.size()));
         auto dec = decode_encoded(res->block);
         ASSERT_TRUE(dec && *dec == block);
     }
 
-    // 2. Soft time budget with injectable fake clock completes cleanly without failing.
+    // 2. Soft time budget with injectable fake clock stops candidate evaluation early compared
+    //    to an unlimited run on the same Maximum profile (App 5 E3).
     {
+        config::Profile unlimited_prof = *config::find_builtin("Maximum");
+        unlimited_prof.optimization.time_budget_seconds = 0;
+        auto res_unlim = optimize_block(
+            block, hint, make_optimizer_config(unlimited_prof, true, std::chrono::steady_clock::now()), {});
+        ASSERT_TRUE(res_unlim);
+
         std::atomic<std::int64_t> ticks{0};
         const auto base = std::chrono::steady_clock::now();
-        config::Profile prof = *config::find_builtin("Balanced");
-        prof.optimization.time_budget_seconds = 1;
-        prof.optimization.hard_time_limit = false;
-        OptimizerConfig cfg = make_optimizer_config(prof, false, base);
-        cfg.clock = [&] { return base + std::chrono::seconds(ticks.fetch_add(5)); };
-        auto res = optimize_block(block, hint, cfg, {});
-        ASSERT_TRUE(res) << res.error().message;
+        config::Profile soft_prof = *config::find_builtin("Maximum");
+        soft_prof.optimization.time_budget_seconds = 1;
+        soft_prof.optimization.hard_time_limit = false;
+        OptimizerConfig cfg = make_optimizer_config(soft_prof, false, base);
+        cfg.clock = [&] { return base + std::chrono::seconds(ticks.fetch_add(10)); };
+        auto res_soft = optimize_block(block, hint, cfg, {});
+        ASSERT_TRUE(res_soft) << res_soft.error().message;
+        EXPECT_LT(res_soft->decision.candidates.size(), res_unlim->decision.candidates.size());
     }
 
     // 3. max_concurrent_candidates = 1 vs 4 produces byte-identical block selection and payload.
@@ -204,26 +242,36 @@ TEST(ConformanceEngine, DuplicateAndShadowProfileNoticesAndBitShuffleEndianSwapF
         EXPECT_EQ(my_custom_count, 1u);
     }
 
-    // 2. BlockHint recommending bit-shuffle / endian-swap wires those filters into optimization.
+    // 2. App 5 D1: bit-shuffle genuinely wins over raw zstd when 4-byte elements share
+    //    constant upper bits and vary only in scattered bit positions.
     {
-        Bytes structured(32768);
-        for (std::size_t i = 0; i < structured.size(); i += 4) {
-            const std::uint32_t v = static_cast<std::uint32_t>(i * 3);
-            structured[i] = static_cast<std::uint8_t>(v >> 24);
-            structured[i + 1] = static_cast<std::uint8_t>(v >> 16);
-            structured[i + 2] = static_cast<std::uint8_t>(v >> 8);
-            structured[i + 3] = static_cast<std::uint8_t>(v);
+        Bytes bit_data(32768);
+        std::mt19937 rng(20260201);
+        for (std::size_t i = 0; i < bit_data.size(); i += 4) {
+            // 32-bit values with 28 fixed bits and 4 random bits scattered across bytes 0..3
+            // so byte-level LZ77 cannot compress them well, while bit-shuffle packs 28 constant
+            // bit planes into solid runs of 0x00 / 0xFF!
+            const std::uint32_t r = rng();
+            const std::uint32_t v = 0x3F800000u | ((r & 1u) << 0) | (((r >> 1) & 1u) << 8) |
+                                    (((r >> 2) & 1u) << 16) | (((r >> 3) & 1u) << 24);
+            bit_data[i] = static_cast<std::uint8_t>(v);
+            bit_data[i + 1] = static_cast<std::uint8_t>(v >> 8);
+            bit_data[i + 2] = static_cast<std::uint8_t>(v >> 16);
+            bit_data[i + 3] = static_cast<std::uint8_t>(v >> 24);
         }
-        const config::Profile prof = *config::find_builtin("Maximum");
+        config::Profile prof = *config::find_builtin("Maximum");
+        prof.codecs.clear();
+        prof.codecs["zstd"] = {true, {{"level", 3}}};
+        prof.codecs["bit-shuffle"] = {true, {}};
         OptimizerConfig cfg = make_optimizer_config(prof, true, std::chrono::steady_clock::now());
         BlockHint hint;
         hint.lane = "binary";
-        hint.filters["bit-shuffle"] = structured.size();
-        hint.filters["endian-swap"] = structured.size();
-        auto res = optimize_block(structured, hint, cfg, {});
+        hint.filters["bit-shuffle"] = bit_data.size();
+        auto res = optimize_block(bit_data, hint, cfg, {});
         ASSERT_TRUE(res) << res.error().message;
+        EXPECT_NE(res->decision.chosen.find("bit-shuffle"), std::string::npos) << res->decision.chosen;
         auto dec = decode_encoded(res->block);
-        ASSERT_TRUE(dec && *dec == structured);
+        ASSERT_TRUE(dec && *dec == bit_data);
     }
 }
 
@@ -427,6 +475,112 @@ TEST(ConformanceEngine, DeterministicModeOmitsTimestampsAndHostIdentityAndJsonIn
     const auto j = nlohmann::json::parse(extract_report_json(*er, arch, false));
     ASSERT_TRUE(j.contains("blocks_decoded"));
     EXPECT_GE(j["blocks_decoded"].get<std::uint64_t>(), 1u);
+}
+
+TEST(ConformanceEngine, LeftoverSweepDoesNotCrossRedirectAndOpenSourceRejectsNonRegularAndDirAdsRoundTrip) {
+    // 1. P1-06: extract_archive leftover sweep must NOT cross a junction (Windows) or
+    //    symlink (POSIX) ancestor to delete external `.packer-tmp` files.
+    {
+        TempDir t;
+        const stdfs::path in = t.path() / "in";
+        write_file(in / "sub" / "doc.txt", make_text(1024, 3));
+        const stdfs::path arch = t.path() / "a.pkra";
+        CreateOptions co;
+        co.inputs = {in};
+        co.output = arch;
+        co.profile = *config::find_builtin("Quick");
+        co.deterministic = true;
+        Progress pr;
+        ASSERT_TRUE(create_archive(co, pr));
+
+        const stdfs::path outside = t.path() / "outside";
+        stdfs::create_directories(outside);
+        const stdfs::path external_tmp = outside / "doc.txt.abcdef012345.packer-tmp";
+        write_file(external_tmp, as_bytes("keep-external-temp"));
+
+        const stdfs::path dest = t.path() / "dest";
+        stdfs::create_directories(dest / "in");
+        const stdfs::path redirect = dest / "in" / "sub";
+        bool link_created = false;
+#if defined(_WIN32)
+        const std::wstring cmd =
+            L"cmd /c mklink /J \"" + redirect.wstring() + L"\" \"" + outside.wstring() + L"\" >nul 2>&1";
+        link_created = (_wsystem(cmd.c_str()) == 0);
+#else
+        std::error_code ec;
+        stdfs::create_directory_symlink(outside, redirect, ec);
+        link_created = !ec;
+#endif
+        ASSERT_TRUE(link_created);
+
+        ExtractOptions eo;
+        eo.archive = arch;
+        eo.destination = dest;
+        eo.existing = ExistingPolicy::overwrite;
+        auto er = extract_archive(eo, pr);
+        (void)er;
+        EXPECT_TRUE(stdfs::exists(external_tmp)) << "leftover sweep escaped through redirect!";
+        EXPECT_EQ(as_string_view(read_file(external_tmp)), "keep-external-temp");
+
+        // 2. App 6 B4: InputFile::open_source refuses non-regular / reparse / directory targets with
+        //    changed_during_read.
+        auto os_res = fs::InputFile::open_source(redirect);
+        ASSERT_FALSE(os_res);
+        EXPECT_EQ(os_res.error().code, ErrorCode::changed_during_read);
+        auto dir_res = fs::InputFile::open_source(outside);
+        ASSERT_FALSE(dir_res);
+        EXPECT_EQ(dir_res.error().code, ErrorCode::changed_during_read);
+    }
+
+#if defined(_WIN32)
+    // 3. App 6 A1: NTFS directory alternate data stream round-trips cleanly.
+    {
+        TempDir t;
+        const stdfs::path in = t.path() / "in";
+        const stdfs::path sub = in / "tagged";
+        stdfs::create_directories(sub);
+        write_file(sub / "f.txt", as_bytes("hello"));
+        const std::wstring ads_path = fs::to_native_long_path(sub) + L":dirnote";
+        const std::string ads_val = "directory-stream-payload-v1";
+        HANDLE h = CreateFileW(ads_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            const BOOL wok =
+                WriteFile(h, ads_val.data(), static_cast<DWORD>(ads_val.size()), &written, nullptr);
+            CloseHandle(h);
+            ASSERT_TRUE(wok && written == ads_val.size());
+
+            const stdfs::path arch = t.path() / "dirads.pkra";
+            CreateOptions co;
+            co.inputs = {in};
+            co.output = arch;
+            co.profile = *config::find_builtin("Quick");
+            co.scan.capture_alt_streams = true;
+            Progress pr;
+            ASSERT_TRUE(create_archive(co, pr));
+
+            const stdfs::path out = t.path() / "out";
+            ExtractOptions eo;
+            eo.archive = arch;
+            eo.destination = out;
+            eo.alt_streams = true;
+            auto er = extract_archive(eo, pr);
+            ASSERT_TRUE(er && er->ok()) << er.error().message;
+
+            const std::wstring out_ads = fs::to_native_long_path(out / "in" / "tagged") + L":dirnote";
+            HANDLE hr = CreateFileW(out_ads.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+            ASSERT_NE(hr, INVALID_HANDLE_VALUE) << "directory ADS was not restored";
+            std::string got(ads_val.size() + 16, '\0');
+            DWORD read_n = 0;
+            ASSERT_TRUE(ReadFile(hr, got.data(), static_cast<DWORD>(got.size()), &read_n, nullptr));
+            CloseHandle(hr);
+            got.resize(read_n);
+            EXPECT_EQ(got, ads_val);
+        }
+    }
+#endif
 }
 
 #if !defined(_WIN32)

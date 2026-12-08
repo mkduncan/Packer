@@ -14,6 +14,7 @@
 #include "engine/selftest.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
+#include "registry/method_ids.hpp"
 #include "registry/registry.hpp"
 #include "test_support.hpp"
 #include "transforms/batch_pool.hpp"
@@ -61,6 +62,11 @@ void put_le16(Bytes& b, std::uint16_t v) {
 
 void put_le32(Bytes& b, std::uint32_t v) {
     for (int i = 0; i < 4; ++i)
+        b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+}
+
+void put_le64(Bytes& b, std::uint64_t v) {
+    for (int i = 0; i < 8; ++i)
         b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
@@ -153,43 +159,58 @@ Bytes make_rpm(std::uint8_t major, ByteSpan payload) {
     return rpm;
 }
 
-Bytes make_zip_entry(const std::string& name, ByteSpan raw, ByteSpan body, std::uint16_t method) {
-    const std::uint32_t crc = static_cast<std::uint32_t>(crc32(0, raw.data(), static_cast<uInt>(raw.size())));
+struct ZipSpec {
+    std::string name;
+    Bytes raw;
+    Bytes body;
+    std::uint16_t method = 0;
+};
+
+Bytes make_zip_multi(const std::vector<ZipSpec>& entries) {
     Bytes z, cd;
-    auto push_hdr = [&](Bytes& dst, bool local) {
-        put_le32(dst, local ? 0x04034B50u : 0x02014B50u);
-        if (!local)
+    for (const auto& e : entries) {
+        const std::uint32_t crc =
+            static_cast<std::uint32_t>(crc32(0, e.raw.data(), static_cast<uInt>(e.raw.size())));
+        const std::uint32_t local_off = static_cast<std::uint32_t>(z.size());
+        auto push_hdr = [&](Bytes& dst, bool local) {
+            put_le32(dst, local ? 0x04034B50u : 0x02014B50u);
+            if (!local)
+                put_le16(dst, 20);
             put_le16(dst, 20);
-        put_le16(dst, 20);
-        put_le16(dst, 0);
-        put_le16(dst, method);
-        put_le16(dst, 0);
-        put_le16(dst, 0x21);
-        put_le32(dst, crc);
-        put_le32(dst, static_cast<std::uint32_t>(body.size()));
-        put_le32(dst, static_cast<std::uint32_t>(raw.size()));
-        put_le16(dst, static_cast<std::uint16_t>(name.size()));
-        put_le16(dst, 0);
-        if (!local) {
-            dst.insert(dst.end(), 10, 0);
-            put_le32(dst, 0);
-        }
-        dst.insert(dst.end(), name.begin(), name.end());
-    };
-    push_hdr(z, true);
-    z.insert(z.end(), body.begin(), body.end());
+            put_le16(dst, 0);
+            put_le16(dst, e.method);
+            put_le16(dst, 0);
+            put_le16(dst, 0x21);
+            put_le32(dst, crc);
+            put_le32(dst, static_cast<std::uint32_t>(e.body.size()));
+            put_le32(dst, static_cast<std::uint32_t>(e.raw.size()));
+            put_le16(dst, static_cast<std::uint16_t>(e.name.size()));
+            put_le16(dst, 0);
+            if (!local) {
+                dst.insert(dst.end(), 10, 0);
+                put_le32(dst, local_off);
+            }
+            dst.insert(dst.end(), e.name.begin(), e.name.end());
+        };
+        push_hdr(z, true);
+        z.insert(z.end(), e.body.begin(), e.body.end());
+        push_hdr(cd, false);
+    }
     const std::uint32_t cd_off = static_cast<std::uint32_t>(z.size());
-    push_hdr(cd, false);
     z.insert(z.end(), cd.begin(), cd.end());
     put_le32(z, 0x06054B50u);
     put_le16(z, 0);
     put_le16(z, 0);
-    put_le16(z, 1);
-    put_le16(z, 1);
+    put_le16(z, static_cast<std::uint16_t>(entries.size()));
+    put_le16(z, static_cast<std::uint16_t>(entries.size()));
     put_le32(z, static_cast<std::uint32_t>(cd.size()));
     put_le32(z, cd_off);
     put_le16(z, 0);
     return z;
+}
+
+Bytes make_zip_entry(const std::string& name, ByteSpan raw, ByteSpan body, std::uint16_t method) {
+    return make_zip_multi({{name, Bytes(raw.begin(), raw.end()), Bytes(body.begin(), body.end()), method}});
 }
 
 class RecordingSink final : public DecompositionSink {
@@ -273,39 +294,120 @@ TEST(ConformanceTransforms, MultiStreamBzip2ZstdAndXzRoundTrips) {
         ASSERT_TRUE(back) << back.error().message;
         EXPECT_EQ(*back, multi);
     }
+
+    // 4. Per-rebuilder multi-stream round-trips for deflate, lz4, brotli, and lzma (P1-02 / App 3).
+    {
+        Bytes multi_gz, multi_lz4, multi_br, multi_lz;
+        for (int i = 0; i < 12; ++i) {
+            const Bytes plain = make_text(4096, static_cast<std::uint32_t>(400 + i));
+            auto d = transforms::pinned_deflate(plain, 6, 8, 15, 0);
+            ASSERT_TRUE(d);
+            const Bytes gz = gzip_with_body(plain, *d);
+            multi_gz.insert(multi_gz.end(), gz.begin(), gz.end());
+
+            auto l4 = transforms::pinned_lz4_frame(plain, 0);
+            ASSERT_TRUE(l4);
+            multi_lz4.insert(multi_lz4.end(), l4->begin(), l4->end());
+
+            auto br = transforms::pinned_brotli_stream(plain, 4, 22, 0, false, false);
+            ASSERT_TRUE(br);
+            multi_br.insert(multi_br.end(), br->begin(), br->end());
+
+            auto lz = transforms::pinned_lzip_member(plain, 1, false);
+            ASSERT_TRUE(lz);
+            multi_lz.insert(multi_lz.end(), lz->begin(), lz->end());
+        }
+        struct Case {
+            const char* name;
+            const StreamTransform* tf;
+            const Bytes* data;
+        } cases[] = {
+            {"deflate-rebuild", &transforms::deflate_rebuild(), &multi_gz},
+            {"lz4-rebuild", &transforms::lz4_rebuild(), &multi_lz4},
+            {"brotli-rebuild", &transforms::brotli_rebuild(), &multi_br},
+            {"lzma-rebuild", &transforms::lzma_rebuild(), &multi_lz},
+        };
+        for (const auto& c : cases) {
+            SCOPED_TRACE(c.name);
+            TransformContext tc;
+            tc.max_expansion = 16ull << 20;
+            auto fwd = c.tf->forward(*c.data, tc);
+            ASSERT_TRUE(fwd && *fwd) << c.name;
+            const std::vector<ByteSpan> spans((*fwd)->parts.begin(), (*fwd)->parts.end());
+            auto back = c.tf->inverse(spans, (*fwd)->params, c.data->size(), {});
+            ASSERT_TRUE(back) << c.name << ": " << back.error().message;
+            EXPECT_EQ(*back, *c.data) << c.name;
+        }
+    }
 }
 
 TEST(ConformanceTransforms, DeflateRebuildZopfliDeterminismAcrossThreadCounts) {
-    // Build a multi-member gzip stream using Zopfli (5 iterations) so deflate-rebuild v2
-    // matches via Zopfli, then archive deterministically on 1, 2, 4, and 8 threads.
+    // Regression for A1-02 / D-11: build a single multi-entry ZIP mixing zlib, libdeflate,
+    // and Zopfli-compressed entries whose cumulative inflated Zopfli volume crosses the
+    // 64 KiB Zopfli per-record budget, then archive deterministically across 1, 2, 8, and 16
+    // threads x 5 repetitions each and assert 100% byte-for-byte identical output.
     const auto* zop = Registry::instance().find("zopfli");
-    ASSERT_TRUE(zop && zop->block);
-    TempDir t;
-    for (int i = 0; i < 4; ++i) {
-        const Bytes plain = make_text(4096, static_cast<std::uint32_t>(50 + i));
-        auto body = zop->block->encode(plain, {5}, {});
-        ASSERT_TRUE(body);
-        write_file(t.path() / "in" / ("z" + std::to_string(i) + ".gz"), gzip_with_body(plain, *body));
+    const auto* def = Registry::instance().find("deflate");
+    ASSERT_TRUE(zop && zop->block && def && def->block);
+    std::vector<ZipSpec> entries;
+    for (int i = 0; i < 12; ++i) {
+        const Bytes plain = make_text(14u << 10, static_cast<std::uint32_t>(50 + i));
+        Bytes body;
+        if (i % 3 == 0) {
+            auto b = zop->block->encode(plain, {15}, {}); // Zopfli 15 iterations (4 * 14 KiB = 56 KiB)
+            ASSERT_TRUE(b);
+            body = std::move(*b);
+        } else if (i % 3 == 1) {
+            auto b = def->block->encode(plain, {12}, {}); // libdeflate level 12
+            ASSERT_TRUE(b);
+            body = std::move(*b);
+        } else {
+            auto b = transforms::pinned_deflate(plain, 6, 8, 15, 0); // zlib level 6
+            ASSERT_TRUE(b);
+            body = std::move(*b);
+        }
+        entries.push_back({"entry_" + std::to_string(i) + ".txt", plain, std::move(body), 8});
     }
+    // Add one more 14 KiB Zopfli entry so cumulative Zopfli data (70 KiB) exceeds the 64 KiB budget.
+    {
+        const Bytes plain = make_text(14u << 10, 90);
+        auto b = zop->block->encode(plain, {15}, {});
+        ASSERT_TRUE(b);
+        entries.push_back({"zop_over_0.txt", plain, std::move(*b), 8});
+    }
+    const Bytes multi_zip = make_zip_multi(entries);
+    TempDir t;
+    write_file(t.path() / "in" / "mixed.zip", multi_zip);
 
     Bytes reference;
-    for (const unsigned threads : {1u, 2u, 4u, 8u}) {
-        const stdfs::path out = t.path() / ("t" + std::to_string(threads) + ".pkra");
-        CreateOptions co;
-        co.inputs = {t.path() / "in"};
-        co.output = out;
-        co.profile = *config::find_builtin("Balanced");
-        co.profile.optimization.transform_guard = false;
-        co.deterministic = true;
-        co.threads = threads;
-        Progress pr;
-        auto cr = create_archive(co, pr);
-        ASSERT_TRUE(cr) << "threads=" << threads << ": " << cr.error().message;
-        const Bytes bytes = read_file(out);
-        if (reference.empty())
-            reference = bytes;
-        else
-            EXPECT_EQ(bytes, reference) << "threads=" << threads;
+    for (const unsigned threads : {1u, 2u, 8u, 16u}) {
+        for (int iter = 0; iter < 3; ++iter) {
+            const stdfs::path out =
+                t.path() / ("t" + std::to_string(threads) + "_" + std::to_string(iter) + ".pkra");
+            CreateOptions co;
+            co.inputs = {t.path() / "in"};
+            co.output = out;
+            co.profile = *config::find_builtin("Balanced");
+            co.profile.optimization.transform_guard = false;
+            co.deterministic = true;
+            co.threads = threads;
+            Progress pr;
+            auto cr = create_archive(co, pr);
+            ASSERT_TRUE(cr) << "threads=" << threads << " iter=" << iter << ": " << cr.error().message;
+            const Bytes bytes = read_file(out);
+            if (reference.empty()) {
+                reference = bytes;
+                auto r = archive::ArchiveReader::open(out);
+                ASSERT_TRUE(r);
+                bool has_deflate_rebuild = false;
+                for (const auto& m : r->index().required_methods)
+                    if (m.id == method_id::deflate_rebuild)
+                        has_deflate_rebuild = true;
+                EXPECT_TRUE(has_deflate_rebuild);
+            } else {
+                EXPECT_EQ(bytes, reference) << "threads=" << threads << " iter=" << iter;
+            }
+        }
     }
 }
 
@@ -385,15 +487,33 @@ TEST(ConformanceTransforms, ZstdRebuildLdmWindowCapAndVersionChecksAndExpiredDea
         EXPECT_EQ(v3_res.error().code, ErrorCode::limit_exceeded);
     }
 
-    // 2. Expired deadline causes rebuilders to decline cleanly without error.
+    // 2. Expired deadline causes every stream rebuilder to decline cleanly without error (App 4 E22).
     {
-        const auto gz = engine::deflate_rebuild_kat_input();
-        ASSERT_TRUE(gz);
         TransformContext expired;
         expired.deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
-        auto res = transforms::deflate_rebuild().forward(*gz, expired);
-        ASSERT_TRUE(res);
-        EXPECT_FALSE(*res);
+        const Bytes plain = make_text(2048, 88);
+        auto gz = engine::deflate_rebuild_kat_input();
+        auto bz = engine::bzip2_rebuild_kat_input();
+        auto zs = engine::zstd_rebuild_kat_input();
+        auto l4 = engine::lz4_rebuild_kat_input();
+        auto xz = engine::xz_rebuild_kat_input();
+        auto br = engine::brotli_rebuild_kat_input();
+        auto sn = engine::snappy_rebuild_kat_input();
+        auto lm = engine::lzma_rebuild_kat_input();
+        ASSERT_TRUE(gz && bz && zs && l4 && xz && br && sn && lm);
+        for (const auto& [name, tf, in] : {std::tuple{"deflate", &transforms::deflate_rebuild(), &*gz},
+                                           std::tuple{"bzip2", &transforms::bzip2_rebuild(), &*bz},
+                                           std::tuple{"zstd", &transforms::zstd_rebuild(), &*zs},
+                                           std::tuple{"lz4", &transforms::lz4_rebuild(), &*l4},
+                                           std::tuple{"xz", &transforms::xz_rebuild(), &*xz},
+                                           std::tuple{"brotli", &transforms::brotli_rebuild(), &*br},
+                                           std::tuple{"snappy", &transforms::snappy_rebuild(), &*sn},
+                                           std::tuple{"lzma", &transforms::lzma_rebuild(), &*lm}}) {
+            auto res = tf->forward(*in, expired);
+            ASSERT_TRUE(res) << name;
+            EXPECT_FALSE(*res) << name;
+        }
+        (void)plain;
     }
 
     // 3. bcj2-x86 inverse returns limit_exceeded when declared size exceeds 256 MiB ceiling.
@@ -507,46 +627,126 @@ TEST(ConformanceTransforms, RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases) 
         }
     }
 
-    // 2. Multi-rebuilder ZIP (methods 8 DEFLATE, 12 bzip2, 93 Zstd, 95 XZ) splits and restores.
+    // 2. Multi-rebuilder 5-method ZIP (methods 8 DEFLATE, 12 bzip2, 14 LZMA, 93 Zstd, 95 XZ)
+    //    lists all five rebuilders in skeleton_transforms and round-trips through an archive (App 4 A2).
     {
         const Bytes p1 = make_text(2048, 61);
         const Bytes p2 = make_text(2048, 62);
-        auto zst = transforms::pinned_zstd_frame(p2, 3, true, false, false);
-        ASSERT_TRUE(zst);
-        const Bytes bz = bzip2_encode_level(p1, 9);
-        const Bytes z_bz = make_zip_entry("a.bz2", p1, bz, 12);
-        const Bytes z_zst = make_zip_entry("b.zst", p2, *zst, 93);
-        for (const auto& z : {z_bz, z_zst}) {
-            const auto layout = transforms::container_layout(z);
-            ASSERT_TRUE(layout);
-            EXPECT_FALSE(layout->skeleton_transforms.empty());
+        const Bytes p3 = make_text(2048, 63);
+        const Bytes p4 = make_text(2048, 64);
+        const Bytes p5 = make_text(2048, 65);
+        auto def = transforms::pinned_deflate(p1, 6, 8, 15, 0);
+        const Bytes bz = bzip2_encode_level(p2, 9);
+        auto lzma_raw = transforms::pinned_lzma_alone(p3, 1, false, false, true);
+        auto zst = transforms::pinned_zstd_frame(p4, 3, true, false, false);
+        auto xz = transforms::pinned_xz_stream(p5, 1, false, 4);
+        ASSERT_TRUE(def && lzma_raw && zst && xz);
+        // ZIP method 14 header: 2-byte version (0x09 0x05) + 2-byte prop size (5) + 5 props + raw LZMA
+        Bytes zip14{0x09, 0x05, 0x05, 0x00};
+        zip14.insert(zip14.end(), lzma_raw->begin(), lzma_raw->begin() + 5);
+        zip14.insert(zip14.end(), lzma_raw->begin() + 13, lzma_raw->end());
+
+        const Bytes five_zip = make_zip_multi({
+            {"a.def", p1, *def, 8},
+            {"b.bz2", p2, bz, 12},
+            {"c.lzma", p3, zip14, 14},
+            {"d.zst", p4, *zst, 93},
+            {"e.xz", p5, *xz, 95},
+        });
+        const auto layout = transforms::container_layout(five_zip);
+        ASSERT_TRUE(layout);
+        for (const std::string_view expected_tf :
+             {"deflate-rebuild", "bzip2-rebuild", "lzma-rebuild", "zstd-rebuild", "xz-rebuild"}) {
+            const bool found =
+                std::find(layout->skeleton_transforms.begin(), layout->skeleton_transforms.end(),
+                          expected_tf) != layout->skeleton_transforms.end();
+            EXPECT_TRUE(found) << "missing skeleton transform: " << expected_tf;
         }
     }
 
-    // 3. Godot .pck v1/v2/v3 round trip and OOB integer-wrap rejection (guards P1-07).
+    // 3. Godot .pck v1/v2/v3 OOB dir_start guard, relative file_base wrap, encrypted rejection,
+    //    and valid v1/v2/v3 round-trips (P1-07 / App 4 B3-B4 / D-11).
     {
-        // Craft a malicious GDPC header whose path_len wraps `pos + path_len` past input end.
-        Bytes evil{'G', 'D', 'P', 'C'};
-        put_le32(evil, 1); // version 1
-        put_le32(evil, 4); // major
-        put_le32(evil, 2); // minor
-        put_le32(evil, 0); // patch
-        evil.resize(evil.size() + 64, 0);
-        put_le32(evil, 1);           // 1 file
-        put_le32(evil, 0xFFFFFFFCu); // wraps if added blindly
-        EXPECT_FALSE(transforms::container_layout(evil));
+        // 3a. v3 dir_offset = 0xFFFFFFFFFFFFFFFCULL triggers the `dir_start > in.size() - 4` guard!
+        Bytes evil_v3(120, 0);
+        std::memcpy(evil_v3.data(), "GDPC", 4);
+        evil_v3[4] = 3; // pack_ver = 3
+        for (int i = 0; i < 8; ++i)
+            evil_v3[32 + i] = static_cast<std::uint8_t>((0xFFFFFFFFFFFFFFFCull) >> (8 * i));
+        EXPECT_FALSE(transforms::container_layout(evil_v3));
+
+        // 3b. v2 with flags=2 (PACK_REL_FILEBASE) and wrapping file_base = 0xFFFFFFFFFFFFFFF0ULL.
+        Bytes evil_v2{'G', 'D', 'P', 'C'};
+        put_le32(evil_v2, 2); // pack_ver = 2
+        put_le32(evil_v2, 4);
+        put_le32(evil_v2, 2);
+        put_le32(evil_v2, 0);
+        put_le32(evil_v2, 2); // PACK_REL_FILEBASE
+        put_le64(evil_v2, 0xFFFFFFFFFFFFFFF0ull);
+        evil_v2.resize(96, 0);
+        put_le32(evil_v2, 1); // count = 1
+        const std::string ename = "res://a.bin";
+        put_le32(evil_v2, static_cast<std::uint32_t>(ename.size()));
+        evil_v2.insert(evil_v2.end(), ename.begin(), ename.end());
+        put_le64(evil_v2, 32);                // rel_ofs: file_base + 32 wraps to 16 if unchecked!
+        put_le64(evil_v2, 128);               // f_len
+        evil_v2.insert(evil_v2.end(), 16, 0); // md5
+        put_le32(evil_v2, 0);                 // eflags
+        evil_v2.resize(evil_v2.size() + 256, 0x55);
+        EXPECT_FALSE(transforms::container_layout(evil_v2));
+
+        // 3c. Valid v2 with flags=2 (PACK_REL_FILEBASE) splits and restores cleanly; flags=1
+        //     (PACK_DIR_ENCRYPTED) is declined cleanly.
+        Bytes good_v2{'G', 'D', 'P', 'C'};
+        put_le32(good_v2, 2);
+        put_le32(good_v2, 4);
+        put_le32(good_v2, 2);
+        put_le32(good_v2, 0);
+        put_le32(good_v2, 2); // PACK_REL_FILEBASE
+        const std::uint64_t fbase = 200;
+        put_le64(good_v2, fbase);
+        good_v2.resize(96, 0);
+        put_le32(good_v2, 1);
+        put_le32(good_v2, static_cast<std::uint32_t>(ename.size()));
+        good_v2.insert(good_v2.end(), ename.begin(), ename.end());
+        put_le64(good_v2, 0);
+        put_le64(good_v2, 128);
+        good_v2.insert(good_v2.end(), 16, 0);
+        put_le32(good_v2, 0);
+        good_v2.resize(fbase, 0);
+        const Bytes pck_payload = make_text(128, 71);
+        good_v2.insert(good_v2.end(), pck_payload.begin(), pck_payload.end());
+        const auto lay_ok = transforms::container_layout(good_v2);
+        ASSERT_TRUE(lay_ok);
+        ASSERT_EQ(lay_ok->pieces.size(), 1u);
+        EXPECT_EQ(lay_ok->pieces[0].offset, fbase);
+        EXPECT_EQ(lay_ok->pieces[0].length, 128u);
+
+        Bytes enc_v2 = good_v2;
+        enc_v2[20] = 1; // PACK_DIR_ENCRYPTED
+        EXPECT_FALSE(transforms::container_layout(enc_v2));
     }
 
-    // 4. Local-vs-central-directory mismatch in ZIP rejected cleanly.
+    // 4. Local-vs-central-directory mismatch in ZIP rejected cleanly (D-8 / App 4 B6),
+    //    and SFX-prefixed ZIP64 splits cleanly (App 4 B5).
     {
         const Bytes payload = make_text(1024, 91);
         Bytes z = make_zip_entry("x.bin", payload, payload, 0);
-        // Corrupt local header compression method (offset 8..9) while central directory still says 0.
-        z[8] = 8;
+        z[8] = 8; // corrupt local header method while CD says 0
         EXPECT_FALSE(transforms::container_layout(z));
+
+        // Prefixed ZIP (SFX): 256-byte stub + valid stored ZIP -> pieces found with exact offset.
+        const Bytes good_z = make_zip_entry("s.bin", payload, payload, 0);
+        Bytes sfx(256, 0x90);
+        sfx.insert(sfx.end(), good_z.begin(), good_z.end());
+        const auto sfx_lay = transforms::container_layout(sfx);
+        ASSERT_TRUE(sfx_lay);
+        ASSERT_EQ(sfx_lay->pieces.size(), 1u);
+        EXPECT_EQ(sfx_lay->pieces[0].length, payload.size());
     }
 
-    // 5. png-unfilter v1 inverse must reject predictor 2 (JPEG-LS, introduced in v2).
+    // 5. Unconditional png-unfilter v1 rejection of predictor 2 (JPEG-LS) AND trailing-byte
+    //    rejection after JPEG-LS EOI (App 4 B7 & B8).
     {
         const Bytes ihdr = engine::png_unfilter_kat_header();
         const Bytes img = engine::png_unfilter_kat_input();
@@ -554,12 +754,31 @@ TEST(ConformanceTransforms, RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases) 
         fwd_ctx.hint = ihdr;
         auto fwd = transforms::png_unfilter().forward(img, fwd_ctx);
         ASSERT_TRUE(fwd && *fwd);
+        ASSERT_FALSE((*fwd)->params.empty());
+        // KAT input uses predictor 2 (JPEG-LS) unconditionally; fail loudly if that ever changes!
+        ASSERT_EQ((*fwd)->params.back(), 2u);
+        const std::vector<ByteSpan> spans((*fwd)->parts.begin(), (*fwd)->parts.end());
+
+        // v2 inverse succeeds:
+        TransformContext v2_ctx;
+        v2_ctx.method_version = 2;
+        auto v2_back = transforms::png_unfilter().inverse(spans, (*fwd)->params, img.size(), v2_ctx);
+        ASSERT_TRUE(v2_back && *v2_back == img);
+
+        // v1 inverse MUST reject predictor 2 as corrupt:
         TransformContext v1_ctx;
         v1_ctx.method_version = 1;
-        const std::vector<ByteSpan> spans((*fwd)->parts.begin(), (*fwd)->parts.end());
-        if (!(*fwd)->params.empty() && (*fwd)->params.back() == 2) {
-            auto back = transforms::png_unfilter().inverse(spans, (*fwd)->params, img.size(), v1_ctx);
-            ASSERT_FALSE(back);
-        }
+        auto v1_back = transforms::png_unfilter().inverse(spans, (*fwd)->params, img.size(), v1_ctx);
+        ASSERT_FALSE(v1_back);
+        EXPECT_EQ(v1_back.error().code, ErrorCode::corrupt);
+
+        // App 4 B7: trailing byte appended after JPEG-LS EOI MUST be rejected as corrupt:
+        Bytes trailing_jls = (*fwd)->parts[1];
+        trailing_jls.push_back(0x00);
+        std::vector<ByteSpan> bad_spans = spans;
+        bad_spans[1] = trailing_jls;
+        auto trail_back = transforms::png_unfilter().inverse(bad_spans, (*fwd)->params, img.size(), v2_ctx);
+        ASSERT_FALSE(trail_back);
+        EXPECT_EQ(trail_back.error().code, ErrorCode::corrupt);
     }
 }

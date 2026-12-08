@@ -191,12 +191,23 @@ Result<InputFile> InputFile::open_source(const std::filesystem::path& path) {
     if (const int e = injected(testing::IoOp::open, path, 0, 0))
         return fail_with(e, "cannot open", path);
 #if defined(PACKER_OS_WINDOWS)
-    HANDLE h = CreateFileW(to_native_long_path(path).c_str(), GENERIC_READ,
+    const std::wstring native = to_native_long_path(path);
+    HANDLE h = CreateFileW(native.c_str(), GENERIC_READ,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT,
                            nullptr);
-    if (h == INVALID_HANDLE_VALUE)
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD err = GetLastError();
+        if (err == ERROR_ACCESS_DENIED) {
+            const DWORD attrs = GetFileAttributesW(native.c_str());
+            if (attrs != INVALID_FILE_ATTRIBUTES &&
+                (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0)
+                return make_error(ErrorCode::changed_during_read,
+                                  "source file was replaced with a link or directory while archiving");
+        }
+        SetLastError(err);
         return os::last_error("cannot open", path);
+    }
     f.handle_ = reinterpret_cast<std::intptr_t>(h);
     BY_HANDLE_FILE_INFORMATION info{};
     if (!GetFileInformationByHandle(h, &info))

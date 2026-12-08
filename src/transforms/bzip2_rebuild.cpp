@@ -123,10 +123,10 @@ bool run_bzip2(ByteSpan data, int level, Sink&& sink) {
     return !codecs::bzip2_take_internal_error() && ok;
 }
 
-bool reproduces(ByteSpan data, ByteSpan body, int level, const std::stop_token& stop) {
+bool reproduces(ByteSpan data, ByteSpan body, int level, const TransformContext& ctx) {
     std::size_t pos = 0;
     const bool done = run_bzip2(data, level, [&](ByteSpan out) {
-        if (stop.stop_requested())
+        if (ctx.stop.stop_requested() || ctx.expired())
             return false;
         if (out.size() > body.size() - pos || std::memcmp(out.data(), body.data() + pos, out.size()) != 0)
             return false;
@@ -144,14 +144,14 @@ bool stream_header(ByteSpan in, std::size_t pos) {
 
 class Finder {
 public:
-    Finder(ByteSpan in, const TransformContext& ctx) : in_(in), stop_(ctx.stop) {
+    Finder(ByteSpan in, const TransformContext& ctx) : in_(in), ctx_(ctx) {
         budget_ =
             ctx.max_expansion > in.size() ? ctx.max_expansion - in.size() : (ctx.max_expansion ? 0 : ~0ull);
     }
 
     void run() {
         for (std::size_t pos = 0; pos + 10 <= in_.size() && streams.size() < kMaxStreams;) {
-            if (stop_.stop_requested())
+            if (ctx_.stop.stop_requested() || ctx_.expired())
                 return;
             const void* b = std::memchr(in_.data() + pos, 'B', in_.size() - pos);
             if (!b)
@@ -173,10 +173,10 @@ public:
             const ByteSpan body = in_.subspan(pos, u->body);
             const int level = in_[pos + 3] - '0';
             if (body.size() >= kMinBody && table_bytes_ + 32 <= kMaxParams &&
-                reproduces(u->data, body, level, stop_)) {
+                reproduces(u->data, body, level, ctx_)) {
                 table_bytes_ += 32;
                 streams.push_back({pos, body.size(), level, std::move(u->data)});
-            } else if (!stop_.stop_requested() && body.size() >= kMinBody) {
+            } else if (!ctx_.stop.stop_requested() && !ctx_.expired() && body.size() >= kMinBody) {
                 ++unmatched;
             }
             pos += u->body;
@@ -188,7 +188,7 @@ public:
 
 private:
     ByteSpan in_;
-    std::stop_token stop_;
+    const TransformContext& ctx_;
     std::uint64_t budget_ = 0;
     std::size_t table_bytes_ = 8;
 };
@@ -228,7 +228,7 @@ public:
 
     Result<std::optional<TransformOutput>> forward(ByteSpan input,
                                                    const TransformContext& ctx) const override {
-        if (input.size() > info().max_input)
+        if (input.size() > info().max_input || ctx.expired())
             return std::optional<TransformOutput>{};
         Finder f(input, ctx);
         f.run();

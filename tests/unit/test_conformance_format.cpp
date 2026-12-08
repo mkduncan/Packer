@@ -541,22 +541,92 @@ TEST(ConformanceFormat, HugeCountClaimAndMalformedUtf8Rejected) {
 }
 
 TEST(ConformanceFormat, WriterEnforcesReaderLimitsBeforeCommit) {
-    TempDir t;
-    const stdfs::path p = t.path() / "overlimit.pkra";
-    WriterOptions wo;
-    wo.uuid = test_uuid(5);
-    wo.deterministic = true;
-    auto w = ArchiveWriter::create(p, wo);
-    ASSERT_TRUE(w);
+    // Regression for P1-04: writer enforces every reader limit before commit with
+    // exact ErrorCode::limit_exceeded, and any index finish() accepts MUST open cleanly.
+    auto check_rejected = [](const char* label, const std::function<void(Index&)>& mutate) {
+        SCOPED_TRACE(label);
+        TempDir t;
+        const stdfs::path p = t.path() / "overlimit.pkra";
+        WriterOptions wo;
+        wo.uuid = test_uuid(5);
+        wo.deterministic = true;
+        auto w = ArchiveWriter::create(p, wo);
+        ASSERT_TRUE(w);
+        mutate(w->index());
+        const auto st = w->finish();
+        ASSERT_FALSE(st) << label;
+        EXPECT_EQ(st.error().code, ErrorCode::limit_exceeded) << label << ": " << st.error().message;
+        EXPECT_FALSE(stdfs::exists(p)) << label;
+    };
 
-    Entry bad_entry;
-    bad_entry.name = std::string(100000, 'a'); // exceeds max_name (65536)
-    bad_entry.type = EntryType::directory;
-    w->index().entries.push_back(bad_entry);
-    const auto st = w->finish();
-    ASSERT_FALSE(st);
-    EXPECT_TRUE(st.error().code == ErrorCode::limit_exceeded || st.error().code == ErrorCode::corrupt);
-    EXPECT_FALSE(stdfs::exists(p));
+    // 1. Oversized entry name (> limits::max_name = 65536).
+    check_rejected("entry_name", [](Index& x) {
+        Entry e;
+        e.name = std::string(limits::max_name + 1, 'a');
+        e.type = EntryType::directory;
+        x.entries.push_back(std::move(e));
+    });
+
+    // 2. Oversized symlink target (> limits::max_name).
+    check_rejected("link_target", [](Index& x) {
+        Entry e;
+        e.name = "lnk";
+        e.type = EntryType::symlink;
+        e.link_target = std::string(limits::max_name + 1, 'b');
+        x.entries.push_back(std::move(e));
+    });
+
+    // 3. Oversized writer string (> limits::max_writer_name = 256).
+    check_rejected("writer_name", [](Index& x) { x.writer = std::string(limits::max_writer_name + 1, 'w'); });
+
+    // 4. Excessive sparse range count (> limits::max_sparse_ranges).
+    check_rejected("sparse_ranges", [](Index& x) {
+        Entry e;
+        e.name = "sparse.bin";
+        e.type = EntryType::directory;
+        e.meta.sparse_data_ranges.assign(limits::max_sparse_ranges + 1, {0, 1});
+        x.entries.push_back(std::move(e));
+    });
+
+    // 5. Excessive metadata record count (> limits::max_meta_records).
+    check_rejected("meta_records", [](Index& x) {
+        Entry e;
+        e.name = "xattrs.bin";
+        e.type = EntryType::directory;
+        for (std::size_t i = 0; i <= limits::max_meta_records; ++i)
+            e.meta.xattrs.emplace_back("user.k" + std::to_string(i), Bytes{1});
+        x.entries.push_back(std::move(e));
+    });
+
+    // 6. Oversized xattr value (> limits::max_meta_value).
+    check_rejected("xattr_value", [](Index& x) {
+        Entry e;
+        e.name = "bigxattr.bin";
+        e.type = EntryType::directory;
+        e.meta.xattrs.emplace_back("user.big", Bytes(limits::max_meta_value + 1, 0x42));
+        x.entries.push_back(std::move(e));
+    });
+
+    // 7. Finish-then-open invariant: a valid index at boundary sizes finishes and opens cleanly.
+    {
+        TempDir t;
+        const stdfs::path p = t.path() / "valid-boundary.pkra";
+        WriterOptions wo;
+        wo.uuid = test_uuid(8);
+        wo.deterministic = true;
+        auto w = ArchiveWriter::create(p, wo);
+        ASSERT_TRUE(w);
+        Entry e;
+        e.name = std::string(255, 'z');
+        e.type = EntryType::directory;
+        e.meta.xattrs.emplace_back("user.ok", Bytes{1, 2, 3});
+        w->index().entries.push_back(std::move(e));
+        ASSERT_TRUE(w->finish());
+        auto r = ArchiveReader::open(p);
+        ASSERT_TRUE(r) << r.error().message;
+        ASSERT_EQ(r->index().entries.size(), 1u);
+        EXPECT_EQ(r->index().entries[0].name.size(), 255u);
+    }
 }
 
 TEST(ConformanceFormat, EncryptionRecordInvalidFieldsAndBoundaryRejections) {
@@ -994,5 +1064,42 @@ TEST(ConformanceCodecs, BcjArmAndArmThumbMatchLiblzmaAndEmptyLz4AndBitShuffle) {
         Bytes out(in.size());
         ASSERT_TRUE(bs->block->decode(*enc, out, pv, {}));
         EXPECT_EQ(out, in);
+    }
+}
+
+TEST(ConformanceCodecs, ZstdCappedAllocatorSweepAcrossLevelsWindowsAndDicts) {
+    // Regression for P2-12: verify zstd's CappedAllocator decode headroom
+    // (min(window, max(raw, 1)) + 256 KiB) never spuriously OOMs valid zstd blocks
+    // across negative/positive levels, window_log values, and raw prefix dictionaries.
+    const auto* e = Registry::instance().find("zstd");
+    ASSERT_TRUE(e && e->block);
+    const Bytes payload = sample_bytes(65536, 909);
+    const Bytes dict = sample_bytes(16384, 910);
+
+    for (const std::int64_t lvl : {-5, 1, 3, 9, 15, 19, 22}) {
+        for (const std::int64_t wlog : {0, 10, 14, 18, 22, 25}) {
+            const ParamValues pv{lvl, wlog, 0};
+            ASSERT_TRUE(e->block->check_params(pv)) << "lvl=" << lvl << " wlog=" << wlog;
+            auto enc = e->block->encode(payload, pv, {});
+            ASSERT_TRUE(enc) << "encode lvl=" << lvl << " wlog=" << wlog << ": " << enc.error().message;
+            Bytes out(payload.size());
+            auto dec = e->block->decode(*enc, out, pv, {});
+            ASSERT_TRUE(dec) << "decode lvl=" << lvl << " wlog=" << wlog << ": " << dec.error().message;
+            EXPECT_EQ(out, payload);
+        }
+    }
+
+    // Also sweep with a raw prefix dictionary dependency.
+    const ByteSpan dep(dict);
+    BlockContext ctx;
+    ctx.dependencies = std::span(&dep, 1);
+    for (const std::int64_t lvl : {1, 6, 15, 19}) {
+        const ParamValues pv{lvl, 18, 0};
+        auto enc = e->block->encode(payload, pv, ctx);
+        ASSERT_TRUE(enc) << "dict encode lvl=" << lvl << ": " << enc.error().message;
+        Bytes out(payload.size());
+        auto dec = e->block->decode(*enc, out, pv, ctx);
+        ASSERT_TRUE(dec) << "dict decode lvl=" << lvl << ": " << dec.error().message;
+        EXPECT_EQ(out, payload);
     }
 }
