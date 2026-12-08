@@ -516,12 +516,12 @@ input; a trailing partial instruction is left unchanged. No parameters.
 
 ## xor-delta (`0x004A`, version 1)
 
-`out[i] = in[i] ^ in[i - stride]` (bytes before the start count as 0). Decoding
-XORs with `out[i - stride]`.
+`out[i] = in[i] ^ in[i - distance]` (bytes before the start count as 0). Decoding
+XORs with `out[i - distance]`.
 
 | # | Key | Range | Default | Stored |
 |---|---|---|---|---|
-| 0 | `stride` | 1..256 | 4 | yes |
+| 0 | `distance` | 1..64 | 4 | yes |
 
 ## int-delta (`0x004B`, version 1)
 
@@ -732,17 +732,22 @@ are rebuilt stream by stream and their boundaries are reported for
 `container-split`; streams produced by `pbzip2` or `lbzip2` whose bitstream
 differs from libbzip2 1.0.8 stay in the residual (see `L-015`).
 
-## zstd-rebuild (`0x008B`, version 2, pinned encoder)
+## zstd-rebuild (`0x008B`, version 3, pinned encoder)
 
 Zstandard frame reconstruction (D-0085, D-0086). The original stream contains
 dictionary-free Zstandard frames (RFC 8878 magic `0xFD2FB528`) that zstd
 1.6.0 reproduces byte for byte from the decompressed content, compression
-level, frame header flags, and (in version 2) custom `windowLog` (`10..29`) and
-long-distance matching (`LDM`).
+level, frame header flags, and (in version 2 and version 3) custom `windowLog`
+(`10..29`) and long-distance matching (`LDM`).
 
-Version 1 and version 2 bind **zstd 1.6.0** (pinned encoder, [compatibility.md](compatibility.md)), linked statically and
-checked by stored known-answer vectors in `packer selftest`. Version 1 streams
-reject bits 3 and 4 as *corrupt*.
+Version 1, version 2, and version 3 bind **zstd 1.6.0** (pinned encoder,
+[compatibility.md](compatibility.md)), linked statically and checked by stored
+known-answer vectors in `packer selftest`. Version 1 streams reject bits 3 and 4
+as *corrupt*. Version 2 (written by 0.2.0 and 0.2.1) and version 3 (0.2.2+)
+share the same parameter layout; version 3 enforces the per-frame custom window
+cap below identically on encode and decode, while version 2 retains 0.2.0/0.2.1
+decoding compatibility (no per-frame custom window cap and cumulative window
+accounting capped at `2^27` per frame).
 
 Inputs: `0` residual, `1` concatenated decompressed data. Parameters:
 
@@ -753,24 +758,28 @@ count times:
   u8     flags               -- bit 0 (0x01): XXH64 content checksum
                              -- bit 1 (0x02): content size in header
                              -- bit 2 (0x04): single-pass all-at-once feed (valid only when bit 1 is set)
-                             -- bit 3 (0x08, v2 only): custom window_log byte follows flags
-                             -- bit 4 (0x10, v2 only): ZSTD_c_enableLongDistanceMatching = 1
+                             -- bit 3 (0x08, v2/v3 only): custom window_log byte follows flags
+                             -- bit 4 (0x10, v2/v3 only): ZSTD_c_enableLongDistanceMatching = 1
                              -- bits 5..7 must be 0
-  [u8    window_log]         -- present iff v2 and (flags & 0x08); 10..29
+  [u8    window_log]         -- present iff v2/v3 and (flags & 0x08); 10..29
   varint data_size           -- bytes of input 1 this frame is compressed from
   varint gap                 -- residual bytes placed before this frame
   varint length              -- at least 1: bytes of the re-compressed frame
 ```
 
-Limits (enforced identically on encode and on v2 decode; exceeding either
-returns `limit_exceeded` on decode):
+Limits (exceeding a limit returns `limit_exceeded` on decode):
 
-- Custom `window_log`: `2^window_log <= max(8 MiB, 4 * data_size)`.
-- Cumulative working window across all frames in one v2 record:
-  `sum(frame_win_cost) <= max(512 MiB, 64 * input_1_size)`, where
-  `raw_win = 2^(window_log ? window_log : (level >= 20 ? 25 : 23))` and
-  `frame_win_cost = min(raw_win, max(data_size, 64 KiB))` when `flags & 0x06`
-  is non-zero, or `raw_win` otherwise.
+- **Version 3 (enforced identically on encode and decode):**
+  - Custom `window_log`: `2^window_log <= max(8 MiB, 4 * data_size)`.
+  - Cumulative working window across all frames in one record:
+    `sum(frame_win_cost) <= max(512 MiB, 64 * input_1_size)`, where
+    `raw_win = 2^(window_log ? min(window_log, 29) : (level >= 20 ? 25 : 23))`
+    and `frame_win_cost = min(raw_win, max(data_size, 64 KiB))` when
+    `flags & 0x06` is non-zero, or `raw_win` otherwise.
+- **Versions 1 and 2 (0.2.0/0.2.1 compatibility on decode):**
+  - No per-frame custom `window_log` cap.
+  - Cumulative working window across all frames in one record:
+    `sum(2^(window_log ? min(window_log, 27) : (level >= 20 ? 25 : 23))) <= max(512 MiB, 64 * input_1_size)`.
 
 Decoding: for each frame, append `gap` residual bytes, then encode the next
 `data_size` bytes of input 1 with a fresh single-threaded `ZSTD_CCtx` at

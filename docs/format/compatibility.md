@@ -11,7 +11,7 @@ identifiers and versions in [methods.md](methods.md).
 | 0.1.0 | 1.0 | 1.0 (and 1.y archives that use only methods and mandatory features 1.0 implements) | first release; reference set `format-1.0` |
 | 0.2.0 | 1.1 (mandatory features compact_index and, when encrypted, encryption, so `min_reader` 1.1) | 1.0, 1.1 | compact index (D-0063); lzma2 records its encoder as stored parameter 6 (D-0066); encryption (D-0067); content_origin optional metadata record 14 kinds 1–8 (D-0069, D-0085, D-0086, D-0087); raw `lzma` codec, 6 additional block filters (`0x004A..0x004F`), Brotli raw dictionaries & Large Window, v2 stream rebuilders, `brotli-rebuild`, `snappy-rebuild`, `lzma-rebuild`, `image-filter` v2, `jpeg-jxl`, `webp-rebuild`, `jxl-rebuild`, and expanded `container-split` (D-0085, D-0086, D-0087); reference set `format-1.1`; every `format-1.0` reference archive still restores. Known 0.2.0/0.2.1 reader defects fixed in 0.2.2: compact-index archives holding only empty files (2-byte stored streams) were rejected by the 3-byte stream minimum check, and `bzip2-rebuild` v1 rejected 0.1.0 records with 17+ small level-9 streams |
 | 0.2.1 | 1.1 (unchanged) | 1.0, 1.1 | no archive format or method changes; `--deterministic` omits optional timestamp metadata records and excludes mtime from derived archive UUID (`D-0088`); all 91 `format-1.0` and `format-1.1` reference archives unchanged and bit-exact |
-| 0.2.2 | 1.1 (unchanged) | 1.0, 1.1 | restores 0.1.0 `bzip2-rebuild` v1 compatibility; fixes compact-index decoding of empty-file-only archives; enforces strict header/index/pipeline validation, chunk digest verification, recomputed `decode_memory`, and writer-side limits; `--deterministic` also omits host identity metadata (`D-0090`); all 91 existing reference archives unchanged and bit-exact |
+| 0.2.2 | 1.1 (unchanged) | 1.0, 1.1 | restores 0.1.0 `bzip2-rebuild` v1 compatibility; fixes compact-index decoding of empty-file-only archives; introduces `zstd-rebuild` v3 for bounded custom windows while keeping v1/v2 decoding compatible with 0.2.0/0.2.1 archives; enforces strict header/index/pipeline validation, chunk digest verification, recomputed `decode_memory`, and writer-side limits; `--deterministic` also omits host identity metadata (`D-0090`) |
 
 An archive records the format version, the writing application
 (`Written by` in `packer inspect`), every method identifier and version its
@@ -53,7 +53,7 @@ version or identifier, never a reinterpretation of an old one.
 | png-unfilter | 0x0088 v1, v2 | stream transform | built in + CharLS 2.4.5 (JPEG-LS) |
 | bzip2-rebuild | 0x0089 v1 | stream transform | bzip2 1.0.8 (pinned encoder rebuilds original stream) |
 | wav-flac | 0x008A v1, v2 | stream transform | any FLAC decoder (libFLAC 1.5.0 in Packer; WAVE and AIFF/AIFC) |
-| zstd-rebuild | 0x008B v1, v2 | stream transform | Zstandard 1.6.0 (pinned encoder rebuilds original frame) |
+| zstd-rebuild | 0x008B v1, v2, v3 | stream transform | Zstandard 1.6.0 (pinned encoder rebuilds original frame) |
 | lz4-rebuild | 0x008C v1 | stream transform | LZ4 1.10.0 (pinned encoder rebuilds original frame) |
 | xz-rebuild | 0x008D v1, v2 | stream transform | liblzma (XZ Utils 5.8.4; pinned encoder rebuilds original stream) |
 | brotli-rebuild | 0x008E v1 | stream transform | Brotli 1.2.1 (pinned encoder rebuilds original stream) |

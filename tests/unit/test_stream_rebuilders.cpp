@@ -177,7 +177,7 @@ TEST(StreamRebuilders, AreRegisteredAsPinnedTransforms) {
         const StreamTransform* ptr;
     };
     const Expected cases[] = {
-        {"zstd-rebuild", method_id::zstd_rebuild, 2, &transforms::zstd_rebuild()},
+        {"zstd-rebuild", method_id::zstd_rebuild, 3, &transforms::zstd_rebuild()},
         {"lz4-rebuild", method_id::lz4_rebuild, 1, &transforms::lz4_rebuild()},
         {"xz-rebuild", method_id::xz_rebuild, 2, &transforms::xz_rebuild()},
         {"brotli-rebuild", method_id::brotli_rebuild, 1, &transforms::brotli_rebuild()},
@@ -192,8 +192,9 @@ TEST(StreamRebuilders, AreRegisteredAsPinnedTransforms) {
         EXPECT_EQ(e->transform, c.ptr);
         EXPECT_EQ(e->info.id, c.id);
         EXPECT_EQ(e->info.version, c.version);
-        EXPECT_TRUE(Registry::instance().can_decode(c.id, 1));
-        EXPECT_TRUE(Registry::instance().can_decode(c.id, c.version));
+        for (std::uint16_t v = 1; v <= c.version; ++v)
+            EXPECT_TRUE(Registry::instance().can_decode(c.id, v)) << c.key << " v" << v;
+        EXPECT_FALSE(Registry::instance().can_decode(c.id, static_cast<std::uint16_t>(c.version + 1)));
         EXPECT_EQ(e->info.kind, MethodKind::transform);
         EXPECT_TRUE(e->info.pinned_encoder);
         EXPECT_TRUE(e->info.safe_for_untrusted);

@@ -142,9 +142,13 @@ TEST(ConformanceFormat, EmptyFilesCompactIndexRoundTripAcrossProfiles) {
 }
 
 TEST(ConformanceFormat, RepeatedChunkRangesWithDependentBlockValidateQuickly) {
+    // Regression for P2-02: a block depending directly on a stored stream with
+    // R repeated ranges over C chunks (R * C = 2.5e9 chunk references) must
+    // validate in O((B + C + R) log C) rather than O(R * C).
     Index x;
     x.required_methods = {{method_id::store, 1}};
-    constexpr std::size_t kChunks = 2000;
+    constexpr std::size_t kChunks = 50000;
+    constexpr std::size_t kRepeats = 50000;
     BlockDesc b0;
     b0.offset = kHeaderSize;
     b0.stored_size = kChunks;
@@ -157,7 +161,7 @@ TEST(ConformanceFormat, RepeatedChunkRangesWithDependentBlockValidateQuickly) {
     b1.raw_size = 16;
     b1.decode_memory = 16;
     b1.stages = {{{method_id::store, 1}, {0x00}, 16}};
-    b1.dependencies = {0};
+    b1.dependencies = {1}; // depends on the repeated-range stream directly!
     x.blocks = {b0, b1};
     x.chunks.reserve(kChunks + 1);
     for (std::size_t i = 0; i < kChunks; ++i)
@@ -168,8 +172,9 @@ TEST(ConformanceFormat, RepeatedChunkRangesWithDependentBlockValidateQuickly) {
     base_stream.size = 16;
     base_stream.chunks = {{0, 16}};
     StreamDesc repeated;
-    repeated.size = kChunks * 1000ull;
-    for (int r = 0; r < 1000; ++r)
+    repeated.size = kChunks * kRepeats;
+    repeated.chunks.reserve(kRepeats);
+    for (std::size_t r = 0; r < kRepeats; ++r)
         repeated.chunks.push_back({0, kChunks});
     StreamDesc dep_stream;
     dep_stream.size = 16;
@@ -187,8 +192,37 @@ TEST(ConformanceFormat, RepeatedChunkRangesWithDependentBlockValidateQuickly) {
     const auto elapsed =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0);
     EXPECT_TRUE(st) << st.error().message;
-    EXPECT_EQ(chunk_references(x), kChunks * 1000ull + 16ull + 1ull);
-    EXPECT_LT(elapsed.count(), 2000);
+    // Stored streams count each range once, entry stream 1 adds it once, and
+    // block 1's dependency on stream 1 adds it once more.
+    EXPECT_EQ(chunk_references(x), 3ull * kChunks * kRepeats + 16ull + 1ull);
+    EXPECT_LT(elapsed.count(), 1000) << "elapsed_ms=" << elapsed.count();
+
+    // Also verify dependency-chain depth > 16 is still rejected accurately.
+    Index deep;
+    deep.required_methods = {{method_id::store, 1}};
+    std::uint64_t off = kHeaderSize;
+    for (std::size_t i = 0; i <= limits::max_dependency_depth + 1; ++i) {
+        BlockDesc b;
+        b.offset = off;
+        b.stored_size = 1;
+        b.raw_size = 1;
+        b.decode_memory = 1;
+        b.stages = {{{method_id::store, 1}, {0x00}, 1}};
+        if (i > 0)
+            b.dependencies = {i - 1};
+        deep.blocks.push_back(b);
+        deep.chunks.push_back({i, 0, 1, {}});
+        StreamDesc s;
+        s.size = 1;
+        s.chunks = {{i, 1}};
+        deep.streams.push_back(s);
+        off += kBlockHeaderSize + 1;
+    }
+    const Status deep_st = validate_index(deep, kHeaderSize, off);
+    ASSERT_FALSE(deep_st);
+    EXPECT_EQ(deep_st.error().code, ErrorCode::corrupt);
+    EXPECT_NE(deep_st.error().message.find("dependency chain too deep"), std::string::npos)
+        << deep_st.error().message;
 }
 
 TEST(ConformanceFormat, UnknownMandatoryMetadataReturnsUnsupportedWithoutSecondaryFallback) {
@@ -241,9 +275,12 @@ TEST(ConformanceFormat, UnknownMandatoryMetadataReturnsUnsupportedWithoutSeconda
     mutated.streams[0].size = payload.size();
     mutated.entries[0].size = payload.size();
     mutated.entries[0].digest = Blake3::hash(payload);
-    // Encode as unknown optional record (tag = (60 << 1) | 1 = 0x79), then clear LSB to make it mandatory.
+    // Encode as unknown optional record (tag = (60 << 1) | 1 = 0x79), then clear LSB in
+    // primary only so the secondary copy remains a valid index of identical size.
     mutated.entries[0].meta.unknown_optional.push_back({(60u << 1) | 1u, {0xAA, 0xBB}});
-    Bytes body = encode_index_body(mutated);
+    const Bytes valid_sec_body = encode_index_body(mutated);
+    ASSERT_TRUE(decode_index_body(valid_sec_body));
+    Bytes body = valid_sec_body;
     ASSERT_GE(body.size(), 4u);
     ASSERT_EQ(body[body.size() - 4], 0x79u);
     ASSERT_EQ(body[body.size() - 3], 0x02u);
@@ -256,33 +293,37 @@ TEST(ConformanceFormat, UnknownMandatoryMetadataReturnsUnsupportedWithoutSeconda
     ASSERT_FALSE(direct);
     EXPECT_EQ(direct.error().code, ErrorCode::unsupported);
 
-    // Wrap raw body as an uncompressed index record and patch primary index in the archive.
-    IndexHeader ih;
-    ih.raw_size = body.size();
-    ih.stored_size = body.size();
-    ih.compression = 0;
-    ih.raw_checksum = xxh3_64(body, seed);
-    Bytes rec = encode_index_header(ih, seed);
-    rec.insert(rec.end(), body.begin(), body.end());
+    auto wrap_uncompressed = [&](const Bytes& b) {
+        IndexHeader ih;
+        ih.raw_size = b.size();
+        ih.stored_size = b.size();
+        ih.compression = 0;
+        ih.raw_checksum = xxh3_64(b, seed);
+        Bytes r = encode_index_header(ih, seed);
+        r.insert(r.end(), b.begin(), b.end());
+        return r;
+    };
+    const Bytes prim_rec = wrap_uncompressed(body);
+    const Bytes sec_rec = wrap_uncompressed(valid_sec_body);
+    ASSERT_EQ(prim_rec.size(), sec_rec.size());
 
-    // Splice primary record at primary_index_offset, keep valid secondary index right after.
+    // Splice primary record (unsupported) and valid secondary record of identical size.
     Bytes patched(file.begin(), file.begin() + static_cast<std::ptrdiff_t>(tr->primary_index_offset));
     const std::uint64_t new_prim = patched.size();
-    patched.insert(patched.end(), rec.begin(), rec.end());
+    patched.insert(patched.end(), prim_rec.begin(), prim_rec.end());
     const std::uint64_t new_sec = patched.size();
-    const ByteSpan orig_sec = ByteSpan(file).subspan(static_cast<std::size_t>(tr->secondary_index_offset),
-                                                     static_cast<std::size_t>(tr->index_record_size));
-    patched.insert(patched.end(), orig_sec.begin(), orig_sec.end());
+    patched.insert(patched.end(), sec_rec.begin(), sec_rec.end());
     Trailer new_tr = *tr;
     new_tr.primary_index_offset = new_prim;
     new_tr.secondary_index_offset = new_sec;
-    new_tr.index_record_size = rec.size();
+    new_tr.index_record_size = prim_rec.size();
     new_tr.archive_size = patched.size() + kTrailerSize;
     const Bytes tr_bytes = encode_trailer(new_tr);
     patched.insert(patched.end(), tr_bytes.begin(), tr_bytes.end());
     const stdfs::path p2 = t.path() / "mand-meta-patched.pkra";
     write_file(p2, patched);
 
+    // Reader must return unsupported from primary rather than falling back to valid secondary.
     auto open_res = ArchiveReader::open(p2);
     ASSERT_FALSE(open_res);
     EXPECT_EQ(open_res.error().code, ErrorCode::unsupported);
@@ -550,33 +591,47 @@ TEST(ConformanceFormat, EncryptionRecordInvalidFieldsAndBoundaryRejections) {
 // Appendix 2 Group E — Codecs & Block Filters
 // ============================================================================
 
-TEST(ConformanceCodecs, XorDeltaUsesStrideParameterAcrossRange1To256) {
+TEST(ConformanceCodecs, XorDeltaUsesDistanceParameterAcrossRange1To64) {
     const auto* e = Registry::instance().find("xor-delta");
     ASSERT_TRUE(e && e->block);
     ASSERT_EQ(e->info.params.size(), 1u);
-    EXPECT_EQ(e->info.params[0].key, "stride");
+    EXPECT_EQ(e->info.params[0].key, "distance");
     EXPECT_EQ(e->info.params[0].min, 1);
-    EXPECT_EQ(e->info.params[0].max, 256);
+    EXPECT_EQ(e->info.params[0].max, 64);
 
     const Bytes data = sample_bytes(1024, 55);
-    for (const std::int64_t stride : {1, 65, 128, 256}) {
-        const ParamValues pv{stride};
+    for (const std::int64_t dist : {1, 4, 8, 16, 64}) {
+        const ParamValues pv{dist};
         EXPECT_TRUE(e->block->check_params(pv));
         auto enc = e->block->encode(data, pv, {});
-        ASSERT_TRUE(enc) << "stride=" << stride;
+        ASSERT_TRUE(enc) << "distance=" << dist;
         Bytes out(data.size());
         auto dec = e->block->decode(*enc, out, pv, {});
-        ASSERT_TRUE(dec) << "stride=" << stride;
+        ASSERT_TRUE(dec) << "distance=" << dist;
         EXPECT_EQ(out, data);
     }
-    EXPECT_FALSE(e->block->check_params({0}));
-    EXPECT_FALSE(e->block->check_params({257}));
+    // Parameter range 1..64 is enforced on stored parameter decoding and block encode/decode.
+    for (const std::int64_t bad : {std::int64_t{0}, std::int64_t{65}}) {
+        const Bytes enc_bad = serialize_params(e->info, {bad});
+        auto parsed = parse_params(e->info, enc_bad);
+        EXPECT_FALSE(parsed) << "bad distance=" << bad;
+        BlockDesc bd;
+        bd.raw_size = data.size();
+        bd.stages = {{{method_id::xor_delta, 1}, enc_bad, data.size()},
+                     {{method_id::store, 1}, {0x00}, data.size()}};
+        Bytes out(data.size());
+        auto dec = decode_block(data, bd, out, {});
+        ASSERT_FALSE(dec) << "bad distance=" << bad;
+        EXPECT_EQ(dec.error().code, ErrorCode::corrupt);
+    }
 }
 
 TEST(ConformanceCodecs, ForgedZeroDecodeMemoryBrotliLgwin30IsRecomputedAndRefused) {
     const auto* e = Registry::instance().find("brotli");
     ASSERT_TRUE(e && e->block);
-    const Bytes encoded_params = serialize_params(e->info, {1, 30}); // quality=1, lgwin=30 (~1 GiB)
+    // Brotli parameters: {quality, lgwin, mode}; quality >= 3 enables Large Window lgwin=30 (~1 GiB).
+    const ParamValues brotli_params{3, 30, 0};
+    const Bytes encoded_params = serialize_params(e->info, brotli_params);
     BlockDesc bd;
     bd.raw_size = 1024;
     bd.stages = {{{method_id::brotli, 1}, encoded_params, 1024}};
@@ -593,9 +648,9 @@ TEST(ConformanceCodecs, ForgedZeroDecodeMemoryBrotliLgwin30IsRecomputedAndRefuse
     auto w = ArchiveWriter::create(p, wo);
     ASSERT_TRUE(w);
     const Bytes payload = sample_bytes(1024, 77);
-    const StageSpec st{e->block, {1, 30}};
+    const StageSpec st{e->block, brotli_params};
     auto eb = encode_block(payload, std::span(&st, 1), {});
-    ASSERT_TRUE(eb);
+    ASSERT_TRUE(eb) << eb.error().message;
     eb->decode_memory = 0; // forge zero!
     auto bid = w->add_block(*eb);
     ASSERT_TRUE(bid);
@@ -658,13 +713,18 @@ TEST(ConformanceCodecs, ZstdStrictFrameRejections) {
     {
         ZSTD_CCtx* cc = ZSTD_createCCtx();
         ASSERT_NE(cc, nullptr);
-        ZSTD_inBuffer ib{raw.data(), raw.size(), 0};
-        Bytes buf(ZSTD_compressBound(raw.size()) + 64);
+        Bytes buf(ZSTD_compressBound(raw.size()) + 128);
         ZSTD_outBuffer ob{buf.data(), buf.size(), 0};
-        const std::size_t n = ZSTD_compressStream2(cc, &ob, &ib, ZSTD_e_end);
+        // Feed in two steps without setting pledged source size so the frame header omits FCS.
+        ZSTD_inBuffer ib1{raw.data(), raw.size() / 2, 0};
+        const std::size_t r1 = ZSTD_compressStream2(cc, &ob, &ib1, ZSTD_e_flush);
+        ASSERT_FALSE(ZSTD_isError(r1));
+        ZSTD_inBuffer ib2{raw.data() + raw.size() / 2, raw.size() - raw.size() / 2, 0};
+        const std::size_t r2 = ZSTD_compressStream2(cc, &ob, &ib2, ZSTD_e_end);
         ZSTD_freeCCtx(cc);
-        ASSERT_EQ(n, 0u);
+        ASSERT_EQ(r2, 0u);
         buf.resize(ob.pos);
+        ASSERT_EQ(ZSTD_getFrameContentSize(buf.data(), buf.size()), ZSTD_CONTENTSIZE_UNKNOWN);
         const Status st = e->block->decode(buf, out, def, {});
         ASSERT_FALSE(st);
         EXPECT_EQ(st.error().code, ErrorCode::corrupt);
@@ -674,21 +734,47 @@ TEST(ConformanceCodecs, ZstdStrictFrameRejections) {
 TEST(ConformanceCodecs, BscMismatchedLzpHashRejectedBeforeDecode) {
     const auto* e = Registry::instance().find("bsc");
     ASSERT_TRUE(e && e->block);
-    // Encode a small block with lzp_hash=10, then attempt decode with stored param lzp_hash=0.
-    // The header check must reject the mismatch before libbsc allocates the LZP table.
-    const Bytes raw = sample_bytes(256, 73);
-    ParamValues params_lzp = default_params(e->info);
-    params_lzp[2] = 10; // lzp_hash = 10
-    auto enc = e->block->encode(raw, params_lzp, {});
-    ASSERT_TRUE(enc) << enc.error().message;
+    // Construct a synthetic 28-byte libbsc header claiming lzpHashSize=28 (1 GiB LZP table),
+    // lzpMinLen=32, BWT + QLFC_STATIC, valid Adler-32 header checksum. No bsc_compress runs in
+    // the fast tier; the decoder's header check must reject the mismatch BEFORE calling
+    // bsc_decompress or allocating any LZP table.
+    auto put_le32 = [](Bytes& dst, std::uint32_t v) {
+        dst.push_back(static_cast<std::uint8_t>(v));
+        dst.push_back(static_cast<std::uint8_t>(v >> 8));
+        dst.push_back(static_cast<std::uint8_t>(v >> 16));
+        dst.push_back(static_cast<std::uint8_t>(v >> 24));
+    };
+    auto adler32_bytes = [](ByteSpan s) -> std::uint32_t {
+        std::uint32_t s1 = 1, s2 = 0;
+        for (const std::uint8_t b : s) {
+            s1 = (s1 + b) % 65521u;
+            s2 = (s2 + s1) % 65521u;
+        }
+        return (s2 << 16) | s1;
+    };
+    constexpr std::uint32_t kDataSize = 16;
+    constexpr std::uint32_t kBlockSize = 28; // LIBBSC_HEADER_SIZE
+    constexpr std::uint32_t kMode = (28u << 16) | (32u << 8) | (1u << 5) | 1u;
+    Bytes hdr;
+    hdr.reserve(28);
+    put_le32(hdr, kBlockSize);
+    put_le32(hdr, kDataSize);
+    put_le32(hdr, kMode);
+    put_le32(hdr, 0); // BWT primary index
+    put_le32(hdr, 1); // data Adler-32 (not verified by bsc_block_info)
+    put_le32(hdr, 1); // body Adler-32 (not verified by bsc_block_info)
+    put_le32(hdr, adler32_bytes(hdr));
+    ASSERT_EQ(hdr.size(), 28u);
 
-    ParamValues params_no_lzp = default_params(e->info);
-    params_no_lzp[2] = 0; // lzp_hash = 0
-    Bytes out(raw.size());
-    const Status st = e->block->decode(*enc, out, params_no_lzp, {});
-    ASSERT_FALSE(st);
-    EXPECT_EQ(st.error().code, ErrorCode::corrupt);
-    EXPECT_NE(st.error().message.find("lzp_hash"), std::string::npos) << st.error().message;
+    Bytes out(kDataSize);
+    for (const std::int64_t stored_lzp : {std::int64_t{0}, std::int64_t{16}}) {
+        ParamValues p = default_params(e->info);
+        p[2] = stored_lzp; // lzp_hash < header's 28
+        const Status st = e->block->decode(hdr, out, p, {});
+        ASSERT_FALSE(st) << "stored_lzp=" << stored_lzp;
+        EXPECT_EQ(st.error().code, ErrorCode::corrupt);
+        EXPECT_NE(st.error().message.find("lzp_hash"), std::string::npos) << st.error().message;
+    }
 }
 
 TEST(ConformanceCodecs, ZpaqModelsAndStrictChecks) {
@@ -704,11 +790,60 @@ TEST(ConformanceCodecs, ZpaqModelsAndStrictChecks) {
         ASSERT_TRUE(dec) << "zpaq level " << lvl << ": " << dec.error().message;
         EXPECT_EQ(out, raw);
 
-        // Wrong level parameter must reject the stream as corrupt.
-        const ParamValues wrong_lvl{lvl == 5 ? 1 : lvl + 1};
-        const Status bad = e->block->decode(*enc, out, wrong_lvl, {});
-        ASSERT_FALSE(bad);
+        // Wrong level parameter with a distinct ZPAQL program must reject as corrupt.
+        // Levels 1 and 2 share the same LZ77 decoder HCOMP/PCOMP program (differing only
+        // in encoder search strategy), while {1/2}, 3, 4, and 5 have distinct programs.
+        const std::int64_t other = (lvl <= 2) ? 3 : (lvl == 5 ? 4 : lvl + 1);
+        const Status bad = e->block->decode(*enc, out, ParamValues{other}, {});
+        ASSERT_FALSE(bad) << "lvl=" << lvl << " other=" << other;
         EXPECT_EQ(bad.error().code, ErrorCode::corrupt);
+    }
+
+    // Strict ZPAQ header/segment checks (Appendix 2 B3):
+    // wrong ZPAQ block level byte, non-empty filename, and SHA-1 marker 253.
+    auto enc1 = e->block->encode(raw, ParamValues{1}, {});
+    ASSERT_TRUE(enc1);
+    Bytes out(raw.size());
+    ASSERT_GT(enc1->size(), 24u);
+
+    // (a) Wrong ZPAQ level byte at offset 16 (expected 2 for level 1, patch to 1).
+    {
+        Bytes bad = *enc1;
+        ASSERT_EQ(bad[16], 2u);
+        bad[16] = 1u;
+        const Status st = e->block->decode(bad, out, ParamValues{1}, {});
+        ASSERT_FALSE(st);
+        EXPECT_EQ(st.error().code, ErrorCode::corrupt);
+        EXPECT_NE(st.error().message.find("level"), std::string::npos) << st.error().message;
+    }
+
+    // (b) Non-empty segment filename rejected.
+    {
+        Bytes bad = *enc1;
+        const std::size_t hsize = bad[18] | (std::size_t{bad[19]} << 8);
+        const std::size_t seg_pos = 20 + hsize;
+        ASSERT_LT(seg_pos + 1, bad.size());
+        ASSERT_EQ(bad[seg_pos], 1u);
+        ASSERT_EQ(bad[seg_pos + 1], 0u);
+        bad.insert(bad.begin() + static_cast<std::ptrdiff_t>(seg_pos + 1), static_cast<std::uint8_t>('x'));
+        const Status st = e->block->decode(bad, out, ParamValues{1}, {});
+        ASSERT_FALSE(st);
+        EXPECT_EQ(st.error().code, ErrorCode::corrupt);
+        EXPECT_NE(st.error().message.find("filename"), std::string::npos) << st.error().message;
+    }
+
+    // (c) Segment SHA-1 marker (253 / 0xFD) rejected.
+    {
+        Bytes bad = *enc1;
+        ASSERT_GE(bad.size(), 2u);
+        ASSERT_EQ(bad[bad.size() - 2], 0xFEu);
+        ASSERT_EQ(bad[bad.size() - 1], 0xFFu);
+        bad[bad.size() - 2] = 0xFDu;
+        bad.insert(bad.end() - 1, 20, 0x00u);
+        const Status st = e->block->decode(bad, out, ParamValues{1}, {});
+        ASSERT_FALSE(st);
+        EXPECT_EQ(st.error().code, ErrorCode::corrupt);
+        EXPECT_NE(st.error().message.find("SHA-1"), std::string::npos) << st.error().message;
     }
 }
 
@@ -782,8 +917,11 @@ TEST(ConformanceCodecs, KanziPaddingBitFlipRejected) {
 }
 
 TEST(ConformanceCodecs, BcjArmAndArmThumbMatchLiblzmaAndEmptyLz4AndBitShuffle) {
-    // 1. Cross-check bcj-arm and bcj-armthumb against liblzma independent BCJ converters.
+    // 1. Cross-check bcj-arm and bcj-armthumb against liblzma's .xz filter pipeline
+    //    (encode BCJ+LZMA2 in liblzma, decode LZMA2 alone, compare byte-for-byte).
     const Bytes code = sample_bytes(4096, 404);
+    lzma_options_lzma opt{};
+    lzma_lzma_preset(&opt, 1);
     for (const auto& [key, filter_id] :
          {std::pair{"bcj-arm", LZMA_FILTER_ARM}, std::pair{"bcj-armthumb", LZMA_FILTER_ARMTHUMB}}) {
         const auto* e = Registry::instance().find(key);
@@ -791,15 +929,23 @@ TEST(ConformanceCodecs, BcjArmAndArmThumbMatchLiblzmaAndEmptyLz4AndBitShuffle) {
         auto enc = e->block->encode(code, default_params(e->info), {});
         ASSERT_TRUE(enc) << key;
 
-        // Decode with liblzma independent filter.
-        lzma_filter filters[2] = {{filter_id, nullptr}, {LZMA_VLI_UNKNOWN, nullptr}};
-        Bytes decoded(code.size());
-        std::size_t in_pos = 0, out_pos = 0;
-        const lzma_ret rc = lzma_raw_buffer_decode(filters, nullptr, enc->data(), &in_pos, enc->size(),
-                                                   decoded.data(), &out_pos, decoded.size());
-        ASSERT_EQ(rc, LZMA_OK) << key;
-        EXPECT_EQ(out_pos, code.size()) << key;
-        EXPECT_EQ(decoded, code) << key;
+        lzma_filter enc_f[] = {{filter_id, nullptr}, {LZMA_FILTER_LZMA2, &opt}, {LZMA_VLI_UNKNOWN, nullptr}};
+        lzma_filter dec_f[] = {{LZMA_FILTER_LZMA2, &opt}, {LZMA_VLI_UNKNOWN, nullptr}};
+        Bytes z(code.size() + 4096), xz_filtered(code.size());
+        std::size_t zpos = 0, iz = 0, opos = 0;
+        ASSERT_EQ(lzma_raw_buffer_encode(enc_f, nullptr, code.data(), code.size(), z.data(), &zpos, z.size()),
+                  LZMA_OK)
+            << key;
+        ASSERT_EQ(lzma_raw_buffer_decode(dec_f, nullptr, z.data(), &iz, zpos, xz_filtered.data(), &opos,
+                                         xz_filtered.size()),
+                  LZMA_OK)
+            << key;
+        ASSERT_EQ(opos, code.size()) << key;
+        EXPECT_EQ(*enc, xz_filtered) << key;
+
+        Bytes round(code.size());
+        ASSERT_TRUE(e->block->decode(*enc, round, default_params(e->info), {})) << key;
+        EXPECT_EQ(round, code) << key;
     }
 
     // 2. Empty input for lz4 and multi-group bit-shuffle known-answer round trip.

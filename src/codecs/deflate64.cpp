@@ -17,6 +17,7 @@
 #include <cstring>
 #include <limits>
 #include <new>
+#include <stdexcept>
 #include <vector>
 
 namespace packer::codecs {
@@ -446,7 +447,7 @@ std::vector<std::uint8_t> code_lengths(std::span<const std::uint32_t> freq, unsi
         while (bits > 1 && bl_count[bits] == 0)
             --bits;
         if (bl_count[bits] == 0)
-            break;
+            throw std::logic_error("deflate64: Kraft excess with no splittable code length");
         --bl_count[bits];
         bl_count[bits + 1] += 2;
         --bl_count[max_bits];
@@ -829,6 +830,8 @@ public:
             return out;
         } catch (const std::bad_alloc&) {
             return make_error(ErrorCode::out_of_memory, "deflate64: out of memory");
+        } catch (const std::logic_error& e) {
+            return make_error(ErrorCode::internal, e.what());
         }
     }
 

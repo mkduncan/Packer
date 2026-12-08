@@ -393,11 +393,11 @@ public:
     std::uint64_t decode_memory(const ParamValues&, std::uint64_t) const override { return 4096; }
 };
 
-// ---- XOR delta: byte-wise XOR difference at a fixed stride (records, IEEE-754 floats)
+// ---- XOR delta: byte-wise XOR difference at a fixed distance (records, IEEE-754 floats)
 
 constexpr ParamSpec kXorDeltaParams[] = {
-    {"stride", "Stride", "Bytes between the values that are XORed (the record or element width).", 1, 256, 4,
-     true},
+    {"distance", "Distance", "Bytes between the values that are XORed (the record or element width).", 1, 64,
+     4, true},
 };
 
 class XorDeltaFilter final : public SameSizeFilter {

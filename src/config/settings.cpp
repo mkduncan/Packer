@@ -401,15 +401,22 @@ std::vector<Profile> load_user_profiles(const std::filesystem::path& dir, std::v
         for (const auto& i : r->issues)
             notices.push_back("profile " + file.filename().string() + ": " + i.path + ": " + i.message);
         const std::string key = norm(r->profile.name);
-        if (find_builtin(r->profile.name))
-            notices.push_back("profile " + file.filename().string() + ": name '" + r->profile.name +
+        if (find_builtin(r->profile.name)) {
+            notices.push_back("profile " + file.filename().string() + " ignored: name '" + r->profile.name +
                               "' shadows a built-in profile");
+            continue;
+        }
+        bool duplicate = false;
         for (const auto& [prev_key, prev_file] : seen)
             if (prev_key == key) {
-                notices.push_back("profile " + file.filename().string() + ": duplicate profile name '" +
-                                  r->profile.name + "' (also in " + prev_file + ")");
+                notices.push_back("profile " + file.filename().string() +
+                                  " ignored: duplicate profile name '" + r->profile.name + "' (also in " +
+                                  prev_file + ")");
+                duplicate = true;
                 break;
             }
+        if (duplicate)
+            continue;
         seen.emplace_back(key, file.filename().string());
         r->profile.builtin = false;
         out.push_back(std::move(r->profile));

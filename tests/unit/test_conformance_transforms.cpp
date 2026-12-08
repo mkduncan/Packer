@@ -7,6 +7,7 @@
 #include "codecs/codecs.hpp"
 #include "config/profile.hpp"
 #include "core/hash.hpp"
+#include "core/serialize.hpp"
 #include "engine/create.hpp"
 #include "engine/decompose.hpp"
 #include "engine/extract.hpp"
@@ -90,7 +91,7 @@ Bytes bzip2_encode_level(ByteSpan in, int level) {
     return out;
 }
 
-Bytes zstd_frame_custom(ByteSpan in, int level, int window_log, bool ldm) {
+Bytes zstd_frame_stream(ByteSpan in, int level, int window_log, bool ldm) {
     ZSTD_CCtx* cc = ZSTD_createCCtx();
     EXPECT_NE(cc, nullptr);
     ZSTD_CCtx_setParameter(cc, ZSTD_c_compressionLevel, level);
@@ -98,11 +99,26 @@ Bytes zstd_frame_custom(ByteSpan in, int level, int window_log, bool ldm) {
         ZSTD_CCtx_setParameter(cc, ZSTD_c_windowLog, window_log);
     if (ldm)
         ZSTD_CCtx_setParameter(cc, ZSTD_c_enableLongDistanceMatching, 1);
-    Bytes out(ZSTD_compressBound(in.size()) + 128);
-    const std::size_t n = ZSTD_compress2(cc, out.data(), out.size(), in.data(), in.size());
+    ZSTD_CCtx_setParameter(cc, ZSTD_c_contentSizeFlag, 0);
+    ZSTD_CCtx_setParameter(cc, ZSTD_c_checksumFlag, 0);
+    Bytes out;
+    std::array<std::uint8_t, 65536> buf{};
+    ZSTD_inBuffer ib{in.data(), in.size(), 0};
+    for (;;) {
+        ZSTD_outBuffer ob{buf.data(), buf.size(), 0};
+        ZSTD_inBuffer step = ib;
+        if (step.size - step.pos > (128u << 10))
+            step.size = step.pos + (128u << 10);
+        const ZSTD_EndDirective mode = (step.size == ib.size) ? ZSTD_e_end : ZSTD_e_continue;
+        const std::size_t rem = ZSTD_compressStream2(cc, &ob, &step, mode);
+        ib.pos = step.pos;
+        EXPECT_FALSE(ZSTD_isError(rem));
+        if (ob.pos)
+            out.insert(out.end(), buf.data(), buf.data() + ob.pos);
+        if (mode == ZSTD_e_end && rem == 0)
+            break;
+    }
     ZSTD_freeCCtx(cc);
-    EXPECT_FALSE(ZSTD_isError(n));
-    out.resize(n);
     return out;
 }
 
@@ -293,26 +309,79 @@ TEST(ConformanceTransforms, DeflateRebuildZopfliDeterminismAcrossThreadCounts) {
 }
 
 TEST(ConformanceTransforms, ZstdRebuildLdmWindowCapAndVersionChecksAndExpiredDeadline) {
-    // 1. Zstandard frame with custom window_log=29 + LDM round-trips through zstd-rebuild v2
-    //    without exceeding capped inverse window memory on a 64 KiB frame.
+    // 1a. Streaming frame with bounded custom window_log=12 (4 KiB <= max(8 MiB, 4*size))
+    //     sets f_custom_wlog in params: v3 and v2 inverse accept, v1 inverse rejects.
     {
-        const Bytes plain = make_text(65536, 777);
-        const Bytes frame = zstd_frame_custom(plain, 3, 29, true);
+        const Bytes plain = make_text(200u << 10, 777);
+        const Bytes frame = zstd_frame_stream(plain, 3, 12, false);
         const auto& tf = transforms::zstd_rebuild();
         TransformContext tc;
         tc.max_expansion = 8ull << 20;
         auto fwd = tf.forward(frame, tc);
         ASSERT_TRUE(fwd && *fwd);
+        // Verify params carry the custom window flag (bit 3 = 0x08).
+        ASSERT_GE((*fwd)->params.size(), 3u);
+        EXPECT_NE((*fwd)->params[2] & 0x08u, 0u);
         const std::vector<ByteSpan> spans((*fwd)->parts.begin(), (*fwd)->parts.end());
-        auto back = tf.inverse(spans, (*fwd)->params, frame.size(), {});
-        ASSERT_TRUE(back) << back.error().message;
-        EXPECT_EQ(*back, frame);
 
-        // Version 1 inverse must reject v2 params carrying LDM/custom window_log flags.
+        auto back_v3 = tf.inverse(spans, (*fwd)->params, frame.size(), {});
+        ASSERT_TRUE(back_v3) << back_v3.error().message;
+        EXPECT_EQ(*back_v3, frame);
+
+        TransformContext v2_ctx;
+        v2_ctx.method_version = 2;
+        auto back_v2 = tf.inverse(spans, (*fwd)->params, frame.size(), v2_ctx);
+        ASSERT_TRUE(back_v2) << back_v2.error().message;
+        EXPECT_EQ(*back_v2, frame);
+
+        // Version 1 inverse must reject v2/v3 params carrying custom window_log flags.
         TransformContext v1_ctx;
         v1_ctx.method_version = 1;
         auto v1_res = tf.inverse(spans, (*fwd)->params, frame.size(), v1_ctx);
         ASSERT_FALSE(v1_res);
+        EXPECT_EQ(v1_res.error().code, ErrorCode::corrupt);
+    }
+
+    // 1b. D-01 compatibility + v3 cap: streaming frame with window_log=24 (16 MiB) on 200 KiB
+    //     data exceeds max(8 MiB, 4 * 200 KiB). v3 forward declines it and v3 inverse refuses
+    //     it with limit_exceeded, while v2 inverse MUST still accept and reproduce it bit-exactly
+    //     so archives written by 0.2.0 and 0.2.1 remain readable.
+    {
+        const Bytes plain = make_text(200u << 10, 778);
+        const Bytes frame = zstd_frame_stream(plain, 3, 24, false);
+        const auto& tf = transforms::zstd_rebuild();
+        TransformContext tc;
+        tc.max_expansion = 8ull << 20;
+        auto fwd = tf.forward(frame, tc);
+        ASSERT_TRUE(fwd);
+        EXPECT_FALSE(*fwd) << "v3 forward must decline custom window exceeding max(8 MiB, 4*size)";
+
+        // Build the exact v2/v3 frame table for this stream:
+        // count=1, level=3, flags=f_custom_wlog (0x08), window_log=24, data_size, gap=0, length.
+        Writer w;
+        w.varint(1);
+        w.u8(3);
+        w.u8(0x08u);
+        w.u8(24);
+        w.varint(plain.size());
+        w.varint(0);
+        w.varint(frame.size());
+        const Bytes params = w.take();
+        const Bytes empty_residual;
+        const std::array<ByteSpan, 2> parts{ByteSpan(empty_residual), ByteSpan(plain)};
+
+        TransformContext v2_ctx;
+        v2_ctx.method_version = 2;
+        auto v2_res = tf.inverse(parts, params, frame.size(), v2_ctx);
+        ASSERT_TRUE(v2_res) << "v2 inverse must remain compatible with 0.2.0/0.2.1 archives: "
+                            << v2_res.error().message;
+        EXPECT_EQ(*v2_res, frame);
+
+        TransformContext v3_ctx;
+        v3_ctx.method_version = 3;
+        auto v3_res = tf.inverse(parts, params, frame.size(), v3_ctx);
+        ASSERT_FALSE(v3_res);
+        EXPECT_EQ(v3_res.error().code, ErrorCode::limit_exceeded);
     }
 
     // 2. Expired deadline causes rebuilders to decline cleanly without error.
@@ -329,11 +398,8 @@ TEST(ConformanceTransforms, ZstdRebuildLdmWindowCapAndVersionChecksAndExpiredDea
     // 3. bcj2-x86 inverse returns limit_exceeded when declared size exceeds 256 MiB ceiling.
     {
         const auto& bcj2 = transforms::bcj2_x86();
-        Bytes params;
-        for (int i = 0; i < 4; ++i)
-            put_le32(params, 0);
         const std::vector<ByteSpan> parts(4);
-        auto r = bcj2.inverse(parts, params, (256ull << 20) + 1, {});
+        auto r = bcj2.inverse(parts, {}, (256ull << 20) + 1, {});
         ASSERT_FALSE(r);
         EXPECT_EQ(r.error().code, ErrorCode::limit_exceeded);
     }

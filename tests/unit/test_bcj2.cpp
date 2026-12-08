@@ -131,7 +131,12 @@ TEST(Bcj2, InverseRejectsMalformedInput) {
     EXPECT_TRUE(fails({good[0], good[1], good[2], good[3], good[3]}, in.size()));
     const Bytes params{1};
     EXPECT_TRUE(fails(good, in.size(), params));
-    EXPECT_TRUE(fails(good, 512ull << 20));
+    {
+        auto r = inverse(good, 512ull << 20);
+        EXPECT_FALSE(r);
+        if (!r)
+            EXPECT_EQ(r.error().code, ErrorCode::limit_exceeded);
+    }
     // Stream sizes: CALL or JUMP not a multiple of 4, sizes not adding up,
     // range-coder stream too short, unused bytes after the CALL, JUMP, or RC
     // stream (extra MAIN bytes are data).

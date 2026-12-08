@@ -57,7 +57,9 @@ struct ZstdParams {
     bool operator==(const ZstdParams&) const = default;
 };
 
-bool valid_params(const ZstdParams& p, std::uint16_t method_version = 2) {
+bool valid_params(const ZstdParams& p, std::uint16_t method_version = 3) {
+    if (method_version == 0 || method_version > 3)
+        return false;
     const std::uint8_t mask = method_version == 1 ? f_known_v1_mask : f_known_v2_mask;
     if (p.level < 1 || p.level > 22 || (p.flags & ~mask) != 0)
         return false;
@@ -210,7 +212,13 @@ bool custom_window_within_limit(const ZstdParams& p, std::uint64_t ulen) {
     return win <= cap;
 }
 
-std::uint64_t frame_win_cost(const ZstdParams& p, std::uint64_t ulen) {
+std::uint64_t frame_win_cost(const ZstdParams& p, std::uint64_t ulen, std::uint16_t ver = 3) {
+    if (ver <= 2) {
+        // Method versions 1 and 2 (0.2.0 / 0.2.1) capped the accounted window at 2^27
+        // without clamping pledged frames or rejecting custom windows above 4x frame size.
+        return std::uint64_t{1} << (p.window_log ? std::min<std::uint8_t>(p.window_log, 27)
+                                                 : (p.level >= 20 ? 25u : 23u));
+    }
     const std::uint64_t raw_win = std::uint64_t{1} << (p.window_log ? std::min<std::uint8_t>(p.window_log, 29)
                                                                     : (p.level >= 20 ? 25u : 23u));
     // Pledged frames clamp zstd's working window to the frame size.
@@ -373,7 +381,7 @@ public:
         static const MethodInfo i = [] {
             MethodInfo m;
             m.id = method_id::zstd_rebuild;
-            m.version = 2;
+            m.version = 3;
             m.kind = MethodKind::transform;
             m.key = "zstd-rebuild";
             m.display_name = "Zstandard reconstruction (zstd " ZSTD_VERSION_STRING ")";
@@ -460,7 +468,9 @@ public:
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
         std::uint64_t rp = 0, dp = 0, total_win = 0;
         const std::uint64_t max_total_win = zstd_window_budget(data.size());
-        const std::uint16_t ver = ctx.method_version == 0 ? 2 : ctx.method_version;
+        const std::uint16_t ver = ctx.method_version == 0 ? 3 : ctx.method_version;
+        if (ver > 3)
+            return make_error(ErrorCode::unsupported, "zstd-rebuild: unsupported method version");
         for (std::uint64_t i = 0; i < count; ++i) {
             if (ctx.stop.stop_requested())
                 return make_error(ErrorCode::cancelled, "cancelled");
@@ -476,16 +486,14 @@ public:
             const ZstdParams p{level, flags, wlog};
             if (!valid_params(p, ver))
                 return corrupt("invalid zstd parameters");
-            if (ver >= 2) {
-                if (!custom_window_within_limit(p, ulen))
-                    return make_error(ErrorCode::limit_exceeded,
-                                      "zstd-rebuild: custom window exceeds the frame size limit");
-                const std::uint64_t win_cost = frame_win_cost(p, ulen);
-                if (win_cost > max_total_win - total_win)
-                    return make_error(ErrorCode::limit_exceeded,
-                                      "zstd-rebuild: cumulative zstd window budget exceeded");
-                total_win += win_cost;
-            }
+            if (ver >= 3 && !custom_window_within_limit(p, ulen))
+                return make_error(ErrorCode::limit_exceeded,
+                                  "zstd-rebuild: custom window exceeds the frame size limit");
+            const std::uint64_t win_cost = frame_win_cost(p, ulen, ver);
+            if (win_cost > max_total_win - total_win)
+                return make_error(ErrorCode::limit_exceeded,
+                                  "zstd-rebuild: cumulative zstd window budget exceeded");
+            total_win += win_cost;
             if (gap > residual.size() - rp)
                 return corrupt("residual gap out of range");
             if (ulen > data.size() - dp)

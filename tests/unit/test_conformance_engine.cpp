@@ -160,7 +160,8 @@ TEST(ConformanceEngine, UntestedObjectivesSoftTimeBudgetAndConcurrentDeterminism
 }
 
 TEST(ConformanceEngine, DuplicateAndShadowProfileNoticesAndBitShuffleEndianSwapFilters) {
-    // 1. User profiles shadowing a built-in name or duplicating another user file produce notices.
+    // 1. User profiles shadowing a built-in name or duplicating another user file are skipped
+    //    deterministically (first sorted filename kept) with notices naming the files.
     {
         TempDir t;
         const stdfs::path prof_dir = t.path() / "profiles";
@@ -168,18 +169,37 @@ TEST(ConformanceEngine, DuplicateAndShadowProfileNoticesAndBitShuffleEndianSwapF
         config::Profile shadow = *config::find_builtin("Balanced");
         shadow.builtin = false;
         write_file(prof_dir / "shadow.json", as_bytes(config::profile_to_json(shadow)));
-        config::Profile dup = shadow;
-        dup.name = "MyCustom";
-        write_file(prof_dir / "dup1.json", as_bytes(config::profile_to_json(dup)));
-        write_file(prof_dir / "dup2.json", as_bytes(config::profile_to_json(dup)));
+        config::Profile dup1 = shadow;
+        dup1.name = "MyCustom";
+        dup1.solid.block_mib = 2;
+        write_file(prof_dir / "dup1.json", as_bytes(config::profile_to_json(dup1)));
+        config::Profile dup2 = dup1;
+        dup2.solid.block_mib = 7;
+        write_file(prof_dir / "dup2.json", as_bytes(config::profile_to_json(dup2)));
 
         std::vector<std::string> notices;
         const auto loaded = config::load_user_profiles(t.path(), notices);
-        EXPECT_FALSE(notices.empty());
-        std::size_t my_custom_count = 0;
-        for (const auto& p : loaded)
-            if (p.name == "MyCustom")
+        EXPECT_GE(notices.size(), 2u);
+        bool saw_shadow = false, saw_dup = false;
+        for (const auto& n : notices) {
+            if (n.find("shadow.json") != std::string::npos &&
+                n.find("shadows a built-in") != std::string::npos)
+                saw_shadow = true;
+            if (n.find("dup2.json") != std::string::npos && n.find("dup1.json") != std::string::npos)
+                saw_dup = true;
+        }
+        EXPECT_TRUE(saw_shadow);
+        EXPECT_TRUE(saw_dup);
+        std::size_t balanced_count = 0, my_custom_count = 0;
+        for (const auto& p : loaded) {
+            if (p.name == "Balanced")
+                ++balanced_count;
+            if (p.name == "MyCustom") {
                 ++my_custom_count;
+                EXPECT_EQ(p.solid.block_mib, 2u); // first sorted file (dup1.json) wins
+            }
+        }
+        EXPECT_EQ(balanced_count, 0u);
         EXPECT_EQ(my_custom_count, 1u);
     }
 
@@ -399,7 +419,7 @@ TEST(ConformanceIdentify, Legacy8BitTextBaseFormatArrowParquetHintsAndSignatureL
     {
         const Bytes opaque(64, 0xA5);
         for (const auto& [ext, expected_fmt] :
-             {std::pair{"frame.dpx", "dpx"}, std::pair{"clip.au", "au"}, std::pair{"track.dts", "dts"}}) {
+             {std::pair{"frame.dpx", "dpx"}, std::pair{"clip.au", "sun-au"}, std::pair{"track.dts", "dts"}}) {
             const auto c = analysis::classify(opaque, opaque.size(), ext);
             EXPECT_EQ(c.format, expected_fmt) << ext;
         }

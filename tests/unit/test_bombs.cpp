@@ -274,7 +274,8 @@ TEST(Bombs, StreamsKeptAsTheyAreUseTheDeflateBudget) {
     auto f = transforms::deflate_rebuild().forward(in, ctx);
     ASSERT_TRUE(f) << f.error().message;
     ASSERT_TRUE(*f);
-    EXPECT_NE((*f)->note.find("; 3 streams not reproducible by zlib 1.3.1 kept as is"), std::string::npos)
+    EXPECT_NE((*f)->note.find("; 3 streams not reproducible by the pinned DEFLATE encoders kept as is"),
+              std::string::npos)
         << (*f)->note;
 }
 

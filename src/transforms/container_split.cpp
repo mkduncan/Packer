@@ -353,6 +353,8 @@ std::optional<ContainerLayout> zip_layout(ByteSpan in) {
     if (has_lzma)
         l.skeleton_transforms.push_back("lzma-rebuild");
     l.pieces = sort_disjoint(std::move(l.pieces));
+    if (l.pieces.empty() && l.skeleton_transforms.empty())
+        return std::nullopt;
     return l;
 }
 
@@ -551,6 +553,8 @@ std::optional<ContainerLayout> iso_layout(ByteSpan in) {
         }
     }
     l.pieces = sort_disjoint(std::move(l.pieces));
+    if (l.pieces.empty() && l.skeleton_transforms.empty())
+        return std::nullopt;
     return l;
 }
 
@@ -584,6 +588,8 @@ std::optional<ContainerLayout> pak_layout(ByteSpan in) {
             l.pieces.push_back({f_off, f_len});
     }
     l.pieces = sort_disjoint(std::move(l.pieces));
+    if (l.pieces.empty() && l.skeleton_transforms.empty())
+        return std::nullopt;
     return l;
 }
 
@@ -617,6 +623,8 @@ std::optional<ContainerLayout> wad_layout(ByteSpan in) {
             l.pieces.push_back({f_off, f_len});
     }
     l.pieces = sort_disjoint(std::move(l.pieces));
+    if (l.pieces.empty() && l.skeleton_transforms.empty())
+        return std::nullopt;
     return l;
 }
 
@@ -697,6 +705,8 @@ std::optional<ContainerLayout> pck_layout(ByteSpan in) {
             return std::nullopt;
     }
     l.pieces = sort_disjoint(std::move(l.pieces));
+    if (l.pieces.empty() && l.skeleton_transforms.empty())
+        return std::nullopt;
     return l;
 }
 
