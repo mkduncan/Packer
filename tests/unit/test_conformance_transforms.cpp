@@ -667,13 +667,16 @@ TEST(ConformanceTransforms, RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases) 
     // 3. Godot .pck v1/v2/v3 OOB dir_start guard, relative file_base wrap, encrypted rejection,
     //    and valid v1/v2/v3 round-trips (P1-07 / App 4 B3-B4 / D-11).
     {
-        // 3a. v3 dir_offset = 0xFFFFFFFFFFFFFFFCULL triggers the `dir_start > in.size() - 4` guard!
-        Bytes evil_v3(120, 0);
-        std::memcpy(evil_v3.data(), "GDPC", 4);
-        evil_v3[4] = 3; // pack_ver = 3
-        for (int i = 0; i < 8; ++i)
-            evil_v3[32 + i] = static_cast<std::uint8_t>((0xFFFFFFFFFFFFFFFCull) >> (8 * i));
-        EXPECT_FALSE(transforms::container_layout(evil_v3));
+        // 3a. v3 OOB dir_offset (both wrap-around -4 and unmapped +16 TiB) triggers the
+        //     `dir_start > in.size() - 4` guard!
+        for (const std::uint64_t bad_dir : {0xFFFFFFFFFFFFFFFCull, 0x0000100000000000ull}) {
+            Bytes evil_v3(120, 0);
+            std::memcpy(evil_v3.data(), "GDPC", 4);
+            evil_v3[4] = 3; // pack_ver = 3
+            for (int i = 0; i < 8; ++i)
+                evil_v3[32 + i] = static_cast<std::uint8_t>(bad_dir >> (8 * i));
+            EXPECT_FALSE(transforms::container_layout(evil_v3));
+        }
 
         // 3b. v2 with flags=2 (PACK_REL_FILEBASE) and wrapping file_base = 0xFFFFFFFFFFFFFFF0ULL.
         Bytes evil_v2{'G', 'D', 'P', 'C'};
