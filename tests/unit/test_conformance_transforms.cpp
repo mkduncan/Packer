@@ -740,7 +740,9 @@ TEST(ConformanceTransforms, RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases) 
 
         // Prefixed ZIP (SFX): 256-byte stub + valid stored ZIP -> pieces found with exact offset.
         const Bytes good_z = make_zip_entry("s.bin", payload, payload, 0);
-        Bytes sfx(256, 0x90);
+        Bytes sfx;
+        sfx.reserve(256 + good_z.size());
+        sfx.resize(256, 0x90);
         sfx.insert(sfx.end(), good_z.begin(), good_z.end());
         const auto sfx_lay = transforms::container_layout(sfx);
         ASSERT_TRUE(sfx_lay);
