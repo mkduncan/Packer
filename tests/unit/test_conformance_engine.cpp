@@ -251,7 +251,7 @@ TEST(ConformanceEngine, DuplicateAndShadowProfileNoticesAndBitShuffleEndianSwapF
             // 32-bit values with 28 fixed bits and 4 random bits scattered across bytes 0..3
             // so byte-level LZ77 cannot compress them well, while bit-shuffle packs 28 constant
             // bit planes into solid runs of 0x00 / 0xFF!
-            const std::uint32_t r = rng();
+            const std::uint32_t r = static_cast<std::uint32_t>(rng());
             const std::uint32_t v = 0x3F800000u | ((r & 1u) << 0) | (((r >> 1) & 1u) << 8) |
                                     (((r >> 2) & 1u) << 16) | (((r >> 3) & 1u) << 24);
             bit_data[i] = static_cast<std::uint8_t>(v);
@@ -603,8 +603,9 @@ TEST(ConformanceEngine, PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs)
     // must restore xattrs BEFORE chmod removes owner write permission.
     const stdfs::path ro_file = in / "sub" / "readonly.txt";
     write_file(ro_file, make_text(512, 9));
-    if (xattr_supported)
+    if (xattr_supported) {
         EXPECT_EQ(lsetxattr(ro_file.c_str(), "user.packer_ro", xval.data(), xval.size(), 0), 0);
+    }
     EXPECT_EQ(chmod(ro_file.c_str(), 0444), 0);
 #endif
 

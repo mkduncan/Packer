@@ -33,7 +33,13 @@ public:
     void svarint(std::int64_t v) {
         varint((static_cast<std::uint64_t>(v) << 1) ^ static_cast<std::uint64_t>(v >> 63));
     }
-    void raw(ByteSpan b) { buf_.insert(buf_.end(), b.begin(), b.end()); }
+    void raw(ByteSpan b) {
+        if (b.empty())
+            return;
+        const std::size_t old = buf_.size();
+        buf_.resize(old + b.size());
+        std::memcpy(buf_.data() + old, b.data(), b.size());
+    }
     void bytes(ByteSpan b) {
         varint(b.size());
         raw(b);
