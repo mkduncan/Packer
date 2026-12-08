@@ -27,8 +27,10 @@ else()
   target_compile_options(packer_project_options INTERFACE
     -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -Wno-missing-field-initializers
     -fstack-protector-strong
-    $<$<STREQUAL:${CMAKE_SYSTEM_NAME},Linux>:-D_FORTIFY_SOURCE=3>
-    $<$<BOOL:${APPLE}>:-D_FORTIFY_SOURCE=2>
+    $<$<AND:$<STREQUAL:${CMAKE_SYSTEM_NAME},Linux>,$<NOT:$<CONFIG:Debug>>>:-U_FORTIFY_SOURCE>
+    $<$<AND:$<STREQUAL:${CMAKE_SYSTEM_NAME},Linux>,$<NOT:$<CONFIG:Debug>>>:-D_FORTIFY_SOURCE=3>
+    $<$<AND:$<BOOL:${APPLE}>,$<NOT:$<CONFIG:Debug>>>:-U_FORTIFY_SOURCE>
+    $<$<AND:$<BOOL:${APPLE}>,$<NOT:$<CONFIG:Debug>>>:-D_FORTIFY_SOURCE=2>
     $<$<BOOL:${PACKER_WARNINGS_AS_ERRORS}>:-Werror>)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(packer_project_options INTERFACE -Wl,-z,relro,-z,now,-z,noexecstack)

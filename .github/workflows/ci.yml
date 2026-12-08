@@ -108,17 +108,20 @@ jobs:
         with:
           name: fuzz-replay-artifacts
           path: fuzz-artifacts/
+          retention-days: 14
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.preset == 'win-release'
         with:
           name: metrics-win-release
           path: build/metrics-win-release.json
+          retention-days: 14
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.package
         with:
           name: packer-windows-x64
+          retention-days: 14
           path: |
             dist/*.zip
             dist/*.zip.sha256
@@ -134,11 +137,17 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - name: build win-release and win-msvc-release
+      - name: build win-release and win-msvc-release CLI targets
         shell: pwsh
         run: |
-          ./scripts/build.ps1 -Preset win-release -Tier none
-          ./scripts/build.ps1 -Preset win-msvc-release -Tier none
+          & cmd /c "scripts\msvc-env.cmd cmake --preset win-release -DPACKER_BUILD_GUI=OFF -DPACKER_BUILD_TESTS=OFF"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_cli"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cmd /c "scripts\msvc-env.cmd cmake --preset win-msvc-release -DPACKER_BUILD_GUI=OFF -DPACKER_BUILD_TESTS=OFF"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-msvc-release --target packer_cli"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: verify byte-identical deterministic archives across clang-cl and MSVC
         shell: pwsh
         run: >
@@ -175,6 +184,7 @@ jobs:
         if: always()
         with:
           name: win-coverage-report
+          retention-days: 14
           path: |
             build/coverage.txt
             build/metrics-win-coverage.json
@@ -205,6 +215,7 @@ jobs:
         with:
           name: metrics-${{ matrix.preset }}
           path: build/metrics-${{ matrix.preset }}.json
+          retention-days: 14
           if-no-files-found: ignore
 
   linux-musl-static:
@@ -240,13 +251,28 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
       - name: Configure, build, and test (${{ matrix.preset }})
         env:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           TSAN_OPTIONS: halt_on_error=1
-        run: cmake --preset ${{ matrix.preset }} && cmake --build --preset ${{ matrix.preset }} && ctest --preset ${{ matrix.preset }}-full
+        run: cmake --preset ${{ matrix.preset }} -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 && cmake --build --preset ${{ matrix.preset }} && ctest --preset ${{ matrix.preset }}-full
+
+  linux-clang:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libstdc++-14-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - run: cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 && cmake --build --preset linux-clang && ctest --preset linux-clang-full
+      - run: bash scripts/verify-hardening.sh build/linux-clang
 
   clang-tidy:
     runs-on: ubuntu-24.04
@@ -259,12 +285,12 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang clang-tidy pkg-config
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 clang-tidy-19 libstdc++-14-dev pkg-config
       - name: Configure compile_commands.json and run clang-tidy on src/
         run: |
-          cmake --preset linux-clang -DPACKER_BUILD_GUI=OFF -DPACKER_BUILD_TESTS=OFF
+          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=OFF -DPACKER_BUILD_TESTS=OFF
           cmake --build --preset linux-clang --target packer_engine packer_cli
-          find src -maxdepth 3 -name '*.cpp' ! -path 'src/gui/*' -print0 | xargs -0 -n 4 -P 4 clang-tidy -p build/linux-clang --quiet
+          find src -maxdepth 3 -name '*.cpp' ! -path 'src/gui/*' -print0 | xargs -0 -n 4 -P 4 clang-tidy-19 -p build/linux-clang --quiet
 
   macos:
     runs-on: macos-15
