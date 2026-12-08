@@ -1,0 +1,83 @@
+# Verification Log
+
+Authoritative record of owner decisions, permissions, outward-facing actions,
+release audits, and local verification runs for Packer while GitHub Actions CI
+is disabled (`actions/permissions` `"enabled": false`).
+
+Every run recorded here executes on a **clean, committed working tree** with
+its full output saved under `build/logs/`. No row in
+[CONFORMANCE.md](CONFORMANCE.md) may move to `verified` without a recorded run
+here on a commit containing the change (plus a scratch-worktree revert check
+for defect fixes).
+
+---
+
+## Host Environment
+
+- **Machine:** Honor MagicBook laptop — 11th Gen Intel Core i5-1135G7 @ 2.40 GHz
+  (4 cores / 8 logical processors), 16 GiB RAM, Windows 10 22H2 (x64).
+- **Windows toolchains:** Visual Studio 2026 (`MSVC 19.51.36263.0`,
+  `clang-cl 22.1.3`, `lld-link`, `llvm-lib`, `llvm-nm`, `clang-format 22.1.3`,
+  `clang-tidy`), CMake `4.4.4`, Ninja.
+- **Linux environment:** WSL2 Ubuntu (`g++ 15.2.0`, `readelf`).
+- **Safeguards:** Parallelism capped (`cmake --build -j 4`, `ctest -j 2` for
+  heavy suites, 1 fuzzer process at a time); local commit before long runs;
+  `bsc` workloads run last and alone on a clean committed tree due to the
+  2026-12-06 hardware/kernel crashes (`D-0090`). Timing figures on this laptop
+  are provisional.
+
+---
+
+## Owner decisions (delegated)
+
+On 2026-12-07 (22:26 EST), the owner delegated every pending decision from the
+second-pass review to the engineering session, subject to all prompt rules (no
+weakened tests, floors, or specifications; no claim without a recorded run;
+GitHub Actions remains disabled).
+
+| # | Topic | Chosen option | Rationale |
+|---|---|---|---|
+| 1 | `main` state (`N-1`) | **1B — Fix forward on `fix/0.2.2-verified` from `83445fe`**; merge to `main` only after the full test suite passes on the exact merged commit and is recorded here. | Owner permission covers end-of-session merge/push once verified rather than intermediate pushes to `main`; fixing forward avoids revert/un-revert churn while keeping `main` unmerged until green. If any check fails, work stays on `fix/0.2.2-verified`. |
+| 1P | Branch protection on `main` | **1P-B — Defer branch protection while Actions is disabled** (do not add rules requiring status checks). | Requiring CI status checks while Actions is disabled is explicitly forbidden and would block merges; protection can be enabled when CI is re-enabled. |
+| 2 | `v0.2.1` public release notes (`N-2`) | **2A — Replace the false `"fixed on main"` claim** with accurate wording (`"fixes are in progress and not yet verified in a released build"` and note cross-platform `deflate-rebuild` scope). | Removes an unproven public claim immediately under owner permission #4 without touching any tag or asset. |
+| 3 | `xor-delta` key & range (`D-5`/`D-09`, Rule 13) | **3A — Restore method version 1 to key `"distance"`, range `1..64`**, matching `v0.2.0`/`v0.2.1` released code and updating `docs/format/methods.md` and unit tests to match. | Under Rule 13, released archives (`v0.2.0`/`v0.2.1`) define method version 1. Keeping version 1 at `distance` `1..64` preserves full backward/forward compatibility with `v0.2.0`/`v0.2.1` readers and user profiles; the optimizer only proposes 4, 8, and 16. |
+| 4a | Host identity under `--deterministic` (`A1-04`, `D-0088`/`D-0090`) | **4a-A — Keep `--deterministic` omitting timestamps and host identity** (`uid`, `gid`, `owner`, `group`, `security_descriptor`, `xattrs`) and keep `derive_uuid` omitting file content bytes, with exact inputs documented in `docs/format/format-v1.md`. | Guarantees byte-identical archives across different machines and user accounts without format changes (all omitted metadata records are optional). |
+| 4b | GUI exposure of read limits (`P2-10`) | **4b-A — Expose `max_index_raw`, `max_chunk_references`, and `max_kdf_memory` in the GUI** alongside `max_block_memory`, with GUI model tests. | Brings GUI into exact parity with CLI (`--index-limit`, `--chunk-ref-limit`, `--kdf-memory-limit`) and `docs/format/format-v1.md`. |
+| 4c | Duplicate user profiles (`load_user_profiles`) | **4c-A — Skip duplicate user profiles after the first** (deterministic by sorted filename) with a notice naming both files, and skip user profiles shadowing a built-in name with a notice. | Enforces `docs/profiles.md`'s unique-name invariant cleanly without weakening `DuplicateAndShadowProfileNoticesAndBitShuffleEndianSwapFilters`. |
+| 5 | Previous session's 4 repo settings changes | **5A — Accept after the fact:** `allow_squash_merge=false`, `allow_rebase_merge=false`, `delete_branch_on_merge=true`, `private-vulnerability-reporting=enabled` (with `actions/permissions` remaining `enabled=false`). | Aligns with Rule 8 (no squash/rebase) and `SECURITY.md` (private vulnerability reporting) at zero cost. |
+
+---
+
+## Recorded Permissions & Outward-Facing Actions
+
+| Date (EST) | Action | Permission basis | Target / Commit / Verification |
+|---|---|---|---|
+| 2026-12-07 22:26 | End-of-session conditional permissions granted: merge verified branch into `main`, push `main` (ff/merge), delete merged branch, edit existing release notes to remove/correct false claims, tag/release only if all release criteria hold; Actions strictly forbidden | Explicit owner chat message (2026-12-07 22:26 EST) | Recorded prior to any outward-facing action; `actions/permissions` verified `{"enabled":false}` |
+| 2026-12-07 22:27 | Edited `v0.2.1` GitHub Release notes (`N-2`): replaced `"On Linux, v0.2.1 had a deterministic-output defect in POSIX UID/GID name lookup and deflate-rebuild multi-threaded Zopfli budgeting; both are fixed on main after v0.2.1."` with `"v0.2.1 has known deterministic-output defects (POSIX UID/GID name lookup on Linux and cross-platform deflate-rebuild multi-threaded Zopfli budgeting); fixes are in progress and not yet verified in a released build."` | Owner permission #4 (2026-12-07 22:26 EST) | Tag `v0.2.1` (`d144a93`), assets untouched; `actions/permissions` verified `{"enabled":false}` |
+| 2026-12-07 22:26 | Accepted 4 repository settings changed previously (`allow_squash_merge=false`, `allow_rebase_merge=false`, `delete_branch_on_merge=true`, `private-vulnerability-reporting=enabled`) | Delegated Decision 5A (2026-12-07 22:26 EST) | Verified via `gh api repos/mkduncan/Packer` and `private-vulnerability-reporting`; no additional mutation required |
+
+---
+
+## Published Release Audits
+
+### `v0.2.1` Asset & Run Audit (2026-12-07)
+
+- **SHA-256 verification (static hash check, no binaries executed):** Downloaded all `v0.2.1` release assets via `gh release download v0.2.1` and verified all 7 entries in `SHA256SUMS.txt` plus all 3 per-artifact `.sha256` files (0 mismatches):
+  - `THIRD_PARTY_NOTICES.txt`: `9bdccb96f322c278dbde89af7ebfcbeca6fa5e45272fbd104df802213dc4f04e`
+  - `packer-0.2.1-linux-x64-static.tar.gz`: `49f25f69b29f3cd11f2486a1fc66a9ed5a9779394844449f6fdb0a3423fd338e`
+  - `packer-0.2.1-linux-x64.tar.gz`: `24fbb7e2519310d6172de8038df987e3f8f85a09b34e4d29fee25199228775ee`
+  - `packer-0.2.1-windows-x64.zip`: `e47c7262960a0598a8f37eae2e92fdc41f5f05df6bb80334ab136d786e1b1564`
+  - `sbom-linux-x64-static.spdx.json`: `6a76dbc0d8c93fac59ef603da3f0b73ff5e52d855c88feed2ce8f9e27b49baf6`
+  - `sbom-linux-x64.spdx.json`: `31431a96362c49e321693592bb9b63b2b27a6826bcc67d5f50a98e6c29a23060`
+  - `sbom-windows-x64.spdx.json`: `c5bb56ca2113b7bc6e0c35b46471f01a387dd9843d609d93fdfd78300148350f`
+- **Historical cancelled CI runs (read-only GitHub API query):**
+  - Run `47728572396` (`d144a93`, event `push`, actor `mkduncan`): created `2026-12-07T01:22:07Z` (duplicate tag-push trigger alongside `47728536409`), cancelled 41 s later at `01:22:48Z`.
+  - Run `47728536409` (`d144a93`, `main` push): `linux (linux-gui)` failed at `01:33:21Z` (`full.Stress.ConcurrentJobsOnManyThreadsAgreeWithOneThread`); `windows (win-asan, full)` and `windows (win-release, full)` were cancelled at `01:53:10Z` and `01:53:22Z` (~31 min elapsed, after `win-coverage` finished at `01:51:08Z`).
+
+---
+
+## Verification Runs
+
+| Date (EST) | Commit | Scope / Command | Toolchain | Duration | Passed / Failed / Skipped | Failures / Notes | Log |
+|---|---|---|---|---|---|---|---|
+| *(runs recorded below as executed on clean committed trees)* | | | | | | | |
