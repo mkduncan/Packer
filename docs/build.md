@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Windows x64 (Tier 1) | clang-cl, lld-link, llvm-lib (shipped executables, `win-release`) | 18 (first with `-fcomplex-arithmetic`); verified with 22.1.3 (VS-bundled) | verified; ThinLTO (D-0070); also UBSan (`win-clangcl-ubsan`) and coverage |
 | Windows x64 (Tier 1) | MSVC cl.exe and link.exe (`win-msvc-release`; AddressSanitizer, fuzzing, `/analyze`) | 19.40 (VS 2022 17.10); verified with 19.51 (VS 2026 18.11) | verified |
-| Linux x86-64 (Tier 2) | GCC / Clang / musl-gcc | GCC 13 / Clang 17; Ubuntu 24.04 (GCC 14 / glibc 2.39) and musl static-PIE (`linux-musl-static`) | built and tested in CI (Ubuntu 24.04, GCC 14: `linux-static-core`, `linux-gui`, `scripts/verify-static.sh`; plus `linux-musl-static` with `scripts/verify-hardening.sh`, `linux-asan-ubsan`, `linux-tsan`); interactive desktop sessions and `linux-clang` untested (L-001) |
+| Linux x86-64 (Tier 2) | GCC / Clang / musl-gcc | GCC 13 / Clang 17; Ubuntu 24.04 (GCC 14) / Ubuntu 26.04 (GCC 15.2.0) | `linux-static-core` and `linux-gui` passed Ubuntu 24.04 GCC 14 CI at `0.2.1` (`d144a93` / `3181f16`); `linux-static-core` verified locally on Ubuntu 26.04 GCC 15.2.0 ([VERIFICATION.md](VERIFICATION.md)). `linux-musl-static` (`scripts/verify-hardening.sh`), `linux-asan-ubsan`, `linux-tsan`, `linux-clang`, and interactive desktop sessions await toolchain / CI verification (L-001) |
 | macOS (Tier 3) | Apple Clang | Xcode 15, deployment target 12.0 | CLI/engine macOS portability fixes implemented (`macos-release`), awaiting macOS CI verification; GUI out of scope (L-002) |
 
 Required tools: CMake 3.28+, Ninja, Git. No preinstalled compression program
@@ -48,7 +48,7 @@ scripts\msvc-env.cmd pwsh -NoProfile -File scripts/verify-static.ps1 -BuildDir b
 | `win-coverage` | clang-cl source-based coverage (Debug, GUI included) |
 | `win-analyze` | MSVC code analysis (`/analyze`) of first-party code |
 | `linux-static-core`, `linux-gui` | Tier 2: static CLI/engine and desktop GUI (built and tested in Ubuntu 24.04 CI with GCC 14; L-001) |
-| `linux-musl-static` | Tier 2: zero-glibc `-static-pie` CLI/engine built with musl (`scripts/verify-hardening.sh`) |
+| `linux-musl-static` | Tier 2: zero-glibc `-static-pie` CLI/engine preset for musl (`scripts/verify-hardening.sh`; defined in tree, not yet built/verified) |
 | `linux-asan-ubsan` | Tier 2: Linux Clang AddressSanitizer + UndefinedBehaviorSanitizer |
 | `linux-tsan` | Tier 2: Linux Clang ThreadSanitizer (concurrent jobs and parallel block decoding) |
 | `linux-fuzz` | Tier 2: Linux Clang libFuzzer + AddressSanitizer |

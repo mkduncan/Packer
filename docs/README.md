@@ -18,7 +18,7 @@ Complete user, format, developer, security, and verification documentation for *
 
 - [Archive Format v1 (`format-1.0` / `format-1.1`)](format/format-v1.md) — Byte-level `.pkra` container layout, compact index, encryption envelope, and metadata records.
 - [Compression & Transform Methods](format/methods.md) — Permanent method IDs, bitstream specifications, parameter schemas, and decode-memory rules for all 16 codecs, 16 block filters, and 17 stream transforms.
-- [Compatibility & Reference Archives](format/compatibility.md) — Forward/backward compatibility policy and the 91 permanent `format-1.0` / `format-1.1` reference archives.
+- [Compatibility & Reference Archives](format/compatibility.md) — Forward/backward compatibility policy and the 97 permanent reference archives (`38` `format-1.0`, `53` `format-1.1`, `6` `compat-regressions`).
 
 ## Building, Extending & Releasing
 
@@ -28,6 +28,8 @@ Complete user, format, developer, security, and verification documentation for *
 - [Architecture Decision Log](decision-log.md) — Engineering decisions (`D-0001` onward), measured trade-offs, and rejected alternatives.
 - [Known Limitations](known-limitations.md) — Documented limitations, platform support tiers, and fallbacks.
 - [Feature Coverage Matrix](feature-coverage-matrix.md) — Traceability from acceptance criteria to code, tests, and evidence.
+- [Conformance Ledger](CONFORMANCE.md) — Per-item audit conformance ledger (Part A and Appendices 1–7).
+- [Verification Record](VERIFICATION.md) — Recorded clean-tree local verification runs, revert checks, and owner decisions.
 
 ## Security & Verification Reports
 

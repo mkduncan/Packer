@@ -55,8 +55,11 @@ and `full.StaticLink.NoDuplicateSymbols` checks all shipped libraries share no s
 Result: PASS for both artifacts. The MSVC build of the same revision
 (`win-msvc-release`) passes the same checks in its full test tier.
 
-Other platforms: Linux (`scripts/verify-static.sh`, `scripts/verify-hardening.sh`,
-`ldd`/`readelf`) runs in Ubuntu 24.04 CI for `linux-static-core`, `linux-gui`,
-and `linux-musl-static` (L-001). The macOS (`otool -L`) verifier and allowlist
+Other platforms: Linux (`scripts/verify-static.sh`) ran in Ubuntu 24.04 CI for
+`linux-static-core` and `linux-gui` at `0.2.1` (`d144a93` / `3181f16`), and
+`linux-static-core` was built and checked locally on Ubuntu 26.04 GCC 15.2.0
+(see [VERIFICATION.md](../VERIFICATION.md)); `linux-musl-static` and
+`scripts/verify-hardening.sh` are defined in the repository and await musl
+toolchain / CI execution (L-001). The macOS (`otool -L`) verifier and allowlist
 exist and CLI/engine portability fixes are implemented, awaiting macOS CI
 verification (L-002).

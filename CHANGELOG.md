@@ -8,9 +8,15 @@ the archive format is versioned independently (docs/format/).
 ### Added
 - `linux-musl-static` (`-static-pie`, Full RELRO, NX, zero glibc runtime linkage),
   `linux-asan-ubsan`, `linux-tsan`, and `linux-fuzz` CMake presets along with
-  `scripts/verify-hardening.sh` for ELF security verification.
+  `scripts/verify-hardening.sh` for ELF security verification (defined in the
+  tree; musl and Clang Linux CI presets await toolchain / CI execution).
 - CLI reader-limit flags `--index-limit`, `--chunk-ref-limit`, and
-  `--kdf-memory-limit` on `extract`, `list`, `verify`, and `inspect`.
+  `--kdf-memory-limit` on `extract`, `list`, `verify`, and `inspect`, plus
+  matching GUI Settings / Open / Verify controls (`max_index_raw`,
+  `max_chunk_references`, `max_kdf_memory`).
+- Six permanent released-binary compatibility reference archives under
+  `tests/reference-archives/compat-regressions/` (written by `0.1.0`, `0.2.0`,
+  and `0.2.1`, bringing the total to 97 permanent reference archives / 454 items).
 - `container-split` support for RPM v3/v4 packages (splitting lead + signature
   header + main header + compressed payload) and multi-rebuilder ZIP chains
   (methods 8, 12, 14, 93, 95) alongside a 256 MiB ceiling on large uncompressed
@@ -18,16 +24,22 @@ the archive format is versioned independently (docs/format/).
 - Linux extended attribute capture and restoration (`user.*` by default;
   `security.*` gated behind `--restore-security` / skipped by `--no-security`)
   with symlink-safe `lsetxattr` and `ERANGE` retry handling.
-- `docs/CONFORMANCE.md` conformance ledger tracing every audit finding across
-  format, codecs, transforms, optimizer, CLI, GUI, docs, and CI.
+- `docs/CONFORMANCE.md` per-item conformance ledger and `docs/VERIFICATION.md`
+  clean-tree local verification log tracing audit findings across format,
+  codecs, transforms, optimizer, CLI, GUI, docs, and CI.
 
 ### Changed
 - `--deterministic` now also omits host identity (`uid`, `gid`, `owner`, `group`,
   Windows security descriptors) and disables wall-clock time budgets and
-  candidate deadlines (`D-0090`), and `deflate-rebuild` caps Zopfli trials
-  deterministically across thread counts via a shared sequential `BatchPool`.
-- Renamed `xor-delta` parameter key from `distance` to `stride` (`1..256`) and
-  tightened reader validation across the container, index, and codec decoders:
+  candidate deadlines (`D-0090`), and `deflate-rebuild` evaluates Zopfli trials
+  sequentially in index order across thread counts via an exception-safe
+  `BatchPool` (also used by `zstd-rebuild`).
+- Introduced `zstd-rebuild` method version 3 with bounded custom windows
+  (`<= max(8 MiB, 4 * data_size)`) while preserving `v1`/`v2` inverse
+  compatibility with archives written by `0.2.0`/`0.2.1` (`D-01`), preserved
+  `xor-delta` v1 parameter `distance` (`1..64`) matching released `0.2.0`/`0.2.1`
+  archives, and tightened reader validation across the container, index, and
+  codec decoders:
   - Per-chunk `ChunkDesc::digest` verification before serving chunk data;
   - Strict pipeline shape validation (`filters* + 1 codec`), recomputed
     `block_decode_memory`, and `check_params` enforcement on decode;
@@ -40,7 +52,8 @@ the archive format is versioned independently (docs/format/).
     span cap), and Kanzi (exact byte consumption and padding checks).
 - Non-deterministic archive UUIDs now use `libsodium`'s `randombytes_buf`.
 - Consolidated duplicate `TempDir` helpers across unit tests into
-  `tests/unit/test_helpers.hpp` and refreshed format, method, optimizer,
+  `tests/unit/test_support.hpp`, regenerated `docs/formats.md` via
+  `scripts/formats-doc.py`, and refreshed format, method, optimizer,
   profile, CLI, threat-model, and known-limitations documentation (including
   permanent `L-NNN` tombstones and `L-036`/`L-037`/`L-038`).
 
@@ -54,12 +67,19 @@ the archive format is versioned independently (docs/format/).
     and enforced writer-side index count/size limits cleanly with
     `limit_exceeded`;
   - Enforced verify-before-rename on archive creation (`OutputFile` /
-    `ArchiveWriter` / `create_archive`) so a failed post-write check never
-    replaces or leaves a final archive path;
-  - Fixed extraction ancestor symlink/junction safety checks before temporary
-    file sweep and `--existing resume` probes, and restored safe POSIX
-    `termios` state on signals, negative `mtime_ns`, umask permissions, parent
-    `fsync`, hard-link fallback, and literal POSIX `\` names;
+    `ArchiveWriter` / `create_archive`) while keeping the Windows exclusive
+    write/delete handle (`FILE_SHARE_READ` + `SetFileInformationByHandle`) or
+    POSIX `flock(LOCK_EX)` held across verification and atomic commit, so a
+    failed post-write check or concurrent sweep never replaces, deletes, or
+    exposes an unverified archive path (`D-03`);
+  - Fixed `bzip2-rebuild` expired-deadline handling, Linux xattr restoration
+    order before `chmod` (`D-04`), non-Linux thread-safe static umask caching
+    (`D-05`), `block_decode_memory` fallback on uncompiled methods (`D-06`),
+    `BatchPool` worker exception propagation (`D-07`), signal re-raising after
+    POSIX `termios` restore (`D-08`), Windows `InputFile::open_source`
+    `changed_during_read` classification on directories/junctions, and
+    extraction ancestor symlink/junction guards before temp sweeps and
+    `--existing resume` probes;
   - Fixed an out-of-bounds offset wrap in Godot `.pck` container parsing,
     `jpeg-brunsli`/`bcj2-x86` `limit_exceeded` reporting, and `png-unfilter` v1
     rejection of predictor 2.

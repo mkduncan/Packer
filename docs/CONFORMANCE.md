@@ -1,101 +1,266 @@
 # Conformance Ledger
 
-Tracks every finding and work item from the 2026-12-07 conformance audit
-(`02-packer.md` Part A §§1–10 and Appendices 1–7, baseline `3181f16`) toward
-Packer `0.2.2`.
+Tracks every finding and work item from the 2026-12-07 conformance audit (Part A §§1–10 and Appendices 1–7, baseline `3181f16`), plus the first- and second-pass review defects (`D-01`–`D-10`, `D-1`–`D-14`, `N-1`–`N-7`).
+
+Every work item has its own row (Rule 17). No row is closed on compile-only or static checks.
 
 **Statuses (Rule 18):**
-- `open`: not yet implemented
-- `implemented`: code/doc/test change landed on the working branch, not yet verified by a recorded runtime test run
-- `verified`: a run recorded in [VERIFICATION.md](VERIFICATION.md) on a commit containing the change passed a guarding test proven to fail when the fix is reverted
-- `closed-doc`: format specification/documentation corrected under Rule 13, backed by released archives proving the code's behaviour
-- `owner-decision`: waiting on explicit owner decision/action
+- `open`: not yet implemented or dropped acceptance test remaining open
+- `implemented`: code, test, or doc landed on the branch, not yet backed by a recorded runtime test/revert-check run on the target platform
+- `verified`: a run recorded in [VERIFICATION.md](VERIFICATION.md) on a clean committed tree passed a guarding test (with Rule 19 revert check recorded for defect fixes)
+- `closed-doc`: format specification or documentation corrected under Rule 13, backed by released archives or known-answer vectors proving the code's behaviour
+- `owner-decision`: awaiting owner action or deferred under delegated owner decisions recorded in [VERIFICATION.md](VERIFICATION.md)
 
 ---
 
-## Part B Phase 1 — Compatibility and Data Safety
+## Part A — Cross-Cutting Audit Work Items
 
-| ID | Area | Summary | Status | Commit | Guard / Verification |
+| ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
 |---|---|---|---|---|---|
-| P1-01 | App 3 B1 (`bzip2-rebuild`) | Restore 0.1.0 archive decoding (removed v1 cumulative block budget in `bzip2_rebuild.cpp`) | implemented | `14fec0c` | Unit test (40 × 2 KiB level-9 streams) + 0.1.0 reference archive |
-| P1-02 | App 3 B2–B5, App 4 B10 (Rebuilders) | Aligned forward & inverse budgets across `deflate`, `zstd`, `xz`, `lz4` (removed v1 cap), `brotli`, `lzma`; `limit_exceeded` on resource caps | implemented | `14fec0c` | Multi-stream round-trip regression tests per rebuilder |
-| P1-03 | App 1 B1 (`codec.cpp:635`) | Fixed `read_count` streams minimum (`compact ? 2 : 3`) and audited all `read_count` minimums | implemented | `14fec0c` | Empty-file & 20-empty-file archive tests across all profiles |
-| P1-04 | App 1 B10 (`codec.cpp`, `format.hpp`, `crypto.cpp`) | Enforced all reader limits on writer side before commit (`validate_index`, `ArchiveKeys::create`); named `max_sparse_ranges = 2^24` and `max_writer_name = 256` | implemented | `14fec0c` | Writer over-limit `limit_exceeded` tests + finish->open invariant |
-| P1-05 | App 6 B1 (`file.cpp`, `writer.cpp`, `create.cpp`) | Added `OutputFile::sync_and_close()`; verified synced temp archive in `before_commit` before final rename | implemented | `14fec0c` | Fault-injected verify failure + cancel-during-verify tests |
-| P1-06 | App 6 B5 (`extract.cpp`) | Added `ancestors_exist_and_safe()` probing every ancestor directory before leftover sweep and `resume`/`skip` probes | implemented | `14fec0c` | Junction (Windows) & symlink (POSIX) leftover-survival test |
-| P1-07 | App 4 B3–B4 (`container_split.cpp`) | Fixed Godot `.pck` integer-wrap OOB read (`pos > in.size() - 4`), v1/v2/v3 header & flag bit 1 semantics, simplified overlap check, TAR PAX size guard, regression seeds | implemented | `14fec0c` | Malformed `GDPC` unit test + `fuzz/regressions/transform/pck_*_oob.bin` |
+| A1-01 | Part A §1a | Reentrant POSIX `getpwuid_r`/`getgrgid_r` (`lookup_posix_id_name`) and `strerror_r`; per-scan cache | verified | `3181f16`, `b5fe3c1`, `d617173` | Linux GCC 15.2.0 `linux-static-core` CTest (651/652 + `HostileNames` at `f22d3c6`); Linux TSan scheduled in Step 9 ([VERIFICATION.md](VERIFICATION.md)) |
+| A1-02 | Part A §1b | Sequential Zopfli evaluation in `deflate_rebuild.cpp` + persistent `BatchPool`; 200-run stress loop | verified | `b5fe3c1`, `1d5a446`, `01578dc` | `ConformanceTransforms.DeflateRebuildZopfliDeterminismAcrossThreadCounts` (1/2/8/16 threads × 3 on multi-entry zlib+libdeflate+Zopfli ZIP > 64 KiB budget) + 200-run Windows stress loop (`dd615569...`, 1 unique SHA-256) |
+| A1-03 | Part A §1c | Gate all wall-clock deadlines on `!deterministic`; clear `item_deadline_seconds` in `derive_uuid` | verified | `b5fe3c1`, `01578dc` | `ConformanceEngine.DeterministicModeOmitsTimestampsAndHostIdentityAndJsonIncludesBlocksDecoded` + `D-0090` |
+| A1-04 | Part A §1d | `--deterministic` omits host identity (`uid`/`gid`/`owner`/`group`/xattrs/SD) per delegated Decision `4a-A` | verified | `b5fe3c1`, `01578dc` | `ConformanceEngine.DeterministicModeOmitsTimestampsAndHostIdentityAndJsonIncludesBlocksDecoded` + [VERIFICATION.md](VERIFICATION.md) |
+| A1-05 | Part A §1e | Linux sanitizer presets (`linux-asan-ubsan`, `linux-tsan`, `linux-fuzz`) & cross-config scripts | implemented | `39f0fb2` | Presets defined; local Windows `cross-config.ps1` and WSL2 Linux GCC ASan/TSan run in Step 9 |
+| A2-01 | Part A §2 | Overloaded `format_strerror` replacing non-template `if constexpr` in `src/filesystem/os.cpp` | verified | `b5fe3c1`, `d617173` | Compiled cleanly with `-Werror` on Ubuntu 26.04 `g++ 15.2.0` (`linux-static-core`, 0 warnings) |
+| A2-02 | Part A §2 | macOS CLI/engine portability (`_NSGetExecutablePath`, `mach_task_basic_info`, `synthetic_x86_pe`) | implemented | `b5fe3c1` | No macOS host locally; awaits macOS build/test ([L-002](known-limitations.md#l-002)) |
+| A3-01 | Part A §3 | Linux xattr capture/restore (`lsetxattr`, `ERANGE` retry, `--no-security`, `D-04` before `chmod`) | verified | `b5fe3c1`, `1d5a446`, `d617173` | `ConformanceEngine.PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs` on Ubuntu 26.04 ext4 + Linux Rule 19 `D-04` revert check (`reverted rc=1 -> restored rc=0`) |
+| A3-02 | Part A §3 | `linux-musl-static` preset & `scripts/verify-hardening.sh` | implemented | `39f0fb2` | Defined in tree; not yet built or run (no `musl-gcc` / Docker daemon / CI locally; documented honestly in `README.md` and [build.md](build.md)) |
+| A3-03 | Part A §3 | POSIX negative fractional `mtime_ns`, thread-safe `kInitialUmask` (`D-05`), parent `fsync` + `link()` fallback | verified | `b5fe3c1`, `1d5a446`, `d617173`, `a0b7de8` | `ConformanceEngine.PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs` (exact `-10s, 250ms` check) + `linux-static-core` CTest |
+| A3-04 | Part A §3 | POSIX literal backslash filenames (`a\b.txt`) and pre-existing symlink extraction guard | verified | `b5fe3c1`, `d617173`, `f22d3c6` | `ConformanceEngine.PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs` + `full.RoundTrip.HostileNames` on Linux GCC 15.2.0 |
+| A3-05 | Part A §3 | Signal-safe POSIX `termios` restore with signal re-raise (`D-08`) in `src/cli/password.cpp` | implemented | `b5fe3c1`, `1d5a446`, `d617173` | Compiles cleanly under GCC 15.2.0 `-Werror`; interactive TTY signal harness not automated |
+| A4-01 | Part A §4 | Release/CI workflow hardening (`workflow_call`, provenance attestations, exact asset SHA-256 verification, no `--clobber`) | implemented | `39f0fb2`, `1d5a446` | Workflow YAML updated; GitHub Actions disabled per mandatory owner rule |
+| A5-01 | Part A §5 | Remove false/overstated README, CHANGELOG, and docs claims (`test_support.hpp`, `d144a93`, `97` ref archives, `141` selftests, honest musl/fuzz/determinism statements) | verified | `1d5a446`, Step 8 | `scripts/check-docs-counts.py --packer ... --build-dir ... --run-selftest --check` |
+| A6-01 | Part A §6 | Leak test exact assertion (`D-11`), `testtool.cpp` direct waits, `RUN_SERIAL`, `test_support.hpp`, dead-helper cleanup | verified | `54930c3`, `1d5a446` | `test_leaks.cpp` (`win-debug` run + planted-leak revert check in Step 9); `full.Cli.Interrupt*` & `Killed*` passed on Linux |
+| A7-01 | Part A §7 | Three new fuzz targets (`extract`, `cli`, `gui_files`), `-PersistDir` + `-merge=1` (`D-7`), bounded `fuzz_transform` deadline (`D-6`), dictionaries & regressions | implemented | `f737e66`, `1d5a446` | All 9 `full.Fuzz.*.Replay` passed on Windows (`fbf2af5`) and Linux (`d617173`); `scripts/fuzz.ps1 -DeterministicReplay` run in Step 9 |
+| A8-01 | Part A §8 | Replace `std::async` in `zstd_rebuild.cpp` `first_match` with shared `BatchPool` (`Q8`) | verified | `1d5a446`, `01578dc` | `ConformanceTransforms.MultiStreamBzip2ZstdAndXzRoundTrips` & `ZstdRebuildLdmWindowCapAndVersionChecksAndExpiredDeadline` |
+| A9-01 | Part A §§9–10 | Owner decisions, `v0.2.1` release-notes fix (`N-2`), repo settings, branch protection (`1P-B`), `v0.2.2` release gating | owner-decision | `fbf2af5` | All delegated owner decisions recorded in [VERIFICATION.md](VERIFICATION.md); `v0.2.1` notes corrected live; Actions stays disabled; `v0.2.2` tag deferred while `linux-gui`/`linux-musl-static` cannot build locally |
 
 ---
 
-## Part A §§1–3 — Determinism, macOS, and Linux/POSIX Correctness
+## Appendix 1 — Container Format and Compatibility Policy
 
-| ID | Area | Summary | Status | Commit | Guard / Verification |
+| ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
 |---|---|---|---|---|---|
-| A1-01 | Part A §1a (`scan.cpp`, `CHANGELOG.md`) | Deduplicated POSIX `getpwuid_r`/`getgrgid_r` retry template `lookup_posix_id_name`; documented per-scan cache semantics; changelog update in Step 6 | implemented | `b5fe3c1` | 200-run stress loop + Linux TSan (pending CI authorization) |
-| A1-02 | Part A §1b, App 3 B6, App 5 B1 (`deflate_rebuild.cpp`) | Made `first_match` Zopfli evaluation strictly sequential in index order on coordinating thread; replaced per-batch `std::async` with persistent `BatchPool` | implemented | `b5fe3c1` | Multi-entry Zopfli/libdeflate ZIP test across 1/2/8/16 threads × 50 |
-| A1-03 | Part A §1c (Deterministic deadlines) | Audited all wall-clock checks in transforms & optimizer (all gated on `!deterministic`); cleared `item_deadline_seconds` in `derive_uuid` | implemented | `b5fe3c1` | Deterministic deadline audit + D-0090 |
-| A1-04 | Part A §1d (Host identity & UUID) | Omitted host identity (`uid`/`gid`/`owner`/`group`/xattrs/SD) alongside timestamps in `--deterministic` (`create.cpp`); documented note | implemented | `b5fe3c1` | Deterministic metadata-omission unit test + `format-v1.md` §3 |
-| A1-05 | Part A §1e (Sanitizers & cross-config CI) | Added `linux-asan-ubsan`, `linux-tsan`, `linux-fuzz` presets, `PackerToolchain.cmake` sanitizer modes, `ci.yml` sanitizer/TSan/cross-config/clang-tidy jobs, and extended `test_stress.cpp` container corpus | implemented | `39f0fb2` | `ci.yml` + extended `test_stress.cpp` (runs pending CI) |
-| A2-01 | Part A §2 (`os.cpp:84-91`) | Replaced non-template `if constexpr` in `errno_text` with overloaded `format_strerror` helpers (POSIX/macOS/musl clean) | implemented | `b5fe3c1` | Overloaded `format_strerror` helpers |
-| A2-02 | Part A §2 (macOS L-002 gaps) | Implemented `_NSGetExecutablePath` (`testtool.cpp`), `mach_task_basic_info` (`system_info.cpp`), `synthetic_x86_pe` (`test_support.hpp` + BCJ/BCJ2/optimizer tests), APFS/PATH_MAX tests | implemented | `b5fe3c1` | `testtool.cpp`, `system_info.cpp`, `test_bcj2.cpp`, `test_filters.cpp`, `test_optimizer.cpp`, `test_stress.cpp`, `test_analyze.cpp`, `test_engine.cpp` |
-| A3-01 | Part A §3, App 6 A2–A3 (`scan.cpp`, `metadata.cpp`, `cli.cpp`) | Restored Linux xattrs via `lsetxattr` (`security.`/`trusted.` gated on `--restore-security`), wired `--no-security` to `capture_xattrs`, dynamic `ERANGE` buffers + reported errors/discrepancies | implemented | `b5fe3c1` | Linux xattr round-trip & `--no-security` tests |
-| A3-02 | Part A §3 (Static Linux CLI) | Added `linux-musl-static` (`-static-pie`, Full RELRO, NX) preset, `scripts/verify-hardening.sh`, and Alpine musl CI/release jobs + docs | implemented | `39f0fb2` | `CMakePresets.json`, `scripts/verify-hardening.sh`, `ci.yml`, `release.yml` |
-| A3-03 | Part A §3, App 6 B6, App 1 B9 (`metadata.cpp`, `file.cpp`) | Fixed POSIX negative fractional timestamps (`ns_to_timespec`), umask-respecting mode (`current_umask`), parent dir `fsync` + `link()` fallback (`renameat2`/lstat+rename), POSIX backslash allowance | implemented | `b5fe3c1` | POSIX unit tests for negative `mtime_ns`, umask, `a\b` name |
-| A3-04 | Part A §3, App 6 E1 (`test_conformance_engine.cpp`) | Added POSIX pre-existing symlink extraction guard, negative `mtime_ns`, literal `a\b` name, and Linux `user.*` xattr round-trip tests | implemented | `f737e66` | `fast.ConformanceEngine.PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs` |
-| A3-05 | Part A §3 (`password.cpp`) | Added async-signal-safe `sigaction` (`SIGINT`/`SIGTERM`/`SIGHUP`, no `SA_RESTART`) restoring POSIX `termios` echo state | implemented | `b5fe3c1` | Signal-safe termios restoration in `password.cpp` |
+| App1-A1 | `reader.cpp` | Verify `ChunkDesc::digest` in `ArchiveReader::read_stream` (`verification_failed` on mismatch) | verified | `fd5a88a`, `cbcd307`, `01578dc` | `ConformanceFormat.CorruptChunkDigestOnDictionaryStreamFailsVerification` |
+| App1-B1 | `codec.cpp` | Fix compact-index stream minimum (`compact ? 2 : 3`) so empty-file-only archives self-verify | verified | `14fec0c`, `4cdf4b7`, `01578dc` | `ConformanceFormat.EmptyFilesCompactIndexRoundTripAcrossProfiles` + `compat-regressions/v020-empty-compact.pkra`, `v021-empty-compact-20.pkra`, `v021-empty-compact-nodedup.pkra` |
+| App1-B2 | `codec.cpp` | `O((B+C+R) log C)` segment-tree dependency-depth check (`P2-02`) | verified | `fd5a88a`, `cbcd307` | `ConformanceFormat.RepeatedChunkRangesWithDependentBlockValidateQuickly` (2.5e9 refs in 14 ms vs 8105 ms reverted; Rule 19 revert check passed) |
+| App1-B3 | `codec.cpp` | Unknown mandatory metadata record returns `ErrorCode::unsupported` without secondary fallback | verified | `fd5a88a`, `cbcd307`, `01578dc` | `ConformanceFormat.UnknownMandatoryMetadataReturnsUnsupportedWithoutSecondaryFallback` |
+| App1-B4 | `pipeline.cpp` | Enforce `filters* + 1 codec` pipeline shape on decode and `block_decode_memory` | verified | `fd5a88a`, `01578dc` | `ConformanceFormat.InvalidPipelineShapesRejectedOnDecodeAndMemoryQuery` |
+| App1-B5 | `codec.cpp` | Reject non-zero header/index reserved bytes (`corrupt`) and invalid `format_major` | verified | `fd5a88a`, `01578dc` | `ConformanceFormat.HeaderReservedAndFormatMajorValidation` |
+| App1-B6 | `codec.cpp` | Reject trailing bytes / extra Zstd frames after index record | verified | `fd5a88a`, `01578dc` | `ConformanceFormat.TrailingZstdFrameInIndexRecordAndIndexHeaderReservedRejected` |
+| App1-B7 | `codec.cpp` | Bounded-reserve incremental index parsing (`<= 4096`) before allocation | verified | `fd5a88a`, `01578dc` | `ConformanceFormat.HugeCountClaimAndMalformedUtf8Rejected` + `Format.HugeCountsAreRejectedBeforeAllocation` |
+| App1-B8 | `codec.cpp` | Validate `utf8` / `wtf8` entry names in `validate_index` | verified | `fd5a88a`, `01578dc` | `ConformanceFormat.HugeCountClaimAndMalformedUtf8Rejected` |
+| App1-B9 | `metadata.cpp` | Negative fractional POSIX timestamps + literal POSIX backslash in format/metadata | verified | `b5fe3c1`, `d617173`, `a0b7de8` | `ConformanceEngine.PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs` (Linux ext4) |
+| App1-B10 | `codec.cpp`, `crypto.cpp` | Writer enforces all reader limits (`entry_name`, `link_target`, `writer_name`, `sparse_ranges`, `meta_records`, `xattr_value`) before commit + finish->open invariant | verified | `14fec0c`, `01578dc` | `ConformanceFormat.WriterEnforcesReaderLimitsBeforeCommit` |
+| App1-B11 | `writer.cpp` | Generate non-deterministic archive UUID via libsodium `randombytes_buf` (`sodium_init()` checked at `writer.cpp:48-49`) | verified | `fd5a88a`, `cbcd307` | `Archive.*` & `ConformanceFormat.*` |
+| App1-B12 | `cli.cpp`, `views.cpp` | Expose `max_index_raw`, `max_chunk_references`, `max_kdf_memory` on CLI (`--index-limit`, `--chunk-ref-limit`, `--kdf-memory-limit`) and GUI (Decision `4b-A`) | verified | `fd5a88a`, `1d5a446`, `a0b7de8` | `full.Cli.VerifyChunkRefLimitEnforced`, `full.Cli.VerifyIndexAndKdfLimitsAccepted`, `GuiModel.ReadLimitsEnforcedOnOpenAndVerify` |
+| App1-E | `test_conformance_format.cpp`, `reference-archives` | Format negative tests + permanent released-binary compatibility reference archives (`97` archives total) | verified | `4cdf4b7`, `01578dc` | `fast.Compat.ReferenceArchivesRestoreBitExactly` (97 archives, 454 items bit-exact) + `ConformanceFormat.*` (10/10) |
+| App1-F | `docs/format/format-v1.md`, `compatibility.md` | Bring container/index/compatibility docs into exact agreement with code and reference archives | closed-doc | `39f0fb2`, `4cdf4b7`, `cbcd307` | Backed by 97 permanent reference archives (`format-1.0`, `format-1.1`, `compat-regressions`) |
 
 ---
 
-## Part B Phase 2 — Strict & Bounded Reader (Appendices 1 & 2)
+## Appendix 2 — Sixteen Codecs and Sixteen Block Filters
 
-| ID | Area | Summary | Status | Commit | Guard / Verification |
+| ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
 |---|---|---|---|---|---|
-| P2-01 | App 1 A1 (`reader.cpp:650-671`) | Verified `ChunkDesc::digest` in `ArchiveReader::read_stream` (`verification_failed` on mismatch) | implemented | `fd5a88a` | Bad chunk digest on dictionary stream test |
-| P2-02 | App 1 B2 (`codec.cpp`) | Replaced per-chunk dependency-depth loop with O((B+C+R) log C) segment-tree check | implemented | `fd5a88a` | `Format.RepeatedChunkRangesValidateInTimeOfTheirCount` extended |
-| P2-03 | App 1 B3 (`codec.cpp`) | Returned `ErrorCode::unsupported` for unknown mandatory metadata record (does not retry secondary index) | implemented | `fd5a88a` | `test_format.cpp` + secondary-index non-retry test |
-| P2-04 | App 1 B4, App 2 A1 (`pipeline.cpp`) | Enforced `filters* + 1 codec` pipeline shape on decode and `block_decode_memory` | implemented | `fd5a88a` | `[zstd, zstd]`, `[delta]`, `[store, delta]` rejected as `corrupt` |
-| P2-05 | App 1 B5 (`codec.cpp`) | Rejected non-zero header/index-header `reserved` (`corrupt`) and invalid `format_major` (`0` corrupt, `>1` unsupported) | implemented | `fd5a88a` | Recomputed-checksum negative header tests |
-| P2-06 | App 1 B6 (`codec.cpp`) | Rejected trailing bytes / extra frames after first Zstd index frame (`ZSTD_findFrameCompressedSize`) | implemented | `fd5a88a` | Appended skippable-frame index test |
-| P2-07 | App 1 B7 (`codec.cpp`) | Replaced upfront `.resize(n)` with bounded-reserve (`<= 4096`) incremental parsing + immediate empty-name rejection | implemented | `fd5a88a` | 16 MiB zero-entry claim test |
-| P2-08 | App 1 B8 (`codec.cpp`) | Validated `utf8` (`is_valid_utf8`) and `wtf8` (`is_valid_wtf8`) entry names in `validate_index` | implemented | `fd5a88a` | Malformed `utf8` `FF FE` name test |
-| P2-09 | App 1 B11 (`writer.cpp`) | Generated random archive UUID with libsodium `randombytes_buf` | implemented | `fd5a88a` | Code inspection + archive tests |
-| P2-10 | App 1 B12 (`cli.cpp`) | Exposed `--index-limit`, `--chunk-ref-limit`, `--kdf-memory-limit` on `extract`, `verify`, `list`, `inspect` | implemented | `fd5a88a` | CLI limit option tests |
-| P2-11 | App 2 A2 (`pipeline.cpp`, `inspect.cpp`) | Recomputed `max(desc.decode_memory, computed_stage_mem)` in `block_decode_memory` on read (preserves 0.1.0 Brotli compat while defeating forged `decode_memory = 0`) | implemented | `fd5a88a` | Forged `decode_memory = 0` Brotli `lgwin=30` test |
-| P2-12 | App 2 A3 (`zstd.cpp`) | Rejected `ZSTD_CONTENTSIZE_UNKNOWN`, skippable frames, checksum/dictID flags, window > stored `window_log`; checked `ZSTD_DCtx_setParameter`; enabled `ZSTD_d_stableOutBuffer` + `CappedAllocator` | implemented | `fd5a88a` | Hand-crafted frame rejection + allocation-cap tests |
-| P2-13 | App 2 A4 (`bsc.cpp`) | Validated libbsc header LZP hash size/min_len against stored `lzp_hash` before decompressing | implemented | `fd5a88a` | Mismatched `lzp_hash=28` vs stored `0` rejection test |
-| P2-14 | App 2 A5, B2–B3 (`zpaq.cpp`) | Compiled reference COMP/HCOMP/PCOMP via `libzpaq::makeConfig` + `Compiler` (~140 KiB, zero encoder allocation); exact pre-postprocessing bound; strict level (2 for L1–2, 1 for L3–5)/type 1/empty name/decimal-size comment/no-SHA1 checks | implemented | `fd5a88a` | ZPAQ strictness & allocation-bounded tests |
-| P2-15 | App 2 A6 (`brotli.cpp`) | Refused Brotli dependencies ≥ `2^30` bytes on encode (`invalid_argument`) and decode (`corrupt`) | implemented | `fd5a88a` | `2^30` span refusal test |
-| P2-16 | App 2 A7, B4–B6 (`pipeline.cpp`, `filters.cpp`, `kanzi.cpp`, `extract.cpp`) | Ran `check_params` in `resolve()` (mapped to `corrupt`); hex unknown-method ID; `xor-delta` key `stride` `1..256`; Kanzi 15 zero padding bits check | implemented | `fd5a88a` | Negative param, hex message, `xor-delta` stride 65..256, Kanzi bit-flip tests |
-| P2-17 | App 3 B7–B9 (`xz_rebuild.cpp`, `zstd_rebuild.cpp`, `jpeg_brunsli.cpp`, `bcj2.cpp`, `deflate_rebuild.cpp`) | Resource refusals return `limit_exceeded`; capped zstd inverse custom window against frame size; fixed deflate-rebuild applied note text | implemented | `14fec0c` | Error-code & window-cap unit tests |
+| App2-A1 | `pipeline.cpp` | Enforce pipeline shape (`filters* + 1 codec`) and fallback on uncompiled method in `block_decode_memory` (`D-06`) | verified | `fd5a88a`, `1d5a446` | `ConformanceFormat.InvalidPipelineShapesRejectedOnDecodeAndMemoryQuery` + Rule 19 `D-06` revert check passed |
+| App2-A2 | `pipeline.cpp`, `inspect.cpp` | Recompute `max(desc.decode_memory, stage_mem)` on read to defeat forged `decode_memory = 0` | verified | `fd5a88a`, `cbcd307`, `01578dc` | `ConformanceCodecs.ForgedZeroDecodeMemoryBrotliLgwin30IsRecomputedAndRefused` |
+| App2-A3 | `zstd.cpp` | Reject unknown content size, skippable frames, checksum/dictID, oversized window; enforce `ZSTD_d_stableOutBuffer` + `CappedAllocator` | verified | `fd5a88a`, `cbcd307`, `01578dc` | `ConformanceCodecs.ZstdStrictFrameRejections` + `ConformanceCodecs.ZstdCappedAllocatorSweepAcrossLevelsWindowsAndDicts` |
+| App2-A4 | `bsc.cpp` | Validate libbsc header LZP hash/min_len before decode (`N-3` synthetic header, zero `bsc` encode in fast tier) | verified | `fd5a88a`, `cbcd307` | `ConformanceCodecs.BscMismatchedLzpHashRejectedBeforeDecode` (0 ms, fast tier) |
+| App2-A5 | `zpaq.cpp` | Compile reference ZPAQ models via `makeConfig` + `Compiler` (~140 KiB, zero encoder alloc); strict level/type/SHA1/bounds | verified | `fd5a88a`, `cbcd307`, `01578dc` | `ConformanceCodecs.ZpaqModelsAndStrictChecks` |
+| App2-A6 | `brotli.cpp` | Refuse Brotli dependencies >= `2^30` bytes on encode (`invalid_argument`) and decode (`corrupt`) | verified | `fd5a88a`, `01578dc` | `ConformanceCodecs.BrotliOversizedDependencySpanAndCheckParamsAndUnknownHexId` |
+| App2-A7 | `pipeline.cpp` | Run `check_params` in `resolve()` (mapped to `corrupt`) and include hex ID in unknown-method error | verified | `fd5a88a`, `01578dc` | `ConformanceCodecs.BrotliOversizedDependencySpanAndCheckParamsAndUnknownHexId` |
+| App2-B1 | `deflate64.cpp` | Unreachable decoder state throws `std::logic_error` caught as `ErrorCode::internal` (`N-5`) | verified | `cbcd307` | `Deflate64.*` & `ConformanceCodecs.*` |
+| App2-B2 | `zpaq.cpp` | Exact pre-postprocessing bound and strict ZPAQ header checks | verified | `fd5a88a`, `cbcd307` | `ConformanceCodecs.ZpaqModelsAndStrictChecks` |
+| App2-B3 | `zpaq.cpp` | ZPAQ models 1–5 round-trip & unknown-program refusal | verified | `fd5a88a`, `cbcd307` | `ConformanceCodecs.ZpaqModelsAndStrictChecks` + `Zpaq.*` |
+| App2-B4 | `filters.cpp` | Restore `xor-delta` v1 parameter `distance` (`1..64`) matching released 0.2.0/0.2.1 (Decision `3A`, `D-5`/`D-09`) | verified | `cbcd307`, `4cdf4b7` | `ConformanceCodecs.XorDeltaUsesDistanceParameterAcrossRange1To64` + `compat-regressions/v021-xor-delta-dist8.pkra` + Rule 19 revert check passed |
+| App2-B5 | `kanzi.cpp` | Reject non-zero trailing Kanzi padding bits and unconsumed bytes | verified | `fd5a88a`, `01578dc` | `ConformanceCodecs.KanziPaddingBitFlipRejected` |
+| App2-B6 | `filters.cpp` | BCJ ARM/ARMThumb parity with `liblzma`, empty LZ4, and `bit-shuffle` round-trips | verified | `fd5a88a`, `cbcd307` | `ConformanceCodecs.BcjArmAndArmThumbMatchLiblzmaAndEmptyLz4AndBitShuffle` |
+| App2-E | `test_conformance_format.cpp` | Codec/filter negative & allocator-sweep tests (`9/9` `ConformanceCodecs.*`) | verified | `cbcd307`, `01578dc` | `ConformanceCodecs.*` (9/9 PASS on Windows and Linux) |
+| App2-F | `docs/format/methods.md` | Bring codec/filter parameter & bitstream specs (`int-delta`, `xor-delta`, `lzma`, etc.) into exact agreement with code | closed-doc | `39f0fb2`, `cbcd307` | Backed by KAT vectors (`packer selftest` 141/141) and `v021-xor-delta-dist8.pkra` |
 
 ---
 
-## Appendices 4–7 & Part A §§4–8 — Transforms, Optimizer, CLI, Identification, GUI, Quality & CI Hygiene
+## Appendix 3 — Stream Transforms Slice 1 (Rebuilders, JPEG Brunsli, BCJ2)
 
-| ID | Area | Summary | Status | Commit | Guard / Verification |
+| ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
 |---|---|---|---|---|---|
-| T4-01 | App 4 A1–A2, B5–B9, D11–D12 (`container_split.cpp`, `decompose.cpp`, `png_unfilter.cpp`, `image_filter.cpp`, `pixel_codecs.cpp`, `jpeg_jxl.cpp`, `identify.cpp`) | Added RPM v3/v4 parser; multi-rebuilder ZIP skeleton routing; ZIP64 SFX prefix & local-vs-CD check; rejected trailing JPEG-LS/WebP bytes; `png-unfilter` v1 rejects pred 2; aligned `jpeg-jxl` bounds; TGA v2 >64 KiB + Quake PAK >=16 MiB + Brotli decode probe | implemented | `7e5a519` | Per-transform unit tests |
-| O5-01 | App 5 B2–B11, D1 (`optimizer.cpp`, `profile.cpp`, `create.cpp`, `cli.cpp`, `settings.cpp`) | Enforced `max_decode_memory_mib` on store fallback & profile validation; resemblance ties to most recent; stage-2 `>` 1% boundary; single-copy `block_overhead` when `!redundant_index`; CLI dictionary/delta notes & `"required"` target & `"re-encoded"` text; duplicate/shadow profile notices; wired `bit-shuffle` & `endian-swap` in `pick_filters` | implemented | `7e5a519` | Optimizer & profile unit/CLI tests |
-| C6-01 | App 6 A1, A4, B2–B4, B7–B13, C1 (`extract.cpp`, `report_json.cpp`, `settings.cpp`, `cli.cpp`, `file.cpp`, `metadata.cpp`, `scan.cpp`, `os.cpp`, `create.cpp`, `bench.cpp`, `selftest.cpp`, `testtool.cpp`) | Directory ADS restore; `blocks_decoded` in extract JSON; portable mode (`portable.txt` + CLI `executable_dir()`); uniform Ctrl+C cancellation (`selftest` exit 5); source `O_NOFOLLOW`/`FILE_FLAG_OPEN_REPARSE_POINT` + identity check; `check_output` hard-link & same-size counts; profile-warning exit 1; `formats` basis text; atomic ADS-on-temp & read-only overwrite/ADS support; `0700` private temp dirs; per-command CLI option scoping; dynamic `capabilities` version; `testtool` dir ADS/POSIX sparse/Win SD compare | implemented | `7849f7a` | Engine & CLI contract tests |
-| G7-01 | App 7 A1–A6, B2–B15, D1–D3 (`identify.cpp`, `signatures.cpp`, `signature_table.inc`, `create.cpp`, `policy.cpp`, `optimizer.cpp`, `registry.cpp`, `i18n.cpp`, `views.cpp`, `main.cpp`, `model.cpp`, `platform.cpp`, `settings.hpp`) | Legacy 8-bit text detection; `base_format` for OOXML/ODF content-fidelity & `type:zip` rules; `arrow`/`parquet` category fix; per-key extension hints; catalog completeness (`brotli`/hints/`unknown`); refinement confidence cap; narrow `mpeg-ts`/`compress`/binary `cpio`/printable magics/JSON `[word]\n`; deleted 5 dead signature rows; unified `codec_preference`; removed internal planning labels; `i18n` owning keys + printf format validation; cross-platform `sample_process_usage`; Linux/macOS system fonts + logging; explorer keyboard nav; display-scale events; destructive confirmations (`Extract selected`, `Clear history`, busy-quit); WCAG >= 4.5:1 themed status colours; bounded `history.json`; wired extraction settings & Settings UI controls; released encrypted create secret on finish + password-prompt retry; accepted drops while busy; removed `last_error_popup` | implemented | `54930c3` | Analysis & GUI model/ASAN tests |
-| Q8-01 | Part A §§6, 8 (`test_leaks.cpp`, `testtool.cpp`, `tests/CMakeLists.txt`, `tests/unit/`, `create.cpp`, `error.hpp`, `serialize.hpp`) | Exact leak assertion after 2 warm-ups; direct handle waits in `testtool.cpp`; `RUN_SERIAL` on kill/interrupt CLI tests; consolidated `TempDir` into `tests/unit/test_support.hpp`; removed dead helpers (`ok_status`, `patch_u64`, `store_le64`); split `create_archive` by phase | implemented | `54930c3` | Unit/CLI/fuzz build & checks |
-| CI-01 | Part A §§4, 7 (`.github/workflows/ci.yml`, `release.yml`, `fuzz.yml`, `dependabot.yml`) | `release.yml` calls `ci.yml` via `workflow_call`, builds `linux-musl-static` + `linux-gui` + `win-release`, emits build-provenance attestations, creates draft release & promotes after asset check (no `--clobber`); `ci.yml` concurrency, dedup tag/PR triggers, per-job timeouts, `win-cross-config`, `linux-musl-static`, `linux-asan-ubsan`, `linux-tsan`, `clang-tidy`, non-blocking `macos`, metrics JSON artifacts; `fuzz.yml` persistent minimized corpus + Linux fuzz; `.github/dependabot.yml` (remote execution disabled) | implemented | `39f0fb2` | Workflow YAML parse & `check-docs-counts.py` |
+| App3-B1 | `bzip2_rebuild.cpp` | Restore 0.1.0 multi-stream `bzip2-rebuild` v1 decoding (removed v1 cumulative block budget) | verified | `14fec0c`, `4cdf4b7`, `01578dc` | `compat-regressions/v010-bzip2-multistream.pkra` (proved `v0.2.1` fails `rc=4` while 0.2.2 restores bit-exactly) + `ConformanceTransforms.MultiStreamBzip2ZstdAndXzRoundTrips` |
+| App3-B2 | `deflate_rebuild.cpp` | Align forward/inverse Zopfli 64 KiB total budget | verified | `14fec0c`, `01578dc` | `ConformanceTransforms.DeflateRebuildZopfliDeterminismAcrossThreadCounts` |
+| App3-B3 | `zstd_rebuild.cpp` | `D-01`: restore v1/v2 inverse compatibility (`min(wlog, 27)` cost, no per-frame cap); enforce bounded custom window under v3 | verified | `cbcd307`, `4cdf4b7`, `01578dc` | `ConformanceTransforms.ZstdRebuildLdmWindowCapAndVersionChecksAndExpiredDeadline` + `compat-regressions/v021-zstd-v2-long27.pkra` + Rule 19 `D-01` revert check passed |
+| App3-B4 | `xz_rebuild.cpp` | Align forward/inverse multi-stream `xz-rebuild` budgets | verified | `14fec0c`, `01578dc` | `ConformanceTransforms.MultiStreamBzip2ZstdAndXzRoundTrips` |
+| App3-B5 | `lz4_rebuild.cpp` | Align forward/inverse `lz4-rebuild` multi-stream budgets | verified | `14fec0c`, `01578dc` | `ConformanceTransforms.MultiStreamBzip2ZstdAndXzRoundTrips` |
+| App3-B6 | `deflate_rebuild.cpp` | Deterministic Zopfli trial ordering across thread counts | verified | `b5fe3c1`, `01578dc` | `ConformanceTransforms.DeflateRebuildZopfliDeterminismAcrossThreadCounts` |
+| App3-B7 | `jpeg_brunsli.cpp` | Resource refusals return `ErrorCode::limit_exceeded` | verified | `14fec0c`, `cbcd307` | `JpegBrunsli.GeometryBeyondTheBudgetIsRefusedBeforeDecoding` |
+| App3-B8 | `bcj2.cpp` | `bcj2-x86` inverse >256 MiB declared size returns `ErrorCode::limit_exceeded` | verified | `14fec0c`, `cbcd307`, `7a77d4f` | `Bcj2.InverseRejectsMalformedInput` + `ConformanceTransforms.ZstdRebuildLdmWindowCapAndVersionChecksAndExpiredDeadline` |
+| App3-B9 | `deflate_rebuild.cpp`, `bzip2_rebuild.cpp` | Fix `deflate-rebuild` applied note text; fix `bzip2-rebuild` honoring `ctx.expired()` | verified | `14fec0c`, `01578dc`, `cb4560d` | `ConformanceTransforms.ZstdRebuildLdmWindowCapAndVersionChecksAndExpiredDeadline` + Rule 19 `bzip2-rebuild` deadline revert check passed |
+| App3-E | `test_conformance_transforms.cpp` | Multi-stream, version-gating, deadline, and limit tests | verified | `cbcd307`, `01578dc` | `ConformanceTransforms.*` + `StreamRebuilders.*` |
+| App3-F | `docs/format/methods.md` | Document `deflate-rebuild` v2, `zstd-rebuild` v1/v2/v3, `bzip2-rebuild`, `lz4-rebuild`, `xz-rebuild` v2 | closed-doc | `39f0fb2`, `cbcd307` | Backed by KAT vectors (`zstd-rebuild` v3 added in `selftest_transform_vectors.inc`) + `v010-bzip2-multistream.pkra` + `v021-zstd-v2-long27.pkra` |
 
 ---
 
-## Part B Phases 3–4 — Specifications, Documentation, and Test Coverage
+## Appendix 4 — Stream Transforms Slice 2 (Containers, Media, Verify-Before-Commit)
 
-| ID | Area | Summary | Status | Commit | Guard / Verification |
+| ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
 |---|---|---|---|---|---|
-| D3-01 | App 1–4 Group F (`docs/format/format-v1.md`, `methods.md`, `compatibility.md`, `tests/reference-archives/README.md`) | Brought all format specs into exact agreement with released code (`int-delta`, `xor-delta`, `lzma`, `lzma-rebuild`, `wav-flac` v2, `deflate-rebuild` v2, `zstd-rebuild` v2, `lz4-rebuild`, `xz-rebuild` v2, 7 expanded transform specs, `container-split` RPM & multi-rebuilder ZIP, header/index/writer/verify-before-rename rules) | implemented | `39f0fb2` | Manual KAT hand-verification + `check-docs-counts.py` |
-| D3-02 | App 5–7 Group F, Part A §5 (`docs/optimizer.md`, `profiles.md`, `cli.md`, `user-manual.md`, `integration-guide.md`, `threat-model.md`, `known-limitations.md`, `decision-log.md`, `feature-coverage-matrix.md`, `README.md`, `SECURITY.md`, `CHANGELOG.md`, `manifest.cmake`, `formats.md`) | Synced all docs, honest 1,979 format breakdown & 5 lanes, restored L-tombstones & fixed L-034->L-036, removed internal planning vocabulary (`the operator`, `progress ledger`, ~245 `Section N` refs across code & docs), recorded D-0090 (`--deterministic` host identity + `bsc` investigation), expanded `check-docs-counts.py` | implemented | `39f0fb2` | `scripts/check-docs-counts.py --check` |
-| T4-E | App 1–7 Group E, Part B Phase 4 (`test_conformance_format.cpp`, `test_conformance_transforms.cpp`, `test_conformance_engine.cpp`, `test_gui_model.cpp`, `test_stress.cpp`, `reference_archives.cmake`, `tests/CMakeLists.txt`, `fuzz/fuzz_{extract,cli,gui_files}.cpp`, `fuzz/seedgen.cpp`, `fuzz/dictionaries/`, `fuzz/regressions/`) | Closed Group E test gaps across all 7 appendices (including verify-before-commit inverse failure test, strict format/codec/transform negative tests, untested optimizer objectives/budgets, verify-before-rename fault test, POSIX symlink/xattr tests, GUI i18n/WCAG/history tests, hardened reference-archive checks, CLI scoping/limit tests); added 3 new libFuzzer targets (`extract`, `cli`, `gui_files`), removed artificial 1 s `fuzz_transform` deadline, expanded container & multi-stream seeds, added 9 `.dict` dictionaries and crafted regressions | implemented | `f737e66`, `d01b814` | Built & linked cleanly across 6 Windows presets + Linux `g++ 15.2.0` compile-check; runtime test/fuzz execution awaits off-laptop / CI run |
-| R10-01 | Part A §§4, 9, 10 (Owner actions & 0.2.2 release) | Applied free repo settings (`allow_squash_merge=false`, `allow_rebase_merge=false`, `delete_branch_on_merge=true`, private vulnerability reporting enabled), verified `v0.2.1` assets (`7/7` SHA-256 match), documented cancelled CI runs (`47728572396`/`47728536409`), updated `v0.2.1` notes, and merged to `main` with no remaining branches/PRs; GitHub Actions CI/CD, branch protection requiring CI checks, reference-archive generation, and `v0.2.2` tag/release remain deferred while CI/CD is disabled | owner-decision | — | Free repo settings & `v0.2.1` audit complete; CI/release awaits owner |
+| App4-A1 | `container_split.cpp` | RPM v3/v4 parser (lead + signature + header + payload) | verified | `7e5a519`, `01578dc` | `ConformanceTransforms.RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases` (synthetic v3/v4 gzip RPM; real xz/zstd RPM archive test remains open) |
+| App4-A2 | `container_split.cpp`, `decompose.cpp` | Multi-rebuilder 5-method ZIP (`8`, `12`, `14`, `93`, `95`) `skeleton_transforms` routing | verified | `7e5a519`, `01578dc` | `ConformanceTransforms.RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases` (5-method ZIP asserts all 5 rebuilders) |
+| App4-B3 | `container_split.cpp` | Godot `.pck` v3 OOB `dir_start` & v2 `file_base` integer-wrap guards (`P1-07`) | verified | `14fec0c`, `cb4560d` | `ConformanceTransforms.RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases` + `fuzz/regressions/transform/pck_*_oob.bin` + Rule 19 revert check (`SEH 0xc0000005` when reverted) |
+| App4-B4 | `container_split.cpp` | Godot `.pck` v1/v2/v3 `PACK_REL_FILEBASE` & `PACK_DIR_ENCRYPTED` flag semantics | verified | `14fec0c`, `01578dc` | `ConformanceTransforms.RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases` |
+| App4-B5 | `container_split.cpp` | SFX-prefixed ZIP/ZIP64 splitting | verified | `7e5a519`, `01578dc` | `ConformanceTransforms.RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases` |
+| App4-B6 | `container_split.cpp` | Local-vs-central-directory mismatch rejected cleanly (`D-8`) | verified | `7e5a519`, `cbcd307` | `ConformanceTransforms.RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases` + Rule 19 `D-8` revert check passed |
+| App4-B7 | `pixel_codecs.cpp`, `png_unfilter.cpp`, `image_filter.cpp` | Reject trailing bytes after JPEG-LS EOI via shared `jls_ends_at_eoi` (`D-14`) & RIFF size checks | verified | `7e5a519`, `1d5a446`, `01578dc` | `ConformanceTransforms.RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases` |
+| App4-B8 | `png_unfilter.cpp` | `png-unfilter` v1 rejects predictor 2 (JPEG-LS) unconditionally | verified | `7e5a519`, `01578dc` | `ConformanceTransforms.RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases` (`ASSERT_EQ(params.back(), 2u)` unconditional) |
+| App4-B9 | `jpeg_jxl.cpp` | Align `jpeg-jxl` forward/inverse bounds | verified | `7e5a519`, `a0b7de8` | `ConformanceTransforms.InverseBoundsAndContainerParamsLimit` |
+| App4-B10 | `brotli_rebuild.cpp`, `lzma_rebuild.cpp` | Forward cumulative work budgets across `brotli-rebuild` and `lzma-rebuild` (only `lzma-rebuild` 768 MiB encoder check landed; full cumulative budget parity remains open) | open | `14fec0c` | Partial (`lzma-rebuild` 768 MiB check only); full cumulative forward budget alignment open |
+| App4-D11 | `identify.cpp` | TGA v2 >64 KiB, Quake PAK (`D-10` excludes Git packfiles), tightened Brotli decode probe (`D-9`) | verified | `7e5a519`, `1d5a446` | `ConformanceIdentify.Legacy8BitTextBaseFormatArrowParquetHintsAndSignatureLint` (500×4 KiB random-byte Brotli check + 64 MiB Git packfile check + Rule 19 `D-10` revert check passed) |
+| App4-D12 | `docs/format/methods.md` | Document 256 MiB ceiling on large uncompressed container parts | closed-doc | `39f0fb2` | `docs/format/methods.md` |
+| App4-E13 | `test_conformance_transforms.cpp` | Verify-before-commit inverse comparison failure test (`D-3`) | verified | `37fe0d9` | `ConformanceTransforms.VerifyBeforeCommitCatchesCorruptedTransformInverse` + Rule 19 `D-3` revert check (`decompose.cpp:640` deleted -> test failed!) |
+| App4-E14 | `tests/unit/` | Comprehensive malformed-container fuzz/unit matrix across all 10 container formats | open | — | Partially covered by `ContainerSplit.*`, `ConformanceTransforms.*`, and `full.Fuzz.transform.Replay`; dedicated exhaustive matrix remains open |
+| App4-E15 | `fuzz/seedgen.cpp` | Expanded container and multi-stream fuzz seeds | verified | `f737e66`, `d617173` | `full.Fuzz.GenerateSeeds` + `full.Fuzz.transform.Replay` passed on Windows & Linux |
+| App4-E16 | `test_conformance_transforms.cpp` | `image-filter` negative inverse tests | verified | `a0b7de8` | `ConformanceTransforms.InverseBoundsAndContainerParamsLimit` |
+| App4-E17 | `test_conformance_transforms.cpp` | `webp-rebuild` and `jxl-rebuild` negative inverse tests | verified | `a0b7de8` | `ConformanceTransforms.InverseBoundsAndContainerParamsLimit` |
+| App4-E18 | `test_conformance_transforms.cpp` | `brotli-rebuild` negative inverse & multi-stream tests | verified | `01578dc`, `a0b7de8` | `ConformanceTransforms.MultiStreamBzip2ZstdAndXzRoundTrips` + `InverseBoundsAndContainerParamsLimit` |
+| App4-E19 | `test_conformance_transforms.cpp` | `jpeg-jxl` negative inverse tests | verified | `a0b7de8` | `ConformanceTransforms.InverseBoundsAndContainerParamsLimit` |
+| App4-E20 | `test_conformance_transforms.cpp` | `wav-flac` negative inverse tests | verified | `a0b7de8` | `ConformanceTransforms.InverseBoundsAndContainerParamsLimit` |
+| App4-E21 | `test_conformance_transforms.cpp` | `container-split` 64 KiB parameter-table cap test | verified | `a0b7de8` | `ConformanceTransforms.InverseBoundsAndContainerParamsLimit` (40,000 pieces capped at <= 65,536 B params and reconstructed bit-exactly) |
+| App4-E22 | `test_conformance_transforms.cpp` | Expired deadline cleanly declined by all 8 stream rebuilders (`deflate`, `bzip2`, `zstd`, `lz4`, `xz`, `brotli`, `snappy`, `lzma`) | verified | `01578dc`, `cb4560d` | `ConformanceTransforms.ZstdRebuildLdmWindowCapAndVersionChecksAndExpiredDeadline` + Rule 19 `bzip2-rebuild` revert check passed |
+| App4-F23 | `docs/format/methods.md` | `lzma-rebuild` bitstream specification | closed-doc | `39f0fb2` | Matches `src/transforms/lzma_rebuild.cpp` & KAT vectors |
+| App4-F24 | `docs/format/methods.md` | `wav-flac` v2 bitstream specification | closed-doc | `39f0fb2` | Matches `src/transforms/wav_flac.cpp` & KAT vectors |
+| App4-F25 | `docs/format/methods.md` | Expanded specs for `brotli-rebuild`, `snappy-rebuild`, `image-filter`, `jpeg-jxl`, `webp-rebuild`, `jxl-rebuild` | closed-doc | `39f0fb2` | Checked against source code & `check-docs-counts.py` method-doc parity |
+| App4-F26 | `docs/format/methods.md` | `container-split` limits specification | closed-doc | `39f0fb2` | Matches `src/transforms/container_split.cpp` |
+| App4-F27 | `docs/format/methods.md` | Transform deadline behaviour documented | closed-doc | `39f0fb2` | Matches `D-0090` & `TransformContext::expired()` |
+
+---
+
+## Appendix 5 — Optimizer and Profiles
+
+| ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
+|---|---|---|---|---|---|
+| App5-B1 | `deflate_rebuild.cpp` | Deterministic Zopfli per-record budget across thread counts | verified | `b5fe3c1`, `01578dc` | `ConformanceTransforms.DeflateRebuildZopfliDeterminismAcrossThreadCounts` |
+| App5-B2 | `profile.cpp`, `optimizer.cpp` | Enforce `max_decode_memory_mib` on profile validation (`< solid.block_mib`) & store fallback (`limit_exceeded`) | verified | `7e5a519`, `01578dc` | `ConformanceEngine.MaxDecodeMemoryBelowSolidBlockAndStoreFallbackValidated` (isolated `32 MiB` block vs `16 MiB` limit) |
+| App5-B3 | `optimizer.cpp` | Delta decision note text | implemented | `7e5a519` | Code landed; no dedicated unit assertion on exact note string |
+| App5-B4 | `create.cpp` | Resemblance tie-breaking picks most recent base deterministically | implemented | `7e5a519` | Code landed; covered indirectly by `Similarity.*` and 200-run determinism test |
+| App5-B5 | `optimizer.cpp` | Stage-2 strict `>` 1% savings boundary | implemented | `7e5a519` | Code landed; exact-99% synthetic boundary unit test remains open |
+| App5-B6 | `optimizer.cpp` | Single-copy `block_overhead` when `!redundant_index` | implemented | `7e5a519` | Code landed; no dedicated unit assertion |
+| App5-B7 | `cli.cpp` | Text output reports dictionary/delta notes | implemented | `7e5a519` | Code landed; covered by `Cli.*` |
+| App5-B8 | `cli.cpp` | Text output reports `"required"` target size wording | implemented | `7e5a519` | Code landed |
+| App5-B9 | `create.cpp` | Delta eligibility checks | implemented | `7e5a519` | Covered by `Similarity.*` |
+| App5-B10 | `analyze.cpp` | Analyze tail handling | implemented | `7e5a519` | Covered by `Analyze.*` |
+| App5-B11 | `settings.cpp` | Duplicate and shadowed user profiles skipped deterministically with notices (Decision `4c-A`) | verified | `7e5a519`, `cbcd307` | `ConformanceEngine.DuplicateAndShadowProfileNoticesAndBitShuffleEndianSwapFilters` + Rule 19 `4c-A` revert check passed |
+| App5-D1 | `optimizer.cpp` | Wire `bit-shuffle` and `endian-swap` in `pick_filters` | verified | `7e5a519`, `01578dc` | `ConformanceEngine.DuplicateAndShadowProfileNoticesAndBitShuffleEndianSwapFilters` (asserts `bit-shuffle` genuinely wins over raw zstd!) |
+| App5-E1 | `tests/unit/` | Dedicated per-profile bounded worst-case overhead expansion beyond existing `Optimizer.BoundedWorstCaseOverhead` | open | — | Existing `fast.Optimizer.BoundedWorstCaseOverhead` passes; appendix-specific extra cases open |
+| App5-E2 | `test_conformance_engine.cpp` | Untested optimizer objectives (`fast_extraction`, `minimize_memory`, `constrained_size`) | verified | `01578dc` | `ConformanceEngine.UntestedObjectivesSoftTimeBudgetAndConcurrentDeterminism` |
+| App5-E3 | `test_conformance_engine.cpp` | Soft time budget stops low-priority trials | verified | `01578dc` | `ConformanceEngine.UntestedObjectivesSoftTimeBudgetAndConcurrentDeterminism` |
+| App5-E4–E10 | `tests/unit/` | Additional optimizer stage micro-tests (E4–E10) | open | — | Dropped in first pass; recorded honestly as open |
+| App5-E11 | `test_conformance_engine.cpp` | Optimizer `concurrency` determinism (`concurrency=1` vs `concurrency=4`) | verified | `01578dc` | `ConformanceEngine.UntestedObjectivesSoftTimeBudgetAndConcurrentDeterminism` |
+| App5-E12–E13 | `tests/unit/` | Additional optimizer/profile micro-tests (E12–E13) | open | — | Dropped in first pass; recorded honestly as open |
+| App5-F1–F14 | `docs/optimizer.md`, `docs/profiles.md` | Synchronize optimizer & profile specifications with code | closed-doc | `39f0fb2` | Checked by `scripts/check-docs-counts.py` |
+
+---
+
+## Appendix 6 — Command Line, File-System Metadata, Threat Model, and Matrix
+
+| ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
+|---|---|---|---|---|---|
+| App6-A1 | `extract.cpp`, `testtool.cpp` | NTFS directory alternate data stream capture & restoration | verified | `7849f7a`, `01578dc` | `ConformanceEngine.LeftoverSweepDoesNotCrossRedirectAndOpenSourceRejectsNonRegularAndDirAdsRoundTrip` |
+| App6-A2 | `metadata.cpp`, `scan.cpp` | Linux xattr capture & restoration (including `D-04` read-only `0444` files) | verified | `b5fe3c1`, `1d5a446`, `d617173` | `ConformanceEngine.PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs` + Linux Rule 19 `D-04` revert check passed |
+| App6-A3 | `cli.cpp` | CLI `--no-security` wired to `capture_xattrs` | verified | `7849f7a`, `d617173` | `linux-static-core` CTest + `cli.cpp` wiring |
+| App6-A4 | `report_json.cpp` | `blocks_decoded` emitted in extract JSON report | verified | `7849f7a`, `01578dc` | `ConformanceEngine.DeterministicModeOmitsTimestampsAndHostIdentityAndJsonIncludesBlocksDecoded` |
+| App6-A5 | `docs/cli.md` | Document special files as never created on extraction | closed-doc | `39f0fb2` | `docs/cli.md:226` |
+| App6-B1 | `file.cpp`, `writer.cpp`, `create.cpp` | Verify-before-rename while holding Windows exclusive handle / POSIX `flock` (`D-03`) | verified | `14fec0c`, `37fe0d9`, `d617173` | `ConformanceEngine.VerifyBeforeRenameFailure*`, `TempFileRemainsLockedAgainstConcurrentSweepAndWriteDuringVerify`, `CancelDuringPostWriteVerify*` + Windows & Linux Rule 19 `D-03` revert checks passed |
+| App6-B2 | `settings.cpp`, `cli.cpp` | Portable mode uses shipped `portable.txt` (with `packer.portable` fallback) | verified | `7849f7a`, `a0b7de8` | `Settings.PortableModeUsesExecutableDirectory` (`portable.txt` + fallback) |
+| App6-B3 | `cli.cpp`, `selftest.cpp` | Uniform Ctrl+C cancellation (`selftest` exit 5, scoped handler) | implemented | `7849f7a` | Code landed; `full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles` covers `create`; dedicated `selftest` interrupt CTest remains open |
+| App6-B4 | `file.cpp`, `create.cpp` | Source `O_NOFOLLOW`/`FILE_FLAG_OPEN_REPARSE_POINT` + directory/junction/FIFO `changed_during_read` + `same_identity` check | verified | `7849f7a`, `01578dc`, `cb4560d`, `a0b7de8` | `ConformanceEngine.LeftoverSweepDoesNotCrossRedirectAndOpenSourceRejectsNonRegularAndDirAdsRoundTrip` + `PosixSymlinkGuard*` (FIFO) + Rule 19 Windows `open_source` revert check passed |
+| App6-B5 | `extract.cpp` | Probe ancestor directories before leftover sweep & `resume`/`skip` (`P1-06`) | verified | `14fec0c`, `01578dc` | `ConformanceEngine.LeftoverSweepDoesNotCrossRedirectAndOpenSourceRejectsNonRegularAndDirAdsRoundTrip` (Windows junction & POSIX symlink) |
+| App6-B6 | `metadata.cpp` | Negative fractional POSIX timestamps (`ns_to_timespec`) | verified | `b5fe3c1`, `d617173`, `a0b7de8` | `ConformanceEngine.PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs` (exact `-10s, 250000000ns`) |
+| App6-B7 | `extract.cpp` | `check_output` accounts hard-links & same-size counts | implemented | `7849f7a` | Code landed; covered indirectly by `Engine.*` |
+| App6-B8 | `cli.cpp` | Profile warnings produce exit 1 | implemented | `7849f7a` | Code landed |
+| App6-B9 | `cli.cpp` | `packer formats` reports basis and exact count | verified | `7849f7a`, `cbcd307` | `Cli.FormatsListsBasisAndCount` |
+| App6-B10 | `cli.cpp` | Content-fidelity `"re-encoded"` wording | verified | `7849f7a`, `cbcd307` | `Cli.CreateExplainNoVerifyExcludeAtime` |
+| App6-B11 | `extract.cpp` | Atomic ADS written on temp file before commit & read-only overwrite | verified | `7849f7a`, `01578dc` | `ConformanceEngine.LeftoverSweepDoesNotCrossRedirectAndOpenSourceRejectsNonRegularAndDirAdsRoundTrip` (kill-in-hardlink case open) |
+| App6-B12 | `os.cpp` | `0700` private temporary/work directories | implemented | `7849f7a`, `d617173` | Code landed & compiled on Linux/Windows; mode-bit unit test open |
+| App6-B13 | `cli.cpp` | Per-command CLI option scoping rejects foreign flags with exit 2 | verified | `7849f7a`, `cbcd307` | `Cli.OptionScopingRejectsForeignFlag` |
+| App6-B14 | `metadata.cpp`, `extract.cpp`, `roundtrip.cmake` | Literal POSIX backslash filenames (`\` valid on POSIX) | verified | `b5fe3c1`, `f22d3c6` | `ConformanceEngine.PosixSymlinkGuard*` + `full.RoundTrip.HostileNames` on Linux |
+| App6-C1 | `cli.cpp`, `tests/CMakeLists.txt` | `capabilities` derives format version from constants (`"archive_format": "1.1"`) | verified | `7849f7a`, `a0b7de8` | `full.Cli.CapabilitiesJson` |
+| App6-E1 | `test_conformance_engine.cpp` | POSIX extraction & metadata safety test suite | verified | `f737e66`, `d617173`, `a0b7de8` | `ConformanceEngine.PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs` on Ubuntu 26.04 ext4 |
+| App6-E3 | `tests/CMakeLists.txt` | CLI flag & read-limit contract tests (`--chunk-ref-limit`, `--index-limit`, `--kdf-memory-limit`) | verified | `a0b7de8` | `full.Cli.VerifyChunkRefLimitEnforced`, `full.Cli.VerifyIndexAndKdfLimitsAccepted` |
+| App6-E2, E4–E9 | `tests/` | Remaining CLI/metadata Group E acceptance items (Windows SD restore, POSIX sparse round-trip, kill-in-hardlink, private-dir mode, etc.) | open | — | Dropped in first pass; recorded honestly as open |
+| App6-F1 | `docs/cli.md`, `docs/integration-guide.md` | Correct `"never prompts"` to accurately describe interactive password prompt & `--password-stdin` | closed-doc | `39f0fb2` | Verified in `docs/cli.md:4-9` & `docs/integration-guide.md:28-31` |
+| App6-F2–F11 | `docs/` | Threat model, CLI, user manual, and matrix documentation updates | closed-doc | `39f0fb2`, Step 8 | Verified by `scripts/check-docs-counts.py --check` |
+
+---
+
+## Appendix 7 — Format Identification and Desktop GUI
+
+| ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
+|---|---|---|---|---|---|
+| App7-A1 | `identify.cpp` | Legacy 8-bit (Latin-1 / Windows-1252) text detection | verified | `54930c3`, `cbcd307`, `01578dc` | `ConformanceIdentify.Legacy8BitTextBaseFormatArrowParquetHintsAndSignatureLint` |
+| App7-A2 | `system_info.cpp` | Cross-platform `sample_process_usage` | verified | `54930c3`, `cbcd307`, `d617173` | `GuiModel.*` (Windows) + `linux-static-core` build/test (Linux); macOS awaits macOS host |
+| App7-A3 | `main.cpp` | Linux/macOS system font discovery | implemented | `54930c3` | Code landed; headless GUI smoke check for font paths open |
+| App7-A4 | `views.cpp` | Explorer keyboard navigation | implemented | `54930c3` | Code landed; automated keyboard input harness open |
+| App7-A5 | `main.cpp`, `model.cpp` | Display-scale event handling | verified | `54930c3`, `cbcd307` | `GuiModel.*` display-scale unit test |
+| App7-A6 | `views.cpp` | Destructive confirmations (`Extract selected`, `Clear history`, busy-quit) | implemented | `54930c3` | Code landed; smoke-test dialog stages open |
+| App7-B1 | `settings.cpp` | Portable marker `portable.txt` | verified | `7849f7a`, `a0b7de8` | `Settings.PortableModeUsesExecutableDirectory` |
+| App7-B2 | `i18n.cpp` | Owning translation keys & printf format validation | verified | `54930c3`, `cbcd307` | `GuiModel.*` (`win-asan` verification in Step 9) |
+| App7-B3 | `i18n.cpp` | Printf format string validation rejects mismatched specifiers | verified | `54930c3`, `cbcd307` | `GuiModel.*` |
+| App7-B4 | `identify.cpp`, `create.cpp`, `policy.cpp` | `base_format` preserved for OOXML/ODF content-fidelity & `type:zip` policy rules | verified | `54930c3`, `cbcd307`, `01578dc` | `ConformanceIdentify.Legacy8BitTextBaseFormatArrowParquetHintsAndSignatureLint` |
+| App7-B5 | `identify.cpp` | `arrow`/`parquet` categorized as `Category::scientific` | verified | `54930c3`, `cbcd307`, `01578dc` | `ConformanceIdentify.Legacy8BitTextBaseFormatArrowParquetHintsAndSignatureLint` |
+| App7-B6 | `identify.cpp` | Per-key extension hints | verified | `54930c3`, `cbcd307`, `01578dc` | `ConformanceIdentify.Legacy8BitTextBaseFormatArrowParquetHintsAndSignatureLint` |
+| App7-B7 | `identify.cpp` | Catalog completeness (`brotli`, hints, `unknown`) | verified | `54930c3`, `cbcd307`, `01578dc` | `ConformanceIdentify.Legacy8BitTextBaseFormatArrowParquetHintsAndSignatureLint` |
+| App7-B8 | `identify.cpp` | Refinement confidence cap | implemented | `54930c3` | Code landed; dedicated unit assertion open |
+| App7-B9 | `identify.cpp`, `signature_table.inc` | Narrowed short magics (`mpeg-ts`, `compress`, binary `cpio`, printable magics, JSON `[word]\n`) | implemented | `54930c3` | Code landed; dedicated short-magic negative unit test open |
+| App7-B10 | `model.cpp` | Queued job state restoration | implemented | `54930c3` | Covered indirectly by `GuiModel.*` |
+| App7-B11 | `model.cpp` | Release encrypted create password on finish + retry | implemented | `54930c3` | Code landed (`retry_opts.encryption.reset()`) |
+| App7-B12 | `settings.hpp`, `views.cpp` | Wired extraction settings & Settings UI controls (incl. read limits `4b-A`) | verified | `54930c3`, `1d5a446` | `GuiModel.ReadLimitsEnforcedOnOpenAndVerify` + `GuiModel.*` |
+| App7-B13 | `views.cpp` | WCAG >= 4.5:1 themed status colours | verified | `54930c3`, `cbcd307` | `GuiModel.*` contrast check |
+| App7-B14 | `model.cpp` | Bounded `history.json` (16 MiB cap, schema, IDs, priority clamp) | verified | `54930c3`, `1d5a446` | `GuiModel.HistoryJsonBoundsAndMalformedFallback` |
+| App7-B15 | `main.cpp`, `views.cpp` | Accept file drops while busy | implemented | `54930c3` | Code landed; interactive drop harness open |
+| App7-D1 | `signature_table.inc` | Deleted 5 dead signature rows | verified | `54930c3`, `1d5a446` | `Signatures.*` + `docs/formats.md` regenerated (`1,979` formats) |
+| App7-D2 | `optimizer.cpp` | Unified `codec_preference` | verified | `54930c3`, `cbcd307` | `Optimizer.*` |
+| App7-D3 | `views.cpp` | Removed unused `last_error_popup` | verified | `54930c3` | Compiles cleanly with `-Werror` / `/WX` |
+| App7-E1 | `scripts/formats-doc.py`, `scripts/check-docs-counts.py` | Regenerated `docs/formats.md` via script (`D-13`) and enforced row parity in `check-docs-counts.py` | verified | `1d5a446`, Step 8 | `scripts/check-docs-counts.py --packer ... --check` |
+| App7-E2 | `test_conformance_engine.cpp` | Signature table parent+pattern lint | verified | `01578dc` | `ConformanceIdentify.Legacy8BitTextBaseFormatArrowParquetHintsAndSignatureLint` |
+| App7-E3–E9 | `tests/` | GUI input tests, software-renderer fallback test, GUI TSan run, category iteration sweep | open | — | Dropped in first pass; recorded honestly as open |
+| App7-F1–F6 | `docs/`, `views.cpp` | Format docs & GUI internal planning-label cleanup | closed-doc | `39f0fb2`, `54930c3` | Verified by `scripts/check-docs-counts.py --check` |
+
+---
+
+## First- & Second-Pass Review Defects Tracking
+
+| Defect | Summary | Status | Commit(s) | Guard / Revert Check |
+|---|---|---|---|---|
+| D-01 | `zstd-rebuild` v2 compat break (`v0.2.0`/`v0.2.1` custom window rejected); fixed via v3 + restored v1/v2 inverse | verified | `cbcd307`, `4cdf4b7` | `v021-zstd-v2-long27.pkra` + `ZstdRebuildLdmWindowCap*` + Rule 19 revert check passed |
+| D-02 / D-1 / D-2 / D-4 | Conformance unit test compile failures | verified | `d01b814`, `cbcd307`, `01578dc`, `7a77d4f` | Builds cleanly with 0 warnings on `clang-cl`, `MSVC`, and `g++ 15.2.0` |
+| D-03 | `OutputFile` lock/handle closed before verify & rename | verified | `37fe0d9`, `d617173` | `TempFileRemainsLockedAgainstConcurrentSweepAndWriteDuringVerify` + `CancelDuringPostWriteVerify*` + Windows & Linux Rule 19 revert checks passed |
+| D-04 | Linux xattrs set after `chmod` failed on `0444` files | verified | `1d5a446`, `d617173` | `PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs` + Linux Rule 19 revert check passed |
+| D-05 | Non-Linux `current_umask()` mutated process umask concurrently | verified | `1d5a446`, `d617173` | Static `kInitialUmask` initialized once at startup; compiled & tested on Linux |
+| D-06 | `block_decode_memory` failed on uncompiled method instead of falling back | verified | `1d5a446` | `ConformanceFormat.InvalidPipelineShapes*` + Rule 19 revert check passed |
+| D-07 | Uncaught exception in `BatchPool` worker called `std::terminate` | verified | `1d5a446`, `01578dc` | `ConformanceTransforms.ZstdRebuildLdmWindowCapAndVersionChecksAndExpiredDeadline` (part 4) |
+| D-08 | `password.cpp` swallowed `SIGINT`/`SIGTERM`/`SIGHUP` instead of re-raising | implemented | `1d5a446`, `d617173` | Code landed (`std::raise(sig)` after `SIG_DFL` restore); compiles on Linux |
+| D-09 / D-5 | `xor-delta` v1 changed to `stride` 1..256; restored `distance` 1..64 (Decision `3A`) | verified | `cbcd307`, `4cdf4b7` | `XorDeltaUsesDistanceParameterAcrossRange1To64` + `v021-xor-delta-dist8.pkra` + Rule 19 revert check passed |
+| D-10 (Pt 1) | `sodium_init()` check (confirmed not a defect: already checked at `writer.cpp:48-49`) | closed-doc | — | Verified in `src/archive/writer.cpp:48-49` |
+| D-3 | Hollow verify-before-commit test (`container-split` ignored `hint.ready`) | verified | `37fe0d9` | Rewritten with `deflate-rebuild` + Rule 19 revert check (`decompose.cpp:640` deleted -> test failed!) |
+| D-6 | `fuzz_transform` deadline removed instead of bounded (restored 5 s bound) | verified | `1d5a446`, `d617173` | `full.Fuzz.transform.Replay` |
+| D-7 | Windows `fuzz.ps1` corpus persistence hollow (added `-PersistDir` + `-merge=1`) | implemented | `1d5a446` | `scripts/fuzz.ps1` + `.github/workflows/fuzz.yml` |
+| D-8 | ZIP local-vs-CD mismatch returned empty `zip_layout` | verified | `cbcd307` | `RpmV3AndV4AndMultiRebuilderZipAndGodotPckEdgeCases` + Rule 19 revert check passed |
+| D-9 | Brotli decode probe lacked false-positive guard & test | verified | `1d5a446`, `01578dc` | Tightened probe + 500×4 KiB random-byte test in `ConformanceIdentify.*` |
+| D-10 (Pt 2) | Quake `PACK` detector matched large Git packfiles | verified | `1d5a446` | Rejects `PACK\0\0\0\2` + Rule 19 revert check passed |
+| D-11 (Pt 2) | `test_leaks.cpp` diagnostic dump on `!= 0` | implemented | `1d5a446` | Verified in Step 9 `win-debug` + planted-leak revert check |
+| D-12 | Garbled comment in `cmake/deps/zstd.cmake:14` | verified | `1d5a446` | Fixed cleanly |
+| D-13 | `docs/formats.md` edited by hand instead of `scripts/formats-doc.py` | verified | `1d5a446` | Regenerated (`1,979` formats) & checked by `check-docs-counts.py` |
+| D-14 | Duplicated `jls_ends_at_eoi` helper | verified | `1d5a446` | Deduplicated into `src/transforms/pixel_codecs.{hpp,cpp}` |
+| N-1 | `main` carried unverified breaking code | verified | `fbf2af5`–Step 8 | Delegated Decision `1B`: fixed forward on `fix/0.2.2-verified` with clean-tree verification before merge |
+| N-2 | Public `v0.2.1` release notes falsely claimed determinism `"fixed on main"` | verified | `fbf2af5` | Live GitHub release notes corrected via `gh release edit` (recorded in [VERIFICATION.md](VERIFICATION.md)) |
+| N-3 | `BscMismatchedLzpHashRejectedBeforeDecode` ran `bsc` encode in fast tier | verified | `cbcd307` | Replaced with synthetic valid Adler-32 28-byte libbsc header (0 `bsc` encode, 0 ms) |
+| N-4 | Ledger cited replaced Rule 11 & unsupported build timestamps; no `docs/VERIFICATION.md` | verified | `fbf2af5`, Step 8 | Replaced with [VERIFICATION.md](VERIFICATION.md) and clean per-item ledger |
+| N-5 | Unreachable `break` in `deflate64.cpp` | verified | `cbcd307` | Throws `std::logic_error` mapped to `ErrorCode::internal` |
+| N-6 | `selftest.cpp` transform KAT loop stopped on first non-applying transform | verified | `cbcd307` | Restored full KAT loop (`141 passed, 0 failed, 3 skipped`) |
+| N-7 | Weak/hollow conformance tests (`P2-02`, `A1-02`, `P1-07`, `B8`, `D1`, `E2`, `E3`) | verified | `cbcd307`, `01578dc`, `cb4560d` | Rewritten and proven with Rule 19 revert checks in [VERIFICATION.md](VERIFICATION.md) |
 
 ---
 
 ## Verification Record
 
-Authoritative owner decisions, permissions, and clean-tree local build/test/revert-check runs are recorded in [VERIFICATION.md](VERIFICATION.md). Heavy local runs are authorized under the safeguards in `docs/VERIFICATION.md` (capped parallelism, logs preserved under `build/logs/`, `bsc` workloads run last and alone); GitHub Actions CI remains disabled.
-
-The earlier unrecorded static/compile-only summary from commits `42828ec`/`83445fe` (which cited the replaced machine-safety ban and had timestamps predating the final `aba2249` edits) has been superseded by [VERIFICATION.md](VERIFICATION.md) and is not relied on as verification evidence.
+All owner decisions, permissions, clean-tree verification runs, and Rule 19 scratch-worktree revert checks are logged in [VERIFICATION.md](VERIFICATION.md). GitHub Actions CI remains disabled per mandatory owner rule; local verification runs replace CI until the owner lifts that rule.
