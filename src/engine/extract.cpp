@@ -62,10 +62,10 @@ std::string sanitize_component(std::string n) {
         return "__";
     for (auto& c : n) {
         const auto u = static_cast<unsigned char>(c);
-        bool bad = u == '/' || u == '\\' || u == 0;
+        bool bad = u == '/' || u == 0;
 #if defined(_WIN32)
-        bad = bad || u < 0x20 || u == ':' || u == '<' || u == '>' || u == '"' || u == '|' || u == '?' ||
-              u == '*';
+        bad = bad || u == '\\' || u < 0x20 || u == ':' || u == '<' || u == '>' || u == '"' || u == '|' ||
+              u == '?' || u == '*';
 #endif
         if (bad)
             c = '_';
