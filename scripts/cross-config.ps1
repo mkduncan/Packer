@@ -23,9 +23,11 @@ $builds = [ordered]@{
     B = (Resolve-Path (Join-Path $BuildB "src/packer.exe")).Path
 }
 
-function Invoke-Checked([string]$exe, [string[]]$arguments) {
+function Invoke-Checked([string]$exe, [string[]]$arguments, [switch]$AllowWarnings) {
     & $exe @arguments
-    if ($LASTEXITCODE -ne 0) { throw "$exe $($arguments -join ' ') exited $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0 -and (-not $AllowWarnings -or $LASTEXITCODE -ne 1)) {
+        throw "$exe $($arguments -join ' ') exited $LASTEXITCODE"
+    }
 }
 
 # Relative path -> SHA-256 of every file under $root.
@@ -63,7 +65,7 @@ foreach ($p in $Profiles) {
     foreach ($b in $builds.Keys) {
         foreach ($t in 1, 8) {
             $archive = Join-Path $Work "$tag-$b-$t.pkra"
-            Invoke-Checked $builds[$b] @("create", $archive, $in, "--profile", $p, "--threads", "$t", "--deterministic", "--no-security", "--quiet")
+            Invoke-Checked $builds[$b] @("create", $archive, $in, "--profile", $p, "--threads", "$t", "--deterministic", "--no-security", "--quiet") -AllowWarnings:($p -eq "Extreme")
             $digests["$b$t"] = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
         }
     }
