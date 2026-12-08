@@ -12,6 +12,7 @@
 #include "core/checked.hpp"
 #include "core/serialize.hpp"
 #include "registry/method_ids.hpp"
+#include "transforms/pixel_codecs.hpp"
 #include "transforms/transforms.hpp"
 
 #include <algorithm>
@@ -275,49 +276,6 @@ Bytes jls_encode(const Header& h, ByteSpan samples, std::uint64_t rows) {
         return {};
     out.resize(n);
     return out;
-}
-
-// Verifies a JPEG-LS codestream ends at its first EOI marker (FF D9) with no
-// trailing bytes (CharLS stops at EOI without checking the remaining buffer).
-bool jls_ends_at_eoi(ByteSpan s) {
-    if (s.size() < 4 || s[0] != 0xFF || s[1] != 0xD8)
-        return false;
-    std::size_t pos = 2;
-    while (pos + 2 <= s.size()) {
-        if (s[pos] != 0xFF)
-            return false;
-        while (pos < s.size() && s[pos] == 0xFF)
-            ++pos;
-        if (pos >= s.size())
-            return false;
-        const std::uint8_t m = s[pos++];
-        if (m == 0xD9)
-            return pos == s.size();
-        if (m == 0x00 || (m >= 0xD0 && m <= 0xD7) || m == 0x01)
-            continue;
-        if (pos + 2 > s.size())
-            return false;
-        const std::size_t len = (std::size_t{s[pos]} << 8) | s[pos + 1];
-        if (len < 2 || len > s.size() - pos)
-            return false;
-        pos += len;
-        if (m == 0xDA) { // SOS: scan data uses 0xFF followed by <0x80 for bit-stuffing
-            while (pos < s.size()) {
-                if (s[pos] != 0xFF) {
-                    ++pos;
-                    continue;
-                }
-                if (pos + 1 >= s.size())
-                    return false;
-                if (s[pos + 1] < 0x80) {
-                    pos += 2;
-                    continue;
-                }
-                break; // marker found
-            }
-        }
-    }
-    return false;
 }
 
 // Decodes the JPEG-LS stream of h's pixels into `size` bytes of the coder's

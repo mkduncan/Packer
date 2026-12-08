@@ -445,6 +445,13 @@ TEST(ConformanceEngine, PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs)
     const std::string xval = "packer-xattr-value";
     const bool xattr_supported =
         (lsetxattr(neg_file.c_str(), "user.packer_test", xval.data(), xval.size(), 0) == 0);
+    // D-04: also archive a read-only 0444 file carrying a user.* xattr so extraction
+    // must restore xattrs BEFORE chmod removes owner write permission.
+    const stdfs::path ro_file = in / "sub" / "readonly.txt";
+    write_file(ro_file, make_text(512, 9));
+    if (xattr_supported)
+        EXPECT_EQ(lsetxattr(ro_file.c_str(), "user.packer_ro", xval.data(), xval.size(), 0), 0);
+    EXPECT_EQ(chmod(ro_file.c_str(), 0444), 0);
 #endif
 
     const stdfs::path arch = t.path() / "posix.pkra";
@@ -490,6 +497,18 @@ TEST(ConformanceEngine, PosixSymlinkGuardNegativeMtimeLiteralBackslashAndXattrs)
         const ssize_t n = lgetxattr(restored.c_str(), "user.packer_test", buf, sizeof(buf));
         EXPECT_EQ(n, static_cast<ssize_t>(xval.size()));
         EXPECT_EQ(std::string_view(buf, static_cast<std::size_t>(std::max<ssize_t>(0, n))), xval);
+
+        // D-04: read-only 0444 file must retain BOTH user.packer_ro xattr and 0444 mode!
+        const stdfs::path restored_ro = dest_ok / "in" / "sub" / "readonly.txt";
+        char ro_buf[64]{};
+        const ssize_t rn = lgetxattr(restored_ro.c_str(), "user.packer_ro", ro_buf, sizeof(ro_buf));
+        EXPECT_EQ(rn, static_cast<ssize_t>(xval.size()));
+        EXPECT_EQ(std::string_view(ro_buf, static_cast<std::size_t>(std::max<ssize_t>(0, rn))), xval);
+        struct stat rst{};
+        ASSERT_EQ(lstat(restored_ro.c_str(), &rst), 0);
+        EXPECT_EQ(rst.st_mode & 0777u, 0444u);
+        (void)chmod(ro_file.c_str(), 0644);
+        (void)chmod(restored_ro.c_str(), 0644);
     }
 #endif
 }
@@ -554,5 +573,56 @@ TEST(ConformanceIdentify, Legacy8BitTextBaseFormatArrowParquetHintsAndSignatureL
             EXPECT_TRUE(inserted) << "duplicate signature pattern for key=" << s.key
                                   << " refines=" << s.refines << " pattern=" << s.pattern;
         }
+    }
+
+    // 6. D-9: Brotli decode probe must not misclassify random binary inputs while still
+    //    recognizing genuine raw Brotli streams.
+    {
+        for (std::uint32_t seed = 1; seed <= 500; ++seed) {
+            std::mt19937 rng(seed);
+            Bytes rnd(4096);
+            for (auto& b : rnd)
+                b = static_cast<std::uint8_t>(rng());
+            const auto c = analysis::classify(rnd, rnd.size(), "opaque.bin");
+            EXPECT_NE(c.format, "brotli") << "false positive brotli detection on random seed=" << seed;
+        }
+        const auto* br = Registry::instance().find("brotli");
+        ASSERT_TRUE(br && br->block);
+        const Bytes text = make_text(4096, 17);
+        auto enc = br->block->encode(text, default_params(br->info), {});
+        ASSERT_TRUE(enc);
+        const auto c_br = analysis::classify(*enc, enc->size(), "unnamed.dat");
+        EXPECT_EQ(c_br.format, "brotli");
+    }
+
+    // 7. D-10 (App 7 E4): Quake PAK detector must NOT match a >= 32 MiB Git packfile
+    //    (PACK + big-endian version 2 or 3), while still recognizing a valid Quake PAK.
+    {
+        // Git packfile v2 header claiming 64 objects (BE32 2 => LE32 32 MiB; BE32 64 => LE32 mult of 64)
+        Bytes git_pack(128, 0);
+        git_pack[0] = 'P';
+        git_pack[1] = 'A';
+        git_pack[2] = 'C';
+        git_pack[3] = 'K';
+        git_pack[7] = 2;   // BE32 version = 2
+        git_pack[11] = 64; // BE32 objects = 64 (0x40000000 as LE32)
+        const std::uint64_t big_size = 2ull << 30;
+        const auto c_git = analysis::classify(git_pack, big_size, "objects.pack");
+        EXPECT_NE(c_git.format, "quake-pak") << "Git packfile misclassified as quake-pak!";
+
+        // Structurally valid Quake PAK: 12-byte header + 16-byte payload + 64-byte dir entry.
+        Bytes pak(12 + 16 + 64, 0);
+        pak[0] = 'P';
+        pak[1] = 'A';
+        pak[2] = 'C';
+        pak[3] = 'K';
+        pak[4] = 28; // dir_off = 28
+        pak[8] = 64; // dir_len = 64
+        const std::string_view ename = "maps/e1m1.bsp";
+        std::memcpy(pak.data() + 28, ename.data(), ename.size());
+        pak[28 + 56] = 12; // entry offset
+        pak[28 + 60] = 16; // entry length
+        const auto c_pak = analysis::classify(pak, pak.size(), "pak0.pak");
+        EXPECT_EQ(c_pak.format, "quake-pak");
     }
 }

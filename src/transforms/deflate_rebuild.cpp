@@ -10,6 +10,7 @@
 #include "core/checked.hpp"
 #include "core/serialize.hpp"
 #include "registry/method_ids.hpp"
+#include "transforms/batch_pool.hpp"
 #include "transforms/transforms.hpp"
 
 #include <algorithm>
@@ -304,102 +305,6 @@ std::uint32_t le16(ByteSpan b, std::size_t at) {
 std::uint32_t le32(ByteSpan b, std::size_t at) {
     return le16(b, at) | (le16(b, at + 2) << 16);
 }
-
-// Persistent worker pool reused across candidate batches within one Finder run,
-// avoiding per-batch OS thread creation from std::async.
-class BatchPool {
-public:
-    explicit BatchPool(unsigned threads) : max_workers_(threads > 1 ? std::min(threads - 1, 16u) : 0u) {}
-    ~BatchPool() {
-        {
-            std::lock_guard lock(mu_);
-            stop_ = true;
-        }
-        cv_.notify_all();
-        for (auto& t : workers_)
-            if (t.joinable())
-                t.join();
-    }
-    BatchPool(const BatchPool&) = delete;
-    BatchPool& operator=(const BatchPool&) = delete;
-
-    // Runs fn(0)..fn(count-1), executing k=0 on the calling thread and k=1..count-1
-    // across the pool, returning once every task in the batch has finished.
-    void run(std::size_t count, const std::function<void(std::size_t)>& fn) {
-        if (count <= 1 || max_workers_ == 0) {
-            for (std::size_t k = 0; k < count; ++k)
-                fn(k);
-            return;
-        }
-        ensure_started();
-        {
-            std::lock_guard lock(mu_);
-            fn_ = &fn;
-            next_.store(1, std::memory_order_relaxed);
-            total_ = count;
-            active_ = workers_.size();
-            ++generation_;
-        }
-        cv_.notify_all();
-        fn(0);
-        // Help drain remaining items if count > workers_.size() + 1.
-        for (;;) {
-            const std::size_t k = next_.fetch_add(1, std::memory_order_relaxed);
-            if (k >= count)
-                break;
-            fn(k);
-        }
-        std::unique_lock lock(mu_);
-        done_cv_.wait(lock, [&] { return active_ == 0; });
-        fn_ = nullptr;
-    }
-
-private:
-    void ensure_started() {
-        if (!workers_.empty() || max_workers_ == 0)
-            return;
-        workers_.reserve(max_workers_);
-        for (unsigned w = 0; w < max_workers_; ++w) {
-            workers_.emplace_back([this] {
-                std::uint64_t seen = 0;
-                for (;;) {
-                    const std::function<void(std::size_t)>* fn = nullptr;
-                    std::size_t total = 0;
-                    {
-                        std::unique_lock lock(mu_);
-                        cv_.wait(lock, [&] { return stop_ || generation_ != seen; });
-                        if (stop_)
-                            return;
-                        seen = generation_;
-                        fn = fn_;
-                        total = total_;
-                    }
-                    for (;;) {
-                        const std::size_t k = next_.fetch_add(1, std::memory_order_relaxed);
-                        if (k >= total)
-                            break;
-                        (*fn)(k);
-                    }
-                    std::lock_guard lock(mu_);
-                    if (--active_ == 0)
-                        done_cv_.notify_one();
-                }
-            });
-        }
-    }
-
-    unsigned max_workers_ = 0;
-    std::vector<std::thread> workers_;
-    std::mutex mu_;
-    std::condition_variable cv_;
-    std::condition_variable done_cv_;
-    bool stop_ = false;
-    std::uint64_t generation_ = 0;
-    std::size_t total_ = 0;
-    std::size_t active_ = 0;
-    std::atomic<std::size_t> next_{0};
-    const std::function<void(std::size_t)>* fn_ = nullptr;
-};
 
 class Finder {
 public:

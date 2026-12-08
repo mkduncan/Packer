@@ -9,6 +9,7 @@
 #include "core/checked.hpp"
 #include "core/serialize.hpp"
 #include "registry/method_ids.hpp"
+#include "transforms/batch_pool.hpp"
 #include "transforms/transforms.hpp"
 
 #include <algorithm>
@@ -280,7 +281,7 @@ std::vector<ZstdParams> search_order(std::uint8_t hdr_flags, std::uint8_t hdr_wl
 class Finder {
 public:
     Finder(ByteSpan in, const TransformContext& ctx)
-        : in_(in), ctx_(ctx), threads_(std::max(1u, ctx.threads)) {
+        : in_(in), ctx_(ctx), threads_(std::max(1u, ctx.threads)), pool_(threads_) {
         budget_ =
             ctx.max_expansion > in.size() ? ctx.max_expansion - in.size() : (ctx.max_expansion ? 0 : ~0ull);
     }
@@ -334,7 +335,7 @@ public:
 
 private:
     std::optional<ZstdParams> first_match(const std::vector<ZstdParams>& order, ByteSpan data,
-                                          ByteSpan body) const {
+                                          ByteSpan body) {
         if (order.empty() || ctx_.expired())
             return std::nullopt;
         if (reproduces(data, body, order[0], [&] { return ctx_.expired(); }))
@@ -352,12 +353,7 @@ private:
                 while (i < f && !found.compare_exchange_weak(f, i)) {
                 }
             };
-            std::vector<std::future<void>> fs;
-            for (std::size_t k = 1; k < n; ++k)
-                fs.push_back(std::async(std::launch::async, try_one, k));
-            try_one(0);
-            for (auto& f : fs)
-                f.get();
+            pool_.run(n, try_one);
             next += n;
         }
         if (found == order.size() || ctx_.expired())
@@ -368,6 +364,7 @@ private:
     ByteSpan in_;
     const TransformContext& ctx_;
     unsigned threads_;
+    BatchPool pool_;
     std::uint64_t budget_ = 0;
     std::uint64_t total_data_ = 0;
     std::uint64_t total_win_ = 0;

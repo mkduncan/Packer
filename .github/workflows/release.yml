@@ -265,10 +265,19 @@ jobs:
             --draft \
             --title "Packer ${tag}" \
             --notes-file release-notes.md
-          expected_count="$(ls -1 release-assets | wc -l | tr -d ' ')"
-          uploaded_count="$(gh release view "$tag" --json assets --jq '.assets | length')"
-          if [ "$uploaded_count" != "$expected_count" ]; then
-            echo "Asset count mismatch: expected ${expected_count}, uploaded ${uploaded_count}" >&2
+          # Verify exact uploaded asset names, sizes, and SHA-256 digests before publishing.
+          expected_list="$(cd release-assets && LC_ALL=C ls -1 | sort)"
+          uploaded_list="$(gh release view "$tag" --json assets --jq '.assets[].name' | LC_ALL=C sort)"
+          if [ "$uploaded_list" != "$expected_list" ]; then
+            echo "Uploaded asset names differ from release-assets/:" >&2
+            diff -u <(printf '%s\n' "$expected_list") <(printf '%s\n' "$uploaded_list") >&2 || true
             exit 1
           fi
+          rm -rf verify-download && mkdir -p verify-download
+          gh release download "$tag" -D verify-download
+          (cd verify-download && sha256sum -c SHA256SUMS.txt)
+          for f in release-assets/*; do
+            base="$(basename "$f")"
+            cmp -s "$f" "verify-download/$base" || { echo "Downloaded asset differs: $base" >&2; exit 1; }
+          done
           gh release edit "$tag" --draft=false

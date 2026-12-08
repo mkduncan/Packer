@@ -321,6 +321,16 @@ void remove_named_stream(const std::filesystem::path&, std::string_view) {}
 
 namespace {
 
+#if !defined(__linux__)
+// Captured once during single-threaded static initialization so worker threads never
+// race process-wide umask(2) mutations during extraction (D-05).
+const mode_t kInitialUmask = [] {
+    const mode_t m = ::umask(0022);
+    ::umask(m);
+    return m;
+}();
+#endif
+
 mode_t current_umask() {
 #if defined(__linux__)
     // Reading /proc/self/status avoids calling umask(2), which mutates process-wide state.
@@ -344,11 +354,7 @@ mode_t current_umask() {
     }
     return 0022;
 #else
-    static std::mutex mu;
-    std::lock_guard lock(mu);
-    const mode_t m = ::umask(0022);
-    ::umask(m);
-    return m;
+    return kInitialUmask;
 #endif
 }
 
@@ -377,21 +383,8 @@ std::vector<std::string> apply_metadata(const std::filesystem::path& p, const ar
                    m.gid ? static_cast<gid_t>(*m.gid) : static_cast<gid_t>(-1)) != 0)
             diffs.push_back("ownership not restored (requires privilege)");
     }
-    if (policy.attributes && !link) {
-        const mode_t mask = current_umask();
-        if (m.posix_mode) {
-            mode_t mode = static_cast<mode_t>(*m.posix_mode & (policy.special_bits ? 07777 : 0777));
-            if (!policy.security)
-                mode &= static_cast<mode_t>(~mask);
-            if (chmod(p.c_str(), mode) != 0)
-                diffs.push_back("permissions not restored");
-        } else if (type == archive::EntryType::file) {
-            // Regular files are created from 0600 temp files; apply default umask when no mode was recorded.
-            const mode_t mode = static_cast<mode_t>(0666 & ~mask);
-            if (chmod(p.c_str(), mode) != 0)
-                diffs.push_back("default permissions not applied");
-        }
-    }
+    // Restore extended attributes BEFORE chmod so files archived read-only (e.g. 0444)
+    // still have owner write permission while user.* xattrs are written (D-04).
     if (!m.xattrs.empty() && !link) {
 #if defined(__linux__)
         for (const auto& [name, value] : m.xattrs) {
@@ -411,6 +404,21 @@ std::vector<std::string> apply_metadata(const std::filesystem::path& p, const ar
         if (policy.attributes || policy.security)
             diffs.push_back("extended attributes not restored (not supported on this platform)");
 #endif
+    }
+    if (policy.attributes && !link) {
+        const mode_t mask = current_umask();
+        if (m.posix_mode) {
+            mode_t mode = static_cast<mode_t>(*m.posix_mode & (policy.special_bits ? 07777 : 0777));
+            if (!policy.security)
+                mode &= static_cast<mode_t>(~mask);
+            if (chmod(p.c_str(), mode) != 0)
+                diffs.push_back("permissions not restored");
+        } else if (type == archive::EntryType::file) {
+            // Regular files are created from 0600 temp files; apply default umask when no mode was recorded.
+            const mode_t mode = static_cast<mode_t>(0666 & ~mask);
+            if (chmod(p.c_str(), mode) != 0)
+                diffs.push_back("default permissions not applied");
+        }
     }
     if (policy.timestamps && (m.mtime_ns || m.atime_ns)) {
         struct timespec ts[2];

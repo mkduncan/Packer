@@ -146,12 +146,23 @@ Result<std::uint64_t> block_decode_memory(const BlockDesc& desc) {
     std::vector<ResolvedStage> resolved;
     resolved.reserve(desc.stages.size());
     std::uint64_t stage_mem = desc.decode_memory;
+    bool all_available = true;
     for (const auto& st : desc.stages) {
-        PACKER_TRY_ASSIGN(ResolvedStage r, resolve(st));
-        stage_mem = std::max(stage_mem, r.method->decode_memory(r.params, st.input_size));
-        resolved.push_back(std::move(r));
+        auto r = resolve(st);
+        if (!r) {
+            // Keep planning functional when a stage method is unavailable in this build
+            // so extract/verify reports the real ErrorCode::unsupported during decode (D-06).
+            if (r.error().code == ErrorCode::unsupported) {
+                all_available = false;
+                continue;
+            }
+            return std::unexpected(r.error());
+        }
+        stage_mem = std::max(stage_mem, r->method->decode_memory(r->params, st.input_size));
+        resolved.push_back(std::move(*r));
     }
-    PACKER_TRY_STATUS(validate_pipeline_shape(resolved));
+    if (all_available)
+        PACKER_TRY_STATUS(validate_pipeline_shape(resolved));
     std::uint64_t total = desc.raw_size;
     std::uint64_t largest_intermediate = 0;
     for (std::size_t k = 1; k < desc.stages.size(); ++k)

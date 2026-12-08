@@ -1447,6 +1447,26 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
     int mem_mib = static_cast<int>(std::min<std::uint64_t>(o.limits.max_block_memory >> 20, 1u << 20));
     if (ImGui::InputInt(T("Decode memory limit (MiB)"), &mem_mib, 256, 1024) && mem_mib > 0)
         o.limits.max_block_memory = static_cast<std::uint64_t>(mem_mib) << 20;
+    if (ImGui::TreeNode(T("Advanced reader safety limits"))) {
+        int idx_mib = static_cast<int>(std::clamp<std::uint64_t>(o.limits.max_index_raw >> 20, 1u,
+                                                                 archive::limits::max_index_raw >> 20));
+        if (ImGui::InputInt(T("Index memory limit (MiB)"), &idx_mib, 32, 128)) {
+            idx_mib = std::clamp(idx_mib, 1, static_cast<int>(archive::limits::max_index_raw >> 20));
+            o.limits.max_index_raw = static_cast<std::uint64_t>(idx_mib) << 20;
+        }
+        int chunk_ref_m = static_cast<int>(
+            std::clamp<std::uint64_t>(o.limits.max_chunk_references / 1'000'000ull, 1u, 1000u));
+        if (ImGui::InputInt(T("Chunk reference limit (millions)"), &chunk_ref_m, 1, 10)) {
+            chunk_ref_m = std::clamp(chunk_ref_m, 1, 1000);
+            o.limits.max_chunk_references = static_cast<std::uint64_t>(chunk_ref_m) * 1'000'000ull;
+        }
+        int kdf_mib = static_cast<int>(std::clamp<std::uint64_t>(o.limits.max_kdf_memory >> 20, 16u, 4096u));
+        if (ImGui::InputInt(T("Key derivation memory limit (MiB)"), &kdf_mib, 64, 256)) {
+            kdf_mib = std::clamp(kdf_mib, 16, 4096);
+            o.limits.max_kdf_memory = static_cast<std::uint64_t>(kdf_mib) << 20;
+        }
+        ImGui::TreePop();
+    }
     const bool any_selected = std::find(m.selected.begin(), m.selected.end(), true) != m.selected.end();
     if (ImGui::Button(T("Extract all"))) {
         if (o.existing == engine::ExistingPolicy::overwrite && !o.dry_run) {

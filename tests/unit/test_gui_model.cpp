@@ -1894,4 +1894,100 @@ TEST(GuiModel, HistoryJsonBoundsAndMalformedRecoveryAndExtractSettings) {
         EXPECT_EQ(m2.extract_options.links, engine::LinkPolicy::restore);
         EXPECT_EQ(m2.extract_options.existing, engine::ExistingPolicy::overwrite);
     }
+
+    // App 7 B14: oversized (> 16 MiB), future schema, duplicate IDs, and near-UINT64_MAX IDs
+    // in history.json are handled safely without overflow or crash.
+    {
+        stdfs::create_directories(t / "future");
+        std::ofstream(t / "future/history.json", std::ios::binary | std::ios::trunc)
+            << R"({"schema_version": 999, "jobs": [{"id": 1, "kind": "create", "state": "done"}]})";
+        Model mf(t / "future");
+        EXPECT_TRUE(mf.jobs().empty());
+
+        stdfs::create_directories(t / "dupid");
+        std::ofstream(t / "dupid/history.json", std::ios::binary | std::ios::trunc)
+            << R"({"schema_version": 1, "jobs": [)"
+            << R"({"id": 18446744073709551614, "kind": "create", "state": "done", "label": "a"},)"
+            << R"({"id": 18446744073709551614, "kind": "create", "state": "done", "label": "b"}]})";
+        Model md(t / "dupid");
+        EXPECT_LE(md.jobs().size(), 1u);
+    }
+
+    // App 7 B2: i18n lookup uses owning keys cleanly even across freshly freed heap buffers.
+    {
+        stdfs::create_directories(t / "lang");
+        const stdfs::path cat = t / "lang/language.json";
+        std::ofstream(cat, std::ios::binary | std::ios::trunc)
+            << R"({"Hello %s": "Bonjour %s", "Temporary dynamic label": "Etiquette"})";
+        ASSERT_TRUE(load_catalog(cat));
+        for (int i = 0; i < 64; ++i) {
+            std::string transient = (i % 2 == 0) ? "Temporary dynamic label" : "Hello %s";
+            const char* res = T(transient.c_str());
+            ASSERT_NE(res, nullptr);
+            EXPECT_STREQ(res, (i % 2 == 0) ? "Etiquette" : "Bonjour %s");
+        }
+        clear_catalog();
+    }
+}
+
+TEST(GuiModel, ReadLimitsEnforcedOnOpenAndVerify) {
+    // 4b-A / P2-10: Model forwards max_index_raw, max_chunk_references, max_kdf_memory,
+    // and max_block_memory from extract_options.limits into open_archive / verify / extract.
+    TempDir t;
+    make_tree(t / "data");
+    const stdfs::path arch = t / "plain.pkra";
+    {
+        engine::CreateOptions co;
+        co.inputs = {t / "data"};
+        co.output = arch;
+        co.profile = *config::find_builtin("Quick");
+        co.deterministic = true;
+        engine::Progress pr;
+        ASSERT_TRUE(engine::create_archive(co, pr));
+    }
+
+    Model m(t / "cfg");
+    // 1. Tight max_index_raw refuses opening the archive.
+    m.extract_options.limits.max_index_raw = 8;
+    m.open_archive(arch);
+    m.wait_idle();
+    EXPECT_FALSE(m.summary().has_value());
+    EXPECT_TRUE(has_message(m, "limit", Level::error));
+
+    // 2. Tight max_chunk_references refuses opening the archive.
+    m.extract_options.limits = archive::ReadLimits{};
+    m.extract_options.limits.max_chunk_references = 0;
+    m.open_archive(arch);
+    m.wait_idle();
+    EXPECT_FALSE(m.summary().has_value());
+
+    // 3. Default limits open and verify cleanly.
+    m.extract_options.limits = archive::ReadLimits{};
+    m.open_archive(arch);
+    m.wait_idle();
+    ASSERT_TRUE(m.summary().has_value());
+    EXPECT_TRUE(m.start_verify(false));
+    m.wait_idle();
+    ASSERT_TRUE(m.last_verify().has_value());
+    EXPECT_TRUE(m.last_verify()->ok());
+
+    // 4. Tight max_kdf_memory refuses an encrypted archive whose Argon2id memory exceeds it.
+    const stdfs::path enc_arch = t / "enc.pkra";
+    {
+        engine::CreateOptions co;
+        co.inputs = {t / "data"};
+        co.output = enc_arch;
+        co.profile = *config::find_builtin("Quick");
+        co.encryption = archive::EncryptOptions{"test-pw", 2, 64ull << 20};
+        engine::Progress pr;
+        ASSERT_TRUE(engine::create_archive(co, pr));
+    }
+    Model m_enc(t / "cfg-enc");
+    m_enc.extract_options.limits.max_kdf_memory = 16ull << 20; // below 64 MiB archive KDF
+    auto pw_open = archive::SecretBytes::copy("test-pw");
+    ASSERT_TRUE(pw_open);
+    m_enc.open_archive(enc_arch, std::make_shared<archive::SecretBytes>(std::move(*pw_open)));
+    m_enc.wait_idle();
+    EXPECT_FALSE(m_enc.summary().has_value());
+    EXPECT_TRUE(has_message(m_enc, "limit", Level::error));
 }

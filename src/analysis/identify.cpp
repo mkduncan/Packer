@@ -828,10 +828,31 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size, bool head_is_t
         return m;
     }
     if (h.size() >= 12 && has(h, 0, "PACK")) {
+        // Git packfiles begin with "PACK" followed by a big-endian version (2 or 3:
+        // 00 00 00 02 / 00 00 00 03), which as little-endian reads 32 MiB / 48 MiB.
+        // Exclude Git packfiles and structurally verify visible Quake PAK entries (D-10).
+        const bool looks_like_git_pack = h[4] == 0 && h[5] == 0 && h[6] == 0 && (h[7] == 2 || h[7] == 3);
         const std::uint64_t dir_off = le32(h, 4);
         const std::uint64_t dir_len = le32(h, 8);
-        if (dir_off >= 12 && dir_len >= 64 && dir_len % 64 == 0 && dir_off <= size &&
-            dir_len <= size - dir_off) {
+        bool struct_ok = !looks_like_git_pack && dir_off >= 12 && dir_len >= 64 && dir_len % 64 == 0 &&
+                         dir_off <= size && dir_len <= size - dir_off;
+        if (struct_ok && dir_off <= h.size() && h.size() - dir_off >= 64) {
+            const std::size_t off = static_cast<std::size_t>(dir_off);
+            const std::uint64_t e_off = le32(h, off + 56);
+            const std::uint64_t e_len = le32(h, off + 60);
+            std::size_t name_len = 0;
+            while (name_len < 56 && h[off + name_len] != 0) {
+                const std::uint8_t c = h[off + name_len];
+                if (c < 0x20 || c > 0x7E) {
+                    struct_ok = false;
+                    break;
+                }
+                ++name_len;
+            }
+            if (name_len == 0 || name_len == 56 || e_off > size || e_len > size - e_off)
+                struct_ok = false;
+        }
+        if (struct_ok) {
             Match m = make("quake-pak", "Quake PAK archive", "application/octet-stream", Category::archive,
                            Confidence::medium, "PACK magic with valid directory offset and size", "none",
                            "Quake PAK directory and entries");
@@ -1133,12 +1154,14 @@ std::optional<Match> detect_brotli(ByteSpan h, std::uint64_t size) {
     if (res == BROTLI_DECODER_RESULT_ERROR)
         return std::nullopt;
     const std::size_t consumed = h.size() - avail_in;
+    // Require genuine compression gain and non-trivial output so random binary
+    // inputs that happen to begin with valid Brotli bits are not misclassified (D-9).
     const bool whole_ok = h.size() == size && res == BROTLI_DECODER_RESULT_SUCCESS && avail_in == 0 &&
-                          produced >= 16 && produced >= h.size();
+                          produced >= 64 && produced > h.size();
     const bool prefix_ok =
         h.size() < size &&
         (res == BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT || res == BROTLI_DECODER_RESULT_NEEDS_MORE_INPUT) &&
-        produced >= 4096 && consumed >= 64 && produced > consumed;
+        produced >= 4096 && consumed >= 64 && produced * 10 >= consumed * 11;
     if (!whole_ok && !prefix_ok)
         return std::nullopt;
     Match m = make("brotli", "Brotli-compressed data", "application/x-brotli", Category::compressed,

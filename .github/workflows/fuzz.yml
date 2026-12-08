@@ -50,6 +50,7 @@ jobs:
           ./scripts/fuzz.ps1
           -SecondsPerTarget ([int]$env:FUZZ_SECONDS)
           -Targets ($env:FUZZ_TARGETS -split ',')
+          -PersistDir fuzz-corpus-persist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

@@ -62,4 +62,8 @@ Result<Bytes> jxl_lossless_decode(ByteSpan stream, std::uint32_t width, std::uin
                                   std::uint8_t channels, std::uint8_t depth, bool big_endian,
                                   std::uint64_t expected_bytes);
 
+// Verifies a JPEG-LS codestream ends at its first EOI marker (FF D9) with no
+// trailing bytes (CharLS stops at EOI without checking remaining input).
+bool jls_ends_at_eoi(ByteSpan s);
+
 } // namespace packer::transforms

@@ -16,6 +16,7 @@
 #include "filesystem/file.hpp"
 #include "registry/registry.hpp"
 #include "test_support.hpp"
+#include "transforms/batch_pool.hpp"
 #include "transforms/transforms.hpp"
 
 #include <bzlib.h>
@@ -402,6 +403,25 @@ TEST(ConformanceTransforms, ZstdRebuildLdmWindowCapAndVersionChecksAndExpiredDea
         auto r = bcj2.inverse(parts, {}, (256ull << 20) + 1, {});
         ASSERT_FALSE(r);
         EXPECT_EQ(r.error().code, ErrorCode::limit_exceeded);
+    }
+
+    // 4. D-07: BatchPool propagates exceptions thrown on worker threads back to the caller
+    //    without calling std::terminate, and remains reusable for subsequent batches.
+    {
+        transforms::BatchPool pool(4);
+        bool caught = false;
+        try {
+            pool.run(8, [](std::size_t k) {
+                if (k == 2)
+                    throw std::runtime_error("simulated worker bad_alloc");
+            });
+        } catch (const std::runtime_error& e) {
+            caught = (std::string_view(e.what()).find("simulated worker") != std::string_view::npos);
+        }
+        EXPECT_TRUE(caught);
+        std::atomic<int> sum{0};
+        pool.run(8, [&](std::size_t k) { sum.fetch_add(static_cast<int>(k + 1)); });
+        EXPECT_EQ(sum.load(), 36);
     }
 }
 

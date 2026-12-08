@@ -880,7 +880,14 @@ TEST(ConformanceCodecs, BrotliOversizedDependencySpanAndCheckParamsAndUnknownHex
     {
         BlockDesc bd1;
         bd1.raw_size = 16;
+        bd1.decode_memory = 123456;
         bd1.stages = {{{0x1234, 1}, {0x00}, 16}};
+        // D-06: block_decode_memory falls back to desc.decode_memory when a stage method
+        // is unknown/unavailable so extract/verify surfaces ErrorCode::unsupported on decode.
+        auto mem = block_decode_memory(bd1);
+        ASSERT_TRUE(mem) << mem.error().message;
+        EXPECT_EQ(*mem, bd1.raw_size + bd1.decode_memory);
+
         Bytes out(16);
         const Status dec = decode_block(Bytes(16, 0), bd1, out, {});
         ASSERT_FALSE(dec);
@@ -893,6 +900,23 @@ TEST(ConformanceCodecs, BrotliOversizedDependencySpanAndCheckParamsAndUnknownHex
         const Status dec2 = decode_block(Bytes(16, 0), bd2, out, {});
         ASSERT_FALSE(dec2);
         EXPECT_EQ(dec2.error().code, ErrorCode::unsupported);
+    }
+
+    // 4. P2-09: two non-deterministic archives receive distinct random 16-byte UUIDs.
+    {
+        TempDir t;
+        const stdfs::path p1 = t.path() / "rand1.pkra";
+        const stdfs::path p2 = t.path() / "rand2.pkra";
+        WriterOptions wo;
+        wo.deterministic = false;
+        auto w1 = ArchiveWriter::create(p1, wo);
+        auto w2 = ArchiveWriter::create(p2, wo);
+        ASSERT_TRUE(w1 && w2);
+        ASSERT_TRUE(w1->finish() && w2->finish());
+        auto r1 = ArchiveReader::open(p1);
+        auto r2 = ArchiveReader::open(p2);
+        ASSERT_TRUE(r1 && r2);
+        EXPECT_NE(r1->header().uuid, r2->header().uuid);
     }
 }
 

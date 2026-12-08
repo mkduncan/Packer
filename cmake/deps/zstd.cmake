@@ -11,7 +11,7 @@ packer_third_party_target(packer_zstd)
 
 # The zstd command-line program from the same pinned sources and options,
 # built only on request as an external baseline for scripts/bench-baselines.py
-#: `cmake --build --preset win-release --target packer_baseline_zstd`.
+# (build with `cmake --build --preset win-release --target packer_baseline_zstd`).
 # It is not part of the default build, the tests, or the packages.
 file(GLOB _zstd_cli "${zstd_SOURCE_DIR}/programs/*.c")
 add_executable(packer_baseline_zstd EXCLUDE_FROM_ALL ${_zstd_cli})

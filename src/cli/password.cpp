@@ -156,8 +156,14 @@ Result<archive::SecretBytes> read_console_password(std::string_view prompt) {
         ::sigaction(SIGTERM, &prev_term, nullptr);
     if (has_hup)
         ::sigaction(SIGHUP, &prev_hup, nullptr);
-    if (g_tty_signal != 0)
+    if (g_tty_signal != 0) {
+        // Re-raise with the restored disposition so parent shells/supervisors observe
+        // signal termination rather than a normal exit status (D-08).
+        const int sig = static_cast<int>(g_tty_signal);
+        g_tty_signal = 0;
+        ::raise(sig);
         return make_error(ErrorCode::cancelled, "cancelled");
+    }
     return pw;
 #endif
 }

@@ -69,8 +69,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         TransformContext tc;
         tc.hint = ByteSpan(data + 1, h);
         tc.max_expansion = std::min<std::uint64_t>(16 * in.size() + (32u << 10), 128u << 10);
-        // Leave tc.deadline unset so slow encoders (Zopfli, high-preset XZ) are
-        // genuinely exercised; libFuzzer's -timeout enforces the wall-clock bound.
+        // Bounded 5 s deadline (D-6): leaves room for Zopfli and high-preset XZ on
+        // small fuzz inputs while guaranteeing units finish well below libFuzzer's
+        // -timeout=10 wall-clock ceiling.
+        tc.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         auto out = tf.forward(in, tc);
         if (!out) {
             if (out.error().code == ErrorCode::out_of_memory)

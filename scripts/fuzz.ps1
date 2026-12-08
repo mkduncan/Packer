@@ -25,6 +25,7 @@ param(
     [string[]]$Targets = @("index", "archive", "profile", "codec", "identify", "transform", "extract", "cli", "gui_files"),
     [string]$Preset = "win-fuzz",
     [string]$SeedPreset = "win-release",
+    [string]$PersistDir = "",
     [switch]$DeterministicReplay,
     [switch]$NoBuild
 )
@@ -90,6 +91,14 @@ foreach ($t in $Targets) {
     New-Item -ItemType Directory -Force $work, $crashes | Out-Null
     Copy-Item -Path (Join-Path $seeds "$t/*") -Destination $work -Force
     if ($t -eq "identify") { Copy-Item -Path (Join-Path $seeds "identify-signatures/*") -Destination $work -Force }
+    $persistTarget = $null
+    if ((-not $DeterministicReplay) -and $PersistDir) {
+        $persistTarget = Join-Path $PersistDir $t
+        New-Item -ItemType Directory -Force $persistTarget | Out-Null
+        if (Test-Path -LiteralPath $persistTarget) {
+            Copy-Item -Path (Join-Path $persistTarget "*") -Destination $work -Force -ErrorAction SilentlyContinue
+        }
+    }
     $regress = Join-Path $root "fuzz/regressions/$t"
     New-Item -ItemType Directory -Force $regress | Out-Null
     $dict = Join-Path $root "fuzz/dictionaries/$t.dict"
@@ -107,6 +116,17 @@ foreach ($t in $Targets) {
     $stats = Select-String -Path $log -Pattern "stat::number_of_executed_units|stat::peak_rss_mb|cov: " |
         Select-Object -Last 3 | ForEach-Object { $_.Line.Trim() }
     $ok = ($p.ExitCode -eq 0) -and ($after -eq $before)
+    if ($ok -and $persistTarget) {
+        $merged = Join-Path $artifacts "merged-$t"
+        if (Test-Path -LiteralPath $merged) { Remove-Item -LiteralPath $merged -Recurse -Force }
+        New-Item -ItemType Directory -Force $merged | Out-Null
+        $mp = Start-Process -FilePath $exe.FullName -ArgumentList @("-merge=1", $merged, $persistTarget, $work) `
+            -NoNewWindow -Wait -PassThru -RedirectStandardError "$log.merge" -RedirectStandardOutput "$log.merge.out"
+        if ($mp.ExitCode -eq 0) {
+            Remove-Item -LiteralPath $persistTarget -Recurse -Force
+            Move-Item -LiteralPath $merged -Destination $persistTarget
+        }
+    }
     if (-not $ok) { $failed = $true }
     $report += "target: fuzz_$t  exit: $($p.ExitCode)  new artifacts: $($after - $before)  result: $(if ($ok) {'PASS'} else {'FAIL'})"
     $report += $stats | ForEach-Object { "  $_" }
