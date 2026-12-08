@@ -94,9 +94,17 @@ def parse_fuzz_targets(root: Path) -> list[str]:
 
 
 def count_reference_archives(root: Path) -> dict:
-    f10 = len(list((root / "tests" / "reference-archives" / "format-1.0").glob("*.pkra")))
-    f11 = len(list((root / "tests" / "reference-archives" / "format-1.1").glob("*.pkra")))
-    return {"format_1_0": f10, "format_1_1": f11, "total": f10 + f11}
+    ref_root = root / "tests" / "reference-archives"
+    sets = {}
+    for d in sorted(ref_root.iterdir()):
+        if d.is_dir():
+            sets[d.name] = len(list(d.glob("*.pkra")))
+    return {
+        "format_1_0": sets.get("format-1.0", 0),
+        "format_1_1": sets.get("format-1.1", 0),
+        "sets": sets,
+        "total": sum(sets.values()),
+    }
 
 
 def parse_cli_parser_options(root: Path) -> set[str]:
@@ -968,7 +976,8 @@ def main() -> int:
         print(f"transforms:         {mids['transforms']} ({mids['stream_rebuilders']} stream rebuilders)")
         print(f"content reencoders: {derived['content_reencoders']}")
         print(f"fuzz targets:       {len(derived['fuzz_targets'])} ({', '.join(derived['fuzz_targets'])})")
-        print(f"reference archives: {refs['total']} ({refs['format_1_0']} format-1.0 + {refs['format_1_1']} format-1.1)")
+        set_desc = " + ".join(f"{n} {k}" for k, n in refs.get("sets", {}).items())
+        print(f"reference archives: {refs['total']} ({set_desc})")
         print(f"coverage report:    {cov['line_pct']}% line, {cov['function_pct']}% fn, {cov['region_pct']}% region, {cov['branch_pct']}% branch ({cov['total_lines']:,} lines, {cov['tests']} tests)")
         print(f"benchmarks corpora: {len(derived['benchmarks'])} ({', '.join(derived['benchmarks'].keys())})")
         if "ctest" in derived:

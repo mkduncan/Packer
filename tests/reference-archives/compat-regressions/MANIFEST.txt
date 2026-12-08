@@ -1,0 +1,53 @@
+# Packer reference archives, set compat-regressions; written by released binaries (0.1.0 2e66478, v0.2.0, v0.2.1)
+# archive<TAB>name<TAB>sha256<TAB>files and links; file<TAB>archive<TAB>path<TAB>size<TAB>sha256;
+# link<TAB>archive<TAB>path<TAB>target
+archive	v010-bzip2-multistream.pkra	eb29ae9453cf53d3fd856aecce219502546a3076c6014304cb1c0350c03f53e0	1
+file	v010-bzip2-multistream.pkra	bzip2_multi/multi_40x2k_l9.bz2	11836	dcac337a5db4e0fe1a5c38ad41ebb11a3246614caeb74b47650bb219f7c9f7fb
+archive	v020-empty-compact.pkra	65a4d421373260816cd7a97e8448319a1716d30167f225f419c94b2a959afe0f	1
+file	v020-empty-compact.pkra	empty1/empty.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+archive	v021-empty-compact-20.pkra	7ca9181a2616a7e7cc2c14a9e7dda7e973fff15645c643d9497cb3aa0f7ca283	20
+file	v021-empty-compact-20.pkra	empty20/empty_00.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_01.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_02.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_03.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_04.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_05.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_06.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_07.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_08.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_09.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_10.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_11.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_12.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_13.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_14.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_15.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_16.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_17.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_18.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-20.pkra	empty20/empty_19.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+archive	v021-empty-compact-nodedup.pkra	e1ceb2a996141719111a94de61e5488239e141331780100658348d28f915a034	20
+file	v021-empty-compact-nodedup.pkra	empty20/empty_00.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_01.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_02.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_03.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_04.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_05.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_06.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_07.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_08.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_09.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_10.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_11.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_12.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_13.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_14.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_15.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_16.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_17.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_18.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+file	v021-empty-compact-nodedup.pkra	empty20/empty_19.txt	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+archive	v021-xor-delta-dist8.pkra	18537c410c9b8116722a1d1e99c72e82685b0d37fb6d9d828a689c447045c487	1
+file	v021-xor-delta-dist8.pkra	xordelta_8/xor_stride8.bin	65536	fd82fc68981e0951bc2266b80349569a59a0ac050b941b3a7eef4a318b2dcd36
+archive	v021-zstd-v2-long27.pkra	bdc78085035757685d1f3d675c7e2cf31ccd4a8a227fc3a6ead1aba51bc67b55	1
+file	v021-zstd-v2-long27.pkra	zstd_long27/stream_long27.zst	152166	9d3646da7a3ca2dc41baf0ae32deb26a884127fd3f5f7cabe19dda2b7ae81d14
