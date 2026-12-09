@@ -32,3 +32,23 @@ run(0 "\"block_mib\": 5" profiles show Ours ${cfg})
 run(2 "built-in profiles cannot be deleted" profiles delete balanced ${cfg})
 run(0 "deleted 'Ours'" profiles delete Ours ${cfg})
 run(3 "no user profile" profiles delete Ours ${cfg})
+
+# App 6 B8: duplicate user profile definitions emit a warning notice and exit 1.
+file(MAKE_DIRECTORY "${WORK}/dup-cfg/profiles")
+file(WRITE "${WORK}/dup-cfg/profiles/a-dup.json" "${doc}")
+file(WRITE "${WORK}/dup-cfg/profiles/b-dup.json" "${doc}")
+run(1 "duplicate|skipped" profiles list --config-dir "${WORK}/dup-cfg")
+
+# App 5 B8: target_is_best_effort=false enforces and prints "required" in create output.
+string(REGEX REPLACE "\"target_archive_ratio\": *null" "\"target_archive_ratio\": 0.01" req_fail_doc "${doc}")
+string(REGEX REPLACE "\"target_is_best_effort\": *true" "\"target_is_best_effort\": false" req_fail_doc "${req_fail_doc}")
+file(WRITE "${WORK}/required-fail.json" "${req_fail_doc}")
+file(WRITE "${WORK}/sample.txt" "hello required target size check\n")
+run(5 "required" create "${WORK}/req-fail.pkra" "${WORK}/sample.txt" --profile "${WORK}/required-fail.json" --overwrite)
+
+string(REGEX REPLACE "\"target_archive_ratio\": *null" "\"target_archive_ratio\": 0.99" req_ok_doc "${doc}")
+string(REGEX REPLACE "\"target_is_best_effort\": *true" "\"target_is_best_effort\": false" req_ok_doc "${req_ok_doc}")
+file(WRITE "${WORK}/required-ok.json" "${req_ok_doc}")
+string(REPEAT "compressible line for required target ratio check\n" 200 big_sample)
+file(WRITE "${WORK}/big-sample.txt" "${big_sample}")
+run(0 "met.*required" create "${WORK}/req-ok.pkra" "${WORK}/big-sample.txt" --profile "${WORK}/required-ok.json" --overwrite)

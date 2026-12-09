@@ -743,7 +743,7 @@ level, frame header flags, and (in version 2 and version 3) custom `windowLog`
 Version 1, version 2, and version 3 bind **zstd 1.6.0** (pinned encoder,
 [compatibility.md](compatibility.md)), linked statically and checked by stored
 known-answer vectors in `packer selftest`. Version 1 streams reject bits 3 and 4
-as *corrupt*. Version 2 (written by 0.2.0 and 0.2.1) and version 3 (0.2.2+)
+as *corrupt*. Version 2 (written by 0.2.0 and 0.2.1) and version 3 (post-0.2.1)
 share the same parameter layout; version 3 enforces the per-frame custom window
 cap below identically on encode and decode, while version 2 retains 0.2.0/0.2.1
 decoding compatibility (no per-frame custom window cap and cumulative window

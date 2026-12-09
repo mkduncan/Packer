@@ -902,3 +902,87 @@ TEST(ConformanceTransforms, InverseBoundsAndContainerParamsLimit) {
         EXPECT_EQ(*back, big);
     }
 }
+
+TEST(ConformanceTransforms, BrotliAndLzmaForwardCumulativeBudgetParity) {
+    // App 4 B10: brotli-rebuild forward enforces the exact same cumulative window budget
+    // as inverse, so a stream exceeding 1 GiB cumulative window stays in the residual
+    // instead of failing verify-before-commit.
+    {
+        const Bytes plain = make_text(64, 91);
+        auto single = transforms::pinned_brotli_stream(plain, 1, 24, 0, false, false);
+        ASSERT_TRUE(single) << single.error().message;
+        ASSERT_GE(single->size(), 8u);
+        constexpr std::size_t kStreams = 65; // 65 * 16 MiB = 1040 MiB > 1 GiB budget
+        Bytes concat;
+        concat.reserve(single->size() * kStreams);
+        for (std::size_t i = 0; i < kStreams; ++i)
+            concat.insert(concat.end(), single->begin(), single->end());
+
+        auto fwd = transforms::brotli_rebuild().forward(concat, {});
+        ASSERT_TRUE(fwd && *fwd);
+        ASSERT_EQ((*fwd)->parts.size(), 2u);
+        EXPECT_EQ((*fwd)->parts[1].size(), 64u * plain.size());
+        EXPECT_EQ((*fwd)->parts[0].size(), single->size());
+
+        const std::array<ByteSpan, 2> spans{ByteSpan((*fwd)->parts[0]), ByteSpan((*fwd)->parts[1])};
+        auto back = transforms::brotli_rebuild().inverse(spans, (*fwd)->params, concat.size(), {});
+        ASSERT_TRUE(back) << back.error().message;
+        EXPECT_EQ(*back, concat);
+
+        // Full archive round-trip: brotli-rebuild partially rebuilds without failing inverse verification.
+        TempDir t;
+        const stdfs::path in_file = t / "many-brotli.br";
+        write_file(in_file, concat);
+        const stdfs::path arch = t / "many-brotli.pkra";
+        CreateOptions co;
+        co.inputs = {in_file};
+        co.output = arch;
+        co.profile = *config::find_builtin("Balanced");
+        co.profile.optimization.transform_guard = false;
+        co.deterministic = true;
+        Progress pr;
+        auto cr = create_archive(co, pr);
+        ASSERT_TRUE(cr) << cr.error().message;
+        bool saw_brotli_applied = false;
+        for (const auto& rec : cr->transforms) {
+            if (rec.method == "brotli-rebuild") {
+                EXPECT_NE(rec.note, "not applied: the inverse did not reproduce the stream");
+                if (rec.applied)
+                    saw_brotli_applied = true;
+            }
+        }
+        EXPECT_TRUE(saw_brotli_applied);
+
+        ExtractOptions eo;
+        eo.archive = arch;
+        eo.destination = t / "out";
+        auto er = extract_archive(eo, pr);
+        ASSERT_TRUE(er && er->ok());
+        EXPECT_EQ(read_file(eo.destination / "many-brotli.br"), concat);
+    }
+
+    // App 4 B10: lzma-rebuild inverse rejects a cumulative dictionary exceeding lzma_dict_budget (512 MiB).
+    {
+        // 17 lzip streams with preset 8 (32 MiB dictionary each -> 544 MiB > 512 MiB budget).
+        const Bytes unit(1, 'a');
+        auto lz_one = transforms::pinned_lzip_member(unit, 8, false);
+        ASSERT_TRUE(lz_one) << lz_one.error().message;
+        constexpr std::size_t kCount = 17;
+        Writer w;
+        w.varint(kCount);
+        for (std::size_t i = 0; i < kCount; ++i) {
+            w.u8(0x00); // lzip v1 flavor
+            w.u8(8);    // preset 8 (32 MiB dictionary)
+            w.u8((*lz_one)[5]);
+            w.varint(unit.size());
+            w.varint(0);
+            w.varint(lz_one->size());
+        }
+        const Bytes p0;
+        const Bytes p1(kCount, 'a');
+        const std::array<ByteSpan, 2> spans{ByteSpan(p0), ByteSpan(p1)};
+        auto inv = transforms::lzma_rebuild().inverse(spans, w.take(), kCount * lz_one->size(), {});
+        ASSERT_FALSE(inv);
+        EXPECT_EQ(inv.error().code, ErrorCode::limit_exceeded);
+    }
+}

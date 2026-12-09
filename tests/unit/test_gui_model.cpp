@@ -1991,3 +1991,36 @@ TEST(GuiModel, ReadLimitsEnforcedOnOpenAndVerify) {
     EXPECT_FALSE(m_enc.summary().has_value());
     EXPECT_TRUE(has_message(m_enc, "limit", Level::error));
 }
+
+TEST(GuiModel, EncryptedCreateClearsPasswordAndPromptsFreshOnRetry) {
+    // App 7 B11: start_create clears PasswordField buffers immediately and retrying
+    // a finished encrypted job asks for a fresh password instead of retaining any secret.
+    TempDir t;
+    make_tree(t / "data");
+    const stdfs::path arch = t / "secret.pkra";
+
+    Model m(t / "cfg");
+    m.add_inputs({t / "data"});
+    m.wait_idle();
+    m.select_codec("zstd");
+    m.output = arch;
+    m.encrypt = true;
+    std::snprintf(m.password.data(), m.password.capacity(), "%s", "pass-one-123");
+    std::snprintf(m.password_again.data(), m.password_again.capacity(), "%s", "pass-one-123");
+
+    ASSERT_TRUE(m.start_create(false));
+    EXPECT_TRUE(m.password.view().empty());
+    EXPECT_TRUE(m.password_again.view().empty());
+    m.wait_idle();
+
+    ASSERT_EQ(m.history().size(), 1u);
+    EXPECT_EQ(m.history()[0].state, JobState::done);
+    EXPECT_TRUE(m.history()[0].retryable);
+    EXPECT_TRUE(stdfs::exists(arch));
+
+    const std::uint64_t job_id = m.history()[0].id;
+    EXPECT_TRUE(m.password_wanted().empty());
+    ASSERT_TRUE(m.retry_job(job_id));
+    EXPECT_FALSE(m.busy());
+    EXPECT_EQ(m.password_wanted(), arch);
+}

@@ -925,9 +925,10 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size, bool head_is_t
         m.transforms = {"lzma-recompress"};
         return m;
     }
-    if (has(h, 0, {0x1f, 0x9d}))
+    if (h.size() >= 3 && has(h, 0, {0x1f, 0x9d}) && (h[2] & 0x60u) == 0 && (h[2] & 0x1fu) >= 9 &&
+        (h[2] & 0x1fu) <= 16)
         return make("compress", "Unix compress (.Z) data", "application/x-compress", Category::compressed,
-                    Confidence::low, "LZW magic", "LZW");
+                    Confidence::low, "LZW magic and flags", "LZW");
     if (h.size() >= 13 && h[0] == 0x5d && h[1] == 0 && h[2] == 0) {
         Match m = make("lzma", "LZMA-alone compressed data", "application/x-lzma", Category::compressed,
                        Confidence::low, "typical LZMA properties byte and dictionary size", "LZMA");

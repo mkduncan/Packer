@@ -13,6 +13,7 @@
 #include "engine/report_json.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
+#include "filesystem/os.hpp"
 #include "registry/registry.hpp"
 #include "test_support.hpp"
 
@@ -792,5 +793,155 @@ TEST(ConformanceIdentify, Legacy8BitTextBaseFormatArrowParquetHintsAndSignatureL
         pak[28 + 60] = 16; // entry length
         const auto c_pak = analysis::classify(pak, pak.size(), "pak0.pak");
         EXPECT_EQ(c_pak.format, "quake-pak");
+    }
+}
+
+TEST(ConformanceEngine, OptimizerDeltaNotesRedundantOverheadIncompressibleAndPrivateDir) {
+    // 1. App 5 B3: delta base vs lane dictionary notes in optimizer candidate records.
+    {
+        const config::Profile prof = *config::find_builtin("Balanced");
+        const OptimizerConfig cfg = make_optimizer_config(prof, true, std::chrono::steady_clock::now());
+        const Bytes raw = make_text(8192, 31);
+        auto base = std::make_shared<Bytes>(make_text(8192, 31));
+        (*base)[0] ^= 0x01;
+
+        BlockHint delta_hint;
+        delta_hint.lane = "text";
+        delta_hint.dictionary = BlockHint::Dictionary{7, base, true};
+        const auto res_delta = optimize_block(raw, delta_hint, cfg, {});
+        ASSERT_TRUE(res_delta) << res_delta.error().message;
+        bool saw_delta_note = false;
+        for (const auto& c : res_delta->decision.candidates) {
+            if (c.method.find("+ delta base") != std::string::npos &&
+                c.note.find("reads the delta base") != std::string::npos) {
+                saw_delta_note = true;
+            }
+        }
+        EXPECT_TRUE(saw_delta_note);
+
+        BlockHint dict_hint;
+        dict_hint.lane = "text";
+        dict_hint.dictionary = BlockHint::Dictionary{7, base, false};
+        const auto res_dict = optimize_block(raw, dict_hint, cfg, {});
+        ASSERT_TRUE(res_dict) << res_dict.error().message;
+        bool saw_dict_note = false;
+        for (const auto& c : res_dict->decision.candidates) {
+            if (c.method.find("+ dictionary") != std::string::npos &&
+                c.note.find("reads the lane dictionary") != std::string::npos) {
+                saw_dict_note = true;
+            }
+        }
+        EXPECT_TRUE(saw_dict_note);
+    }
+
+    // 2. App 5 B5: Stage-2 compressibility estimation early-stores high-entropy incompressible data.
+    {
+        const config::Profile prof = *config::find_builtin("Balanced");
+        const OptimizerConfig cfg = make_optimizer_config(prof, true, std::chrono::steady_clock::now());
+        std::mt19937 rng(20261208);
+        Bytes rnd(32768);
+        for (auto& b : rnd)
+            b = static_cast<std::uint8_t>(rng());
+        BlockHint hint;
+        hint.lane = "binary";
+        const auto res = optimize_block(rnd, hint, cfg, {});
+        ASSERT_TRUE(res) << res.error().message;
+        EXPECT_EQ(res->decision.chosen, "store");
+        EXPECT_NE(res->decision.reason.find("incompressible: entropy"), std::string::npos);
+    }
+
+    // 3. App 5 B6: single-copy block_overhead when redundant_index is false vs true.
+    {
+        config::Profile prof_red = *config::find_builtin("Quick");
+        prof_red.verification.redundant_index = true;
+        config::Profile prof_single = prof_red;
+        prof_single.verification.redundant_index = false;
+        const Bytes raw = make_text(4096, 53);
+        BlockHint hint;
+        hint.lane = "text";
+        const auto now = std::chrono::steady_clock::now();
+        const auto r_red = optimize_block(raw, hint, make_optimizer_config(prof_red, true, now), {});
+        const auto r_single = optimize_block(raw, hint, make_optimizer_config(prof_single, true, now), {});
+        ASSERT_TRUE(r_red && r_single);
+        EXPECT_EQ(r_red->block.payload.size(), r_single->block.payload.size());
+        EXPECT_GT(r_red->decision.stored_cost, r_single->decision.stored_cost);
+    }
+
+    // 4. App 6 B12: create_private_directory creates an owner-only (0700 on POSIX) directory.
+    {
+        TempDir t;
+        const stdfs::path priv = t / "private-work";
+        auto st = fs::os::create_private_directory(priv);
+        ASSERT_TRUE(st) << st.error().message;
+        EXPECT_TRUE(stdfs::is_directory(priv));
+        EXPECT_FALSE(fs::os::create_private_directory(priv));
+#if !defined(_WIN32)
+        struct stat sb{};
+        ASSERT_EQ(lstat(priv.c_str(), &sb), 0);
+        EXPECT_EQ(sb.st_mode & 0777u, 0700u);
+#endif
+    }
+}
+
+TEST(ConformanceIdentify, RefinementConfidenceCapAndNarrowedShortMagics) {
+    // 1. App 7 B8: signature refinement never raises confidence above min(base, signature).
+    {
+        const std::string p1 = "P1\n2 2\n0 1\n1 0\n";
+        const auto c_p1 = analysis::classify(as_bytes(p1), p1.size(), "sample.pbm");
+        EXPECT_EQ(c_p1.format, "pbm-binary");
+        EXPECT_EQ(c_p1.confidence, analysis::Confidence::low);
+
+        // High-confidence ZIP refined by medium-confidence Krita signature caps at medium.
+        Bytes kra(128, 0);
+        kra[0] = 'P';
+        kra[1] = 'K';
+        kra[2] = 0x03;
+        kra[3] = 0x04;
+        kra[26] = 8; // filename length = 8 ("mimetype")
+        const std::string_view fname = "mimetype";
+        const std::string_view mime = "application/x-krita";
+        std::memcpy(kra.data() + 30, fname.data(), fname.size());
+        std::memcpy(kra.data() + 38, mime.data(), mime.size());
+        const auto c_kra = analysis::classify(kra, kra.size(), "drawing.kra");
+        EXPECT_EQ(c_kra.format, "krita");
+        EXPECT_EQ(c_kra.base_format, "zip");
+        EXPECT_EQ(c_kra.confidence, analysis::Confidence::medium);
+    }
+
+    // 2. App 7 B9: narrowed short magics do not misidentify ordinary inputs.
+    {
+        // INI-like [word]\n must not be classified as JSON.
+        const std::string ini = "[section]\nkey=value\nother=123\n";
+        const auto c_ini = analysis::classify(as_bytes(ini), ini.size(), "config.txt");
+        EXPECT_NE(c_ini.format, "json");
+
+        // Single 0x47 byte without 188-byte MPEG-TS sync cadence must not classify as mpeg-ts.
+        std::mt19937 rng(777);
+        Bytes not_ts(1024);
+        for (auto& b : not_ts)
+            b = static_cast<std::uint8_t>(rng());
+        not_ts[0] = 0x47;
+        not_ts[188] = 0x00;
+        not_ts[376] = 0x00;
+        EXPECT_NE(analysis::classify(not_ts, not_ts.size(), "blob.bin").format, "mpeg-ts");
+
+        // Invalid Unix compress header (0x1F 0x9D with reserved flag bits set) must not match compress,
+        // while a valid 16-bit block-mode header (0x1F 0x9D 0x90) still matches.
+        Bytes not_z(64, 0xAA);
+        not_z[0] = 0x1F;
+        not_z[1] = 0x9D;
+        not_z[2] = 0x7F; // reserved bits 5..6 non-zero, maxbits > 16
+        EXPECT_NE(analysis::classify(not_z, not_z.size(), "blob.bin").format, "compress");
+        Bytes ok_z(64, 0xAA);
+        ok_z[0] = 0x1F;
+        ok_z[1] = 0x9D;
+        ok_z[2] = 0x90; // block mode + 16 maxbits
+        EXPECT_EQ(analysis::classify(ok_z, ok_z.size(), "blob.bin").format, "compress");
+
+        // Bogus old binary cpio magic (0x71 0xC7 with invalid name/file sizes) must not match cpio.
+        Bytes not_cpio(64, 0xFF);
+        not_cpio[0] = 0x71;
+        not_cpio[1] = 0xC7;
+        EXPECT_NE(analysis::classify(not_cpio, not_cpio.size(), "blob.bin").format, "cpio");
     }
 }

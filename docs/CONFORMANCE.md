@@ -86,7 +86,7 @@ Every work item has its own row (Rule 17). No row is closed on compile-only or s
 
 | ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
 |---|---|---|---|---|---|
-| App3-B1 | `bzip2_rebuild.cpp` | Restore 0.1.0 multi-stream `bzip2-rebuild` v1 decoding (removed v1 cumulative block budget) | verified | `14fec0c`, `4cdf4b7`, `01578dc` | `compat-regressions/v010-bzip2-multistream.pkra` (proved `v0.2.1` fails `rc=4` while 0.2.2 restores bit-exactly) + `ConformanceTransforms.MultiStreamBzip2ZstdAndXzRoundTrips` |
+| App3-B1 | `bzip2_rebuild.cpp` | Restore 0.1.0 multi-stream `bzip2-rebuild` v1 decoding (removed v1 cumulative block budget) | verified | `14fec0c`, `4cdf4b7`, `01578dc` | `compat-regressions/v010-bzip2-multistream.pkra` (proved `v0.2.1` fails `rc=4` while post-0.2.1 restores bit-exactly) + `ConformanceTransforms.MultiStreamBzip2ZstdAndXzRoundTrips` |
 | App3-B2 | `deflate_rebuild.cpp` | Align forward/inverse Zopfli 64 KiB total budget | verified | `14fec0c`, `01578dc` | `ConformanceTransforms.DeflateRebuildZopfliDeterminismAcrossThreadCounts` |
 | App3-B3 | `zstd_rebuild.cpp` | `D-01`: restore v1/v2 inverse compatibility (`min(wlog, 27)` cost, no per-frame cap); enforce bounded custom window under v3 | verified | `cbcd307`, `4cdf4b7`, `01578dc` | `ConformanceTransforms.ZstdRebuildLdmWindowCapAndVersionChecksAndExpiredDeadline` + `compat-regressions/v021-zstd-v2-long27.pkra` + Rule 19 `D-01` revert check passed |
 | App3-B4 | `xz_rebuild.cpp` | Align forward/inverse multi-stream `xz-rebuild` budgets | verified | `14fec0c`, `01578dc` | `ConformanceTransforms.MultiStreamBzip2ZstdAndXzRoundTrips` |

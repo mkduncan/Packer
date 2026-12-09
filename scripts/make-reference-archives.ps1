@@ -91,6 +91,13 @@ foreach ($p in $profiles) {
     Invoke-Checked $packer @("create", (Join-Path $out $file), $tree, "--profile", $p, "--deterministic", "--no-security", "--quiet")
 }
 
+# Multi-segment encrypted archive (> 1 MiB stored payload -> 2 XChaCha20-Poly1305 AEAD segments).
+$multi = Join-Path $tmp "multi.bin"
+$multiBytes = [byte[]]::new(1048576 + 4096)
+[System.Random]::new(24681357).NextBytes($multiBytes)
+[System.IO.File]::WriteAllBytes($multi, $multiBytes)
+Invoke-Checked $packer @("create", (Join-Path $out "encrypted-multisegment.pkra"), $multi, "--profile", "Quick", "--codec", "store", "--encrypt", "--password-stdin", "--no-security", "--quiet") "fuzz`n"
+
 # Manifest: each archive's digest and file count, then every restored file.
 $lines = [System.Collections.Generic.List[string]]::new()
 $lines.Add("# Packer reference archives, set $Name; written by $(& $packer --version)")
