@@ -79,7 +79,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev pkg-config
       - name: Build seedgen and Linux libFuzzer + ASan targets
         run: |
-          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=OFF -DPACKER_BUILD_TESTS=OFF
+          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=OFF
           cmake --build --preset linux-clang --target packer_fuzz_seedgen
           cmake --preset linux-fuzz -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19
           cmake --build --preset linux-fuzz
@@ -91,7 +91,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p fuzz-artifacts-linux build/linux-fuzz/corpus-persist
+          report="fuzz-artifacts-linux/report.txt"
+          {
+            echo "Packer Linux fuzz campaign"
+            echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "seconds per target: $FUZZ_SECONDS"
+            echo ""
+          } > "$report"
           IFS=',' read -ra targets <<< "$FUZZ_TARGETS"
+          failed=0
           for t in "${targets[@]}"; do
             mkdir -p "fuzz-artifacts-linux/$t" "build/linux-fuzz/corpus-persist/$t" "build/linux-fuzz/work/$t"
             dict_arg=""
@@ -100,6 +108,8 @@ jobs:
             fi
             reg_dir="fuzz/regressions/$t"
             [ -d "$reg_dir" ] || reg_dir=""
+            log="fuzz-artifacts-linux/${t}.log"
+            set +e
             "./build/linux-fuzz/fuzz/fuzz_${t}" \
               -max_total_time="$FUZZ_SECONDS" \
               -timeout=15 \
@@ -108,15 +118,27 @@ jobs:
               "build/linux-fuzz/work/$t" \
               "build/linux-fuzz/corpus-persist/$t" \
               "build/linux-fuzz/seed-corpus/$t" \
-              $reg_dir
-            mkdir -p "build/linux-fuzz/merged/$t"
-            "./build/linux-fuzz/fuzz/fuzz_${t}" -merge=1 \
-              "build/linux-fuzz/merged/$t" \
-              "build/linux-fuzz/corpus-persist/$t" \
-              "build/linux-fuzz/work/$t"
-            rm -rf "build/linux-fuzz/corpus-persist/$t"
-            mv "build/linux-fuzz/merged/$t" "build/linux-fuzz/corpus-persist/$t"
+              $reg_dir > "$log" 2>&1
+            rc=$?
+            set -e
+            art_count=$(find "fuzz-artifacts-linux/$t" -maxdepth 1 -type f | wc -l)
+            if [ "$rc" -eq 0 ] && [ "$art_count" -eq 0 ]; then
+              echo "target: fuzz_${t}  exit: 0  new artifacts: 0  result: PASS" | tee -a "$report"
+              grep -E 'stat::number_of_executed_units:|stat::peak_rss_mb:' "$log" | sed 's/^/  /' | tee -a "$report" || true
+              mkdir -p "build/linux-fuzz/merged/$t"
+              "./build/linux-fuzz/fuzz/fuzz_${t}" -merge=1 \
+                "build/linux-fuzz/merged/$t" \
+                "build/linux-fuzz/corpus-persist/$t" \
+                "build/linux-fuzz/work/$t" > "fuzz-artifacts-linux/${t}.merge.log" 2>&1
+              rm -rf "build/linux-fuzz/corpus-persist/$t"
+              mv "build/linux-fuzz/merged/$t" "build/linux-fuzz/corpus-persist/$t"
+            else
+              echo "target: fuzz_${t}  exit: $rc  new artifacts: $art_count  result: FAIL" | tee -a "$report"
+              tail -n 40 "$log"
+              failed=$((failed + 1))
+            fi
           done
+          test "$failed" -eq 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

@@ -494,7 +494,7 @@ read_sparse_ranges_posix(const std::filesystem::path& p, std::uint64_t size) {
         errno = 0;
         const off_t data_off = ::lseek(fd, cur, SEEK_DATA);
         if (data_off < 0) {
-            if (errno == ENXIO)
+            if (errno == ENXIO || !out.empty())
                 break; // only holes remain up to EOF
             supported = false;
             break;
@@ -502,7 +502,17 @@ read_sparse_ranges_posix(const std::filesystem::path& p, std::uint64_t size) {
         if (data_off >= end)
             break;
         const off_t hole_off = ::lseek(fd, data_off, SEEK_HOLE);
-        if (hole_off < 0 || hole_off <= data_off) {
+        if (hole_off < 0) {
+            if (errno == ENXIO) {
+                const auto off = static_cast<std::uint64_t>(data_off);
+                if (size > off)
+                    out.emplace_back(off, size - off);
+                break;
+            }
+            supported = false;
+            break;
+        }
+        if (hole_off <= data_off) {
             supported = false;
             break;
         }

@@ -1,4 +1,4 @@
-"PKRA\r\n\x1a\n"
+"PKRA\x0d\x0a\x1a\x0a"
 "PKBK"
 "PKIX"
 "PKTR"

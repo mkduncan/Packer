@@ -14,11 +14,13 @@
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
 #include "filesystem/os.hpp"
+#include "filesystem/scan.hpp"
 #include "registry/registry.hpp"
 #include "test_support.hpp"
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -945,3 +947,92 @@ TEST(ConformanceIdentify, RefinementConfidenceCapAndNarrowedShortMagics) {
         EXPECT_NE(analysis::classify(not_cpio, not_cpio.size(), "blob.bin").format, "cpio");
     }
 }
+
+#if !defined(_WIN32) && defined(SEEK_DATA) && defined(SEEK_HOLE)
+TEST(ConformanceEngine, PosixSparseFileRoundTrip) {
+    // App 6 E2: POSIX sparse file capture (SEEK_DATA/SEEK_HOLE) and restoration
+    // (including macOS APFS trailing hole preservation via ftruncate + F_PUNCHHOLE).
+    TempDir t;
+    const stdfs::path src = t / "in" / "sparse-16m.bin";
+    stdfs::create_directories(src.parent_path());
+    constexpr std::uint64_t kSize = 16u << 20;
+    const Bytes a = make_text(200000, 11);
+    const Bytes b = make_text(65536, 29);
+    {
+        FILE* f = std::fopen(src.c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        ASSERT_EQ(std::fseek(f, 1 << 20, SEEK_SET), 0);
+        ASSERT_EQ(std::fwrite(a.data(), 1, a.size(), f), a.size());
+        ASSERT_EQ(std::fseek(f, 9 << 20, SEEK_SET), 0);
+        ASSERT_EQ(std::fwrite(b.data(), 1, b.size(), f), b.size());
+        ASSERT_EQ(std::fclose(f), 0);
+        ASSERT_EQ(::truncate(src.c_str(), static_cast<off_t>(kSize)), 0);
+    }
+
+    auto sparse_layout = [&](const stdfs::path& p, std::int64_t& blocks_out) -> std::string {
+        struct stat st{};
+        if (::lstat(p.c_str(), &st) != 0)
+            return "lstat-error";
+        blocks_out = static_cast<std::int64_t>(st.st_blocks);
+        if (static_cast<std::uint64_t>(st.st_blocks) * 512ull >= static_cast<std::uint64_t>(st.st_size))
+            return "";
+        const int fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+            return "open-error";
+        std::string s;
+        off_t pos = 0;
+        const auto end = static_cast<off_t>(st.st_size);
+        while (pos < end) {
+            const off_t data = ::lseek(fd, pos, SEEK_DATA);
+            if (data < 0 || data >= end)
+                break;
+            const off_t hole = ::lseek(fd, data, SEEK_HOLE);
+            const off_t stop = (hole < 0 || hole > end) ? end : hole;
+            if (stop > data)
+                s += "[" + std::to_string(data) + "," + std::to_string(stop) + ")";
+            pos = stop;
+        }
+        ::close(fd);
+        return s;
+    };
+
+    std::int64_t src_blocks = 0;
+    const std::string src_layout = sparse_layout(src, src_blocks);
+    if (src_layout.empty())
+        GTEST_SKIP() << "filesystem does not report sparse holes (src_blocks=" << src_blocks << ")";
+
+    fs::ScanOptions so;
+    const std::vector<stdfs::path> scan_roots = {src};
+    const auto scanned = fs::scan(scan_roots, so);
+    ASSERT_TRUE(scanned) << scanned.error().message;
+    ASSERT_EQ(scanned->entries.size(), 1u);
+    const auto& captured = scanned->entries[0].entry.meta.sparse_data_ranges;
+    EXPECT_FALSE(captured.empty()) << "scan failed to capture sparse ranges on src_layout=" << src_layout
+                                   << " src_blocks=" << src_blocks;
+
+    const stdfs::path arch = t / "sparse.pkra";
+    CreateOptions co;
+    co.inputs = {src};
+    co.output = arch;
+    co.profile = *config::find_builtin("Quick");
+    Progress pr;
+    const auto cr = create_archive(co, pr, {});
+    ASSERT_TRUE(cr) << cr.error().message;
+
+    const stdfs::path out_dir = t / "out";
+    ExtractOptions eo;
+    eo.archive = arch;
+    eo.destination = out_dir;
+    eo.existing = ExistingPolicy::overwrite;
+    const auto er = extract_archive(eo, pr, {});
+    ASSERT_TRUE(er) << er.error().message;
+
+    const stdfs::path dst = out_dir / "sparse-16m.bin";
+    ASSERT_TRUE(stdfs::exists(dst));
+    EXPECT_EQ(stdfs::file_size(dst), kSize);
+    std::int64_t dst_blocks = 0;
+    const std::string dst_layout = sparse_layout(dst, dst_blocks);
+    EXPECT_EQ(dst_layout, src_layout) << "src_blocks=" << src_blocks << " dst_blocks=" << dst_blocks
+                                      << " captured_count=" << captured.size();
+}
+#endif

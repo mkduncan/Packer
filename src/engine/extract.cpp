@@ -493,6 +493,7 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
         return run.size() >= kWriteRun ? flush() : Status{};
     };
     std::size_t ri = 0;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> skipped_holes;
     auto put = [&](std::uint64_t pos, ByteSpan b) -> Status {
         if (!sparse)
             return emit(pos, b);
@@ -505,8 +506,15 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
                 data ? ranges[ri].first + ranges[ri].second : (ri < ranges.size() ? ranges[ri].first : ~0ull);
             const auto part =
                 b.subspan(off, static_cast<std::size_t>(std::min<std::uint64_t>(b.size() - off, end - p)));
-            if (data || std::any_of(part.begin(), part.end(), [](std::uint8_t c) { return c != 0; }))
+            if (data || std::any_of(part.begin(), part.end(), [](std::uint8_t c) { return c != 0; })) {
                 PACKER_TRY_STATUS(emit(p, part));
+            } else {
+                if (!skipped_holes.empty() && skipped_holes.back().first + skipped_holes.back().second == p) {
+                    skipped_holes.back().second += part.size();
+                } else {
+                    skipped_holes.emplace_back(p, part.size());
+                }
+            }
             off += part.size();
         }
         return {};
@@ -528,8 +536,13 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
     if (s)
         s = flush();
 #if !defined(_WIN32)
-    if (s && sparse)
+    if (s && sparse) {
         s = out->set_size(size);
+        if (s) {
+            for (const auto& [off, len] : skipped_holes)
+                out->punch_hole(off, len);
+        }
+    }
 #endif
     pr_.temp_bytes = 0;
     if (!s) {

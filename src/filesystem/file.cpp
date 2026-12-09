@@ -464,6 +464,34 @@ Status OutputFile::set_size(std::uint64_t size) {
     return {};
 }
 
+void OutputFile::punch_hole(std::uint64_t offset, std::uint64_t length) noexcept {
+#if defined(__APPLE__) && defined(F_PUNCHHOLE)
+    if (handle_ == -1 || length == 0)
+        return;
+    const int fd = static_cast<int>(handle_);
+    struct stat st{};
+    std::uint64_t blk = 4096;
+    if (::fstat(fd, &st) == 0 && st.st_blksize > 0)
+        blk = static_cast<std::uint64_t>(st.st_blksize);
+    const std::uint64_t end = (offset <= ~0ull - length) ? (offset + length) : ~0ull;
+    const std::uint64_t rem = offset % blk;
+    const std::uint64_t start =
+        rem == 0 ? offset : (offset <= ~0ull - (blk - rem) ? offset + (blk - rem) : ~0ull);
+    const std::uint64_t stop = end - (end % blk);
+    if (stop <= start)
+        return;
+    struct fpunchhole ph{};
+    ph.fp_flags = 0;
+    ph.reserved = 0;
+    ph.fp_offset = static_cast<off_t>(start);
+    ph.fp_length = static_cast<off_t>(stop - start);
+    (void)::fcntl(fd, F_PUNCHHOLE, &ph);
+#else
+    (void)offset;
+    (void)length;
+#endif
+}
+
 Status OutputFile::commit(bool overwrite, bool durable) {
 #if defined(PACKER_OS_WINDOWS)
     const std::wstring dst = to_native_long_path(final_);

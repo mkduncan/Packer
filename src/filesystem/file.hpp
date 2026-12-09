@@ -95,6 +95,11 @@ public:
     Status set_sparse();
     // Sets the file length; growing a sparse file adds a hole.
     Status set_size(std::uint64_t size);
+    // Best-effort hole punch over a known-zero range [offset, offset + length).
+    // On macOS APFS, clears any blocks speculatively preallocated across skipped
+    // sparse regions; aligns strictly inward to the filesystem block size so
+    // adjacent written data is never disturbed.
+    void punch_hole(std::uint64_t offset, std::uint64_t length) noexcept;
     // Closes and renames the temporary file to the final name. Fails with
     // already_exists when the target exists and overwrite is false. `durable`
     // flushes the data to the device first (power-loss safety); without it the

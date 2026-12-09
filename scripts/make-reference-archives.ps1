@@ -31,7 +31,7 @@ $seedgen = (Resolve-Path (Join-Path $BuildDir "fuzz/packer_fuzz_seedgen.exe")).P
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("packer-reference-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force $out, $tmp | Out-Null
 
-function Invoke-Checked([string]$exe, [string[]]$arguments, [string]$stdinText = $null) {
+function Invoke-Checked([string]$exe, [string[]]$arguments, [string]$stdinText = $null, [switch]$AllowWarnings) {
     if ($null -ne $stdinText) {
         $psi = [System.Diagnostics.ProcessStartInfo]::new($exe)
         foreach ($arg in $arguments) { [void]$psi.ArgumentList.Add($arg) }
@@ -41,11 +41,15 @@ function Invoke-Checked([string]$exe, [string[]]$arguments, [string]$stdinText =
         $proc.StandardInput.Write($stdinText)
         $proc.StandardInput.Close()
         $proc.WaitForExit()
-        if ($proc.ExitCode -ne 0) { throw "$exe $($arguments -join ' ') exited $($proc.ExitCode)" }
+        if ($proc.ExitCode -ne 0 -and (-not $AllowWarnings -or $proc.ExitCode -ne 1)) {
+            throw "$exe $($arguments -join ' ') exited $($proc.ExitCode)"
+        }
         return
     }
     & $exe @arguments
-    if ($LASTEXITCODE -ne 0) { throw "$exe $($arguments -join ' ') exited $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0 -and (-not $AllowWarnings -or $LASTEXITCODE -ne 1)) {
+        throw "$exe $($arguments -join ' ') exited $LASTEXITCODE"
+    }
 }
 
 # Seed archives: one per method and structure variant.
@@ -88,7 +92,7 @@ Write-Text "names/$([char]0x00FC)n$([char]0x00EF)c$([char]0x00F6)d$([char]0x00E9
 $profiles = @("Quick", "Balanced", "Maximum", "Extreme", "Archive Preservation", "Fast Extraction", "Custom")
 foreach ($p in $profiles) {
     $file = "profile-" + $p.ToLowerInvariant().Replace(" ", "-") + ".pkra"
-    Invoke-Checked $packer @("create", (Join-Path $out $file), $tree, "--profile", $p, "--deterministic", "--no-security", "--quiet")
+    Invoke-Checked $packer @("create", (Join-Path $out $file), $tree, "--profile", $p, "--deterministic", "--no-security", "--quiet") -AllowWarnings:($p -eq "Extreme")
 }
 
 # Multi-segment encrypted archive (> 1 MiB stored payload -> 2 XChaCha20-Poly1305 AEAD segments).
