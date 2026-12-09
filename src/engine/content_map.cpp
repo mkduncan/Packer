@@ -49,10 +49,11 @@ std::string utc_time(std::int64_t ns) {
     if (!gmtime_r(&t, &tm))
         return std::to_string(ns) + " ns";
 #endif
-    char buf[32];
-    if (!std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm))
+    char buf[32]{};
+    const std::size_t n = std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm);
+    if (!n)
         return std::to_string(ns) + " ns";
-    return std::format("{}.{:09} UTC", buf, ns - s * 1'000'000'000);
+    return std::format("{}.{:09} UTC", std::string_view(buf, n), ns - s * 1'000'000'000);
 }
 
 std::string win_attributes(std::uint32_t a) {

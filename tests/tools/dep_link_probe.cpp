@@ -44,7 +44,10 @@ int main() {
     ok += LZ4_versionNumber() > 0;
     ok += BrotliEncoderVersion() > 0 && BrotliDecoderVersion() > 0;
     ok += lzma_version_number() > 0;
-    ok += libdeflate_alloc_compressor(6) != nullptr;
+    if (libdeflate_compressor* c = libdeflate_alloc_compressor(6)) {
+        ok += 1;
+        libdeflate_free_compressor(c);
+    }
     ok += zlibVersion() != nullptr;
     ok += snappy::MaxCompressedLength(100) > 100;
     ok += bsc_init(LIBBSC_FEATURE_NONE) == LIBBSC_NO_ERROR;

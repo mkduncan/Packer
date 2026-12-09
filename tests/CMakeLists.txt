@@ -261,10 +261,10 @@ add_test(NAME full.Cli.MemoryCapEndsWithADocumentedExitCode
           "-DMIN_CAP_MIB=${_min_cap_mib}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/memory-cap"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/memory_cap.cmake")
 set_tests_properties(full.Cli.MemoryCapEndsWithADocumentedExitCode PROPERTIES LABELS full)
-if(PACKER_SANITIZER STREQUAL "address")
-  # AddressSanitizer's shadow memory and quarantine do not fit the caps, and
-  # its own out-of-memory exit (1) cannot be told from Packer's; the test runs
-  # in every other configuration.
+if(PACKER_SANITIZER MATCHES "address|thread")
+  # AddressSanitizer and ThreadSanitizer shadow memory and quarantine do not fit
+  # the caps, and their own out-of-memory exit (1) cannot be told from Packer's;
+  # the test runs in every other configuration.
   set_tests_properties(full.Cli.MemoryCapEndsWithADocumentedExitCode PROPERTIES DISABLED TRUE)
 endif()
 add_test(NAME fast.Compat.ReferenceArchivesRestoreBitExactly

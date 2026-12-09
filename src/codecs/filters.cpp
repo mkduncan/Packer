@@ -98,11 +98,15 @@ public:
 
 protected:
     void forward(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
+        if (in.empty())
+            return;
         std::array<Byte, DELTA_STATE_SIZE> st{};
         std::memcpy(out.data(), in.data(), in.size());
         Delta_Encode(st.data(), static_cast<unsigned>(p[0]), out.data(), out.size());
     }
     void inverse(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
+        if (in.empty())
+            return;
         std::array<Byte, DELTA_STATE_SIZE> st{};
         std::memcpy(out.data(), in.data(), in.size());
         Delta_Decode(st.data(), static_cast<unsigned>(p[0]), out.data(), out.size());
@@ -155,7 +159,8 @@ protected:
             prev = v;
             prev_d = d;
         }
-        std::memcpy(out.data() + n * w, in.data() + n * w, in.size() - n * w);
+        if (const std::size_t rem = in.size() - n * w; rem > 0)
+            std::memcpy(out.data() + n * w, in.data() + n * w, rem);
     }
     void inverse(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
         const unsigned w = static_cast<unsigned>(p[0]);
@@ -169,7 +174,8 @@ protected:
             prev = v;
             prev_d = d;
         }
-        std::memcpy(out.data() + n * w, in.data() + n * w, in.size() - n * w);
+        if (const std::size_t rem = in.size() - n * w; rem > 0)
+            std::memcpy(out.data() + n * w, in.data() + n * w, rem);
     }
 };
 
@@ -197,14 +203,16 @@ protected:
         for (std::size_t b = 0; b < e; ++b)
             for (std::size_t i = 0; i < n; ++i)
                 out[b * n + i] = in[i * e + b];
-        std::memcpy(out.data() + n * e, in.data() + n * e, in.size() - n * e);
+        if (const std::size_t rem = in.size() - n * e; rem > 0)
+            std::memcpy(out.data() + n * e, in.data() + n * e, rem);
     }
     void inverse(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
         const std::size_t e = static_cast<std::size_t>(p[0]), n = in.size() / e;
         for (std::size_t b = 0; b < e; ++b)
             for (std::size_t i = 0; i < n; ++i)
                 out[i * e + b] = in[b * n + i];
-        std::memcpy(out.data() + n * e, in.data() + n * e, in.size() - n * e);
+        if (const std::size_t rem = in.size() - n * e; rem > 0)
+            std::memcpy(out.data() + n * e, in.data() + n * e, rem);
     }
 };
 
@@ -258,7 +266,8 @@ protected:
                 for (std::size_t c = 0; c < 8; ++c)
                     out[(b * 8 + c) * groups + g] = t[c];
             }
-        std::memcpy(out.data() + done, in.data() + done, in.size() - done);
+        if (const std::size_t rem = in.size() - done; rem > 0)
+            std::memcpy(out.data() + done, in.data() + done, rem);
     }
     void inverse(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
         const std::size_t e = static_cast<std::size_t>(p[0]);
@@ -272,7 +281,8 @@ protected:
                 for (std::size_t r = 0; r < 8; ++r)
                     out[(g * 8 + r) * e + b] = t[r];
             }
-        std::memcpy(out.data() + done, in.data() + done, in.size() - done);
+        if (const std::size_t rem = in.size() - done; rem > 0)
+            std::memcpy(out.data() + done, in.data() + done, rem);
     }
 };
 
@@ -303,14 +313,16 @@ protected:
     // One call over the whole block; the converters stop before a trailing
     // partial instruction, which stays unchanged in both directions.
     void forward(ByteSpan in, MutableByteSpan out, const ParamValues&) const override {
+        if (in.empty())
+            return;
         std::memcpy(out.data(), in.data(), in.size());
-        if (!out.empty())
-            enc_(out.data(), out.size(), 0);
+        enc_(out.data(), out.size(), 0);
     }
     void inverse(ByteSpan in, MutableByteSpan out, const ParamValues&) const override {
+        if (in.empty())
+            return;
         std::memcpy(out.data(), in.data(), in.size());
-        if (!out.empty())
-            dec_(out.data(), out.size(), 0);
+        dec_(out.data(), out.size(), 0);
     }
 
 private:
@@ -415,14 +427,16 @@ protected:
     void forward(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
         const std::size_t d = static_cast<std::size_t>(p[0]);
         const std::size_t head = std::min(d, in.size());
-        std::memcpy(out.data(), in.data(), head);
+        if (head > 0)
+            std::memcpy(out.data(), in.data(), head);
         for (std::size_t i = head; i < in.size(); ++i)
             out[i] = static_cast<std::uint8_t>(in[i] ^ in[i - d]);
     }
     void inverse(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
         const std::size_t d = static_cast<std::size_t>(p[0]);
         const std::size_t head = std::min(d, in.size());
-        std::memcpy(out.data(), in.data(), head);
+        if (head > 0)
+            std::memcpy(out.data(), in.data(), head);
         for (std::size_t i = head; i < in.size(); ++i)
             out[i] = static_cast<std::uint8_t>(in[i] ^ out[i - d]);
     }
@@ -466,7 +480,8 @@ protected:
             store_le(out.data() + i * w, w, zz);
             prev = v;
         }
-        std::memcpy(out.data() + n * w, in.data() + n * w, in.size() - n * w);
+        if (const std::size_t rem = in.size() - n * w; rem > 0)
+            std::memcpy(out.data() + n * w, in.data() + n * w, rem);
     }
     void inverse(ByteSpan in, MutableByteSpan out, const ParamValues& p) const override {
         const unsigned w = static_cast<unsigned>(p[0]);
@@ -480,7 +495,8 @@ protected:
             store_le(out.data() + i * w, w, v);
             prev = v;
         }
-        std::memcpy(out.data() + n * w, in.data() + n * w, in.size() - n * w);
+        if (const std::size_t rem = in.size() - n * w; rem > 0)
+            std::memcpy(out.data() + n * w, in.data() + n * w, rem);
     }
 };
 
@@ -521,7 +537,8 @@ private:
         for (std::size_t i = 0; i < n; ++i)
             for (std::size_t b = 0; b < w; ++b)
                 out[i * w + b] = in[i * w + (w - 1 - b)];
-        std::memcpy(out.data() + n * w, in.data() + n * w, in.size() - n * w);
+        if (const std::size_t rem = in.size() - n * w; rem > 0)
+            std::memcpy(out.data() + n * w, in.data() + n * w, rem);
     }
 };
 

@@ -134,7 +134,7 @@
         "PACKER_BUILD_GUI": "OFF",
         "CMAKE_C_FLAGS": "-fPIE",
         "CMAKE_CXX_FLAGS": "-fPIE",
-        "CMAKE_EXE_LINKER_FLAGS": "-static-pie -Wl,-z,relro,-z,now,-z,noexecstack"
+        "CMAKE_EXE_LINKER_FLAGS": "-static-pie -Wl,-z,relro,-z,now,-z,noexecstack,-z,stack-size=4194304"
       }
     },
     {

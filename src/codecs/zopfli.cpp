@@ -68,7 +68,8 @@ public:
         unsigned char bp = 0;
         unsigned char* out = nullptr;
         std::size_t size = 0;
-        ZopfliDeflate(&o, 2, 1, in.data(), in.size(), &bp, &out, &size);
+        static constexpr unsigned char kEmpty = 0;
+        ZopfliDeflate(&o, 2, 1, in.empty() ? &kEmpty : in.data(), in.size(), &bp, &out, &size);
         const std::unique_ptr<unsigned char, decltype(&std::free)> owned(out, &std::free);
         if (!out)
             return make_error(ErrorCode::internal, "zopfli: compression failed");
@@ -83,8 +84,12 @@ public:
         if (!d)
             return make_error(ErrorCode::out_of_memory, "zopfli: cannot create decompressor");
         std::size_t used = 0, produced = 0;
-        const auto r = libdeflate_deflate_decompress_ex(d.get(), in.data(), in.size(), out.data(), out.size(),
-                                                        &used, &produced);
+        static constexpr std::uint8_t kEmpty = 0;
+        std::uint8_t dummy_out = 0;
+        const void* src = in.empty() ? &kEmpty : in.data();
+        void* dst = out.empty() ? &dummy_out : out.data();
+        const auto r =
+            libdeflate_deflate_decompress_ex(d.get(), src, in.size(), dst, out.size(), &used, &produced);
         if (r == LIBDEFLATE_INSUFFICIENT_SPACE)
             return make_error(ErrorCode::corrupt, "zopfli: stream larger than the recorded size");
         if (r != LIBDEFLATE_SUCCESS)

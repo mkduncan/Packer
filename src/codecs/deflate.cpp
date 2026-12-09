@@ -63,8 +63,9 @@ public:
         if (!c)
             return make_error(ErrorCode::out_of_memory, "deflate: cannot create compressor");
         Bytes out(libdeflate_deflate_compress_bound(c.get(), in.size()));
-        const std::size_t n =
-            libdeflate_deflate_compress(c.get(), in.data(), in.size(), out.data(), out.size());
+        static constexpr std::uint8_t kEmpty = 0;
+        const void* src = in.empty() ? &kEmpty : in.data();
+        const std::size_t n = libdeflate_deflate_compress(c.get(), src, in.size(), out.data(), out.size());
         if (n == 0)
             return make_error(ErrorCode::internal, "deflate: compression failed");
         out.resize(n);
@@ -79,8 +80,12 @@ public:
         if (!d)
             return make_error(ErrorCode::out_of_memory, "deflate: cannot create decompressor");
         std::size_t used = 0, produced = 0;
-        const auto r = libdeflate_deflate_decompress_ex(d.get(), in.data(), in.size(), out.data(), out.size(),
-                                                        &used, &produced);
+        static constexpr std::uint8_t kEmpty = 0;
+        std::uint8_t dummy_out = 0;
+        const void* src = in.empty() ? &kEmpty : in.data();
+        void* dst = out.empty() ? &dummy_out : out.data();
+        const auto r =
+            libdeflate_deflate_decompress_ex(d.get(), src, in.size(), dst, out.size(), &used, &produced);
         if (r == LIBDEFLATE_INSUFFICIENT_SPACE)
             return make_error(ErrorCode::corrupt, "deflate: stream larger than the recorded size");
         if (r != LIBDEFLATE_SUCCESS)

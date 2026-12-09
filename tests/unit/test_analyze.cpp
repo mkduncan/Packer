@@ -6,6 +6,7 @@
 #include "config/profile.hpp"
 #include "core/hash.hpp"
 #include "engine/analyze.hpp"
+#include "engine/content_map.hpp"
 #include "engine/create.hpp"
 #include "engine/inspect.hpp"
 #include "engine/report_json.hpp"
@@ -179,8 +180,10 @@ TEST(Analyze, ReportOfNamesThatAreNotUnicodeIsValidJson) {
     auto reader = archive::ArchiveReader::open(archive);
     ASSERT_TRUE(reader) << reader.error().message;
     const ArchiveSummary s = summarize(*reader);
+    EXPECT_NO_THROW((void)summary_to_json(s));
+    const ContentMap cm(reader->index());
     std::string report;
-    EXPECT_NO_THROW(report = summary_to_json(s));
+    EXPECT_NO_THROW(report = entry_details_to_json(cm.details(0)));
     EXPECT_NE(report.find("\xef\xbf\xbd-a.txt"), std::string::npos);
 #else
 #if defined(_WIN32)

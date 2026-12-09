@@ -321,7 +321,8 @@ FLAC__StreamDecoderReadStatus source_read(const FLAC__StreamDecoder*, FLAC__byte
                                           void* client) {
     auto& s = *static_cast<Source*>(client);
     const std::size_t n = std::min(*bytes, s.in.size() - s.pos);
-    std::memcpy(buffer, s.in.data() + s.pos, n);
+    if (n > 0)
+        std::memcpy(buffer, s.in.data() + s.pos, n);
     s.pos += n;
     *bytes = n;
     return n ? FLAC__STREAM_DECODER_READ_STATUS_CONTINUE : FLAC__STREAM_DECODER_READ_STATUS_END_OF_STREAM;

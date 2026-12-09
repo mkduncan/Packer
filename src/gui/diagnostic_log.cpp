@@ -23,10 +23,11 @@ std::string utc_stamp(std::chrono::system_clock::time_point when) {
     if (!gmtime_r(&t, &tm))
         return "-";
 #endif
-    char buf[32];
-    if (!std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm))
+    char buf[32]{};
+    const std::size_t n = std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm);
+    if (!n)
         return "-";
-    return std::format("{}.{:03}Z", buf, ms % 1000);
+    return std::format("{}.{:03}Z", std::string_view(buf, n), ms % 1000);
 }
 
 } // namespace

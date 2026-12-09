@@ -47,7 +47,7 @@ void Progress::reset(JobPhase p) {
     total_bytes = done_bytes = output_bytes = total_items = done_items = warnings = errors = memory_in_use =
         0;
     temp_bytes = temp_limit = 0;
-    started = now();
+    started_ticks_.store(now().time_since_epoch().count(), std::memory_order_release);
     std::lock_guard lock(m_);
     paused_ns_ = 0;
     paused_since_.store(0, std::memory_order_relaxed);
@@ -85,7 +85,7 @@ std::chrono::nanoseconds Progress::paused_duration() const {
 double Progress::elapsed_seconds() const {
     using namespace std::chrono;
     const auto t = now();
-    return std::max(0.0, duration<double>(t - started - paused_duration()).count());
+    return std::max(0.0, duration<double>(t - started_at() - paused_duration()).count());
 }
 
 void Progress::pause_point(const std::stop_token& stop) {

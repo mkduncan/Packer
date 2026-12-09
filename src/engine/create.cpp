@@ -1566,7 +1566,7 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     pr.add_stage_time("scan", seconds_since(scan_start));
     pr.phase = JobPhase::compressing;
 
-    OptimizerConfig cfg = make_optimizer_config(o.profile, o.deterministic, pr.started);
+    OptimizerConfig cfg = make_optimizer_config(o.profile, o.deterministic, pr.started_at());
     cfg.progress = &pr;
     rep.objective = std::string(config::objective_name(opt.objective)) + ": " + objective_formula(cfg);
     rep.target_ratio = opt.target_archive_ratio;

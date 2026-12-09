@@ -449,16 +449,22 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
         if (!sparse)
             warn(it, "recorded sparse map is inconsistent; written without holes", false);
     }
-    // The logical size is set before writing: extending a sparse file by
-    // writing past its end makes NTFS allocate beyond the written range.
+    // On Windows (NTFS), mark the file sparse and set its logical size before writing:
+    // extending a sparse file by writing past its end makes NTFS allocate beyond the
+    // written range. On POSIX (including macOS APFS), sparse data ranges are written
+    // first and the final logical size is extended via ftruncate() after flushing so
+    // trailing holes remain unallocated.
     if (sparse) {
         if (auto sp = out->set_sparse(); !sp) {
             warn(it, "sparse layout not restored: " + sp.error().message, false);
             sparse = false;
-        } else if (auto z = out->set_size(size); !z) {
+        }
+#if defined(_WIN32)
+        else if (auto z = out->set_size(size); !z) {
             out->discard();
             return fail(it, z.error().message);
         }
+#endif
     }
     // Contiguous pieces (archive chunks are small) are coalesced into large
     // writes; a gap (a skipped hole) flushes the pending run.
@@ -521,6 +527,10 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
         stop_);
     if (s)
         s = flush();
+#if !defined(_WIN32)
+    if (s && sparse)
+        s = out->set_size(size);
+#endif
     pr_.temp_bytes = 0;
     if (!s) {
         out->discard();

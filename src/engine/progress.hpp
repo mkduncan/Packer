@@ -62,7 +62,12 @@ struct Progress {
     std::atomic<std::uint64_t> memory_in_use{0}; // engine buffers currently allocated
     std::atomic<std::uint64_t> temp_bytes{0};    // in temporary files the job writes
     std::atomic<std::uint64_t> temp_limit{0};    // their limit (0: none)
-    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+
+    // Thread-safe job start timestamp (atomic ticks; safe to read concurrently with reset()).
+    std::chrono::steady_clock::time_point started_at() const noexcept {
+        return std::chrono::steady_clock::time_point(
+            std::chrono::steady_clock::duration(started_ticks_.load(std::memory_order_acquire)));
+    }
 
     // Pause control: set by the interface; the engine waits at
     // its next safe point (between files, blocks, or buffers on the job's
@@ -117,6 +122,7 @@ private:
     mutable std::condition_variable cv_;
     std::string item_;
     LiveStats stats_;
+    std::atomic<std::int64_t> started_ticks_{std::chrono::steady_clock::now().time_since_epoch().count()};
     std::atomic<std::int64_t> paused_ns_{0}; // finished pauses
     std::atomic<std::int64_t> paused_since_{
         0}; // steady-clock ticks when the current pause began, 0 when running

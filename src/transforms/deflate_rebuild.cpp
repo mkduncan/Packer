@@ -135,10 +135,13 @@ bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_b
         const std::size_t cap =
             max_body != ~std::size_t{0} ? max_body : libdeflate_deflate_compress_bound(c, data.size());
         Bytes out(cap);
+        static constexpr std::uint8_t kEmpty = 0;
+        std::uint8_t dummy_out = 0;
         const std::size_t n =
             out.empty() && !data.empty()
                 ? 0
-                : libdeflate_deflate_compress(c, data.data(), data.size(), out.data(), out.size());
+                : libdeflate_deflate_compress(c, data.empty() ? &kEmpty : data.data(), data.size(),
+                                              out.empty() ? &dummy_out : out.data(), out.size());
         libdeflate_free_compressor(c);
         if (n == 0)
             return false;

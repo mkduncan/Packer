@@ -78,7 +78,8 @@ public:
         if (in.size() > LZ4_MAX_INPUT_SIZE)
             return make_error(ErrorCode::limit_exceeded, "lz4: block too large");
         Bytes out(static_cast<std::size_t>(LZ4_compressBound(as_int(in.size()))));
-        const char* src = reinterpret_cast<const char*>(in.data());
+        static constexpr char kEmpty = 0;
+        const char* src = in.empty() ? &kEmpty : reinterpret_cast<const char*>(in.data());
         char* dst = reinterpret_cast<char*>(out.data());
         const int level = static_cast<int>(p[p_level]);
         const char* dict =
@@ -123,7 +124,8 @@ public:
                 return {};
             return make_error(ErrorCode::corrupt, "lz4: invalid empty block");
         }
-        const char* src = reinterpret_cast<const char*>(in.data());
+        static constexpr char kEmpty = 0;
+        const char* src = in.empty() ? &kEmpty : reinterpret_cast<const char*>(in.data());
         char* dst = reinterpret_cast<char*>(out.data());
         int n = 0;
         if (ctx.dependencies.empty()) {
@@ -131,9 +133,10 @@ public:
         } else {
             const auto& d = ctx.dependencies[0];
             const int ds = dict_tail(d.size());
-            n = LZ4_decompress_safe_usingDict(
-                src, dst, as_int(in.size()), as_int(out.size()),
-                reinterpret_cast<const char*>(d.data()) + (d.size() - static_cast<std::size_t>(ds)), ds);
+            const char* dp =
+                ds ? reinterpret_cast<const char*>(d.data()) + (d.size() - static_cast<std::size_t>(ds))
+                   : &kEmpty;
+            n = LZ4_decompress_safe_usingDict(src, dst, as_int(in.size()), as_int(out.size()), dp, ds);
         }
         if (n < 0)
             return make_error(ErrorCode::corrupt, "lz4: malformed block");
