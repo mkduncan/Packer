@@ -25,7 +25,7 @@ Before running a downloaded release archive, verify its SHA-256 digest against t
 
 ```powershell
 # Windows (PowerShell): compare output with packer-<version>-windows-x64.zip.sha256 or SHA256SUMS.txt
-Get-FileHash packer-0.2.1-windows-x64.zip -Algorithm SHA256
+Get-FileHash packer-0.2.2-windows-x64.zip -Algorithm SHA256
 ```
 
 ```bash
