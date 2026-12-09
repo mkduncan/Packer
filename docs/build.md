@@ -6,8 +6,8 @@
 |---|---|---|---|
 | Windows x64 (Tier 1) | clang-cl, lld-link, llvm-lib (shipped executables, `win-release`) | 18 (first with `-fcomplex-arithmetic`); verified with 22.1.3 (VS-bundled) | verified; ThinLTO (D-0070); also UBSan (`win-clangcl-ubsan`) and coverage |
 | Windows x64 (Tier 1) | MSVC cl.exe and link.exe (`win-msvc-release`; AddressSanitizer, fuzzing, `/analyze`) | 19.40 (VS 2022 17.10); verified with 19.51 (VS 2026 18.11) | verified |
-| Linux x86-64 (Tier 2) | GCC / Clang / musl-gcc | GCC 13 / Clang 17; Ubuntu 24.04 (GCC 14) / Ubuntu 26.04 (GCC 15.2.0) | `linux-static-core` and `linux-gui` passed Ubuntu 24.04 GCC 14 CI at `0.2.1` (`d144a93` / `3181f16`); `linux-static-core` verified locally on Ubuntu 26.04 GCC 15.2.0 ([VERIFICATION.md](VERIFICATION.md)). `linux-musl-static` (`scripts/verify-hardening.sh`), `linux-asan-ubsan`, `linux-tsan`, `linux-clang`, and interactive desktop sessions await toolchain / CI verification (L-001) |
-| macOS (Tier 3) | Apple Clang | Xcode 15, deployment target 12.0 | CLI/engine macOS portability fixes implemented (`macos-release`), awaiting macOS CI verification; GUI out of scope (L-002) |
+| Linux x86-64 (Tier 2) | GCC / Clang / musl-gcc | GCC 13 / Clang 19; Ubuntu 24.04 (GCC 14, Clang 19) & Alpine 3.21 (musl GCC 14.2.0) | verified in CI across `linux-static-core`, `linux-gui`, `linux-clang`, `linux-musl-static` (`verify-static.sh` + `verify-hardening.sh`), `linux-asan-ubsan`, `linux-tsan`, and `clang-tidy` ([VERIFICATION.md](VERIFICATION.md)); interactive Wayland/X11 desktop sessions remain manual (L-001) |
+| macOS (Tier 3) | Apple Clang | Xcode 15, deployment target 12.0 | CLI/engine (`macos-release`, `-DPACKER_BUILD_GUI=OFF`) verified in gating `macos-15` ARM64 CI with `scripts/verify-static.sh`; desktop GUI out of scope (L-002) |
 
 Required tools: CMake 3.28+, Ninja, Git. No preinstalled compression program
 is needed to build. Python is used only by optional development scripts.
@@ -47,13 +47,13 @@ scripts\msvc-env.cmd pwsh -NoProfile -File scripts/verify-static.ps1 -BuildDir b
 | `win-fuzz` | libFuzzer targets with ASan |
 | `win-coverage` | clang-cl source-based coverage (Debug, GUI included) |
 | `win-analyze` | MSVC code analysis (`/analyze`) of first-party code |
-| `linux-static-core`, `linux-gui` | Tier 2: static CLI/engine and desktop GUI (built and tested in Ubuntu 24.04 CI with GCC 14; L-001) |
-| `linux-musl-static` | Tier 2: zero-glibc `-static-pie` CLI/engine preset for musl (`scripts/verify-hardening.sh`; defined in tree, not yet built/verified) |
-| `linux-asan-ubsan` | Tier 2: Linux Clang AddressSanitizer + UndefinedBehaviorSanitizer |
-| `linux-tsan` | Tier 2: Linux Clang ThreadSanitizer (concurrent jobs and parallel block decoding) |
-| `linux-fuzz` | Tier 2: Linux Clang libFuzzer + AddressSanitizer |
-| `linux-clang` | Tier 2: Linux Clang build (designed for, untested) |
-| `macos-release` | Tier 3: macOS CLI/engine build (portability fixes implemented, awaiting macOS CI verification; L-002) |
+| `linux-static-core`, `linux-gui` | Tier 2: static CLI/engine and desktop GUI (CI-verified on Ubuntu 24.04 GCC 14; L-001) |
+| `linux-musl-static` | Tier 2: zero-glibc `-static-pie` CLI/engine preset for musl (CI-verified on Alpine 3.21 GCC 14.2.0 with `scripts/verify-static.sh` and `scripts/verify-hardening.sh`) |
+| `linux-asan-ubsan` | Tier 2: Linux Clang 19 AddressSanitizer + LeakSanitizer + UndefinedBehaviorSanitizer (CI-verified) |
+| `linux-tsan` | Tier 2: Linux Clang 19 ThreadSanitizer (CI-verified across engine, CLI, and GUI model) |
+| `linux-fuzz` | Tier 2: Linux Clang 19 libFuzzer + AddressSanitizer (`.github/workflows/fuzz.yml`) |
+| `linux-clang` | Tier 2: Linux Clang 19 full build + `verify-hardening.sh` (CI-verified) |
+| `macos-release` | Tier 3: macOS ARM64 CLI/engine build (`-DPACKER_BUILD_GUI=OFF`, CI-verified on `macos-15` with `verify-static.sh`; L-002) |
 
 Test tiers are CTest labels: `fast` (every change), `full` (before a phase is
 declared complete), `extended` (fuzzing, stress, large corpora).

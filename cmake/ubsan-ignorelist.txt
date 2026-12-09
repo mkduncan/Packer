@@ -37,3 +37,11 @@ src:*lzfse-src*lzvn_decode_base.c
 # state (k = 0) it computes `nstates >> (k - 1)` into delta1, which the
 # encoder uses only for states below s0 = 0, that is never (D-0059).
 src:*lzfse-src*lzfse_fse.c
+
+[nonnull-attribute]
+# libjxl 0.13.0 fast-lossless encoder (enc_fast_lossless.cc,
+# JxlFastLosslessWriteOutput): calls `memcpy(output, writer.data.get() + bw_pos, 0)`
+# when a BitWriter group has `bytes_written == 0` (`writer.data == nullptr`,
+# `full_byte_count == 0`), which triggers glibc's `__nonnull` check on Linux
+# even though zero bytes are copied.
+src:*libjxl-src*enc_fast_lossless.cc

@@ -1455,7 +1455,7 @@ int cmd_interrupt(const stdfs::path& dir, const std::vector<std::string>& cmd) {
             waitpid(pid, &status, 0);
             die("the program did not end within 300 s");
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 #endif

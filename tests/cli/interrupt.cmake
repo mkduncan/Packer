@@ -28,7 +28,7 @@ if(NOT before STREQUAL after)
 endif()
 # An interrupted extraction keeps only complete files, and resuming it
 # restores the rest.
-run(0 "${TOOL}" interrupt "${WORK}/x" "${PACKER}" extract "${WORK}/q/q.pkra" --output "${WORK}/x" --threads 1 --links restore)
+run(0 "${TOOL}" interrupt "${WORK}/x" "${PACKER}" extract "${WORK}/q/q.pkra" --output "${WORK}/x" --threads 1 --links restore --sync)
 run(0 "${PACKER}" extract "${WORK}/q/q.pkra" --output "${WORK}/x" --existing resume --links restore --quiet)
 run(0 "${TOOL}" compare "${WORK}/corpus" "${WORK}/x/corpus")
 run(0 "${TOOL}" remove "${WORK}")

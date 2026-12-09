@@ -245,7 +245,10 @@ std::vector<ZParams> search_order(int level_class, int window_bits, bool filtere
         if (std::find_if(v.begin(), v.end(), [&](const ZParams& q) { return q == p; }) == v.end())
             v.push_back(p);
     };
-    if (last && last->window_bits == window_bits && (last->strategy < 0x20 || inflated_size <= kMaxZopfli))
+    const bool single_block = (first_byte & 1u) != 0;
+    if (last && last->window_bits == window_bits &&
+        (last->strategy < 0x20 ||
+         (inflated_size <= kMaxZopfli && ((last->strategy & 1) == 0) == single_block)))
         push(*last);
     if (((first_byte >> 1) & 3u) == 1u) { // fixed-Huffman first block
         for (const int l : {6, 9, 1})
@@ -269,10 +272,15 @@ std::vector<ZParams> search_order(int level_class, int window_bits, bool filtere
         for (const int l : {6, 12, 9, 1, 5, 7, 3, 2, 4, 8, 10, 11})
             push({l, 15, 15, 0x10});
         if (inflated_size <= kMaxZopfli) {
-            const int split_def = inflated_size > (16u << 10) ? 1 : 0;
-            push({15, 15, 15, 0x20 | split_def});
-            push({15, 15, 15, 0x20 | (1 - split_def)});
-            push({5, 15, 15, 0x20 | split_def});
+            // For streams <= kMaxZopfli (64 KiB << ZOPFLI_MASTER_BLOCK_SIZE)
+            // with compressed size < inflated size (ruling out uncompressed
+            // splits), blocksplitting=0 (0x20) always emits a single DEFLATE
+            // block (BFINAL=1, bit 0 of first_byte). Only multi-block streams
+            // (BFINAL=0) need blocksplitting=1 (0x21), avoiding Zopfli's O(N^2)
+            // FindMinimum scan on small single-block inputs (D-0059).
+            const int split = single_block ? 0 : 1;
+            push({15, 15, 15, 0x20 | split});
+            push({5, 15, 15, 0x20 | split});
         }
     }
     return v;
@@ -410,7 +418,11 @@ private:
         auto try_zopfli = [&](const ZParams& p) -> bool {
             if (inflated.size() > kMaxZopfliTotal - zopfli_matched_bytes_)
                 return false;
-            if (ctx_.deadline && std::chrono::steady_clock::now() + std::chrono::seconds(3) >= *ctx_.deadline)
+            // Block-splitting Zopfli (0x21) runs ZopfliBlockSplit (O(N^2) below
+            // 1,024 LZ77 symbols; D-0059) before the uninterruptible encode pass
+            // and therefore needs wider deadline headroom than single-block 0x20.
+            const auto margin = p.strategy == 0x21 ? std::chrono::seconds(8) : std::chrono::seconds(3);
+            if (ctx_.deadline && std::chrono::steady_clock::now() + margin >= *ctx_.deadline)
                 return false;
             if (zopfli_budget_ < inflated.size())
                 return false;

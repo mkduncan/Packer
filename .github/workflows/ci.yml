@@ -10,12 +10,6 @@ on:
   pull_request:
   workflow_call:
   workflow_dispatch:
-    inputs:
-      generate_reference_set:
-        description: 'Optional reference archive set name to generate on win-release and upload as an artifact (empty to skip)'
-        required: false
-        default: ''
-        type: string
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -109,18 +103,6 @@ jobs:
         if: matrix.preset == 'win-release'
         shell: pwsh
         run: ./scripts/fuzz.ps1 -DeterministicReplay
-      - name: generate optional reference archive set in CI
-        if: matrix.preset == 'win-release' && github.event_name == 'workflow_dispatch' && inputs.generate_reference_set != ''
-        shell: pwsh
-        env:
-          REF_SET_NAME: ${{ inputs.generate_reference_set }}
-        run: ./scripts/make-reference-archives.ps1 -BuildDir build/win-release -Name $env:REF_SET_NAME
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.preset == 'win-release' && github.event_name == 'workflow_dispatch' && inputs.generate_reference_set != ''
-        with:
-          name: reference-archives-${{ inputs.generate_reference_set }}
-          path: tests/reference-archives/${{ inputs.generate_reference_set }}/
-          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() && matrix.preset == 'win-release'
         with:
@@ -313,7 +295,6 @@ jobs:
   macos:
     runs-on: macos-15
     timeout-minutes: 60
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
