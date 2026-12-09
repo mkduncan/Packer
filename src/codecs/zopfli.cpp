@@ -109,7 +109,10 @@ public:
 } // namespace
 
 const BlockMethod& zopfli() {
-    static const ZopfliCodec c;
+    static const ZopfliCodec c = [] {
+        init_libdeflate_dispatch();
+        return ZopfliCodec{};
+    }();
     return c;
 }
 

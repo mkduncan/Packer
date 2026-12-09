@@ -10,6 +10,9 @@ const BlockMethod& store();
 const BlockMethod& zstd();
 const BlockMethod& lz4();
 const BlockMethod& deflate();
+// Warms libdeflate's lazy runtime CPU-dispatch globals once under thread-safe
+// static initialization so concurrent worker threads never race on first use.
+void init_libdeflate_dispatch() noexcept;
 const BlockMethod& deflate64();
 const BlockMethod& zopfli();
 const BlockMethod& lzfse();

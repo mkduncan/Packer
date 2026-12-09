@@ -104,8 +104,33 @@ public:
 
 } // namespace
 
+void init_libdeflate_dispatch() noexcept {
+    // libdeflate resolves decompress_impl, crc32_impl, adler32_impl, and
+    // libdeflate_*_cpu_features lazily via non-atomic volatile globals on the
+    // first call. Warm them once under C++11 thread-safe static initialization
+    // before any worker threads decode concurrently.
+    static const bool initialized = [] {
+        static constexpr std::uint8_t kZero = 0;
+        static constexpr std::uint8_t kEmptyDeflate[2] = {0x03, 0x00};
+        (void)libdeflate_crc32(0, &kZero, 1);
+        (void)libdeflate_adler32(1, &kZero, 1);
+        if (std::unique_ptr<libdeflate_decompressor, DecompressorDeleter> d(libdeflate_alloc_decompressor());
+            d) {
+            std::uint8_t dummy_out = 0;
+            std::size_t used = 0, produced = 0;
+            (void)libdeflate_deflate_decompress_ex(d.get(), kEmptyDeflate, sizeof(kEmptyDeflate), &dummy_out,
+                                                   0, &used, &produced);
+        }
+        return true;
+    }();
+    (void)initialized;
+}
+
 const BlockMethod& deflate() {
-    static const DeflateCodec c;
+    static const DeflateCodec c = [] {
+        init_libdeflate_dispatch();
+        return DeflateCodec{};
+    }();
     return c;
 }
 

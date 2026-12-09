@@ -7,6 +7,7 @@
 // inflated data; its parameters are the stream table (docs/format/methods.md).
 // Method version 1 is bound to zlib 1.3.1: another encoder version needs a
 // new method version, and version 1 must stay decodable.
+#include "codecs/codecs.hpp"
 #include "core/checked.hpp"
 #include "core/serialize.hpp"
 #include "registry/method_ids.hpp"
@@ -888,7 +889,10 @@ public:
 } // namespace
 
 const StreamTransform& deflate_rebuild() {
-    static const DeflateRebuild t;
+    static const DeflateRebuild t = [] {
+        codecs::init_libdeflate_dispatch();
+        return DeflateRebuild{};
+    }();
     return t;
 }
 
