@@ -35,6 +35,9 @@ struct WriterOptions {
     // Seals block payloads and the index. Excludes `deterministic`: the data
     // key and salt are random.
     std::optional<EncryptOptions> encryption;
+    // Periodically flushes written blocks to persistent storage every N bytes
+    // so multi-GiB writes do not accumulate unflushed OS cache pages (0 = only in finish()).
+    std::uint64_t flush_interval_bytes = 64ull << 20;
 };
 
 class ArchiveWriter {
@@ -54,6 +57,8 @@ public:
     [[nodiscard]] const Header& header() const noexcept { return header_; }
     [[nodiscard]] std::uint64_t seed() const noexcept;
     [[nodiscard]] std::uint64_t position() const noexcept { return out_.position(); }
+    [[nodiscard]] std::uint64_t flush_count() const noexcept { return flush_count_; }
+    [[nodiscard]] const std::filesystem::path& temp_path() const noexcept { return out_.temp_path(); }
     // After finish(): the key record and authentication tags of an encrypted
     // archive, included in its size; 0 otherwise.
     [[nodiscard]] std::uint64_t encryption_overhead() const noexcept { return encryption_overhead_; }
@@ -78,6 +83,8 @@ private:
     WriterOptions options_;
     std::optional<ArchiveKeys> keys_;
     std::uint64_t encryption_overhead_ = 0;
+    std::uint64_t flushed_pos_ = 0;
+    std::uint64_t flush_count_ = 0;
 };
 
 // Derives feature bits and the sorted required-method list from the index.

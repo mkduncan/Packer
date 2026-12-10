@@ -9,6 +9,9 @@
 //   paths) packer_testtool interrupt <dir> <program> [args]  run a program and interrupt it (Ctrl+Break,
 //   POSIX
 //                                                     SIGINT) once a temporary file appears under <dir>
+//   packer_testtool interrupt-selftest <dir> <delay_ms> <program> [args]
+//                                                     interrupt selftest once a temp dir appears or
+//                                                     after <delay_ms>; requires exit 5 and clean temp
 //   packer_testtool kill <dir> <bytes> <program> [args]
 //                                                     kill a program (no cleanup) once a temporary file of
 //                                                     at least <bytes> appears under <dir>
@@ -1350,7 +1353,7 @@ int cmd_memcap(std::uint64_t mib, const std::vector<std::string>& cmd) {
 }
 
 // The temporary files under <dir> ("*.packer-tmp").
-std::vector<stdfs::path> temp_files_under(const stdfs::path& dir) {
+std::vector<stdfs::path> temp_files_under(const stdfs::path& dir, bool include_selftest = false) {
     std::vector<stdfs::path> found;
     // A directory that does not exist yet holds no temporary file; a listing
     // that fails would hide one.
@@ -1363,10 +1366,13 @@ std::vector<stdfs::path> temp_files_under(const stdfs::path& dir) {
 #endif
     std::error_code ec;
     for (auto it = stdfs::recursive_directory_iterator(root, ec);
-         !ec && it != stdfs::recursive_directory_iterator(); it.increment(ec))
-        if (it->path().filename().native().find(stdfs::path(".packer-tmp").native()) !=
-            stdfs::path::string_type::npos)
+         !ec && it != stdfs::recursive_directory_iterator(); it.increment(ec)) {
+        const auto name = it->path().filename().native();
+        const bool is_tmp = name.find(stdfs::path(".packer-tmp").native()) != stdfs::path::string_type::npos;
+        const bool is_st = include_selftest && name.starts_with(stdfs::path("packer-selftest-").native());
+        if (is_tmp || is_st)
             found.push_back(it->path());
+    }
     if (ec)
         die("cannot list " + dir.string() + ": " + ec.message());
     return found;
@@ -1383,11 +1389,19 @@ void print_left(const std::vector<stdfs::path>& left) {
 }
 
 // Exits 0 when the program, interrupted once a temporary file appeared under
-// <dir>, exits 5 (cancelled) and leaves no temporary file there.
-int cmd_interrupt(const stdfs::path& dir, const std::vector<std::string>& cmd) {
-    auto temp_files = [&] { return temp_files_under(dir); };
+// <dir> (or after `fallback_delay` when set), exits 5 (cancelled) and leaves no temporary file there.
+int cmd_interrupt(const stdfs::path& dir, const std::vector<std::string>& cmd,
+                  std::optional<std::chrono::milliseconds> fallback_delay = std::nullopt) {
+    const bool include_selftest = fallback_delay.has_value();
+    auto temp_files = [&] { return temp_files_under(dir, include_selftest); };
     using clock = std::chrono::steady_clock;
-    const auto deadline = clock::now() + std::chrono::seconds(300);
+    const auto start = clock::now();
+    const auto deadline = start + std::chrono::seconds(300);
+    auto should_interrupt = [&] {
+        if (!temp_files().empty())
+            return true;
+        return fallback_delay && (clock::now() - start) >= *fallback_delay;
+    };
     bool interrupted = false;
     long code = -1;
 #if defined(_WIN32)
@@ -1400,7 +1414,7 @@ int cmd_interrupt(const stdfs::path& dir, const std::vector<std::string>& cmd) {
                         nullptr, &si, &pi))
         die("cannot start " + cmd[0]);
     while (!interrupted && WaitForSingleObject(pi.hProcess, 5) == WAIT_TIMEOUT) {
-        if (!temp_files().empty()) {
+        if (should_interrupt()) {
             if (!GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pi.dwProcessId)) {
                 TerminateProcess(pi.hProcess, 99);
                 die("cannot send Ctrl+Break (this process has no console)");
@@ -1442,7 +1456,7 @@ int cmd_interrupt(const stdfs::path& dir, const std::vector<std::string>& cmd) {
     for (;;) {
         if (waitpid(pid, &status, WNOHANG) == pid)
             break;
-        if (!temp_files().empty()) {
+        if (should_interrupt()) {
             kill(pid, SIGINT);
             interrupted = true;
             // Block directly on the child handle until it exits.
@@ -1601,6 +1615,17 @@ int main(int argc, char** argv) {
     if (args.size() >= 4 && args[1] == "interrupt")
         return cmd_interrupt(stdfs::absolute(path(args[2])),
                              std::vector<std::string>(args.begin() + 3, args.end()));
+    if (args.size() >= 5 && args[1] == "interrupt-selftest") {
+        std::uint64_t delay_ms = 0;
+        try {
+            delay_ms = std::stoull(args[3]);
+        } catch (const std::exception&) {
+            die("interrupt-selftest needs a delay in ms");
+        }
+        return cmd_interrupt(stdfs::absolute(path(args[2])),
+                             std::vector<std::string>(args.begin() + 4, args.end()),
+                             std::chrono::milliseconds(delay_ms));
+    }
     if (args.size() >= 5 && args[1] == "kill") {
         std::uint64_t min_bytes = 0;
         try {

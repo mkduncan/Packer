@@ -187,6 +187,11 @@ public:
         const std::uint64_t lzp = p[p_lzp_hash] ? (4ull << p[p_lzp_hash]) : 0;
         return raw_size + 6 * raw_size + lzp + (1u << 20);
     }
+
+    std::uint64_t encode_memory(const ParamValues& p, std::uint64_t raw_size) const override {
+        const std::uint64_t lzp = p[p_lzp_hash] ? (4ull << p[p_lzp_hash]) : 0;
+        return 7 * raw_size + lzp + (4u << 20);
+    }
 };
 
 } // namespace

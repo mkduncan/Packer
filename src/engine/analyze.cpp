@@ -942,10 +942,23 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
     // blocks at once as create would (threads, memory budget, block count).
     const std::uint64_t budget =
         p.resources.max_memory_mib ? p.resources.max_memory_mib << 20 : std::uint64_t{2} << 30;
-    const std::uint64_t open_budget = std::max<std::uint64_t>(bs, budget / 3);
-    const std::uint64_t inflight_budget = budget > open_budget ? budget - open_budget : 0;
+    const std::uint64_t dedup_budget = dedup.chunked() ? budget / 16 : 0;
+    const std::uint64_t similar_budget = dedup.similarity ? budget / 8 : 0;
+    const std::uint64_t block_budget =
+        budget > dedup_budget + similar_budget ? budget - dedup_budget - similar_budget : 0;
+    const std::uint64_t open_cap = std::max<std::uint64_t>(bs * 2, 256ull << 20);
+    const std::uint64_t open_budget = std::max<std::uint64_t>(bs, std::min(block_budget / 3, open_cap));
+    const std::uint64_t inflight_budget = block_budget > open_budget ? block_budget - open_budget : 0;
+    std::uint64_t open = 0, largest = 0, per_block_mem = bs * 3;
+    for (const auto& [key, L] : lanes) {
+        const std::uint64_t lb = std::min(bs, L.bytes);
+        open += lb;
+        largest = std::max(largest, lb);
+        if (lb > 0)
+            per_block_mem = std::max(per_block_mem, estimate_block_encode_memory(cfg, L.hint, lb));
+    }
     const std::uint64_t max_inflight =
-        std::max<std::uint64_t>(1, std::min<std::uint64_t>(threads, inflight_budget / (bs * 3)));
+        std::max<std::uint64_t>(1, std::min<std::uint64_t>(threads, inflight_budget / per_block_mem));
     const std::uint64_t parallel = std::max<std::uint64_t>(1, std::min(max_inflight, blocks_total));
     // Reading and hashing the input is sequential and overlaps compression.
     const double read_rate =
@@ -973,16 +986,13 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
                           size_text(bs))
             : "");
 
-    // Memory (modeled as create allocates): open lane blocks, in-flight
-    // blocks with their full-compression results, decoder state, the index.
-    std::uint64_t open = 0, largest = 0;
-    for (const auto& [key, L] : lanes) {
-        open += std::min(bs, L.bytes);
-        largest = std::max(largest, std::min(bs, L.bytes));
-    }
+    // Memory (modeled as create allocates): open lane blocks, dedup/similarity
+    // tables, in-flight blocks with encoder working sets, and the index.
     open = std::min(open, open_budget);
     const std::uint64_t inflight = std::min(max_inflight, std::max<std::uint64_t>(1, blocks_total));
-    est.peak_memory = open + inflight * (largest * (2 + cfg.max_full) + est.max_decode_memory) +
+    const std::uint64_t largest_block_mem = std::max(largest * (2 + cfg.max_full) + est.max_decode_memory,
+                                                     largest ? per_block_mem : std::uint64_t{0});
+    est.peak_memory = open + dedup_budget + similar_budget + inflight * largest_block_mem +
                       static_cast<std::uint64_t>(scan.entries.size()) * 256;
     est.temp_storage = est.size_high;
 

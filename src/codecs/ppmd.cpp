@@ -182,6 +182,10 @@ public:
         return raw_size + model_memory(p, raw_size) + (1u << 20);
     }
 
+    std::uint64_t encode_memory(const ParamValues& p, std::uint64_t raw_size) const override {
+        return raw_size * 2 + model_memory(p, raw_size) + (2u << 20);
+    }
+
     std::uint64_t dictionary_size(const ParamValues& p, std::uint64_t raw_size) const override {
         return model_memory(p, raw_size);
     }

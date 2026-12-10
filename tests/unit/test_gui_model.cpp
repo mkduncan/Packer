@@ -2024,3 +2024,169 @@ TEST(GuiModel, EncryptedCreateClearsPasswordAndPromptsFreshOnRetry) {
     EXPECT_FALSE(m.busy());
     EXPECT_EQ(m.password_wanted(), arch);
 }
+
+TEST(GuiModel, SystemFontDiscoveryCandidatesForLinuxMacosAndWindows) {
+    // App7-A3: OS system font discovery candidate lists for Linux, macOS, and Windows,
+    // plus first_existing_font selection.
+    const auto lin = platform_font_candidates("linux");
+    ASSERT_FALSE(lin.base.empty());
+    ASSERT_FALSE(lin.cjk.empty());
+    EXPECT_EQ(lin.base.front().filename(), "DejaVuSans.ttf");
+
+    const auto mac = platform_font_candidates("macos");
+    ASSERT_FALSE(mac.base.empty());
+    ASSERT_FALSE(mac.cjk.empty());
+    EXPECT_EQ(mac.base.front().filename(), "SFNS.ttf");
+
+    TempDir t;
+    const auto win = platform_font_candidates("windows", t / "Fonts");
+    ASSERT_FALSE(win.base.empty());
+    ASSERT_FALSE(win.cjk.empty());
+    EXPECT_EQ(win.base.front(), t / "Fonts" / "segoeui.ttf");
+
+    EXPECT_FALSE(first_existing_font({t / "missing1.ttf", t / "missing2.ttf"}).has_value());
+    put(t / "fallback.ttf", "font-bytes");
+    const auto chosen = first_existing_font({t / "missing1.ttf", t / "fallback.ttf", t / "other.ttf"});
+    ASSERT_TRUE(chosen.has_value());
+    EXPECT_EQ(*chosen, t / "fallback.ttf");
+}
+
+TEST(GuiModel, QueuedJobStateLifecyclePauseFailureAndHistoryRestoration) {
+    // App7-B10: Queued job priorities, pre-start cancellation, failure pause-on-error,
+    // and cross-session history restoration (skipping stale queued/running states).
+    TempDir t;
+    make_tree(t / "data");
+
+    {
+        Model m(t / "cfg");
+        m.add_inputs({t / "data"});
+        m.wait_idle();
+        m.select_codec("store");
+        auto s = m.settings();
+        s.queue.max_concurrent_jobs = 1;
+        s.queue.continue_on_error = false;
+        m.update_settings(s);
+
+        m.pause_queue(true);
+        m.next_priority = 1;
+        m.output = t / "low.pkra";
+        ASSERT_TRUE(m.start_create(true));
+        m.next_priority = 10;
+        m.output = t / "high.pkra";
+        ASSERT_TRUE(m.start_create(true));
+        m.next_priority = 5;
+        m.output = t / "mid.pkra";
+        ASSERT_TRUE(m.start_create(true));
+        m.next_priority = 0;
+
+        auto q = m.jobs();
+        ASSERT_EQ(q.size(), 3u);
+        for (const auto& j : q)
+            EXPECT_EQ(j.state, JobState::queued);
+        EXPECT_GT(q[0].priority, q[1].priority);
+
+        const std::uint64_t mid_id = q[1].id;
+        EXPECT_TRUE(m.set_priority(mid_id, 50));
+        EXPECT_EQ(m.jobs()[0].id, mid_id);
+
+        EXPECT_TRUE(m.cancel_job(mid_id));
+        EXPECT_EQ(m.jobs().size(), 2u);
+        ASSERT_EQ(m.history().size(), 1u);
+        EXPECT_EQ(m.history()[0].state, JobState::cancelled);
+        EXPECT_EQ(m.history()[0].started_at, 0);
+        EXPECT_TRUE(m.history()[0].retryable);
+        EXPECT_FALSE(m.history()[0].resumable);
+
+        // Queue failure with continue_on_error=false pauses remaining queued job until unpaused.
+        put(t / "fail_in" / "gone.txt", "disappears before job runs");
+        m.clear_inputs();
+        m.add_inputs({t / "fail_in"});
+        m.next_priority = 100;
+        m.output = t / "fail.pkra";
+        ASSERT_TRUE(m.start_create(true));
+        m.next_priority = 0;
+        stdfs::remove_all(t / "fail_in");
+
+        m.pause_queue(false);
+        m.wait_idle();
+        EXPECT_TRUE(m.queue_paused());
+        EXPECT_EQ(m.jobs().size(), 2u);
+        EXPECT_EQ(m.jobs()[0].state, JobState::queued);
+
+        m.pause_queue(false);
+        m.wait_idle();
+        EXPECT_TRUE(m.jobs().empty());
+        EXPECT_TRUE(stdfs::exists(t / "high.pkra"));
+        EXPECT_TRUE(stdfs::exists(t / "low.pkra"));
+    }
+
+    // Write history with stale queued/running entries + valid done entry; verify Model filters
+    // stale runtime states on load and advances next_id_ past restored max id.
+    const stdfs::path hist = t / "cfg" / "jobs" / "history.json";
+    stdfs::create_directories(hist.parent_path());
+    {
+        nlohmann::json doc = {
+            {"schema_version", 1},
+            {"jobs",
+             {{{"id", 10}, {"kind", "create"}, {"title", "stale-q"}, {"state", "queued"}, {"priority", 0}},
+              {{"id", 11}, {"kind", "extract"}, {"title", "stale-r"}, {"state", "running"}, {"priority", 0}},
+              {{"id", 42},
+               {"kind", "verify"},
+               {"title", "valid-done"},
+               {"state", "done"},
+               {"priority", 150},
+               {"seconds", 1.25},
+               {"report", false}}}}};
+        std::ofstream(hist, std::ios::binary) << doc.dump(1);
+    }
+
+    Model reloaded(t / "cfg");
+    ASSERT_EQ(reloaded.history().size(), 1u);
+    EXPECT_EQ(reloaded.history()[0].id, 42u);
+    EXPECT_EQ(reloaded.history()[0].state, JobState::done);
+    EXPECT_EQ(reloaded.history()[0].priority, 99);
+    reloaded.add_inputs({t / "data"});
+    reloaded.wait_idle();
+    reloaded.select_codec("store");
+    reloaded.output = t / "after-reload.pkra";
+    ASSERT_TRUE(reloaded.start_create(true));
+    ASSERT_EQ(reloaded.jobs().size(), 1u);
+    EXPECT_GT(reloaded.jobs()[0].id, 42u);
+    reloaded.wait_idle();
+}
+
+TEST(GuiModel, TransformCategoriesAndInputWorkflowSweep) {
+    // App7-E3..E9: Transform category registry completeness, codec/filter sweeps,
+    // and input/drop-routing workflows in gui::Model.
+    const auto& reg = Registry::instance();
+    const auto& cats = transform_categories();
+    EXPECT_GE(cats.size(), 5u);
+    for (const auto& c : cats) {
+        EXPECT_NE(c.name, nullptr);
+        EXPECT_FALSE(std::string_view(c.name).empty());
+        for (const auto mk : c.methods)
+            EXPECT_NE(reg.find(mk), nullptr) << mk;
+    }
+
+    for (const std::string_view theme : {"dark", "light", "high_contrast"}) {
+        const auto pal = theme_palette(theme);
+        EXPECT_GE(wcag_contrast(pal.success, pal.window_bg), 4.5) << theme;
+        EXPECT_GE(wcag_contrast(pal.warning, pal.window_bg), 4.5) << theme;
+        EXPECT_GE(wcag_contrast(pal.error, pal.window_bg), 4.5) << theme;
+    }
+
+    TempDir t;
+    make_tree(t / "in");
+    Model m(t / "cfg");
+    m.add_inputs({t / "in"});
+    m.wait_idle();
+    ASSERT_EQ(m.inputs().size(), 1u);
+    m.remove_input(0);
+    EXPECT_TRUE(m.inputs().empty());
+    m.add_inputs({t / "in"});
+    m.wait_idle();
+    m.select_profile("Maximum");
+    EXPECT_EQ(m.profile_name(), "Maximum");
+    const auto searched = codec_keys("zst", CodecGroup::all);
+    EXPECT_TRUE(std::find(searched.begin(), searched.end(), "zstd") != searched.end());
+}

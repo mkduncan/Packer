@@ -83,6 +83,9 @@ public:
     Status write_at(std::uint64_t offset, ByteSpan data);
     [[nodiscard]] std::uint64_t position() const noexcept { return pos_; }
     Status sync();
+    // Flushes written data in [from, to) to disk and hints the OS page cache
+    // that completed sequential write ranges no longer need to stay resident.
+    Status flush_written(std::uint64_t from, std::uint64_t to);
     // Flushes and closes the temporary file without committing or deleting it,
     // so another reader (e.g. post-write verification) can open `temp_path()`
     // before `commit()` moves it into place.

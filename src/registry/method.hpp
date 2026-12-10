@@ -99,6 +99,8 @@ public:
                           const BlockContext& ctx) const = 0;
     // Memory the decoder needs for this configuration (recorded per block).
     [[nodiscard]] virtual std::uint64_t decode_memory(const ParamValues& p, std::uint64_t raw_size) const;
+    // Estimated peak memory the encoder needs (input, working state, and output buffer).
+    [[nodiscard]] virtual std::uint64_t encode_memory(const ParamValues& p, std::uint64_t raw_size) const;
     // Rejects in-range values the codec still cannot use (e.g. gaps in a
     // range); profile validation reports the message before any job starts.
     [[nodiscard]] virtual Status check_params(const ParamValues&) const { return {}; }

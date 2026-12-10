@@ -59,6 +59,28 @@ public:
           dedup_(dedup), max_dedup_entries_(max_dedup_entries), chunker_(dedup.chunking, dedup.sizes),
           pr_(pr), stop_(stop) {}
 
+    ~Builder() {
+        for (auto& [key, lane] : lanes_) {
+            if (lane.dict_state == Lane::DictState::training && lane.training.valid()) {
+                (void)lane.training.get();
+                pr_.memory_in_use -= lane.training_bytes;
+                lane.dict_state = Lane::DictState::none;
+            }
+        }
+        for (auto& p : inflight_) {
+            if (p.result.valid())
+                (void)p.result.get();
+            const std::uint64_t rel = p.reserved_bytes;
+            inflight_bytes_ -= std::min(inflight_bytes_, rel);
+            pr_.memory_in_use -= rel;
+        }
+        inflight_.clear();
+        if (open_bytes_) {
+            pr_.memory_in_use -= open_bytes_;
+            open_bytes_ = 0;
+        }
+    }
+
     // Whether repeated content chunks are recognized inside streams.
     bool chunked() const noexcept { return dedup_.chunked(); }
 
@@ -117,6 +139,7 @@ public:
             chunker_.reset();
         }
         close_current();
+        PACKER_TRY_STATUS(drain_ready());
         std::vector<ChunkRange> out;
         out.swap(ranges_);
         return out;
@@ -192,7 +215,7 @@ public:
         hint.dictionary = BlockHint::Dictionary{base_stream, std::move(base), true};
         ++delta_blocks;
         delta_bytes += data->size();
-        PACKER_TRY_STATUS(throttle_for(data->size() * 3));
+        PACKER_TRY_STATUS(throttle_for(block_need(hint, data->size())));
         launch(id, data, std::move(hint), true);
         return std::vector<ChunkRange>{{all_chunks_.size() - 1, 1}};
     }
@@ -208,6 +231,7 @@ public:
                 const double seconds = lane.training.get().second;
                 pr_.add_stage_time("dictionary training", seconds);
                 pr_.memory_in_use -= lane.training_bytes;
+                lane.dict_state = Lane::DictState::done;
                 dictionary_notes.push_back(
                     std::format("lane {}: dictionary trained ({:.2f} s) but the lane had no "
                                 "further block",
@@ -286,6 +310,7 @@ private:
         std::future<Result<OptimizedBlock>> result;
         std::uint64_t id = 0;
         std::uint64_t raw_size = 0;
+        std::uint64_t reserved_bytes = 0;
         bool delta = false;                           // its dependency is a delta base, not a lane dictionary
         std::map<std::string, std::uint64_t> formats; // format key -> bytes in the block
     };
@@ -433,6 +458,8 @@ private:
     // Appends new bytes of the current stream to its lane; returns where
     // they landed when they fit in one chunk.
     Result<std::optional<Where>> append_new(ByteSpan data) {
+        if (!inflight_.empty())
+            PACKER_TRY_STATUS(drain_ready());
         std::optional<Where> at;
         bool first = true;
         while (!data.empty()) {
@@ -449,6 +476,7 @@ private:
             c.length += take;
             L.hint.add(class_, take);
             open_bytes_ += take;
+            pr_.memory_in_use += take;
             data = data.subspan(take);
             if (L.buf.size() == block_size_)
                 PACKER_TRY_STATUS(seal(L));
@@ -603,7 +631,7 @@ private:
         BlockHint hint;
         hint.lane = "dictionary (" + L.hint.lane + ")";
         hint.formats["dictionary"] = raw->size();
-        PACKER_TRY_STATUS(throttle_for(raw->size() * 3));
+        PACKER_TRY_STATUS(throttle_for(block_need(hint, raw->size())));
         launch(id, std::move(raw), std::move(hint));
         return {};
     }
@@ -623,8 +651,22 @@ private:
         L.hint.formats.clear();
         L.hint.filters.clear();
         open_bytes_ -= raw->size();
-        PACKER_TRY_STATUS(throttle_for(raw->size() * 3));
+        pr_.memory_in_use -= raw->size();
+        PACKER_TRY_STATUS(throttle_for(block_need(hint, raw->size())));
         launch(id, std::move(raw), std::move(hint));
+        return {};
+    }
+
+    std::uint64_t block_need(const BlockHint& hint, std::uint64_t raw_bytes) const {
+        return std::max(raw_bytes * 3, estimate_block_encode_memory(cfg_, hint, raw_bytes));
+    }
+
+    // Drains already-completed in-flight blocks in block-id order so encoded
+    // payloads reach disk promptly instead of staying buffered in RAM.
+    Status drain_ready() {
+        while (!inflight_.empty() &&
+               inflight_.front().result.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+            PACKER_TRY_STATUS(write_front());
         return {};
     }
 
@@ -632,6 +674,7 @@ private:
     // exceed the thread limit or the byte budget (at least one block may
     // always run).
     Status throttle_for(std::uint64_t need) {
+        PACKER_TRY_STATUS(drain_ready());
         while (!inflight_.empty() &&
                (inflight_.size() >= threads_ || inflight_bytes_ + need > inflight_budget_))
             PACKER_TRY_STATUS(write_front());
@@ -642,30 +685,38 @@ private:
     // threads and memory for parallel Stage 7 contender encoding (D-0083).
     void launch(std::uint64_t id, std::shared_ptr<const Bytes> raw, BlockHint hint, bool delta = false) {
         const std::uint64_t raw_bytes = raw->size();
-        const std::uint64_t need = raw_bytes * 3;
+        const std::uint64_t per_contender = block_need(hint, raw_bytes);
         const std::size_t active = inflight_.size() + 1;
-        const std::uint64_t rem_mem =
-            inflight_budget_ > inflight_bytes_ + need ? inflight_budget_ - (inflight_bytes_ + need) : 0;
-        const std::uint64_t per_extra = std::max<std::uint64_t>(raw_bytes * 2, 64ull << 20);
+        const std::uint64_t rem_mem = inflight_budget_ > inflight_bytes_ + per_contender
+                                          ? inflight_budget_ - (inflight_bytes_ + per_contender)
+                                          : 0;
+        const std::uint64_t per_extra = std::max<std::uint64_t>(per_contender, 64ull << 20);
         const unsigned mem_threads =
             1u + static_cast<unsigned>(std::min<std::uint64_t>(threads_ - 1, rem_mem / per_extra));
+        const unsigned max_intra = finishing_ ? threads_ : std::max<unsigned>(1u, cfg_.max_full);
         const unsigned block_threads =
-            std::min(std::max(1u, threads_ / static_cast<unsigned>(active)), mem_threads);
-        inflight_bytes_ += need;
-        pr_.memory_in_use += need;
+            std::min({std::max(1u, threads_ / static_cast<unsigned>(active)), mem_threads, max_intra});
+        const std::uint64_t reserved =
+            per_contender +
+            (block_threads > 1 ? static_cast<std::uint64_t>(block_threads - 1) * per_extra : 0);
+        const std::uint64_t task_budget = inflight_budget_ ? std::min(reserved, inflight_budget_) : reserved;
+        inflight_bytes_ += reserved;
+        pr_.memory_in_use += reserved;
         Pending p;
         p.id = id;
         p.raw_size = raw_bytes;
+        p.reserved_bytes = reserved;
         p.delta = delta;
         p.formats = hint.formats;
-        p.result = std::async(std::launch::async, [raw = std::move(raw), hint = std::move(hint), &cfg = cfg_,
-                                                   stop = stop_, &pr = pr_, block_threads]() mutable {
-            const auto t0 = std::chrono::steady_clock::now();
-            auto r = optimize_block(*raw, hint, cfg, stop, block_threads);
-            raw.reset();
-            pr.add_stage_time("optimize and encode", seconds_since(t0));
-            return r;
-        });
+        p.result =
+            std::async(std::launch::async, [raw = std::move(raw), hint = std::move(hint), &cfg = cfg_,
+                                            stop = stop_, &pr = pr_, block_threads, task_budget]() mutable {
+                const auto t0 = std::chrono::steady_clock::now();
+                auto r = optimize_block(*raw, hint, cfg, stop, block_threads, task_budget);
+                raw.reset();
+                pr.add_stage_time("optimize and encode", seconds_since(t0));
+                return r;
+            });
         inflight_.push_back(std::move(p));
         pr_.update_stats([](LiveStats& st) { ++st.blocks_queued; });
     }
@@ -678,7 +729,7 @@ private:
         const double waited = seconds_since(t0);
         pr_.add_stage_time("wait for encoders", waited);
         blocked_seconds += waited;
-        const std::uint64_t released = p.raw_size * 3;
+        const std::uint64_t released = p.reserved_bytes;
         inflight_bytes_ -= std::min(inflight_bytes_, released);
         pr_.memory_in_use -= released;
         if (!r)
@@ -1591,21 +1642,28 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::s
     const std::size_t block_size = o.profile.solid.enabled
                                        ? static_cast<std::size_t>(o.profile.solid.block_mib) << 20
                                        : (std::size_t{1} << 20);
-    // Memory budget: a third for the open blocks of the content lanes, the
-    // rest for in-flight blocks (raw, encoded, and check buffers each).
+    // Memory budget partition: reserve shares for the chunk digest index and
+    // similarity bases first so total tracked state stays within `budget`, then
+    // cap open solid lanes and give the remainder to in-flight encoders.
     const std::uint64_t budget = o.profile.resources.max_memory_mib ? o.profile.resources.max_memory_mib << 20
                                                                     : std::uint64_t{2} << 30;
-    const std::uint64_t open_budget = std::max<std::uint64_t>(block_size, budget / 3);
-    const std::uint64_t inflight_budget = budget > open_budget ? budget - open_budget : 0;
     const std::uint64_t temp_limit = o.profile.resources.max_temp_storage_mib << 20;
     pr.temp_limit = temp_limit;
     DedupSettings dedup = dedup_settings(o.profile);
     dedup.codec_reach = codec_reach(cfg, block_size);
     dedup.longest_reach = codec_reach(cfg, block_size, true);
+    const std::uint64_t dedup_budget = dedup.chunked() ? budget / 16 : 0;
+    const std::uint64_t similar_budget = dedup.similarity ? budget / 8 : 0;
+    const std::uint64_t block_budget =
+        budget > dedup_budget + similar_budget ? budget - dedup_budget - similar_budget : 0;
+    const std::uint64_t open_cap = std::max<std::uint64_t>(std::uint64_t{block_size} * 2, 256ull << 20);
+    const std::uint64_t open_budget =
+        std::max<std::uint64_t>(block_size, std::min(block_budget / 3, open_cap));
+    const std::uint64_t inflight_budget = block_budget > open_budget ? block_budget - open_budget : 0;
     Builder b(w, cfg, block_size, threads, inflight_budget, open_budget, temp_limit, dedup,
-              static_cast<std::size_t>(budget / 16 / 128), pr, stop);
+              static_cast<std::size_t>(dedup_budget / 128), pr, stop);
     SharedStreams shared(dedup, pr);
-    SimilarStreams similar(dedup, budget / 8, pr);
+    SimilarStreams similar(dedup, similar_budget, pr);
 
     PACKER_TRY_STATUS(ingest_scan_entries(scan, o, w, b, shared, similar, threads, check_hard_limit, failed,
                                           rep, pr, stop));

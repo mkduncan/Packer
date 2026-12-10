@@ -314,6 +314,16 @@ ThemePalette theme_palette(std::string_view theme) noexcept;
 // WCAG 2.1 contrast ratio (1..21) between two opaque sRGB colours.
 double wcag_contrast(ColorRgba a, ColorRgba b) noexcept;
 
+// Ordered OS system font candidates (base UI font and CJK fallback merge list)
+// for a platform tag ("windows", "macos", or "linux").
+struct SystemFontPaths {
+    std::vector<std::filesystem::path> base;
+    std::vector<std::filesystem::path> cjk;
+};
+SystemFontPaths platform_font_candidates(std::string_view os_tag,
+                                         const std::filesystem::path& win_fonts_dir = {});
+std::optional<std::filesystem::path> first_existing_font(const std::vector<std::filesystem::path>& paths);
+
 class Model {
 public:
     // `config_dir` holds settings, profiles, and the GUI layout. `wake` is

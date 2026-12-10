@@ -92,6 +92,8 @@ Result<EncodedBlock> encode_block(ByteSpan raw, std::span<const StageSpec> stage
         input = current;
     }
     out.payload = std::move(current);
+    if (out.payload.capacity() > out.payload.size() + (1u << 20))
+        out.payload.shrink_to_fit();
     out.decode_memory = mem;
     return out;
 }

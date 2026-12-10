@@ -607,8 +607,72 @@ std::string objective_formula(const OptimizerConfig& c) {
     return {};
 }
 
+std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const BlockHint& hint,
+                                           std::uint64_t raw_size) {
+    if (hint.force_store || raw_size == 0)
+        return raw_size * 2;
+    const auto& reg = Registry::instance();
+    std::vector<OptimizerConfig::Candidate> cands;
+    if (!hint.force_codec.empty()) {
+        const MethodEntry* e = reg.find(hint.force_codec);
+        if (auto it = cfg.rule_codecs.find(hint.force_codec); e && e->block && it != cfg.rule_codecs.end())
+            cands.push_back({e, it->second});
+    } else {
+        cands = cfg.candidates;
+    }
+    std::uint64_t worst = raw_size * 2;
+    for (const auto& c : cands) {
+        if (!c.method || !c.method->block)
+            continue;
+        const BlockMethod& m = *c.method->block;
+        ParamValues params = c.params;
+        if (c.method->info.key == "zstd" && params.size() >= 2 && params[1] >= 18 &&
+            raw_size <= (256u << 10)) {
+            params[1] = 0;
+        } else if (c.method->info.key == "brotli" && params.size() >= 2 && params[1] > 22) {
+            const std::int64_t fit =
+                raw_size <= (1ull << 22) ? 22 : static_cast<std::int64_t>(std::bit_width(raw_size - 1));
+            if (fit < params[1])
+                params[1] = fit;
+        } else if (c.method->info.key == "ppmd" && params.size() >= 2 && params[1] > 16 &&
+                   raw_size <= (4u << 20)) {
+            params[1] = 16;
+        }
+        if (cfg.max_dictionary) {
+            auto q = m.limit_dictionary(params, raw_size, cfg.max_dictionary);
+            if (!q)
+                continue;
+            params = std::move(*q);
+        }
+        if (!m.check_params(params))
+            continue;
+        if (cfg.max_decode_memory && m.decode_memory(params, raw_size) > cfg.max_decode_memory)
+            continue;
+        std::uint64_t enc = m.encode_memory(params, raw_size);
+        if (hint.dictionary && c.method->info.raw_dictionary) {
+            const std::uint64_t dep_size = hint.dictionary->content->size();
+            ParamValues wp = params;
+            if (hint.dictionary->delta || c.method->info.key == "brotli") {
+                ParamValues q = m.reach_dependency(params, raw_size, dep_size);
+                if (!cfg.max_dictionary || m.dictionary_size(q, raw_size + dep_size) <= cfg.max_dictionary)
+                    if (!cfg.max_decode_memory ||
+                        m.decode_memory(q, raw_size) + dep_size <= cfg.max_decode_memory)
+                        wp = std::move(q);
+            }
+            if (!cfg.max_decode_memory || m.decode_memory(wp, raw_size) + dep_size <= cfg.max_decode_memory)
+                enc = std::max(enc, m.encode_memory(wp, raw_size) + dep_size);
+        }
+        worst = std::max(worst, enc);
+    }
+    return worst;
+}
+
 Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, const OptimizerConfig& cfg,
-                                      std::stop_token stop, unsigned threads) {
+                                      std::stop_token stop, unsigned threads, std::uint64_t memory_budget) {
+    const std::uint64_t effective_mem = (cfg.max_task_memory && memory_budget)
+                                            ? std::min(cfg.max_task_memory, memory_budget)
+                                        : cfg.max_task_memory ? cfg.max_task_memory
+                                                              : memory_budget;
     const auto t0 = cfg.now();
     OptimizedBlock out;
     BlockDecision& d = out.decision;
@@ -909,6 +973,19 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     // Runs trials, `concurrency` at a time; once a deadline passes no new
     // ones start (stage 4 and 5 are low-priority experiments).
     auto run = [&](std::vector<std::size_t> todo, auto&& fn) {
+        std::size_t conc = std::max<std::uint32_t>(1u, cfg.concurrency);
+        if (effective_mem && conc > 1 && !todo.empty()) {
+            std::uint64_t worst = sample.size() * 2;
+            for (const std::size_t idx : todo) {
+                const Trial& tr = trials[idx];
+                worst = std::max(worst, tr.method->block->encode_memory(tr.params, sample.size()));
+            }
+            const std::uint64_t fixed = raw.size() + sample.size();
+            const std::uint64_t avail = effective_mem > fixed ? effective_mem - fixed : 0;
+            const std::size_t fit = static_cast<std::size_t>(
+                std::max<std::uint64_t>(1, avail / std::max<std::uint64_t>(1, worst)));
+            conc = std::min(conc, fit);
+        }
         for (std::size_t i = 0; i < todo.size();) {
             if (stop.stop_requested())
                 return;
@@ -918,7 +995,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                         (trials[todo[i]].r.note.empty() ? "" : "; ") + std::string("not sampled: deadline");
                 return;
             }
-            const std::size_t n = std::min<std::size_t>(cfg.concurrency, todo.size() - i);
+            const std::size_t n = std::min(conc, todo.size() - i);
             if (n == 1) {
                 fn(trials[todo[i]]);
             } else {
@@ -1163,8 +1240,19 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     for (const std::size_t i : contenders)
         if (!trials[i].full)
             need_full.push_back(i);
-    const std::size_t full_par =
+    std::size_t full_par =
         std::min<std::size_t>(std::max(1u, threads), std::max<std::size_t>(1, need_full.size()));
+    if (effective_mem && full_par > 1) {
+        std::uint64_t worst = raw.size() * 2;
+        for (const std::size_t idx : need_full) {
+            const Trial& tr = trials[idx];
+            worst = std::max(worst, tr.method->block->encode_memory(tr.params, raw.size()));
+        }
+        const std::uint64_t avail = effective_mem > raw.size() ? effective_mem - raw.size() : 0;
+        const std::size_t fit =
+            static_cast<std::size_t>(std::max<std::uint64_t>(1, avail / std::max<std::uint64_t>(1, worst)));
+        full_par = std::min(full_par, fit);
+    }
     const unsigned sub_threads = (!cfg.deterministic && need_full.size() == 1) ? std::max(1u, threads) : 1u;
     auto full_ctx_for = [&](const Trial& t) -> BlockContext {
         BlockContext bc = ctx_for(t);
@@ -1172,9 +1260,9 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         if (sub > 1 && t.method->info.key == "kanzi") {
             const std::uint64_t per_job =
                 t.r.decode_memory > raw.size() ? t.r.decode_memory - raw.size() : (std::uint64_t{16} << 20);
-            if (cfg.max_task_memory) {
+            if (effective_mem) {
                 const std::uint64_t cap =
-                    std::max<std::uint64_t>(1, cfg.max_task_memory / std::max<std::uint64_t>(1, per_job));
+                    std::max<std::uint64_t>(1, effective_mem / std::max<std::uint64_t>(1, per_job));
                 sub = static_cast<unsigned>(std::min<std::uint64_t>(sub, cap));
             }
         }

@@ -135,9 +135,12 @@ Result<archive::SecretBytes> read_console_password(std::string_view prompt) {
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = 0; // no SA_RESTART so read() returns EINTR cleanly on interrupt
     struct sigaction prev_int{}, prev_term{}, prev_hup{};
-    const bool has_int = ::sigaction(SIGINT, &sa, &prev_int) == 0;
-    const bool has_term = ::sigaction(SIGTERM, &sa, &prev_term) == 0;
-    const bool has_hup = ::sigaction(SIGHUP, &sa, &prev_hup) == 0;
+    const bool has_int = ::sigaction(SIGINT, nullptr, &prev_int) == 0 && prev_int.sa_handler != SIG_IGN &&
+                         ::sigaction(SIGINT, &sa, nullptr) == 0;
+    const bool has_term = ::sigaction(SIGTERM, nullptr, &prev_term) == 0 && prev_term.sa_handler != SIG_IGN &&
+                          ::sigaction(SIGTERM, &sa, nullptr) == 0;
+    const bool has_hup = ::sigaction(SIGHUP, nullptr, &prev_hup) == 0 && prev_hup.sa_handler != SIG_IGN &&
+                         ::sigaction(SIGHUP, &sa, nullptr) == 0;
     say(prompt);
     termios quiet = old;
     quiet.c_lflag &= ~static_cast<tcflag_t>(ECHO);
@@ -157,10 +160,15 @@ Result<archive::SecretBytes> read_console_password(std::string_view prompt) {
     if (has_hup)
         ::sigaction(SIGHUP, &prev_hup, nullptr);
     if (g_tty_signal != 0) {
-        // Re-raise with the restored disposition so parent shells/supervisors observe
-        // signal termination rather than a normal exit status (D-08).
+        // Restore default disposition and re-raise so parent shells/supervisors observe
+        // signal termination rather than a normal exit status (D-08), even when
+        // InterruptGuard installed a process-wide cancellation handler beforehand.
         const int sig = static_cast<int>(g_tty_signal);
         g_tty_signal = 0;
+        struct sigaction dfl{};
+        dfl.sa_handler = SIG_DFL;
+        sigemptyset(&dfl.sa_mask);
+        ::sigaction(sig, &dfl, nullptr);
         ::raise(sig);
         return make_error(ErrorCode::cancelled, "cancelled");
     }

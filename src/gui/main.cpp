@@ -40,6 +40,7 @@ using packer::gui::Model;
 struct Options {
     bool software = false;
     bool smoke = false;
+    bool smoke_renderer = false;
     stdfs::path smoke_dir;
     stdfs::path config_dir;
     std::vector<stdfs::path> paths;
@@ -52,6 +53,8 @@ Options parse_args(int argc, char** argv) {
         const std::string a = argv[i];
         if (a == "--software-renderer")
             o.software = true;
+        else if (a == "--smoke-renderer")
+            o.smoke_renderer = true;
         else if (a == "--smoke-test" && i + 1 < argc) {
             o.smoke = true;
             o.smoke_dir = packer::gui::path_from_utf8(argv[++i]);
@@ -124,35 +127,20 @@ std::string load_fonts(float scale) {
 #if defined(_WIN32)
     wchar_t windir[MAX_PATH];
     const UINT n = GetWindowsDirectoryW(windir, MAX_PATH);
-    if (n > 0 && n < MAX_PATH) {
-        const stdfs::path fonts = stdfs::path(windir) / "Fonts";
-        try_base(fonts / "segoeui.ttf", 17.0f * scale);
-        // Merge CJK glyphs so archive entry names in those scripts render.
-        for (const char* cjk : {"msyh.ttc", "YuGothM.ttc", "malgun.ttf"})
-            try_merge(fonts / cjk, 17.0f * scale);
-    }
+    const stdfs::path win_fonts = (n > 0 && n < MAX_PATH) ? stdfs::path(windir) / "Fonts" : stdfs::path{};
+    const auto candidates = packer::gui::platform_font_candidates("windows", win_fonts);
+    const float font_px = 17.0f * scale;
 #elif defined(__APPLE__)
-    for (const char* p : {"/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc",
-                          "/System/Library/Fonts/Supplemental/Arial.ttf"})
-        if (try_base(p, 16.0f * scale))
-            break;
-    for (const char* cjk :
-         {"/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc"})
-        try_merge(cjk, 16.0f * scale);
+    const auto candidates = packer::gui::platform_font_candidates("macos");
+    const float font_px = 16.0f * scale;
 #else
-    for (const char* p :
-         {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
-          "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
-          "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-          "/usr/share/fonts/opentype/noto/NotoSans-Regular.ttf",
-          "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"})
-        if (try_base(p, 16.0f * scale))
-            break;
-    for (const char* cjk : {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-                            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-                            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"})
-        try_merge(cjk, 16.0f * scale);
+    const auto candidates = packer::gui::platform_font_candidates("linux");
+    const float font_px = 16.0f * scale;
 #endif
+    if (const auto base = packer::gui::first_existing_font(candidates.base))
+        try_base(*base, font_px);
+    for (const auto& cjk : candidates.cjk)
+        try_merge(cjk, font_px);
     if (!font) {
         ImFontConfig def;
         def.SizePixels = 13.0f * scale;
@@ -170,7 +158,60 @@ public:
     explicit SmokeTest(stdfs::path dir) : dir_(std::move(dir)) {}
 
     // Returns false while still running; sets `ok` when finished.
-    bool step(Model& m, packer::gui::UiState& ui, int frame) {
+    bool step(Model& m, packer::gui::UiState& ui, int frame, SDL_Window* window) {
+        if (stage_ == 23) {
+            // App7-A6 busy-quit & App7-B15 file drop while Model::busy() is true.
+            // Note: `frame` increments before smoke.step(), so the first tick here sees d == 1.
+            const int d = frame - busy_start_frame_;
+            if (d == 1) {
+                if (!m.busy())
+                    return fail("expected model to be busy during busy-quit/drop stage");
+                drop_path_ = dir_ / "dropped-while-busy.txt";
+                {
+                    std::ofstream df(drop_path_, std::ios::binary);
+                    df << "dropped while busy payload\n";
+                }
+                drop_buf_ = packer::gui::utf8_from_path(drop_path_);
+                SDL_Event close_ev{};
+                close_ev.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+                close_ev.window.windowID = SDL_GetWindowID(window);
+                SDL_PushEvent(&close_ev);
+                SDL_Event drop_ev{};
+                drop_ev.type = SDL_EVENT_DROP_FILE;
+                drop_ev.drop.data = drop_buf_.c_str();
+                SDL_PushEvent(&drop_ev);
+                SDL_Event done_ev{};
+                done_ev.type = SDL_EVENT_DROP_COMPLETE;
+                SDL_PushEvent(&done_ev);
+                return false;
+            }
+            if (d == 3) {
+                if (!m.busy())
+                    return fail("job finished prematurely before busy-quit/drop assertions");
+                if (ui.request_quit)
+                    return fail("busy close request quit immediately without confirmation");
+                if (ui.confirm_quit_busy)
+                    return fail("confirm_quit_busy modal did not consume and open popup");
+                const bool has_drop = std::any_of(m.inputs().begin(), m.inputs().end(),
+                                                  [&](const auto& it) { return it.path == drop_path_; });
+                if (!has_drop)
+                    return fail("file dropped while busy was not added to inputs");
+                // Dismiss "Jobs are still running" modal and cancel temporary busy job cleanly.
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+                m.cancel();
+                m.pause_queue(false);
+                ++stage_;
+                return false;
+            }
+            return false;
+        }
+        if (stage_ == 24) {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+            if (m.busy())
+                return false;
+            ok = true;
+            return true;
+        }
         if (m.busy())
             return false;
         switch (stage_) {
@@ -506,9 +547,144 @@ public:
             ++stage_;
             return false;
         }
-        default:
+        case 18: {
             if (frame - extract_frame_ < 6)
                 return false;
+            // App7-A3: verify logged font discovery message and existing system font path.
+            std::string font_msg;
+            for (const auto& msg : m.messages())
+                if (msg.text.starts_with("UI font: "))
+                    font_msg = msg.text.substr(9);
+            if (font_msg.empty())
+                return fail("missing UI font discovery log message");
+            if (font_msg.find("built-in default") == std::string::npos) {
+                std::error_code ec;
+                if (!stdfs::exists(packer::gui::path_from_utf8(font_msg.c_str()), ec))
+                    return fail("logged UI font does not exist: " + font_msg);
+            }
+            // Re-open healthy archive for keyboard navigation checks.
+            m.open_archive(dir_ / "smoke.pkra");
+            ++stage_;
+            return false;
+        }
+        case 19:
+            if (!m.summary() || m.archive_path() != dir_ / "smoke.pkra")
+                return false;
+            ui.focus_archive = true;
+            ui.explorer_dir = 0;
+            ui.explorer_entry.reset();
+            nav_start_frame_ = frame;
+            ++stage_;
+            return false;
+        case 20: {
+            // App7-A4: drive keyboard focus/navigation (Tab, Down, Enter/Space) inside Explorer.
+            const int elapsed = frame - nav_start_frame_;
+            ImGuiIO& io = ImGui::GetIO();
+            if (ui.explorer_dir != 0) {
+                io.AddKeyEvent(ImGuiKey_Tab, false);
+                io.AddKeyEvent(ImGuiKey_DownArrow, false);
+                io.AddKeyEvent(ImGuiKey_Enter, false);
+                io.AddKeyEvent(ImGuiKey_Space, false);
+                confirm_start_frame_ = frame;
+                ++stage_;
+                return false;
+            }
+            if (elapsed > 90)
+                return fail("Explorer keyboard navigation did not activate a directory");
+            const int phase = elapsed % 6;
+            if (phase == 0)
+                io.AddKeyEvent(ImGuiKey_Tab, true);
+            else if (phase == 1)
+                io.AddKeyEvent(ImGuiKey_Tab, false);
+            else if (phase == 2)
+                io.AddKeyEvent(ImGuiKey_DownArrow, true);
+            else if (phase == 3)
+                io.AddKeyEvent(ImGuiKey_DownArrow, false);
+            else if (phase == 4) {
+                io.AddKeyEvent(ImGuiKey_Enter, true);
+                io.AddKeyEvent(ImGuiKey_Space, true);
+            } else {
+                io.AddKeyEvent(ImGuiKey_Enter, false);
+                io.AddKeyEvent(ImGuiKey_Space, false);
+            }
+            return false;
+        }
+        case 21: {
+            // App7-A6: exercise destructive confirmation modals (overwrite archive,
+            // extract selected, clear history) and verify dismissing leaves state intact.
+            // Note: `frame` increments before smoke.step(), so the first tick here sees d == 1.
+            const int d = frame - confirm_start_frame_;
+            ImGuiIO& io = ImGui::GetIO();
+            if (d == 1) {
+                m.output = dir_ / "smoke.pkra";
+                if (m.start_create(false))
+                    return fail("start_create(false) should refuse existing archive");
+                ui.focus_create = true;
+                return false;
+            }
+            if (d == 3) {
+                ui.confirm_overwrite_archive = true;
+                return false;
+            }
+            if (d == 5) {
+                if (ui.confirm_overwrite_archive)
+                    return fail("overwrite archive modal did not open");
+                io.AddKeyEvent(ImGuiKey_Escape, true);
+                return false;
+            }
+            if (d == 6) {
+                io.AddKeyEvent(ImGuiKey_Escape, false);
+                if (!m.selected.empty())
+                    m.selected[0] = true;
+                ui.focus_archive = true;
+                return false;
+            }
+            if (d == 8) {
+                ui.confirm_overwrite_extract = true;
+                ui.confirm_overwrite_extract_selected = true;
+                return false;
+            }
+            if (d == 10) {
+                if (ui.confirm_overwrite_extract)
+                    return fail("extract selected overwrite modal did not open");
+                io.AddKeyEvent(ImGuiKey_Escape, true);
+                return false;
+            }
+            if (d == 11) {
+                io.AddKeyEvent(ImGuiKey_Escape, false);
+                if (m.history().empty())
+                    return fail("expected non-empty job history before clear confirmation");
+                ui.focus_jobs = true;
+                return false;
+            }
+            if (d == 13) {
+                ui.confirm_clear_history = true;
+                return false;
+            }
+            if (d == 15) {
+                if (ui.confirm_clear_history)
+                    return fail("clear history modal did not open");
+                if (m.history().empty())
+                    return fail("history was cleared before confirmation");
+                io.AddKeyEvent(ImGuiKey_Escape, true);
+                return false;
+            }
+            if (d == 16) {
+                io.AddKeyEvent(ImGuiKey_Escape, false);
+                ++stage_;
+                return false;
+            }
+            return false;
+        }
+        case 22:
+            m.pause_queue(true);
+            m.output = dir_ / "smoke-busy.pkra";
+            if (!m.start_create(true) || !m.busy())
+                return fail("could not start busy job for busy-quit / file-drop check");
+            busy_start_frame_ = frame;
+            ++stage_;
+            return false;
+        default:
             ok = true;
             return true;
         }
@@ -560,6 +736,8 @@ public:
         }
     }
 
+    [[nodiscard]] bool intercept_busy_quit() const noexcept { return stage_ == 23; }
+
     bool ok = false;
     std::string error;
 
@@ -588,7 +766,12 @@ private:
     int bench_frame_ = 0;
     int dashboard_frame_ = 0;
     int extract_frame_ = 0;
+    int nav_start_frame_ = 0;
+    int confirm_start_frame_ = 0;
+    int busy_start_frame_ = 0;
     std::size_t history_before_ = 0;
+    stdfs::path drop_path_;
+    std::string drop_buf_;
 };
 
 } // namespace
@@ -602,11 +785,11 @@ int main(int argc, char** argv) {
                true);
         return 2;
     }
-    if (opt.smoke) {
-        // Headless: the offscreen video driver and the software renderer need
-        // no display or GPU.
+    if (opt.smoke || opt.smoke_renderer) {
+        // Headless: the offscreen video driver needs no display or GPU.
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
-        opt.software = true;
+        if (opt.smoke)
+            opt.software = true;
     }
     SDL_SetHint(SDL_HINT_APP_NAME, packer::build_info::product_name);
     if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -637,7 +820,7 @@ int main(int argc, char** argv) {
     }
     SDL_SetRenderVSync(renderer, 1);
     SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
-    if (!opt.smoke)
+    if (!opt.smoke && !opt.smoke_renderer)
         SDL_ShowWindow(window);
 
     std::error_code ec;
@@ -743,14 +926,14 @@ int main(int argc, char** argv) {
                 last_activity = std::chrono::steady_clock::now();
                 ImGui_ImplSDL3_ProcessEvent(&e);
                 if (e.type == SDL_EVENT_QUIT) {
-                    if (model.busy() && !opt.smoke)
+                    if (model.busy() && (!opt.smoke || smoke.intercept_busy_quit()))
                         ui.confirm_quit_busy = true;
                     else
                         running = false;
                 }
                 if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
                     e.window.windowID == SDL_GetWindowID(window)) {
-                    if (model.busy() && !opt.smoke)
+                    if (model.busy() && (!opt.smoke || smoke.intercept_busy_quit()))
                         ui.confirm_quit_busy = true;
                     else
                         running = false;
@@ -798,7 +981,18 @@ int main(int argc, char** argv) {
 
             if (ui.request_quit)
                 running = false;
-            if (opt.smoke && smoke.step(model, ui, frame)) {
+            if (opt.smoke_renderer && frame >= 3) {
+                const char* rname = SDL_GetRendererName(renderer);
+                if (!rname || std::string_view(rname).find("software") == std::string_view::npos) {
+                    report(std::string("software renderer check FAILED: got ") + (rname ? rname : "(null)"),
+                           true);
+                    status = 1;
+                } else {
+                    report(std::string("software renderer check passed: ") + rname, false);
+                }
+                running = false;
+            }
+            if (opt.smoke && smoke.step(model, ui, frame, window)) {
                 running = false;
                 if (smoke.ok)
                     report("smoke test passed: " + std::to_string(frame) + " frames rendered", false);
