@@ -200,6 +200,21 @@ public:
         return std::min(window, std::max<std::uint64_t>(raw_size, 1)) + (256u << 10);
     }
 
+    std::uint64_t encode_memory(const ParamValues& p, std::uint64_t raw_size) const override {
+        ZSTD_compressionParameters cp =
+            ZSTD_getCParams(static_cast<int>(p[p_level]), raw_size ? raw_size : 1, 0);
+        if (p[p_window_log] != 0)
+            cp.windowLog = static_cast<unsigned>(p[p_window_log]);
+        else if (p[p_long] != 0 && cp.windowLog < 27u)
+            cp.windowLog = 27u;
+        const std::size_t est = ZSTD_estimateCCtxSize_usingCParams(cp);
+        std::uint64_t cctx = ZSTD_isError(est) ? ((std::uint64_t{1} << std::min(cp.windowLog, 30u)) * 4)
+                                               : static_cast<std::uint64_t>(est);
+        if (p[p_long] != 0)
+            cctx += std::uint64_t{1} << 22;
+        return cctx + raw_size + ZSTD_compressBound(raw_size);
+    }
+
     std::uint64_t dictionary_size(const ParamValues& p, std::uint64_t raw_size) const override {
         // Automatic: the window zstd picks for the level and input size
         // (long-distance matching raises it to 2^27).

@@ -187,8 +187,14 @@ struct OptimizedBlock {
     std::vector<std::uint64_t> dependencies; // the lane dictionary's stream when the chosen codec reads it
 };
 
+// Peak encoder working memory estimate for a block of `raw_size` under `hint`
+// and `cfg` (returns at least `raw_size * 2` when stored raw or compressed).
+std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const BlockHint& hint,
+                                           std::uint64_t raw_size);
+
 Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, const OptimizerConfig& cfg,
-                                      std::stop_token stop, unsigned threads = 1);
+                                      std::stop_token stop, unsigned threads = 1,
+                                      std::uint64_t memory_budget = 0);
 
 // Archive bytes a block occupies besides its payload: the block header plus
 // its descriptor in one or two index copies (offset varint counted as 5 bytes).

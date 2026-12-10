@@ -307,6 +307,21 @@ public:
         return raw_size + (static_cast<std::uint64_t>(effective_dict(p, raw_size)) * 3) / 2 + (512u << 10);
     }
 
+    std::uint64_t encode_memory(const ParamValues& p, std::uint64_t raw_size) const override {
+        lzma_options_lzma o = options_for(p);
+        o.dict_size = effective_dict(p, raw_size);
+        std::uint64_t enc = 0;
+        if (p[p_encoder] == 1) {
+            const std::uint64_t mult = (o.mf & 0x10) ? 12u : 8u;
+            enc = static_cast<std::uint64_t>(o.dict_size) * mult + (16u << 20);
+        } else {
+            lzma_filter filters[] = {{LZMA_FILTER_LZMA1, &o}, {LZMA_VLI_UNKNOWN, nullptr}};
+            const std::uint64_t u = lzma_raw_encoder_memusage(filters);
+            enc = u == UINT64_MAX ? static_cast<std::uint64_t>(o.dict_size) * 12u + (16u << 20) : u;
+        }
+        return enc + raw_size * 2 + raw_size / 8;
+    }
+
     std::uint64_t dictionary_size(const ParamValues& p, std::uint64_t raw_size) const override {
         return effective_dict(p, raw_size);
     }

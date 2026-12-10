@@ -293,6 +293,10 @@ public:
         }
         return m;
     }
+
+    std::uint64_t encode_memory(const ParamValues& p, std::uint64_t raw) const override {
+        return decode_memory(p, raw) + raw;
+    }
 };
 
 } // namespace

@@ -84,4 +84,8 @@ std::uint64_t BlockMethod::decode_memory(const ParamValues&, std::uint64_t raw_s
     return raw_size;
 }
 
+std::uint64_t BlockMethod::encode_memory(const ParamValues& p, std::uint64_t raw_size) const {
+    return decode_memory(p, raw_size) + raw_size * 2;
+}
+
 } // namespace packer

@@ -986,3 +986,314 @@ TEST(ConformanceTransforms, BrotliAndLzmaForwardCumulativeBudgetParity) {
         EXPECT_EQ(inv.error().code, ErrorCode::limit_exceeded);
     }
 }
+
+TEST(ConformanceTransforms, MalformedContainerMatrixAllTenFormats) {
+    // App4-E14: Comprehensive malformed-container matrix across all 10 container
+    // categories handled by container-split and Decomposer (ZIP/ZIP64, TAR/PAX,
+    // CPIO, ISO 9660, ar/deb, RPM, Quake PAK, Doom WAD, Godot PCK, and nested
+    // containers + malformed container-split inverse parameters).
+    auto put_be16 = [](Bytes& b, std::uint16_t v) {
+        b.push_back(static_cast<std::uint8_t>(v >> 8));
+        b.push_back(static_cast<std::uint8_t>(v));
+    };
+    auto put_both32 = [&](Bytes& b, std::uint32_t v) {
+        put_le32(b, v);
+        put_be32(b, v);
+    };
+    auto check_well_behaved = [](const std::string& label, const Bytes& buf) {
+        SCOPED_TRACE(label);
+        (void)transforms::container_layout(buf);
+        auto fwd = transforms::container_split().forward(buf, {});
+        if (!fwd) {
+            // Only clean cancellation or refusal is expected here; forward must not fail fatally.
+            ADD_FAILURE() << label << ": container_split::forward returned error: " << fwd.error().message;
+            return;
+        }
+        if (*fwd) {
+            std::vector<ByteSpan> spans;
+            spans.reserve((*fwd)->parts.size());
+            for (const auto& pt : (*fwd)->parts)
+                spans.emplace_back(pt);
+            auto back = transforms::container_split().inverse(spans, (*fwd)->params, buf.size(), {});
+            ASSERT_TRUE(back) << label << ": inverse failed on forward output: " << back.error().message;
+            EXPECT_EQ(*back, buf) << label << ": inverse mismatch";
+        }
+    };
+    auto check_declined = [](const std::string& label, const Bytes& buf) {
+        SCOPED_TRACE(label);
+        EXPECT_FALSE(transforms::container_layout(buf).has_value()) << label;
+        auto fwd = transforms::container_split().forward(buf, {});
+        ASSERT_TRUE(fwd) << label << ": forward error: " << fwd.error().message;
+        EXPECT_FALSE(fwd->has_value()) << label;
+    };
+
+    const Bytes payload = make_text(256, 404);
+
+    // 1. ZIP & ZIP64.
+    {
+        const Bytes zip = make_zip_entry("a.bin", payload, payload, 0);
+        ASSERT_TRUE(transforms::container_layout(zip).has_value());
+        check_well_behaved("zip/empty", Bytes{});
+        check_declined("zip/trunc-hdr", Bytes(zip.begin(), zip.begin() + 18));
+        check_well_behaved("zip/trunc-1", Bytes(zip.begin(), zip.end() - 1));
+        Bytes bad_eocd = zip;
+        bad_eocd[bad_eocd.size() - 1] = 0x55; // bogus comment length
+        check_declined("zip/bad-comment-len", bad_eocd);
+        Bytes bad_z64 = zip;
+        bad_z64[bad_z64.size() - 12] = 0xFF; // set entries low byte; force 0xFFFF in EOCD
+        bad_z64[bad_z64.size() - 11] = 0xFF;
+        check_well_behaved("zip/fake-z64-sentinel", bad_z64);
+    }
+
+    // 2. TAR / PAX.
+    {
+        const Bytes tar = testdata::tar_file({{"member.bin", payload, '0'}});
+        ASSERT_TRUE(transforms::container_layout(tar).has_value());
+        check_declined("tar/trunc-hdr", Bytes(tar.begin(), tar.begin() + 256));
+        Bytes bad_cksum = tar;
+        bad_cksum[148] ^= 0x01;
+        check_declined("tar/bad-checksum", bad_cksum);
+        Bytes trunc_data(tar.begin(), tar.begin() + 512 + 100);
+        check_well_behaved("tar/trunc-data", trunc_data);
+        // PAX extended header with malformed size=999999999999999999999999.
+        const std::string pax_body = "32 size=99999999999999999999999\n";
+        Bytes pax_tar = testdata::tar_file(
+            {{"PaxHeader/x", Bytes(pax_body.begin(), pax_body.end()), 'x'}, {"member.bin", payload, '0'}});
+        check_well_behaved("tar/bad-pax-size", pax_tar);
+    }
+
+    // 3. CPIO (070701 / 070702).
+    {
+        auto make_cpio = [&](std::uint32_t mode, std::uint32_t fsize, std::string_view name, ByteSpan data,
+                             const char* magic = "070701") {
+            const std::uint32_t namesize = static_cast<std::uint32_t>(name.size() + 1);
+            const std::string hdr = std::format("{}00000001{:08x}00000000000000000000000100000000{:08x}"
+                                                "00000000000000000000000000000000{:08x}00000000",
+                                                magic, mode, fsize, namesize);
+            Bytes out(hdr.begin(), hdr.end());
+            out.insert(out.end(), name.begin(), name.end());
+            out.push_back(0);
+            while (out.size() % 4 != 0)
+                out.push_back(0);
+            out.insert(out.end(), data.begin(), data.end());
+            while (out.size() % 4 != 0)
+                out.push_back(0);
+            return out;
+        };
+        Bytes cpio = make_cpio(0100644u, static_cast<std::uint32_t>(payload.size()), "f.bin", payload);
+        const Bytes trailer = make_cpio(0, 0, "TRAILER!!!", {});
+        cpio.insert(cpio.end(), trailer.begin(), trailer.end());
+        ASSERT_TRUE(transforms::container_layout(cpio).has_value());
+
+        Bytes non_hex = cpio;
+        non_hex[20] = 'Z';
+        check_declined("cpio/non-hex", non_hex);
+        Bytes huge_name = make_cpio(0100644u, 128, "x", payload);
+        std::memcpy(huge_name.data() + 94, "00010000", 8);
+        check_well_behaved("cpio/namesize-gt-4096", huge_name);
+        Bytes trunc_cpio(cpio.begin(), cpio.begin() + 120);
+        check_well_behaved("cpio/trunc-mid", trunc_cpio);
+    }
+
+    // 4. ISO 9660.
+    {
+        Bytes iso(0x9800, 0);
+        // Primary Volume Descriptor at sector 16 (0x8000).
+        iso[0x8000] = 0x01;
+        std::memcpy(iso.data() + 0x8001, "CD001\x01", 6);
+        // Logical block size = 2048 both-endian at PVD + 128.
+        iso[0x8080] = 0x00;
+        iso[0x8081] = 0x08;
+        iso[0x8082] = 0x08;
+        iso[0x8083] = 0x00;
+        // Root directory record at PVD + 156: lba=17 (0x8800), len=2048.
+        iso[0x8000 + 156] = 34;
+        Bytes root_meta;
+        put_both32(root_meta, 17);
+        put_both32(root_meta, 2048);
+        std::memcpy(iso.data() + 0x8000 + 158, root_meta.data(), 8);
+        std::memcpy(iso.data() + 0x8000 + 166, root_meta.data() + 8, 8);
+        // Root directory record entry at 0x8800: file at lba=18 (0x9000), size=256.
+        Bytes dir_ent(40, 0);
+        dir_ent[0] = 40;
+        Bytes f_lba_bytes, f_len_bytes;
+        put_both32(f_lba_bytes, 18);
+        put_both32(f_len_bytes, 256);
+        std::memcpy(dir_ent.data() + 2, f_lba_bytes.data(), 8);
+        std::memcpy(dir_ent.data() + 10, f_len_bytes.data(), 8);
+        dir_ent[32] = 5;
+        std::memcpy(dir_ent.data() + 33, "A.BIN", 5);
+        std::memcpy(iso.data() + 0x8800, dir_ent.data(), dir_ent.size());
+        std::memcpy(iso.data() + 0x9000, payload.data(), payload.size());
+        ASSERT_TRUE(transforms::container_layout(iso).has_value());
+
+        check_declined("iso/trunc-before-pvd", Bytes(iso.begin(), iso.begin() + 0x8400));
+        Bytes bad_blk = iso;
+        bad_blk[0x8080] = 0x01; // mismatched logical block size
+        check_declined("iso/bad-block-size", bad_blk);
+        Bytes cycle = iso;
+        cycle[0x8800 + 25] = 0x02; // mark entry as directory pointing forward safely; also flip name len
+        cycle[0x8800 + 32] = 60;   // name_len > rlen
+        check_declined("iso/bad-record-namelen", cycle);
+    }
+
+    // 5. ar / Debian .deb.
+    {
+        const Bytes obj(600, 0x5A);
+        Bytes ar{'!', '<', 'a', 'r', 'c', 'h', '>', '\n'};
+        const std::string hdr =
+            std::format("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", "obj.o/", 0, 0, 0, 100644, obj.size());
+        ASSERT_EQ(hdr.size(), 60u);
+        ar.insert(ar.end(), hdr.begin(), hdr.end());
+        ar.insert(ar.end(), obj.begin(), obj.end());
+        ASSERT_TRUE(transforms::container_layout(ar).has_value());
+
+        Bytes bad_end = ar;
+        bad_end[8 + 59] = 'X';
+        check_declined("ar/bad-hdr-end", bad_end);
+        Bytes trunc_ar(ar.begin(), ar.begin() + 70);
+        check_declined("ar/trunc-member", trunc_ar);
+        Bytes bad_size = ar;
+        std::memcpy(bad_size.data() + 8 + 48, "999999999 ", 10);
+        check_declined("ar/oob-size", bad_size);
+    }
+
+    // 6. RPM v3/v4.
+    {
+        const Bytes rpm = make_rpm(3, payload);
+        ASSERT_TRUE(transforms::container_layout(rpm).has_value());
+        check_declined("rpm/bad-ver", make_rpm(9, payload));
+        Bytes bad_sig = rpm;
+        bad_sig[96] = 0x00;
+        check_declined("rpm/bad-hdr-magic", bad_sig);
+        Bytes huge_nindex = rpm;
+        huge_nindex[104] = 0x7F; // nindex > 1,000,000
+        check_declined("rpm/huge-nindex", huge_nindex);
+    }
+
+    // 7. Quake PAK.
+    {
+        Bytes pak;
+        pak.insert(pak.end(), {'P', 'A', 'C', 'K'});
+        put_le32(pak, static_cast<std::uint32_t>(12 + payload.size())); // dir_off
+        put_le32(pak, 64);                                              // dir_len
+        pak.insert(pak.end(), payload.begin(), payload.end());
+        Bytes ent(64, 0);
+        std::memcpy(ent.data(), "data/f.bin", 10);
+        // Offsets are 12..12+256; write at little-endian +56 and +60.
+        Bytes tmp;
+        put_le32(tmp, 12);
+        put_le32(tmp, static_cast<std::uint32_t>(payload.size()));
+        std::memcpy(ent.data() + 56, tmp.data(), 8);
+        pak.insert(pak.end(), ent.begin(), ent.end());
+        ASSERT_TRUE(transforms::container_layout(pak).has_value());
+
+        Bytes bad_dir_len = pak;
+        bad_dir_len[8] = 63; // not multiple of 64
+        check_declined("pak/bad-dir-len", bad_dir_len);
+        Bytes overlap = pak;
+        overlap[12 + payload.size() + 56] = 10; // f_off < 12
+        check_declined("pak/file-in-header", overlap);
+        Bytes bad_name = pak;
+        bad_name[12 + payload.size()] = 0x01; // non-printable first char
+        check_declined("pak/bad-entry-name", bad_name);
+    }
+
+    // 8. Doom WAD.
+    {
+        Bytes wad;
+        wad.insert(wad.end(), {'P', 'W', 'A', 'D'});
+        put_le32(wad, 1);
+        put_le32(wad, static_cast<std::uint32_t>(12 + payload.size()));
+        wad.insert(wad.end(), payload.begin(), payload.end());
+        put_le32(wad, 12);
+        put_le32(wad, static_cast<std::uint32_t>(payload.size()));
+        wad.insert(wad.end(), {'L', 'U', 'M', 'P', '1', 0, 0, 0});
+        ASSERT_TRUE(transforms::container_layout(wad).has_value());
+
+        Bytes zero_lumps = wad;
+        zero_lumps[4] = 0;
+        check_declined("wad/zero-lumps", zero_lumps);
+        Bytes bad_dir = wad;
+        bad_dir[8] = 4; // dir_off < 12
+        check_declined("wad/dir-in-header", bad_dir);
+        Bytes bad_lump = wad;
+        bad_lump[12 + payload.size() + 8] = 0x05; // control char lump name
+        check_declined("wad/bad-lump-name", bad_lump);
+    }
+
+    // 9. Godot PCK (v1/v2/v3).
+    {
+        Bytes pck;
+        pck.insert(pck.end(), {'G', 'D', 'P', 'C'});
+        put_le32(pck, 3); // v3
+        put_le32(pck, 4);
+        put_le32(pck, 2);
+        put_le32(pck, 0);
+        put_le32(pck, 0); // flags = 0
+        put_le64(pck, 0); // file_base = 0
+        const std::uint64_t f_off = 104;
+        const std::uint64_t dir_off = f_off + payload.size();
+        put_le64(pck, dir_off); // dir_start at byte 32
+        pck.resize(104, 0);
+        pck.insert(pck.end(), payload.begin(), payload.end());
+        put_le32(pck, 1); // count
+        put_le32(pck, 7); // path_len
+        pck.insert(pck.end(), {'r', 'e', 's', '.', 'b', 'i', 'n'});
+        put_le64(pck, f_off);
+        put_le64(pck, payload.size());
+        pck.resize(pck.size() + 16 + 4, 0); // md5 + entry flags
+        ASSERT_TRUE(transforms::container_layout(pck).has_value());
+
+        Bytes bad_ver = pck;
+        bad_ver[4] = 99;
+        check_declined("pck/bad-version", bad_ver);
+        Bytes wrap = pck;
+        // Set file_base = ~0ULL - 10 so file_base + rel_ofs overflows.
+        for (int k = 0; k < 8; ++k)
+            wrap[24 + k] = (k == 0 ? 0xF5 : 0xFF);
+        check_declined("pck/file-base-wrap", wrap);
+        Bytes zero_plen = pck;
+        zero_plen[dir_off + 4] = 0;
+        check_declined("pck/zero-path-len", zero_plen);
+        (void)put_be16;
+    }
+
+    // 10. Nested container depth limits & malformed container-split inverse parameters.
+    {
+        Bytes nested = testdata::tar_file({{"innermost.bin", payload, '0'}});
+        for (int lvl = 0; lvl < 5; ++lvl)
+            nested = testdata::tar_file({{"layer.tar", nested, '0'}});
+        config::Profile prof = *config::find_builtin("Balanced");
+        prof.resources.max_nesting_depth = 2;
+        prof.resources.max_expansion_ratio = 8;
+        prof.resources.max_expanded_mib = 16;
+        RecordingSink sink;
+        std::vector<TransformRecord> records;
+        Decomposer dec(sink, records, prof, "deep.tar", std::nullopt, {}, nested.size(), 1);
+        const analysis::Classification c = analysis::classify(nested, nested.size(), "deep.tar");
+        auto put_id = dec.put(nested, c, nullptr, 0, {});
+        ASSERT_TRUE(put_id) << put_id.error().message;
+        EXPECT_LE(records.size(), 4u) << "max_depth=2 must stop descent cleanly";
+
+        // Malformed container-split inverse parameters.
+        const Bytes skel(8, 0x11), pc(64, 0x22);
+        const std::array<ByteSpan, 2> two_parts{ByteSpan(skel), ByteSpan(pc)};
+        auto expect_corrupt = [&](const std::string& what, std::span<const ByteSpan> parts, ByteSpan params,
+                                  std::uint64_t expected_sz) {
+            auto r = transforms::container_split().inverse(parts, params, expected_sz, {});
+            ASSERT_FALSE(r) << what;
+            EXPECT_EQ(r.error().code, ErrorCode::corrupt) << what;
+        };
+        expect_corrupt("empty-params", two_parts, {}, 72);
+        const Bytes zero_n{0x00};
+        expect_corrupt("n=0", two_parts, zero_n, 72);
+        const Bytes truncated_gap{0x01};
+        expect_corrupt("truncated-gap", two_parts, truncated_gap, 72);
+        const Bytes gap_too_big{0x01, 0x09};
+        expect_corrupt("gap-gt-skeleton", two_parts, gap_too_big, 72);
+        const Bytes trailing_byte{0x01, 0x00, 0xFF};
+        expect_corrupt("trailing-params", two_parts, trailing_byte, 72);
+        expect_corrupt("expected-size-mismatch", two_parts, Bytes{0x01, 0x00}, 999);
+    }
+}

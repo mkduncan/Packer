@@ -326,6 +326,10 @@ public:
     std::uint64_t decode_memory(const ParamValues& p, std::uint64_t raw_size) const override {
         return raw_size + level_memory(p[0], 1ull << (20 + block_arg_log(raw_size)));
     }
+
+    std::uint64_t encode_memory(const ParamValues& p, std::uint64_t raw_size) const override {
+        return decode_memory(p, raw_size) + raw_size * 2;
+    }
 };
 
 } // namespace

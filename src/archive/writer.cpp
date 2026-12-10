@@ -100,6 +100,12 @@ Result<std::uint64_t> ArchiveWriter::add_block(const EncodedBlock& block,
     PACKER_TRY_STATUS(out_.write(encode_block_header(bh, seed())));
     PACKER_TRY_STATUS(out_.write(payload));
     index_.blocks.push_back(std::move(d));
+    if (options_.flush_interval_bytes && out_.position() >= flushed_pos_ &&
+        out_.position() - flushed_pos_ >= options_.flush_interval_bytes) {
+        PACKER_TRY_STATUS(out_.flush_written(flushed_pos_, out_.position()));
+        flushed_pos_ = out_.position();
+        ++flush_count_;
+    }
     return bh.block_id;
 }
 

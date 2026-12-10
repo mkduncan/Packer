@@ -2312,4 +2312,42 @@ double wcag_contrast(ColorRgba a, ColorRgba b) noexcept {
     return (std::max(l1, l2) + 0.05) / (std::min(l1, l2) + 0.05);
 }
 
+SystemFontPaths platform_font_candidates(std::string_view os_tag,
+                                         const std::filesystem::path& win_fonts_dir) {
+    SystemFontPaths out;
+    if (os_tag == "windows") {
+        if (!win_fonts_dir.empty()) {
+            out.base = {win_fonts_dir / "segoeui.ttf"};
+            out.cjk = {win_fonts_dir / "msyh.ttc", win_fonts_dir / "YuGothM.ttc",
+                       win_fonts_dir / "malgun.ttf"};
+        }
+        return out;
+    }
+    if (os_tag == "macos") {
+        out.base = {"/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc",
+                    "/System/Library/Fonts/Supplemental/Arial.ttf"};
+        out.cjk = {"/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc"};
+        return out;
+    }
+    out.base = {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/TTF/DejaVuSans.ttf",
+                "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+                "/usr/share/fonts/opentype/noto/NotoSans-Regular.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"};
+    out.cjk = {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+               "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+               "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"};
+    return out;
+}
+
+std::optional<std::filesystem::path> first_existing_font(const std::vector<std::filesystem::path>& paths) {
+    std::error_code ec;
+    for (const auto& p : paths)
+        if (std::filesystem::exists(p, ec))
+            return p;
+    return std::nullopt;
+}
+
 } // namespace packer::gui

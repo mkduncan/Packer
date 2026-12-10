@@ -251,6 +251,18 @@ add_test(NAME full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
           "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/interrupt" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/interrupt.cmake")
 set_tests_properties(full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles PROPERTIES LABELS full RUN_SERIAL TRUE)
+add_test(NAME full.Cli.InterruptSelftestExits5AndLeavesNoTempFiles
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/interrupt-selftest" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/interrupt_selftest.cmake")
+set_tests_properties(full.Cli.InterruptSelftestExits5AndLeavesNoTempFiles PROPERTIES LABELS full RUN_SERIAL TRUE)
+add_test(NAME full.Cli.CreateTextReportsDictionaryAndDeltaNotes
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/dict-delta-notes" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/create_dict_delta_notes.cmake")
+set_tests_properties(full.Cli.CreateTextReportsDictionaryAndDeltaNotes PROPERTIES LABELS full)
+add_test(NAME full.Cli.AcceptanceMetadataRedactionPasswordAndPolicies
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli-acceptance" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/cli_acceptance.cmake")
+set_tests_properties(full.Cli.AcceptanceMetadataRedactionPasswordAndPolicies PROPERTIES LABELS full)
 set(_min_cap_mib 12)
 if(PACKER_SANITIZER STREQUAL "undefined")
   # UBSan check-location tables add ~4.6 MiB of writable .data pages at image load.
@@ -468,10 +480,27 @@ if(TARGET packer_gui)
       --smoke-test "${CMAKE_CURRENT_BINARY_DIR}/gui-smoke/work")
   set_tests_properties(fast.Gui.OffscreenSmoke PROPERTIES LABELS fast TIMEOUT 600
     PASS_REGULAR_EXPRESSION "smoke test passed")
+  add_test(NAME fast.Gui.SoftwareRendererFallback
+    COMMAND ${CMAKE_COMMAND} -E env --unset=SDL_VIDEO_DRIVER
+      "$<TARGET_FILE:packer_gui>" --software-renderer --config-dir "${CMAKE_CURRENT_BINARY_DIR}/gui-sw/config"
+      --smoke-renderer)
+  set_tests_properties(fast.Gui.SoftwareRendererFallback PROPERTIES LABELS fast TIMEOUT 120
+    PASS_REGULAR_EXPRESSION "software renderer check passed")
+  add_test(NAME fast.Gui.InvalidOptionExits2
+    COMMAND ${CMAKE_COMMAND} -E env --unset=SDL_VIDEO_DRIVER
+      ${CMAKE_COMMAND} "-DGUI=$<TARGET_FILE:packer_gui>" -P "${CMAKE_CURRENT_SOURCE_DIR}/gui/invalid_option.cmake")
+  set_tests_properties(fast.Gui.InvalidOptionExits2 PROPERTIES LABELS fast TIMEOUT 60)
 endif()
 
 # ---- Documentation count and relative-link drift guard ----------------------
 find_package(Python3 COMPONENTS Interpreter QUIET)
+if(UNIX AND Python3_Interpreter_FOUND)
+  add_test(NAME full.Cli.PasswordPromptRestoresTermiosAndReraisesSigint
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cli/password_pty_sigint.py"
+      --packer "$<TARGET_FILE:packer_cli>"
+      --archive "${PROJECT_SOURCE_DIR}/tests/reference-archives/format-1.1/encrypted-one.pkra")
+  set_tests_properties(full.Cli.PasswordPromptRestoresTermiosAndReraisesSigint PROPERTIES LABELS full TIMEOUT 30)
+endif()
 if(Python3_Interpreter_FOUND)
   add_test(NAME fast.Docs.CountsAndLinksMatchCode
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check-docs-counts.py"
