@@ -5,27 +5,43 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-09
+
 ### Added
-- `linux-musl-static` (`-static-pie`, Full RELRO, NX, zero glibc runtime linkage),
-  `linux-asan-ubsan`, `linux-tsan`, and `linux-fuzz` CMake presets along with
-  `scripts/verify-hardening.sh` for ELF security verification (defined in the
-  tree; musl and Clang Linux CI presets await toolchain / CI execution).
+- `linux-musl-static` (`-static-pie`, Full RELRO, NX, 4 MiB thread stack, zero
+  glibc runtime linkage), `linux-clang`, `linux-asan-ubsan`, `linux-tsan`, and
+  `linux-fuzz` CMake presets along with `scripts/verify-hardening.sh` for ELF
+  security verification — all verified in gating GitHub Actions CI (`ubuntu-24.04`
+  GCC 14 & Clang 19, `alpine:3.21` musl GCC 14.2.0).
+- Gating `macos` CI job (`macos-15` ARM64, Apple Clang, CLI/engine `macos-release`,
+  660/660 tests + `scripts/verify-static.sh`) and `clang-tidy` CI job
+  (`clang-tidy-19` over `src/`, 0 warnings).
+- Three additional libFuzzer + ASan targets (`extract`, `cli`, `gui_files`,
+  bringing the total to 9 targets), libFuzzer dictionaries, corpus persistence
+  with `-merge=1` in `scripts/fuzz.ps1` and `.github/workflows/fuzz.yml`, and
+  verified 9-target × 300 s campaigns on both Windows and Linux (26,983,774
+  total executions, 0 crashes/hangs/timeouts).
+- Permanent compatibility and method-coverage reference archives:
+  - `tests/reference-archives/compat-regressions/` (6 archives written by
+    released `0.1.0`, `0.2.0`, and `0.2.1` binaries), and
+  - `tests/reference-archives/format-1.1b/` (69 archives, 251 items, covering
+    all 49/49 compiled methods plus `encrypted-multisegment.pkra` across 2
+    XChaCha20-Poly1305 AEAD segments), bringing the permanent reference corpus to
+    166 archives / 705 files and links.
 - CLI reader-limit flags `--index-limit`, `--chunk-ref-limit`, and
   `--kdf-memory-limit` on `extract`, `list`, `verify`, and `inspect`, plus
   matching GUI Settings / Open / Verify controls (`max_index_raw`,
   `max_chunk_references`, `max_kdf_memory`).
-- Six permanent released-binary compatibility reference archives under
-  `tests/reference-archives/compat-regressions/` (written by `0.1.0`, `0.2.0`,
-  and `0.2.1`, bringing the total to 97 permanent reference archives / 454 items).
 - `container-split` support for RPM v3/v4 packages (splitting lead + signature
   header + main header + compressed payload) and multi-rebuilder ZIP chains
   (methods 8, 12, 14, 93, 95) alongside a 256 MiB ceiling on large uncompressed
   container parts.
 - Linux extended attribute capture and restoration (`user.*` by default;
   `security.*` gated behind `--restore-security` / skipped by `--no-security`)
-  with symlink-safe `lsetxattr` and `ERANGE` retry handling.
+  with symlink-safe `lsetxattr` and `ERANGE` retry handling, plus POSIX sparse
+  round-trip tests including macOS APFS `F_PUNCHHOLE` hole punching.
 - `docs/CONFORMANCE.md` per-item conformance ledger and `docs/VERIFICATION.md`
-  clean-tree local verification log tracing audit findings across format,
+  clean-tree CI and local verification log tracing audit findings across format,
   codecs, transforms, optimizer, CLI, GUI, docs, and CI.
 
 ### Changed
@@ -36,7 +52,7 @@ the archive format is versioned independently (docs/format/).
   `BatchPool` (also used by `zstd-rebuild`).
 - Introduced `zstd-rebuild` method version 3 with bounded custom windows
   (`<= max(8 MiB, 4 * data_size)`) while preserving `v1`/`v2` inverse
-  compatibility with archives written by `0.2.0`/`0.2.1` (`D-01`), preserved
+  compatibility with archives written by `0.2.0`/`0.2.1`, preserved
   `xor-delta` v1 parameter `distance` (`1..64`) matching released `0.2.0`/`0.2.1`
   archives, and tightened reader validation across the container, index, and
   codec decoders:
@@ -53,9 +69,11 @@ the archive format is versioned independently (docs/format/).
 - Non-deterministic archive UUIDs now use `libsodium`'s `randombytes_buf`.
 - Consolidated duplicate `TempDir` helpers across unit tests into
   `tests/unit/test_support.hpp`, regenerated `docs/formats.md` via
-  `scripts/formats-doc.py`, and refreshed format, method, optimizer,
-  profile, CLI, threat-model, and known-limitations documentation (including
-  permanent `L-NNN` tombstones and `L-036`/`L-037`/`L-038`).
+  `scripts/formats-doc.py`, and refreshed coverage (`87.51%` line, `94.61%`
+  function, `86.16%` region, `74.55%` branch across `40,177` lines in `src/`),
+  security assessment, format, method, optimizer, profile, CLI, threat-model,
+  and known-limitations documentation (including permanent `L-NNN` tombstones
+  and `L-036`/`L-037`/`L-038`).
 
 ### Fixed
 - **Compatibility & data safety:**
@@ -71,34 +89,42 @@ the archive format is versioned independently (docs/format/).
     write/delete handle (`FILE_SHARE_READ` + `SetFileInformationByHandle`) or
     POSIX `flock(LOCK_EX)` held across verification and atomic commit, so a
     failed post-write check or concurrent sweep never replaces, deletes, or
-    exposes an unverified archive path (`D-03`);
+    exposes an unverified archive path;
   - Fixed `bzip2-rebuild` expired-deadline handling, Linux xattr restoration
-    order before `chmod` (`D-04`), non-Linux thread-safe static umask caching
-    (`D-05`), `block_decode_memory` fallback on uncompiled methods (`D-06`),
-    `BatchPool` worker exception propagation (`D-07`), signal re-raising after
-    POSIX `termios` restore (`D-08`), Windows `InputFile::open_source`
-    `changed_during_read` classification on directories/junctions, and
-    extraction ancestor symlink/junction guards before temp sweeps and
-    `--existing resume` probes;
+    order before `chmod`, non-Linux thread-safe static umask caching,
+    `block_decode_memory` fallback on uncompiled methods, `BatchPool` worker
+    exception propagation, signal re-raising after POSIX `termios` restore,
+    Windows `InputFile::open_source` `changed_during_read` classification on
+    directories/junctions, and extraction ancestor symlink/junction guards
+    before temp sweeps and `--existing resume` probes;
   - Fixed an out-of-bounds offset wrap in Godot `.pck` container parsing,
-    `jpeg-brunsli`/`bcj2-x86` `limit_exceeded` reporting, and `png-unfilter` v1
-    rejection of predictor 2.
-- **POSIX multi-job concurrency (0.2.0–0.2.1):** replaced non-thread-safe POSIX
-  `getpwuid` / `getgrgid` and `std::strerror` calls in `src/filesystem/scan.cpp`
-  and `src/filesystem/os.cpp` with reentrant `getpwuid_r` / `getgrgid_r` (plus
-  per-scan UID/GID caching) and `strerror_r` (XSI/GNU overloads). This is a
-  plausible fix for concurrent-job crashes on Linux (`3181f16`, not yet
-  stress-proven under TSan until CI runs).
+    `jpeg-brunsli`/`bcj2-x86` `limit_exceeded` reporting, `png-unfilter` v1
+    rejection of predictor 2, empty-span UBSan `nullptr` calls in filters/codecs,
+    and `deflate-rebuild` running `blocksplitting=1` on single-block `BFINAL=1`
+    streams (eliminating Zopfli's O(N²) `<1024`-symbol `FindMinimum` timeout
+    cliff on small streams).
+- **Concurrency & ThreadSanitizer cleanliness (Linux `linux-tsan` 700/700, 0 races):**
+  - Replaced non-thread-safe POSIX `getpwuid` / `getgrgid` and `std::strerror`
+    calls in `src/filesystem/scan.cpp` and `src/filesystem/os.cpp` with
+    reentrant `getpwuid_r` / `getgrgid_r` (plus per-scan UID/GID caching) and
+    `strerror_r` (XSI/GNU overloads);
+  - Made `Progress::started_ticks_` atomic to eliminate a worker/GUI data race
+    between `reset()` and `elapsed_seconds()`;
+  - Warmed `libdeflate`'s lazy CPU-dispatch globals (`decompress_impl`,
+    `crc32_impl`, `adler32_impl`) once during thread-safe static initialization
+    (`codecs::init_libdeflate_dispatch()`) before concurrent `BlockPrefetcher`
+    workers spawn.
 - **macOS (`L-002`):** implemented `mach_task_basic_info` process memory
-  sampling, `_NSGetExecutablePath` binary lookup, and `synthetic_x86_pe` test
-  fixture support so CLI/engine builds cleanly on macOS (awaiting macOS CI
-  verification).
+  sampling, `_NSGetExecutablePath` binary lookup, `st_mtimespec` timestamps,
+  `F_PUNCHHOLE` APFS sparse hole punching, `std::format` stack buffer safety in
+  `content_map.cpp`/`diagnostic_log.cpp`, and `synthetic_x86_pe` test fixture
+  support; verified 660/660 in gating `macos-15` ARM64 CI.
 - **Optimizer, CLI, identification, and GUI:** fixed `max_decode_memory_mib`
   validation, delta solid-seal margin, resemblance tie-breaking, per-command
-  CLI option scoping, stdout-only JSON separation, `arrow`/`parquet` category
-  classification (`scientific data`), legacy 8-bit text detection, GUI
-  localization key lifetime and printf format validation, and `history.json`
-  bounds checks.
+  CLI option scoping, stdout-only JSON separation, Unix `.Z` magic flag
+  validation, `arrow`/`parquet` category classification (`scientific data`),
+  legacy 8-bit text detection, GUI localization key lifetime and printf format
+  validation, and `history.json` bounds checks.
 - **Investigation note (2026-12-06, no code change):** a deterministic
   user-mode access violation in `libbsc` (`bsc_qlfc_static_decode`) under
   `win-coverage` Debug — accompanied by three OS crashes — reproduced only on

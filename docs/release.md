@@ -62,7 +62,7 @@ CHANGELOG.md becomes `[x.y.z] - <date>`.
    SPDX 2.3 SBOMs, and combined `SHA256SUMS.txt`, verifies the uploaded asset
    set, and then promotes the draft release to published.
 
-macOS packages are not produced until `macos-release` passes CI verification (L-002).
+macOS release bundles are not yet packaged in `.github/workflows/release.yml` (CLI/engine is verified in gating `macos-15` ARM64 CI; macOS packaging/notarization remains planned once Developer ID credentials are provisioned, L-002).
 
 ## Reproducibility
 
@@ -122,8 +122,8 @@ secret `PACKER_SIGN_PFX_BASE64` (base64), its password from
 A signature contains a time stamp, so signed executables of two builds always
 differ; reproducibility is checked on the unsigned build outputs.
 
-**macOS (Tier 3, awaiting CI verification):** a macOS release would need a Developer ID
+**macOS (Tier 3, CLI/engine verified in gating `macos-15` CI; GUI out of scope):** a signed macOS release would need a Developer ID
 certificate, the hardened runtime (`codesign --options runtime`), and
-notarization (`notarytool`), all with maintainer-supplied credentials. CLI/engine
-macOS portability fixes are implemented (`macos-release`), but no macOS build
-has yet passed CI verification (L-002), so these steps remain planned only.
+notarization (`notarytool`), all with maintainer-supplied credentials. The CLI/engine
+`macos-release` preset passes gating CI on `macos-15` ARM64 (`L-002`), while macOS
+release packaging and notarization remain planned only.

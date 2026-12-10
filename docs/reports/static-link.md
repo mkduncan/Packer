@@ -55,11 +55,4 @@ and `full.StaticLink.NoDuplicateSymbols` checks all shipped libraries share no s
 Result: PASS for both artifacts. The MSVC build of the same revision
 (`win-msvc-release`) passes the same checks in its full test tier.
 
-Other platforms: Linux (`scripts/verify-static.sh`) ran in Ubuntu 24.04 CI for
-`linux-static-core` and `linux-gui` at `0.2.1` (`d144a93` / `3181f16`), and
-`linux-static-core` was built and checked locally on Ubuntu 26.04 GCC 15.2.0
-(see [VERIFICATION.md](../VERIFICATION.md)); `linux-musl-static` and
-`scripts/verify-hardening.sh` are defined in the repository and await musl
-toolchain / CI execution (L-001). The macOS (`otool -L`) verifier and allowlist
-exist and CLI/engine portability fixes are implemented, awaiting macOS CI
-verification (L-002).
+Other platforms: Linux (`scripts/verify-static.sh` and `scripts/verify-hardening.sh`) and macOS (`scripts/verify-static.sh`, using `otool -L` against `packaging/macos-dylib-allowlist.txt`) are verified in gating GitHub Actions CI (`1e80c45` in run `48245298097`; `317b9b3` in run `48250727651`): `linux-static-core`, `linux-gui`, `linux-clang`, and `linux-musl-static` (Alpine 3.21 `-static-pie`) all pass static-linkage and ELF hardening checks (PIE `ET_DYN`, non-executable stack `NX`, Full RELRO + `BIND_NOW`), and gating `macos` (`macos-15` ARM64) passes `verify-static.sh` and 660/660 tests ([L-001](../known-limitations.md#l-001), [L-002](../known-limitations.md#l-002)).
