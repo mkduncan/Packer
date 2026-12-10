@@ -6,6 +6,7 @@
 #include "core/bytes.hpp"
 #include "core/error.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -65,6 +66,7 @@ private:
     void close() noexcept;
     std::intptr_t handle_ = -1;
     std::filesystem::path path_;
+    mutable std::atomic<std::uint64_t> max_read_{0};
 };
 
 class OutputFile {

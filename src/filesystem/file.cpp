@@ -5,10 +5,12 @@
 #include "filesystem/metadata.hpp"
 #include "filesystem/os.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <random>
 #include <utility>
@@ -137,12 +139,14 @@ InputFile::~InputFile() {
     close();
 }
 InputFile::InputFile(InputFile&& o) noexcept
-    : handle_(std::exchange(o.handle_, -1)), path_(std::move(o.path_)) {}
+    : handle_(std::exchange(o.handle_, -1)), path_(std::move(o.path_)),
+      max_read_(o.max_read_.exchange(0, std::memory_order_relaxed)) {}
 InputFile& InputFile::operator=(InputFile&& o) noexcept {
     if (this != &o) {
         close();
         handle_ = std::exchange(o.handle_, -1);
         path_ = std::move(o.path_);
+        max_read_.store(o.max_read_.exchange(0, std::memory_order_relaxed), std::memory_order_relaxed);
     }
     return *this;
 }
@@ -157,7 +161,14 @@ void InputFile::close() noexcept {
     CloseHandle(reinterpret_cast<HANDLE>(handle_));
 #else
 #if defined(__linux__) && defined(POSIX_FADV_DONTNEED)
-    (void)::posix_fadvise(static_cast<int>(handle_), 0, 0, POSIX_FADV_DONTNEED);
+    // Pass a strictly finite length (never 0 / LLONG_MAX) so the kernel
+    // cannot chase a concurrently growing file's EOF, and skip small files.
+    const std::uint64_t advised = max_read_.exchange(0, std::memory_order_relaxed);
+    if (advised >= (16u << 20)) {
+        const auto cap = static_cast<std::uint64_t>(std::numeric_limits<off_t>::max());
+        (void)::posix_fadvise(static_cast<int>(handle_), 0, static_cast<off_t>(std::min(advised, cap)),
+                              POSIX_FADV_DONTNEED);
+    }
 #endif
     ::close(static_cast<int>(handle_));
 #endif
@@ -269,6 +280,12 @@ Result<std::size_t> InputFile::read_at(std::uint64_t offset, MutableByteSpan out
         if (got == 0)
             break;
         done += static_cast<std::size_t>(got);
+    }
+    if (done > 0) {
+        const std::uint64_t end = offset + done;
+        std::uint64_t cur = max_read_.load(std::memory_order_relaxed);
+        while (end > cur && !max_read_.compare_exchange_weak(cur, end, std::memory_order_relaxed)) {
+        }
     }
     return done;
 }
