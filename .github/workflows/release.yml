@@ -13,6 +13,10 @@ on:
       - 'v*'
   workflow_dispatch:
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -101,6 +105,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows-x64
+          retention-days: 14
           path: |
             dist/packer-*-windows-x64.zip
             dist/packer-*-windows-x64.zip.sha256
@@ -145,6 +150,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-linux-gui
+          retention-days: 14
           path: |
             dist/packer-*-linux-x64.tar.gz
             dist/packer-*-linux-x64.tar.gz.sha256
@@ -189,6 +195,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-linux-musl-static
+          retention-days: 14
           path: |
             dist/packer-*-linux-x64-static.tar.gz
             dist/packer-*-linux-x64-static.tar.gz.sha256
@@ -201,6 +208,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -209,6 +217,8 @@ jobs:
           merge-multiple: true
       - name: Generate combined SHA256SUMS.txt and extract release notes
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           ver="${{ needs.verify-version.outputs.version }}"
@@ -219,9 +229,12 @@ jobs:
             sha256sum -c SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
-          python3 - "$ver" "${GITHUB_REPOSITORY}" "${GITHUB_REF_NAME}" <<'PY'
+          ci_url="$(gh run list --commit "${GITHUB_SHA}" --workflow ci.yml --status success --limit 1 --json url -q '.[0].url' 2>/dev/null || true)"
+          fuzz_url="$(gh run list --commit "${GITHUB_SHA}" --workflow fuzz.yml --status success --limit 1 --json url -q '.[0].url' 2>/dev/null || true)"
+          release_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          python3 - "$ver" "${GITHUB_REPOSITORY}" "${GITHUB_REF_NAME}" "${GITHUB_SHA}" "$ci_url" "$fuzz_url" "$release_url" <<'PY'
           import pathlib, re, sys
-          ver, repo, ref = sys.argv[1], sys.argv[2], sys.argv[3]
+          ver, repo, ref, sha, ci_url, fuzz_url, release_url = sys.argv[1:8]
           text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
           m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
           notes = m.group(1).strip() if m else f"Packer v{ver} release."
@@ -231,9 +244,17 @@ jobs:
               doc = "docs/decision-log.md" if ident.startswith("D-") else "docs/known-limitations.md"
               return f"[`{ident}`]({base}/{doc}#{ident.lower()})"
           notes = re.sub(r"`?\b((?:D-\d{4}|L-\d{3}))\b`?", link_id, notes)
-          notes += (
-              "\n\n### Verification & Signing\n\n"
-              "Release binaries are currently **unsigned** (code signing is prepared in "
+          ci_lines = [
+              "\n\n### Verification & Signing\n\n",
+              f"- **Tagged commit:** `{sha}`\n",
+              f"- **Release workflow (runs full 17-job CI gate + packaging + provenance):** {release_url}\n",
+          ]
+          if ci_url:
+              ci_lines.append(f"- **Push CI run on `{sha[:7]}`:** {ci_url}\n")
+          if fuzz_url:
+              ci_lines.append(f"- **Fuzz campaign on `{sha[:7]}`:** {fuzz_url}\n")
+          notes += "".join(ci_lines) + (
+              "\nRelease binaries are currently **unsigned** (code signing is prepared in "
               f"[`docs/release.md`]({base}/docs/release.md) and disabled until signing credentials "
               "are provisioned; Windows SmartScreen may warn on first launch). GitHub build-provenance "
               "attestations are published alongside each release archive. Verify downloaded artifacts "
