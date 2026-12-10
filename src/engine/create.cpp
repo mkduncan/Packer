@@ -1066,14 +1066,19 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                               "link)");
         if (stamp_out)
             *stamp_out = before;
+        auto stamp_unchanged = [&]() -> Result<bool> {
+            PACKER_TRY_ASSIGN(const fs::FileStamp cur, f.stamp());
+            return cur.same_identity(before) && cur.size == before.size && cur.mtime_ns == before.mtime_ns &&
+                   cur.change_ns == before.change_ns;
+        };
         // A byte beyond the recorded size means the file grew.
         auto unchanged = [&]() -> Result<bool> {
-            PACKER_TRY_ASSIGN(const fs::FileStamp after, f.stamp());
+            PACKER_TRY_ASSIGN(const bool ok, stamp_unchanged());
+            if (!ok)
+                return false;
             std::uint8_t extra = 0;
             auto more = f.read_at(before.size, MutableByteSpan(&extra, 1));
-            return after.same_identity(before) && after.size == before.size &&
-                   after.mtime_ns == before.mtime_ns && after.change_ns == before.change_ns &&
-                   !(more && *more != 0);
+            return !(more && *more != 0);
         };
         Bytes buf(std::min<std::uint64_t>(before.size, 4u << 20));
         // A file as large as an earlier stream is hashed first, so a duplicate
@@ -1097,6 +1102,11 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                     pre_cls = analysis::classify(part, before.size, name);
                 pre.update(part);
                 off += got;
+                if (off < before.size) {
+                    PACKER_TRY_ASSIGN(const bool ok, stamp_unchanged());
+                    if (!ok)
+                        break;
+                }
             }
             PACKER_TRY_ASSIGN(const bool same, unchanged());
             if (off != before.size || !same)
@@ -1148,6 +1158,13 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                 PACKER_TRY_STATUS(b.append(part));
             off += got;
             pr.done_bytes += got;
+            if (off < before.size) {
+                PACKER_TRY_ASSIGN(const bool ok, stamp_unchanged());
+                if (!ok) {
+                    changed = true;
+                    break;
+                }
+            }
         }
         if (!begun)
             begin({});
