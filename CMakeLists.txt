@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.28)
 
 # Application version (semantic versioning). The archive format is versioned
 # independently in src/archive/format.hpp; see docs/format/README.md.
-project(Packer VERSION 0.2.2 LANGUAGES C CXX
+project(Packer VERSION 0.2.3 LANGUAGES C CXX
         DESCRIPTION "Lossless archiver with reversible precompression and adaptive compression")
 
 # ---- Project parameters (change in this one place) ---------------------------

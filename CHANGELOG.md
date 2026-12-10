@@ -5,6 +5,46 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-10
+
+### Fixed
+- **Bounded encoder memory & incremental disk persistence (multi-hundred-GiB folders):**
+  - Added `BlockMethod::encode_memory()` across `zstd` (`ZSTD_estimateCCtxSize_usingCParams`),
+    `lzma2` / `lzma` (`lzma_raw_encoder_memusage` / LZMA SDK match-finder model),
+    `brotli`, `bsc`, `zpaq`, `kanzi`, and `ppmd`, plus `estimate_block_encode_memory()`
+    so `Builder` and `optimize_block` enforce `resources.max_memory_mib` across
+    both solid block buffers and codec encoder working sets without changing
+    deterministic compression output across thread counts;
+  - Stopped `create_archive` memory-budget oversubscription (`dedup`, `similar`,
+    `open_budget` capped at `<= max(block_size * 2, 256 MiB)`, and `inflight_budget`
+    summing within `max_memory_mib`);
+  - Added opportunistic `Builder::drain_ready()` to write finished blocks promptly
+    instead of holding completed blocks in memory until the queue saturates, plus
+    `EncodedBlock::payload.shrink_to_fit()` after `compressBound` allocation;
+  - Added periodic `OutputFile::flush_written()` every `64 MiB` (`FlushFileBuffers`
+    on Windows; `fdatasync` + finite `POSIX_FADV_DONTNEED` on Linux; `fsync` on
+    macOS) in `ArchiveWriter::add_block()` so multi-GiB `.packer-tmp` archives
+    flush persistently to disk with live NTFS file-size updates rather than
+    accumulating in OS dirty/page cache until `finish()`, alongside finite-range
+    `posix_fadvise(POSIX_FADV_DONTNEED)` in `InputFile::close()` (`>= 16 MiB`)
+    and early mid-read `stamp_unchanged()` checks in `read_stream_into()`.
+- **POSIX password prompt signal handling (`D-08`):** reset `SIGINT`/`SIGTERM`/
+  `SIGHUP` to `SIG_DFL` via `sigaction` before `raise(sig)` in
+  `src/cli/password.cpp` so signals arrive cleanly after `termios` restoration
+  even when `InterruptGuard` was installed by `cli.cpp` (verified via automated
+  PTY tests on Linux and macOS and Rule 19 revert check).
+- **CI/Conformance & Test Suite:**
+  - Closed every remaining `implemented` and `open` conformance item in
+    `docs/CONFORMANCE.md` (`169` verified, `15` closed-doc, `1` closed, `0` open /
+    `implemented`), expanding the `win-release` suite from `710` to `731` tests
+    (`631` `fast` + `101` `full`), `linux-gui`/`linux-clang` to `723`,
+    `linux-asan-ubsan`/`linux-tsan` to `722`, `linux-static-core`/`linux-musl-static`
+    to `678`, `macos` to `677`, and lifting `win-coverage` to `88.06%` lines across
+    `40,682` lines (`94.80%` functions, `86.57%` regions, `75.11%` branches).
+  - Updated `docs/VERIFICATION.md` with clean-tree `v0.2.2` release/digest/provenance
+    audits (`48495430986`) and PR #2 / `main` CI verification (`48529419041`,
+    `48544834043`).
+
 ## [0.2.2] - 2026-12-09
 
 ### Added
