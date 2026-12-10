@@ -33,6 +33,13 @@ the archive format is versioned independently (docs/format/).
   `src/cli/password.cpp` so signals arrive cleanly after `termios` restoration
   even when `InterruptGuard` was installed by `cli.cpp` (verified via automated
   PTY tests on Linux and macOS and Rule 19 revert check).
+- **Windows ThreadPool deadlock under tight memory limits (`src/core/async.hpp`):**
+  replaced all `std::async(std::launch::async, ...)` calls in `create.cpp`,
+  `optimizer.cpp`, `dictionary.cpp`, and `analyze.cpp` with a dedicated-thread
+  `TaskHandle` / `spawn_task` helper (with inline fallback on resource
+  exhaustion), eliminating a Windows ThreadPool starvation hang under
+  `JOB_OBJECT_LIMIT_PROCESS_MEMORY` and replacing throwing `.get()` calls in
+  `~Builder()` with non-throwing `.wait()`.
 - **CI/Conformance & Test Suite:**
   - Closed every remaining `implemented` and `open` conformance item in
     `docs/CONFORMANCE.md` (`169` verified, `15` closed-doc, `1` closed, `0` open /

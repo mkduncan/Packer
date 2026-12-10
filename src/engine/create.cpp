@@ -3,6 +3,7 @@
 #include "analysis/identify.hpp"
 #include "archive/pipeline.hpp"
 #include "archive/writer.hpp"
+#include "core/async.hpp"
 #include "core/build_info.hpp"
 #include "core/unicode.hpp"
 #include "engine/decompose.hpp"
@@ -62,14 +63,14 @@ public:
     ~Builder() {
         for (auto& [key, lane] : lanes_) {
             if (lane.dict_state == Lane::DictState::training && lane.training.valid()) {
-                (void)lane.training.get();
+                lane.training.wait();
                 pr_.memory_in_use -= lane.training_bytes;
                 lane.dict_state = Lane::DictState::none;
             }
         }
         for (auto& p : inflight_) {
             if (p.result.valid())
-                (void)p.result.get();
+                p.result.wait();
             const std::uint64_t rel = p.reserved_bytes;
             inflight_bytes_ -= std::min(inflight_bytes_, rel);
             pr_.memory_in_use -= rel;
@@ -291,7 +292,7 @@ private:
         // block until its estimated savings pay for it (stored before that
         // block) or kMaxDictionaryTests blocks have not.
         enum class DictState { none, training, testing, done } dict_state = DictState::none;
-        std::future<std::pair<Result<Bytes>, double>> training; // dictionary, seconds
+        TaskHandle<std::pair<Result<Bytes>, double>> training; // dictionary, seconds
         std::uint64_t training_bytes = 0;
         double training_seconds = 0;
         std::shared_ptr<const Bytes> dict;
@@ -307,7 +308,7 @@ private:
         explicit Run(const Where& w) : where(w) {}
     };
     struct Pending {
-        std::future<Result<OptimizedBlock>> result;
+        TaskHandle<Result<OptimizedBlock>> result;
         std::uint64_t id = 0;
         std::uint64_t raw_size = 0;
         std::uint64_t reserved_bytes = 0;
@@ -545,9 +546,8 @@ private:
         }
         L.training_bytes = data->size();
         pr_.memory_in_use += L.training_bytes;
-        L.training = std::async(std::launch::async, [data, sizes, size = cfg_.dictionary_size,
-                                                     effort = cfg_.dictionary_effort,
-                                                     text = L.hint.lane == "text"] {
+        L.training = spawn_task([data, sizes, size = cfg_.dictionary_size, effort = cfg_.dictionary_effort,
+                                 text = L.hint.lane == "text"] {
             const auto t0 = std::chrono::steady_clock::now();
             auto r = train_dictionary(*data, *sizes, size, effort, text);
             return std::pair{std::move(r),
@@ -664,8 +664,7 @@ private:
     // Drains already-completed in-flight blocks in block-id order so encoded
     // payloads reach disk promptly instead of staying buffered in RAM.
     Status drain_ready() {
-        while (!inflight_.empty() &&
-               inflight_.front().result.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        while (!inflight_.empty() && inflight_.front().result.ready())
             PACKER_TRY_STATUS(write_front());
         return {};
     }
@@ -708,15 +707,14 @@ private:
         p.reserved_bytes = reserved;
         p.delta = delta;
         p.formats = hint.formats;
-        p.result =
-            std::async(std::launch::async, [raw = std::move(raw), hint = std::move(hint), &cfg = cfg_,
-                                            stop = stop_, &pr = pr_, block_threads, task_budget]() mutable {
-                const auto t0 = std::chrono::steady_clock::now();
-                auto r = optimize_block(*raw, hint, cfg, stop, block_threads, task_budget);
-                raw.reset();
-                pr.add_stage_time("optimize and encode", seconds_since(t0));
-                return r;
-            });
+        p.result = spawn_task([raw = std::move(raw), hint = std::move(hint), &cfg = cfg_, stop = stop_,
+                               &pr = pr_, block_threads, task_budget]() mutable {
+            const auto t0 = std::chrono::steady_clock::now();
+            auto r = optimize_block(*raw, hint, cfg, stop, block_threads, task_budget);
+            raw.reset();
+            pr.add_stage_time("optimize and encode", seconds_since(t0));
+            return r;
+        });
         inflight_.push_back(std::move(p));
         pr_.update_stats([](LiveStats& st) { ++st.blocks_queued; });
     }

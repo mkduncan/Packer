@@ -2,6 +2,7 @@
 
 #include "archive/codec.hpp"
 #include "archive/writer.hpp"
+#include "core/async.hpp"
 #include "core/build_info.hpp"
 #include "core/hash.hpp"
 #include "core/unicode.hpp"
@@ -685,7 +686,7 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
         if (stop.stop_requested())
             return make_error(ErrorCode::cancelled, "cancelled");
         const std::size_t n = std::min<std::size_t>(threads, plan.size() - next);
-        std::vector<std::pair<std::size_t, std::future<Result<Timed>>>> batch;
+        std::vector<std::pair<std::size_t, TaskHandle<Result<Timed>>>> batch;
         for (std::size_t k = 0; k < n; ++k) {
             const std::size_t idx = next + k;
             const Sample& s = plan[idx];
@@ -721,13 +722,11 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
             sample_runs[idx] = runs;
             batch.emplace_back(
                 idx,
-                std::async(std::launch::async,
-                           [raw = std::move(*bytes), hint = std::move(hint), &cfg, stop]() -> Result<Timed> {
-                               const auto t0 = Clock::now();
-                               PACKER_TRY_ASSIGN(OptimizedBlock b, optimize_block(raw, hint, cfg, stop));
-                               return Timed{std::move(b),
-                                            std::chrono::duration<double>(Clock::now() - t0).count()};
-                           }));
+                spawn_task([raw = std::move(*bytes), hint = std::move(hint), &cfg, stop]() -> Result<Timed> {
+                    const auto t0 = Clock::now();
+                    PACKER_TRY_ASSIGN(OptimizedBlock b, optimize_block(raw, hint, cfg, stop));
+                    return Timed{std::move(b), std::chrono::duration<double>(Clock::now() - t0).count()};
+                }));
         }
         for (auto& [idx, f] : batch) {
             auto r = f.get();
