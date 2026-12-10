@@ -2,6 +2,7 @@
 
 #include "analysis/identify.hpp"
 #include "archive/format.hpp"
+#include "core/async.hpp"
 #include "engine/policy.hpp"
 #include "engine/progress.hpp"
 #include "filesystem/scan.hpp"
@@ -999,9 +1000,11 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             if (n == 1) {
                 fn(trials[todo[i]]);
             } else {
-                std::vector<std::future<void>> fs;
-                for (std::size_t k = 0; k < n; ++k)
-                    fs.push_back(std::async(std::launch::async, [&fn, &t = trials[todo[i + k]]] { fn(t); }));
+                std::vector<TaskHandle<void>> fs;
+                fs.reserve(n - 1);
+                for (std::size_t k = 1; k < n; ++k)
+                    fs.push_back(spawn_task([&fn, &t = trials[todo[i + k]]] { fn(t); }));
+                fn(trials[todo[i]]);
                 for (auto& f : fs)
                     f.get();
             }
@@ -1279,14 +1282,13 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             const Trial& t = trials[need_full[pos]];
             encoded.push_back(encode_block(raw, stage_specs(t), full_ctx_for(t)));
         } else {
-            std::vector<std::future<Result<EncodedBlock>>> fs;
+            std::vector<TaskHandle<Result<EncodedBlock>>> fs;
             fs.reserve(batch - 1);
             for (std::size_t k = 1; k < batch; ++k) {
                 const Trial& tk = trials[need_full[pos + k]];
-                fs.push_back(
-                    std::async(std::launch::async, [&raw, specs = stage_specs(tk), bc = full_ctx_for(tk)]() {
-                        return encode_block(raw, specs, bc);
-                    }));
+                fs.push_back(spawn_task([&raw, specs = stage_specs(tk), bc = full_ctx_for(tk)]() {
+                    return encode_block(raw, specs, bc);
+                }));
             }
             const Trial& first_trial = trials[need_full[pos]];
             encoded.push_back(encode_block(raw, stage_specs(first_trial), full_ctx_for(first_trial)));

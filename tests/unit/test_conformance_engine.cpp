@@ -7,6 +7,7 @@
 #include "archive/writer.hpp"
 #include "config/profile.hpp"
 #include "config/settings.hpp"
+#include "core/async.hpp"
 #include "core/hash.hpp"
 #include "engine/analyze.hpp"
 #include "engine/create.hpp"
@@ -32,6 +33,7 @@
 #include <nlohmann/json.hpp>
 #include <random>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -1852,6 +1854,36 @@ TEST(ConformanceEngine, EncoderMemoryBudgetAccountsCodecWorkingSetsAndCapsConcur
     run_with_threads(4, out4);
     EXPECT_EQ(read_file(out1), read_file(out4))
         << "memory-bounded concurrency capping must preserve bit-exact determinism";
+
+    // 3. Dedicated-thread TaskHandle / spawn_task: nested tasks, void completion,
+    //    exception propagation via get(), and non-throwing wait() / destruction.
+    {
+        auto nested = spawn_task([] {
+            std::vector<TaskHandle<int>> inner;
+            for (int i = 0; i < 4; ++i)
+                inner.push_back(spawn_task([i] { return i * 10 + 1; }));
+            int sum = 0;
+            for (auto& h : inner)
+                sum += h.get();
+            return sum;
+        });
+        EXPECT_TRUE(nested.valid());
+        EXPECT_EQ(nested.get(), 64);
+
+        std::atomic<int> void_ran{0};
+        auto vh = spawn_task([&void_ran] { void_ran.store(1); });
+        vh.get();
+        EXPECT_EQ(void_ran.load(), 1);
+
+        auto throws_get = spawn_task([]() -> int { throw std::runtime_error("task-boom"); });
+        EXPECT_THROW((void)throws_get.get(), std::runtime_error);
+
+        {
+            auto throws_wait = spawn_task([]() -> int { throw std::runtime_error("waited-boom"); });
+            throws_wait.wait();
+            EXPECT_TRUE(throws_wait.ready());
+        }
+    }
 }
 
 TEST(ConformanceEngine, OutputFilePeriodicFlushPersistsBlocksIncrementally) {

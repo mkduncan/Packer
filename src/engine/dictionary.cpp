@@ -1,5 +1,6 @@
 #include "engine/dictionary.hpp"
 
+#include "core/async.hpp"
 #include "engine/optimizer.hpp"
 #include "registry/registry.hpp"
 
@@ -151,19 +152,17 @@ std::uint64_t dictionary_gain(ByteSpan block, ByteSpan dictionary, const Optimiz
     // Every encoding is independent: they run at once (D-0046), and the
     // estimate is the same as encoding one after another.
     struct Part {
-        std::vector<std::future<std::uint64_t>> without, with;
+        std::vector<TaskHandle<std::uint64_t>> without, with;
     };
     auto start = [&](ByteSpan part) {
         Part p;
         for (const auto& c : codecs) {
-            p.without.push_back(
-                std::async(std::launch::async, [&c, part] { return encoded_size(c, part, {}); }));
-            p.with.push_back(std::async(
-                std::launch::async, [&c, part, dictionary] { return encoded_size(c, part, dictionary); }));
+            p.without.push_back(spawn_task([&c, part] { return encoded_size(c, part, {}); }));
+            p.with.push_back(
+                spawn_task([&c, part, dictionary] { return encoded_size(c, part, dictionary); }));
         }
         for (const auto& r : rivals)
-            p.without.push_back(
-                std::async(std::launch::async, [&r, part] { return encoded_size(r, part, {}); }));
+            p.without.push_back(spawn_task([&r, part] { return encoded_size(r, part, {}); }));
         return p;
     };
     auto gain = [](Part& p) -> std::uint64_t {
