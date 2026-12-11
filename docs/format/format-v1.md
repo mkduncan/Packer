@@ -291,7 +291,7 @@ implemented. deflate64, zopfli, lzfse, kanzi, lzma, xor_delta..endian_swap,
 bcj2_x86, png_unfilter, bzip2_rebuild, wav_flac, zstd_rebuild, lz4_rebuild,
 xz_rebuild, brotli_rebuild, snappy_rebuild, lzma_rebuild, image_filter,
 jpeg_jxl, webp_rebuild, and jxl_rebuild were
-assigned or activated after the 0.1.0 release (D-0056 to D-0060, D-0085, D-0086, D-0087); new identifiers do not change the format version, and a
+assigned or activated after the untagged 0.1.0 commit (`2e66478`) (D-0056 to D-0060, D-0085, D-0086, D-0087); new identifiers do not change the format version, and a
 reader without a method names it when it meets a block or stream that uses
 it (Section 13).
 

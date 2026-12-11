@@ -5,6 +5,11 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+### Fixed
+- **POSIX interrupt response (`src/cli/cli.cpp`):** replaced the 50 ms polling loop in POSIX `InterruptGuard` with a self-pipe and `poll()` so Ctrl+C / `SIGINT` / `SIGTERM` cancels active jobs immediately on Linux and macOS (addressing the `full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles` race seen on Apple Silicon during `v0.2.3` release CI).
+- **Tight-memory dictionary OOM crash and propagation (`D-15`):** added configure-time patch [`cmake/deps/patches/zstd-1.6.0-fastcover-oom-null-check.patch`](cmake/deps/patches/zstd-1.6.0-fastcover-oom-null-check.patch) checking `calloc()` for `NULL` in upstream Zstandard 1.6.0's `ZDICT_trainFromBuffer_fastCover()` (`fastcover.c:604`), listed it in `THIRD_PARTY_NOTICES.txt`, mapped `ZSTD_error_memory_allocation` to `ErrorCode::out_of_memory` across `dictionary.cpp` and `zstd.cpp`, transitioned `L.dict_state` to `done` before returning from `Builder::dictionary_step()` / `Builder::finish()`, and made job-wide errors (`out_of_memory`, `limit_exceeded`, `internal`) fatal in `ingest_scan_entries()`.
+- **Test reliability:** added `full.Cli.MemoryCapNestedTasksDoNotHang` covering `160..24 MiB` process memory caps under nested task fan-out, and replaced the unbounded writer loop in `Engine.AFileThatKeepsChangingIsReportedOrArchivedConsistently` with an unthrottled 1-byte continuous writer so disk space is not exhausted.
+
 ## [0.2.3] - 2026-12-10
 
 ### Fixed
