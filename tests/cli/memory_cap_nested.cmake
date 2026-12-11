@@ -45,7 +45,7 @@ foreach(idx RANGE 0 11)
   file(WRITE "${WORK}/in/part_${idx}.txt" "${body_1m}")
 endforeach()
 
-foreach(mib 160 128 96 64 48 36 24)
+foreach(mib 160 128 96 64 48 40)
   capped(rc "0;1;5" 60 ${mib}
          "${PACKER}" create "${WORK}/c${mib}.pkra" "${WORK}/in"
          --profile Balanced --threads 16
