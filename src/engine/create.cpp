@@ -229,10 +229,12 @@ public:
                 PACKER_TRY_STATUS(seal(lane));
         for (auto& [key, lane] : lanes_) {
             if (lane.dict_state == Lane::DictState::training) {
-                const double seconds = lane.training.get().second;
+                auto [r, seconds] = lane.training.get();
+                lane.dict_state = Lane::DictState::done;
                 pr_.add_stage_time("dictionary training", seconds);
                 pr_.memory_in_use -= lane.training_bytes;
-                lane.dict_state = Lane::DictState::done;
+                if (!r && r.error().code == ErrorCode::out_of_memory)
+                    return std::unexpected(r.error());
                 dictionary_notes.push_back(
                     std::format("lane {}: dictionary trained ({:.2f} s) but the lane had no "
                                 "further block",
@@ -570,11 +572,13 @@ private:
         }
         if (L.dict_state == S::training) {
             auto [r, seconds] = L.training.get();
+            L.dict_state = S::done;
             L.training_seconds = seconds;
             pr_.add_stage_time("dictionary training", seconds);
             pr_.memory_in_use -= L.training_bytes;
+            if (!r && r.error().code == ErrorCode::out_of_memory)
+                return std::unexpected(r.error());
             if (!r || r->empty()) {
-                L.dict_state = S::done;
                 dictionary_notes.push_back(std::format("lane {}: no dictionary ({}; {:.2f} s)", L.hint.lane,
                                                        r ? std::string("empty") : r.error().message,
                                                        seconds));
@@ -1394,9 +1398,11 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
         const std::string shown = fs::os::display(se.source);
         pr.set_item(shown);
         auto item_error = [&](const Error& err) -> Status {
-            if (err.code == ErrorCode::cancelled || o.unreadable == UnreadablePolicy::abort) {
+            const bool fatal = err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||
+                               err.code == ErrorCode::limit_exceeded || err.code == ErrorCode::internal;
+            if (fatal || o.unreadable == UnreadablePolicy::abort) {
                 w.abandon();
-                if (err.code == ErrorCode::cancelled)
+                if (fatal)
                     return std::unexpected(failed(err));
                 return std::unexpected(Error{err.code, shown + ": " + err.message});
             }

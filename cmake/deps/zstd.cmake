@@ -1,5 +1,22 @@
 packer_fetch(zstd)
 set(Z "${zstd_SOURCE_DIR}/lib")
+# Upstream zstd 1.6.0 omits a NULL check after calloc() for segmentFreqs in
+# ZDICT_trainFromBuffer_fastCover() (lib/dictBuilder/fastcover.c:604), causing
+# a NULL-pointer dereference under tight OS memory caps. Patch the extracted
+# build-tree copy idempotently so OOM returns ERROR(memory_allocation) instead.
+set(_fc "${Z}/dictBuilder/fastcover.c")
+file(READ "${_fc}" _fc_src)
+set(_fc_bug "U16* segmentFreqs = (U16 *)calloc(((U64)1 << parameters.f), sizeof(U16));\n      const size_t tail =")
+set(_fc_fix "U16* segmentFreqs = (U16 *)calloc(((U64)1 << parameters.f), sizeof(U16));\n      if (!segmentFreqs) { FASTCOVER_ctx_destroy(&ctx); return ERROR(memory_allocation); }\n      const size_t tail =")
+string(FIND "${_fc_src}" "${_fc_fix}" _fc_already)
+if(_fc_already EQUAL -1)
+  string(FIND "${_fc_src}" "${_fc_bug}" _fc_found)
+  if(_fc_found EQUAL -1)
+    message(FATAL_ERROR "zstd.cmake: expected fastcover.c OOM patch site not found")
+  endif()
+  string(REPLACE "${_fc_bug}" "${_fc_fix}" _fc_src "${_fc_src}")
+  file(WRITE "${_fc}" "${_fc_src}")
+endif()
 file(GLOB _zstd_src "${Z}/common/*.c" "${Z}/compress/*.c" "${Z}/decompress/*.c" "${Z}/dictBuilder/*.c")
 add_library(packer_zstd STATIC ${_zstd_src})
 packer_expose_headers(packer_zstd "${Z}" "" zstd.h zdict.h zstd_errors.h)
