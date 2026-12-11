@@ -1,4 +1,4 @@
-# Packer reference archives, set compat-regressions; written by released binaries (0.1.0 2e66478, v0.2.0, v0.2.1)
+# Packer reference archives, set compat-regressions; written by a build of the 0.1.0 commit (2e66478) and released v0.2.0 and v0.2.1 binaries
 # archive<TAB>name<TAB>sha256<TAB>files and links; file<TAB>archive<TAB>path<TAB>size<TAB>sha256;
 # link<TAB>archive<TAB>path<TAB>target
 archive	v010-bzip2-multistream.pkra	eb29ae9453cf53d3fd856aecce219502546a3076c6014304cb1c0350c03f53e0	1
