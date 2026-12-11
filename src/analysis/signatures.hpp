@@ -22,11 +22,11 @@ namespace packer::analysis {
 
 struct Signature {
     std::string_view key, description, mime;
-    Category category;
     std::string_view compression; // what the content already uses ("none", "deflate", ...)
     std::string_view extensions;  // space-separated, lowercase, without dots
     std::string_view refines;     // key of the hand-written result this refines; empty if standalone
     std::string_view pattern;     // clauses, see above
+    Category category;
     Confidence confidence;
 };
 

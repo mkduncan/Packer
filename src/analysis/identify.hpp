@@ -23,7 +23,7 @@
 namespace packer::analysis {
 
 // Bytes from the start of a file that classify() may inspect.
-inline constexpr std::size_t kHeadBytes = 64 * 1024;
+inline constexpr std::size_t kHeadBytes = std::size_t{64} * 1024;
 
 enum class Category : std::uint8_t {
     text,        // plain text in any common encoding

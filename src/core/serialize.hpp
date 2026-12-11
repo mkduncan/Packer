@@ -146,7 +146,7 @@ public:
             return fail("trailing bytes");
         return {};
     }
-    std::unexpected<Error> fail(std::string what) const {
+    std::unexpected<Error> fail(const std::string& what) const {
         return make_error(ErrorCode::corrupt,
                           std::string(context_) + ": " + what + " at offset " + std::to_string(pos_));
     }

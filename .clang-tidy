@@ -1,11 +1,15 @@
+# -bugprone-macro-parentheses: PACKER_TRY_ASSIGN_IMPL expands declaration lhs and identifier tmp, which cannot be parenthesized
+# -concurrency-mt-unsafe: POSIX readdir on private DIR* and startup getenv have no portable thread-safe replacement (readdir_r is deprecated)
 Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
+  -bugprone-macro-parentheses,
   -bugprone-narrowing-conversions,
   cert-err33-c,
   clang-analyzer-*,
   concurrency-*,
+  -concurrency-mt-unsafe,
   cppcoreguidelines-init-variables,
   cppcoreguidelines-pro-type-member-init,
   misc-redundant-expression,
@@ -15,6 +19,6 @@ Checks: >
   performance-*,
   -performance-enum-size,
   readability-misleading-indentation
-WarningsAsErrors: ''
+WarningsAsErrors: '*'
 HeaderFilterRegex: '(src|include|tests)/.*'
 FormatStyle: file

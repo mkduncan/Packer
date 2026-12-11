@@ -104,7 +104,7 @@ class StepSampler {
 public:
     StepSampler(const Progress& step, Progress& outer, std::uint64_t outer_done)
         : step_(step), outer_(outer), outer_done_(outer_done), base_(sysinfo::process_resident_bytes()),
-          peak_(base_), thread_([this](std::stop_token st) {
+          peak_(base_), thread_([this](const std::stop_token& st) {
               while (!st.stop_requested()) {
                   sample();
                   std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -216,7 +216,7 @@ void remove_quietly(const stdfs::path& p) {
 } // namespace
 
 ExtractionComparison compare_extraction(std::span<const stdfs::path> inputs, const stdfs::path& dest,
-                                        std::uint64_t expected_files, std::stop_token stop) {
+                                        std::uint64_t expected_files, const std::stop_token& stop) {
     ExtractionComparison c;
     auto check = [&](const stdfs::path& original, const stdfs::path& extracted) {
         ++c.files;

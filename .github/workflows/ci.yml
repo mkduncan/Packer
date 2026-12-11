@@ -285,12 +285,12 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 clang-tidy-19 libstdc++-14-dev pkg-config
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 clang-tidy-19 libstdc++-14-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
       - name: Configure compile_commands.json and run clang-tidy on src/
         run: |
-          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=OFF -DPACKER_BUILD_TESTS=OFF
-          cmake --build --preset linux-clang --target packer_engine packer_cli
-          find src -maxdepth 3 -name '*.cpp' ! -path 'src/gui/*' -print0 | xargs -0 -n 4 -P 4 clang-tidy-19 -p build/linux-clang --quiet
+          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=ON -DPACKER_BUILD_TESTS=OFF
+          cmake --build --preset linux-clang --target packer_engine packer_cli packer_gui
+          find src -maxdepth 3 -name '*.cpp' -print0 | xargs -0 -n 4 -P 4 clang-tidy-19 -p build/linux-clang --quiet
 
   macos:
     runs-on: macos-15

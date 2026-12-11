@@ -1,6 +1,7 @@
 #include "core/unicode.hpp"
 
 #include <cstdint>
+#include <type_traits>
 
 namespace packer::unicode {
 namespace {
@@ -151,7 +152,7 @@ std::string wide_to_wtf8(std::wstring_view w) {
             }
             append_utf8(out, cp);
         } else {
-            const auto u = static_cast<std::uint32_t>(w[i]);
+            const auto u = static_cast<std::uint32_t>(static_cast<std::make_unsigned_t<wchar_t>>(w[i]));
             append_utf8(out, u <= 0x10FFFFu ? static_cast<long>(u) : 0xFFFDL);
         }
     }
@@ -161,10 +162,11 @@ std::string wide_to_wtf8(std::wstring_view w) {
 bool has_unpaired_surrogate(std::wstring_view w) noexcept {
     if constexpr (sizeof(wchar_t) == 2) {
         for (std::size_t i = 0; i < w.size(); ++i) {
-            const auto c = static_cast<std::uint16_t>(w[i]);
+            const auto c = static_cast<std::uint16_t>(static_cast<std::make_unsigned_t<wchar_t>>(w[i]));
             if (c >= 0xD800 && c <= 0xDBFF) {
                 if (i + 1 < w.size()) {
-                    const auto lo = static_cast<std::uint16_t>(w[i + 1]);
+                    const auto lo =
+                        static_cast<std::uint16_t>(static_cast<std::make_unsigned_t<wchar_t>>(w[i + 1]));
                     if (lo >= 0xDC00 && lo <= 0xDFFF) {
                         ++i;
                         continue;
@@ -178,7 +180,7 @@ bool has_unpaired_surrogate(std::wstring_view w) noexcept {
         return false;
     } else {
         for (const wchar_t wc : w) {
-            const auto u = static_cast<std::uint32_t>(wc);
+            const auto u = static_cast<std::uint32_t>(static_cast<std::make_unsigned_t<wchar_t>>(wc));
             if (u >= 0xD800u && u <= 0xDFFFu)
                 return true;
         }

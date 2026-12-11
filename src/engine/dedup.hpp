@@ -92,7 +92,7 @@ std::vector<std::size_t> chunk_boundaries(ByteSpan data, Chunking kind, ChunkSiz
 
 struct DigestHash {
     std::size_t operator()(const Digest256& d) const noexcept {
-        std::size_t h;
+        std::size_t h = 0;
         std::memcpy(&h, d.data(), sizeof h);
         return h;
     }

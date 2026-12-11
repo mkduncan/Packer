@@ -172,7 +172,7 @@ struct SampleResult {
 // the offsets in the result where each stream (or the first one's rest) begins.
 Result<Bytes> read_range(const Lane& L, const std::vector<Stream>& streams, std::uint64_t off,
                          std::uint64_t len, BlockHint& hint, std::vector<std::uint64_t>& starts,
-                         std::stop_token stop) {
+                         const std::stop_token& stop) {
     Bytes out;
     out.reserve(static_cast<std::size_t>(len));
     std::size_t i =
@@ -451,7 +451,7 @@ struct IoModel {
 Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult& scan,
                                   const std::vector<Stream>& inputs, const Decompositions& transformed,
                                   const AnalyzeOptions& o, const IoModel& io, Progress& pr,
-                                  std::vector<std::string>& issues, std::stop_token stop) {
+                                  std::vector<std::string>& issues, const std::stop_token& stop) {
     Estimate est;
     est.profile = p.name;
     const OptimizerConfig cfg = make_optimizer_config(p, true, Clock::now());
@@ -1021,7 +1021,7 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
 
 } // namespace
 
-Result<AnalysisReport> analyze_inputs(const AnalyzeOptions& o, Progress& pr, std::stop_token stop) {
+Result<AnalysisReport> analyze_inputs(const AnalyzeOptions& o, Progress& pr, const std::stop_token& stop) {
     if (o.inputs.empty())
         return make_error(ErrorCode::invalid_argument, "no inputs given");
     if (o.profiles.empty())

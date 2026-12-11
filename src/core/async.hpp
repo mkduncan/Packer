@@ -9,6 +9,7 @@
 #include <new>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -42,6 +43,7 @@ public:
             try {
                 future_.wait();
             } catch (...) {
+                std::ignore = this;
             }
         }
         join_nothrow();
@@ -72,6 +74,7 @@ private:
             if (thread_.joinable())
                 thread_.join();
         } catch (...) {
+            std::ignore = this;
         }
     }
 

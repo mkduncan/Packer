@@ -52,7 +52,7 @@ std::optional<Unpacked> decompress(ByteSpan in, std::uint64_t max_out, std::uint
         return std::nullopt;
     codecs::bzip2_take_internal_error();
     Unpacked r;
-    std::array<char, kChunk> buf;
+    std::array<char, kChunk> buf{};
     std::size_t fed = 0;
     int ret = BZ_OK;
     while (true) {
@@ -96,7 +96,7 @@ bool run_bzip2(ByteSpan data, int level, Sink&& sink) {
     if (BZ2_bzCompressInit(&s, level, 0, kWorkFactor) != BZ_OK)
         return false;
     codecs::bzip2_take_internal_error();
-    std::array<char, kChunk> buf;
+    std::array<char, kChunk> buf{};
     std::size_t fed = 0;
     bool ok = false;
     while (true) {
@@ -271,7 +271,7 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) {
+        auto corrupt = [](const std::string& what) {
             return make_error(ErrorCode::corrupt, "bzip2-rebuild: " + what);
         };
         if (parts.size() != 2)

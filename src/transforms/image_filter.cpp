@@ -298,7 +298,9 @@ Bytes jls_encode(std::uint64_t width, std::uint64_t rows, std::uint8_t channels,
 
 Result<Bytes> jls_decode(std::uint64_t width, std::uint64_t height, std::uint8_t channels, ByteSpan stream,
                          std::uint64_t expected_bytes) {
-    auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "image-filter: " + what); };
+    auto corrupt = [](const std::string& what) {
+        return make_error(ErrorCode::corrupt, "image-filter: " + what);
+    };
     if (stream.empty() || (channels != 1 && channels != 3))
         return corrupt("invalid JPEG-LS stream");
     if (!jls_ends_at_eoi(stream))
@@ -622,7 +624,7 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) {
+        auto corrupt = [](const std::string& what) {
             return make_error(ErrorCode::corrupt, "image-filter: " + what);
         };
         if (parts.size() != 2)

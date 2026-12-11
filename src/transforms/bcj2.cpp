@@ -107,7 +107,9 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "bcj2-x86: " + what); };
+        auto corrupt = [](const std::string& what) {
+            return make_error(ErrorCode::corrupt, "bcj2-x86: " + what);
+        };
         if (parts.size() != BCJ2_NUM_STREAMS)
             return corrupt("expected 4 parts");
         if (!params.empty())

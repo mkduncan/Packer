@@ -58,7 +58,7 @@ public:
         : w_(w), cfg_(cfg), block_size_(block_size), threads_(std::max(1u, threads)),
           inflight_budget_(inflight_budget), open_budget_(open_budget), temp_limit_(temp_limit),
           dedup_(dedup), max_dedup_entries_(max_dedup_entries), chunker_(dedup.chunking, dedup.sizes),
-          pr_(pr), stop_(stop) {}
+          pr_(pr), stop_(std::move(stop)) {}
 
     ~Builder() {
         for (auto& [key, lane] : lanes_) {
@@ -465,9 +465,7 @@ private:
         bool first = true;
         while (!data.empty()) {
             Lane& L = *cur_;
-            if (!L.open)
-                open_chunk(L);
-            const std::uint64_t id = *L.open;
+            const std::uint64_t id = L.open ? *L.open : open_chunk(L);
             ChunkDesc& c = all_chunks_[static_cast<std::size_t>(id)];
             const std::size_t take = std::min(block_size_ - L.buf.size(), data.size());
             if (first && take == data.size())
@@ -487,7 +485,7 @@ private:
         return at;
     }
 
-    void open_chunk(Lane& L) {
+    std::uint64_t open_chunk(Lane& L) {
         const std::uint64_t id = all_chunks_.size();
         ChunkDesc c;
         c.offset = L.buf.size();
@@ -496,6 +494,7 @@ private:
         L.chunk_ids.push_back(id);
         L.open = id;
         add_ref(id);
+        return id;
     }
 
     void close_chunk(Lane& L) {
@@ -1050,7 +1049,7 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                                      const std::filesystem::path& path, std::string_view name,
                                      const config::Profile& profile, bool deterministic, bool reencode,
                                      const std::optional<fs::FileStamp>& expected_identity,
-                                     fs::FileStamp* stamp_out, Progress& pr, std::stop_token stop,
+                                     fs::FileStamp* stamp_out, Progress& pr, const std::stop_token& stop,
                                      unsigned threads) {
     for (int attempt = 0; attempt < 3; ++attempt) {
         const auto item_start = std::chrono::steady_clock::now();
@@ -1356,7 +1355,7 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
                            SharedStreams& shared, SimilarStreams& similar, unsigned threads,
                            const std::function<bool()>& check_hard_limit,
                            const std::function<Error(const Error&)>& failed, CreateReport& rep, Progress& pr,
-                           std::stop_token stop) {
+                           const std::stop_token& stop) {
     Index& x = w.index();
     std::vector<std::uint64_t> ref(scan.entries.size(), 0);
     std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>, std::uint64_t> link_targets;
@@ -1437,9 +1436,10 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
             e.size = r->size;
             e.stream = r->stream;
             e.digest = r->digest;
-            e.meta.content_origin = r->origin;
-            rep.input_bytes += r->origin ? r->origin->size : r->size;
-            if (r->origin)
+            const auto& origin = r->origin;
+            e.meta.content_origin = origin;
+            rep.input_bytes += origin ? origin->size : r->size;
+            if (origin)
                 ++rep.reencoded_files;
             ++rep.files;
         }
@@ -1552,7 +1552,8 @@ void populate_create_report(CreateReport& rep, std::uint64_t archive_size, const
 
 } // namespace
 
-Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr, std::stop_token external_stop) {
+Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
+                                    const std::stop_token& external_stop) {
     CreateReport rep;
     rep.archive = o.output;
     if (o.inputs.empty())

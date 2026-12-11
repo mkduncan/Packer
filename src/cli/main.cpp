@@ -21,12 +21,12 @@ int wmain(int argc, wchar_t** argv) {
             args.push_back(packer::unicode::wide_to_wtf8(argv[i]));
         return packer::cli::run(args);
     } catch (const std::bad_alloc&) {
-        std::fwrite("error: out of memory\n", 1, 21, stderr);
+        (void)std::fwrite("error: out of memory\n", 1, 21, stderr);
         return packer::cli::exit_resource;
     } catch (const std::system_error& e) {
         if (e.code() == std::errc::not_enough_memory ||
             e.code() == std::errc::resource_unavailable_try_again) {
-            std::fwrite("error: out of memory\n", 1, 21, stderr);
+            (void)std::fwrite("error: out of memory\n", 1, 21, stderr);
             return packer::cli::exit_resource;
         }
         throw;
@@ -38,12 +38,12 @@ int main(int argc, char** argv) {
         std::vector<std::string> args(argv, argv + argc);
         return packer::cli::run(args);
     } catch (const std::bad_alloc&) {
-        std::fwrite("error: out of memory\n", 1, 21, stderr);
+        (void)std::fwrite("error: out of memory\n", 1, 21, stderr);
         return packer::cli::exit_resource;
     } catch (const std::system_error& e) {
         if (e.code() == std::errc::not_enough_memory ||
             e.code() == std::errc::resource_unavailable_try_again) {
-            std::fwrite("error: out of memory\n", 1, 21, stderr);
+            (void)std::fwrite("error: out of memory\n", 1, 21, stderr);
             return packer::cli::exit_resource;
         }
         throw;

@@ -88,7 +88,7 @@ std::optional<Bytes> inflate_all(ByteSpan z, std::uint64_t max_out) {
     if (inflateInit2(&s, 15) != Z_OK)
         return std::nullopt;
     Bytes out;
-    std::array<Bytef, 65536> buf;
+    std::array<Bytef, 65536> buf{};
     std::size_t fed = 0;
     int ret = Z_OK;
     while (true) {
@@ -218,7 +218,7 @@ std::optional<ParsedGzip> parse_single_gzip(ByteSpan in, std::uint64_t max_out) 
         return std::nullopt;
     ParsedGzip g;
     g.header_end = pos;
-    std::array<Bytef, 65536> buf;
+    std::array<Bytef, 65536> buf{};
     std::size_t fed = 0;
     int ret = Z_OK;
     while (true) {

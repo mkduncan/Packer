@@ -29,7 +29,7 @@ constexpr std::size_t kWriteRun = 4u << 20;
 
 // True when `path` holds exactly `size` bytes whose BLAKE3 digest is `digest`.
 bool same_content(const std::filesystem::path& path, std::uint64_t size, const Digest256& digest,
-                  std::stop_token stop) {
+                  const std::stop_token& stop) {
     auto f = fs::InputFile::open(path);
     if (!f)
         return false;
@@ -147,7 +147,8 @@ class Job {
 public:
     Job(const ExtractOptions& o, Progress& pr, std::stop_token stop, archive::ArchiveReader& r,
         ExtractReport& rep)
-        : o_(o), pr_(pr), stop_(stop), r_(r), x_(r.index()), rep_(rep), items_(x_.entries.size()) {}
+        : o_(o), pr_(pr), stop_(std::move(stop)), r_(r), x_(r.index()), rep_(rep), items_(x_.entries.size()) {
+    }
 
     Status run();
 
@@ -1111,7 +1112,7 @@ std::vector<std::vector<std::string>> item_notes(const ExtractReport& r) {
     return notes;
 }
 
-Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, std::stop_token stop) {
+Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, const std::stop_token& stop) {
     ExtractReport rep;
     rep.dry_run = o.dry_run;
     rep.destination = o.destination;
@@ -1144,7 +1145,7 @@ Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, std
                                   " MiB to decode; the memory limit is " +
                                   std::to_string(o.limits.max_block_memory >> 20) + " MiB");
     }
-    Job job(o, pr, stop, r, rep);
+    Job job(o, pr, std::move(stop), r, rep);
     const auto s = job.run();
     job.record_items();
     rep.blocks_decoded = r.blocks_decoded();

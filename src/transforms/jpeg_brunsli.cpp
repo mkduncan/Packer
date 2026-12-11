@@ -242,7 +242,7 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) {
+        auto corrupt = [](const std::string& what) {
             return make_error(ErrorCode::corrupt, "jpeg-brunsli: " + what);
         };
         if (parts.size() != 1)

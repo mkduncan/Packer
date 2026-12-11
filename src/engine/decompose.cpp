@@ -52,7 +52,7 @@ Bytes guard_sample(const std::vector<ByteSpan>& pieces, std::uint64_t total) {
 }
 
 // Index bytes of a chunk descriptor in both index copies.
-constexpr std::uint64_t kChunkEntry = 2 * 44;
+constexpr std::uint64_t kChunkEntry = std::uint64_t{2} * 44;
 
 // The pieces as chunk deduplication stores them (D-0034): spans of each
 // piece without its chunks that repeat an earlier chunk of the pieces (of
@@ -135,7 +135,7 @@ public:
         if (!id)
             return std::nullopt;
         Node n;
-        n.outside = *id;
+        n.outside = id;
         n.size = size;
         nodes.push_back(std::move(n));
         return nodes.size() - 1;
@@ -187,9 +187,9 @@ Decomposer::Decomposer(DecompositionSink& sink, std::vector<TransformRecord>& re
                        const config::Profile& profile, std::string_view name,
                        std::optional<std::chrono::steady_clock::time_point> deadline, std::stop_token stop,
                        std::uint64_t item_size, unsigned threads, const OptimizerConfig* guard)
-    : sink_(&sink), records_(records), profile_(profile), name_(name), deadline_(deadline), stop_(stop),
-      threads_(threads), guard_(guard), budget_(decomposition_budget(profile, item_size)),
-      limit_(profile.resources.max_nesting_depth) {}
+    : sink_(&sink), records_(records), profile_(profile), name_(name), deadline_(deadline),
+      stop_(std::move(stop)), threads_(threads), guard_(guard),
+      budget_(decomposition_budget(profile, item_size)), limit_(profile.resources.max_nesting_depth) {}
 
 Result<std::uint64_t> Decomposer::put(const Bytes& data, const analysis::Classification& c,
                                       const Digest256* digest, std::uint32_t depth, const std::string& part,
@@ -288,9 +288,9 @@ Result<std::uint64_t> Decomposer::item(const Bytes& data, const analysis::Classi
                                                data.size(), r.data.size(), records_[i].note);
             if (!again)
                 return std::unexpected(again.error());
-            if (*again) {
+            if (const auto& id = *again) {
                 reencoded_ = std::move(r);
-                return **again;
+                return *id;
             }
         }
     }
@@ -345,7 +345,7 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
     // Index entries in both index copies: a stored stream's descriptor and
     // its chunk's; a derived stream's descriptor with its digest, parameters,
     // and inputs.
-    constexpr std::uint64_t kStored = 2 * 11 + kChunkEntry;
+    constexpr std::uint64_t kStored = std::uint64_t{2} * 11 + kChunkEntry;
     std::uint64_t parts = 0, raw = 0;
     std::map<std::string, std::pair<BlockHint, std::vector<ByteSpan>>> lanes;
     for (std::size_t i = 0; i < rec.nodes.size(); ++i) {
@@ -655,8 +655,10 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
             h.transform = skeleton_hints.front();
             h.next_transforms.assign(skeleton_hints.begin() + 1, skeleton_hints.end());
         }
-        if (ready && i < ready->size() && (*ready)[i])
-            h.ready = &*(*ready)[i];
+        if (ready && i < ready->size()) {
+            if (auto& item = (*ready)[i])
+                h.ready = &*item;
+        }
         if (i < out.part_boundaries.size())
             h.boundaries = &out.part_boundaries[i];
         const bool split = h.boundaries && h.boundaries->size() > 1;

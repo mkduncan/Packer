@@ -550,7 +550,7 @@ private:
         std::uint32_t len = 0;
         if constexpr (std::endian::native == std::endian::little) {
             while (len + 8 <= max_len) {
-                std::uint64_t x, y;
+                std::uint64_t x = 0, y = 0;
                 std::memcpy(&x, in_.data() + a + len, 8);
                 std::memcpy(&y, in_.data() + b + len, 8);
                 if (const std::uint64_t d = x ^ y)

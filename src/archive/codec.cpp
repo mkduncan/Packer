@@ -234,11 +234,11 @@ Status decode_metadata(Reader& r, Metadata& m) {
     return {};
 }
 
-std::unexpected<Error> invalid(std::string what) {
+std::unexpected<Error> invalid(const std::string& what) {
     return make_error(ErrorCode::corrupt, "index: " + what);
 }
 
-std::unexpected<Error> over_limit(std::string what) {
+std::unexpected<Error> over_limit(const std::string& what) {
     return make_error(ErrorCode::limit_exceeded, "index: " + what);
 }
 
@@ -370,7 +370,8 @@ Result<Header> decode_header(ByteSpan bytes) {
     if (xxh3_64(bytes.first(56)) != load_le64(bytes.data() + 56))
         return make_error(ErrorCode::corrupt, "header: checksum mismatch");
     Reader r(bytes.first(kHeaderSize), "header");
-    (void)r.raw(8);
+    if (const auto magic = r.raw(8); !magic)
+        return std::unexpected(magic.error());
     Header h;
     PACKER_TRY_ASSIGN(h.format_major, r.u16());
     PACKER_TRY_ASSIGN(h.format_minor, r.u16());
@@ -426,7 +427,8 @@ Result<Trailer> decode_trailer(ByteSpan bytes) {
     if (xxh3_64(bytes.first(56)) != load_le64(bytes.data() + 56))
         return make_error(ErrorCode::corrupt, "trailer: checksum mismatch");
     Reader r(bytes, "trailer");
-    (void)r.raw(8);
+    if (const auto magic = r.raw(8); !magic)
+        return std::unexpected(magic.error());
     Trailer t;
     PACKER_TRY_ASSIGN(t.primary_index_offset, r.u64());
     PACKER_TRY_ASSIGN(t.secondary_index_offset, r.u64());

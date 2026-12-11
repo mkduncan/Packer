@@ -478,7 +478,7 @@ BlockHint route_for(const config::Profile& p, const analysis::Classification& c,
     const Policy pol = resolve_policy(p, {path, &c});
     BlockHint h;
     const std::string group = pol.solid_group(p);
-    if (const std::string m = pol.forced_method(p); !m.empty()) {
+    if (const std::string m = pol.forced_method(p); !m.empty() && pol.method) {
         const auto& r = p.format_rules[*pol.method];
         h.lane = (group.empty() ? "" : "solid " + group + ", ") +
                  std::format("rule {} ({} -> {})", *pol.method + 1, r.pattern, r.action);

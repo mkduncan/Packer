@@ -299,7 +299,7 @@ Status create_hard_link(const std::filesystem::path& at, const std::filesystem::
 #else // POSIX
 
 PathKind probe(const std::filesystem::path& p) {
-    struct stat st;
+    struct stat st{};
     if (lstat(p.c_str(), &st) != 0)
         return PathKind::none;
     if (S_ISLNK(st.st_mode))

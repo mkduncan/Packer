@@ -21,6 +21,7 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <set>
+#include <tuple>
 #include <unordered_map>
 
 #if defined(_WIN32)
@@ -165,7 +166,7 @@ std::string format_bytes(std::uint64_t n) {
 std::string format_duration(double s) {
     if (s < 0)
         return "-";
-    const auto t = static_cast<std::uint64_t>(s + 0.5);
+    const auto t = static_cast<std::uint64_t>(std::llround(s));
     if (t < 60)
         return std::format("{} s", t);
     if (t < 3600)
@@ -234,8 +235,12 @@ Model::Model(std::filesystem::path config_dir, std::function<void()> wake)
 }
 
 Model::~Model() {
-    cancel();
-    wait_idle();
+    try {
+        cancel();
+        wait_idle();
+    } catch (...) {
+        std::ignore = this;
+    }
 }
 
 void Model::post(std::function<void(Model&)> event) {
@@ -356,6 +361,7 @@ void Model::rescan_inputs() {
         return;
     }
     std::vector<std::filesystem::path> roots;
+    roots.reserve(inputs_.size());
     for (const auto& i : inputs_)
         roots.push_back(i.path);
     // A newer selection supersedes a running scan: stop it and start over.
@@ -363,7 +369,7 @@ void Model::rescan_inputs() {
         scan_thread_.request_stop();
         scan_thread_.join();
     }
-    scan_thread_ = std::jthread([this, gen, roots = std::move(roots)](std::stop_token st) {
+    scan_thread_ = std::jthread([this, gen, roots = std::move(roots)](const std::stop_token& st) {
         fs::ScanOptions so;
         so.capture_security = so.capture_ownership = so.capture_xattrs = false;
         auto r = fs::scan(roots, so, st, {});
@@ -959,7 +965,8 @@ bool Model::start_create(bool overwrite_confirmed) {
     const std::string title = "Create " + display_of(output);
     auto make_create_work = [](engine::CreateOptions opts,
                                std::shared_ptr<const archive::SecretBytes> secret_pw) -> Work {
-        return [o = std::move(opts), pw = std::move(secret_pw)](engine::Progress& pr, std::stop_token st) {
+        return [o = std::move(opts), pw = std::move(secret_pw)](engine::Progress& pr,
+                                                                const std::stop_token& st) {
             auto r = engine::create_archive(o, pr, st);
             JobOutcome out;
             if (!r) {
@@ -990,8 +997,8 @@ bool Model::start_create(bool overwrite_confirmed) {
         engine::CreateOptions retry_opts = o;
         retry_opts.encryption.reset(); // never retain any pointer to SecretBytes across runs
         retry_target = o.output;
-        retry_factory = [retry_opts = std::move(retry_opts), title, profile, writes,
-                         make_create_work](Model& m, std::shared_ptr<const archive::SecretBytes> fresh_pw) {
+        retry_factory = [retry_opts = std::move(retry_opts), title, profile, writes, make_create_work](
+                            Model& m, const std::shared_ptr<const archive::SecretBytes>& fresh_pw) {
             engine::CreateOptions run_opts = retry_opts;
             run_opts.encryption = archive::EncryptOptions{fresh_pw->view()};
             m.enqueue(JobKind::create, title, profile, make_create_work(std::move(run_opts), fresh_pw), {},
@@ -1057,7 +1064,7 @@ bool Model::start_analyze() {
     for (const auto& p2 : o.profiles)
         profiles += (profiles.empty() ? "" : ", ") + p2.name;
     enqueue(JobKind::analyze, std::move(title), std::move(profiles),
-            [o = std::move(o)](engine::Progress& pr, std::stop_token st) {
+            [o = std::move(o)](engine::Progress& pr, const std::stop_token& st) {
                 auto r = engine::analyze_inputs(o, pr, st);
                 JobOutcome out;
                 if (!r) {
@@ -1248,7 +1255,7 @@ bool Model::start_bench() {
     std::string title =
         std::format("Benchmark {} candidate(s), {} run(s) each", o.candidates.size(), o.repetitions);
     enqueue(JobKind::bench, std::move(title), profile_name_,
-            [o = std::move(o), notes = std::move(notes)](engine::Progress& pr, std::stop_token st) {
+            [o = std::move(o), notes = std::move(notes)](engine::Progress& pr, const std::stop_token& st) {
                 auto r = engine::run_benchmark(o, pr, st);
                 JobOutcome out;
                 if (!r) {
@@ -1314,7 +1321,7 @@ Status Model::export_bench(const std::filesystem::path& file) const {
 }
 
 bool Model::start_selftest() {
-    enqueue(JobKind::selftest, "Self-test", {}, [](engine::Progress& pr, std::stop_token st) {
+    enqueue(JobKind::selftest, "Self-test", {}, [](engine::Progress& pr, const std::stop_token& st) {
         auto r = engine::run_selftest(pr, st);
         JobOutcome out;
         out.state = st.stop_requested() ? JobState::cancelled : r.ok() ? JobState::done : JobState::failed;
@@ -1352,7 +1359,7 @@ void PasswordField::clear() noexcept {
 
 namespace {
 
-archive::PasswordSource password_source(std::shared_ptr<const archive::SecretBytes> p) {
+archive::PasswordSource password_source(const std::shared_ptr<const archive::SecretBytes>& p) {
     if (!p)
         return {};
     return [p] { return archive::SecretBytes::copy(p->view()); };
@@ -1449,11 +1456,11 @@ void Model::cancel_archive_password() {
 }
 
 void Model::open_archive(const std::filesystem::path& path,
-                         std::shared_ptr<const archive::SecretBytes> secret) {
+                         const std::shared_ptr<const archive::SecretBytes>& secret) {
     const auto limits = extract_options.limits;
     enqueue(
         JobKind::open_archive, "Open " + display_of(path), {},
-        [path, limits, secret](engine::Progress&, std::stop_token) {
+        [path, limits, secret](engine::Progress&, const std::stop_token&) {
             JobOutcome out;
             auto r = archive::ArchiveReader::open(path, limits, password_source(secret));
             if (!r) {
@@ -1557,7 +1564,7 @@ bool Model::start_extract(bool selection_only) {
         }
     }
     auto make = [](engine::ExtractOptions opts) {
-        return [o = std::move(opts)](engine::Progress& pr, std::stop_token st) {
+        return [o = std::move(opts)](engine::Progress& pr, const std::stop_token& st) {
             auto r = engine::extract_archive(o, pr, st);
             JobOutcome out;
             if (!r) {
@@ -1615,7 +1622,7 @@ bool Model::start_verify(bool structure_only) {
         o.decode_ahead_bytes =
             std::min(o.decode_ahead_bytes, std::uint64_t{settings_.resources.max_memory_mib} << 20);
     enqueue(JobKind::verify, (structure_only ? "Check structure of " : "Verify ") + display_of(archive_path_),
-            {}, [path = archive_path_, o](engine::Progress& pr, std::stop_token st) {
+            {}, [path = archive_path_, o](engine::Progress& pr, const std::stop_token& st) {
                 auto r = engine::verify_archive(path, o, pr, st);
                 JobOutcome out;
                 if (!r) {
@@ -1720,15 +1727,16 @@ void Model::launch(Job& j) {
                         j.info.priority, std::count_if(jobs_.begin(), jobs_.end(), [](const auto& q) {
                             return q->info.state == JobState::running;
                         })));
-    j.worker = std::jthread([this, id = j.info.id, work = j.work, &pr = *j.progress](std::stop_token st) {
-        JobOutcome out;
-        try {
-            out = work(pr, st);
-        } catch (const std::exception& e) {
-            out = {JobState::failed, std::string("internal error: ") + e.what(), {}, {}};
-        }
-        post([id, out = std::move(out)](Model& m) mutable { m.finish(id, std::move(out)); });
-    });
+    j.worker =
+        std::jthread([this, id = j.info.id, work = j.work, &pr = *j.progress](const std::stop_token& st) {
+            JobOutcome out;
+            try {
+                out = work(pr, st);
+            } catch (const std::exception& e) {
+                out = {JobState::failed, std::string("internal error: ") + e.what(), {}, {}};
+            }
+            post([id, out = std::move(out)](Model& m) mutable { m.finish(id, std::move(out)); });
+        });
 }
 
 void Model::finish(std::uint64_t id, JobOutcome outcome) {
@@ -1825,6 +1833,7 @@ void Model::record(Job& j) {
 
 std::vector<JobInfo> Model::jobs() const {
     std::vector<JobInfo> v;
+    v.reserve(jobs_.size());
     for (const auto& j : jobs_)
         v.push_back(j->info);
     std::stable_sort(v.begin(), v.end(), [](const JobInfo& a, const JobInfo& b) {
@@ -2206,6 +2215,7 @@ void Model::load_history() {
             history_.push_back(std::move(i));
         } catch (const nlohmann::json::exception&) {
             // A damaged record is left out; the others are kept.
+            continue;
         }
     }
     while (history_.size() > kHistoryLimit)

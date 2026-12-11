@@ -72,7 +72,7 @@ Result<std::shared_ptr<const Bytes>> decode_one(const fs::InputFile& f, std::uin
     std::vector<ByteSpan> deps(dep_data.begin(), dep_data.end());
     BlockContext ctx;
     ctx.dependencies = deps;
-    ctx.stop = stop;
+    ctx.stop = std::move(stop);
     auto out = std::make_shared<Bytes>(static_cast<std::size_t>(d.raw_size));
     if (auto s = decode_block(payload, d, *out, ctx); !s) {
         Error e = s.error();
@@ -99,7 +99,7 @@ public:
 
     BlockPrefetcher(fs::InputFile file, std::uint64_t seed, std::shared_ptr<const ArchiveKeys> keys,
                     std::uint64_t max_block_memory, std::vector<Planned> plan, unsigned threads,
-                    std::uint64_t budget, std::stop_token stop)
+                    std::uint64_t budget, const std::stop_token& stop)
         : file_(std::move(file)), seed_(seed), keys_(std::move(keys)), max_block_memory_(max_block_memory),
           budget_(budget) {
         slots_.reserve(plan.size());
@@ -481,7 +481,7 @@ Result<std::shared_ptr<const Bytes>> ArchiveReader::block(std::uint64_t id, std:
         if (ahead_err)
             return std::unexpected(std::move(*ahead_err));
     } else {
-        auto loaded = load_block(id, stop);
+        auto loaded = load_block(id, std::move(stop));
         if (!loaded)
             return loaded;
         data = std::move(*loaded);
@@ -549,8 +549,8 @@ std::vector<std::uint64_t> ArchiveReader::read_order(std::span<const std::uint64
     return out;
 }
 
-void ArchiveReader::decode_ahead(std::vector<std::uint64_t> blocks, unsigned threads, std::uint64_t budget,
-                                 std::stop_token stop) {
+void ArchiveReader::decode_ahead(const std::vector<std::uint64_t>& blocks, unsigned threads,
+                                 std::uint64_t budget, const std::stop_token& stop) {
     ahead_.reset();
     if (threads == 0 || blocks.empty())
         return;
@@ -637,7 +637,7 @@ void ArchiveReader::plan_streams(std::span<const std::uint64_t> streams) {
     }
 }
 
-Status ArchiveReader::read_stream(std::uint64_t id, const ByteSink& sink, std::stop_token stop) {
+Status ArchiveReader::read_stream(std::uint64_t id, const ByteSink& sink, const std::stop_token& stop) {
     if (id >= index_.streams.size())
         return make_error(ErrorCode::corrupt, "stream id out of range");
     const StreamDesc& s = index_.streams[static_cast<std::size_t>(id)];
@@ -679,12 +679,12 @@ Status ArchiveReader::read_stream(std::uint64_t id, const ByteSink& sink, std::s
     return {};
 }
 
-Result<Bytes> ArchiveReader::stream_bytes(std::uint64_t id, std::stop_token stop) {
+Result<Bytes> ArchiveReader::stream_bytes(std::uint64_t id, const std::stop_token& stop) {
     PACKER_TRY_STATUS(check_reconstruction(id));
     return rebuild(id, stop);
 }
 
-Result<Bytes> ArchiveReader::rebuild(std::uint64_t id, std::stop_token stop) {
+Result<Bytes> ArchiveReader::rebuild(std::uint64_t id, const std::stop_token& stop) {
     if (id >= index_.streams.size())
         return make_error(ErrorCode::corrupt, "stream id out of range");
     const StreamDesc& s = index_.streams[static_cast<std::size_t>(id)];

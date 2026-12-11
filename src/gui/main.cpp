@@ -84,14 +84,14 @@ void report(const std::string& text, bool error) {
         if (!AttachConsole(ATTACH_PARENT_PROCESS))
             return false;
         FILE* f = nullptr;
-        freopen_s(&f, "CONOUT$", "w", stdout);
-        freopen_s(&f, "CONOUT$", "w", stderr);
+        (void)freopen_s(&f, "CONOUT$", "w", stdout);
+        (void)freopen_s(&f, "CONOUT$", "w", stderr);
         return true;
     }();
     (void)attached;
 #endif
-    std::fputs((text + "\n").c_str(), error ? stderr : stdout);
-    std::fflush(error ? stderr : stdout);
+    (void)std::fputs((text + "\n").c_str(), error ? stderr : stdout);
+    (void)std::fflush(error ? stderr : stdout);
 }
 
 // The SDL user event that wakes the frame loop.
@@ -375,7 +375,7 @@ public:
                 break;
             case 44: // the log viewer: every severity, filtered by a search
                 ui.log_show[0] = true;
-                std::snprintf(ui.log_search, sizeof(ui.log_search), "%s", "job");
+                (void)std::snprintf(ui.log_search, sizeof(ui.log_search), "%s", "job");
                 break;
             case 49: // format policies: rules of each aspect, an override, and the tester
                 ui.focus_policies = true;
@@ -383,8 +383,8 @@ public:
                                          {"dir:sub", "solid:sub-files"},
                                          {"path:input/sub/file1*", "store", 5},
                                          {"type:text", "codec:zstd"}};
-                std::snprintf(ui.rule_test, sizeof(ui.rule_test), "%s", "input/sub/file1.txt");
-                std::snprintf(ui.rule_files, sizeof(ui.rule_files), "%s", "file3.txt");
+                (void)std::snprintf(ui.rule_test, sizeof(ui.rule_test), "%s", "input/sub/file1.txt");
+                (void)std::snprintf(ui.rule_files, sizeof(ui.rule_files), "%s", "file3.txt");
                 break;
             case 54:
                 ui.show_about = true;

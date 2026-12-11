@@ -79,11 +79,11 @@ public:
     Status check_index_copy() const;
 
     // Delivers the reconstructed bytes of a stream to `sink` in order.
-    Status read_stream(std::uint64_t id, const ByteSink& sink, std::stop_token stop = {});
+    Status read_stream(std::uint64_t id, const ByteSink& sink, const std::stop_token& stop = {});
     // Reconstructs a whole stream in memory. Refused before any work when the
     // graph's accounting exceeds max_whole_stream (peak memory) or
     // max_reconstruction_bytes (inverse output).
-    Result<Bytes> stream_bytes(std::uint64_t id, std::stop_token stop = {});
+    Result<Bytes> stream_bytes(std::uint64_t id, const std::stop_token& stop = {});
     // That accounting check alone.
     [[nodiscard]] Status check_reconstruction(std::uint64_t id) const;
 
@@ -102,8 +102,8 @@ public:
     // instead of decoding it; a block not decoded ahead, or passed over by a
     // later one, is decoded on the caller's thread. Checks, results, and
     // errors are the same either way (D-0046).
-    void decode_ahead(std::vector<std::uint64_t> blocks, unsigned threads, std::uint64_t budget,
-                      std::stop_token stop = {});
+    void decode_ahead(const std::vector<std::uint64_t>& blocks, unsigned threads, std::uint64_t budget,
+                      const std::stop_token& stop = {});
     // Records the planned sequence of stream reads so cache eviction drops
     // blocks that no remaining stream needs before still-live blocks (D-0084).
     void plan_streams(std::span<const std::uint64_t> streams);
@@ -116,7 +116,7 @@ private:
     ArchiveReader() = default;
     Result<std::shared_ptr<const Bytes>> load_block(std::uint64_t id, std::stop_token stop);
     void cache_put(std::uint64_t id, std::shared_ptr<const Bytes> data);
-    Result<Bytes> rebuild(std::uint64_t id, std::stop_token stop);
+    Result<Bytes> rebuild(std::uint64_t id, const std::stop_token& stop);
 
     fs::InputFile file_;
     Header header_;

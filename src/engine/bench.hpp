@@ -135,7 +135,7 @@ struct ExtractionComparison {
 };
 ExtractionComparison compare_extraction(std::span<const std::filesystem::path> inputs,
                                         const std::filesystem::path& dest, std::uint64_t expected_files,
-                                        std::stop_token stop = {});
+                                        const std::stop_token& stop = {});
 
 // One row per candidate with the measured columns (benchmark CSV export).
 std::string bench_report_csv(const BenchReport& r);
