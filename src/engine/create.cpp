@@ -1147,6 +1147,13 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                 break;
             }
             const ByteSpan part = ByteSpan(buf).first(got);
+            if (off + got < before.size) {
+                PACKER_TRY_ASSIGN(const bool ok, stamp_unchanged());
+                if (!ok) {
+                    changed = true;
+                    break;
+                }
+            }
             if (!begun)
                 begin(part);
             h.update(part);
@@ -1156,18 +1163,11 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                 PACKER_TRY_STATUS(b.append(part));
             off += got;
             pr.done_bytes += got;
-            if (off < before.size) {
-                PACKER_TRY_ASSIGN(const bool ok, stamp_unchanged());
-                if (!ok) {
-                    changed = true;
-                    break;
-                }
-            }
         }
-        if (!begun)
+        if (!begun && !changed)
             begin({});
         std::vector<ChunkRange> ranges;
-        if (!tf && !sim) {
+        if (begun && !tf && !sim) {
             PACKER_TRY_ASSIGN(ranges, b.end_stream());
         }
         PACKER_TRY_ASSIGN(const bool same, unchanged());

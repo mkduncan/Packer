@@ -1827,7 +1827,7 @@ TEST(ConformanceEngine, EncoderMemoryBudgetAccountsCodecWorkingSetsAndCapsConcur
     for (int i = 0; i < 6; ++i)
         write_file(t / "in" / ("chunk" + std::to_string(i) + ".txt"), make_text(1u << 20, 400 + i));
 
-    auto run_with_threads = [&](unsigned threads, const stdfs::path& out_path) {
+    auto run_with_threads = [&](unsigned threads, const stdfs::path& out_path, bool check_peak) {
         CreateOptions co;
         co.inputs = {t / "in"};
         co.output = out_path;
@@ -1836,13 +1836,37 @@ TEST(ConformanceEngine, EncoderMemoryBudgetAccountsCodecWorkingSetsAndCapsConcur
         co.overwrite = true;
         co.threads = threads;
         Progress pr;
+        std::atomic<bool> sampling{check_peak};
+        std::uint64_t peak_mem = 0;
+        std::jthread sampler;
+        if (check_peak) {
+            sampler = std::jthread([&] {
+                while (sampling.load(std::memory_order_relaxed)) {
+                    const std::uint64_t cur = pr.memory_in_use.load(std::memory_order_relaxed);
+                    if (cur > peak_mem)
+                        peak_mem = cur;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            });
+        }
         auto cr = create_archive(co, pr);
+        sampling.store(false, std::memory_order_relaxed);
+        if (sampler.joinable())
+            sampler.join();
+        const std::uint64_t final_mem = pr.memory_in_use.load();
+        if (final_mem > peak_mem)
+            peak_mem = final_mem;
         EXPECT_TRUE(cr) << (cr ? "" : cr.error().message);
         if (cr) {
             EXPECT_GE(cr->blocks, 2u);
             EXPECT_GT(pr.output_bytes.load(), 0u);
         }
-        EXPECT_EQ(pr.memory_in_use.load(), 0u);
+        if (check_peak) {
+            EXPECT_GT(peak_mem, 0u);
+            EXPECT_LE(peak_mem,
+                      (64ull << 20) + estimate_block_encode_memory(opt_cfg, normal_hint, 1ull << 20));
+        }
+        EXPECT_EQ(final_mem, 0u);
         Progress vp;
         auto vr = verify_archive(out_path, {}, vp);
         EXPECT_TRUE(vr && vr->ok());
@@ -1850,8 +1874,8 @@ TEST(ConformanceEngine, EncoderMemoryBudgetAccountsCodecWorkingSetsAndCapsConcur
 
     const stdfs::path out1 = t / "t1.pkra";
     const stdfs::path out4 = t / "t4.pkra";
-    run_with_threads(1, out1);
-    run_with_threads(4, out4);
+    run_with_threads(1, out1, false);
+    run_with_threads(4, out4, true);
     EXPECT_EQ(read_file(out1), read_file(out4))
         << "memory-bounded concurrency capping must preserve bit-exact determinism";
 

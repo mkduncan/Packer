@@ -557,6 +557,10 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
         out->discard();
         return fail(it, "decoded content does not match the recorded digest; output removed", true);
     }
+    if (stop_.stop_requested()) {
+        out->discard();
+        return false;
+    }
     const auto commit_start = std::chrono::steady_clock::now();
     // Write alternate data streams onto the temporary file before committing
     // so a killed run never exposes a final file missing its streams.
