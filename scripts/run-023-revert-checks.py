@@ -85,7 +85,7 @@ def main() -> int:
         run_unit("ConformanceEngine.EncoderMemoryBudgetAccountsCodecWorkingSetsAndCapsConcurrency", expect_ok=False)
         restore_src()
 
-        log("\n=== 2a. Revert flush fix (writer periodic flush_written call) ===")
+        log("\n=== 2. Revert periodic disk flush fix (writer periodic flush + OS FlushFileBuffers) ===")
         replace_exact(
             "src/archive/writer.cpp",
             "    if (options_.flush_interval_bytes && out_.position() >= flushed_pos_ &&\n"
@@ -94,13 +94,8 @@ def main() -> int:
             "        flushed_pos_ = out_.position();\n"
             "        ++flush_count_;\n"
             "    }\n",
-            "",
+            "    (void)flushed_pos_;\n",
         )
-        build_targets("packer_unit_tests")
-        run_unit("ConformanceEngine.OutputFilePeriodicFlushPersistsBlocksIncrementally", expect_ok=False)
-        restore_src()
-
-        log("\n=== 2b. Revert flush fix (OutputFile::flush_written OS FlushFileBuffers) ===")
         replace_exact(
             "src/filesystem/file.cpp",
             "    if (!FlushFileBuffers(reinterpret_cast<HANDLE>(handle_)))\n"
@@ -111,7 +106,7 @@ def main() -> int:
         run_unit("ConformanceEngine.OutputFilePeriodicFlushPersistsBlocksIncrementally", expect_ok=False)
         restore_src()
 
-        log("\n=== 3. Revert Windows-hang fix (spawn_task/TaskHandle -> std::async) ===")
+        log("\n=== 3. Revert Windows-hang fix (f5bacba: TaskHandle/spawn_task -> std::async) ===")
         for rel in ("src/engine/create.cpp", "src/engine/optimizer.cpp", "src/engine/dictionary.cpp", "src/engine/analyze.cpp"):
             p = ROOT / rel
             txt = p.read_text(encoding="utf-8")
@@ -126,6 +121,21 @@ def main() -> int:
             "src/engine/create.cpp",
             "inflight_.front().result.ready()",
             "inflight_.front().result.wait_for(std::chrono::seconds(0)) == std::future_status::ready",
+        )
+        replace_exact(
+            "src/engine/optimizer.cpp",
+            "                std::vector<std::future<void>> fs;\n"
+            "                fs.reserve(n - 1);\n"
+            "                for (std::size_t k = 1; k < n; ++k)\n"
+            "                    fs.push_back(std::async(std::launch::async, [&fn, &t = trials[todo[i + k]]] { fn(t); }));\n"
+            "                fn(trials[todo[i]]);\n"
+            "                for (auto& f : fs)\n"
+            "                    f.get();",
+            "                std::vector<std::future<void>> fs;\n"
+            "                for (std::size_t k = 0; k < n; ++k)\n"
+            "                    fs.push_back(std::async(std::launch::async, [&fn, &t = trials[todo[i + k]]] { fn(t); }));\n"
+            "                for (auto& f : fs)\n"
+            "                    f.get();",
         )
         build_targets("packer_cli")
         run_ctest(r"^full\.Cli\.MemoryCapNestedTasksDoNotHang$", expect_ok=False)

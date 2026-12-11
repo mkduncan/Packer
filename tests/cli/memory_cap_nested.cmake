@@ -36,22 +36,23 @@ endfunction()
 execute_process(COMMAND "${TOOL}" remove "${WORK}")
 file(MAKE_DIRECTORY "${WORK}/in")
 
-# Generate 16 x 512 KiB distinct compressible files (8 MiB total across
-# multiple 1 MiB solid blocks) without invoking external tools.
-set(seed_unit "0123456789abcdef_packer_nested_task_memory_cap_guard_block_line\n")
-string(REPEAT "${seed_unit}" 1024 seed_64k)
-string(REPEAT "${seed_64k}" 8 body_512k)
-foreach(idx RANGE 0 15)
-  file(WRITE "${WORK}/in/part_${idx}.txt" "header-index-${idx}\n${body_512k}")
+# Generate 12 x 1 MiB distinct compressible files (12 MiB total across
+# 12 solid blocks with deduplication disabled) without invoking external tools.
+foreach(idx RANGE 0 11)
+  set(line "file_${idx}_0123456789abcdef_packer_nested_task_memory_cap_guard_block_line\n")
+  string(REPEAT "${line}" 1024 chunk_74k)
+  string(REPEAT "${chunk_74k}" 14 body_1m)
+  file(WRITE "${WORK}/in/part_${idx}.txt" "${body_1m}")
 endforeach()
 
-foreach(mib 128 96 64 48 36)
-  capped(rc "0;1;5" 45 ${mib}
+foreach(mib 160 128 96 64 48 36 24)
+  capped(rc "0;1;5" 60 ${mib}
          "${PACKER}" create "${WORK}/c${mib}.pkra" "${WORK}/in"
-         --profile Balanced --threads 12
+         --profile Balanced --threads 16
          --set solid.block_mib=1
+         --set deduplication.enabled=false
          --set optimization.max_concurrent_candidates=4
-         --set resources.max_memory_mib=512
+         --set resources.max_memory_mib=2048
          --quiet)
   if(rc LESS 2)
     run(0 "${PACKER}" extract "${WORK}/c${mib}.pkra" --output "${WORK}/xc${mib}" --quiet)
