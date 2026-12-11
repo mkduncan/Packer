@@ -8,6 +8,7 @@ Usage:
     python scripts/check-docs-counts.py --packer build/win-release/src/packer.exe --build-dir build/win-release --run-selftest --check
 """
 import argparse
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import re
 import subprocess
@@ -802,26 +803,33 @@ def check_docs(root: Path, derived: dict, packer_path: Path | None) -> list[str]
         require("README.md", st_phrase, f"selftest result ({st_phrase})")
         require("docs/feature-coverage-matrix.md", st_phrase, f"selftest result ({st_phrase})")
 
-    # 6. Coverage figures synced from docs/reports/coverage.md
+    # 6. Coverage figures synced from docs/reports/coverage.md (quoted to one decimal place)
+    def fmt1(pct: str) -> str:
+        return str(Decimal(pct).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+    line_1 = fmt1(cov["line_pct"])
+    fn_1 = fmt1(cov["function_pct"])
+    reg_1 = fmt1(cov["region_pct"])
+    br_1 = fmt1(cov["branch_pct"])
     cov_lines = f"{cov['total_lines']:,}"
     require(
         "README.md",
-        rf"{re.escape(cov['line_pct'])}% line coverage, {re.escape(cov['function_pct'])}% function coverage, "
-        rf"{re.escape(cov['region_pct'])}% region coverage, and {re.escape(cov['branch_pct'])}% branch coverage "
+        rf"{re.escape(line_1)}% line coverage, {re.escape(fn_1)}% function coverage, "
+        rf"{re.escape(reg_1)}% region coverage, and {re.escape(br_1)}% branch coverage "
         rf"across `{re.escape(cov_lines)}` lines in `src/`"
         + (rf" \({cov['tests']} tests" if cov["tests"] is not None else ""),
         "README.md coverage figures matching docs/reports/coverage.md",
     )
     require(
         "docs/reports/security-assessment.md",
-        rf"{re.escape(cov['line_pct'])}% of lines, {re.escape(cov['function_pct'])}% of functions, "
-        rf"{re.escape(cov['region_pct'])}% of regions, {re.escape(cov['branch_pct'])}% of branches",
+        rf"{re.escape(line_1)}% of lines, {re.escape(fn_1)}% of functions, "
+        rf"{re.escape(reg_1)}% of regions, {re.escape(br_1)}% of branches",
         "security-assessment.md coverage figures matching docs/reports/coverage.md",
     )
     require(
         "docs/feature-coverage-matrix.md",
-        rf"`{re.escape(cov['line_pct'])}%` of lines, `{re.escape(cov['function_pct'])}%` of functions, "
-        rf"`{re.escape(cov['region_pct'])}%` of regions, `{re.escape(cov['branch_pct'])}%` of branches",
+        rf"`{re.escape(line_1)}%` of lines, `{re.escape(fn_1)}%` of functions, "
+        rf"`{re.escape(reg_1)}%` of regions, `{re.escape(br_1)}%` of branches",
         "feature-coverage-matrix.md coverage figures matching docs/reports/coverage.md",
     )
 

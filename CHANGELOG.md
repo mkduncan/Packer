@@ -46,13 +46,22 @@ the archive format is versioned independently (docs/format/).
     `implemented`), expanding the `win-release` suite from `710` to `731` tests
     (`631` `fast` + `101` `full`), `linux-gui`/`linux-clang` to `723`,
     `linux-asan-ubsan`/`linux-tsan` to `722`, `linux-static-core`/`linux-musl-static`
-    to `678`, `macos` to `677`, and lifting `win-coverage` to `88.06%` lines across
-    `40,682` lines (`94.80%` functions, `86.57%` regions, `75.11%` branches).
+    to `678`, `macos` to `677`, and adding GUI test coverage (`fast.Gui.SoftwareRendererFallback`,
+    `fast.Gui.InvalidOptionExits2`, `fast.GuiModel.SystemFontDiscoveryCandidatesForLinuxMacosAndWindows`,
+    `fast.GuiModel.QueuedJobStateLifecyclePauseFailureAndHistoryRestoration`,
+    `fast.GuiModel.TransformCategoriesAndInputWorkflowSweep`, and expanded
+    `fast.Gui.OffscreenSmoke` stages 18–24). On the tagged `0.2.3` commit
+    `090c3f1` (release workflow run `48620130144`), `win-coverage` reached
+    `88.0%` lines across `40,737` lines (`94.8%` functions, `86.6%` regions,
+    `75.1%` branches; the `metrics-win-release.json` release asset carries earlier
+    `be9a4ba` figures), `ci / macos` passed on re-run after one test failure
+    (`full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles`), and no fuzz campaign
+    ran on `0.2.3`.
   - Updated `docs/VERIFICATION.md` with clean-tree `v0.2.2` release/digest/provenance
     audits (`48495430986`) and PR #2 / `main` CI verification (`48529419041`,
     `48544834043`).
 
-## [0.2.2] - 2026-12-09
+## [0.2.2] - 2026-12-10
 
 ### Added
 - `linux-musl-static` (`-static-pie`, Full RELRO, NX, 4 MiB thread stack, zero
@@ -62,15 +71,16 @@ the archive format is versioned independently (docs/format/).
   GCC 14 & Clang 19, `alpine:3.21` musl GCC 14.2.0).
 - Gating `macos` CI job (`macos-15` ARM64, Apple Clang, CLI/engine `macos-release`,
   660/660 tests + `scripts/verify-static.sh`) and `clang-tidy` CI job
-  (`clang-tidy-19` over `src/`, 0 warnings).
+  (`clang-tidy-19` over `src/` excluding `src/gui`, non-gating, reporting 147 warnings).
 - Three additional libFuzzer + ASan targets (`extract`, `cli`, `gui_files`,
   bringing the total to 9 targets), libFuzzer dictionaries, corpus persistence
   with `-merge=1` in `scripts/fuzz.ps1` and `.github/workflows/fuzz.yml`, and
-  verified 9-target × 300 s campaigns on both Windows and Linux (26,983,774
-  total executions, 0 crashes/hangs/timeouts).
+  verified 9-target × 300 s campaigns on both Windows and Linux (`26,983,774`
+  total executions in run `48216439132` on `3c099d8`, re-verified on `v0.2.2`
+  `d7af329` in run `48486425265`, 0 crashes/hangs/timeouts).
 - Permanent compatibility and method-coverage reference archives:
   - `tests/reference-archives/compat-regressions/` (6 archives written by
-    released `0.1.0`, `0.2.0`, and `0.2.1` binaries), and
+    a build of the `0.1.0` commit (`2e66478`) and released `0.2.0` and `0.2.1` binaries), and
   - `tests/reference-archives/format-1.1b/` (69 archives, 251 items, covering
     all 49/49 compiled methods plus `encrypted-multisegment.pkra` across 2
     XChaCha20-Poly1305 AEAD segments), bringing the permanent reference corpus to
@@ -116,8 +126,9 @@ the archive format is versioned independently (docs/format/).
 - Non-deterministic archive UUIDs now use `libsodium`'s `randombytes_buf`.
 - Consolidated duplicate `TempDir` helpers across unit tests into
   `tests/unit/test_support.hpp`, regenerated `docs/formats.md` via
-  `scripts/formats-doc.py`, and refreshed coverage (`87.51%` line, `94.61%`
-  function, `86.16%` region, `74.55%` branch across `40,177` lines in `src/`),
+  `scripts/formats-doc.py`, and refreshed coverage on `v0.2.2` (`d7af329`,
+  run `48486422724`: `87.5%` line, `94.6%` function, `86.2%` region, `74.5%`
+  branch across `40,177` lines in `src/`),
   security assessment, format, method, optimizer, profile, CLI, threat-model,
   and known-limitations documentation (including permanent `L-NNN` tombstones
   and `L-036`/`L-037`/`L-038`).
