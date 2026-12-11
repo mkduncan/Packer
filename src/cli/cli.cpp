@@ -154,14 +154,14 @@ public:
         }
         struct sigaction sa{};
         sa.sa_handler = on_signal;
-        sigemptyset(&sa.sa_mask);
+        (void)sigemptyset(&sa.sa_mask);
         sa.sa_flags = SA_RESTART;
         (void)::sigaction(SIGINT, &sa, nullptr);
         (void)::sigaction(SIGTERM, &sa, nullptr);
         if (use_pipes_) {
             const int sig_rd = sig_pipe_[0];
             const int wake_rd = wake_pipe_[0];
-            watch_ = std::jthread([sig_rd, wake_rd](std::stop_token) {
+            watch_ = std::jthread([sig_rd, wake_rd]() {
                 struct pollfd fds[2]{};
                 fds[0].fd = sig_rd;
                 fds[0].events = POLLIN;
@@ -183,7 +183,7 @@ public:
                 }
             });
         } else {
-            watch_ = std::jthread([](std::stop_token st) {
+            watch_ = std::jthread([](const std::stop_token& st) {
                 while (!st.stop_requested()) {
                     if (g_signalled.load(std::memory_order_relaxed)) {
                         interrupt_source().request_stop();
@@ -197,7 +197,7 @@ public:
     ~InterruptGuard() {
         struct sigaction dfl{};
         dfl.sa_handler = SIG_DFL;
-        sigemptyset(&dfl.sa_mask);
+        (void)sigemptyset(&dfl.sa_mask);
         (void)::sigaction(SIGINT, &dfl, nullptr);
         (void)::sigaction(SIGTERM, &dfl, nullptr);
         g_sig_pipe_write = -1;
@@ -219,7 +219,7 @@ private:
     void close_pipes() noexcept {
         for (int* p : {&sig_pipe_[0], &sig_pipe_[1], &wake_pipe_[0], &wake_pipe_[1]}) {
             if (*p >= 0) {
-                ::close(*p);
+                (void)::close(*p);
                 *p = -1;
             }
         }

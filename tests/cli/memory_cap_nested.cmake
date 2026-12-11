@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.28)
 # Tight-memory nested task concurrency under Job Object / RLIMIT_AS caps:
-# exercises high thread fan-out (`--threads 12`) with 1 MiB solid blocks and
+# exercises high thread fan-out (`--threads 16`) with 1 MiB solid blocks and
 # concurrent candidates (`max_concurrent_candidates=4`) so any ThreadPool
-# starvation deadlock or hang fails within 45 s rather than stalling.
+# starvation deadlock or hang fails within 60 s rather than stalling.
 # -DPACKER=<packer> -DTOOL=<packer_testtool> -DWORK=<scratch directory>
 function(run expect)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
