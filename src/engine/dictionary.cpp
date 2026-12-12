@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 #include <zdict.h>
+#include <zstd.h>
+#include <zstd_errors.h>
 
 namespace packer::engine {
 namespace {
@@ -125,9 +127,12 @@ Result<Bytes> train_dictionary(ByteSpan data, std::span<const std::size_t> sampl
         p.zParams = z;
         r = ZDICT_trainFromBuffer_fastCover(dict.data(), dict.size(), data.data(), samples.data(), n, p);
     }
-    if (ZDICT_isError(r))
-        return make_error(ErrorCode::invalid_argument,
-                          std::string("dictionary training: ") + ZDICT_getErrorName(r));
+    if (ZDICT_isError(r)) {
+        const ErrorCode code = ZSTD_getErrorCode(r) == ZSTD_error_memory_allocation
+                                   ? ErrorCode::out_of_memory
+                                   : ErrorCode::invalid_argument;
+        return make_error(code, std::string("dictionary training: ") + ZDICT_getErrorName(r));
+    }
     dict.resize(r);
     const std::size_t header = ZDICT_getDictHeaderSize(dict.data(), dict.size());
     if (ZDICT_isError(header) || header >= dict.size())

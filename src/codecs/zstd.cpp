@@ -12,6 +12,7 @@
 #include <bit>
 #include <memory>
 #include <zstd.h> // ZSTD_STATIC_LINKING_ONLY comes from the build (ZSTD_getCParams)
+#include <zstd_errors.h>
 
 namespace packer::codecs {
 namespace {
@@ -109,7 +110,9 @@ public:
         Bytes out(ZSTD_compressBound(in.size()));
         const std::size_t n = ZSTD_compress2(c.get(), out.data(), out.size(), in.data(), in.size());
         if (ZSTD_isError(n))
-            return make_error(ErrorCode::internal, "zstd: " + zerr(n));
+            return make_error(ZSTD_getErrorCode(n) == ZSTD_error_memory_allocation ? ErrorCode::out_of_memory
+                                                                                   : ErrorCode::internal,
+                              "zstd: " + zerr(n));
         out.resize(n);
         return out;
     }

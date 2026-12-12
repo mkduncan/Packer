@@ -279,6 +279,17 @@ if(PACKER_SANITIZER MATCHES "address|thread")
   # the test runs in every other configuration.
   set_tests_properties(full.Cli.MemoryCapEndsWithADocumentedExitCode PROPERTIES DISABLED TRUE)
 endif()
+add_test(NAME full.Cli.MemoryCapNestedTasksDoNotHang
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/memory-cap-nested"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/memory_cap_nested.cmake")
+set_tests_properties(full.Cli.MemoryCapNestedTasksDoNotHang PROPERTIES LABELS full RUN_SERIAL TRUE TIMEOUT 300)
+if(PACKER_SANITIZER MATCHES "address|thread")
+  # AddressSanitizer and ThreadSanitizer shadow memory and quarantine do not fit
+  # the caps, and their own out-of-memory exit (1) cannot be told from Packer's;
+  # the test runs in every other configuration.
+  set_tests_properties(full.Cli.MemoryCapNestedTasksDoNotHang PROPERTIES DISABLED TRUE)
+endif()
 add_test(NAME fast.Compat.ReferenceArchivesRestoreBitExactly
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
           "-DREF=${PROJECT_SOURCE_DIR}/tests/reference-archives" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/reference-archives"

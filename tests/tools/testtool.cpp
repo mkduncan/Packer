@@ -1289,7 +1289,7 @@ std::wstring command_line(const std::vector<std::string>& cmd) {
 // Runs the program with its committed memory limited to <mib> MiB (a Job
 // Object; POSIX: RLIMIT_AS) and exits with its exit code; a crash shows as
 // its exception or signal code.
-int cmd_memcap(std::uint64_t mib, const std::vector<std::string>& cmd) {
+int cmd_memcap(std::uint64_t mib, std::uint64_t timeout_sec, const std::vector<std::string>& cmd) {
 #if defined(_WIN32)
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
@@ -1310,9 +1310,12 @@ int cmd_memcap(std::uint64_t mib, const std::vector<std::string>& cmd) {
         die("cannot assign the process to the job object");
     }
     ResumeThread(pi.hThread);
-    if (WaitForSingleObject(pi.hProcess, 600000) != WAIT_OBJECT_0) {
+    const std::uint64_t ms64 = timeout_sec * 1000ull;
+    const DWORD wait_ms =
+        ms64 >= static_cast<std::uint64_t>(INFINITE) ? (INFINITE - 1u) : static_cast<DWORD>(ms64);
+    if (WaitForSingleObject(pi.hProcess, wait_ms) != WAIT_OBJECT_0) {
         TerminateProcess(pi.hProcess, 99);
-        die("the program did not end within 600 s");
+        die("the program did not end within " + std::to_string(timeout_sec) + " s");
     }
     DWORD code = 0;
     GetExitCodeProcess(pi.hProcess, &code);
@@ -1345,11 +1348,47 @@ int cmd_memcap(std::uint64_t mib, const std::vector<std::string>& cmd) {
         _exit(127);
     }
     int status = 0;
-    waitpid(pid, &status, 0);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_sec);
+    for (;;) {
+        const pid_t w = waitpid(pid, &status, WNOHANG);
+        if (w == pid)
+            break;
+        if (w < 0)
+            die("waitpid failed");
+        if (std::chrono::steady_clock::now() >= deadline) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
+            die("the program did not end within " + std::to_string(timeout_sec) + " s");
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
     std::printf("memory cap %llu MiB: exit %d\n", static_cast<unsigned long long>(mib), code);
     return code;
 #endif
+}
+
+// Fast early-return probe used during interrupt polling: stops at the first
+// temporary file and tolerates transient ENOENT while the target renames files.
+bool has_temp_file(const stdfs::path& dir, bool include_selftest = false) {
+    if (!stdfs::exists(dir))
+        return false;
+#if defined(_WIN32)
+    const stdfs::path root = L(dir);
+#else
+    const stdfs::path& root = dir;
+#endif
+    std::error_code ec;
+    for (auto it =
+             stdfs::recursive_directory_iterator(root, stdfs::directory_options::skip_permission_denied, ec);
+         !ec && it != stdfs::recursive_directory_iterator(); it.increment(ec)) {
+        const auto name = it->path().filename().native();
+        const bool is_tmp = name.find(stdfs::path(".packer-tmp").native()) != stdfs::path::string_type::npos;
+        const bool is_st = include_selftest && name.starts_with(stdfs::path("packer-selftest-").native());
+        if (is_tmp || is_st)
+            return true;
+    }
+    return false;
 }
 
 // The temporary files under <dir> ("*.packer-tmp").
@@ -1398,7 +1437,7 @@ int cmd_interrupt(const stdfs::path& dir, const std::vector<std::string>& cmd,
     const auto start = clock::now();
     const auto deadline = start + std::chrono::seconds(300);
     auto should_interrupt = [&] {
-        if (!temp_files().empty())
+        if (has_temp_file(dir, include_selftest))
             return true;
         return fallback_delay && (clock::now() - start) >= *fallback_delay;
     };
@@ -1469,7 +1508,7 @@ int cmd_interrupt(const stdfs::path& dir, const std::vector<std::string>& cmd,
             waitpid(pid, &status, 0);
             die("the program did not end within 300 s");
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        std::this_thread::sleep_for(std::chrono::microseconds(500));
     }
     code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 #endif
@@ -1604,13 +1643,29 @@ int main(int argc, char** argv) {
     if (args.size() == 3 && args[1] == "huge")
         return cmd_huge(path(args[2])), 0;
     if (args.size() >= 4 && args[1] == "memcap") {
+        std::size_t idx = 2;
+        std::uint64_t timeout_sec = 600;
+        if (idx + 2 < args.size() && args[idx] == "--timeout") {
+            try {
+                timeout_sec = std::stoull(args[idx + 1]);
+            } catch (const std::exception&) {
+                die("memcap --timeout needs seconds");
+            }
+            if (timeout_sec == 0)
+                die("memcap --timeout needs >= 1 second");
+            idx += 2;
+        }
+        if (idx + 1 >= args.size())
+            die("memcap needs a size in MiB and a command");
         std::uint64_t mib = 0;
         try {
-            mib = std::stoull(args[2]);
+            mib = std::stoull(args[idx]);
         } catch (const std::exception&) {
             die("memcap needs a size in MiB");
         }
-        return cmd_memcap(mib, std::vector<std::string>(args.begin() + 3, args.end()));
+        return cmd_memcap(
+            mib, timeout_sec,
+            std::vector<std::string>(args.begin() + static_cast<std::ptrdiff_t>(idx + 1), args.end()));
     }
     if (args.size() >= 4 && args[1] == "interrupt")
         return cmd_interrupt(stdfs::absolute(path(args[2])),

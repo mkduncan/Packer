@@ -655,7 +655,12 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
             lens.back() += tbytes->size() % 4096;
             auto dict =
                 train_dictionary(*tbytes, lens, cfg.dictionary_size, cfg.dictionary_effort, key == "text");
-            if (!dict || dict->empty())
+            if (!dict) {
+                if (dict.error().code == ErrorCode::out_of_memory)
+                    return std::unexpected(dict.error());
+                continue;
+            }
+            if (dict->empty())
                 continue;
             const std::uint64_t probe_len =
                 std::min<std::uint64_t>(L.bytes - bs, std::min<std::uint64_t>(bs, 2u << 20));
