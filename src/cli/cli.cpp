@@ -48,7 +48,10 @@
 #define PACKER_ISATTY(f) _isatty(_fileno(f))
 #else
 #include <atomic>
+#include <cerrno>
 #include <csignal>
+#include <fcntl.h>
+#include <poll.h>
 #include <unistd.h>
 #define PACKER_ISATTY(f) isatty(fileno(f))
 #endif
@@ -108,37 +111,123 @@ public:
 };
 #else
 std::atomic<bool> g_signalled{false};
+volatile sig_atomic_t g_sig_pipe_write = -1;
 extern "C" void on_signal(int) {
-    g_signalled.store(true);
+    const int saved_errno = errno;
+    g_signalled.store(true, std::memory_order_relaxed);
+    const int fd = static_cast<int>(g_sig_pipe_write);
+    if (fd >= 0) {
+        const char b = 1;
+        const auto ignored = ::write(fd, &b, 1);
+        (void)ignored;
+    }
+    errno = saved_errno;
 }
 
-// A signal handler may only set the flag; a thread turns it into the stop
-// request.
+// A signal handler may only set the flag and write to a non-blocking pipe;
+// a dedicated watcher thread wakes immediately via poll() and requests stop.
 class InterruptGuard {
 public:
     InterruptGuard() {
-        std::signal(SIGINT, on_signal);
-        std::signal(SIGTERM, on_signal);
-        watch_ = std::jthread([](std::stop_token st) {
-            while (!st.stop_requested()) {
-                if (g_signalled.load()) {
-                    interrupt_source().request_stop();
-                    return;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        g_signalled.store(false, std::memory_order_relaxed);
+        auto make_pipe = [](int fds[2]) -> bool {
+            if (::pipe(fds) != 0) {
+                fds[0] = -1;
+                fds[1] = -1;
+                return false;
             }
-        });
+            for (int i = 0; i < 2; ++i) {
+                const int fl = ::fcntl(fds[i], F_GETFD);
+                if (fl >= 0)
+                    (void)::fcntl(fds[i], F_SETFD, fl | FD_CLOEXEC);
+                const int st = ::fcntl(fds[i], F_GETFL);
+                if (st >= 0)
+                    (void)::fcntl(fds[i], F_SETFL, st | O_NONBLOCK);
+            }
+            return true;
+        };
+        use_pipes_ = make_pipe(sig_pipe_) && make_pipe(wake_pipe_);
+        if (use_pipes_) {
+            g_sig_pipe_write = sig_pipe_[1];
+        } else {
+            close_pipes();
+        }
+        struct sigaction sa{};
+        sa.sa_handler = on_signal;
+        (void)sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESTART;
+        (void)::sigaction(SIGINT, &sa, nullptr);
+        (void)::sigaction(SIGTERM, &sa, nullptr);
+        if (use_pipes_) {
+            const int sig_rd = sig_pipe_[0];
+            const int wake_rd = wake_pipe_[0];
+            watch_ = std::jthread([sig_rd, wake_rd]() {
+                struct pollfd fds[2]{};
+                fds[0].fd = sig_rd;
+                fds[0].events = POLLIN;
+                fds[1].fd = wake_rd;
+                fds[1].events = POLLIN;
+                for (;;) {
+                    const int rc = ::poll(fds, 2, -1);
+                    if (rc < 0) {
+                        if (errno == EINTR)
+                            continue;
+                        return;
+                    }
+                    if (fds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
+                        interrupt_source().request_stop();
+                        return;
+                    }
+                    if (fds[1].revents & (POLLIN | POLLHUP | POLLERR))
+                        return;
+                }
+            });
+        } else {
+            watch_ = std::jthread([](const std::stop_token& st) {
+                while (!st.stop_requested()) {
+                    if (g_signalled.load(std::memory_order_relaxed)) {
+                        interrupt_source().request_stop();
+                        return;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            });
+        }
     }
     ~InterruptGuard() {
-        watch_.request_stop();
-        watch_.join();
-        std::signal(SIGINT, SIG_DFL);
-        std::signal(SIGTERM, SIG_DFL);
+        struct sigaction dfl{};
+        dfl.sa_handler = SIG_DFL;
+        (void)sigemptyset(&dfl.sa_mask);
+        (void)::sigaction(SIGINT, &dfl, nullptr);
+        (void)::sigaction(SIGTERM, &dfl, nullptr);
+        g_sig_pipe_write = -1;
+        if (use_pipes_ && wake_pipe_[1] >= 0) {
+            const char b = 1;
+            const auto ignored = ::write(wake_pipe_[1], &b, 1);
+            (void)ignored;
+        } else {
+            watch_.request_stop();
+        }
+        if (watch_.joinable())
+            watch_.join();
+        close_pipes();
     }
     InterruptGuard(const InterruptGuard&) = delete;
     InterruptGuard& operator=(const InterruptGuard&) = delete;
 
 private:
+    void close_pipes() noexcept {
+        for (int* p : {&sig_pipe_[0], &sig_pipe_[1], &wake_pipe_[0], &wake_pipe_[1]}) {
+            if (*p >= 0) {
+                (void)::close(*p);
+                *p = -1;
+            }
+        }
+    }
+
+    int sig_pipe_[2]{-1, -1};
+    int wake_pipe_[2]{-1, -1};
+    bool use_pipes_ = false;
     std::jthread watch_;
 };
 #endif

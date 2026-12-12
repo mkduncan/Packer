@@ -970,13 +970,11 @@ TEST(Engine, AFileThatKeepsChangingIsReportedOrArchivedConsistently) {
     std::latch started(1);
     std::thread writer([&] {
         std::ofstream f(t / "in/growing.bin", std::ios::binary | std::ios::app);
-        std::string chunk(4096, '\0');
         std::uint32_t n = 0;
         started.count_down();
-        while (!done.load(std::memory_order_relaxed)) {
-            for (auto& ch : chunk)
-                ch = static_cast<char>(++n % 255 + 1);
-            f.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+        while (!done.load(std::memory_order_relaxed) && f) {
+            const char b = static_cast<char>(++n % 255 + 1);
+            f.write(&b, 1);
             f.flush();
             std::this_thread::yield();
         }
