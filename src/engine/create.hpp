@@ -92,7 +92,7 @@ struct CreateReport {
 };
 
 Result<CreateReport> create_archive(const CreateOptions& options, Progress& progress,
-                                    std::stop_token stop = {});
+                                    const std::stop_token& stop = {});
 
 // Effective worker count for a profile (resources.max_threads, 0 = hardware).
 unsigned effective_threads(const config::Profile& p, unsigned requested) noexcept;

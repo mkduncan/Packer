@@ -191,7 +191,7 @@ public:
             ctx.max_expansion ? std::min<std::uint64_t>(ctx.max_expansion, input.size()) : input.size();
         Bytes jxl;
         jxl.reserve(input.size());
-        std::array<std::uint8_t, 65536> buf;
+        std::array<std::uint8_t, 65536> buf{};
         for (;;) {
             if (ctx.stop.stop_requested())
                 return make_error(ErrorCode::cancelled, "cancelled");
@@ -223,7 +223,9 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "jpeg-jxl: " + what); };
+        auto corrupt = [](const std::string& what) {
+            return make_error(ErrorCode::corrupt, "jpeg-jxl: " + what);
+        };
         if (parts.size() != 1)
             return corrupt("expected 1 part");
         if (!params.empty())

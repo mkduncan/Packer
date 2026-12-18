@@ -71,7 +71,7 @@ using ScanProgress = std::function<void(std::uint64_t entries, std::uint64_t byt
 // component. Fails only for unusable roots; problems with individual items
 // are reported as issues.
 Result<ScanResult> scan(std::span<const std::filesystem::path> roots, const ScanOptions& options,
-                        std::stop_token stop = {}, const ScanProgress& progress = {});
+                        const std::stop_token& stop = {}, const ScanProgress& progress = {});
 
 // Case-insensitive glob ('*', '?') used for exclusions and selections.
 bool glob_match(std::string_view pattern, std::string_view name) noexcept;

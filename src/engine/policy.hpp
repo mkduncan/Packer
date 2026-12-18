@@ -39,8 +39,8 @@ struct Policy {
     // Every matching rule in evaluation order; `shadowed_by` names the rule
     // that decided its aspect first.
     struct Match {
-        std::size_t rule;
-        RuleAspect aspect;
+        std::size_t rule = 0;
+        RuleAspect aspect = RuleAspect::inclusion;
         std::optional<std::size_t> shadowed_by;
     };
     std::vector<Match> matches;

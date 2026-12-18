@@ -439,9 +439,14 @@ std::optional<ContainerLayout> cpio_layout(ByteSpan in) {
         const ByteSpan h = in.subspan(static_cast<std::size_t>(pos), 110);
         if (!cpio_header_ok(h))
             break;
-        const std::uint32_t mode = *cpio_hex8(h.subspan(14, 8));
-        const std::uint32_t filesize = *cpio_hex8(h.subspan(54, 8));
-        const std::uint32_t namesize = *cpio_hex8(h.subspan(94, 8));
+        const auto mode_opt = cpio_hex8(h.subspan(14, 8));
+        const auto filesize_opt = cpio_hex8(h.subspan(54, 8));
+        const auto namesize_opt = cpio_hex8(h.subspan(94, 8));
+        if (!mode_opt || !filesize_opt || !namesize_opt)
+            break;
+        const std::uint32_t mode = *mode_opt;
+        const std::uint32_t filesize = *filesize_opt;
+        const std::uint32_t namesize = *namesize_opt;
         if (namesize == 0 || namesize > 4096 || namesize > in.size() - pos - 110)
             break;
         if (in[static_cast<std::size_t>(pos + 110 + namesize - 1)] != 0)
@@ -757,7 +762,7 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) {
+        auto corrupt = [](const std::string& what) {
             return make_error(ErrorCode::corrupt, "container-split: " + what);
         };
         Reader r(params, "container-split parameters");

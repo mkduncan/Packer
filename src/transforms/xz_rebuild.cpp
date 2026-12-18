@@ -161,7 +161,7 @@ std::optional<Unpacked> decompress_one(ByteSpan in, std::uint64_t max_out, std::
         return std::nullopt;
     Unpacked r;
     r.check = in[7] & 0x0F;
-    std::array<std::uint8_t, kChunk> buf;
+    std::array<std::uint8_t, kChunk> buf{};
     std::size_t fed = 0;
     lzma_ret ret = LZMA_OK;
     for (;;) {
@@ -294,7 +294,7 @@ bool run_xz(ByteSpan data, const XzParams& p, Sink&& sink) {
         if (lzma_stream_encoder(&s, filters, static_cast<lzma_check>(p.check)) != LZMA_OK)
             return false;
     }
-    std::array<std::uint8_t, kChunk> buf;
+    std::array<std::uint8_t, kChunk> buf{};
     std::size_t fed = 0;
     bool ok = false;
     for (;;) {
@@ -529,7 +529,9 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "xz-rebuild: " + what); };
+        auto corrupt = [](const std::string& what) {
+            return make_error(ErrorCode::corrupt, "xz-rebuild: " + what);
+        };
         if (parts.size() != 2)
             return corrupt("expected 2 parts");
         const ByteSpan residual = parts[0], data = parts[1];

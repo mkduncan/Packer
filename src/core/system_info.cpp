@@ -50,8 +50,8 @@ std::string processor_brand() {
     cpuid(0x80000000u, top);
     if (top[0] < 0x80000004u)
         return "unknown";
-    for (unsigned i = 0; i < 3; ++i)
-        cpuid(0x80000002u + i, words.data() + 4 * i);
+    for (std::size_t i = 0; i < 3; ++i)
+        cpuid(0x80000002u + static_cast<unsigned>(i), words.data() + 4 * i);
     char text[49] = {};
     std::memcpy(text, words.data(), 48);
     std::string s(text);

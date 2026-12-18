@@ -282,7 +282,9 @@ Bytes jls_encode(const Header& h, ByteSpan samples, std::uint64_t rows) {
 // samples. The frame must be the one jls_encode writes: h's dimensions,
 // depth, and channels, its interleave mode, lossless, no color transform.
 Result<Bytes> jls_decode(const Header& h, ByteSpan stream, std::uint64_t size) {
-    auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "png-unfilter: " + what); };
+    auto corrupt = [](const std::string& what) {
+        return make_error(ErrorCode::corrupt, "png-unfilter: " + what);
+    };
     if (stream.empty())
         return corrupt("the JPEG-LS stream is empty");
     if (!jls_ends_at_eoi(stream))
@@ -521,7 +523,7 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) {
+        auto corrupt = [](const std::string& what) {
             return make_error(ErrorCode::corrupt, "png-unfilter: " + what);
         };
         if (parts.size() != 2)

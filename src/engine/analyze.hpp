@@ -101,6 +101,6 @@ struct AnalysisReport {
 };
 
 Result<AnalysisReport> analyze_inputs(const AnalyzeOptions& options, Progress& progress,
-                                      std::stop_token stop = {});
+                                      const std::stop_token& stop = {});
 
 } // namespace packer::engine

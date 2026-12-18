@@ -57,13 +57,13 @@ inline constexpr std::uint64_t max_blocks = 1ull << 31;
 inline constexpr std::uint64_t max_chunks = 1ull << 32;
 inline constexpr std::uint64_t max_streams = 1ull << 32;
 inline constexpr std::uint64_t max_stages = 8;
-inline constexpr std::uint64_t max_params = 64 * 1024;
+inline constexpr std::uint64_t max_params = std::uint64_t{64} * 1024;
 inline constexpr std::uint64_t max_dependencies = 16;
 inline constexpr std::uint64_t max_dependency_depth =
     16; // blocks decoded to supply one block's dependencies, nested
 inline constexpr std::uint64_t max_transform_inputs = 1u << 20;
 inline constexpr std::uint64_t max_derived_depth = 32;
-inline constexpr std::uint64_t max_name = 64 * 1024;
+inline constexpr std::uint64_t max_name = std::uint64_t{64} * 1024;
 inline constexpr std::uint64_t max_writer_name = 256;
 inline constexpr std::uint64_t max_path_depth = 4096;
 inline constexpr std::uint64_t max_meta_value = 64ull << 20;

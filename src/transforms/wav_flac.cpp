@@ -423,7 +423,9 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "wav-flac: " + what); };
+        auto corrupt = [](const std::string& what) {
+            return make_error(ErrorCode::corrupt, "wav-flac: " + what);
+        };
         if (parts.size() != 2)
             return corrupt("expected 2 parts");
         Reader r(params, "wav-flac parameters");

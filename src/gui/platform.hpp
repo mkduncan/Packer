@@ -16,7 +16,7 @@ namespace packer::gui {
 
 // Dialog results arrive asynchronously, possibly on another thread; an empty
 // vector means the user cancelled.
-using PathsCallback = std::function<void(std::vector<std::filesystem::path>)>;
+using PathsCallback = std::function<void(const std::vector<std::filesystem::path>&)>;
 
 class Platform {
 public:

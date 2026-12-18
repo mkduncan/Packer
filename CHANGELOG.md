@@ -5,6 +5,9 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+### Changed
+- **Gating `clang-tidy` across all of `src/` (`.clang-tidy`, `.github/workflows/ci.yml`):** enabled `WarningsAsErrors: '*'` in `.clang-tidy`, expanded the CI `clang-tidy-19` job to build and check `src/gui` alongside `packer_engine` and `packer_cli` (all `.cpp` files under `src/` with no depth limit), fixed `137` unique non-GUI warnings (plus `src/gui` warnings and 0 `NOLINT` comments), and documented the two newly disabled checks (`-bugprone-macro-parentheses`, `-concurrency-mt-unsafe`; `6` unique / `82` emitted lines on `main`) plus the three pre-existing suppressions with one-line reasons.
+
 ### Fixed
 - **POSIX interrupt response (`src/cli/cli.cpp`):** replaced the 50 ms polling loop in POSIX `InterruptGuard` with a self-pipe and `poll()` so Ctrl+C / `SIGINT` / `SIGTERM` cancels active jobs immediately on Linux and macOS (addressing the `full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles` race seen on Apple Silicon during `v0.2.3` release CI).
 - **Early cancellation check before extraction commit (`src/engine/extract.cpp`):** check `stop_.stop_requested()` right after BLAKE3 digest verification in `Job::do_file()` and discard the temporary output file before committing if cancellation arrived during the write.

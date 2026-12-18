@@ -58,9 +58,20 @@ using archive::NameEncoding;
 
 // The path in the archive of an item named `name` under `parent` (0 = top level).
 std::string archive_path(const std::vector<ScanEntry>& entries, std::uint64_t parent, std::string_view name) {
-    std::string p = unicode::to_display_utf8(name);
-    for (auto cur = parent; cur != 0; cur = entries[static_cast<std::size_t>(cur - 1)].entry.parent)
-        p = unicode::to_display_utf8(entries[static_cast<std::size_t>(cur - 1)].entry.name) + "/" + p;
+    std::vector<std::string> parts;
+    parts.push_back(unicode::to_display_utf8(name));
+    std::size_t total = parts.back().size();
+    for (auto cur = parent; cur != 0; cur = entries[static_cast<std::size_t>(cur - 1)].entry.parent) {
+        parts.push_back(unicode::to_display_utf8(entries[static_cast<std::size_t>(cur - 1)].entry.name));
+        total += 1 + parts.back().size();
+    }
+    std::string p;
+    p.reserve(total);
+    for (std::size_t i = parts.size(); i-- > 0;) {
+        if (i + 1 < parts.size())
+            p += '/';
+        p += parts[i];
+    }
     return p;
 }
 
@@ -241,7 +252,7 @@ std::uint64_t ft64(const FILETIME& f) {
 class Scanner {
 public:
     Scanner(const ScanOptions& o, std::stop_token stop, const ScanProgress& progress)
-        : o_(o), stop_(stop), progress_(progress) {}
+        : o_(o), stop_(std::move(stop)), progress_(progress) {}
 
     Status add(const std::filesystem::path& p, std::uint64_t parent, std::string_view name_override = {}) {
         WIN32_FILE_ATTRIBUTE_DATA a;
@@ -269,7 +280,7 @@ public:
                 FindClose(h);
             }
         }
-        if (const auto self = visit(p, fd, parent, std::string(name_override)))
+        if (const auto self = visit(p, fd, parent, name_override))
             walk(p, *self);
         return {};
     }
@@ -293,16 +304,14 @@ private:
     // Records one item; returns the parent reference of a directory whose
     // children are to be listed next.
     std::optional<std::uint64_t> visit(const std::filesystem::path& p, const WIN32_FIND_DATAW& fd,
-                                       std::uint64_t parent, std::string name) {
+                                       std::uint64_t parent, std::string_view name) {
         if (stop_.stop_requested())
             return {};
         ScanEntry se;
         se.source = p;
         Entry& e = se.entry;
         e.parent = parent;
-        if (name.empty())
-            name = unicode::wide_to_wtf8(p.filename().native());
-        e.name = std::move(name);
+        e.name = name.empty() ? unicode::wide_to_wtf8(p.filename().native()) : std::string(name);
         e.name_encoding = unicode::is_valid_utf8(e.name) ? NameEncoding::utf8 : NameEncoding::wtf8;
         e.meta.win_attributes = fd.dwFileAttributes;
         e.meta.mtime_ns = os::filetime_to_unix_ns(ft64(fd.ftLastWriteTime));
@@ -575,17 +584,17 @@ std::optional<std::string> lookup_group_name(gid_t gid) {
 class Scanner {
 public:
     Scanner(const ScanOptions& o, std::stop_token stop, const ScanProgress& progress)
-        : o_(o), stop_(stop), progress_(progress) {}
+        : o_(o), stop_(std::move(stop)), progress_(progress) {}
 
     Status add(const std::filesystem::path& p, std::uint64_t parent, std::string_view name_override = {}) {
-        struct stat st;
+        struct stat st{};
         if (lstat(p.c_str(), &st) != 0)
             return os::last_error("cannot read", p);
         if (excluded(o_, r_, parent,
                      name_override.empty() ? p.filename().native() : std::string(name_override),
                      S_ISDIR(st.st_mode)))
             return {};
-        if (const auto dir = visit(p, st, parent, std::string(name_override)))
+        if (const auto dir = visit(p, st, parent, name_override))
             walk(p, *dir);
         return {};
     }
@@ -609,14 +618,14 @@ private:
     // Records one item; returns a directory whose children are to be listed
     // next (it stays among the ancestors until they are).
     std::optional<Dir> visit(const std::filesystem::path& p, const struct stat& st, std::uint64_t parent,
-                             std::string name) {
+                             std::string_view name) {
         if (stop_.stop_requested())
             return {};
         ScanEntry se;
         se.source = p;
         Entry& e = se.entry;
         e.parent = parent;
-        e.name = name.empty() ? p.filename().native() : std::move(name);
+        e.name = name.empty() ? p.filename().native() : std::string(name);
         e.name_encoding = unicode::is_valid_utf8(e.name) ? NameEncoding::utf8 : NameEncoding::raw_bytes;
         e.meta.posix_mode = static_cast<std::uint32_t>(st.st_mode & 07777);
 #if defined(__APPLE__)
@@ -659,7 +668,14 @@ private:
                 if (n >= 0 || errno != ERANGE)
                     break;
             }
-            if (n < 0 && errno != ENOTSUP && errno != EOPNOTSUPP && errno != ENODATA) {
+            constexpr auto is_not_supported = [](int err) noexcept {
+#if defined(EOPNOTSUPP) && (EOPNOTSUPP != ENOTSUP)
+                return err == ENOTSUP || err == EOPNOTSUPP;
+#else
+                return err == ENOTSUP;
+#endif
+            };
+            if (n < 0 && !is_not_supported(errno) && errno != ENODATA) {
                 issue(p, os::last_error("cannot read extended attributes on", p).error().message, false);
             }
             for (ssize_t i = 0; n > 0 && i < n;) {
@@ -695,7 +711,7 @@ private:
                 } else if (m >= 0) {
                     v.resize(static_cast<std::size_t>(m));
                     e.meta.xattrs.emplace_back(key, std::move(v));
-                } else if (errno != ENODATA && errno != ENOTSUP && errno != EOPNOTSUPP) {
+                } else if (errno != ENODATA && !is_not_supported(errno)) {
                     issue(
                         p,
                         os::last_error("cannot read extended attribute '" + key + "' on", p).error().message,
@@ -824,7 +840,7 @@ private:
             const std::string n = f.names[f.next++];
             const std::uint64_t self = f.d.self;
             std::filesystem::path child = f.dir / n;
-            struct stat st;
+            struct stat st{};
             if (lstat(child.c_str(), &st) != 0) {
                 if (excluded(o_, r_, self, n, false))
                     continue;
@@ -871,7 +887,7 @@ private:
 } // namespace
 
 Result<ScanResult> scan(std::span<const std::filesystem::path> roots, const ScanOptions& options,
-                        std::stop_token stop, const ScanProgress& progress) {
+                        const std::stop_token& stop, const ScanProgress& progress) {
     Scanner s(options, stop, progress);
     std::set<std::string> top_names;
     for (const auto& root : roots) {
@@ -895,7 +911,7 @@ Result<ScanResult> scan(std::span<const std::filesystem::path> roots, const Scan
                        [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
 #else
         std::string name = abs.filename().native();
-        std::string key = name;
+        const std::string& key = name;
 #endif
         if (!top_names.insert(key).second)
             return make_error(ErrorCode::invalid_argument,

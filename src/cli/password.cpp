@@ -17,7 +17,7 @@ namespace packer::cli {
 namespace {
 
 void say(std::string_view s) {
-    std::fwrite(s.data(), 1, s.size(), stderr);
+    (void)std::fwrite(s.data(), 1, s.size(), stderr);
 }
 
 Error too_long() {
@@ -168,8 +168,8 @@ Result<archive::SecretBytes> read_console_password(std::string_view prompt) {
         struct sigaction dfl{};
         dfl.sa_handler = SIG_DFL;
         sigemptyset(&dfl.sa_mask);
-        ::sigaction(sig, &dfl, nullptr);
-        ::raise(sig);
+        (void)::sigaction(sig, &dfl, nullptr);
+        (void)::raise(sig);
         return make_error(ErrorCode::cancelled, "cancelled");
     }
     return pw;

@@ -31,7 +31,7 @@ void SDLCALL on_dialog(void* userdata, const char* const* files, int) {
     if (files)
         for (auto f = files; *f; ++f)
             out.push_back(path_from_utf8(*f));
-    (*cb)(std::move(out));
+    (*cb)(out);
 }
 
 const SDL_DialogFileFilter kArchiveFilter[] = {{"Packer archives", "pkra"}, {"All files", "*"}};

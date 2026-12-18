@@ -84,14 +84,14 @@ void report(const std::string& text, bool error) {
         if (!AttachConsole(ATTACH_PARENT_PROCESS))
             return false;
         FILE* f = nullptr;
-        freopen_s(&f, "CONOUT$", "w", stdout);
-        freopen_s(&f, "CONOUT$", "w", stderr);
+        (void)freopen_s(&f, "CONOUT$", "w", stdout);
+        (void)freopen_s(&f, "CONOUT$", "w", stderr);
         return true;
     }();
     (void)attached;
 #endif
-    std::fputs((text + "\n").c_str(), error ? stderr : stdout);
-    std::fflush(error ? stderr : stdout);
+    (void)std::fputs((text + "\n").c_str(), error ? stderr : stdout);
+    (void)std::fflush(error ? stderr : stdout);
 }
 
 // The SDL user event that wakes the frame loop.
@@ -249,14 +249,16 @@ public:
                 return fail("start_create refused");
             ++stage_;
             return false;
-        case 2:
-            if (!m.last_create())
+        case 2: {
+            const auto& lc = m.last_create();
+            if (!lc)
                 return fail("creation failed (see messages)");
-            if (!m.last_create()->post_write_verified)
+            if (!lc->post_write_verified)
                 return fail("post-write verification did not run");
             m.open_archive(dir_ / "smoke.pkra");
             ++stage_;
             return false;
+        }
         case 3:
             if (!m.summary())
                 return fail("archive did not open");
@@ -267,29 +269,32 @@ public:
             ++stage_;
             return false;
         case 4:
-            if (!m.last_verify() || !m.last_verify()->ok())
+            if (const auto& lv = m.last_verify(); !lv || !lv->ok())
                 return fail("verification failed");
             m.extract_options.destination = dir_ / "output";
             if (!m.start_extract(false))
                 return fail("start_extract refused");
             ++stage_;
             return false;
-        case 5:
-            if (!m.last_extract() || !m.last_extract()->ok())
+        case 5: {
+            const auto& lx = m.last_extract();
+            if (!lx || !lx->ok())
                 return fail("extraction failed");
-            if (m.last_extract()->files != 40)
+            if (lx->files != 40)
                 return fail("expected 40 restored files");
             m.compare_profiles = {"Quick"};
             if (!m.start_analyze())
                 return fail("start_analyze refused");
             ++stage_;
             return false;
-        case 6:
-            if (!m.last_analysis())
+        }
+        case 6: {
+            const auto& la = m.last_analysis();
+            if (!la)
                 return fail("analysis failed (see messages)");
-            if (m.last_analysis()->estimates.size() != 2)
+            if (la->estimates.size() != 2)
                 return fail("expected estimates for two profiles");
-            if (m.last_analysis()->files != 40)
+            if (la->files != 40)
                 return fail("analysis did not see 40 files");
             if (m.analysis_stale())
                 return fail("analysis is stale right after it ran");
@@ -297,8 +302,9 @@ public:
                 return fail("start_selftest refused");
             ++stage_;
             return false;
+        }
         case 7:
-            if (!m.last_selftest() || !m.last_selftest()->ok())
+            if (const auto& ls = m.last_selftest(); !ls || !ls->ok())
                 return fail("self-test failed (see messages)");
             // Four jobs queued at once, run through the queue;
             // the creation last, so the monitor shows its statistics.
@@ -375,7 +381,7 @@ public:
                 break;
             case 44: // the log viewer: every severity, filtered by a search
                 ui.log_show[0] = true;
-                std::snprintf(ui.log_search, sizeof(ui.log_search), "%s", "job");
+                (void)std::snprintf(ui.log_search, sizeof(ui.log_search), "%s", "job");
                 break;
             case 49: // format policies: rules of each aspect, an override, and the tester
                 ui.focus_policies = true;
@@ -383,8 +389,8 @@ public:
                                          {"dir:sub", "solid:sub-files"},
                                          {"path:input/sub/file1*", "store", 5},
                                          {"type:text", "codec:zstd"}};
-                std::snprintf(ui.rule_test, sizeof(ui.rule_test), "%s", "input/sub/file1.txt");
-                std::snprintf(ui.rule_files, sizeof(ui.rule_files), "%s", "file3.txt");
+                (void)std::snprintf(ui.rule_test, sizeof(ui.rule_test), "%s", "input/sub/file1.txt");
+                (void)std::snprintf(ui.rule_files, sizeof(ui.rule_files), "%s", "file3.txt");
                 break;
             case 54:
                 ui.show_about = true;
@@ -443,7 +449,7 @@ public:
             ++stage_;
             return false;
         case 11: {
-            if (!m.last_verify() || m.last_verify()->ok())
+            if (const auto& lv = m.last_verify(); !lv || lv->ok())
                 return fail("the structure check found no damage");
             if (m.problem_entries() == 0)
                 return fail("no entries are marked as damaged");
@@ -476,9 +482,10 @@ public:
             ++stage_;
             return false;
         case 13: {
-            if (!m.last_bench())
+            const auto& lb = m.last_bench();
+            if (!lb)
                 return fail("the benchmark failed (see messages)");
-            const auto& r = *m.last_bench();
+            const auto& r = *lb;
             if (r.results.size() != 5)
                 return fail("expected five benchmark candidates");
             for (const auto& x : r.results)

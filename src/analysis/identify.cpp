@@ -205,7 +205,7 @@ Match make(std::string key, std::string description, std::string mime, Category 
     return m;
 }
 
-Match damaged(Match m, std::string why) {
+Match damaged(Match m, const std::string& why) {
     m.confidence = Confidence::medium;
     m.damaged = true;
     m.evidence += "; structure check failed: " + why;
@@ -1344,7 +1344,7 @@ std::optional<Match> detect_text(ByteSpan h, std::uint64_t size, const std::stri
         return std::nullopt;
     const std::string enc = t.encoding;
     auto text = [&](std::string key, std::string desc, std::string mime, Category cat, Confidence conf,
-                    std::string evidence) {
+                    const std::string& evidence) {
         return make(std::move(key), std::move(desc), std::move(mime), cat, conf,
                     evidence + "; " + enc + " text");
     };

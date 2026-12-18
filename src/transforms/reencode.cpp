@@ -63,7 +63,7 @@ std::optional<Bytes> decode_single_bzip2(ByteSpan in, std::uint64_t max_out) {
     if (BZ2_bzDecompressInit(&s, 0, 0) != BZ_OK)
         return std::nullopt;
     Bytes out;
-    std::array<char, kChunk> buf;
+    std::array<char, kChunk> buf{};
     std::size_t fed = 0;
     int ret = BZ_OK;
     for (;;) {
@@ -101,7 +101,7 @@ std::optional<Bytes> encode_pinned_bzip2(ByteSpan plain, int block_size) {
     if (BZ2_bzCompressInit(&s, block_size, 0, 30) != BZ_OK)
         return std::nullopt;
     Bytes out;
-    std::array<char, kChunk> buf;
+    std::array<char, kChunk> buf{};
     std::size_t fed = 0;
     int ret = BZ_RUN_OK;
     for (;;) {
@@ -153,7 +153,7 @@ std::optional<ParsedXz> decode_single_xz(ByteSpan in, std::uint64_t max_out) {
         return std::nullopt;
     ParsedXz res;
     res.check = check;
-    std::array<std::uint8_t, kChunk> buf;
+    std::array<std::uint8_t, kChunk> buf{};
     std::size_t fed = 0;
     lzma_ret ret = LZMA_OK;
     for (;;) {
@@ -244,7 +244,7 @@ std::optional<Bytes> inflate_raw_exact(ByteSpan body, std::uint64_t expected_usi
         return std::nullopt;
     Bytes out;
     out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_usize, 16u << 20)));
-    std::array<Bytef, kChunk> buf;
+    std::array<Bytef, kChunk> buf{};
     std::size_t fed = 0;
     int ret = Z_OK;
     for (;;) {

@@ -109,7 +109,8 @@ Status round_trip(ByteSpan input, std::span<const archive::StageSpec> stages, co
 
 class Runner {
 public:
-    Runner(SelftestReport& rep, Progress& pr, std::stop_token stop) : rep_(rep), pr_(pr), stop_(stop) {}
+    Runner(SelftestReport& rep, Progress& pr, const std::stop_token& stop)
+        : rep_(rep), pr_(pr), stop_(stop) {}
 
     void run(std::string group, std::string name, const std::function<Status(std::string&)>& fn) {
         pr_.pause_point(stop_);
@@ -526,7 +527,7 @@ Bytes selftest_plaintext() {
     return b;
 }
 
-SelftestReport run_selftest(Progress& progress, std::stop_token stop) {
+SelftestReport run_selftest(Progress& progress, const std::stop_token& stop) {
     const auto t0 = Clock::now();
     progress.reset(JobPhase::verifying);
     SelftestReport rep;
@@ -630,8 +631,8 @@ Bytes png_unfilter_median_header() {
 }
 
 Bytes png_unfilter_median_input() {
-    const Bytes noise = random_bytes(32 * 24 * 3, 10);
-    constexpr std::size_t rb = 32 * 3;
+    const Bytes noise = random_bytes(std::size_t{32} * 24 * 3, 10);
+    constexpr std::size_t rb = std::size_t{32} * 3;
     Bytes out, prev(rb, 0), cur(rb);
     for (std::size_t y = 0; y < 24; ++y) {
         for (std::size_t x = 0; x < rb; ++x) {
@@ -658,8 +659,8 @@ Bytes png_unfilter_median_input() {
 }
 
 Bytes png_unfilter_kat_input() {
-    const Bytes noise = random_bytes(32 * 16 * 3, 9);
-    constexpr std::size_t rb = 32 * 3;
+    const Bytes noise = random_bytes(std::size_t{32} * 16 * 3, 9);
+    constexpr std::size_t rb = std::size_t{32} * 3;
     Bytes out, prev(rb, 0), cur(rb);
     for (std::size_t y = 0; y < 16; ++y) {
         for (std::size_t x = 0; x < rb; ++x)
@@ -882,7 +883,7 @@ Result<Bytes> lzma_rebuild_kat_input() {
 Bytes image_filter_kat_input() {
     constexpr std::uint32_t w = 25, h = 16;
     constexpr std::uint32_t rb = w * 3, stride = (rb + 3) & ~3u; // 75 + 1 pad byte = 76
-    const Bytes noise = random_bytes(w * h * 3, 12);
+    const Bytes noise = random_bytes(std::size_t{w} * h * 3, 12);
     Bytes out;
     auto le = [&](std::uint32_t v, int n) {
         for (int i = 0; i < n; ++i)
@@ -950,7 +951,7 @@ Bytes wav_flac_aiff_kat_input() {
 
 Bytes image_filter_v2_kat_input() {
     constexpr std::uint32_t w = 24, h = 16;
-    const Bytes noise = random_bytes(w * h * 4, 16);
+    const Bytes noise = random_bytes(std::size_t{w} * h * 4, 16);
     Bytes out(18, 0);
     out[2] = 2; // uncompressed true-color TGA
     out[12] = static_cast<std::uint8_t>(w);
@@ -972,9 +973,9 @@ Bytes image_filter_v2_kat_input() {
 
 Bytes webp_rebuild_kat_pixels() {
     constexpr std::uint32_t w = 24, h = 16;
-    const Bytes noise = random_bytes(w * h, 14);
+    const Bytes noise = random_bytes(std::size_t{w} * h, 14);
     Bytes rgba;
-    rgba.reserve(w * h * 4);
+    rgba.reserve(std::size_t{w} * h * 4);
     for (std::uint32_t y = 0; y < h; ++y) {
         for (std::uint32_t x = 0; x < w; ++x) {
             const std::uint8_t n = noise[y * w + x] & 3;
@@ -1025,9 +1026,9 @@ Result<Bytes> webp_rebuild_kat_input() {
 
 Bytes jxl_rebuild_kat_pixels() {
     constexpr std::uint32_t w = 24, h = 16;
-    const Bytes noise = random_bytes(w * h, 15);
+    const Bytes noise = random_bytes(std::size_t{w} * h, 15);
     Bytes rgb;
-    rgb.reserve(w * h * 3);
+    rgb.reserve(std::size_t{w} * h * 3);
     for (std::uint32_t y = 0; y < h; ++y) {
         for (std::uint32_t x = 0; x < w; ++x) {
             const std::uint8_t n = noise[y * w + x] & 3;

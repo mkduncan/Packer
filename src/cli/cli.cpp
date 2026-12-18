@@ -63,10 +63,10 @@ using nlohmann::json;
 namespace stdfs = std::filesystem;
 
 void out(std::string_view s) {
-    std::fwrite(s.data(), 1, s.size(), stdout);
+    (void)std::fwrite(s.data(), 1, s.size(), stdout);
 }
 void err(std::string_view s) {
-    std::fwrite(s.data(), 1, s.size(), stderr);
+    (void)std::fwrite(s.data(), 1, s.size(), stderr);
 }
 
 // Ctrl+C, Ctrl+Break, closing the console, and SIGINT/SIGTERM request the
@@ -295,7 +295,7 @@ struct Args {
 };
 
 // A JSON report, without file and folder names under --no-names.
-std::string report(const Args& a, std::string text) {
+std::string report(const Args& a, const std::string& text) {
     return a.has("no-names") ? engine::report_without_names(text).value() : text;
 }
 
@@ -731,7 +731,7 @@ public:
         if (a.has("quiet") || (!tty && !a.has("progress")))
             return;
         tty_ = tty;
-        thread_ = std::jthread([this](std::stop_token st) { loop(st); });
+        thread_ = std::jthread([this](const std::stop_token& st) { loop(st); });
     }
     ~ProgressPrinter() {
         if (!thread_.joinable())
@@ -743,7 +743,7 @@ public:
     }
 
 private:
-    void loop(std::stop_token st) {
+    void loop(const std::stop_token& st) {
         const auto period = tty_ ? std::chrono::milliseconds(250) : std::chrono::milliseconds(1000);
         while (!st.stop_requested()) {
             std::this_thread::sleep_for(period);
@@ -1229,7 +1229,8 @@ int cmd_extract(const Args& a) {
     o.archive = to_path(a.positional[0]);
     o.select.assign(a.positional.begin() + 1, a.positional.end());
     std::error_code ec;
-    o.destination = a.value("output") ? to_path(*a.value("output")) : stdfs::current_path(ec);
+    const auto out_opt = a.value("output");
+    o.destination = out_opt ? to_path(*out_opt) : stdfs::current_path(ec);
     using engine::ExistingPolicy, engine::NamePolicy, engine::CollisionPolicy, engine::LinkPolicy;
     if (a.has("overwrite"))
         o.existing = ExistingPolicy::overwrite;
@@ -1957,7 +1958,10 @@ int fuzz_parse_args(const std::vector<std::string>& args) {
         if (!parse_read_limits(*a, lim, error))
             return exit_usage;
         if (cmd == "create" || cmd == "analyze" || cmd == "rules" || cmd == "bench") {
-            const config::Profile base = *config::find_builtin("Balanced");
+            const auto base_opt = config::find_builtin("Balanced");
+            if (!base_opt)
+                return exit_internal;
+            const config::Profile& base = *base_opt;
             Args base_args = *a;
             if (cmd == "bench")
                 base_args.values.erase("codec");
@@ -1966,8 +1970,8 @@ int fuzz_parse_args(const std::vector<std::string>& args) {
                 return exit_usage;
             (void)config::validate_profile(*prof);
             if (cmd == "bench") {
-                for (const auto& spec : a->all("codec"))
-                    (void)engine::codec_candidate(*prof, spec);
+                for (const auto& spec : a->all("codec")) [[maybe_unused]]
+                    const auto cand = engine::codec_candidate(*prof, spec);
                 for (const auto& item : a->all("ablate")) {
                     for (const auto& tok : split_list(item))
                         (void)tok;

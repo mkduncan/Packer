@@ -531,10 +531,10 @@ void dashboard_panel(Model& m, UiState& ui, Platform& platform) {
     };
     ImGui::SeparatorText(T("Inputs"));
     if (ImGui::Button(T("Add files...")))
-        platform.open_files([&m](auto p) { m.post([p](Model& mm) { mm.add_inputs(p); }); }, false);
+        platform.open_files([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); }, false);
     ImGui::SameLine();
     if (ImGui::Button(T("Add folder...")))
-        platform.open_folders([&m](auto p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
+        platform.open_folders([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
     ImGui::SameLine();
     if (ImGui::Button(T("Edit inputs")))
         ui.focus_create = true;
@@ -703,10 +703,10 @@ void create_panel(Model& m, UiState& ui, Platform& platform) {
     }
     ImGui::SeparatorText(T("Inputs"));
     if (ImGui::Button(T("Add files...")))
-        platform.open_files([&m](auto p) { m.post([p](Model& mm) { mm.add_inputs(p); }); }, false);
+        platform.open_files([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); }, false);
     ImGui::SameLine();
     if (ImGui::Button(T("Add folder...")))
-        platform.open_folders([&m](auto p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
+        platform.open_folders([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
     ImGui::SameLine();
     if (ImGui::Button(T("Clear")))
         m.clear_inputs();
@@ -797,7 +797,7 @@ void create_panel(Model& m, UiState& ui, Platform& platform) {
     ImGui::SameLine();
     if (ImGui::Button(T("Browse...##out")))
         platform.save_archive(
-            [&m](auto p) {
+            [&m](const auto& p) {
                 if (!p.empty())
                     m.post([p](Model& mm) { mm.output = p.front(); });
             },
@@ -1001,9 +1001,9 @@ void explorer_tree(const Model& m, UiState& ui) {
             if (problems)
                 ImGui::PushStyleColor(ImGuiCol_Text, problem_color());
             ImGui::SetNextItemOpen(open, ImGuiCond_Always);
-            const bool now =
-                ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<std::uintptr_t>(r.dir + 1)), flags,
-                                  "%s", e ? e->name.c_str() : root.c_str());
+            ImGui::PushID(static_cast<int>(r.dir));
+            const bool now = ImGui::TreeNodeEx("dir", flags, "%s", e ? e->name.c_str() : root.c_str());
+            ImGui::PopID();
             if (problems)
                 ImGui::PopStyleColor();
             if (e && now != open)
@@ -1284,7 +1284,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
     }
     if (ImGui::Button(T("Open archive...")))
         platform.open_files(
-            [&m](auto p) {
+            [&m](const auto& p) {
                 if (!p.empty())
                     m.post([p](Model& mm) { mm.open_archive(p.front()); });
             },
@@ -1402,7 +1402,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
     path_input(T("Destination"), o.destination);
     ImGui::SameLine();
     if (ImGui::Button(T("Browse...##dest")))
-        platform.open_folders([&m](auto p) {
+        platform.open_folders([&m](const auto& p) {
             if (!p.empty())
                 m.post([p](Model& mm) { mm.extract_options.destination = p.front(); });
         });
@@ -1607,7 +1607,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
         }
         if (ImGui::Button(T("Export report...")))
             platform.save_report(
-                [&m](auto p) {
+                [&m](const auto& p) {
                     if (p.empty())
                         return;
                     m.post([p](Model& mm) {
@@ -2049,7 +2049,7 @@ void policy_panel(Model& m, UiState& ui) {
                 if (const auto* e = Registry::instance().find(k);
                     e && e->availability == Availability::available)
                     if (ImGui::Selectable(k.c_str(), k == ui.rule_value))
-                        std::snprintf(ui.rule_value, sizeof ui.rule_value, "%s", k.c_str());
+                        (void)std::snprintf(ui.rule_value, sizeof ui.rule_value, "%s", k.c_str());
             ImGui::EndCombo();
         }
     } else if (kind == "depth:") {
@@ -2398,13 +2398,13 @@ void profiles_panel(Model& m, UiState& ui, Platform& platform) {
     ImGui::EndDisabled();
     if (ImGui::Button(T("Duplicate...")) && sel) {
         ui.name_action = 2;
-        std::snprintf(ui.name_buf, sizeof ui.name_buf, "%s copy", sel->name.c_str());
+        (void)std::snprintf(ui.name_buf, sizeof ui.name_buf, "%s copy", sel->name.c_str());
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(!user);
     if (ImGui::Button(T("Rename...")) && sel) {
         ui.name_action = 3;
-        std::snprintf(ui.name_buf, sizeof ui.name_buf, "%s", sel->name.c_str());
+        (void)std::snprintf(ui.name_buf, sizeof ui.name_buf, "%s", sel->name.c_str());
     }
     ImGui::SameLine();
     if (ImGui::Button(T("Delete...")))
@@ -2412,7 +2412,7 @@ void profiles_panel(Model& m, UiState& ui, Platform& platform) {
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button(T("Import...")))
-        platform.open_profile([&m](auto p) {
+        platform.open_profile([&m](const auto& p) {
             if (!p.empty())
                 m.post([p](Model& mm) {
                     if (auto s = mm.import_profile(p.front()); !s)
@@ -2422,7 +2422,7 @@ void profiles_panel(Model& m, UiState& ui, Platform& platform) {
     ImGui::SameLine();
     if (ImGui::Button(T("Export...")) && sel)
         platform.save_profile(
-            [&m, name = sel->name](auto p) {
+            [&m, name = sel->name](const auto& p) {
                 if (!p.empty())
                     m.post([p, name](Model& mm) {
                         if (auto s = mm.export_profile(name, p.front()); !s)
@@ -2649,7 +2649,7 @@ void bench_panel(Model& m, UiState& ui, Platform& platform) {
         if (remove < b.inputs.size())
             b.inputs.erase(b.inputs.begin() + static_cast<std::ptrdiff_t>(remove));
     }
-    auto add_paths = [&m](std::vector<std::filesystem::path> p) {
+    auto add_paths = [&m](const std::vector<std::filesystem::path>& p) {
         m.post([p](Model& mm) {
             for (const auto& x : p)
                 if (std::find(mm.bench.inputs.begin(), mm.bench.inputs.end(), x) == mm.bench.inputs.end())
@@ -2824,7 +2824,7 @@ void bench_panel(Model& m, UiState& ui, Platform& platform) {
     ImGui::SameLine();
     if (ImGui::Button(T("Export..."))) {
         platform.save_table(
-            [&m](auto p) {
+            [&m](const auto& p) {
                 if (!p.empty())
                     m.post([p](Model& mm) {
                         if (auto s = mm.export_bench(p.front()); !s)
@@ -3080,6 +3080,7 @@ void monitor_panel(Model& m, UiState& ui) {
 
     std::vector<std::pair<std::string, double>> stages(st.stage_seconds.begin(), st.stage_seconds.end());
     std::vector<std::pair<std::string, double>> methods;
+    methods.reserve(st.methods.size());
     for (const auto& [k, n] : st.methods)
         methods.emplace_back(k, static_cast<double>(n));
     if (stats->kind != JobKind::create) {
@@ -3329,7 +3330,7 @@ void jobs_panel(Model& m, UiState& ui, Platform& platform) {
     if (ImGui::Button(T("Export report..."))) {
         const auto id = sel->id;
         platform.save_report(
-            [&m, id](auto p) {
+            [&m, id](const auto& p) {
                 if (p.empty())
                     return;
                 m.post([p, id](Model& mm) {
@@ -3581,7 +3582,7 @@ void settings_window(Model& m, UiState& ui, Platform& platform) {
     ImGui::TextWrapped("%s: %s", T("Work folder"),
                        s.temp_dir.empty() ? T("the system temporary folder") : s.temp_dir.c_str());
     if (ImGui::SmallButton(T("Choose..."))) {
-        platform.open_folders([&m](auto p) {
+        platform.open_folders([&m](const auto& p) {
             if (p.empty())
                 return;
             m.post([p](Model& mm) {
@@ -3714,12 +3715,13 @@ void draw(Model& m, UiState& ui, Platform& platform) {
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu(T("File"))) {
             if (ImGui::MenuItem(T("Add files to archive...")))
-                platform.open_files([&m](auto p) { m.post([p](Model& mm) { mm.add_inputs(p); }); }, false);
+                platform.open_files([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); },
+                                    false);
             if (ImGui::MenuItem(T("Add folder to archive...")))
-                platform.open_folders([&m](auto p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
+                platform.open_folders([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
             if (ImGui::MenuItem(T("Open archive..."), "Ctrl+O"))
                 platform.open_files(
-                    [&m](auto p) {
+                    [&m](const auto& p) {
                         if (!p.empty())
                             m.post([p](Model& mm) { mm.open_archive(p.front()); });
                     },
@@ -3792,7 +3794,7 @@ void draw(Model& m, UiState& ui, Platform& platform) {
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O))
         platform.open_files(
-            [&m](auto p) {
+            [&m](const auto& p) {
                 if (!p.empty())
                     m.post([p](Model& mm) { mm.open_archive(p.front()); });
             },

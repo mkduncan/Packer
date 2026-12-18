@@ -93,7 +93,7 @@ std::optional<Inflated> inflate_raw(ByteSpan in, std::uint64_t max_out, std::uin
     if (inflateInit2(&z, -15) != Z_OK)
         return std::nullopt;
     Inflated r;
-    std::array<Bytef, 65536> buf;
+    std::array<Bytef, 65536> buf{};
     std::size_t fed = 0;
     int ret = Z_OK;
     while (true) {
@@ -167,7 +167,7 @@ bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_b
     z_stream z{};
     if (deflateInit2(&z, p.level, Z_DEFLATED, -p.window_bits, p.mem_level, p.strategy) != Z_OK)
         return false;
-    std::array<Bytef, kChunk> buf;
+    std::array<Bytef, kChunk> buf{};
     std::size_t fed = 0;
     bool ok = false;
     while (true) {
@@ -795,7 +795,7 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) {
+        auto corrupt = [](const std::string& what) {
             return make_error(ErrorCode::corrupt, "deflate-rebuild: " + what);
         };
         if (parts.size() != 2)

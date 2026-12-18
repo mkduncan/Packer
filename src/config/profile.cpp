@@ -610,13 +610,14 @@ std::vector<Issue> validate_profile(const Profile& p) {
         for (const auto& [pk, pv] : ms.params) {
             const auto idx = param_index(e->info, pk);
             if (!idx) {
-                err(path + "." + pk, "unknown parameter for '" + key + "'");
+                err(std::format("{}.{}", path, pk), "unknown parameter for '" + key + "'");
                 continue;
             }
             const ParamSpec& spec = e->info.params[*idx];
             if (pv < spec.min || pv > spec.max)
-                err(path + "." + pk, "value " + std::to_string(pv) + " outside " + std::to_string(spec.min) +
-                                         ".." + std::to_string(spec.max));
+                err(std::format("{}.{}", path, pk), "value " + std::to_string(pv) + " outside " +
+                                                        std::to_string(spec.min) + ".." +
+                                                        std::to_string(spec.max));
         }
         if (ms.enabled && e->block)
             if (auto s = e->block->check_params(effective_params(p, key)); !s)

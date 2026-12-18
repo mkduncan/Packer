@@ -113,7 +113,7 @@ std::optional<Unpacked> decompress_one(ByteSpan in, std::uint64_t max_out, std::
     if (zfh.frameContentSize != ZSTD_CONTENTSIZE_UNKNOWN)
         r.data.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(zfh.frameContentSize, 16u << 20)));
 
-    std::array<std::uint8_t, kChunk> buf;
+    std::array<std::uint8_t, kChunk> buf{};
     ZSTD_inBuffer ib{in.data(), in.size(), 0};
     std::size_t ret = 1;
     while (ret != 0) {
@@ -164,7 +164,7 @@ bool run_zstd(ByteSpan data, const ZstdParams& p, Sink&& sink) {
             return false;
     }
 
-    std::array<std::uint8_t, kChunk> buf;
+    std::array<std::uint8_t, kChunk> buf{};
     ZSTD_inBuffer ib{data.data(), data.size(), 0};
     for (;;) {
         ZSTD_outBuffer ob{buf.data(), buf.size(), 0};
@@ -451,7 +451,7 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) {
+        auto corrupt = [](const std::string& what) {
             return make_error(ErrorCode::corrupt, "zstd-rebuild: " + what);
         };
         if (parts.size() != 2)

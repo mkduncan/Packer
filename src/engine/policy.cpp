@@ -43,7 +43,7 @@ bool rule_matches(const config::FormatRule& r, const PolicySubject& s) {
         if (s.directory && fs::glob_match(g, name))
             return true;
         std::size_t start = 0;
-        for (std::size_t end; (end = s.path.find('/', start)) != std::string_view::npos; start = end + 1)
+        for (std::size_t end = 0; (end = s.path.find('/', start)) != std::string_view::npos; start = end + 1)
             if (fs::glob_match(g, s.path.substr(start, end - start)))
                 return true;
         return false;

@@ -119,6 +119,6 @@ std::vector<std::vector<std::string>> item_notes(const ExtractReport& r);
 // required decoder is missing, a block needs more decode memory than the
 // limit, or a selection matches nothing. Per-item problems are in the report.
 Result<ExtractReport> extract_archive(const ExtractOptions& options, Progress& progress,
-                                      std::stop_token stop = {});
+                                      const std::stop_token& stop = {});
 
 } // namespace packer::engine

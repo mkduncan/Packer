@@ -130,7 +130,7 @@ Bytes webp_lossless_encode(ByteSpan pixels, std::uint32_t width, std::uint32_t h
 
 Result<Bytes> webp_lossless_decode(ByteSpan stream, std::uint32_t width, std::uint32_t height,
                                    std::uint8_t channels, std::uint64_t expected_bytes) {
-    auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "webp: " + what); };
+    auto corrupt = [](const std::string& what) { return make_error(ErrorCode::corrupt, "webp: " + what); };
     if (stream.size() < 20)
         return corrupt("truncated WebP stream");
     if (std::memcmp(stream.data(), "RIFF", 4) != 0 || std::memcmp(stream.data() + 8, "WEBP", 4) != 0)
@@ -221,7 +221,7 @@ Bytes jxl_lossless_encode(ByteSpan pixels, std::uint32_t width, std::uint32_t he
     JxlEncoderCloseInput(enc.get());
 
     Bytes out;
-    std::array<std::uint8_t, 65536> buf;
+    std::array<std::uint8_t, 65536> buf{};
     for (;;) {
         std::uint8_t* next_out = buf.data();
         std::size_t avail_out = buf.size();
@@ -289,7 +289,7 @@ ByteSpan jxl_codestream_of(ByteSpan in) {
 Result<Bytes> jxl_lossless_decode(ByteSpan stream, std::uint32_t width, std::uint32_t height,
                                   std::uint8_t channels, std::uint8_t depth, bool big_endian,
                                   std::uint64_t expected_bytes) {
-    auto corrupt = [](std::string what) { return make_error(ErrorCode::corrupt, "jxl: " + what); };
+    auto corrupt = [](const std::string& what) { return make_error(ErrorCode::corrupt, "jxl: " + what); };
     if (stream.size() < 2)
         return corrupt("truncated JPEG XL stream");
     if (width == 0 || height == 0 || width > kJxlMaxDim || height > kJxlMaxDim)

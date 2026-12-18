@@ -45,6 +45,7 @@ std::string random_suffix() {
         // Under tight memory caps on Windows, BCryptGenRandom inside std::random_device
         // can fail; temporary files are opened exclusively with retry, so fall back to
         // monotonic time and an atomic counter mixed with splitmix64.
+        ent = 0;
     }
     std::uint64_t r =
         ent ^ static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
@@ -82,6 +83,16 @@ std::unexpected<Error> fail_with(int code, std::string_view what, const std::fil
 #endif
     return os::last_error(what, p);
 }
+
+#if !defined(PACKER_OS_WINDOWS)
+constexpr bool is_not_supported(int err) noexcept {
+#if defined(EOPNOTSUPP) && (EOPNOTSUPP != ENOTSUP)
+    return err == ENOTSUP || err == EOPNOTSUPP;
+#else
+    return err == ENOTSUP;
+#endif
+}
+#endif
 
 } // namespace
 
@@ -634,7 +645,7 @@ Status OutputFile::commit(bool overwrite, bool durable) {
             ::unlink(temp_.c_str());
         } else {
             const int le = errno;
-            if (le == EPERM || le == ENOTSUP || le == EOPNOTSUPP || le == EXDEV) {
+            if (le == EPERM || is_not_supported(le) || le == EXDEV) {
                 bool moved = false;
 #if defined(__linux__) && defined(SYS_renameat2) && defined(RENAME_NOREPLACE)
                 if (::syscall(SYS_renameat2, AT_FDCWD, temp_.c_str(), AT_FDCWD, final_.c_str(),

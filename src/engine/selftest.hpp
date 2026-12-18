@@ -122,7 +122,7 @@ Result<Bytes> transform_known_answer_input(std::string_view transform);
 // binary, and pseudo-random bytes.
 Bytes selftest_plaintext();
 
-SelftestReport run_selftest(Progress& progress, std::stop_token stop = {});
+SelftestReport run_selftest(Progress& progress, const std::stop_token& stop = {});
 
 // C++ source of the known-answer table for every available codec at its
 // default parameters (written by `packer_testtool kat <file>`).

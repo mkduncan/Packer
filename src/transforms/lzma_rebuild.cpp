@@ -202,7 +202,7 @@ bool run_lzma_stream(ByteSpan data, const LzmaStreamParams& p, Sink&& sink) {
         lzma_stream s = LZMA_STREAM_INIT;
         if (lzma_raw_encoder(&s, filters) != LZMA_OK)
             return false;
-        std::array<std::uint8_t, kChunk> buf;
+        std::array<std::uint8_t, kChunk> buf{};
         std::size_t fed = 0;
         std::uint64_t comp_written = 0;
         bool ok = false;
@@ -284,7 +284,7 @@ bool run_lzma_stream(ByteSpan data, const LzmaStreamParams& p, Sink&& sink) {
     lzma_stream s = LZMA_STREAM_INIT;
     if (lzma_raw_encoder(&s, filters) != LZMA_OK)
         return false;
-    std::array<std::uint8_t, kChunk> buf;
+    std::array<std::uint8_t, kChunk> buf{};
     std::size_t fed = 0;
     bool ok = false;
     for (;;) {
@@ -348,7 +348,7 @@ std::optional<UnpackedLzip> decompress_lzip_one(ByteSpan in, std::uint64_t max_o
         return std::nullopt;
     UnpackedLzip r;
     r.ds_byte = in[5];
-    std::array<std::uint8_t, kChunk> buf;
+    std::array<std::uint8_t, kChunk> buf{};
     std::size_t fed = 0;
     lzma_ret ret = LZMA_OK;
     for (;;) {
@@ -416,7 +416,7 @@ std::optional<Bytes> decompress_raw_lzma1ext(ByteSpan comp, std::uint8_t props_b
     Bytes out;
     if (usize != ~0ull)
         out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(usize, 16u << 20)));
-    std::array<std::uint8_t, kChunk> buf;
+    std::array<std::uint8_t, kChunk> buf{};
     std::size_t fed = 0;
     lzma_ret ret = LZMA_OK;
     for (;;) {
@@ -836,7 +836,7 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) {
+        auto corrupt = [](const std::string& what) {
             return make_error(ErrorCode::corrupt, "lzma-rebuild: " + what);
         };
         if (parts.size() != 2)

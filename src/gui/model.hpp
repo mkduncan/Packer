@@ -481,7 +481,7 @@ public:
     // `secret` opens an encrypted archive. Without it, or with a wrong one,
     // the archive waits in password_wanted() for submit_archive_password().
     void open_archive(const std::filesystem::path& path,
-                      std::shared_ptr<const archive::SecretBytes> secret = {});
+                      const std::shared_ptr<const archive::SecretBytes>& secret = {});
     [[nodiscard]] const std::filesystem::path& password_wanted() const noexcept { return password_wanted_; }
     PasswordField archive_password_input;
     void submit_archive_password(); // opens password_wanted() with archive_password_input, then clears it
@@ -585,8 +585,8 @@ public:
     [[nodiscard]] std::filesystem::path log_file() const { return log_.file(); }
 
 private:
-    using Work = std::function<JobOutcome(engine::Progress&, std::stop_token)>;
-    using SecretRetry = std::function<void(Model&, std::shared_ptr<const archive::SecretBytes>)>;
+    using Work = std::function<JobOutcome(engine::Progress&, const std::stop_token&)>;
+    using SecretRetry = std::function<void(Model&, const std::shared_ptr<const archive::SecretBytes>&)>;
     struct Job {
         JobInfo info;
         Work work;

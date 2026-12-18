@@ -124,7 +124,7 @@ std::optional<Unpacked> decompress_one(ByteSpan in, std::uint64_t max_out, std::
     r.large_window = large_window;
     std::size_t avail_in = in.size();
     const std::uint8_t* next_in = in.data();
-    std::array<std::uint8_t, kStreamChunk> buf;
+    std::array<std::uint8_t, kStreamChunk> buf{};
     for (;;) {
         if (ctx.expired()) {
             produced = r.data.size();
@@ -179,7 +179,7 @@ bool run_brotli(ByteSpan data, const BrotliParams& p, Sink&& sink) {
         BrotliEncoderSetParameter(enc.get(), BROTLI_PARAM_SIZE_HINT, hint);
     }
 
-    std::array<std::uint8_t, kStreamChunk> buf;
+    std::array<std::uint8_t, kStreamChunk> buf{};
     std::size_t off = 0;
     while (!BrotliEncoderIsFinished(enc.get())) {
         const std::size_t step = p.streamed ? std::min(kStreamChunk, data.size() - off) : (data.size() - off);
@@ -379,7 +379,7 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
-        auto corrupt = [](std::string what) {
+        auto corrupt = [](const std::string& what) {
             return make_error(ErrorCode::corrupt, "brotli-rebuild: " + what);
         };
         if (parts.size() != 2)
