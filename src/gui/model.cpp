@@ -1385,13 +1385,19 @@ const std::vector<std::size_t>& Model::children(std::uint64_t parent) const {
 }
 
 std::optional<engine::EntryDetails> Model::entry_details(std::size_t entry) const {
-    if (!opened_ || !opened_->map || entry >= entries_.size())
+    if (!opened_ || entry >= entries_.size())
         return std::nullopt;
-    return opened_->map->details(entry);
+    const auto& map = opened_->map;
+    if (!map)
+        return std::nullopt;
+    return map->details(entry);
 }
 
 std::uint64_t Model::unattributed_bytes() const {
-    return (opened_ && opened_->map) ? opened_->map->unattributed() : 0;
+    if (!opened_)
+        return 0;
+    const auto& map = opened_->map;
+    return map ? map->unattributed() : 0;
 }
 
 void Model::mark_problems(const engine::VerifyReport& r) {
@@ -1443,10 +1449,10 @@ void Model::submit_archive_password() {
     }
     auto secret = std::make_shared<const archive::SecretBytes>(std::move(*pw));
     if (action) {
-        action(*this, std::move(secret));
+        action(*this, secret);
         return;
     }
-    open_archive(path, std::move(secret));
+    open_archive(path, secret);
 }
 
 void Model::cancel_archive_password() {
