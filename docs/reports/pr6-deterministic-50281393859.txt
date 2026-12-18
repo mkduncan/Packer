@@ -1,0 +1,560 @@
+# Verbatim Item 2 deterministic revert/repeat evidence and macOS memory-cap probe
+# Workflow: verify-pr6-deterministic (run 50281393859)
+# Commit: a944a42597fc910cebb0bd423a0aead379dbf119 (2026-12-18)
+# URL: https://github.com/mkduncan/Packer/actions/runs/50281393859
+# Jobs: linux=155088335890, macos=155088335938, win-races=155088335385
+
+================ LINUX (ubuntu-24.04, job 155088335890) ================
+=== Item 2 Fixed 200x deterministic loops (linux) ===
+[CREATE_FIXED_200] progress 50/200: passed=50 failed=0
+[CREATE_FIXED_200] progress 100/200: passed=100 failed=0
+[CREATE_FIXED_200] progress 150/200: passed=150 failed=0
+[CREATE_FIXED_200] progress 200/200: passed=200 failed=0
+RESULT_CREATE_FIXED_200: passed=200/200 failed=0/200 elapsed=17.9s
+[EXTRACT_FIXED_200] progress 50/200: passed=50 failed=0
+[EXTRACT_FIXED_200] progress 100/200: passed=100 failed=0
+[EXTRACT_FIXED_200] progress 150/200: passed=150 failed=0
+[EXTRACT_FIXED_200] progress 200/200: passed=200 failed=0
+RESULT_EXTRACT_FIXED_200: passed=200/200 failed=0/200 elapsed=2.1s
+[CLI_FIXED_200] progress 50/200: passed=50 failed=0
+[CLI_FIXED_200] progress 100/200: passed=100 failed=0
+[CLI_FIXED_200] progress 150/200: passed=150 failed=0
+[CLI_FIXED_200] progress 200/200: passed=200 failed=0
+RESULT_CLI_FIXED_200: passed=200/200 failed=0/200 median_of_medians=0.31ms min=0.29ms max=0.35ms elapsed=17.7s
+RESULT_CHANGING_FAST_5: passed=5/5 failed=0/5 elapsed=0.2s
+RESULT_CHANGING_SLOW_5: passed=5/5 failed=0/5 elapsed=1.0s
+
+=== Item 2 Revert 20x loops (linux) ===
+[CREATE_REVERT_20 #1] FAIL rc=1
+est/src/gtest_main.cc
+/packer-src/tests/unit/test_engine.cpp:1147: Failure
+Expected equality of these values:
+  arc.find(kStale)
+    Which is: 112
+  std::string::npos
+    Which is: 18446744073709551615
+stale chunk bytes leaked into archive
+
+/packer-src/tests/unit/test_engine.cpp:1148: Failure
+Expected equality of these values:
+  arc.size()
+    Which is: 8454771
+  ref_arc.size()
+    Which is: 4260391
+archive size inflated by buffered stale chunk
+
+[  FAILED  ] Engine.MidReadFileChangeDoesNotBufferStaleChunk (129 ms)
+[==========] 1 test from 1 test suite ran. (129 ms total)
+[  PASSED  ] 0 tests.
+
+[CREATE_REVERT_20 #2] FAIL rc=1
+est/src/gtest_main.cc
+/packer-src/tests/unit/test_engine.cpp:1147: Failure
+Expected equality of these values:
+  arc.find(kStale)
+    Which is: 112
+  std::string::npos
+    Which is: 18446744073709551615
+stale chunk bytes leaked into archive
+
+/packer-src/tests/unit/test_engine.cpp:1148: Failure
+Expected equality of these values:
+  arc.size()
+    Which is: 8454771
+  ref_arc.size()
+    Which is: 4260391
+archive size inflated by buffered stale chunk
+
+[  FAILED  ] Engine.MidReadFileChangeDoesNotBufferStaleChunk (118 ms)
+[==========] 1 test from 1 test suite ran. (118 ms total)
+[  PASSED  ] 0 tests.
+
+[CREATE_REVERT_20 #3] FAIL rc=1
+est/src/gtest_main.cc
+/packer-src/tests/unit/test_engine.cpp:1147: Failure
+Expected equality of these values:
+  arc.find(kStale)
+    Which is: 112
+  std::string::npos
+    Which is: 18446744073709551615
+stale chunk bytes leaked into archive
+
+/packer-src/tests/unit/test_engine.cpp:1148: Failure
+Expected equality of these values:
+  arc.size()
+    Which is: 8454771
+  ref_arc.size()
+    Which is: 4260391
+archive size inflated by buffered stale chunk
+
+[  FAILED  ] Engine.MidReadFileChangeDoesNotBufferStaleChunk (117 ms)
+[==========] 1 test from 1 test suite ran. (117 ms total)
+[  PASSED  ] 0 tests.
+
+RESULT_CREATE_REVERT_20: passed=0/20 failed=20/20 elapsed=2.5s
+[EXTRACT_REVERT_20 #1] FAIL rc=1
+Running main() from /packer-build/_deps/googletest-src/googletest/src/gtest_main.cc
+/packer-src/tests/unit/test_engine.cpp:1184: Failure
+Value of: stdfs::exists(t / "out/in/payload.bin")
+  Actual: true
+Expected: false
+
+/packer-src/tests/unit/test_engine.cpp:1187: Failure
+Value of: entry.is_regular_file()
+  Actual: true
+Expected: false
+unexpected leftover file: "/tmp/packer-test-3673504890-0/out/in/payload.bin"
+
+[  FAILED  ] Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit (6 ms)
+[==========] 1 test from 1 test suite ran. (6 ms total)
+[  PASSED  ] 0 tests.
+
+[EXTRACT_REVERT_20 #2] FAIL rc=1
+Running main() from /packer-build/_deps/googletest-src/googletest/src/gtest_main.cc
+/packer-src/tests/unit/test_engine.cpp:1184: Failure
+Value of: stdfs::exists(t / "out/in/payload.bin")
+  Actual: true
+Expected: false
+
+/packer-src/tests/unit/test_engine.cpp:1187: Failure
+Value of: entry.is_regular_file()
+  Actual: true
+Expected: false
+unexpected leftover file: "/tmp/packer-test-689495400-0/out/in/payload.bin"
+
+[  FAILED  ] Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit (6 ms)
+[==========] 1 test from 1 test suite ran. (6 ms total)
+[  PASSED  ] 0 tests.
+
+[EXTRACT_REVERT_20 #3] FAIL rc=1
+Running main() from /packer-build/_deps/googletest-src/googletest/src/gtest_main.cc
+/packer-src/tests/unit/test_engine.cpp:1184: Failure
+Value of: stdfs::exists(t / "out/in/payload.bin")
+  Actual: true
+Expected: false
+
+/packer-src/tests/unit/test_engine.cpp:1187: Failure
+Value of: entry.is_regular_file()
+  Actual: true
+Expected: false
+unexpected leftover file: "/tmp/packer-test-450058680-0/out/in/payload.bin"
+
+[  FAILED  ] Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit (6 ms)
+[==========] 1 test from 1 test suite ran. (6 ms total)
+[  PASSED  ] 0 tests.
+
+RESULT_EXTRACT_REVERT_20: passed=0/20 failed=20/20 elapsed=0.2s
+[CLI_REVERT_20 #1] FAIL rc=1: 27 limit_ms=20.0 samples=[45.23,45.14,45.13,45.13,45.18,45.19,45.12,45.14,45.11]
+
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+median interrupt latency 45.139 ms exceeded limit 20.0 ms
+[CLI_REVERT_20 #2] FAIL rc=1: 11 limit_ms=20.0 samples=[45.21,45.14,45.13,45.20,45.17,45.12,45.11,45.16,45.09]
+
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+median interrupt latency 45.145 ms exceeded limit 20.0 ms
+[CLI_REVERT_20 #3] FAIL rc=1: 94 limit_ms=20.0 samples=[45.16,45.18,45.09,45.17,45.19,45.14,45.13,45.14,45.09]
+
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+median interrupt latency 45.142 ms exceeded limit 20.0 ms
+[CLI_REVERT_20 #4] FAIL rc=1: 48 limit_ms=20.0 samples=[45.21,45.14,45.14,45.25,45.14,45.16,45.16,45.12,45.24]
+
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+median interrupt latency 45.157 ms exceeded limit 20.0 ms
+[CLI_REVERT_20 #5] FAIL rc=1: 66 limit_ms=20.0 samples=[45.27,45.04,45.19,45.22,45.19,45.08,45.12,45.19,45.15]
+
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+median interrupt latency 45.192 ms exceeded limit 20.0 ms
+RESULT_CLI_REVERT_20: passed=0/20 failed=20/20 median_of_medians=45.15ms min=45.14ms max=45.19ms elapsed=9.7s
+
+=== Restored check (linux) ===
+RESULT_CREATE_RESTORED: passed=1/1 failed=0/1 elapsed=0.1s
+RESULT_EXTRACT_RESTORED: passed=1/1 failed=0/1 elapsed=0.0s
+RESULT_CLI_RESTORED: passed=1/1 failed=0/1 median_of_medians=0.30ms min=0.30ms max=0.30ms elapsed=0.1s
+
+================ MACOS (macos-15, job 155088335938) ================
+=== Item 2 Fixed 200x deterministic loops (macos) ===
+[CREATE_FIXED_200] progress 50/200: passed=50 failed=0
+[CREATE_FIXED_200] progress 100/200: passed=100 failed=0
+[CREATE_FIXED_200] progress 150/200: passed=150 failed=0
+[CREATE_FIXED_200] progress 200/200: passed=200 failed=0
+RESULT_CREATE_FIXED_200: passed=200/200 failed=0/200 elapsed=23.1s
+[EXTRACT_FIXED_200] progress 50/200: passed=50 failed=0
+[EXTRACT_FIXED_200] progress 100/200: passed=100 failed=0
+[EXTRACT_FIXED_200] progress 150/200: passed=150 failed=0
+[EXTRACT_FIXED_200] progress 200/200: passed=200 failed=0
+RESULT_EXTRACT_FIXED_200: passed=200/200 failed=0/200 elapsed=2.8s
+[CLI_FIXED_200] progress 50/200: passed=50 failed=0
+[CLI_FIXED_200] progress 100/200: passed=100 failed=0
+[CLI_FIXED_200] progress 150/200: passed=150 failed=0
+[CLI_FIXED_200] progress 200/200: passed=200 failed=0
+RESULT_CLI_FIXED_200: passed=200/200 failed=0/200 median_of_medians=0.89ms min=0.48ms max=6.52ms elapsed=66.4s
+RESULT_CHANGING_FAST_5: passed=5/5 failed=0/5 elapsed=0.2s
+RESULT_CHANGING_SLOW_5: passed=5/5 failed=0/5 elapsed=1.2s
+
+=== Item 2 Revert 20x loops (macos) ===
+[CREATE_REVERT_20 #1] FAIL rc=1
+est/src/gtest_main.cc
+/packer-src/tests/unit/test_engine.cpp:1147: Failure
+Expected equality of these values:
+  arc.find(kStale)
+    Which is: 112
+  std::string::npos
+    Which is: 18446744073709551615
+stale chunk bytes leaked into archive
+
+/packer-src/tests/unit/test_engine.cpp:1148: Failure
+Expected equality of these values:
+  arc.size()
+    Which is: 8454771
+  ref_arc.size()
+    Which is: 4260391
+archive size inflated by buffered stale chunk
+
+[  FAILED  ] Engine.MidReadFileChangeDoesNotBufferStaleChunk (123 ms)
+[==========] 1 test from 1 test suite ran. (123 ms total)
+[  PASSED  ] 0 tests.
+
+[CREATE_REVERT_20 #2] FAIL rc=1
+est/src/gtest_main.cc
+/packer-src/tests/unit/test_engine.cpp:1147: Failure
+Expected equality of these values:
+  arc.find(kStale)
+    Which is: 112
+  std::string::npos
+    Which is: 18446744073709551615
+stale chunk bytes leaked into archive
+
+/packer-src/tests/unit/test_engine.cpp:1148: Failure
+Expected equality of these values:
+  arc.size()
+    Which is: 8454771
+  ref_arc.size()
+    Which is: 4260391
+archive size inflated by buffered stale chunk
+
+[  FAILED  ] Engine.MidReadFileChangeDoesNotBufferStaleChunk (125 ms)
+[==========] 1 test from 1 test suite ran. (125 ms total)
+[  PASSED  ] 0 tests.
+
+[CREATE_REVERT_20 #3] FAIL rc=1
+est/src/gtest_main.cc
+/packer-src/tests/unit/test_engine.cpp:1147: Failure
+Expected equality of these values:
+  arc.find(kStale)
+    Which is: 112
+  std::string::npos
+    Which is: 18446744073709551615
+stale chunk bytes leaked into archive
+
+/packer-src/tests/unit/test_engine.cpp:1148: Failure
+Expected equality of these values:
+  arc.size()
+    Which is: 8454771
+  ref_arc.size()
+    Which is: 4260391
+archive size inflated by buffered stale chunk
+
+[  FAILED  ] Engine.MidReadFileChangeDoesNotBufferStaleChunk (139 ms)
+[==========] 1 test from 1 test suite ran. (139 ms total)
+[  PASSED  ] 0 tests.
+
+RESULT_CREATE_REVERT_20: passed=0/20 failed=20/20 elapsed=2.6s
+[EXTRACT_REVERT_20 #1] FAIL rc=1
+ /packer-build/_deps/googletest-src/googletest/src/gtest_main.cc
+/packer-src/tests/unit/test_engine.cpp:1184: Failure
+Value of: stdfs::exists(t / "out/in/payload.bin")
+  Actual: true
+Expected: false
+
+/packer-src/tests/unit/test_engine.cpp:1187: Failure
+Value of: entry.is_regular_file()
+  Actual: true
+Expected: false
+unexpected leftover file: "/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/packer-test-1932132580-0/out/in/payload.bin"
+
+[  FAILED  ] Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit (13 ms)
+[==========] 1 test from 1 test suite ran. (13 ms total)
+[  PASSED  ] 0 tests.
+
+[EXTRACT_REVERT_20 #2] FAIL rc=1
+om /packer-build/_deps/googletest-src/googletest/src/gtest_main.cc
+/packer-src/tests/unit/test_engine.cpp:1184: Failure
+Value of: stdfs::exists(t / "out/in/payload.bin")
+  Actual: true
+Expected: false
+
+/packer-src/tests/unit/test_engine.cpp:1187: Failure
+Value of: entry.is_regular_file()
+  Actual: true
+Expected: false
+unexpected leftover file: "/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/packer-test-2859158916-0/out/in/payload.bin"
+
+[  FAILED  ] Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit (7 ms)
+[==========] 1 test from 1 test suite ran. (7 ms total)
+[  PASSED  ] 0 tests.
+
+[EXTRACT_REVERT_20 #3] FAIL rc=1
+rom /packer-build/_deps/googletest-src/googletest/src/gtest_main.cc
+/packer-src/tests/unit/test_engine.cpp:1184: Failure
+Value of: stdfs::exists(t / "out/in/payload.bin")
+  Actual: true
+Expected: false
+
+/packer-src/tests/unit/test_engine.cpp:1187: Failure
+Value of: entry.is_regular_file()
+  Actual: true
+Expected: false
+unexpected leftover file: "/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/packer-test-946239346-0/out/in/payload.bin"
+
+[  FAILED  ] Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit (7 ms)
+[==========] 1 test from 1 test suite ran. (7 ms total)
+[  PASSED  ] 0 tests.
+
+RESULT_EXTRACT_REVERT_20: passed=0/20 failed=20/20 elapsed=0.3s
+[CLI_REVERT_20 #1] FAIL rc=1: imit_ms=20.0 samples=[25.30,76.24,111.35,19.29,110.14,78.71,142.25,148.89,90.87]
+
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+median interrupt latency 90.867 ms exceeded limit 20.0 ms
+[CLI_REVERT_20 #2] FAIL rc=1: limit_ms=20.0 samples=[19.50,35.14,112.28,8.45,124.21,142.41,57.71,123.76,64.68]
+
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+median interrupt latency 64.683 ms exceeded limit 20.0 ms
+[CLI_REVERT_20 #3] FAIL rc=1: imit_ms=20.0 samples=[95.91,88.55,97.05,61.60,146.07,102.85,137.92,85.70,158.69]
+
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+median interrupt latency 97.054 ms exceeded limit 20.0 ms
+[CLI_REVERT_20 #4] FAIL rc=1: _ms=20.0 samples=[133.80,100.58,101.96,185.32,73.93,153.72,81.45,154.80,156.19]
+
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+median interrupt latency 133.803 ms exceeded limit 20.0 ms
+[CLI_REVERT_20 #5] FAIL rc=1: limit_ms=20.0 samples=[46.67,101.52,98.11,82.53,170.90,68.81,39.21,156.71,96.39]
+
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+error (cancelled): cancelled
+median interrupt latency 96.392 ms exceeded limit 20.0 ms
+RESULT_CLI_REVERT_20: passed=0/20 failed=20/20 median_of_medians=96.72ms min=43.22ms max=154.59ms elapsed=25.2s
+
+=== macOS memory-cap probe ===
+MACOS_PROBE RLIMIT_AS cap=16777216 setrlimit_rc=-1 errno=22 cur=9223372036854775807 max=9223372036854775807 malloc64=1 mmap64=1
+MACOS_PROBE RLIMIT_DATA cap=16777216 setrlimit_rc=-1 errno=22 cur=9223372036854775807 max=9223372036854775807 malloc64=1 mmap64=1
+MACOS_PROBE RLIMIT_RSS cap=16777216 setrlimit_rc=-1 errno=22 cur=9223372036854775807 max=9223372036854775807 malloc64=1 mmap64=1
+
+=== Restored check (macos) ===
+RESULT_CREATE_RESTORED: passed=1/1 failed=0/1 elapsed=0.1s
+RESULT_EXTRACT_RESTORED: passed=1/1 failed=0/1 elapsed=0.0s
+RESULT_CLI_RESTORED: passed=1/1 failed=0/1 median_of_medians=0.76ms min=0.76ms max=0.76ms elapsed=0.3s
+
+================ WINDOWS (windows-2025, job 155088335385) ================
+=== Item 2 Fixed 200x deterministic loops (windows) ===
+[CREATE_FIXED_200] progress 50/200: passed=50 failed=0
+[CREATE_FIXED_200] progress 100/200: passed=100 failed=0
+[CREATE_FIXED_200] progress 150/200: passed=150 failed=0
+[CREATE_FIXED_200] progress 200/200: passed=200 failed=0
+RESULT_CREATE_FIXED_200: passed=200/200 failed=0/200 elapsed=35.4s
+[EXTRACT_FIXED_200] progress 50/200: passed=50 failed=0
+[EXTRACT_FIXED_200] progress 100/200: passed=100 failed=0
+[EXTRACT_FIXED_200] progress 150/200: passed=150 failed=0
+[EXTRACT_FIXED_200] progress 200/200: passed=200 failed=0
+RESULT_EXTRACT_FIXED_200: passed=200/200 failed=0/200 elapsed=7.4s
+[CLI_FIXED_200] progress 50/200: passed=50 failed=0
+[CLI_FIXED_200] progress 100/200: passed=100 failed=0
+[CLI_FIXED_200] progress 150/200: passed=150 failed=0
+[CLI_FIXED_200] progress 200/200: passed=200 failed=0
+RESULT_CLI_FIXED_200: passed=200/200 failed=0/200 median_of_medians=2.23ms min=2.05ms max=2.60ms elapsed=47.1s
+RESULT_CHANGING_FAST_5: passed=5/5 failed=0/5 elapsed=0.4s
+RESULT_CHANGING_SLOW_5: passed=5/5 failed=0/5 elapsed=1.7s
+
+=== Item 2 Revert 20x loops (windows) ===
+[CREATE_REVERT_20 #1] FAIL rc=1
+est\src\gtest_main.cc
+\packer-src\tests\unit\test_engine.cpp(1147): error: Expected equality of these values:
+  arc.find(kStale)
+    Which is: 112
+  std::string::npos
+    Which is: 18446744073709551615
+stale chunk bytes leaked into archive
+
+\packer-src\tests\unit\test_engine.cpp(1148): error: Expected equality of these values:
+  arc.size()
+    Which is: 8454767
+  ref_arc.size()
+    Which is: 4260387
+archive size inflated by buffered stale chunk
+
+[  FAILED  ] Engine.MidReadFileChangeDoesNotBufferStaleChunk (214 ms)
+[==========] 1 test from 1 test suite ran. (214 ms total)
+[  PASSED  ] 0 tests.
+
+[CREATE_REVERT_20 #2] FAIL rc=1
+est\src\gtest_main.cc
+\packer-src\tests\unit\test_engine.cpp(1147): error: Expected equality of these values:
+  arc.find(kStale)
+    Which is: 112
+  std::string::npos
+    Which is: 18446744073709551615
+stale chunk bytes leaked into archive
+
+\packer-src\tests\unit\test_engine.cpp(1148): error: Expected equality of these values:
+  arc.size()
+    Which is: 8454767
+  ref_arc.size()
+    Which is: 4260387
+archive size inflated by buffered stale chunk
+
+[  FAILED  ] Engine.MidReadFileChangeDoesNotBufferStaleChunk (211 ms)
+[==========] 1 test from 1 test suite ran. (211 ms total)
+[  PASSED  ] 0 tests.
+
+[CREATE_REVERT_20 #3] FAIL rc=1
+est\src\gtest_main.cc
+\packer-src\tests\unit\test_engine.cpp(1147): error: Expected equality of these values:
+  arc.find(kStale)
+    Which is: 112
+  std::string::npos
+    Which is: 18446744073709551615
+stale chunk bytes leaked into archive
+
+\packer-src\tests\unit\test_engine.cpp(1148): error: Expected equality of these values:
+  arc.size()
+    Which is: 8454767
+  ref_arc.size()
+    Which is: 4260387
+archive size inflated by buffered stale chunk
+
+[  FAILED  ] Engine.MidReadFileChangeDoesNotBufferStaleChunk (223 ms)
+[==========] 1 test from 1 test suite ran. (223 ms total)
+[  PASSED  ] 0 tests.
+
+RESULT_CREATE_REVERT_20: passed=0/20 failed=20/20 elapsed=4.5s
+[EXTRACT_REVERT_20 #1] FAIL rc=1
+from \packer-build\_deps\googletest-src\googletest\src\gtest_main.cc
+\packer-src\tests\unit\test_engine.cpp(1184): error: Value of: stdfs::exists(t / "out/in/payload.bin")
+  Actual: true
+Expected: false
+
+\packer-src\tests\unit\test_engine.cpp(1187): error: Value of: entry.is_regular_file()
+  Actual: true
+Expected: false
+unexpected leftover file: "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\packer-test-152667236-0\\out\\in\\payload.bin"
+
+[  FAILED  ] Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit (23 ms)
+[==========] 1 test from 1 test suite ran. (23 ms total)
+[  PASSED  ] 0 tests.
+
+[EXTRACT_REVERT_20 #2] FAIL rc=1
+from \packer-build\_deps\googletest-src\googletest\src\gtest_main.cc
+\packer-src\tests\unit\test_engine.cpp(1184): error: Value of: stdfs::exists(t / "out/in/payload.bin")
+  Actual: true
+Expected: false
+
+\packer-src\tests\unit\test_engine.cpp(1187): error: Value of: entry.is_regular_file()
+  Actual: true
+Expected: false
+unexpected leftover file: "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\packer-test-140544402-0\\out\\in\\payload.bin"
+
+[  FAILED  ] Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit (25 ms)
+[==========] 1 test from 1 test suite ran. (25 ms total)
+[  PASSED  ] 0 tests.
+
+[EXTRACT_REVERT_20 #3] FAIL rc=1
+rom \packer-build\_deps\googletest-src\googletest\src\gtest_main.cc
+\packer-src\tests\unit\test_engine.cpp(1184): error: Value of: stdfs::exists(t / "out/in/payload.bin")
+  Actual: true
+Expected: false
+
+\packer-src\tests\unit\test_engine.cpp(1187): error: Value of: entry.is_regular_file()
+  Actual: true
+Expected: false
+unexpected leftover file: "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\packer-test-2609724051-0\\out\\in\\payload.bin"
+
+[  FAILED  ] Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit (22 ms)
+[==========] 1 test from 1 test suite ran. (22 ms total)
+[  PASSED  ] 0 tests.
+
+RESULT_EXTRACT_REVERT_20: passed=0/20 failed=20/20 elapsed=0.8s
+RESULT_CLI_REVERT_20: skipped (PR #6 self-pipe change in src/cli/cli.cpp is POSIX-only)
+
+=== Restored check (windows) ===
+RESULT_CREATE_RESTORED: passed=1/1 failed=0/1 elapsed=0.2s
+RESULT_EXTRACT_RESTORED: passed=1/1 failed=0/1 elapsed=0.0s
+RESULT_CLI_RESTORED: passed=1/1 failed=0/1 median_of_medians=2.30ms min=2.30ms max=2.30ms elapsed=0.2s
+
