@@ -2,7 +2,7 @@
 // implementation, so seeds never drift from what the writer produces.
 //   packer_fuzz_seedgen <output-dir>
 // Creates
-// <output-dir>/{index,archive,profile,codec,identify,identify-signatures,transform,extract,cli,gui_files}/.
+// <output-dir>/{index,archive,profile,codec,identify,identify-signatures,transform,extract,salvage,cli,gui_files}/.
 #include "analysis/signatures.hpp"
 #include "archive/codec.hpp"
 #include "archive/pipeline.hpp"
@@ -739,7 +739,7 @@ int main(int argc, char** argv) {
     std::error_code ec;
     // Emptied first, so seeds an earlier version wrote elsewhere do not stay.
     for (const char* d : {"index", "archive", "profile", "codec", "identify", "identify-signatures",
-                          "transform", "extract", "cli", "gui_files"}) {
+                          "transform", "extract", "salvage", "cli", "gui_files"}) {
         stdfs::remove_all(out / d, ec);
         stdfs::create_directories(out / d, ec);
     }
@@ -1165,20 +1165,32 @@ int main(int argc, char** argv) {
         stdfs::remove_all(in, ec);
     }
 
-    // extract: archive seeds prefixed with policy mode bytes, plus a hostile-name archive.
+    // extract & salvage: archive seeds prefixed with policy mode bytes, plus a few damaged copies.
     {
+        std::vector<stdfs::path> arc_seeds;
+        for (const auto& entry : stdfs::directory_iterator(out / "archive", ec))
+            if (entry.is_regular_file())
+                arc_seeds.push_back(entry.path());
+        std::sort(arc_seeds.begin(), arc_seeds.end());
         std::uint8_t mode = 0;
-        for (const auto& entry : stdfs::directory_iterator(out / "archive", ec)) {
-            if (!entry.is_regular_file())
-                continue;
+        int damaged_written = 0;
+        for (const auto& p : arc_seeds) {
             Bytes bytes;
-            if (!fs::read_whole_file(entry.path(), bytes, 1u << 20))
+            if (!fs::read_whole_file(p, bytes, 1u << 20))
                 continue;
             Bytes prefixed;
             prefixed.reserve(1 + bytes.size());
             prefixed.push_back(mode);
             prefixed.insert(prefixed.end(), bytes.begin(), bytes.end());
-            put(out / "extract" / (entry.path().stem().string() + ".extract"), prefixed);
+            put(out / "extract" / (p.stem().string() + ".extract"), prefixed);
+            put(out / "salvage" / (p.stem().string() + ".salvage"), prefixed);
+            if (bytes.size() > 192 && damaged_written < 5) {
+                Bytes damaged = prefixed;
+                const std::size_t tail = std::min<std::size_t>(bytes.size() - 64, 512);
+                std::fill(damaged.end() - static_cast<std::ptrdiff_t>(tail), damaged.end(), 0);
+                put(out / "salvage" / (p.stem().string() + "-damaged.salvage"), damaged);
+                ++damaged_written;
+            }
             mode = static_cast<std::uint8_t>((mode + 17) & 0x7F);
         }
     }

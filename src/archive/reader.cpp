@@ -354,6 +354,27 @@ Result<ArchiveReader> ArchiveReader::open(const std::filesystem::path& path, con
     return r;
 }
 
+Result<ArchiveReader> ArchiveReader::open_salvaged(fs::InputFile file, Header header, Trailer trailer,
+                                                   Index index, std::shared_ptr<const ArchiveKeys> keys,
+                                                   const ReadLimits& limits, std::string index_warning) {
+    ArchiveReader r;
+    r.file_ = std::move(file);
+    r.header_ = header;
+    r.trailer_ = trailer;
+    r.seed_ = uuid_seed(header.uuid);
+    r.keys_ = std::move(keys);
+    r.limits_ = limits;
+    r.index_warning_ = std::move(index_warning);
+    r.index_ = std::move(index);
+    if (const std::uint64_t refs = chunk_references(r.index_); refs > limits.max_chunk_references)
+        return make_error(
+            ErrorCode::limit_exceeded,
+            std::format("index: its streams make {} chunk references, more than the limit of {}", refs,
+                        limits.max_chunk_references));
+    PACKER_TRY_ASSIGN(r.graph_, StreamGraph::build(r.index_));
+    return r;
+}
+
 Status ArchiveReader::check_index_copy() const {
     const Trailer& t = trailer_;
     if (t.secondary_index_offset == 0 || !index_warning_.empty())

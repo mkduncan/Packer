@@ -22,7 +22,7 @@
 #>
 param(
     [int]$SecondsPerTarget = 300,
-    [string[]]$Targets = @("index", "archive", "profile", "codec", "identify", "transform", "extract", "cli", "gui_files"),
+    [string[]]$Targets = @("index", "archive", "profile", "codec", "identify", "transform", "extract", "salvage", "cli", "gui_files"),
     [string]$Preset = "win-fuzz",
     [string]$SeedPreset = "win-release",
     [string]$PersistDir = "",

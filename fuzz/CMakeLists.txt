@@ -4,7 +4,7 @@
 #    fuzz_<name>, driven by scripts/fuzz.ps1 for the minimum campaign.
 #  - PACKER_BUILD_TESTS: <name> replay drivers that run the seed corpus plus
 #    deterministic mutations as part of the full test tier.
-set(PACKER_FUZZ_TARGETS index archive profile codec identify transform extract cli gui_files)
+set(PACKER_FUZZ_TARGETS index archive profile codec identify transform extract salvage cli gui_files)
 
 add_executable(packer_fuzz_seedgen seedgen.cpp)
 target_link_libraries(packer_fuzz_seedgen PRIVATE packer_engine)
@@ -51,7 +51,7 @@ if(PACKER_BUILD_TESTS)
     set(_mutations 2000)
     if(t STREQUAL "archive" OR t STREQUAL "codec" OR t STREQUAL "gui_files")
       set(_mutations 500)
-    elseif(t STREQUAL "transform" OR t STREQUAL "extract")
+    elseif(t STREQUAL "transform" OR t STREQUAL "extract" OR t STREQUAL "salvage")
       set(_mutations 150)
     endif()
     if(NOT PACKER_SANITIZER STREQUAL "none")
