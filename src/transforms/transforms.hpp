@@ -94,6 +94,18 @@ Result<TransformOutput> container_split_output(ByteSpan input, std::span<const P
 // vectors and tests): level 1-9, mem_level 1-9, window_bits 9-15, strategy 0-4.
 Result<Bytes> pinned_deflate(ByteSpan data, int level, int mem_level, int window_bits, int strategy);
 
+// Per-buffer DEFLATE reconstruction accounting for benchmark reporting.
+struct DeflateShare {
+    std::uint64_t deflate_bytes_total = 0;         // compressed body bytes of streams >= kMinBody that shrink
+    std::uint64_t deflate_bytes_rebuilt = 0;       // subset reproduced byte-for-byte by deflate-rebuild
+    std::uint64_t deflate_bytes_skipped_small = 0; // compressed body bytes below kMinBody
+    std::uint64_t deflate_streams_total = 0;
+    std::uint64_t deflate_streams_rebuilt = 0;
+};
+// Scans `input` (PNG, gzip, ZIP, zlib) with the same matcher as deflate-rebuild
+// and returns how many DEFLATE bytes were found and reproduced.
+DeflateShare deflate_share(ByteSpan input, const TransformContext& ctx);
+
 // Pinned Zstandard frame, LZ4 frame, and XZ stream writers (known-answer
 // vectors, fuzz seeds, and tests).
 Result<Bytes> pinned_zstd_frame(ByteSpan data, int level, bool content_size = true, bool checksum = false,
