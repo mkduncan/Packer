@@ -5,6 +5,12 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-18
+
+**Summary:** Ctrl+C takes effect at once on Linux and macOS, creating an archive under a tight memory cap no longer crashes, and running out of memory ends with a clean exit code `5` (`resource_error`). **Archive format 1.1 is unchanged** (all 166 reference archives are unchanged and bit-exact).
+
+**Evidence scope:** Memory-cap tests are enforced on **Linux and Windows only** (on macOS, `setrlimit` rejects `RLIMIT_AS`, `RLIMIT_DATA`, and `RLIMIT_RSS` with `EINVAL`, so macOS provides no evidence for process memory caps). Each runtime fix below is guarded by a deterministic test verified to fail when reverted (20/20 on each supported OS) and pass 200/200 on Linux, macOS, and Windows.
+
 ### Changed
 - **Gating `clang-tidy` on Linux and Windows across all of `src/` (`.clang-tidy`, `.github/workflows/ci.yml`):** enabled `WarningsAsErrors: '*'` in `.clang-tidy`, expanded Linux `clang-tidy-19` to all 84 `.cpp` files under `src/` including `src/gui`, and added a gating `clang-tidy-windows` job (`windows-2025`, LLVM `22.1.3`) covering `#ifdef _WIN32` paths across all 84 `.cpp` files (proven by a planted `std::strtok()` inside `#ifdef _WIN32` failing `clang-tidy-windows` `83/84` in PR #12 run `50290965365`, then reverted). Removed all five silencer statements added in PR #8: replaced the four non-GUI silencers (`std::ignore = this;` in `src/core/async.hpp:46,77`, dead `ent = 0;` in `src/filesystem/file.cpp:48`, and `[[maybe_unused]] const auto cand` in `src/cli/cli.cpp:1973`) with explicit `NOLINT(check)` comments carrying one-line reasons, and changed `Model::~Model()` (`src/gui/model.cpp`) to report shutdown errors to `DiagnosticLog` with a `noexcept` `stderr` fallback instead of swallowing them. Re-enabled `bugprone-macro-parentheses` and `concurrency-mt-unsafe` project-wide with scoped `NOLINT` annotations and reasons at the three call sites (`PACKER_TRY_ASSIGN_IMPL` in `src/core/error.hpp`, `std::getenv` in `src/config/settings.cpp`, `readdir` in `src/filesystem/scan.cpp`). Exact counts: of the `143` unique non-GUI Linux baseline warnings (`48950187690`), `133` were fixed (plus `14` unique `src/gui` diagnostics caught in `50233770796` and earlier PR #8 GUI cleanups, plus `2` of the `4` `error.hpp` macro tokens parenthesized) and `10` baseline diagnostics are suppressed with reasons across `7` `NOLINT` sites; on Windows (`clang-tidy` `22.1.3`), `65` additional diagnostics were fixed (`11` `performance-no-int-to-ptr` via `NativeHandle`, `2` `bugprone-exception-escape` in `OutputFile::discard()` and `~Cleanup()`, `2` `bugprone-not-null-terminated-result` in `metadata.cpp`, `1` `bugprone-casting-through-void` in `system_info.cpp`, `1` `clang-analyzer-security.PointerSub` in `scan.cpp`, `1` `clang-analyzer-core.NullDereference` in `png_unfilter.cpp`, and `47` `bugprone-invalid-enum-default-initialization` across `22` third-party C-struct sites via `std::memset`) and `2` additional `NOLINT` sites were added (`bench.cpp` `~Cleanup()` `bugprone-empty-catch`, `report_json.cpp` `clang-analyzer-cplusplus.Move` MSVC STL `std::stable_sort` false positive), for `9` `NOLINT` sites total and `0` silencing statements. Documented MSVC STL config adjustments: `HeaderFilterRegex` tightened to `(^|[\\/])(src|tests)[\\/]` with `ExcludeHeaderFilterRegex: '[\\/]_deps[\\/]'`; `bugprone-exception-escape.IgnoredExceptions` ignores `std::bad_array_new_length` (`27` inline `std::allocator::allocate` false positives); `clang-analyzer-optin.core.EnumCastOutOfRange` is disabled on `clang-tidy-windows` only (`xfilesystem_abi.h:135` system-header bug; remains enabled on Linux).
 
@@ -837,7 +843,8 @@ publicly; `v0.2.0` is the first public Git tag.)
 - Phase 4: `packer codecs` showed parameters as nonexistent `--codec.param`
   options; it now shows the `--set codecs.<codec>.<param>` keys.
 
-[Unreleased]: https://github.com/mkduncan/Packer/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/mkduncan/Packer/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/mkduncan/Packer/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/mkduncan/Packer/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/mkduncan/Packer/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/mkduncan/Packer/compare/v0.2.0...v0.2.1

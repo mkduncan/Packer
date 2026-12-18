@@ -1,9 +1,11 @@
-# Release pipeline: runs on version tags (vX.Y.Z) or manual dispatch.
-# Gates publication on full CI (.github/workflows/ci.yml via workflow_call),
-# builds the static release artifacts for every platform verified in CI
-# (Windows x64 via clang-cl ThinLTO, Linux x86-64 GUI via GCC 14, and Linux
-# x86-64 musl static-PIE), emits GitHub build-provenance attestations, verifies
-# all uploaded assets on a draft GitHub Release, and promotes it to published.
+# Release pipeline: runs on version tags (vX.Y.Z) or manual dispatch (supports dry_run).
+# Verifies that push CI (ci.yml) and fuzzing (fuzz.yml) already passed on the exact
+# commit with every job green and a parseable coverage figure, then gates publication
+# on full CI (.github/workflows/ci.yml via workflow_call), builds the static release
+# artifacts for every platform verified in CI (Windows x64 via clang-cl ThinLTO,
+# Linux x86-64 GUI via GCC 14, and Linux x86-64 musl static-PIE), emits GitHub
+# build-provenance attestations, verifies all uploaded assets on a draft GitHub
+# Release, and promotes it to published.
 # See docs/release.md.
 name: release
 
@@ -12,9 +14,15 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Verify version, changelog, push CI, fuzz run, coverage, and notes without building or publishing'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}-${{ inputs.dry_run == true && 'dry' || 'pub' }}
   cancel-in-progress: false
 
 permissions:
@@ -23,14 +31,25 @@ permissions:
 jobs:
   verify-version:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
     outputs:
       version: ${{ steps.check.outputs.version }}
+      ci_url: ${{ steps.check.outputs.ci_url }}
+      ci_jobs: ${{ steps.check.outputs.ci_jobs }}
+      fuzz_url: ${{ steps.check.outputs.fuzz_url }}
+      fuzz_jobs: ${{ steps.check.outputs.fuzz_jobs }}
+      coverage_line: ${{ steps.check.outputs.coverage_line }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Verify CMake version, CHANGELOG entry, and tag match
+      - name: Verify version, changelog, push CI, fuzz run, and coverage on exact commit
         id: check
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
         run: |
           set -euo pipefail
           cmake_ver="$(sed -n 's/^project(Packer VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt)"
@@ -38,7 +57,7 @@ jobs:
             echo "Could not parse VERSION from CMakeLists.txt" >&2
             exit 1
           fi
-          echo "version=$cmake_ver" >> "$GITHUB_OUTPUT"
+          commit_sha="$(git rev-parse HEAD)"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             tag_ver="${GITHUB_REF#refs/tags/v}"
             if [ "$tag_ver" != "$cmake_ver" ]; then
@@ -46,13 +65,181 @@ jobs:
               exit 1
             fi
           fi
-          if ! grep -q "^## \[${cmake_ver}\]" CHANGELOG.md; then
-            echo "CHANGELOG.md has no section for [${cmake_ver}]" >&2
+          if ! grep -qE "^## \[${cmake_ver}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}" CHANGELOG.md; then
+            echo "CHANGELOG.md has no dated section '## [${cmake_ver}] - YYYY-MM-DD'" >&2
             exit 1
           fi
 
+          # Require a passing push ci.yml run on the exact commit with every job green.
+          ci_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${commit_sha}&event=push&status=success&per_page=10" --jq '.workflow_runs')"
+          ci_id="$(python3 - "$ci_json" <<'PY'
+          import json, sys
+          runs = json.loads(sys.argv[1])
+          runs.sort(key=lambda r: r.get("run_number", 0), reverse=True)
+          print(runs[0]["id"] if runs else "")
+          PY
+          )"
+          if [ -z "$ci_id" ]; then
+            echo "Release gate failed: no successful push ci.yml run found on commit ${commit_sha}" >&2
+            exit 1
+          fi
+          ci_jobs_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${ci_id}/jobs" --jq '.jobs')"
+          ci_jobs_summary="$(python3 - "$ci_jobs_json" "$ci_id" <<'PY'
+          import json, sys
+          # --paginate may emit multiple JSON arrays if >1 page; flatten safely.
+          dec = json.JSONDecoder()
+          s, idx, jobs = sys.argv[1], 0, []
+          while idx < len(s):
+              while idx < len(s) and s[idx].isspace():
+                  idx += 1
+              if idx >= len(s):
+                  break
+              obj, idx = dec.raw_decode(s, idx)
+              jobs.extend(obj)
+          if not jobs:
+              sys.exit(f"Release gate failed: ci.yml run {sys.argv[2]} has 0 jobs")
+          bad = [f"{j['name']}={j.get('conclusion')}" for j in jobs if j.get("conclusion") != "success"]
+          if bad:
+              sys.exit(f"Release gate failed: ci.yml run {sys.argv[2]} has non-passing jobs: {', '.join(bad)}")
+          print(f"{len(jobs)}/{len(jobs)}")
+          PY
+          )"
+          ci_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${ci_id}"
+
+          # Require a passing fuzz.yml run on the exact commit with every job green.
+          fuzz_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/fuzz.yml/runs?head_sha=${commit_sha}&status=success&per_page=10" --jq '.workflow_runs')"
+          fuzz_id="$(python3 - "$fuzz_json" <<'PY'
+          import json, sys
+          runs = json.loads(sys.argv[1])
+          runs.sort(key=lambda r: r.get("run_number", 0), reverse=True)
+          print(runs[0]["id"] if runs else "")
+          PY
+          )"
+          if [ -z "$fuzz_id" ]; then
+            echo "Release gate failed: no successful fuzz.yml run found on commit ${commit_sha}" >&2
+            exit 1
+          fi
+          fuzz_jobs_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${fuzz_id}/jobs" --jq '.jobs')"
+          fuzz_jobs_summary="$(python3 - "$fuzz_jobs_json" "$fuzz_id" <<'PY'
+          import json, sys
+          dec = json.JSONDecoder()
+          s, idx, jobs = sys.argv[1], 0, []
+          while idx < len(s):
+              while idx < len(s) and s[idx].isspace():
+                  idx += 1
+              if idx >= len(s):
+                  break
+              obj, idx = dec.raw_decode(s, idx)
+              jobs.extend(obj)
+          if not jobs:
+              sys.exit(f"Release gate failed: fuzz.yml run {sys.argv[2]} has 0 jobs")
+          bad = [f"{j['name']}={j.get('conclusion')}" for j in jobs if j.get("conclusion") != "success"]
+          if bad:
+              sys.exit(f"Release gate failed: fuzz.yml run {sys.argv[2]} has non-passing jobs: {', '.join(bad)}")
+          print(f"{len(jobs)}/{len(jobs)}")
+          PY
+          )"
+          fuzz_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${fuzz_id}"
+
+          # Download win-coverage-report from the verified push ci.yml run and extract exact TOTAL figures.
+          rm -rf ci-cov && mkdir -p ci-cov
+          gh run download "$ci_id" -R "${GITHUB_REPOSITORY}" -n win-coverage-report -D ci-cov
+          coverage_line="$(python3 - ci-cov/coverage.txt <<'PY'
+          import pathlib, re, sys
+          p = pathlib.Path(sys.argv[1])
+          if not p.is_file():
+              sys.exit("Release gate failed: coverage.txt missing from win-coverage-report artifact")
+          m = None
+          for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+              if line.startswith("TOTAL"):
+                  # TOTAL  regions missed reg%  funcs missed fn%  lines missed line%  branches missed br%
+                  m = re.match(
+                      r"^TOTAL\s+(\d+)\s+\d+\s+([0-9.]+%)\s+(\d+)\s+\d+\s+([0-9.]+%)\s+(\d+)\s+\d+\s+([0-9.]+%)\s+(\d+)\s+\d+\s+([0-9.]+%)",
+                      line,
+                  )
+          if not m:
+              sys.exit("Release gate failed: could not parse TOTAL row from coverage.txt")
+          reg_n, reg_p, fn_n, fn_p, ln_n, ln_p, br_n, br_p = m.groups()
+          print(f"{ln_p} lines ({int(ln_n):,} lines), {fn_p} functions ({int(fn_n):,}), {reg_p} regions ({int(reg_n):,}), {br_p} branches ({int(br_n):,})")
+          PY
+          )"
+
+          echo "version=$cmake_ver" >> "$GITHUB_OUTPUT"
+          echo "ci_url=$ci_url" >> "$GITHUB_OUTPUT"
+          echo "ci_jobs=$ci_jobs_summary" >> "$GITHUB_OUTPUT"
+          echo "fuzz_url=$fuzz_url" >> "$GITHUB_OUTPUT"
+          echo "fuzz_jobs=$fuzz_jobs_summary" >> "$GITHUB_OUTPUT"
+          echo "coverage_line=$coverage_line" >> "$GITHUB_OUTPUT"
+          echo "Verified release gate on ${commit_sha}: v${cmake_ver}, CI ${ci_jobs_summary} (${ci_url}), fuzz ${fuzz_jobs_summary} (${fuzz_url}), coverage: ${coverage_line}"
+
+      - name: Render release notes and verify no figure is missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit_sha="$(git rev-parse HEAD)"
+          ver="${{ steps.check.outputs.version }}"
+          ci_url="${{ steps.check.outputs.ci_url }}"
+          ci_jobs="${{ steps.check.outputs.ci_jobs }}"
+          fuzz_url="${{ steps.check.outputs.fuzz_url }}"
+          fuzz_jobs="${{ steps.check.outputs.fuzz_jobs }}"
+          cov="${{ steps.check.outputs.coverage_line }}"
+          ref_link="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
+            ref_link="${commit_sha}"
+          fi
+          release_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          python3 - "$ver" "${GITHUB_REPOSITORY}" "$ref_link" "$commit_sha" "$ci_url" "$ci_jobs" "$fuzz_url" "$fuzz_jobs" "$cov" "$release_url" <<'PY'
+          import pathlib, re, sys
+          ver, repo, ref, sha, ci_url, ci_jobs, fuzz_url, fuzz_jobs, cov, release_url = sys.argv[1:11]
+          for label, val in [("version", ver), ("ci_url", ci_url), ("ci_jobs", ci_jobs), ("fuzz_url", fuzz_url), ("fuzz_jobs", fuzz_jobs), ("coverage_line", cov), ("release_url", release_url)]:
+              if not val.strip():
+                  sys.exit(f"Release gate failed: required release-note field '{label}' is empty")
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## \[{re.escape(ver)}\] - \d{{4}}-\d{{2}}-\d{{2}}[^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+          if not m or not m.group(1).strip():
+              sys.exit(f"Release gate failed: CHANGELOG.md section for [{ver}] is empty")
+          notes = m.group(1).strip()
+          base = f"https://github.com/{repo}/blob/{ref}"
+          def link_id(match):
+              ident = match.group(1)
+              doc = "docs/decision-log.md" if ident.startswith("D-") else "docs/known-limitations.md"
+              return f"[`{ident}`]({base}/{doc}#{ident.lower()})"
+          notes = re.sub(r"`?\b((?:D-\d{4}|L-\d{3}))\b`?", link_id, notes)
+          notes += (
+              "\n\n### Verification & Signing\n\n"
+              f"- **Tagged commit:** `{sha}`\n"
+              f"- **Release workflow (runs full CI gate + packaging + provenance):** {release_url}\n"
+              f"- **Push CI run on `{sha[:7]}` ({ci_jobs} passed):** {ci_url}\n"
+              f"- **Fuzz campaign on `{sha[:7]}` ({fuzz_jobs} passed):** {fuzz_url}\n"
+              f"- **Coverage (`win-coverage` on `{sha[:7]}`):** {cov}\n"
+              "\nRelease binaries are currently **unsigned** (code signing is prepared in "
+              f"[`docs/release.md`]({base}/docs/release.md) and disabled until signing credentials "
+              "are provisioned; Windows SmartScreen may warn on first launch). GitHub build-provenance "
+              "attestations are published alongside each release archive. Verify downloaded artifacts "
+              f"against `SHA256SUMS.txt` (or the per-artifact `.sha256` file) before use "
+              f"(see [`SECURITY.md`]({base}/SECURITY.md)):\n\n"
+              "```powershell\n"
+              "# Windows (PowerShell)\n"
+              f"(Get-FileHash .\\packer-{ver}-windows-x64.zip -Algorithm SHA256).Hash.ToLower()\n"
+              f"Select-String \"packer-{ver}-windows-x64.zip\" .\\SHA256SUMS.txt\n"
+              "```\n\n"
+              "```bash\n"
+              "# Linux\n"
+              "sha256sum -c --ignore-missing SHA256SUMS.txt\n"
+              "```\n"
+          )
+          pathlib.Path("release-notes.md").write_text(notes, encoding="utf-8")
+          print("Rendered release-notes.md:", len(notes), "bytes")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes-verified
+          path: release-notes.md
+          retention-days: 7
+
   ci:
     needs: verify-version
+    if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
     uses: ./.github/workflows/ci.yml
 
   windows:
@@ -203,7 +390,7 @@ jobs:
 
   publish:
     needs: [verify-version, windows, linux-gui, linux-musl-static]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -213,15 +400,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: release-windows-x64
           path: release-assets
-          merge-multiple: true
-      - name: Generate combined SHA256SUMS.txt and extract release notes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-linux-gui
+          path: release-assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-linux-musl-static
+          path: release-assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes-verified
+          path: .
+      - name: Generate combined SHA256SUMS.txt and verify release notes
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          ver="${{ needs.verify-version.outputs.version }}"
           (
             cd release-assets
             rm -f SHA256SUMS.txt
@@ -229,49 +425,11 @@ jobs:
             sha256sum -c SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
-          ci_url="$(gh run list --commit "${GITHUB_SHA}" --workflow ci.yml --status success --limit 1 --json url -q '.[0].url' 2>/dev/null || true)"
-          fuzz_url="$(gh run list --commit "${GITHUB_SHA}" --workflow fuzz.yml --status success --limit 1 --json url -q '.[0].url' 2>/dev/null || true)"
-          release_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          python3 - "$ver" "${GITHUB_REPOSITORY}" "${GITHUB_REF_NAME}" "${GITHUB_SHA}" "$ci_url" "$fuzz_url" "$release_url" <<'PY'
-          import pathlib, re, sys
-          ver, repo, ref, sha, ci_url, fuzz_url, release_url = sys.argv[1:8]
-          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
-          m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
-          notes = m.group(1).strip() if m else f"Packer v{ver} release."
-          base = f"https://github.com/{repo}/blob/{ref}"
-          def link_id(match):
-              ident = match.group(1)
-              doc = "docs/decision-log.md" if ident.startswith("D-") else "docs/known-limitations.md"
-              return f"[`{ident}`]({base}/{doc}#{ident.lower()})"
-          notes = re.sub(r"`?\b((?:D-\d{4}|L-\d{3}))\b`?", link_id, notes)
-          ci_lines = [
-              "\n\n### Verification & Signing\n\n",
-              f"- **Tagged commit:** `{sha}`\n",
-              f"- **Release workflow (runs full 17-job CI gate + packaging + provenance):** {release_url}\n",
-          ]
-          if ci_url:
-              ci_lines.append(f"- **Push CI run on `{sha[:7]}`:** {ci_url}\n")
-          if fuzz_url:
-              ci_lines.append(f"- **Fuzz campaign on `{sha[:7]}`:** {fuzz_url}\n")
-          notes += "".join(ci_lines) + (
-              "\nRelease binaries are currently **unsigned** (code signing is prepared in "
-              f"[`docs/release.md`]({base}/docs/release.md) and disabled until signing credentials "
-              "are provisioned; Windows SmartScreen may warn on first launch). GitHub build-provenance "
-              "attestations are published alongside each release archive. Verify downloaded artifacts "
-              f"against `SHA256SUMS.txt` (or the per-artifact `.sha256` file) before use "
-              f"(see [`SECURITY.md`]({base}/SECURITY.md)):\n\n"
-              "```powershell\n"
-              "# Windows (PowerShell)\n"
-              f"(Get-FileHash .\\packer-{ver}-windows-x64.zip -Algorithm SHA256).Hash.ToLower()\n"
-              f"Select-String \"packer-{ver}-windows-x64.zip\" .\\SHA256SUMS.txt\n"
-              "```\n\n"
-              "```bash\n"
-              "# Linux\n"
-              "sha256sum -c --ignore-missing SHA256SUMS.txt\n"
-              "```\n"
-          )
-          pathlib.Path("release-notes.md").write_text(notes, encoding="utf-8")
-          PY
+          test -s release-notes.md
+          grep -q "Push CI run on" release-notes.md
+          grep -q "Fuzz campaign on" release-notes.md
+          grep -q "Coverage (" release-notes.md
+          cat release-notes.md
       - name: Create draft release, verify uploaded assets, and promote
         env:
           GH_TOKEN: ${{ github.token }}
