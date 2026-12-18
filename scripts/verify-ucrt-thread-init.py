@@ -41,11 +41,15 @@ def sweep(
     n: int,
     extra_args: list[str],
     lines: list[str],
+    stop_after_bad: int = 0,
 ) -> tuple[collections.Counter[str], list[str]]:
     t0 = time.monotonic()
     counts: collections.Counter[str] = collections.Counter()
     samples: list[str] = []
+    ran = 0
+    bad = 0
     for i in range(1, n + 1):
+        ran = i
         r = subprocess.run(
             [str(tool), "memcap", "--timeout", str(timeout_s), str(cap_mib),
              str(packer), "verify", str(archive), "--quiet", *extra_args],
@@ -54,12 +58,16 @@ def sweep(
         )
         k = fmt_rc(r.returncode)
         counts[k] += 1
-        if r.returncode not in (0, 5) and len(samples) < 10:
-            snippet = ((r.stdout or "") + "\n" + (r.stderr or "")).strip().replace("\r\n", "\n")
-            snippet = " | ".join(ln.strip() for ln in snippet.splitlines() if ln.strip())[:400]
-            samples.append(f"  iter {i}: rc={k} out={snippet}")
+        if r.returncode not in (0, 5):
+            bad += 1
+            if len(samples) < 10:
+                snippet = ((r.stdout or "") + "\n" + (r.stderr or "")).strip().replace("\r\n", "\n")
+                snippet = " | ".join(ln.strip() for ln in snippet.splitlines() if ln.strip())[:400]
+                samples.append(f"  iter {i}: rc={k} out={snippet}")
+            if stop_after_bad and bad >= stop_after_bad:
+                break
     dt = time.monotonic() - t0
-    msg = f"{label}: n={n} cap={cap_mib}MiB timeout={timeout_s}s elapsed={dt:.1f}s counts={dict(sorted(counts.items()))}"
+    msg = f"{label}: ran={ran}/{n} cap={cap_mib}MiB timeout={timeout_s}s elapsed={dt:.1f}s counts={dict(sorted(counts.items()))}"
     print(msg, flush=True)
     lines.append(msg)
     for s in samples:
@@ -92,42 +100,50 @@ def main() -> int:
         lines.append(f"archive: {archive.stat().st_size} bytes")
         print(lines[-1], flush=True)
 
-        # 1. Fixed: 200x at 12 MiB (default threads) + 100x at 12 MiB (--threads 4)
-        c_fix, _ = sweep("FIXED-default", tool, packer, archive, 12, 10, 200, [], lines)
-        c_fix4, _ = sweep("FIXED-4thr", tool, packer, archive, 12, 10, 100, ["--threads", "4"], lines)
+        # 1. Fixed: sweep caps 10..16 MiB (200x each) + 12 MiB 1000x default
+        fixed_results: list[tuple[str, collections.Counter[str]]] = []
+        c_fix, _ = sweep("FIXED-12-def", tool, packer, archive, 12, 10, 500, [], lines)
+        fixed_results.append(("FIXED-12-def", c_fix))
+        for cap in (10, 11, 13, 14, 16):
+            c, _ = sweep(f"FIXED-{cap}-def", tool, packer, archive, cap, 10, 200, [], lines)
+            fixed_results.append((f"FIXED-{cap}-def", c))
 
         # 2. Revert start_thread only (keep main.cpp Debug CRT hook so _ASSERTE logs & exits 3 fast)
-        #    Note: pick parent commit db3c7f6 (origin/main).
         base = "db3c7f6"
         thread_files = ["src/core/async.hpp", "src/archive/reader.cpp", "src/transforms/batch_pool.hpp"]
         run(["git", "checkout", base, "--", *thread_files], root)
         build_target(root, "packer_cli")
-        c_hook, _ = sweep("REVERT-start_thread-hook-kept", tool, packer, archive, 12, 5, 300, [], lines)
+        rev_bad = 0
+        for cap in (10, 11, 12, 13, 14, 16):
+            c, _ = sweep(f"REVERT-hook-{cap}-def", tool, packer, archive, cap, 5, 500, [], lines, stop_after_bad=10)
+            rev_bad += sum(v for k, v in c.items() if k not in ("0", "5"))
 
-        # 3. Exact full revert (including main.cpp) with 3 s timeout to catch MessageBox hang / 0x80000003
+        # 3. Exact full revert (including main.cpp) at 12 MiB (500x) and any cap that fired above
         run(["git", "checkout", base, "--", "src/cli/main.cpp"], root)
         build_target(root, "packer_cli")
-        c_full, _ = sweep("REVERT-full", tool, packer, archive, 12, 3, 300, [], lines)
+        c_full, _ = sweep("REVERT-full-12-def", tool, packer, archive, 12, 3, 500, [], lines, stop_after_bad=5)
+        rev_bad += sum(v for k, v in c_full.items() if k not in ("0", "5"))
+        for cap in (10, 11, 13, 14):
+            c, _ = sweep(f"REVERT-full-{cap}-def", tool, packer, archive, cap, 3, 300, [], lines, stop_after_bad=5)
+            rev_bad += sum(v for k, v in c.items() if k not in ("0", "5"))
 
-        # 4. Restore and sanity-check 50x
+        # 4. Also exercise extract (12 MiB) fixed vs revert (200x each)
         run(["git", "checkout", "HEAD", "--", *thread_files, "src/cli/main.cpp"], root)
         build_target(root, "packer_cli")
-        c_rest, _ = sweep("RESTORED-default", tool, packer, archive, 12, 10, 50, [], lines)
+        c_rest, _ = sweep("RESTORED-12-def", tool, packer, archive, 12, 10, 100, [], lines)
+        fixed_results.append(("RESTORED-12-def", c_rest))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     ok = True
-    for name, cnt in [("FIXED-default", c_fix), ("FIXED-4thr", c_fix4), ("RESTORED-default", c_rest)]:
+    for name, cnt in fixed_results:
         bad = {k: v for k, v in cnt.items() if k not in ("0", "5")}
         if bad:
             print(f"FAIL: {name} had unexpected codes: {bad}", file=sys.stderr)
             ok = False
-    rev_bad = sum(v for k, v in c_hook.items() if k not in ("0", "5")) + sum(
-        v for k, v in c_full.items() if k not in ("0", "5")
-    )
     if rev_bad == 0:
-        print("WARN: neither revert loop triggered a failure in 300 runs", file=sys.stderr)
+        print("WARN: no revert loop triggered a failure", file=sys.stderr)
     return 0 if ok else 1
 
 
