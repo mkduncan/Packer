@@ -15,14 +15,18 @@
 #include "test_support.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <functional>
 #include <gtest/gtest.h>
 #include <latch>
+#include <mutex>
 #include <nlohmann/json.hpp>
 #include <random>
 #include <thread>
@@ -966,28 +970,73 @@ TEST(Engine, AFileThatKeepsChangingIsReportedOrArchivedConsistently) {
     for (auto& ch : start)
         ch = static_cast<char>(g() | 1); // non-zero, so growth is seen
     put(t / "in/growing.bin", start);
-    std::atomic<bool> done{false};
+    static constexpr std::array<std::uint64_t, 10> kDelayScheduleUs = {0,     500,   1000,  2000,   5000,
+                                                                       10000, 20000, 50000, 100000, 200000};
+    static std::atomic<std::size_t> call_index{0};
+    std::uint64_t delay_us =
+        kDelayScheduleUs[call_index.fetch_add(1, std::memory_order_relaxed) % kDelayScheduleUs.size()];
+    {
+        std::string env_val;
+#if defined(_WIN32)
+        char* raw_env = nullptr;
+        std::size_t env_len = 0;
+        if (_dupenv_s(&raw_env, &env_len, "PACKER_TEST_CHANGING_WRITER_DELAY_US") == 0 &&
+            raw_env != nullptr) {
+            env_val.assign(raw_env);
+            std::free(raw_env);
+        }
+#else
+        if (const char* raw_env = std::getenv("PACKER_TEST_CHANGING_WRITER_DELAY_US"); raw_env != nullptr)
+            env_val.assign(raw_env);
+#endif
+        if (!env_val.empty())
+            delay_us = std::stoull(env_val);
+    }
+    std::mutex mu;
+    std::condition_variable cv;
+    bool done = false;
+    std::atomic<std::uint32_t> writes{0};
     std::latch started(1);
     std::thread writer([&] {
         std::ofstream f(t / "in/growing.bin", std::ios::binary | std::ios::app);
         std::uint32_t n = 0;
         started.count_down();
-        while (!done.load(std::memory_order_relaxed) && f) {
+        for (;;) {
+            if (!f)
+                break;
+            {
+                std::lock_guard lock(mu);
+                if (done)
+                    break;
+            }
             const char b = static_cast<char>(++n % 255 + 1);
             f.write(&b, 1);
             f.flush();
-            std::this_thread::yield();
+            writes.fetch_add(1, std::memory_order_relaxed);
+            if (delay_us == 0) {
+                std::this_thread::yield();
+            } else {
+                std::unique_lock lock(mu);
+                if (cv.wait_for(lock, std::chrono::microseconds(delay_us), [&] { return done; }))
+                    break;
+            }
         }
     });
     started.wait();
     auto c = make({t / "in"}, t / "x.pkra");
-    done = true;
+    {
+        std::lock_guard lock(mu);
+        done = true;
+    }
+    cv.notify_all();
     writer.join();
     ASSERT_TRUE(c) << c.error().message;
     const bool reported = std::ranges::any_of(c->issues, [](const ItemIssue& i) {
         return i.path.find("growing.bin") != std::string::npos && i.skipped;
     });
     RecordProperty("outcome", reported ? "reported" : "archived");
+    RecordProperty("delay_us", std::to_string(delay_us));
+    RecordProperty("writes", std::to_string(writes.load(std::memory_order_relaxed)));
     EXPECT_EQ(c->files, reported ? 1u : 2u);
     Progress p;
     auto v = verify_archive(t / "x.pkra", {}, p);
@@ -1006,6 +1055,7 @@ TEST(Engine, AFileThatKeepsChangingIsReportedOrArchivedConsistently) {
         const std::string got = get(t / "out/in/growing.bin");
         const std::string now = get(t / "in/growing.bin");
         ASSERT_GE(got.size(), start.size());
+        RecordProperty("grew_bytes", std::to_string(got.size() - start.size()));
         EXPECT_EQ(got, now.substr(0, got.size()));
     }
 }
