@@ -127,6 +127,13 @@ std::vector<std::string> apply_metadata(const std::filesystem::path& p, const ar
     const DWORD flags =
         (dir || link ? FILE_FLAG_BACKUP_SEMANTICS : 0) | (link ? FILE_FLAG_OPEN_REPARSE_POINT : 0);
     const bool security = policy.security && m.security_descriptor && !m.security_descriptor->empty();
+    const bool has_ts = policy.timestamps && (m.btime_ns || m.mtime_ns || m.atime_ns);
+    const bool has_attrs = policy.attributes && m.win_attributes;
+    if (!security && !has_ts && !has_attrs) {
+        if (!m.xattrs.empty() && (policy.attributes || policy.security))
+            diffs.push_back("extended attributes not restored (not supported on Windows)");
+        return diffs;
+    }
     auto open = [&](DWORD rights) {
         return CreateFileW(native.c_str(), rights, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, flags, nullptr);

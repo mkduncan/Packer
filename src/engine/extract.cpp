@@ -1,6 +1,7 @@
 #include "engine/extract.hpp"
 
 #include "archive/pipeline.hpp"
+#include "core/async.hpp"
 #include "core/hash.hpp"
 #include "core/unicode.hpp"
 #include "engine/verify.hpp"
@@ -11,7 +12,11 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -47,6 +52,255 @@ using archive::Entry;
 using archive::EntryType;
 using Native = std::filesystem::path::string_type;
 constexpr std::size_t kWriteRun = 4u << 20;
+constexpr std::uint64_t kSmallPoolMaxFile = 256u << 10;
+constexpr std::size_t kSmallPoolMinFiles = 8;
+constexpr std::size_t kSmallPoolMaxPending = 128;
+constexpr std::uint64_t kSmallPoolMaxBytes = 16u << 20;
+
+struct SmallFileTask {
+    std::size_t seq = 0;
+    std::size_t entry_idx = 0;
+    std::filesystem::path dest;
+    std::uint64_t expected_size = 0;
+    Digest256 expected_digest{};
+    Bytes data;
+    const archive::Metadata* meta = nullptr;
+    const fs::RestorePolicy* meta_policy = nullptr;
+    ExistingPolicy existing = ExistingPolicy::fail;
+    bool durable = false;
+    bool allow_replace = false;
+    bool parent_fresh = false;
+};
+
+struct SmallFileOutcome {
+    enum class Kind : std::uint8_t { ok, failed, skipped, cancelled, needs_sync, aborted };
+    Kind kind = Kind::ok;
+    bool digest_failure = false;
+    bool resource_failure = false;
+    bool committed = false;
+    std::uint64_t bytes = 0;
+    double write_seconds = 0.0;
+    double meta_seconds = 0.0;
+    std::string message;
+    std::vector<std::string> meta_warnings;
+};
+
+SmallFileOutcome run_small_file(const SmallFileTask& t, const std::stop_token& stop) {
+    SmallFileOutcome o;
+    bool replace = false;
+    auto check_dest = [&]() -> bool {
+        const fs::PathKind pk = fs::probe(t.dest);
+        if (pk == fs::PathKind::directory) {
+            o.kind = SmallFileOutcome::Kind::failed;
+            o.message = "a directory with this name already exists in the destination";
+            return false;
+        }
+        if (pk != fs::PathKind::none) {
+            switch (t.existing) {
+            case ExistingPolicy::fail:
+                o.kind = SmallFileOutcome::Kind::failed;
+                o.message = "already exists in the destination (choose skip or overwrite)";
+                return false;
+            case ExistingPolicy::skip:
+                o.kind = SmallFileOutcome::Kind::skipped;
+                o.message = "already exists; skipped (existing-file policy: skip)";
+                return false;
+            case ExistingPolicy::overwrite:
+            case ExistingPolicy::resume:
+                if (!t.allow_replace) {
+                    o.kind = SmallFileOutcome::Kind::needs_sync;
+                    return false;
+                }
+                replace = true;
+                break;
+            }
+        }
+        return true;
+    };
+    // Skip the upfront probe when this run just created an empty parent directory;
+    // commit(false) still refuses to overwrite if a concurrent writer created `dest`.
+    if (!t.parent_fresh && !check_dest())
+        return o;
+    Blake3 h;
+    if (!t.data.empty())
+        h.update(t.data);
+    if (t.data.size() != t.expected_size || h.finalize() != t.expected_digest) {
+        o.kind = SmallFileOutcome::Kind::failed;
+        o.digest_failure = true;
+        o.message = "decoded content does not match the recorded digest; output removed";
+        return o;
+    }
+    if (stop.stop_requested()) {
+        o.kind = SmallFileOutcome::Kind::cancelled;
+        return o;
+    }
+    const auto wt0 = std::chrono::steady_clock::now();
+    auto out = fs::OutputFile::create_temp_for(t.dest);
+    if (!out) {
+        o.kind = SmallFileOutcome::Kind::failed;
+        o.resource_failure = out.error().code == ErrorCode::out_of_memory;
+        o.message = out.error().message;
+        return o;
+    }
+    if (!t.data.empty()) {
+        if (auto ws = out->write_at(0, t.data); !ws) {
+            out->discard();
+            o.kind = SmallFileOutcome::Kind::failed;
+            o.digest_failure =
+                ws.error().code == ErrorCode::verification_failed || ws.error().code == ErrorCode::corrupt;
+            o.resource_failure = ws.error().code == ErrorCode::out_of_memory;
+            o.message = ws.error().message;
+            return o;
+        }
+    }
+    if (stop.stop_requested()) {
+        out->discard();
+        o.kind = SmallFileOutcome::Kind::cancelled;
+        return o;
+    }
+    if (auto cs = out->commit(replace, t.durable); !cs) {
+        if (t.parent_fresh) {
+            if (!check_dest())
+                return o;
+            if (replace) {
+                o.kind = SmallFileOutcome::Kind::needs_sync;
+                return o;
+            }
+        }
+        o.kind = SmallFileOutcome::Kind::failed;
+        o.resource_failure = cs.error().code == ErrorCode::out_of_memory;
+        o.message = cs.error().message;
+        return o;
+    }
+    o.write_seconds = seconds_since(wt0);
+    o.committed = true;
+    o.bytes = t.data.size();
+    const auto mt0 = std::chrono::steady_clock::now();
+    o.meta_warnings = fs::apply_metadata(t.dest, *t.meta, EntryType::file, *t.meta_policy);
+    o.meta_seconds = seconds_since(mt0);
+    return o;
+}
+
+// Bounded pool for small regular file verification, write, close, rename, and
+// metadata restoration. Callers drain slots in strict submission order so
+// reporting and stop-on-first-error semantics remain identical to single-thread.
+class SmallFilePool {
+public:
+    struct Slot {
+        SmallFileTask task;
+        SmallFileOutcome outcome;
+        bool done = false;
+    };
+
+    SmallFilePool(unsigned nworkers, bool stop_on_error, std::uint64_t max_bytes, std::stop_token stop)
+        : stop_on_error_(stop_on_error), max_bytes_(max_bytes), stop_(std::move(stop)) {
+        workers_.reserve(nworkers);
+        for (unsigned w = 0; w < nworkers; ++w) {
+            try {
+                workers_.push_back(start_thread([this] { worker_loop(); }));
+            } catch (const std::system_error&) {
+                break;
+            } catch (const std::bad_alloc&) {
+                break;
+            }
+        }
+    }
+
+    ~SmallFilePool() {
+        {
+            std::lock_guard lock(mu_);
+            closing_ = true;
+        }
+        cv_work_.notify_all();
+        for (auto& t : workers_)
+            if (t.joinable())
+                t.join();
+    }
+
+    SmallFilePool(const SmallFilePool&) = delete;
+    SmallFilePool& operator=(const SmallFilePool&) = delete;
+
+    [[nodiscard]] bool active() const noexcept { return !workers_.empty(); }
+    [[nodiscard]] bool has_failure() const noexcept {
+        return earliest_fail_.load(std::memory_order_acquire) != std::numeric_limits<std::size_t>::max();
+    }
+
+    bool can_submit_without_blocking(std::size_t pending_count, std::uint64_t bytes) const noexcept {
+        return pending_count < kSmallPoolMaxPending &&
+               (pending_count == 0 || queued_bytes_.load(std::memory_order_relaxed) + bytes <= max_bytes_);
+    }
+
+    std::shared_ptr<Slot> submit(SmallFileTask task) {
+        auto slot = std::make_shared<Slot>();
+        const std::uint64_t sz = task.data.size();
+        slot->task = std::move(task);
+        queued_bytes_.fetch_add(sz, std::memory_order_relaxed);
+        {
+            std::lock_guard lock(mu_);
+            queue_.push_back(slot);
+        }
+        cv_work_.notify_one();
+        return slot;
+    }
+
+    void wait_slot(const std::shared_ptr<Slot>& slot) {
+        std::unique_lock lock(mu_);
+        cv_done_.wait(lock, [&] { return slot->done; });
+    }
+
+    void release_bytes(std::uint64_t sz) noexcept { queued_bytes_.fetch_sub(sz, std::memory_order_relaxed); }
+
+    void note_fail(std::size_t seq) noexcept {
+        if (!stop_on_error_)
+            return;
+        std::size_t cur = earliest_fail_.load(std::memory_order_relaxed);
+        while (seq < cur && !earliest_fail_.compare_exchange_weak(cur, seq, std::memory_order_release,
+                                                                  std::memory_order_relaxed)) {
+        }
+    }
+
+private:
+    void worker_loop() {
+        for (;;) {
+            std::shared_ptr<Slot> slot;
+            {
+                std::unique_lock lock(mu_);
+                cv_work_.wait(lock, [&] { return closing_ || !queue_.empty(); });
+                if (queue_.empty())
+                    return;
+                slot = std::move(queue_.front());
+                queue_.pop_front();
+            }
+            if (stop_on_error_ && slot->task.seq >= earliest_fail_.load(std::memory_order_acquire)) {
+                slot->outcome.kind = SmallFileOutcome::Kind::aborted;
+            } else {
+                slot->outcome = run_small_file(slot->task, stop_);
+                if (slot->outcome.kind == SmallFileOutcome::Kind::failed ||
+                    slot->outcome.kind == SmallFileOutcome::Kind::cancelled)
+                    note_fail(slot->task.seq);
+            }
+            if (slot->outcome.kind != SmallFileOutcome::Kind::needs_sync)
+                slot->task.data.clear();
+            {
+                std::lock_guard lock(mu_);
+                slot->done = true;
+            }
+            cv_done_.notify_all();
+        }
+    }
+
+    bool stop_on_error_ = true;
+    std::uint64_t max_bytes_ = kSmallPoolMaxBytes;
+    std::stop_token stop_;
+    std::atomic<std::size_t> earliest_fail_{std::numeric_limits<std::size_t>::max()};
+    std::atomic<std::uint64_t> queued_bytes_{0};
+    std::mutex mu_;
+    std::condition_variable cv_work_;
+    std::condition_variable cv_done_;
+    std::deque<std::shared_ptr<Slot>> queue_;
+    bool closing_ = false;
+    std::vector<std::thread> workers_;
+};
 
 // True when `path` holds exactly `size` bytes whose BLAKE3 digest is `digest`.
 bool same_content(const std::filesystem::path& path, std::uint64_t size, const Digest256& digest,
@@ -890,6 +1144,7 @@ Status Job::run() {
     std::vector<std::size_t> file_step_start(file_order.size(), 0);
     std::map<std::size_t, std::size_t> hardlink_step_start;
     std::map<std::size_t, std::size_t> dir_step_start;
+    const unsigned threads = o_.threads ? o_.threads : std::max(1u, std::thread::hardware_concurrency());
     if (!o_.dry_run) {
         std::vector<std::uint64_t> streams;
         for (std::size_t k = 0; k < file_order.size(); ++k) {
@@ -926,7 +1181,6 @@ Status Job::run() {
             }
         }
         r_.plan_streams(streams);
-        const unsigned threads = o_.threads ? o_.threads : std::max(1u, std::thread::hardware_concurrency());
         if (threads > 1)
             r_.decode_ahead(r_.read_order(streams), threads, o_.decode_ahead_bytes, stop_);
     }
@@ -937,6 +1191,135 @@ Status Job::run() {
     // symbolic links and junctions, created last so nothing is ever written
     // through them. Pass 4: directory metadata, deepest first.
     auto stopped = [&] { return rep_.stopped_early || stop_.stop_requested(); };
+    struct PendingEvent {
+        bool is_dir = false;
+        bool dir_created_new = false;
+        std::size_t entry_idx = 0;
+        std::uint64_t bytes = 0;
+        double read_seconds = 0.0;
+        std::shared_ptr<SmallFilePool::Slot> slot;
+    };
+    std::optional<SmallFilePool> pool;
+    const bool allow_pool = !o_.dry_run && threads > 1 && file_order.size() >= kSmallPoolMinFiles &&
+                            o_.existing != ExistingPolicy::resume &&
+                            !g_before_commit_enabled.load(std::memory_order_acquire);
+    if (allow_pool) {
+#if defined(_WIN32)
+        const unsigned nworkers = std::min<unsigned>(threads * 2u, 8u);
+#else
+        const unsigned nworkers = std::min<unsigned>(threads, 4u);
+#endif
+        const std::uint64_t max_bytes = (o_.decode_ahead_bytes && o_.decode_ahead_bytes < kSmallPoolMaxBytes)
+                                            ? o_.decode_ahead_bytes
+                                            : kSmallPoolMaxBytes;
+        pool.emplace(nworkers, !o_.continue_on_error, max_bytes, stop_);
+        if (!pool->active())
+            pool.reset();
+    }
+    std::deque<PendingEvent> pending;
+    std::vector<std::uint8_t> dir_scheduled;
+    std::vector<std::uint8_t> dir_fresh;
+    if (pool) {
+        dir_scheduled.assign(n, 0);
+        dir_fresh.assign(n, 0);
+    }
+    std::size_t pending_files = 0;
+    std::size_t next_seq = 0;
+    bool rollback_mode = false;
+    std::vector<std::filesystem::path> rollback_paths;
+
+    auto finish_rollback = [&] {
+        for (auto it = rollback_paths.rbegin(); it != rollback_paths.rend(); ++it) {
+            std::error_code ec;
+            std::filesystem::remove(*it, ec);
+        }
+        rollback_paths.clear();
+    };
+    auto parent_ready = [&](const Entry& e) -> bool {
+        if (e.parent == 0)
+            return true;
+        const std::size_t p = static_cast<std::size_t>(e.parent - 1);
+        return items_[p].ok || (!dir_scheduled.empty() && dir_scheduled[p] != 0);
+    };
+    auto drain_one = [&]() {
+        PendingEvent ev = std::move(pending.front());
+        pending.pop_front();
+        if (ev.is_dir) {
+            dir_scheduled[ev.entry_idx] = 0;
+            if (rollback_mode) {
+                if (ev.dir_created_new)
+                    rollback_paths.push_back(items_[ev.entry_idx].dest);
+                return;
+            }
+            Item& dit = items_[ev.entry_idx];
+            pr_.set_item(dit.display);
+            marks_[ev.entry_idx] |= kReached;
+            dit.ok = true;
+            ++rep_.directories;
+            ++pr_.done_items;
+            return;
+        }
+        --pending_files;
+        pool->wait_slot(ev.slot);
+        pool->release_bytes(ev.bytes);
+        if (rollback_mode) {
+            if (ev.slot->outcome.committed)
+                rollback_paths.push_back(items_[ev.entry_idx].dest);
+            ev.slot->task.data.clear();
+            return;
+        }
+        if (ev.slot->outcome.kind == SmallFileOutcome::Kind::needs_sync) {
+            ev.slot->task.allow_replace = true;
+            ev.slot->task.parent_fresh = false;
+            ev.slot->outcome = run_small_file(ev.slot->task, stop_);
+            ev.slot->task.data.clear();
+        }
+        Item& it = items_[ev.entry_idx];
+        const Entry& e = x_.entries[ev.entry_idx];
+        const SmallFileOutcome& oc = ev.slot->outcome;
+        pr_.set_item(it.display);
+        marks_[ev.entry_idx] |= kReached;
+        switch (oc.kind) {
+        case SmallFileOutcome::Kind::ok:
+            pr_.done_bytes += ev.bytes;
+            pr_.output_bytes += ev.bytes;
+            pr_.add_stage_time("decode and check", ev.read_seconds);
+            pr_.add_stage_time("write files", oc.write_seconds);
+            pr_.add_stage_time("metadata", oc.meta_seconds);
+            it.ok = true;
+            rep_.bytes_written += oc.bytes;
+            ++rep_.files;
+            if (e.meta.content_origin)
+                ++rep_.reencoded;
+            for (const auto& w : oc.meta_warnings)
+                warn(it, w, false);
+            ++pr_.done_items;
+            break;
+        case SmallFileOutcome::Kind::skipped:
+            warn(it, oc.message, true);
+            ++pr_.done_items;
+            break;
+        case SmallFileOutcome::Kind::failed:
+            if (!fail(it, oc.message, oc.digest_failure, oc.resource_failure)) {
+                pool->note_fail(ev.slot->task.seq);
+                rollback_mode = true;
+            }
+            ++pr_.done_items;
+            break;
+        case SmallFileOutcome::Kind::cancelled:
+        case SmallFileOutcome::Kind::aborted:
+            pool->note_fail(ev.slot->task.seq);
+            rollback_mode = true;
+            break;
+        case SmallFileOutcome::Kind::needs_sync:
+            break;
+        }
+    };
+    auto drain_all = [&]() {
+        while (!pending.empty())
+            drain_one();
+        finish_rollback();
+    };
     auto ensure_ancestors = [&](std::size_t child) -> bool {
         std::vector<std::size_t> chain;
         for (std::uint64_t p = x_.entries[child].parent; p != 0;
@@ -944,13 +1327,35 @@ Status Job::run() {
             chain.push_back(static_cast<std::size_t>(p - 1));
         for (auto it = chain.rbegin(); it != chain.rend() && !stopped(); ++it) {
             const std::size_t anc = *it;
-            if (!items_[anc].included || (marks_[anc] & kReached))
+            if (!items_[anc].included || (marks_[anc] & kReached) ||
+                (!dir_scheduled.empty() && dir_scheduled[anc] != 0))
                 continue;
             pr_.pause_point(stop_);
             if (stopped())
                 return false;
             Item& dit = items_[anc];
             const Entry& de = x_.entries[anc];
+            if (!pending.empty() && !dit.dest.empty() && parent_ready(de)) {
+                const fs::PathKind pk = fs::probe(dit.dest);
+                if (pk == fs::PathKind::directory) {
+                    dir_scheduled[anc] = 1;
+                    pending.push_back({true, false, anc, 0, 0.0, {}});
+                    continue;
+                }
+                if (pk == fs::PathKind::none) {
+                    if (auto cs = fs::create_directory(dit.dest); cs) {
+                        dir_scheduled[anc] = 1;
+                        dir_fresh[anc] = 1;
+                        pending.push_back({true, true, anc, 0, 0.0, {}});
+                        continue;
+                    }
+                }
+            }
+            if (!pending.empty()) {
+                drain_all();
+                if (stopped() || rollback_mode)
+                    return false;
+            }
             pr_.set_item(dit.display);
             marks_[anc] |= kReached;
             if (!dit.dest.empty()) {
@@ -960,7 +1365,10 @@ Status Job::run() {
                         return false;
                     }
                 } else {
+                    const bool was_absent = !dir_fresh.empty() && fs::probe(dit.dest) == fs::PathKind::none;
                     do_directory(anc);
+                    if (was_absent && dit.ok)
+                        dir_fresh[anc] = 1;
                     if (stopped()) {
                         ++pr_.done_items;
                         return false;
@@ -969,9 +1377,13 @@ Status Job::run() {
             }
             ++pr_.done_items;
         }
-        return !stopped();
+        return !stopped() && !rollback_mode;
     };
     for (std::size_t k = 0; k < file_order.size(); ++k) {
+        if (pool && pool->has_failure()) {
+            drain_all();
+            break;
+        }
         const std::size_t i = file_order[k];
         if (stopped() || !ensure_ancestors(i))
             break;
@@ -982,6 +1394,85 @@ Status Job::run() {
         r_.set_stream_step(cur_file_step_);
         Item& it = items_[i];
         const Entry& e = x_.entries[i];
+        const bool can_pool = pool && e.size <= kSmallPoolMaxFile && e.meta.sparse_data_ranges.empty() &&
+                              e.meta.alt_streams.empty() && parent_ready(e);
+        if (can_pool) {
+            while (!pending.empty() && !pool->can_submit_without_blocking(pending_files, e.size)) {
+                drain_one();
+                if (stopped() || rollback_mode)
+                    break;
+            }
+            if (stopped() || rollback_mode || pool->has_failure()) {
+                drain_all();
+                break;
+            }
+            const auto rt0 = std::chrono::steady_clock::now();
+            Bytes data;
+            data.reserve(static_cast<std::size_t>(e.size));
+            bool oversized = false;
+            auto rs = r_.read_stream(
+                e.stream,
+                [&](ByteSpan b) -> Status {
+                    pr_.pause_point(stop_);
+                    if (data.size() + b.size() > e.size) {
+                        oversized = true;
+                        return {};
+                    }
+                    data.insert(data.end(), b.begin(), b.end());
+                    return {};
+                },
+                stop_);
+            const double read_s = seconds_since(rt0);
+            if (!rs || oversized || stop_.stop_requested()) {
+                drain_all();
+                if (stopped() || rollback_mode)
+                    break;
+                pr_.set_item(it.display);
+                marks_[i] |= kReached;
+                if (!rs) {
+                    if (rs.error().code == ErrorCode::cancelled)
+                        break;
+                    if (!fail(it, rs.error().message,
+                              rs.error().code == ErrorCode::verification_failed ||
+                                  rs.error().code == ErrorCode::corrupt,
+                              rs.error().code == ErrorCode::out_of_memory)) {
+                        ++pr_.done_items;
+                        break;
+                    }
+                } else {
+                    if (!fail(it, "decoded content does not match the recorded digest; output removed",
+                              true)) {
+                        ++pr_.done_items;
+                        break;
+                    }
+                }
+                ++pr_.done_items;
+                continue;
+            }
+            SmallFileTask task;
+            task.seq = next_seq++;
+            task.entry_idx = i;
+            task.dest = it.dest;
+            task.expected_size = e.size;
+            task.expected_digest = e.digest;
+            task.data = std::move(data);
+            task.meta = &e.meta;
+            task.meta_policy = &o_.metadata;
+            task.existing = o_.existing;
+            task.durable = o_.durable;
+            task.allow_replace = o_.continue_on_error;
+            task.parent_fresh = e.parent != 0 && dir_fresh[static_cast<std::size_t>(e.parent - 1)] != 0;
+            const std::uint64_t sz = task.data.size();
+            auto slot = pool->submit(std::move(task));
+            pending.push_back({false, false, i, sz, read_s, std::move(slot)});
+            ++pending_files;
+            continue;
+        }
+        if (!pending.empty()) {
+            drain_all();
+            if (stopped() || rollback_mode)
+                break;
+        }
         pr_.set_item(it.display);
         marks_[i] |= kReached;
         if (!parent_ok(e)) {
@@ -1002,6 +1493,8 @@ Status Job::run() {
         }
         ++pr_.done_items;
     }
+    drain_all();
+    pool.reset();
     for (int pass = 1; pass <= 3 && !stopped(); ++pass) {
         for (std::size_t i = 0; i < n && !stopped(); ++i) {
             Item& it = items_[i];

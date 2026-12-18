@@ -1423,3 +1423,86 @@ TEST(Engine, DeterministicArchiveBytesRepeatIdenticallyAcrossManyRuns) {
     EXPECT_EQ(get(dir / "out/in/b.txt"), body);
     EXPECT_EQ(get(dir / "out/in/c.bin"), std::string(16384, '\x5A'));
 }
+
+TEST(Engine, SmallFilePoolMatchesSingleThreadAndPartialFailure) {
+    TempDir t;
+    for (int i = 0; i < 40; ++i) {
+        const std::string sub = std::format("d{:02}/f{:02}.txt", i / 5, i);
+        put(t / "in" / sub, std::format("small-file-payload-{:02}-{}", i,
+                                        std::string(static_cast<std::size_t>(i * 13 + 7),
+                                                    static_cast<char>('a' + (i % 26)))));
+    }
+    CreateOptions co;
+    co.inputs = {t / "in"};
+    co.output = t / "x.pkra";
+    co.profile = *config::find_builtin("Quick");
+    co.deterministic = true;
+    Progress cp;
+    ASSERT_TRUE(create_archive(co, cp));
+
+    auto collect_tree = [](const stdfs::path& root) {
+        std::map<std::string, std::string> out;
+        if (!stdfs::exists(root))
+            return out;
+        for (const auto& e : stdfs::recursive_directory_iterator(root)) {
+            const std::string rel = e.path().lexically_relative(root).generic_string();
+            out[rel] = e.is_directory() ? "<dir>" : get(e.path());
+        }
+        return out;
+    };
+    auto snapshot = [&](const ExtractReport& r) {
+        std::vector<std::tuple<std::uint64_t, std::string, ItemOutcome>> rows;
+        for (const auto& it : r.items)
+            rows.emplace_back(it.entry, it.path, it.outcome);
+        std::vector<std::pair<std::string, std::string>> fails, warns;
+        for (const auto& f : r.failures)
+            fails.emplace_back(f.path, f.message);
+        for (const auto& w : r.warnings)
+            warns.emplace_back(w.path, w.message);
+        return std::tuple{r.files, r.directories, r.skipped, r.stopped_early, rows, fails, warns};
+    };
+
+    // (a) Clean extraction: threads=1 vs threads=4 must match exactly.
+    ExtractOptions e1, e4;
+    e1.archive = e4.archive = t / "x.pkra";
+    e1.destination = t / "ok1";
+    e4.destination = t / "ok4";
+    e1.threads = 1;
+    e4.threads = 4;
+    auto r1 = unpack(e1);
+    auto r4 = unpack(e4);
+    ASSERT_TRUE(r1 && r4);
+    EXPECT_EQ(r1->files, 40u);
+    EXPECT_EQ(snapshot(*r1), snapshot(*r4));
+    EXPECT_EQ(collect_tree(t / "ok1"), collect_tree(t / "ok4"));
+
+    // (b) Existing-file fail policy (stop-on-error and continue-on-error) + skip + overwrite.
+    for (const auto& [pol, cont, tag] : std::vector<std::tuple<ExistingPolicy, bool, const char*>>{
+             {ExistingPolicy::fail, false, "fail_stop"},
+             {ExistingPolicy::fail, true, "fail_cont"},
+             {ExistingPolicy::skip, false, "skip"},
+             {ExistingPolicy::overwrite, false, "overwrite_stop"},
+             {ExistingPolicy::overwrite, true, "overwrite_cont"},
+         }) {
+        SCOPED_TRACE(tag);
+        const stdfs::path d1 = t.path() / std::format("{}_1", tag);
+        const stdfs::path d4 = t.path() / std::format("{}_4", tag);
+        for (const stdfs::path& d : {d1, d4}) {
+            put(d / "in/d03/f17.txt", "preexisting-17");
+            put(d / "in/d05/f28.txt", "preexisting-28");
+        }
+        ExtractOptions o1, o4;
+        o1.archive = o4.archive = t / "x.pkra";
+        o1.destination = d1;
+        o4.destination = d4;
+        o1.existing = o4.existing = pol;
+        o1.continue_on_error = o4.continue_on_error = cont;
+        o1.threads = 1;
+        o4.threads = 4;
+        auto a = unpack(o1);
+        auto b = unpack(o4);
+        ASSERT_TRUE(a && b);
+        EXPECT_EQ(snapshot(*a), snapshot(*b));
+        EXPECT_EQ(collect_tree(d1), collect_tree(d4));
+    }
+}

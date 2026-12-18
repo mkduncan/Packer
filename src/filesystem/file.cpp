@@ -37,23 +37,26 @@ namespace {
 
 std::string random_suffix() {
     static std::atomic<std::uint64_t> counter{0};
-    std::uint64_t ent = 0;
-    try {
-        std::random_device rd;
-        ent = (static_cast<std::uint64_t>(rd()) << 32) ^ rd();
-    } catch (...) { // NOLINT(bugprone-empty-catch): fallback to clock+counter; ent=0
-        // Under tight memory caps on Windows, BCryptGenRandom inside std::random_device
-        // can fail; temporary files are opened exclusively with retry, so fall back to
-        // monotonic time and an atomic counter mixed with splitmix64.
-    }
-    std::uint64_t r =
-        ent ^ static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
-        (counter.fetch_add(1) * 0x9E3779B97F4A7C15ULL);
+    // Seed a per-thread splitmix64 state once from std::random_device instead of
+    // invoking BCryptGenRandom on every extracted file; temp files are also opened
+    // exclusively with retry and mixed with a monotonic global counter.
+    thread_local std::uint64_t state = [] {
+        std::uint64_t ent = 0;
+        try {
+            std::random_device rd;
+            ent = (static_cast<std::uint64_t>(rd()) << 32) ^ rd();
+        } catch (...) { // NOLINT(bugprone-empty-catch): fallback to clock+counter; ent=0
+        }
+        return ent ^ static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    }();
+    std::uint64_t r = state + ((counter.fetch_add(1, std::memory_order_relaxed) + 1) * 0x9E3779B97F4A7C15ULL);
+    state = r;
     r = (r ^ (r >> 30)) * 0xBF58476D1CE4E5B9ULL;
     r = (r ^ (r >> 27)) * 0x94D049BB133111EBULL;
     r ^= r >> 31;
     static constexpr char hex[] = "0123456789abcdef";
     std::string s;
+    s.reserve(12);
     for (int i = 0; i < 12; ++i)
         s.push_back(hex[(r >> (4 * i)) & 15]);
     return s;
