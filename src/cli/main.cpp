@@ -9,10 +9,46 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#if defined(_MSC_VER) && defined(_DEBUG)
+#include <crtdbg.h>
+
+namespace {
+// Headless CLI: write Debug CRT errors and assertions to stderr and terminate
+// with exit code 3 instead of blocking on a modal MessageBox or silently
+// continuing past an assertion.
+int __cdecl crt_report_hook(int report_type, wchar_t* message, int* /*return_value*/) noexcept {
+    if (report_type != _CRT_ERROR && report_type != _CRT_ASSERT)
+        return FALSE;
+    const HANDLE out = GetStdHandle(STD_ERROR_HANDLE);
+    if (out != nullptr && out != INVALID_HANDLE_VALUE && message != nullptr) {
+        char buf[2048];
+        const int n = WideCharToMultiByte(CP_UTF8, 0, message, -1, buf, static_cast<int>(sizeof(buf) - 1),
+                                          nullptr, nullptr);
+        DWORD written = 0;
+        if (n > 1) {
+            buf[n - 1] = '\n';
+            (void)WriteFile(out, buf, static_cast<DWORD>(n), &written, nullptr);
+        }
+    }
+    TerminateProcess(GetCurrentProcess(), 3);
+    return TRUE;
+}
+} // namespace
+#endif
 
 // wmain receives the exact UTF-16 command line; converting to WTF-8 keeps
 // names with unpaired surrogates intact.
 int wmain(int argc, wchar_t** argv) {
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+#if defined(_MSC_VER) && defined(_DEBUG)
+    _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    _CrtSetReportHookW2(_CRT_RPTHOOK_INSTALL, &crt_report_hook);
+#endif
     try {
         SetConsoleOutputCP(CP_UTF8);
         std::vector<std::string> args;
