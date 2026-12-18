@@ -1,0 +1,248 @@
+# Verbatim evidence summary archived from GitHub Actions run 50208805369
+# Run: https://github.com/mkduncan/Packer/actions/runs/50208805369
+# Commit: 1eb2977  Branch: fix/pr6-evidence-complete  Date: 2026-12-18
+
+===== linux-races-evidence.txt =====
+=== Part 1: MemoryCapNestedTasksDoNotHang per-cap logging (linux, 5 runs) ===
+RESULT_MEMCAP_5: passed=5/5
+  MEMCAP_SUMMARY cap_mib=160: {'exit=0 (succeeded: ok)': 5}
+  MEMCAP_SUMMARY cap_mib=128: {'exit=0 (succeeded: ok)': 3, 'exit=5 (resource_error: error: out of memory)': 2}
+  MEMCAP_SUMMARY cap_mib=96: {'exit=5 (resource_error: error: out of memory)': 3, 'exit=0 (succeeded: ok)': 2}
+  MEMCAP_SUMMARY cap_mib=64: {'exit=5 (resource_error: error: out of memory)': 4, 'exit=0 (succeeded: ok)': 1}
+  MEMCAP_SUMMARY cap_mib=48: {'exit=0 (succeeded: ok)': 2, 'exit=5 (resource_error: error: out of memory)': 3}
+  MEMCAP_SUMMARY cap_mib=40: {'exit=0 (succeeded: ok)': 2, 'exit=5 (resource_error: error: out of memory)': 3}
+  MEMCAP_SUMMARY cap_mib=36: {'exit=5 (resource_error: error: out of memory)': 5}
+  MEMCAP_SUMMARY cap_mib=24: {'exit=5 (resource_error: error: out of memory)': 5}
+
+=== Part 2: Fixed race tests (linux, 200 runs each) ===
+[CHANGING_FIXED_200] progress 50/200: passed=50 failed=0 outcomes={'reported': 30, 'archived': 20}
+[CHANGING_FIXED_200] progress 100/200: passed=100 failed=0 outcomes={'reported': 60, 'archived': 40}
+[CHANGING_FIXED_200] progress 150/200: passed=150 failed=0 outcomes={'reported': 90, 'archived': 60}
+[CHANGING_FIXED_200] progress 200/200: passed=200 failed=0 outcomes={'reported': 120, 'archived': 80}
+RESULT_CHANGING_FIXED_200: passed=200/200 failed=0/200 outcomes={'reported': 120, 'archived': 80} archived_with_growth=80 elapsed=23.3s
+  CHANGING_FIXED_200_DELAY delay_us=0: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=500: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=1000: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=2000: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=5000: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=10000: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=20000: {'archived': 20}
+  CHANGING_FIXED_200_DELAY delay_us=50000: {'archived': 20}
+  CHANGING_FIXED_200_DELAY delay_us=100000: {'archived': 20}
+  CHANGING_FIXED_200_DELAY delay_us=200000: {'archived': 20}
+[INTERRUPT_FIXED_200] progress 50/200: passed=50 failed=0 reasons={}
+[INTERRUPT_FIXED_200] progress 100/200: passed=100 failed=0 reasons={}
+[INTERRUPT_FIXED_200] progress 150/200: passed=150 failed=0 reasons={}
+[INTERRUPT_FIXED_200] progress 200/200: passed=200 failed=0 reasons={}
+RESULT_INTERRUPT_FIXED_200: passed=200/200 failed=0/200 reasons={} elapsed=138.6s
+
+=== Part 3: Reverted changing-file fix (src/engine/create.cpp, linux, 200 runs) ===
+[CHANGING_REVERTED_200] progress 50/200: passed=50 failed=0 outcomes={'reported': 30, 'archived': 20}
+[CHANGING_REVERTED_200] progress 100/200: passed=100 failed=0 outcomes={'reported': 60, 'archived': 40}
+[CHANGING_REVERTED_200] progress 150/200: passed=150 failed=0 outcomes={'reported': 91, 'archived': 59}
+[CHANGING_REVERTED_200] progress 200/200: passed=200 failed=0 outcomes={'reported': 121, 'archived': 79}
+RESULT_CHANGING_REVERTED_200: passed=200/200 failed=0/200 outcomes={'reported': 121, 'archived': 79} archived_with_growth=79 elapsed=27.2s
+  CHANGING_REVERTED_200_DELAY delay_us=0: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=500: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=1000: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=2000: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=5000: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=10000: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=20000: {'archived': 19, 'reported': 1}
+  CHANGING_REVERTED_200_DELAY delay_us=50000: {'archived': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=100000: {'archived': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=200000: {'archived': 20}
+
+=== Part 4: Reverted interrupt fix (linux, 200 runs) ===
+Reverted src/cli/cli.cpp (POSIX self-pipe -> 50 ms poll) and src/engine/extract.cpp
+[INTERRUPT_REVERTED_200] progress 50/200: passed=50 failed=0 reasons={}
+[INTERRUPT_REVERTED_200] progress 100/200: passed=100 failed=0 reasons={}
+[INTERRUPT_REVERTED_200] progress 150/200: passed=150 failed=0 reasons={}
+[INTERRUPT_REVERTED_200] progress 200/200: passed=200 failed=0 reasons={}
+RESULT_INTERRUPT_REVERTED_200: passed=200/200 failed=0/200 reasons={} elapsed=259.1s
+
+=== Part 5: Restore and verify clean state (linux) ===
+RESTORED_CHECK changing_rc=0 interrupt_rc=0
+
+===== macos-races-evidence.txt =====
+=== Part 1: MemoryCapNestedTasksDoNotHang per-cap logging (macos, 5 runs) ===
+RESULT_MEMCAP_5: passed=5/5
+  MEMCAP_SUMMARY cap_mib=160: {'exit=0 (succeeded: ok)': 5}
+  MEMCAP_SUMMARY cap_mib=128: {'exit=0 (succeeded: ok)': 5}
+  MEMCAP_SUMMARY cap_mib=96: {'exit=0 (succeeded: ok)': 5}
+  MEMCAP_SUMMARY cap_mib=64: {'exit=0 (succeeded: ok)': 5}
+  MEMCAP_SUMMARY cap_mib=48: {'exit=0 (succeeded: ok)': 5}
+  MEMCAP_SUMMARY cap_mib=40: {'exit=0 (succeeded: ok)': 5}
+  MEMCAP_SUMMARY cap_mib=36: {'exit=0 (succeeded: ok)': 5}
+  MEMCAP_SUMMARY cap_mib=24: {'exit=0 (succeeded: ok)': 5}
+
+=== Part 2: Fixed race tests (macos, 200 runs each) ===
+[CHANGING_FIXED_200] progress 50/200: passed=50 failed=0 outcomes={'reported': 21, 'archived': 29}
+[CHANGING_FIXED_200] progress 100/200: passed=100 failed=0 outcomes={'reported': 43, 'archived': 57}
+[CHANGING_FIXED_200] progress 150/200: passed=150 failed=0 outcomes={'reported': 67, 'archived': 83}
+[CHANGING_FIXED_200] progress 200/200: passed=200 failed=0 outcomes={'reported': 89, 'archived': 111}
+RESULT_CHANGING_FIXED_200: passed=200/200 failed=0/200 outcomes={'reported': 89, 'archived': 111} archived_with_growth=111 elapsed=42.2s
+  CHANGING_FIXED_200_DELAY delay_us=0: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=500: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=1000: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=2000: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=5000: {'archived': 14, 'reported': 6}
+  CHANGING_FIXED_200_DELAY delay_us=10000: {'archived': 17, 'reported': 3}
+  CHANGING_FIXED_200_DELAY delay_us=20000: {'archived': 20}
+  CHANGING_FIXED_200_DELAY delay_us=50000: {'archived': 20}
+  CHANGING_FIXED_200_DELAY delay_us=100000: {'archived': 20}
+  CHANGING_FIXED_200_DELAY delay_us=200000: {'archived': 20}
+[INTERRUPT_FIXED_200] progress 50/200: passed=50 failed=0 reasons={}
+[INTERRUPT_FIXED_200] progress 100/200: passed=100 failed=0 reasons={}
+[INTERRUPT_FIXED_200] progress 150/200: passed=150 failed=0 reasons={}
+[INTERRUPT_FIXED_200] progress 200/200: passed=200 failed=0 reasons={}
+RESULT_INTERRUPT_FIXED_200: passed=200/200 failed=0/200 reasons={} elapsed=184.8s
+
+=== Part 3: Reverted changing-file fix (src/engine/create.cpp, macos, 200 runs) ===
+[CHANGING_REVERTED_200] progress 50/200: passed=50 failed=0 outcomes={'reported': 23, 'archived': 27}
+[CHANGING_REVERTED_200] progress 100/200: passed=100 failed=0 outcomes={'reported': 48, 'archived': 52}
+[CHANGING_REVERTED_200] progress 150/200: passed=150 failed=0 outcomes={'reported': 70, 'archived': 80}
+[CHANGING_REVERTED_200] progress 200/200: passed=200 failed=0 outcomes={'reported': 95, 'archived': 105}
+RESULT_CHANGING_REVERTED_200: passed=200/200 failed=0/200 outcomes={'reported': 95, 'archived': 105} archived_with_growth=105 elapsed=41.8s
+  CHANGING_REVERTED_200_DELAY delay_us=0: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=500: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=1000: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=2000: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=5000: {'archived': 12, 'reported': 8}
+  CHANGING_REVERTED_200_DELAY delay_us=10000: {'archived': 13, 'reported': 7}
+  CHANGING_REVERTED_200_DELAY delay_us=20000: {'archived': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=50000: {'archived': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=100000: {'archived': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=200000: {'archived': 20}
+
+=== Part 4: Reverted interrupt fix (macos, 200 runs) ===
+Reverted src/cli/cli.cpp (POSIX self-pipe -> 50 ms poll) and src/engine/extract.cpp
+[INTERRUPT_REVERTED_200 #40] FAIL exit=8
+--links;restore;--sync
+exit 1
+extracted to /Users/runner/work/Packer/Packer/build/macos-release/tests/interrupt/x
+  156 files, 72 directories, 3 links, 2 hard links, 0 alternate streams
+  52570701 bytes written, 0.19 s
+  items: 233 restored, 0 restored with differences, 0 skipped, 0 failed
+interrupted; exit 0, 0 temporary files left
+
+CMake Error at /Users/runner/work/Packer/Packer/tests/cli/interrupt.cmake:10 (message):
+  expected exit code 0, got 1
+Call Stack (most recent call first):
+  /Users/runner/work/Packer/Packer/tests/cli/interrupt.cmake:31 (run)
+
+
+
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+full    =   1.20 sec*proc (1 test)
+
+Total Test time (real) =   1.21 sec
+
+The following tests FAILED:
+	602 - full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles (Failed) full
+
+Errors while running CTest
+
+[INTERRUPT_REVERTED_200] progress 50/200: passed=49 failed=1 reasons={'exit=5,tmp=0': 1}
+[INTERRUPT_REVERTED_200] progress 100/200: passed=99 failed=1 reasons={'exit=5,tmp=0': 1}
+[INTERRUPT_REVERTED_200] progress 150/200: passed=149 failed=1 reasons={'exit=5,tmp=0': 1}
+[INTERRUPT_REVERTED_200] progress 200/200: passed=199 failed=1 reasons={'exit=5,tmp=0': 1}
+RESULT_INTERRUPT_REVERTED_200: passed=199/200 failed=1/200 reasons={'exit=5,tmp=0': 1} elapsed=339.4s
+
+=== Part 5: Restore and verify clean state (macos) ===
+RESTORED_CHECK changing_rc=0 interrupt_rc=0
+
+===== windows-races-evidence.txt =====
+=== Part 1: MemoryCapNestedTasksDoNotHang per-cap logging (windows, 5 runs) ===
+RESULT_MEMCAP_5: passed=5/5
+  MEMCAP_SUMMARY cap_mib=160: {'exit=0 (succeeded: ok)': 5}
+  MEMCAP_SUMMARY cap_mib=128: {'exit=0 (succeeded: ok)': 5}
+  MEMCAP_SUMMARY cap_mib=96: {'exit=0 (succeeded: ok)': 5}
+  MEMCAP_SUMMARY cap_mib=64: {'exit=0 (succeeded: ok)': 3, 'exit=5 (resource_error: error: out of memory)': 2}
+  MEMCAP_SUMMARY cap_mib=48: {'exit=5 (resource_error: error: out of memory)': 3, 'exit=0 (succeeded: ok)': 2}
+  MEMCAP_SUMMARY cap_mib=40: {'exit=5 (resource_error: error: out of memory)': 4, 'exit=0 (succeeded: ok)': 1}
+  MEMCAP_SUMMARY cap_mib=36: {'exit=5 (resource_error: error: out of memory)': 5}
+  MEMCAP_SUMMARY cap_mib=24: {'exit=5 (resource_error: error (out_of_memory): dictionary training: Allocation error : not enough memory)': 2, 'exit=5 (resource_error: error: out of memory)': 3}
+
+=== Part 2: Fixed race tests (windows, 200 runs each) ===
+[CHANGING_FIXED_200] progress 50/200: passed=50 failed=0 outcomes={'reported': 31, 'archived': 19}
+[CHANGING_FIXED_200] progress 100/200: passed=100 failed=0 outcomes={'reported': 61, 'archived': 39}
+[CHANGING_FIXED_200] progress 150/200: passed=150 failed=0 outcomes={'reported': 91, 'archived': 59}
+[CHANGING_FIXED_200] progress 200/200: passed=200 failed=0 outcomes={'reported': 122, 'archived': 78}
+RESULT_CHANGING_FIXED_200: passed=200/200 failed=0/200 outcomes={'reported': 122, 'archived': 78} archived_with_growth=78 elapsed=41.0s
+  CHANGING_FIXED_200_DELAY delay_us=0: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=500: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=1000: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=2000: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=5000: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=10000: {'reported': 20}
+  CHANGING_FIXED_200_DELAY delay_us=20000: {'archived': 18, 'reported': 2}
+  CHANGING_FIXED_200_DELAY delay_us=50000: {'archived': 20}
+  CHANGING_FIXED_200_DELAY delay_us=100000: {'archived': 20}
+  CHANGING_FIXED_200_DELAY delay_us=200000: {'archived': 20}
+[INTERRUPT_FIXED_200] progress 50/200: passed=50 failed=0 reasons={}
+[INTERRUPT_FIXED_200] progress 100/200: passed=100 failed=0 reasons={}
+[INTERRUPT_FIXED_200] progress 150/200: passed=150 failed=0 reasons={}
+[INTERRUPT_FIXED_200] progress 200/200: passed=200 failed=0 reasons={}
+RESULT_INTERRUPT_FIXED_200: passed=200/200 failed=0/200 reasons={} elapsed=215.9s
+
+=== Part 3: Reverted changing-file fix (src/engine/create.cpp, windows, 200 runs) ===
+[CHANGING_REVERTED_200] progress 50/200: passed=50 failed=0 outcomes={'reported': 30, 'archived': 20}
+[CHANGING_REVERTED_200] progress 100/200: passed=100 failed=0 outcomes={'reported': 58, 'archived': 42}
+[CHANGING_REVERTED_200] progress 150/200: passed=150 failed=0 outcomes={'reported': 87, 'archived': 63}
+[CHANGING_REVERTED_200] progress 200/200: passed=200 failed=0 outcomes={'reported': 116, 'archived': 84}
+RESULT_CHANGING_REVERTED_200: passed=200/200 failed=0/200 outcomes={'reported': 116, 'archived': 84} archived_with_growth=84 elapsed=45.2s
+  CHANGING_REVERTED_200_DELAY delay_us=0: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=500: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=1000: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=2000: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=5000: {'reported': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=10000: {'reported': 16, 'archived': 4}
+  CHANGING_REVERTED_200_DELAY delay_us=20000: {'archived': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=50000: {'archived': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=100000: {'archived': 20}
+  CHANGING_REVERTED_200_DELAY delay_us=200000: {'archived': 20}
+
+=== Part 4: Reverted interrupt fix (windows, 200 runs) ===
+Reverted src/engine/extract.cpp (src/cli/cli.cpp change is POSIX-only)
+[INTERRUPT_REVERTED_200] progress 50/200: passed=50 failed=0 reasons={}
+[INTERRUPT_REVERTED_200] progress 100/200: passed=100 failed=0 reasons={}
+[INTERRUPT_REVERTED_200] progress 150/200: passed=150 failed=0 reasons={}
+[INTERRUPT_REVERTED_200] progress 200/200: passed=200 failed=0 reasons={}
+RESULT_INTERRUPT_REVERTED_200: passed=200/200 failed=0/200 reasons={} elapsed=231.3s
+
+=== Part 5: Restore and verify clean state (windows) ===
+RESTORED_CHECK changing_rc=0 interrupt_rc=0
+
+===== windows-hang-evidence.txt (compact excerpt) =====
+=== Exact f5bacba revert (50 runs of MemoryCapNestedTasksDoNotHang, 60 s per-cap timeout) ===
+[HANG_REVERT #1] OTHER rc=8 at 64 MiB
+36:   crash or undocumented exit code Exit code 0xc0000409 at 48 MiB (allowed:
+[HANG_REVERT #2] OTHER rc=8 at 64 MiB
+36:   crash or undocumented exit code Exit code 0xc0000409 at 48 MiB (allowed:
+[HANG_REVERT #3] OTHER rc=8 at 40 MiB
+36:   crash or undocumented exit code Exit code 0xc0000409 at 36 MiB (allowed:
+[HANG_REVERT #4] OTHER rc=8 at 96 MiB
+36:   crash or undocumented exit code Exit code 0xc0000409 at 64 MiB (allowed:
+[HANG_REVERT #5] OTHER rc=8 at 96 MiB
+36:   crash or undocumented exit code Exit code 0xc0000409 at 64 MiB (allowed:
+[HANG_REVERT #6] OTHER rc=8 at 48 MiB
+36:   crash or undocumented exit code Exit code 0xc0000409 at 40 MiB (allowed:
+[HANG_REVERT #7] OTHER rc=8 at 36 MiB
+36:   crash or undocumented exit code Exit code 0xc0000409 at 24 MiB (allowed:
+[HANG_REVERT #9] OTHER rc=8 at 96 MiB
+36:   crash or undocumented exit code Exit code 0xc0000409 at 64 MiB (allowed:
+[HANG_REVERT #10] OTHER rc=8 at 48 MiB
+36:   crash or undocumented exit code Exit code 0xc0000409 at 40 MiB (allowed:
+[HANG_REVERT] progress 10/50: passed=1 hangs=0 crashes=0 other=9 reasons={'OTHER@64 MiB:ctest_rc=8': 2, 'OTHER@40 MiB:ctest_rc=8': 1, 'OTHER@96 MiB:ctest_rc=8': 3, 'OTHER@48 MiB:ctest_rc=8': 2, 'OTHER@36 MiB:ctest_rc=8': 1}
+[HANG_REVERT #14] OTHER rc=8 at 36 MiB
+36:   crash or undocumented exit code Exit code 0xc0000409 at 24 MiB (allowed:
+[HANG_REVERT] progress 20/50: passed=4 hangs=0 crashes=0 other=16 reasons={'OTHER@64 MiB:ctest_rc=8': 3, 'OTHER@40 MiB:ctest_rc=8': 2, 'OTHER@96 MiB:ctest_rc=8': 6, 'OTHER@48 MiB:ctest_rc=8': 3, 'OTHER@36 MiB:ctest_rc=8': 2}
+[HANG_REVERT] progress 30/50: passed=6 hangs=0 crashes=0 other=24 reasons={'OTHER@64 MiB:ctest_rc=8': 7, 'OTHER@40 MiB:ctest_rc=8': 2, 'OTHER@96 MiB:ctest_rc=8': 6, 'OTHER@48 MiB:ctest_rc=8': 7, 'OTHER@36 MiB:ctest_rc=8': 2}
+[HANG_REVERT] progress 40/50: passed=7 hangs=0 crashes=0 other=33 reasons={'OTHER@64 MiB:ctest_rc=8': 7, 'OTHER@40 MiB:ctest_rc=8': 3, 'OTHER@96 MiB:ctest_rc=8': 8, 'OTHER@48 MiB:ctest_rc=8': 12, 'OTHER@36 MiB:ctest_rc=8': 3}
+[HANG_REVERT] progress 50/50: passed=7 hangs=0 crashes=0 other=43 reasons={'OTHER@64 MiB:ctest_rc=8': 8, 'OTHER@40 MiB:ctest_rc=8': 4, 'OTHER@96 MiB:ctest_rc=8': 10, 'OTHER@48 MiB:ctest_rc=8': 16, 'OTHER@36 MiB:ctest_rc=8': 5}
+RESULT_WINDOWS_HANG_REVERT_50: passed=7/50 hangs=0/50 crashes=0/50 other=43/50 reasons={'OTHER@64 MiB:ctest_rc=8': 8, 'OTHER@40 MiB:ctest_rc=8': 4, 'OTHER@96 MiB:ctest_rc=8': 10, 'OTHER@48 MiB:ctest_rc=8': 16, 'OTHER@36 MiB:ctest_rc=8': 5} elapsed=41.4s
+RESTORED_CHECK rc=0 caps=[(160, '0', 'succeeded'), (128, '0', 'succeeded'), (96, '0', 'succeeded'), (64, '5', 'resource_error'), (48, '5', 'resource_error'), (40, '5', 'resource_error'), (36, '5', 'resource_error'), (24, '5', 'resource_error')]

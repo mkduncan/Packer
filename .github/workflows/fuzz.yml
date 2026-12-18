@@ -113,6 +113,7 @@ jobs:
             "./build/linux-fuzz/fuzz/fuzz_${t}" \
               -max_total_time="$FUZZ_SECONDS" \
               -timeout=15 \
+              -print_final_stats=1 \
               -artifact_prefix="fuzz-artifacts-linux/$t/" \
               $dict_arg \
               "build/linux-fuzz/work/$t" \
