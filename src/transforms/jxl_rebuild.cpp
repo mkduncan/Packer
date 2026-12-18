@@ -116,7 +116,8 @@ void jxl_free_cb(void* opaque, void* address) noexcept {
 }
 
 bool same_srgb_profile(const JxlColorEncoding& a, bool is_gray) {
-    JxlColorEncoding want{};
+    JxlColorEncoding want;
+    std::memset(&want, 0, sizeof(want));
     JxlColorEncodingSetToSRGB(&want, is_gray ? JXL_TRUE : JXL_FALSE);
     return a.color_space == want.color_space && a.white_point == want.white_point &&
            (is_gray || a.primaries == want.primaries) && a.transfer_function == want.transfer_function &&
@@ -149,7 +150,8 @@ std::optional<DecodedJxlLossless> decode_lossless_codestream(ByteSpan cs, std::u
         if (cap.exceeded() || cap.out_of_memory())
             return std::nullopt;
         if (st == JXL_DEC_BASIC_INFO) {
-            JxlBasicInfo info{};
+            JxlBasicInfo info;
+            std::memset(&info, 0, sizeof(info));
             if (JxlDecoderGetBasicInfo(dec.get(), &info) != JXL_DEC_SUCCESS)
                 return std::nullopt;
             if (info.xsize == 0 || info.ysize == 0 || info.xsize > kMaxDim || info.ysize > kMaxDim)
@@ -182,7 +184,8 @@ std::optional<DecodedJxlLossless> decode_lossless_codestream(ByteSpan cs, std::u
         } else if (st == JXL_DEC_COLOR_ENCODING) {
             if (!got_info)
                 return std::nullopt;
-            JxlColorEncoding enc_prof{};
+            JxlColorEncoding enc_prof;
+            std::memset(&enc_prof, 0, sizeof(enc_prof));
             if (JxlDecoderGetColorAsEncodedProfile(dec.get(), JXL_COLOR_PROFILE_TARGET_ORIGINAL, &enc_prof) !=
                 JXL_DEC_SUCCESS)
                 return std::nullopt;

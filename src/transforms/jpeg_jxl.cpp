@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <jxl/codestream_header.h>
 #include <jxl/decode.h>
@@ -273,7 +274,8 @@ public:
                     return corrupt("cannot set JPEG reconstruction buffer");
                 saw_recon = true;
             } else if (st == JXL_DEC_BASIC_INFO) {
-                JxlBasicInfo bi{};
+                JxlBasicInfo bi;
+                std::memset(&bi, 0, sizeof(bi));
                 if (JxlDecoderGetBasicInfo(dec.get(), &bi) != JXL_DEC_SUCCESS)
                     return corrupt("invalid JPEG XL basic info");
                 if (bi.xsize == 0 || bi.ysize == 0 || bi.xsize > 65535 || bi.ysize > 65535 ||

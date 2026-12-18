@@ -149,13 +149,9 @@ SystemInfo system_info() {
     v.size = sizeof v;
     using RtlGetVersionFn = LONG(WINAPI*)(OsVersion*);
     if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll")) {
-        if (const FARPROC raw = GetProcAddress(ntdll, "RtlGetVersion")) {
-            static_assert(sizeof(RtlGetVersionFn) == sizeof(FARPROC));
-            RtlGetVersionFn fn = nullptr;
-            std::memcpy(&fn, &raw, sizeof(fn));
-            if (fn(&v) == 0)
-                s.os = std::format("Windows {}.{}.{}", v.major, v.minor, v.build);
-        }
+        if (const auto fn = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion"));
+            fn && fn(&v) == 0)
+            s.os = std::format("Windows {}.{}.{}", v.major, v.minor, v.build);
     }
     if (s.os.empty())
         s.os = "Windows";
