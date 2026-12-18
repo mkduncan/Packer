@@ -159,7 +159,7 @@ struct Sample {
 
 struct SampleResult {
     bool ok = false;
-    std::uint64_t raw = 0, stored = 0;
+    std::uint64_t raw = 0, stored = 0, block_desc = 0;
     double seconds = 0;              // measured optimizer time for the sample block
     double decode_seconds = 0;       // modeled
     std::uint64_t decode_memory = 0; // at the real block size
@@ -259,6 +259,8 @@ SampleResult summarize(Timed& t, std::uint64_t real_block) {
     const BlockDecision& d = t.block.decision;
     r.raw = d.raw_size;
     r.stored = d.stored_cost;
+    const std::uint64_t raw_block = t.block.block.payload.size() + archive::kBlockHeaderSize;
+    r.block_desc = d.stored_cost > raw_block ? d.stored_cost - raw_block : 0;
     r.seconds = t.seconds;
     const auto& reg = Registry::instance();
     for (const auto& st : t.block.block.stages) {
@@ -752,7 +754,7 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
     }
 
     // Extrapolate per lane.
-    double cpu_seconds = 0, low = 0, expected = 0, high = 0;
+    double cpu_seconds = 0, low = 0, expected = 0, high = 0, block_desc_bytes = 0;
     double longest_block = 0; // modeled time of the slowest single block (the critical path)
     bool all_exact = true, all_measured = true, sub_block = false;
     std::size_t min_samples = ~std::size_t{0};
@@ -858,8 +860,10 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
         }
         if (le.exact) {
             std::uint64_t s = 0;
-            for (const auto* r : rs)
+            for (const auto* r : rs) {
                 s += r->stored;
+                block_desc_bytes += static_cast<double>(r->block_desc);
+            }
             if (const auto dit = lane_dicts.find(key); dit != lane_dicts.end())
                 s += dit->second.cost;
             low += static_cast<double>(s);
@@ -881,8 +885,12 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
         fixed_overhead(scan, streams, lanes, bs, 2 * static_cast<std::uint64_t>(std::llround(dedup_runs)),
                        p.verification.redundant_index);
     const double index_slack = 0.05 * static_cast<double>(fixed.bytes); // the index record is compressed
-    est.size_low =
-        static_cast<std::uint64_t>(std::max(0.0, low + static_cast<double>(fixed.bytes) - index_slack));
+    // Block descriptors in `low` are charged uncompressed by block_overhead(), whereas
+    // the archive stores them inside the zstd-compressed index record; allow up to half
+    // of their raw bytes on the lower bound without widening expected or upper bounds.
+    const double desc_slack = 0.5 * block_desc_bytes;
+    est.size_low = static_cast<std::uint64_t>(
+        std::max(0.0, low + static_cast<double>(fixed.bytes) - index_slack - desc_slack));
     est.size_expected =
         static_cast<std::uint64_t>(std::llround(expected)) + fixed.bytes + fixed.split_digests / 2;
     est.size_high = static_cast<std::uint64_t>(
