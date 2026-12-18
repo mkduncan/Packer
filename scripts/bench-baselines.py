@@ -451,6 +451,9 @@ def build_candidates(t: dict[str, str | None], packer_profiles: list[str], threa
     def _zpaq_c(data, arc, work, names):
         tf = work / "in.tar"
         w1, c1, m1 = make_tar(t["tar"], data, tf)
+        os.utime(tf, (1577836800, 1577836800))
+        if os.name != "nt":
+            os.chmod(tf, 0o644)
         w2, c2, m2, _ = run_pipeline([[t["zpaq"], "a", str(arc), "in.tar", "-m5", f"-t{threads}"]], work)
         tf.unlink(missing_ok=True)
         return w1 + w2, c1 + c2, max(m1, m2), arc.stat().st_size, ""

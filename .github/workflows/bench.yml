@@ -120,7 +120,7 @@ jobs:
             cp $(find /tmp/kanzi-build -name 'kanzi*' -type f -executable | head -n1) build/baselines/kanzi
           fi
           python3 - <<'PY'
-          import hashlib, json, pathlib, shutil, subprocess, tarfile, urllib.request
+          import hashlib, json, os, pathlib, shutil, subprocess, tarfile, urllib.request
           spec = json.loads(pathlib.Path("scripts/bench-corpora.json").read_text())["tools"]
           base = pathlib.Path("build/baselines")
           def fetch(name, suffix):
@@ -150,7 +150,7 @@ jobs:
                   "-DCMAKE_C_COMPILER=gcc-14", "-DCMAKE_CXX_COMPILER=g++-14",
               ])
               subprocess.check_call(["cmake", "--build", "/tmp/precomp-build"])
-              bin_p = next(q for q in pathlib.Path("/tmp/precomp-build").rglob("precomp") if q.is_file())
+              bin_p = next(q for q in pathlib.Path("/tmp/precomp-build").rglob("precomp") if q.is_file() and os.access(q, os.X_OK))
               shutil.copy2(bin_p, base / "precomp")
               (base / "precomp").chmod(0o755)
           PY
