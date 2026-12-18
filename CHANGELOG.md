@@ -5,8 +5,12 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-18
+
+**What this release fixes for users:** no crash when creating an archive under a tight memory cap, and Ctrl+C (`SIGINT`/`SIGTERM`) that takes effect at once on Linux and macOS. Archive format 1.1 is unchanged.
+
 ### Changed
-- **Gating `clang-tidy` across all of `src/` (`.clang-tidy`, `.github/workflows/ci.yml`):** enabled `WarningsAsErrors: '*'` in `.clang-tidy`, expanded the CI `clang-tidy-19` job to build and check `src/gui` alongside `packer_engine` and `packer_cli` (all `.cpp` files under `src/` with no depth limit), fixed `137` unique non-GUI warnings (plus `src/gui` warnings and 0 `NOLINT` comments), and documented the two newly disabled checks (`-bugprone-macro-parentheses`, `-concurrency-mt-unsafe`; `6` unique / `82` emitted lines on `main`) plus the three pre-existing suppressions with one-line reasons.
+- **Gating `clang-tidy` across all of `src/` (`.clang-tidy`, `.github/workflows/ci.yml`):** enabled `WarningsAsErrors: '*'` in `.clang-tidy`, expanded the CI `clang-tidy-19` job to build and check `src/gui` alongside `packer_engine` and `packer_cli` (all 84 `.cpp` files under `src/` with no depth limit; `0` warnings/errors in CI run `50249821812`), fixed `137` unique non-GUI warnings plus `src/gui` warnings (including 14 remaining GUI diagnostics resolved in `c6bb127`, and `0` `NOLINT` comments), and documented the two newly disabled checks (`-bugprone-macro-parentheses`, `-concurrency-mt-unsafe`; `6` unique / `82` emitted lines on prior `main`) plus the three pre-existing suppressions with one-line reasons.
 
 ### Fixed
 - **POSIX interrupt response (`src/cli/cli.cpp`):** replaced the 50 ms polling loop in POSIX `InterruptGuard` with a self-pipe and `poll()` so Ctrl+C / `SIGINT` / `SIGTERM` cancels active jobs immediately on Linux and macOS (addressing the `full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles` race seen on Apple Silicon during `v0.2.3` release CI).
@@ -837,7 +841,8 @@ publicly; `v0.2.0` is the first public Git tag.)
 - Phase 4: `packer codecs` showed parameters as nonexistent `--codec.param`
   options; it now shows the `--set codecs.<codec>.<param>` keys.
 
-[Unreleased]: https://github.com/mkduncan/Packer/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/mkduncan/Packer/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/mkduncan/Packer/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/mkduncan/Packer/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/mkduncan/Packer/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/mkduncan/Packer/compare/v0.2.0...v0.2.1
