@@ -727,6 +727,7 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
             sample_runs[idx] = runs;
             batch.emplace_back(
                 idx,
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                 spawn_task([raw = std::move(*bytes), hint = std::move(hint), &cfg, stop]() -> Result<Timed> {
                     const auto t0 = Clock::now();
                     PACKER_TRY_ASSIGN(OptimizedBlock b, optimize_block(raw, hint, cfg, stop));

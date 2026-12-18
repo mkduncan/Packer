@@ -48,12 +48,11 @@ Status DiagnosticLog::open() {
     std::error_code ec;
     std::filesystem::create_directories(dir_, ec);
     const auto f = file();
-    size_ = std::filesystem::exists(f, ec) ? std::filesystem::file_size(f, ec) : 0;
-    if (ec)
-        size_ = 0;
-    out_.open(f, std::ios::binary | std::ios::app);
+    out_.open(f, std::ios::binary | std::ios::app | std::ios::ate);
     if (!out_)
         return make_error(ErrorCode::io, "cannot open the diagnostic log " + f.string());
+    const auto pos = out_.tellp();
+    size_ = pos > 0 ? static_cast<std::uint64_t>(pos) : 0;
     return {};
 }
 

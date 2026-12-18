@@ -69,6 +69,7 @@ struct FormatRule {
 };
 inline constexpr std::int32_t kMaxRulePriority = 1000;
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct Profile {
     int schema_version = kProfileSchemaVersion;
     std::string name;
@@ -188,6 +189,7 @@ struct Issue {
     std::string message;
 };
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct ProfileParse {
     Profile profile;
     std::vector<Issue> issues;           // parse problems (unknown keys, wrong types)

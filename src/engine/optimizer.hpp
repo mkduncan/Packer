@@ -69,6 +69,7 @@ struct BlockDecision {
     std::vector<CandidateResult> candidates;
 };
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct BlockHint {
     std::string lane = "all";
     std::map<std::string, std::uint64_t> formats; // format key -> bytes in this block
@@ -135,6 +136,7 @@ struct TransformRecord {
     std::string note; // what was found, or why it was not applied
 };
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct OptimizerConfig {
     struct Candidate {
         const MethodEntry* method = nullptr;
