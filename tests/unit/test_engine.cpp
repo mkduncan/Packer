@@ -20,6 +20,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -28,7 +29,9 @@
 #include <latch>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <random>
+#include <stop_token>
 #include <thread>
 
 #if defined(_WIN32)
@@ -957,12 +960,7 @@ TEST(Engine, CancellationLeavesNoArchive) {
     EXPECT_FALSE(stdfs::exists(t / "x.pkra"));
 }
 
-// Concurrent filesystem mutation: a file that changes while it
-// is read is read again; one that keeps changing is reported and left out.
-// Whatever is archived is a state the file really had: it only grows here,
-// so the restored content is a prefix of what it became. Other files are
-// archived either way.
-TEST(Engine, AFileThatKeepsChangingIsReportedOrArchivedConsistently) {
+void run_changing_file_scenario(std::uint64_t delay_us, std::optional<bool> expect_reported) {
     TempDir t;
     put(t / "in/stable.txt", "stable");
     std::string start(8u << 20, '\0');
@@ -970,28 +968,6 @@ TEST(Engine, AFileThatKeepsChangingIsReportedOrArchivedConsistently) {
     for (auto& ch : start)
         ch = static_cast<char>(g() | 1); // non-zero, so growth is seen
     put(t / "in/growing.bin", start);
-    static constexpr std::array<std::uint64_t, 10> kDelayScheduleUs = {0,     500,   1000,  2000,   5000,
-                                                                       10000, 20000, 50000, 100000, 200000};
-    static std::atomic<std::size_t> call_index{0};
-    std::uint64_t delay_us =
-        kDelayScheduleUs[call_index.fetch_add(1, std::memory_order_relaxed) % kDelayScheduleUs.size()];
-    {
-        std::string env_val;
-#if defined(_WIN32)
-        char* raw_env = nullptr;
-        std::size_t env_len = 0;
-        if (_dupenv_s(&raw_env, &env_len, "PACKER_TEST_CHANGING_WRITER_DELAY_US") == 0 &&
-            raw_env != nullptr) {
-            env_val.assign(raw_env);
-            std::free(raw_env);
-        }
-#else
-        if (const char* raw_env = std::getenv("PACKER_TEST_CHANGING_WRITER_DELAY_US"); raw_env != nullptr)
-            env_val.assign(raw_env);
-#endif
-        if (!env_val.empty())
-            delay_us = std::stoull(env_val);
-    }
     std::mutex mu;
     std::condition_variable cv;
     bool done = false;
@@ -1034,9 +1010,11 @@ TEST(Engine, AFileThatKeepsChangingIsReportedOrArchivedConsistently) {
     const bool reported = std::ranges::any_of(c->issues, [](const ItemIssue& i) {
         return i.path.find("growing.bin") != std::string::npos && i.skipped;
     });
-    RecordProperty("outcome", reported ? "reported" : "archived");
-    RecordProperty("delay_us", std::to_string(delay_us));
-    RecordProperty("writes", std::to_string(writes.load(std::memory_order_relaxed)));
+    ::testing::Test::RecordProperty("outcome", reported ? "reported" : "archived");
+    ::testing::Test::RecordProperty("delay_us", std::to_string(delay_us));
+    ::testing::Test::RecordProperty("writes", std::to_string(writes.load(std::memory_order_relaxed)));
+    if (expect_reported)
+        EXPECT_EQ(reported, *expect_reported) << "delay_us=" << delay_us;
     EXPECT_EQ(c->files, reported ? 1u : 2u);
     Progress p;
     auto v = verify_archive(t / "x.pkra", {}, p);
@@ -1055,8 +1033,158 @@ TEST(Engine, AFileThatKeepsChangingIsReportedOrArchivedConsistently) {
         const std::string got = get(t / "out/in/growing.bin");
         const std::string now = get(t / "in/growing.bin");
         ASSERT_GE(got.size(), start.size());
-        RecordProperty("grew_bytes", std::to_string(got.size() - start.size()));
+        ::testing::Test::RecordProperty("grew_bytes", std::to_string(got.size() - start.size()));
         EXPECT_EQ(got, now.substr(0, got.size()));
+    }
+}
+
+// Concurrent filesystem mutation: a file that changes while it
+// is read is read again; one that keeps changing is reported and left out.
+// Whatever is archived is a state the file really had: it only grows here,
+// so the restored content is a prefix of what it became. Other files are
+// archived either way. Standing CI runs both this tight-loop writer (which
+// hits the `reported` outcome) and AFileThatChangesSlowlyIsArchivedConsistently
+// (which hits the `archived` outcome) on every push.
+TEST(Engine, AFileThatKeepsChangingIsReportedOrArchivedConsistently) {
+    static constexpr std::array<std::uint64_t, 10> kDelayScheduleUs = {0,     500,   1000,  2000,   5000,
+                                                                       10000, 20000, 50000, 100000, 200000};
+    static std::atomic<std::size_t> call_index{0};
+    std::string env_val;
+#if defined(_WIN32)
+    char* raw_env = nullptr;
+    std::size_t env_len = 0;
+    if (_dupenv_s(&raw_env, &env_len, "PACKER_TEST_CHANGING_WRITER_DELAY_US") == 0 && raw_env != nullptr) {
+        env_val.assign(raw_env);
+        std::free(raw_env);
+    }
+#else
+    if (const char* raw_env = std::getenv("PACKER_TEST_CHANGING_WRITER_DELAY_US"); raw_env != nullptr)
+        env_val.assign(raw_env);
+#endif
+    const bool has_env = !env_val.empty();
+    const std::uint64_t delay_us =
+        has_env
+            ? std::stoull(env_val)
+            : kDelayScheduleUs[call_index.fetch_add(1, std::memory_order_relaxed) % kDelayScheduleUs.size()];
+    run_changing_file_scenario(delay_us,
+                               (!has_env && delay_us == 0) ? std::optional<bool>(true) : std::nullopt);
+}
+
+TEST(Engine, AFileThatChangesSlowlyIsArchivedConsistently) {
+    // 5 s spacing between writes ensures the archived outcome is taken even under
+    // slow debug/sanitizer builds, while cv.wait_for wakes immediately once done.
+    run_changing_file_scenario(5000000, false);
+}
+
+// Deterministic regression guard for PR #6's create.cpp mid-read check order:
+// mutating a multi-chunk file strictly between read_at() and stamp_unchanged()
+// must not leak or buffer attempt 0's stale 4 MiB chunk into the archive.
+TEST(Engine, MidReadFileChangeDoesNotBufferStaleChunk) {
+    TempDir t;
+    constexpr std::string_view kStale = "PACKER_STALE_ATTEMPT_SENTINEL_1234";
+    constexpr std::string_view kFinal = "PACKER_FINAL_CLEAN_SENTINEL_567890";
+    // Larger than read_stream_into()'s 4 MiB buffer so off + got < before.size.
+    std::string data((4u << 20) + (64u << 10), '\0');
+    std::mt19937 g(42);
+    for (auto& ch : data)
+        ch = static_cast<char>(g());
+    std::memcpy(data.data(), kStale.data(), kStale.size());
+    const stdfs::path src = t / "in/changing.bin";
+    put(src, data);
+
+    struct HookGuard {
+        explicit HookGuard(engine::testing::AfterChunkReadHook h) {
+            engine::testing::set_after_chunk_read_hook(std::move(h));
+        }
+        ~HookGuard() { engine::testing::set_after_chunk_read_hook({}); }
+    };
+    int hook_calls = 0;
+    {
+        HookGuard guard([&](const stdfs::path& p, std::uint64_t off, std::size_t got, int attempt) {
+            if (attempt == 0 && off == 0 && p.filename() == "changing.bin" && got > kFinal.size()) {
+                ++hook_calls;
+                std::fstream f(p, std::ios::binary | std::ios::in | std::ios::out);
+                ASSERT_TRUE(f.is_open());
+                f.seekp(0);
+                f.write(kFinal.data(), static_cast<std::streamsize>(kFinal.size()));
+                f.seekp(0, std::ios::end);
+                const char extra = 'Z';
+                f.write(&extra, 1);
+                f.flush();
+                ASSERT_TRUE(static_cast<bool>(f));
+            }
+        });
+        CreateOptions co;
+        co.inputs = {t / "in"};
+        co.output = t / "x.pkra";
+        co.profile = *config::find_builtin("Quick");
+        co.profile.deduplication.enabled = false;
+        co.deterministic = true;
+        co.threads = 1;
+        Progress pr;
+        auto c = create_archive(co, pr);
+        ASSERT_TRUE(c) << c.error().message;
+        EXPECT_EQ(c->files, 1u);
+    }
+    ASSERT_EQ(hook_calls, 1);
+
+    // Reference archive built cleanly from the exact post-mutation file.
+    CreateOptions ref_o;
+    ref_o.inputs = {t / "in"};
+    ref_o.output = t / "ref.pkra";
+    ref_o.profile = *config::find_builtin("Quick");
+    ref_o.profile.deduplication.enabled = false;
+    ref_o.deterministic = true;
+    ref_o.threads = 1;
+    Progress ref_pr;
+    auto ref_c = create_archive(ref_o, ref_pr);
+    ASSERT_TRUE(ref_c) << ref_c.error().message;
+
+    const std::string arc = get(t / "x.pkra");
+    const std::string ref_arc = get(t / "ref.pkra");
+    EXPECT_NE(arc.find(kFinal), std::string::npos);
+    EXPECT_EQ(arc.find(kStale), std::string::npos) << "stale chunk bytes leaked into archive";
+    EXPECT_EQ(arc.size(), ref_arc.size()) << "archive size inflated by buffered stale chunk";
+}
+
+// Deterministic regression guard for PR #6's extract.cpp pre-commit check:
+// requesting cancellation after BLAKE3 digest verification must discard the
+// temporary file and never expose the final file on disk.
+TEST(Engine, StopRequestedAfterDigestDiscardsTempAndDoesNotCommit) {
+    TempDir t;
+    put(t / "in/payload.bin", "deterministic pre-commit cancellation payload");
+    ASSERT_TRUE(make({t / "in"}, t / "x.pkra"));
+
+    struct HookGuard {
+        explicit HookGuard(engine::testing::BeforeCommitHook h) {
+            engine::testing::set_before_commit_hook(std::move(h));
+        }
+        ~HookGuard() { engine::testing::set_before_commit_hook({}); }
+    };
+    std::stop_source stop_src;
+    int hook_calls = 0;
+    {
+        HookGuard guard([&](const stdfs::path& dest, const std::stop_token&) {
+            if (dest.filename() == "payload.bin") {
+                ++hook_calls;
+                stop_src.request_stop();
+            }
+        });
+        ExtractOptions eo;
+        eo.archive = t / "x.pkra";
+        eo.destination = t / "out";
+        eo.threads = 1;
+        Progress pr;
+        auto x = extract_archive(eo, pr, stop_src.get_token());
+        ASSERT_FALSE(x);
+        EXPECT_EQ(x.error().code, ErrorCode::cancelled);
+    }
+    EXPECT_EQ(hook_calls, 1);
+    EXPECT_FALSE(stdfs::exists(t / "out/in/payload.bin"));
+    if (stdfs::exists(t / "out")) {
+        for (const auto& entry : stdfs::recursive_directory_iterator(t / "out")) {
+            EXPECT_FALSE(entry.is_regular_file()) << "unexpected leftover file: " << entry.path();
+        }
     }
 }
 

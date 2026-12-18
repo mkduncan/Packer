@@ -13,6 +13,7 @@
 #include "filesystem/scan.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -96,5 +97,13 @@ Result<CreateReport> create_archive(const CreateOptions& options, Progress& prog
 
 // Effective worker count for a profile (resources.max_threads, 0 = hardware).
 unsigned effective_threads(const config::Profile& p, unsigned requested) noexcept;
+
+namespace testing {
+// Test-only hook invoked right after reading each chunk in read_stream_into(),
+// before the mid-read stamp check and before buffering bytes into Builder.
+using AfterChunkReadHook = std::function<void(const std::filesystem::path& path, std::uint64_t offset,
+                                              std::size_t got, int attempt)>;
+void set_after_chunk_read_hook(AfterChunkReadHook hook); // an empty hook removes it
+} // namespace testing
 
 } // namespace packer::engine
