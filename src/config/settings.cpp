@@ -227,6 +227,7 @@ ConfigLocation config_location(const std::filesystem::path& exe_dir) {
         std::free(v);
         return p;
 #else
+        // NOLINTNEXTLINE(concurrency-mt-unsafe): startup lookup; no POSIX mt-safe getenv
         const char* v = std::getenv(name);
         return v && *v ? std::filesystem::path(v) : std::filesystem::path();
 #endif

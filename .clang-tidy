@@ -1,18 +1,17 @@
 # -bugprone-easily-swappable-parameters: pre-existing suppression; codec/offset/size C++ APIs take adjacent same-typed integer parameters
-# -bugprone-macro-parentheses: PACKER_TRY_ASSIGN_IMPL expands declaration lhs and identifier tmp, which cannot be parenthesized
 # -bugprone-narrowing-conversions: pre-existing suppression; compiler -Wconversion -Werror already enforces narrowing across Linux builds
-# -concurrency-mt-unsafe: POSIX readdir on private DIR* and startup getenv have no portable thread-safe replacement (readdir_r is deprecated)
 # -performance-enum-size: pre-existing suppression; enum underlying types are explicit where wire layout or ABI requires them
+# bugprone-exception-escape.IgnoredExceptions: MSVC STL's inline std::allocator::allocate calls
+#   _Throw_bad_array_new_length(), producing spurious reports on std::map/std::vector moves on Windows;
+#   destructors, noexcept functions, main, and moves are still checked for every other exception.
 Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
-  -bugprone-macro-parentheses,
   -bugprone-narrowing-conversions,
   cert-err33-c,
   clang-analyzer-*,
   concurrency-*,
-  -concurrency-mt-unsafe,
   cppcoreguidelines-init-variables,
   cppcoreguidelines-pro-type-member-init,
   misc-redundant-expression,
@@ -23,5 +22,8 @@ Checks: >
   -performance-enum-size,
   readability-misleading-indentation
 WarningsAsErrors: '*'
-HeaderFilterRegex: '(src|include|tests)/.*'
+HeaderFilterRegex: '(^|[\\/])(src|tests)[\\/]'
+ExcludeHeaderFilterRegex: '[\\/]_deps[\\/]'
+CheckOptions:
+  bugprone-exception-escape.IgnoredExceptions: 'std::bad_array_new_length,bad_array_new_length'
 FormatStyle: file

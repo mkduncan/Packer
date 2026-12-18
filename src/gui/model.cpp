@@ -14,14 +14,17 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <exception>
 #include <format>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <set>
-#include <tuple>
+#include <string_view>
 #include <unordered_map>
 
 #if defined(_WIN32)
@@ -235,11 +238,26 @@ Model::Model(std::filesystem::path config_dir, std::function<void()> wake)
 }
 
 Model::~Model() {
+    auto report = [&](std::string_view detail) noexcept {
+        try {
+            if (auto w = log_.write("error", std::chrono::system_clock::now(), detail); !w) {
+                (void)std::fprintf(stderr, "packer-gui shutdown error: %.*s (log write failed: %s)\n",
+                                   static_cast<int>(detail.size()), detail.data(), w.error().message.c_str());
+                (void)std::fflush(stderr);
+            }
+        } catch (...) {
+            (void)std::fprintf(stderr, "packer-gui shutdown error: %.*s (logging threw)\n",
+                               static_cast<int>(detail.size()), detail.data());
+            (void)std::fflush(stderr);
+        }
+    };
     try {
         cancel();
         wait_idle();
+    } catch (const std::exception& e) {
+        report(e.what());
     } catch (...) {
-        std::ignore = this;
+        report("unknown exception during GUI model shutdown");
     }
 }
 

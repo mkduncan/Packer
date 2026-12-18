@@ -346,7 +346,8 @@ std::uint64_t deflated_size(ByteSpan in) {
 }
 
 std::uint64_t lzma_fast_size(ByteSpan in) {
-    lzma_options_lzma opt{};
+    lzma_options_lzma opt;
+    std::memset(&opt, 0, sizeof(opt));
     if (lzma_lzma_preset(&opt, 0))
         return kNoEst;
     const lzma_filter filters[] = {{LZMA_FILTER_LZMA2, &opt}, {LZMA_VLI_UNKNOWN, nullptr}};

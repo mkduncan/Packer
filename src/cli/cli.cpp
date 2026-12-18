@@ -1970,8 +1970,10 @@ int fuzz_parse_args(const std::vector<std::string>& args) {
                 return exit_usage;
             (void)config::validate_profile(*prof);
             if (cmd == "bench") {
-                for (const auto& spec : a->all("codec")) [[maybe_unused]]
-                    const auto cand = engine::codec_candidate(*prof, spec);
+                for (const auto& spec : a->all("codec")) {
+                    // NOLINTNEXTLINE(bugprone-unused-return-value): exercises option parsing only
+                    (void)engine::codec_candidate(*prof, spec);
+                }
                 for (const auto& item : a->all("ablate")) {
                     for (const auto& tok : split_list(item))
                         (void)tok;

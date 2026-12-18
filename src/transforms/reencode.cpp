@@ -628,7 +628,8 @@ std::optional<ParsedLosslessJxl> parse_single_lossless_jxl(ByteSpan in, std::uin
         if (cap.exceeded() || cap.out_of_memory())
             return std::nullopt;
         if (st == JXL_DEC_BASIC_INFO) {
-            JxlBasicInfo info{};
+            JxlBasicInfo info;
+            std::memset(&info, 0, sizeof(info));
             if (JxlDecoderGetBasicInfo(dec.get(), &info) != JXL_DEC_SUCCESS)
                 return std::nullopt;
             if (info.xsize == 0 || info.ysize == 0 || info.xsize > 16384 || info.ysize > 16384)
@@ -661,7 +662,10 @@ std::optional<ParsedLosslessJxl> parse_single_lossless_jxl(ByteSpan in, std::uin
         } else if (st == JXL_DEC_COLOR_ENCODING) {
             if (!got_info)
                 return std::nullopt;
-            JxlColorEncoding prof{}, want{};
+            JxlColorEncoding prof;
+            JxlColorEncoding want;
+            std::memset(&prof, 0, sizeof(prof));
+            std::memset(&want, 0, sizeof(want));
             if (JxlDecoderGetColorAsEncodedProfile(dec.get(), JXL_COLOR_PROFILE_TARGET_ORIGINAL, &prof) !=
                 JXL_DEC_SUCCESS)
                 return std::nullopt;

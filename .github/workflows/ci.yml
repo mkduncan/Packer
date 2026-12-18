@@ -292,6 +292,69 @@ jobs:
           cmake --build --preset linux-clang --target packer_engine packer_cli packer_gui
           find src -name '*.cpp' -print0 | xargs -0 -n 4 -P 4 clang-tidy-19 -p build/linux-clang --quiet
 
+  clang-tidy-windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Configure compile_commands.json and run clang-tidy on src/ (Windows)
+        shell: pwsh
+        run: |
+          & cmd /c "scripts\msvc-env.cmd cmake --preset win-release -DPACKER_LTO=OFF -DPACKER_BUILD_GUI=ON -DPACKER_BUILD_TESTS=OFF"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_engine packer_cli packer_gui"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $script = Join-Path $env:RUNNER_TEMP "run-win-clang-tidy.py"
+          @'
+          import concurrent.futures, pathlib, shutil, subprocess, sys
+          tidy = shutil.which("clang-tidy")
+          if not tidy:
+              for cand in sorted(
+                  pathlib.Path(r"C:\Program Files\Microsoft Visual Studio").glob("*/**/VC/Tools/Llvm/x64/bin/clang-tidy.exe"),
+                  reverse=True,
+              ):
+                  tidy = str(cand)
+                  break
+          if not tidy:
+              sys.exit("clang-tidy.exe not found")
+          print("Using:", tidy, flush=True)
+          print(subprocess.check_output([tidy, "--version"], text=True).strip(), flush=True)
+          files = sorted(str(p) for p in pathlib.Path("src").rglob("*.cpp"))
+          print(f"Checking {len(files)} translation units under src/", flush=True)
+          # Disable clang-analyzer-optin.core.EnumCastOutOfRange on Windows only:
+          # Clang Static Analyzer emits it inside MSVC STL's xfilesystem_abi.h
+          # (_BITMASK_OPS(__std_fs_stats_flags)) regardless of HeaderFilterRegex;
+          # the check remains enabled on Linux.
+          def check(f):
+              r = subprocess.run(
+                  [tidy, "-p", "build/win-release", "--quiet",
+                   "--checks=-clang-analyzer-optin.core.EnumCastOutOfRange", f],
+                  capture_output=True, text=True, encoding="utf-8", errors="replace",
+              )
+              return f, r.returncode, r.stdout, r.stderr
+          failed = 0
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+              for f, rc, out, err in ex.map(check, files):
+                  if rc != 0 or out.strip():
+                      print(f"=== {f} (rc={rc}) ===", flush=True)
+                      if out.strip():
+                          print(out.strip(), flush=True)
+                      if err.strip():
+                          print(err.strip(), flush=True)
+                  if rc != 0:
+                      failed += 1
+          print(f"clang-tidy-windows: {len(files) - failed}/{len(files)} clean, {failed} failed", flush=True)
+          sys.exit(1 if failed else 0)
+          '@ | Set-Content -Encoding UTF8 $script
+          & cmd /c "scripts\msvc-env.cmd python `"$script`""
+          exit $LASTEXITCODE
+
   macos:
     runs-on: macos-15
     timeout-minutes: 60

@@ -149,7 +149,8 @@ std::uint64_t lzma_dict_budget(std::uint64_t total_data) {
 std::uint64_t lzma_encoder_mem(const LzmaStreamParams& p) {
     if (!valid_stream_params(p))
         return UINT64_MAX;
-    lzma_options_lzma opt{};
+    lzma_options_lzma opt;
+    std::memset(&opt, 0, sizeof(opt));
     if (lzma_lzma_preset(&opt, to_lzma_preset(p.preset_code)))
         return UINT64_MAX;
     if (p.flavor == 0x00) {
@@ -180,7 +181,8 @@ template <typename Sink>
 bool run_lzma_stream(ByteSpan data, const LzmaStreamParams& p, Sink&& sink) {
     if (!valid_stream_params(p))
         return false;
-    lzma_options_lzma opt{};
+    lzma_options_lzma opt;
+    std::memset(&opt, 0, sizeof(opt));
     if (lzma_lzma_preset(&opt, to_lzma_preset(p.preset_code)))
         return false;
 
@@ -400,7 +402,8 @@ std::optional<Bytes> decompress_raw_lzma1ext(ByteSpan comp, std::uint8_t props_b
     if (usize != ~0ull && usize > max_out)
         return std::nullopt;
 
-    lzma_options_lzma opt{};
+    lzma_options_lzma opt;
+    std::memset(&opt, 0, sizeof(opt));
     opt.lc = lc;
     opt.lp = lp;
     opt.pb = pb;
@@ -932,7 +935,8 @@ Result<Bytes> pinned_lzip_member(ByteSpan data, int preset, bool extreme) {
     if (preset < 0 || preset > 9)
         return make_error(ErrorCode::invalid_argument, "invalid lzip preset");
     const auto code = static_cast<std::uint8_t>(preset | (extreme ? 0x80 : 0));
-    lzma_options_lzma opt{};
+    lzma_options_lzma opt;
+    std::memset(&opt, 0, sizeof(opt));
     if (lzma_lzma_preset(&opt, to_lzma_preset(code)))
         return make_error(ErrorCode::invalid_argument, "unsupported lzip preset");
     const auto ds =
@@ -955,7 +959,8 @@ Result<Bytes> pinned_lzma_alone(ByteSpan data, int preset, bool extreme, bool kn
     if (!known_size && !with_eopm)
         return make_error(ErrorCode::invalid_argument, "unknown-size .lzma stream requires EOPM");
     const auto code = static_cast<std::uint8_t>(preset | (extreme ? 0x80 : 0));
-    lzma_options_lzma opt{};
+    lzma_options_lzma opt;
+    std::memset(&opt, 0, sizeof(opt));
     if (lzma_lzma_preset(&opt, to_lzma_preset(code)))
         return make_error(ErrorCode::invalid_argument, "unsupported lzma preset");
     const std::uint8_t props = static_cast<std::uint8_t>((opt.pb * 5u + opt.lp) * 9u + opt.lc);

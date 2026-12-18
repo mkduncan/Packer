@@ -8,6 +8,7 @@
 #include "codecs/codecs.hpp"
 #include "registry/method_ids.hpp"
 
+#include <cstring>
 #include <lzma.h>
 extern "C" {
 #include <Lzma2Enc.h>
@@ -95,7 +96,8 @@ constexpr ParamSpec kParams[] = {
 constexpr std::uint32_t kMinDict = LZMA_DICT_SIZE_MIN;
 
 lzma_options_lzma options_for(const ParamValues& p) {
-    lzma_options_lzma o{};
+    lzma_options_lzma o;
+    std::memset(&o, 0, sizeof(o));
     std::uint32_t preset = static_cast<std::uint32_t>(p[p_preset]);
     if (p[p_extreme])
         preset |= LZMA_PRESET_EXTREME;

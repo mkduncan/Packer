@@ -198,7 +198,8 @@ Bytes jxl_lossless_encode(ByteSpan pixels, std::uint32_t width, std::uint32_t he
     if (JxlEncoderSetBasicInfo(enc.get(), &info) != JXL_ENC_SUCCESS)
         return {};
 
-    JxlColorEncoding color{};
+    JxlColorEncoding color;
+    std::memset(&color, 0, sizeof(color));
     JxlColorEncodingSetToSRGB(&color, is_gray ? JXL_TRUE : JXL_FALSE);
     if (JxlEncoderSetColorEncoding(enc.get(), &color) != JXL_ENC_SUCCESS)
         return {};
@@ -334,7 +335,8 @@ Result<Bytes> jxl_lossless_decode(ByteSpan stream, std::uint32_t width, std::uin
         if (cap.out_of_memory())
             return make_error(ErrorCode::out_of_memory, "jxl: out of memory");
         if (st == JXL_DEC_BASIC_INFO) {
-            JxlBasicInfo info{};
+            JxlBasicInfo info;
+            std::memset(&info, 0, sizeof(info));
             if (JxlDecoderGetBasicInfo(dec.get(), &info) != JXL_DEC_SUCCESS)
                 return corrupt("invalid basic info");
             const bool is_gray = (channels == 1 || channels == 2);

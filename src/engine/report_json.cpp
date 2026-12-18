@@ -498,8 +498,10 @@ Result<std::string> report_without_names(std::string_view report) {
         }
     };
     collect(j);
-    std::stable_sort(needles.begin(), needles.end(),
-                     [](const auto& a, const auto& b) { return a.first.size() > b.first.size(); });
+    std::stable_sort(needles.begin(), needles.end(), [](const auto& a, const auto& b) {
+        // NOLINTNEXTLINE(clang-analyzer-cplusplus.Move): MSVC STL sort false positive
+        return a.first.size() > b.first.size();
+    });
     std::function<void(json&)> rewrite = [&](json& v) {
         if (v.is_object() || v.is_array()) {
             for (auto& e : v)

@@ -149,8 +149,7 @@ SystemInfo system_info() {
     v.size = sizeof v;
     using RtlGetVersionFn = LONG(WINAPI*)(OsVersion*);
     if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll")) {
-        if (auto fn = reinterpret_cast<RtlGetVersionFn>(
-                reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlGetVersion")));
+        if (const auto fn = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion"));
             fn && fn(&v) == 0)
             s.os = std::format("Windows {}.{}.{}", v.major, v.minor, v.build);
     }

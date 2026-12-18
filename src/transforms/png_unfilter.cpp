@@ -414,10 +414,11 @@ public:
                 if (rb == 0)
                     continue;
                 std::uint8_t* cur = pixels.data() + op;
-                const std::uint8_t* prev = y ? cur - rb : nullptr;
+                const bool has_prev = y > 0;
+                const std::uint8_t* prev = has_prev ? cur - rb : cur;
                 for (std::size_t x = 0; x < rb; ++x) {
-                    const int a = x >= s ? cur[x - s] : 0, b = prev ? prev[x] : 0,
-                              c = prev && x >= s ? prev[x - s] : 0;
+                    const int a = x >= s ? cur[x - s] : 0, b = has_prev ? prev[x] : 0,
+                              c = has_prev && x >= s ? prev[x - s] : 0;
                     cur[x] = static_cast<std::uint8_t>(input[ip + x] + filter_prediction(t, a, b, c));
                 }
                 ip += rb;

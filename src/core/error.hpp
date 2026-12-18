@@ -58,10 +58,12 @@ inline std::unexpected<Error> make_error(ErrorCode code, std::string message) {
 
 #define PACKER_CONCAT_INNER(a, b) a##b
 #define PACKER_CONCAT(a, b) PACKER_CONCAT_INNER(a, b)
+// NOLINTBEGIN(bugprone-macro-parentheses): tmp/lhs are declaration tokens, not expressions
 #define PACKER_TRY_ASSIGN_IMPL(tmp, lhs, expr)                                                               \
     auto tmp = (expr);                                                                                       \
-    if (!tmp)                                                                                                \
+    if (!(tmp))                                                                                              \
         return std::unexpected(std::move(tmp).error());                                                      \
-    lhs = std::move(*tmp)
+    lhs = std::move(*(tmp))
+// NOLINTEND(bugprone-macro-parentheses)
 // PACKER_TRY_ASSIGN(auto x, f()); declares x from a successful Result.
 #define PACKER_TRY_ASSIGN(lhs, expr) PACKER_TRY_ASSIGN_IMPL(PACKER_CONCAT(_packer_t_, __LINE__), lhs, expr)

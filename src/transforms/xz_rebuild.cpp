@@ -68,7 +68,8 @@ struct XzParams {
 constexpr std::size_t kMaxBufferedBytes = 64u << 20;
 
 std::uint32_t preset_dict_size(std::uint8_t code) {
-    lzma_options_lzma opt{};
+    lzma_options_lzma opt;
+    std::memset(&opt, 0, sizeof(opt));
     lzma_lzma_preset(&opt, to_lzma_preset(code));
     return opt.dict_size;
 }
@@ -204,7 +205,8 @@ std::uint64_t xz_dict_budget(std::uint64_t total_data) {
 std::uint64_t xz_encoder_mem(const XzParams& p) {
     if (!p.buffered && !is_custom_chain(p))
         return lzma_easy_encoder_memusage(to_lzma_preset(p.preset_code));
-    lzma_options_lzma lo{};
+    lzma_options_lzma lo;
+    std::memset(&lo, 0, sizeof(lo));
     if (lzma_lzma_preset(&lo, to_lzma_preset(p.preset_code)))
         return UINT64_MAX;
     if (p.dict_size != 0)
@@ -233,7 +235,8 @@ bool run_xz(ByteSpan data, const XzParams& p, Sink&& sink) {
     if (p.buffered) {
         if (data.size() > kMaxBufferedBytes)
             return false;
-        lzma_options_lzma lo{};
+        lzma_options_lzma lo;
+        std::memset(&lo, 0, sizeof(lo));
         if (lzma_lzma_preset(&lo, to_lzma_preset(p.preset_code)))
             return false;
         if (p.dict_size != 0)
@@ -271,7 +274,8 @@ bool run_xz(ByteSpan data, const XzParams& p, Sink&& sink) {
         if (lzma_easy_encoder(&s, to_lzma_preset(p.preset_code), static_cast<lzma_check>(p.check)) != LZMA_OK)
             return false;
     } else {
-        lzma_options_lzma lo{};
+        lzma_options_lzma lo;
+        std::memset(&lo, 0, sizeof(lo));
         if (lzma_lzma_preset(&lo, to_lzma_preset(p.preset_code)))
             return false;
         if (p.dict_size != 0)

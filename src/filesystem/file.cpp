@@ -41,11 +41,10 @@ std::string random_suffix() {
     try {
         std::random_device rd;
         ent = (static_cast<std::uint64_t>(rd()) << 32) ^ rd();
-    } catch (...) {
+    } catch (...) { // NOLINT(bugprone-empty-catch): fallback to clock+counter; ent=0
         // Under tight memory caps on Windows, BCryptGenRandom inside std::random_device
         // can fail; temporary files are opened exclusively with retry, so fall back to
         // monotonic time and an atomic counter mixed with splitmix64.
-        ent = 0;
     }
     std::uint64_t r =
         ent ^ static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^
@@ -150,26 +149,26 @@ InputFile::~InputFile() {
     close();
 }
 InputFile::InputFile(InputFile&& o) noexcept
-    : handle_(std::exchange(o.handle_, -1)), path_(std::move(o.path_)),
+    : handle_(std::exchange(o.handle_, kInvalidHandle)), path_(std::move(o.path_)),
       max_read_(o.max_read_.exchange(0, std::memory_order_relaxed)) {}
 InputFile& InputFile::operator=(InputFile&& o) noexcept {
     if (this != &o) {
         close();
-        handle_ = std::exchange(o.handle_, -1);
+        handle_ = std::exchange(o.handle_, kInvalidHandle);
         path_ = std::move(o.path_);
         max_read_.store(o.max_read_.exchange(0, std::memory_order_relaxed), std::memory_order_relaxed);
     }
     return *this;
 }
 bool InputFile::is_open() const noexcept {
-    return handle_ != -1;
+    return handle_ != kInvalidHandle;
 }
 
 void InputFile::close() noexcept {
-    if (handle_ == -1)
+    if (handle_ == kInvalidHandle)
         return;
 #if defined(PACKER_OS_WINDOWS)
-    CloseHandle(reinterpret_cast<HANDLE>(handle_));
+    CloseHandle(handle_);
 #else
 #if defined(__linux__) && defined(POSIX_FADV_DONTNEED)
     // Pass a strictly finite length (never 0 / LLONG_MAX) so the kernel
@@ -177,13 +176,12 @@ void InputFile::close() noexcept {
     const std::uint64_t advised = max_read_.exchange(0, std::memory_order_relaxed);
     if (advised >= (16u << 20)) {
         const auto cap = static_cast<std::uint64_t>(std::numeric_limits<off_t>::max());
-        (void)::posix_fadvise(static_cast<int>(handle_), 0, static_cast<off_t>(std::min(advised, cap)),
-                              POSIX_FADV_DONTNEED);
+        (void)::posix_fadvise(handle_, 0, static_cast<off_t>(std::min(advised, cap)), POSIX_FADV_DONTNEED);
     }
 #endif
-    ::close(static_cast<int>(handle_));
+    ::close(handle_);
 #endif
-    handle_ = -1;
+    handle_ = kInvalidHandle;
 }
 
 Result<InputFile> InputFile::open(const std::filesystem::path& path) {
@@ -200,7 +198,7 @@ Result<InputFile> InputFile::open(const std::filesystem::path& path) {
                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (h == INVALID_HANDLE_VALUE)
         return os::last_error("cannot open", path);
-    f.handle_ = reinterpret_cast<std::intptr_t>(h);
+    f.handle_ = h;
 #else
     const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOCTTY);
     if (fd < 0)
@@ -233,7 +231,7 @@ Result<InputFile> InputFile::open_source(const std::filesystem::path& path) {
         SetLastError(err);
         return os::last_error("cannot open", path);
     }
-    f.handle_ = reinterpret_cast<std::intptr_t>(h);
+    f.handle_ = h;
     BY_HANDLE_FILE_INFORMATION info{};
     if (!GetFileInformationByHandle(h, &info))
         return os::last_error("stat failed", path);
@@ -274,14 +272,14 @@ Result<std::size_t> InputFile::read_at(std::uint64_t offset, MutableByteSpan out
         ov.OffsetHigh = static_cast<DWORD>(off >> 32);
         const DWORD want = static_cast<DWORD>(std::min<std::size_t>(out.size() - done, 1u << 30));
         DWORD got = 0;
-        if (!ReadFile(reinterpret_cast<HANDLE>(handle_), out.data() + done, want, &got, &ov)) {
+        if (!ReadFile(handle_, out.data() + done, want, &got, &ov)) {
             if (GetLastError() == ERROR_HANDLE_EOF)
                 break;
             return os::last_error("read failed", path_);
         }
 #else
-        const ssize_t got = ::pread(static_cast<int>(handle_), out.data() + done, out.size() - done,
-                                    static_cast<off_t>(offset + done));
+        const ssize_t got =
+            ::pread(handle_, out.data() + done, out.size() - done, static_cast<off_t>(offset + done));
         if (got < 0) {
             if (errno == EINTR)
                 continue;
@@ -314,21 +312,21 @@ Result<FileStamp> InputFile::stamp() const {
     FileStamp s;
 #if defined(PACKER_OS_WINDOWS)
     BY_HANDLE_FILE_INFORMATION info{};
-    if (!GetFileInformationByHandle(reinterpret_cast<HANDLE>(handle_), &info))
+    if (!GetFileInformationByHandle(handle_, &info))
         return os::last_error("stat failed", path_);
     s.size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
     s.mtime_ns =
         os::filetime_to_unix_ns((static_cast<std::uint64_t>(info.ftLastWriteTime.dwHighDateTime) << 32) |
                                 info.ftLastWriteTime.dwLowDateTime);
     FILE_BASIC_INFO basic{};
-    if (GetFileInformationByHandleEx(reinterpret_cast<HANDLE>(handle_), FileBasicInfo, &basic, sizeof(basic)))
+    if (GetFileInformationByHandleEx(handle_, FileBasicInfo, &basic, sizeof(basic)))
         s.change_ns = (basic.ChangeTime.QuadPart - 116444736000000000LL) * 100;
     s.volume = info.dwVolumeSerialNumber;
     s.file_id_lo = (static_cast<std::uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
     s.link_count = info.nNumberOfLinks;
 #else
     struct stat st{};
-    if (::fstat(static_cast<int>(handle_), &st) != 0)
+    if (::fstat(handle_, &st) != 0)
         return os::last_error("stat failed", path_);
     s.size = static_cast<std::uint64_t>(st.st_size);
 #if defined(PACKER_OS_MACOS)
@@ -352,13 +350,13 @@ OutputFile::~OutputFile() {
         discard();
 }
 OutputFile::OutputFile(OutputFile&& o) noexcept
-    : handle_(std::exchange(o.handle_, -1)), pos_(o.pos_), temp_(std::move(o.temp_)),
+    : handle_(std::exchange(o.handle_, kInvalidHandle)), pos_(o.pos_), temp_(std::move(o.temp_)),
       final_(std::move(o.final_)), committed_(std::exchange(o.committed_, true)) {}
 OutputFile& OutputFile::operator=(OutputFile&& o) noexcept {
     if (this != &o) {
         if (!committed_)
             discard();
-        handle_ = std::exchange(o.handle_, -1);
+        handle_ = std::exchange(o.handle_, kInvalidHandle);
         pos_ = o.pos_;
         temp_ = std::move(o.temp_);
         final_ = std::move(o.final_);
@@ -368,14 +366,14 @@ OutputFile& OutputFile::operator=(OutputFile&& o) noexcept {
 }
 
 void OutputFile::close() noexcept {
-    if (handle_ == -1)
+    if (handle_ == kInvalidHandle)
         return;
 #if defined(PACKER_OS_WINDOWS)
-    CloseHandle(reinterpret_cast<HANDLE>(handle_));
+    CloseHandle(handle_);
 #else
-    ::close(static_cast<int>(handle_));
+    ::close(handle_);
 #endif
-    handle_ = -1;
+    handle_ = kInvalidHandle;
 }
 
 Result<OutputFile> OutputFile::create_temp_for(const std::filesystem::path& final_path) {
@@ -397,7 +395,7 @@ Result<OutputFile> OutputFile::create_temp_for(const std::filesystem::path& fina
                 continue;
             return os::last_error("cannot create temporary file", tmp);
         }
-        f.handle_ = reinterpret_cast<std::intptr_t>(h);
+        f.handle_ = h;
 #else
         const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (fd < 0) {
@@ -429,11 +427,11 @@ Status OutputFile::write_at(std::uint64_t offset, ByteSpan data) {
         ov.OffsetHigh = static_cast<DWORD>(off >> 32);
         const DWORD want = static_cast<DWORD>(std::min<std::size_t>(data.size() - done, 1u << 30));
         DWORD put = 0;
-        if (!WriteFile(reinterpret_cast<HANDLE>(handle_), data.data() + done, want, &put, &ov))
+        if (!WriteFile(handle_, data.data() + done, want, &put, &ov))
             return os::last_error("write failed", temp_);
 #else
-        const ssize_t put = ::pwrite(static_cast<int>(handle_), data.data() + done, data.size() - done,
-                                     static_cast<off_t>(offset + done));
+        const ssize_t put =
+            ::pwrite(handle_, data.data() + done, data.size() - done, static_cast<off_t>(offset + done));
         if (put < 0) {
             if (errno == EINTR)
                 continue;
@@ -455,25 +453,25 @@ Status OutputFile::write(ByteSpan data) {
 
 Status OutputFile::sync() {
 #if defined(PACKER_OS_WINDOWS)
-    if (!FlushFileBuffers(reinterpret_cast<HANDLE>(handle_)))
+    if (!FlushFileBuffers(handle_))
         return os::last_error("flush failed", temp_);
 #else
-    if (::fsync(static_cast<int>(handle_)) != 0)
+    if (::fsync(handle_) != 0)
         return os::last_error("fsync failed", temp_);
 #endif
     return {};
 }
 
 Status OutputFile::flush_written(std::uint64_t from, std::uint64_t to) {
-    if (handle_ == -1 || to <= from)
+    if (handle_ == kInvalidHandle || to <= from)
         return {};
 #if defined(PACKER_OS_WINDOWS)
     (void)from;
     (void)to;
-    if (!FlushFileBuffers(reinterpret_cast<HANDLE>(handle_)))
+    if (!FlushFileBuffers(handle_))
         return os::last_error("flush failed", temp_);
 #elif defined(__linux__)
-    const int fd = static_cast<int>(handle_);
+    const int fd = handle_;
     if (::fdatasync(fd) != 0)
         return os::last_error("fdatasync failed", temp_);
 #if defined(POSIX_FADV_DONTNEED)
@@ -482,14 +480,14 @@ Status OutputFile::flush_written(std::uint64_t from, std::uint64_t to) {
 #else
     (void)from;
     (void)to;
-    if (::fsync(static_cast<int>(handle_)) != 0)
+    if (::fsync(handle_) != 0)
         return os::last_error("fsync failed", temp_);
 #endif
     return {};
 }
 
 Status OutputFile::sync_and_close() {
-    if (handle_ != -1) {
+    if (handle_ != kInvalidHandle) {
         PACKER_TRY_STATUS(sync());
         close();
     }
@@ -499,8 +497,7 @@ Status OutputFile::sync_and_close() {
 Status OutputFile::set_sparse() {
 #if defined(PACKER_OS_WINDOWS)
     DWORD got = 0;
-    if (!DeviceIoControl(reinterpret_cast<HANDLE>(handle_), FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &got,
-                         nullptr))
+    if (!DeviceIoControl(handle_, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &got, nullptr))
         return os::last_error("cannot mark sparse", temp_);
 #endif
     return {};
@@ -510,10 +507,10 @@ Status OutputFile::set_size(std::uint64_t size) {
 #if defined(PACKER_OS_WINDOWS)
     FILE_END_OF_FILE_INFO eof{};
     eof.EndOfFile.QuadPart = static_cast<LONGLONG>(size);
-    if (!SetFileInformationByHandle(reinterpret_cast<HANDLE>(handle_), FileEndOfFileInfo, &eof, sizeof(eof)))
+    if (!SetFileInformationByHandle(handle_, FileEndOfFileInfo, &eof, sizeof(eof)))
         return os::last_error("cannot set file size", temp_);
 #else
-    if (::ftruncate(static_cast<int>(handle_), static_cast<off_t>(size)) != 0)
+    if (::ftruncate(handle_, static_cast<off_t>(size)) != 0)
         return os::last_error("cannot set file size", temp_);
 #endif
     return {};
@@ -521,9 +518,9 @@ Status OutputFile::set_size(std::uint64_t size) {
 
 void OutputFile::punch_hole(std::uint64_t offset, std::uint64_t length) noexcept {
 #if defined(__APPLE__) && defined(F_PUNCHHOLE)
-    if (handle_ == -1 || length == 0)
+    if (handle_ == kInvalidHandle || length == 0)
         return;
-    const int fd = static_cast<int>(handle_);
+    const int fd = handle_;
     struct stat st{};
     std::uint64_t blk = 4096;
     if (::fstat(fd, &st) == 0 && st.st_blksize > 0)
@@ -550,7 +547,7 @@ void OutputFile::punch_hole(std::uint64_t offset, std::uint64_t length) noexcept
 Status OutputFile::commit(bool overwrite, bool durable) {
 #if defined(PACKER_OS_WINDOWS)
     const std::wstring dst = to_native_long_path(final_);
-    if (handle_ != -1) {
+    if (handle_ != kInvalidHandle) {
         if (durable)
             PACKER_TRY_STATUS(sync());
         // Rename the still-open handle via FileRenameInfo so no gap exists between
@@ -569,7 +566,7 @@ Status OutputFile::commit(bool overwrite, bool durable) {
             return SetFileInformationByHandle(h, FileRenameInfo, info, static_cast<DWORD>(info_bytes)) !=
                    FALSE;
         };
-        HANDLE h = reinterpret_cast<HANDLE>(handle_);
+        HANDLE h = handle_;
         if (rename_open(h)) {
             close();
             committed_ = true;
@@ -636,7 +633,7 @@ Status OutputFile::commit(bool overwrite, bool durable) {
 #else
     // Keep the open descriptor and its flock(LOCK_EX) held across the rename/link
     // so remove_leftover_temporaries cannot sweep the temp file between verify and commit.
-    if (handle_ != -1 && durable)
+    if (handle_ != kInvalidHandle && durable)
         PACKER_TRY_STATUS(sync());
     if (!overwrite) {
         // link() fails atomically with EEXIST if the target exists; fall back
@@ -692,7 +689,11 @@ void OutputFile::discard() noexcept {
     close();
     if (!temp_.empty() && !committed_) {
 #if defined(PACKER_OS_WINDOWS)
-        DeleteFileW(to_native_long_path(temp_).c_str());
+        try {
+            DeleteFileW(to_native_long_path(temp_).c_str());
+        } catch (...) {
+            DeleteFileW(temp_.c_str());
+        }
 #else
         ::unlink(temp_.c_str());
 #endif

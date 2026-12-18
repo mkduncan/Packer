@@ -803,7 +803,8 @@ Result<Bytes> xz_rebuild_v2_kat_input() {
     const Bytes plain = selftest_plaintext();
     const std::string_view head = "xz-rebuild\n";
     Bytes out(head.begin(), head.end());
-    lzma_options_lzma lo1{};
+    lzma_options_lzma lo1;
+    std::memset(&lo1, 0, sizeof(lo1));
     if (lzma_lzma_preset(&lo1, 6))
         return make_error(ErrorCode::internal, "lzma_lzma_preset failed");
     lo1.dict_size = 65536;
@@ -816,7 +817,8 @@ Result<Bytes> xz_rebuild_v2_kat_input() {
         return make_error(ErrorCode::internal, "lzma_stream_buffer_encode failed");
     s1.resize(pos1);
 
-    lzma_options_lzma lo2{};
+    lzma_options_lzma lo2;
+    std::memset(&lo2, 0, sizeof(lo2));
     if (lzma_lzma_preset(&lo2, 1))
         return make_error(ErrorCode::internal, "lzma_lzma_preset failed");
     lzma_options_delta dop{};
