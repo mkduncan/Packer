@@ -48,6 +48,26 @@ unsigned effective_threads(const config::Profile& p, unsigned requested) noexcep
 
 namespace {
 
+std::atomic<bool> g_after_chunk_read_enabled{false};
+std::mutex g_after_chunk_read_mutex;
+testing::AfterChunkReadHook& after_chunk_read_hook() {
+    static testing::AfterChunkReadHook hook;
+    return hook;
+}
+
+void invoke_after_chunk_read(const std::filesystem::path& path, std::uint64_t offset, std::size_t got,
+                             int attempt) {
+    if (!g_after_chunk_read_enabled.load(std::memory_order_acquire))
+        return;
+    testing::AfterChunkReadHook copy;
+    {
+        std::lock_guard lock(g_after_chunk_read_mutex);
+        copy = after_chunk_read_hook();
+    }
+    if (copy)
+        copy(path, offset, got, attempt);
+}
+
 using namespace archive;
 
 class Builder {
@@ -1150,6 +1170,7 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                 break;
             }
             const ByteSpan part = ByteSpan(buf).first(got);
+            invoke_after_chunk_read(path, off, got, attempt);
             if (off + got < before.size) {
                 PACKER_TRY_ASSIGN(const bool ok, stamp_unchanged());
                 if (!ok) {
@@ -1768,6 +1789,15 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     rep.seconds = pr.elapsed_seconds();
     pr.phase = JobPhase::finished;
     return rep;
+}
+
+void testing::set_after_chunk_read_hook(AfterChunkReadHook hook) {
+    const bool enable = static_cast<bool>(hook);
+    {
+        std::lock_guard lock(g_after_chunk_read_mutex);
+        after_chunk_read_hook() = std::move(hook);
+    }
+    g_after_chunk_read_enabled.store(enable, std::memory_order_release);
 }
 
 } // namespace packer::engine

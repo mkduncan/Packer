@@ -404,6 +404,11 @@ packer_cli_test(CreateExplainNoVerifyExcludeAtime 0
 # ---- Whole-archive round trips through the CLI --------
 add_executable(packer_testtool tools/testtool.cpp)
 target_link_libraries(packer_testtool PRIVATE packer_engine packer_zstd)
+add_executable(packer_cli_interrupt_probe tools/cli_interrupt_probe.cpp)
+target_link_libraries(packer_cli_interrupt_probe PRIVATE packer_cli_lib packer_engine)
+add_test(NAME full.Cli.SigintCancelsImmediately
+  COMMAND packer_cli_interrupt_probe measure "${CMAKE_CURRENT_BINARY_DIR}/interrupt-latency")
+set_tests_properties(full.Cli.SigintCancelsImmediately PROPERTIES LABELS full RUN_SERIAL TRUE)
 # The engine-library example of docs/integration-guide.md, compiled and run.
 add_executable(packer_integration_example tools/integration_example.cpp)
 target_link_libraries(packer_integration_example PRIVATE packer_engine)

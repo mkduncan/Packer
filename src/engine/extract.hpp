@@ -12,6 +12,7 @@
 #include "filesystem/metadata.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -120,5 +121,13 @@ std::vector<std::vector<std::string>> item_notes(const ExtractReport& r);
 // limit, or a selection matches nothing. Per-item problems are in the report.
 Result<ExtractReport> extract_archive(const ExtractOptions& options, Progress& progress,
                                       const std::stop_token& stop = {});
+
+namespace testing {
+// Test-only hook invoked right after BLAKE3 digest verification succeeds and
+// immediately before the pre-commit cancellation check in Job::do_file().
+using BeforeCommitHook =
+    std::function<void(const std::filesystem::path& destination, const std::stop_token& stop)>;
+void set_before_commit_hook(BeforeCommitHook hook); // an empty hook removes it
+} // namespace testing
 
 } // namespace packer::engine

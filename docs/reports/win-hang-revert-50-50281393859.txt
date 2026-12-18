@@ -1,0 +1,62 @@
+# Verbatim 50-run exact revert of f5bacba on windows-2025 (all exit codes logged)
+# Workflow: verify-pr6-deterministic (run 50281393859, job 155088336265)
+# Commit: a944a42597fc910cebb0bd423a0aead379dbf119 (2026-12-18)
+# URL: https://github.com/mkduncan/Packer/actions/runs/50281393859
+
+=== Item 2 Exact f5bacba revert (50 runs, EVERY exit code logged) ===
+RUN 01/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 02/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 03/50 PASS [160:0, 128:0, 96:0, 64:5, 48:5, 40:0, 36:5, 24:5]
+RUN 04/50 FAIL cap=40 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:0, 48:0, 40:Exit code 0xc0000409]
+RUN 05/50 FAIL cap=48 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:Exit code 0xc0000409]
+RUN 06/50 FAIL cap=48 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:Exit code 0xc0000409]
+RUN 07/50 FAIL cap=40 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:0, 40:Exit code 0xc0000409]
+RUN 08/50 FAIL cap=24 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:5, 40:0, 36:5, 24:Exit code 0xc0000409]
+RUN 09/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 10/50 PASS [160:0, 128:0, 96:0, 64:0, 48:0, 40:5, 36:5, 24:5]
+RUN 11/50 FAIL cap=24 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:0, 40:5, 36:5, 24:Exit code 0xc0000409]
+RUN 12/50 FAIL cap=48 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:Exit code 0xc0000409]
+RUN 13/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 14/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 15/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 16/50 FAIL cap=40 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:0, 48:0, 40:Exit code 0xc0000409]
+RUN 17/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 18/50 PASS [160:0, 128:0, 96:0, 64:5, 48:0, 40:0, 36:5, 24:5]
+RUN 19/50 FAIL cap=24 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:0, 48:0, 40:0, 36:5, 24:Exit code 0xc0000409]
+RUN 20/50 FAIL cap=40 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:0, 48:0, 40:Exit code 0xc0000409]
+RUN 21/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 22/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 23/50 FAIL cap=36 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:0, 48:5, 40:0, 36:Exit code 0xc0000409]
+RUN 24/50 FAIL cap=48 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:Exit code 0xc0000409]
+RUN 25/50 FAIL cap=48 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:Exit code 0xc0000409]
+RUN 26/50 FAIL cap=48 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:Exit code 0xc0000409]
+RUN 27/50 FAIL cap=48 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:0, 48:Exit code 0xc0000409]
+RUN 28/50 FAIL cap=48 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:0, 48:Exit code 0xc0000409]
+RUN 29/50 PASS [160:0, 128:0, 96:0, 64:5, 48:0, 40:5, 36:5, 24:5]
+RUN 30/50 FAIL cap=48 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:Exit code 0xc0000409]
+RUN 31/50 FAIL cap=24 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:0, 48:0, 40:0, 36:5, 24:Exit code 0xc0000409]
+RUN 32/50 FAIL cap=24 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:0, 40:5, 36:5, 24:Exit code 0xc0000409]
+RUN 33/50 PASS [160:0, 128:0, 96:0, 64:5, 48:0, 40:5, 36:5, 24:5]
+RUN 34/50 PASS [160:0, 128:0, 96:0, 64:0, 48:5, 40:5, 36:5, 24:5]
+RUN 35/50 PASS [160:0, 128:0, 96:0, 64:0, 48:5, 40:5, 36:5, 24:5]
+RUN 36/50 FAIL cap=40 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:0, 40:Exit code 0xc0000409]
+RUN 37/50 FAIL cap=40 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:0, 48:5, 40:Exit code 0xc0000409]
+RUN 38/50 FAIL cap=48 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:Exit code 0xc0000409]
+RUN 39/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 40/50 PASS [160:0, 128:0, 96:0, 64:5, 48:0, 40:0, 36:5, 24:5]
+RUN 41/50 FAIL cap=48 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:Exit code 0xc0000409]
+RUN 42/50 FAIL cap=48 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:Exit code 0xc0000409]
+RUN 43/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 44/50 FAIL cap=40 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:0, 48:0, 40:Exit code 0xc0000409]
+RUN 45/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 46/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 47/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 48/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 49/50 FAIL cap=64 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:Exit code 0xc0000409]
+RUN 50/50 FAIL cap=40 MiB exit='Exit code 0xc0000409' [160:0, 128:0, 96:0, 64:5, 48:0, 40:Exit code 0xc0000409]
+
+RESULT_WIN_HANG_REVERT_50: passed=8/50 hangs=0/50 failures=42/50 elapsed=64.2s
+BY_CAP: {64: 16, 48: 12, 40: 8, 36: 1, 24: 5}
+BY_EXIT: {'Exit code 0xc0000409': 42}
+BY_CAP_EXIT: {'24 MiB: Exit code 0xc0000409': 5, '36 MiB: Exit code 0xc0000409': 1, '40 MiB: Exit code 0xc0000409': 8, '48 MiB: Exit code 0xc0000409': 12, '64 MiB: Exit code 0xc0000409': 16}
+RESTORED_CHECK rc=0 caps=[(160, '0', 'succeeded'), (128, '0', 'succeeded'), (96, '0', 'succeeded'), (64, '5', 'resource_error'), (48, '5', 'resource_error'), (40, '5', 'resource_error'), (36, '5', 'resource_error'), (24, '5', 'resource_error')]
