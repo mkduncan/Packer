@@ -1013,8 +1013,9 @@ void run_changing_file_scenario(std::uint64_t delay_us, std::optional<bool> expe
     ::testing::Test::RecordProperty("outcome", reported ? "reported" : "archived");
     ::testing::Test::RecordProperty("delay_us", std::to_string(delay_us));
     ::testing::Test::RecordProperty("writes", std::to_string(writes.load(std::memory_order_relaxed)));
-    if (expect_reported)
+    if (expect_reported) {
         EXPECT_EQ(reported, *expect_reported) << "delay_us=" << delay_us;
+    }
     EXPECT_EQ(c->files, reported ? 1u : 2u);
     Progress p;
     auto v = verify_archive(t / "x.pkra", {}, p);
