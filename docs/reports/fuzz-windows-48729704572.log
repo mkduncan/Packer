@@ -1,0 +1,103 @@
+# Verbatim summary extracted from GitHub Actions artifact fuzz-artifacts-windows (id 16499400300)
+# Run: https://github.com/mkduncan/Packer/actions/runs/48729704572
+# Commit: e3e048f  Event: workflow_dispatch  Date: 2026-12-11
+
+--- report.txt ---
+Packer fuzz campaign
+date: 2026-12-11T06:55:52.1289364+00:00
+seconds per target: 300
+
+target: fuzz_index  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 1820463
+  stat::peak_rss_mb:              352
+target: fuzz_archive  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 337147
+  stat::peak_rss_mb:              419
+target: fuzz_profile  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 119902
+  stat::peak_rss_mb:              507
+target: fuzz_codec  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 11028
+  stat::peak_rss_mb:              632
+target: fuzz_identify  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 199066
+  stat::peak_rss_mb:              388
+target: fuzz_transform  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 2372
+  stat::peak_rss_mb:              562
+target: fuzz_extract  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 93585
+  stat::peak_rss_mb:              202
+target: fuzz_cli  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 21289
+  stat::peak_rss_mb:              502
+target: fuzz_gui_files  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 167838
+  stat::peak_rss_mb:              499
+
+--- per-target verbatim DONE lines, final stats, and peak RSS ---
+[archive.log] sha256=e0cb036116d89e32bc71ea3d6cc752719fc2665c4c932a313921eaf9a9a7a7c8 bytes=5937 peak_rss_mb=419
+  #380	INITED ft: 46364 corp: 310/1173KB exec/s: 380 rss: 211MB
+  #337147	DONE   ft: 46403 corp: 339/1235KB lim: 29194 exec/s: 1120 rss: 419MB
+  Done 337147 runs in 301 second(s)
+  stat::number_of_executed_units: 337147
+  stat::average_exec_per_sec:     1120
+  stat::peak_rss_mb:              419
+[cli.log] sha256=9018bd7d4c72407236ed31751e795948ea4002f71f73bb894e1140b3c1870972 bytes=21464 peak_rss_mb=502
+  #329	INITED ft: 11440 corp: 320/24KB exec/s: 41 rss: 182MB
+  #21289	DONE   ft: 11750 corp: 386/29KB lim: 140 exec/s: 70 rss: 502MB
+  Done 21289 runs in 301 second(s)
+  stat::number_of_executed_units: 21289
+  stat::average_exec_per_sec:     70
+  stat::peak_rss_mb:              502
+[codec.log] sha256=6eb9ca71ae66570b9964dd1ee435106e6fdddc7dcd1ac231fb5f869f59ec64b6 bytes=79939 peak_rss_mb=632
+  #4474	INITED ft: 67671 corp: 4334/14493KB exec/s: 35 rss: 632MB
+  #11028	DONE   ft: 71912 corp: 4888/16175KB lim: 6257 exec/s: 36 rss: 632MB
+  Done 11028 runs in 302 second(s)
+  stat::number_of_executed_units: 11028
+  stat::average_exec_per_sec:     36
+  stat::peak_rss_mb:              632
+[extract.log] sha256=8793dd3aaf286db5870780cca444c7cf6e159ad34f0b977f163807f7f0345b22 bytes=6199 peak_rss_mb=202
+  #284	INITED ft: 39237 corp: 220/610KB exec/s: 142 rss: 138MB
+  #93585	DONE   ft: 39319 corp: 253/677KB lim: 29195 exec/s: 310 rss: 202MB
+  Done 93585 runs in 301 second(s)
+  stat::number_of_executed_units: 93585
+  stat::average_exec_per_sec:     310
+  stat::peak_rss_mb:              202
+[gui_files.log] sha256=186803b3da96415741a8f4910cd038419045111f26e5dfb81d5f8fdddcf130cd bytes=104928 peak_rss_mb=499
+  #770	INITED ft: 13614 corp: 750/112KB exec/s: 770 rss: 71MB
+  #167838	DONE   ft: 14369 corp: 904/138KB lim: 921 exec/s: 557 rss: 499MB
+  Done 167838 runs in 301 second(s)
+  stat::number_of_executed_units: 167838
+  stat::average_exec_per_sec:     557
+  stat::peak_rss_mb:              499
+[identify.log] sha256=af9796dd8fae5f92652a36e8d80385a62a9d37df4dead5b18781f19056c4c114 bytes=146957 peak_rss_mb=388
+  #3186	INITED ft: 12843 corp: 1468/134KB exec/s: 796 rss: 243MB
+  #199066	DONE   ft: 13813 corp: 1756/167KB lim: 1201 exec/s: 661 rss: 388MB
+  Done 199066 runs in 301 second(s)
+  stat::number_of_executed_units: 199066
+  stat::average_exec_per_sec:     661
+  stat::peak_rss_mb:              388
+[index.log] sha256=7b7e7d52ca687cb03fdef8a43399c4755355d8883f40728d267567dddef6f382 bytes=16127 peak_rss_mb=352
+  #633	INITED ft: 9082 corp: 561/137KB exec/s: 0 rss: 64MB
+  #1820463	DONE   ft: 9271 corp: 604/151KB lim: 4096 exec/s: 6048 rss: 352MB
+  Done 1820463 runs in 301 second(s)
+  stat::number_of_executed_units: 1820463
+  stat::average_exec_per_sec:     6048
+  stat::peak_rss_mb:              352
+[profile.log] sha256=17db32201a1f4ed7216cf8cdb51d159c88b00687027672ed750f89080edd832f bytes=70207 peak_rss_mb=507
+  #558	INITED ft: 13958 corp: 538/671KB exec/s: 111 rss: 107MB
+  #119902	DONE   ft: 14243 corp: 622/758KB lim: 3783 exec/s: 398 rss: 507MB
+  Done 119902 runs in 301 second(s)
+  stat::number_of_executed_units: 119902
+  stat::average_exec_per_sec:     398
+  stat::peak_rss_mb:              507
+[transform.log] sha256=550f86cb61510f24dfe39d442e8cb1cacea46f266b51813ac42bbeb5b1f0d40b bytes=2343 peak_rss_mb=562
+  #2372	INITED ft: 137785 corp: 2189/9155KB exec/s: 6 rss: 562MB
+  #2372	DONE   ft: 137785 corp: 2189/9155KB lim: 40961 exec/s: 6 rss: 562MB
+  Done 2372 runs in 372 second(s)
+  stat::number_of_executed_units: 2372
+  stat::average_exec_per_sec:     6
+  stat::peak_rss_mb:              562
+
+total_executed_units: 2772690
