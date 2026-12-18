@@ -28,9 +28,9 @@ on:
         default: 'Balanced Maximum'
         type: string
       repeat:
-        description: 'Interleaved rounds (default 1 for sizes, 5 for compare)'
+        description: 'Interleaved rounds (default: 1 for sizes, 5 for compare)'
         required: false
-        default: '1'
+        default: ''
         type: string
       include_windows_compare:
         description: 'Also run Windows compare job (for small-file extraction checks)'
@@ -317,7 +317,7 @@ jobs:
           set -euo pipefail
           chmod +x stage-bin/packer stage-bin/packer_unit_tests stage-bin/packer_testtool
           mkdir -p /tmp/base-dl /tmp/base-bin
-          gh release download "${{ inputs.baseline_tag }}" --pattern 'packer-*-linux-x64-static.tar.gz' -D /tmp/base-dl
+          gh release download "${{ inputs.baseline_tag }}" --pattern 'packer-*-linux-x64.tar.gz' -D /tmp/base-dl
           tar -xzf /tmp/base-dl/*.tar.gz -C /tmp/base-bin
           cp $(find /tmp/base-bin -name packer -type f | head -n1) stage-bin/packer-baseline
           chmod +x stage-bin/packer-baseline

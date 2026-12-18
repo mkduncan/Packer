@@ -335,9 +335,19 @@ def build_candidates(t: dict[str, str | None], packer_profiles: list[str], threa
         if tool == "packer-baseline" and not t[key]:
             continue
         for p in packer_profiles:
-            def _pc(data, arc, work, names, p=p, key=key):
+            base_profile, extra_args = p, []
+            if p.endswith(":no-tf"):
+                base_profile = p[:-6]
+                extra_args = ["--set", "resources.max_nesting_depth=0"]
+            elif "@" in p:
+                # e.g. Maximum@solid.block_mib=16 -> --profile Maximum --set solid.block_mib=16
+                base_profile, kv = p.split("@", 1)
+                for item in kv.split(","):
+                    extra_args += ["--set", item]
+
+            def _pc(data, arc, work, names, bp=base_profile, ea=extra_args, key=key):
                 cmd = [
-                    t[key], "create", str(arc), *names, "--profile", p,
+                    t[key], "create", str(arc), *names, "--profile", bp, *ea,
                     "--deterministic", "--no-verify", "--no-security", "--threads", str(threads),
                 ]
                 w, c, m, _ = run_pipeline([cmd], data)
@@ -620,16 +630,34 @@ def print_compare_ratios(res: dict) -> None:
     if not base:
         return
     print("\n#### Interleaved speed ratios (baseline / current, median wall time; >1.0x = faster)\n")
-    print("| Corpus | Profile | Baseline bytes | Current bytes | Size delta | Create speedup | Extract speedup | Bit-exact |")
-    print("|---|---|---:|---:|---:|---:|---:|---|")
+    print("| Corpus | Profile | Baseline bytes | Current bytes | Size delta | Identical | Create speedup | Extract speedup | Bit-exact |")
+    print("|---|---|---:|---:|---:|---|---:|---:|---|")
     for key in sorted(base.keys() & cur.keys()):
         b, c = base[key], cur[key]
         ds = 100.0 * (c["size"] - b["size"]) / b["size"] if b["size"] else 0.0
+        ident = "yes" if b.get("archive_sha256") and b.get("archive_sha256") == c.get("archive_sha256") else "NO"
         bm_c, cm_c = b["compress_s"]["median"], c["compress_s"]["median"]
         bm_x, cm_x = b["extract_s"]["median"], c["extract_s"]["median"]
         cr = f"{bm_c / cm_c:.2f}x" if cm_c > 0 else "n/a"
         xr = f"{bm_x / cm_x:.2f}x" if cm_x > 0 else "n/a"
-        print(f"| {key[0]} | {key[1]} | {b['size']:,} | {c['size']:,} | {ds:+.3f}% | {cr} | {xr} | {'yes' if b['bit_exact'] and c['bit_exact'] else 'NO'} |")
+        print(f"| {key[0]} | {key[1]} | {b['size']:,} | {c['size']:,} | {ds:+.3f}% | {ident} | {cr} | {xr} | {'yes' if b['bit_exact'] and c['bit_exact'] else 'NO'} |")
+    # Derived transform-time speedup when both P and P:no-tf were measured.
+    tf_rows = []
+    for (corpus, setting) in sorted(base.keys() & cur.keys()):
+        if setting.endswith(":no-tf"):
+            continue
+        nk = (corpus, f"{setting}:no-tf")
+        if nk in base and nk in cur:
+            bt = max(0.0, base[(corpus, setting)]["compress_s"]["median"] - base[nk]["compress_s"]["median"])
+            ct = max(0.0, cur[(corpus, setting)]["compress_s"]["median"] - cur[nk]["compress_s"]["median"])
+            ratio = f"{bt / ct:.2f}x" if ct > 0 else "n/a"
+            tf_rows.append((corpus, setting, bt, ct, ratio))
+    if tf_rows:
+        print("\n#### Derived transform-time speedup ((profile - profile:no-tf), median wall time)\n")
+        print("| Corpus | Profile | Baseline delta (s) | Current delta (s) | Transform speedup |")
+        print("|---|---|---:|---:|---:|")
+        for corpus, setting, bt, ct, ratio in tf_rows:
+            print(f"| {corpus} | {setting} | {bt:.3f} | {ct:.3f} | {ratio} |")
 
 
 def main() -> None:
@@ -750,12 +778,13 @@ def main() -> None:
                     shutil.rmtree(dest, ignore_errors=True)
                     dest.mkdir()
                     cw, cc, cm, size, note = c["compress"](data, arc, work, top)
+                    arc_sha = sha256_file(arc)
                     xw, xc, xm = c["extract"](arc, dest, work)
                     exact = tree_matches(dest, files)
                     if note:
                         row["note"] = note
                     runs.append({
-                        "size": size, "compress_s": cw, "compress_cpu_s": cc, "compress_peak": cm,
+                        "size": size, "archive_sha256": arc_sha, "compress_s": cw, "compress_cpu_s": cc, "compress_peak": cm,
                         "extract_s": xw, "extract_cpu_s": xc, "extract_peak": xm, "bit_exact": exact,
                     })
                     arc.unlink(missing_ok=True)
@@ -769,9 +798,12 @@ def main() -> None:
                 results["results"].append(row)
                 continue
             sizes = sorted({r["size"] for r in runs})
+            hashes = sorted({r["archive_sha256"] for r in runs})
             row.update({
                 "size": sizes[0],
                 "sizes_vary": len(sizes) > 1,
+                "archive_sha256": hashes[0],
+                "hashes_vary": len(hashes) > 1,
                 "ratio": sizes[0] / total if total else 0.0,
                 "bit_exact": all(r["bit_exact"] for r in runs),
                 "compress_s": summary([r["compress_s"] for r in runs]),
