@@ -1,0 +1,20 @@
+HEAD: d02a6b7a5b03a32ee89129e5bdaf36edc9ad140b
+archive: 13028074 bytes
+FIXED-12-def: ran=500/500 cap=12MiB timeout=10s elapsed=19.3s counts={'5': 500}
+FIXED-10-def: ran=200/200 cap=10MiB timeout=10s elapsed=7.8s counts={'5': 200}
+FIXED-11-def: ran=200/200 cap=11MiB timeout=10s elapsed=8.2s counts={'5': 200}
+FIXED-13-def: ran=200/200 cap=13MiB timeout=10s elapsed=8.4s counts={'5': 200}
+FIXED-14-def: ran=200/200 cap=14MiB timeout=10s elapsed=8.5s counts={'5': 200}
+FIXED-16-def: ran=200/200 cap=16MiB timeout=10s elapsed=8.4s counts={'5': 200}
+REVERT-hook-10-def: ran=500/500 cap=10MiB timeout=5s elapsed=22.4s counts={'5': 500}
+REVERT-hook-11-def: ran=500/500 cap=11MiB timeout=5s elapsed=19.2s counts={'5': 500}
+REVERT-hook-12-def: ran=500/500 cap=12MiB timeout=5s elapsed=18.5s counts={'5': 500}
+REVERT-hook-13-def: ran=500/500 cap=13MiB timeout=5s elapsed=18.9s counts={'5': 500}
+REVERT-hook-14-def: ran=500/500 cap=14MiB timeout=5s elapsed=19.0s counts={'5': 500}
+REVERT-hook-16-def: ran=500/500 cap=16MiB timeout=5s elapsed=19.3s counts={'5': 500}
+REVERT-full-12-def: ran=500/500 cap=12MiB timeout=3s elapsed=18.4s counts={'5': 500}
+REVERT-full-10-def: ran=300/300 cap=10MiB timeout=3s elapsed=11.1s counts={'5': 300}
+REVERT-full-11-def: ran=300/300 cap=11MiB timeout=3s elapsed=11.0s counts={'5': 300}
+REVERT-full-13-def: ran=300/300 cap=13MiB timeout=3s elapsed=11.5s counts={'5': 300}
+REVERT-full-14-def: ran=300/300 cap=14MiB timeout=3s elapsed=11.4s counts={'5': 300}
+RESTORED-12-def: ran=100/100 cap=12MiB timeout=10s elapsed=3.9s counts={'5': 100}
