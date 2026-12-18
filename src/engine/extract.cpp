@@ -9,8 +9,10 @@
 #include "registry/registry.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <thread>
@@ -21,6 +23,25 @@
 
 namespace packer::engine {
 namespace {
+
+std::atomic<bool> g_before_commit_enabled{false};
+std::mutex g_before_commit_mutex;
+testing::BeforeCommitHook& before_commit_hook() {
+    static testing::BeforeCommitHook hook;
+    return hook;
+}
+
+void invoke_before_commit(const std::filesystem::path& destination, const std::stop_token& stop) {
+    if (!g_before_commit_enabled.load(std::memory_order_acquire))
+        return;
+    testing::BeforeCommitHook copy;
+    {
+        std::lock_guard lock(g_before_commit_mutex);
+        copy = before_commit_hook();
+    }
+    if (copy)
+        copy(destination, stop);
+}
 
 using archive::Entry;
 using archive::EntryType;
@@ -558,6 +579,7 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
         out->discard();
         return fail(it, "decoded content does not match the recorded digest; output removed", true);
     }
+    invoke_before_commit(it.dest, stop_);
     if (stop_.stop_requested()) {
         out->discard();
         return false;
@@ -1162,6 +1184,15 @@ Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, con
     rep.seconds = pr.elapsed_seconds();
     pr.phase = rep.ok() ? JobPhase::finished : JobPhase::failed;
     return rep;
+}
+
+void testing::set_before_commit_hook(BeforeCommitHook hook) {
+    const bool enable = static_cast<bool>(hook);
+    {
+        std::lock_guard lock(g_before_commit_mutex);
+        before_commit_hook() = std::move(hook);
+    }
+    g_before_commit_enabled.store(enable, std::memory_order_release);
 }
 
 } // namespace packer::engine
