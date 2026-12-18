@@ -12,7 +12,68 @@
 #include <type_traits>
 #include <utility>
 
+#if defined(_WIN32)
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#endif
+
 namespace packer {
+
+namespace detail {
+
+#if defined(_WIN32)
+inline std::atomic<bool>& thread_runtime_primed() noexcept {
+    static std::atomic<bool> primed{false};
+    return primed;
+}
+
+inline std::mutex& thread_runtime_mutex() noexcept {
+    static std::mutex mu;
+    return mu;
+}
+#endif
+
+} // namespace detail
+
+// Starts an OS thread running `fn`. On Windows, UCRT's `thread_start` lazily
+// caches its `AppPolicyGetThreadInitializationType` module handle via an
+// unlocked exchange in `try_get_module` (winapi_thunks.cpp:250-266). When two
+// threads enter `thread_start` concurrently under a tight memory cap and one
+// `LoadLibraryExW` fails while another succeeds, UCRT trips `_ASSERTE` in
+// Debug builds (blocking headless callers on a modal dialog or raising
+// STATUS_BREAKPOINT) and calls `FreeLibrary` on the newly cached handle in
+// Release builds. Waiting until the first spawned thread enters its body
+// serializes that one-time initialization without creating extra threads.
+template <class F>
+std::thread start_thread(F&& fn) {
+#if defined(_WIN32)
+    auto& primed = detail::thread_runtime_primed();
+    if (!primed.load(std::memory_order_acquire)) {
+        const std::lock_guard lock(detail::thread_runtime_mutex());
+        if (!primed.load(std::memory_order_acquire)) {
+            struct Gate {
+                std::mutex m;
+                std::condition_variable cv;
+                bool entered = false;
+            } gate;
+            std::thread thr([&gate, func = std::forward<F>(fn)]() mutable {
+                {
+                    const std::lock_guard g(gate.m);
+                    gate.entered = true;
+                    gate.cv.notify_one();
+                }
+                func();
+            });
+            std::unique_lock g(gate.m);
+            gate.cv.wait(g, [&] { return gate.entered; });
+            primed.store(true, std::memory_order_release);
+            return thr;
+        }
+    }
+#endif
+    return std::thread(std::forward<F>(fn));
+}
 
 template <class T>
 class TaskHandle {
@@ -87,7 +148,7 @@ auto spawn_task(F&& fn) -> TaskHandle<std::invoke_result_t<std::decay_t<F>>> {
     auto task = std::make_shared<std::packaged_task<R()>>(std::forward<F>(fn));
     std::future<R> fut = task->get_future();
     try {
-        std::thread thr([task] { (*task)(); });
+        std::thread thr = start_thread([task] { (*task)(); });
         return TaskHandle<R>(std::move(fut), std::move(thr));
     } catch (const std::system_error&) {
         (*task)();
