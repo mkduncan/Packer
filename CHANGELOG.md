@@ -7,8 +7,10 @@ the archive format is versioned independently (docs/format/).
 
 ### Fixed
 - **POSIX interrupt response (`src/cli/cli.cpp`):** replaced the 50 ms polling loop in POSIX `InterruptGuard` with a self-pipe and `poll()` so Ctrl+C / `SIGINT` / `SIGTERM` cancels active jobs immediately on Linux and macOS (addressing the `full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles` race seen on Apple Silicon during `v0.2.3` release CI).
+- **Early cancellation check before extraction commit (`src/engine/extract.cpp`):** check `stop_.stop_requested()` right after BLAKE3 digest verification in `Job::do_file()` and discard the temporary output file before committing if cancellation arrived during the write.
+- **Earlier changing-file detection (`src/engine/create.cpp`):** moved the mid-read `stamp_unchanged()` check in `read_stream_into()` ahead of `begin()` and `b.append()`, and guarded `begin({})` and `b.end_stream()` when a file changes mid-read, so stale chunks are not buffered into `Builder` on a failed attempt.
 - **Tight-memory dictionary OOM crash and propagation (`D-15`):** added configure-time patch [`cmake/deps/patches/zstd-1.6.0-fastcover-oom-null-check.patch`](cmake/deps/patches/zstd-1.6.0-fastcover-oom-null-check.patch) checking `calloc()` for `NULL` in upstream Zstandard 1.6.0's `ZDICT_trainFromBuffer_fastCover()` (`fastcover.c:604`), listed it in `THIRD_PARTY_NOTICES.txt`, mapped `ZSTD_error_memory_allocation` to `ErrorCode::out_of_memory` across `dictionary.cpp` and `zstd.cpp`, transitioned `L.dict_state` to `done` before returning from `Builder::dictionary_step()` / `Builder::finish()`, and made job-wide errors (`out_of_memory`, `limit_exceeded`, `internal`) fatal in `ingest_scan_entries()`.
-- **Test reliability:** added `full.Cli.MemoryCapNestedTasksDoNotHang` covering `160..24 MiB` process memory caps under nested task fan-out, and replaced the unbounded writer loop in `Engine.AFileThatKeepsChangingIsReportedOrArchivedConsistently` with an unthrottled 1-byte continuous writer so disk space is not exhausted.
+- **Test reliability and CI diagnostics:** added `full.Cli.MemoryCapNestedTasksDoNotHang` covering `160..24 MiB` process memory caps under nested task fan-out with per-cap exit-code and error logging (`tests/cli/memory_cap_nested.cmake`, rejecting any non-numeric or undocumented exit code); replaced the unbounded 4 KiB writer loop in `Engine.AFileThatKeepsChangingIsReportedOrArchivedConsistently` with a timed 1-byte writer (default `0 us` on single runs; sweeps `0..200 ms` across repeats so both `reported` and `archived` outcomes are verified); and passed `-print_final_stats=1` to Linux libFuzzer runs in `.github/workflows/fuzz.yml`.
 
 ## [0.2.3] - 2026-12-10
 
@@ -38,13 +40,16 @@ the archive format is versioned independently (docs/format/).
   `src/cli/password.cpp` so signals arrive cleanly after `termios` restoration
   even when `InterruptGuard` was installed by `cli.cpp` (verified via automated
   PTY tests on Linux and macOS and Rule 19 revert check).
-- **Windows ThreadPool deadlock under tight memory limits (`src/core/async.hpp`):**
+- **Windows tight-memory crash under `JOB_OBJECT_LIMIT_PROCESS_MEMORY` (`src/core/async.hpp`):**
   replaced all `std::async(std::launch::async, ...)` calls in `create.cpp`,
   `optimizer.cpp`, `dictionary.cpp`, and `analyze.cpp` with a dedicated-thread
   `TaskHandle` / `spawn_task` helper (with inline fallback on resource
-  exhaustion), eliminating a Windows ThreadPool starvation hang under
-  `JOB_OBJECT_LIMIT_PROCESS_MEMORY` and replacing throwing `.get()` calls in
-  `~Builder()` with non-throwing `.wait()`.
+  exhaustion), and replaced throwing `.get()` calls in `~Builder()` with
+  non-throwing `.wait()`. This removes a tight-memory crash (`0xC0000409`
+  fast-fail); the ThreadPool starvation hang originally suspected in `be9a4ba`
+  was **not** reproduced in a 50-run exact-revert check (`0/50` hangs, `43/50`
+  failures, `7/50` passes in run `50208805369`; see [docs/VERIFICATION.md](docs/VERIFICATION.md)
+  and the 2026-12-18 correction on the `v0.2.3` release notes).
 - **CI/Conformance & Test Suite:**
   - Closed every remaining `implemented` and `open` conformance item in
     `docs/CONFORMANCE.md` (`169` verified, `15` closed-doc, `1` closed, `0` open /
@@ -76,7 +81,9 @@ the archive format is versioned independently (docs/format/).
   GCC 14 & Clang 19, `alpine:3.21` musl GCC 14.2.0).
 - Gating `macos` CI job (`macos-15` ARM64, Apple Clang, CLI/engine `macos-release`,
   660/660 tests + `scripts/verify-static.sh`) and `clang-tidy` CI job
-  (`clang-tidy-19` over `src/` excluding `src/gui`, non-gating, reporting 147 warnings).
+  (`clang-tidy-19` over `src/` excluding `src/gui`, non-gating, reporting 146
+  clang-tidy warnings plus 1 `clang-analyzer-optin.performance.Padding` warning,
+  147 unique diagnostics).
 - Three additional libFuzzer + ASan targets (`extract`, `cli`, `gui_files`,
   bringing the total to 9 targets), libFuzzer dictionaries, corpus persistence
   with `-merge=1` in `scripts/fuzz.ps1` and `.github/workflows/fuzz.yml`, and
@@ -827,7 +834,9 @@ publicly; `v0.2.0` is the first public Git tag.)
 - Phase 4: `packer codecs` showed parameters as nonexistent `--codec.param`
   options; it now shows the `--set codecs.<codec>.<param>` keys.
 
-[Unreleased]: https://github.com/mkduncan/Packer/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/mkduncan/Packer/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/mkduncan/Packer/compare/v0.2.2...v0.2.3
+[0.2.2]: https://github.com/mkduncan/Packer/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/mkduncan/Packer/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mkduncan/Packer/compare/2e66478...v0.2.0
 [0.1.0]: https://github.com/mkduncan/Packer/commit/2e66478
