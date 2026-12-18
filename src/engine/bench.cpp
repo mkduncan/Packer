@@ -448,7 +448,12 @@ Result<BenchReport> run_benchmark(const BenchOptions& o, Progress& progress, std
     }
     struct Cleanup {
         stdfs::path p;
-        ~Cleanup() { remove_quietly(p); }
+        ~Cleanup() noexcept {
+            try {
+                remove_quietly(p);
+            } catch (...) { // NOLINT(bugprone-empty-catch): best-effort temp dir removal in destructor
+            }
+        }
     } cleanup{dir};
     const stdfs::path archive = dir / "bench.pkra";
     const stdfs::path out = dir / "out";

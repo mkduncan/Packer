@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <optional>
 #include <set>
 
@@ -136,22 +137,31 @@ Result<std::string> read_link_target(const std::filesystem::path& p, DWORD tag) 
     DWORD got = 0;
     if (!DeviceIoControl(f.h, FSCTL_GET_REPARSE_POINT, nullptr, 0, buf, sizeof(buf), &got, nullptr))
         return os::last_error("cannot read link", p);
+    if (got < offsetof(ReparseBuffer, symlink))
+        return make_error(ErrorCode::corrupt, "malformed reparse data");
     const auto* rb = reinterpret_cast<const ReparseBuffer*>(buf);
     if (rb->tag != tag)
         return make_error(ErrorCode::changed_during_read, "link changed while scanning");
     const WCHAR* base = nullptr;
+    std::size_t header = 0;
     USHORT off = 0, len = 0;
     if (tag == IO_REPARSE_TAG_SYMLINK) {
+        header = offsetof(ReparseBuffer, symlink) + offsetof(ReparseBuffer::SymlinkData, path);
+        if (got < header)
+            return make_error(ErrorCode::corrupt, "malformed reparse data");
         base = rb->symlink.path;
         off = rb->symlink.substitute_offset;
         len = rb->symlink.substitute_length;
     } else {
+        header = offsetof(ReparseBuffer, mount) + offsetof(ReparseBuffer::MountData, path);
+        if (got < header)
+            return make_error(ErrorCode::corrupt, "malformed reparse data");
         base = rb->mount.path;
         off = rb->mount.substitute_offset;
         len = rb->mount.substitute_length;
     }
-    const std::size_t header = static_cast<std::size_t>(reinterpret_cast<const std::uint8_t*>(base) - buf);
-    if (header + off + len > got || (off % sizeof(WCHAR)) != 0 || (len % sizeof(WCHAR)) != 0)
+    if (header > got || off > got - header || len > got - header - off || (off % sizeof(WCHAR)) != 0 ||
+        (len % sizeof(WCHAR)) != 0)
         return make_error(ErrorCode::corrupt, "malformed reparse data");
     const std::size_t off_chars = static_cast<std::size_t>(off) / sizeof(WCHAR);
     const std::size_t len_chars = static_cast<std::size_t>(len) / sizeof(WCHAR);
@@ -801,6 +811,7 @@ private:
         }
         std::vector<std::string> names;
         errno = 0;
+        // NOLINTNEXTLINE(concurrency-mt-unsafe): private DIR* per call; POSIX readdir_r is deprecated
         while (const dirent* de = readdir(d)) {
             const std::string n = de->d_name;
             if (n != "." && n != "..")

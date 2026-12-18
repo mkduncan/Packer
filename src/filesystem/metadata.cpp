@@ -259,9 +259,9 @@ Status create_link(const std::filesystem::path& at, const std::string& target, a
         f[1] = static_cast<USHORT>(sub_bytes);     // substitute length
         f[2] = static_cast<USHORT>(sub_bytes + 2); // print offset
         f[3] = static_cast<USHORT>(print_bytes);   // print length
-        auto* path = reinterpret_cast<wchar_t*>(buf.data() + sizeof(ReparseHeader) + 8);
-        std::memcpy(path, wt.data(), sub_bytes);
-        std::memcpy(reinterpret_cast<std::uint8_t*>(path) + sub_bytes + 2, print.data(), print_bytes);
+        std::uint8_t* path = buf.data() + sizeof(ReparseHeader) + 8;
+        std::memcpy(path, wt.c_str(), sub_bytes + sizeof(wchar_t));
+        std::memcpy(path + sub_bytes + sizeof(wchar_t), print.c_str(), print_bytes + sizeof(wchar_t));
         Handle d;
         d.h = CreateFileW(wat.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
@@ -270,8 +270,10 @@ Status create_link(const std::filesystem::path& at, const std::string& target, a
             !DeviceIoControl(d.h, FSCTL_SET_REPARSE_POINT, buf.data(), static_cast<DWORD>(buf.size()),
                              nullptr, 0, &got, nullptr)) {
             auto e = os::last_error("cannot create junction", at);
-            CloseHandle(d.h);
-            d.h = INVALID_HANDLE_VALUE;
+            if (d.h != INVALID_HANDLE_VALUE) {
+                CloseHandle(d.h);
+                d.h = INVALID_HANDLE_VALUE;
+            }
             RemoveDirectoryW(wat.c_str());
             return e;
         }

@@ -9,7 +9,6 @@
 #include <new>
 #include <system_error>
 #include <thread>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -42,8 +41,7 @@ public:
         if (future_.valid()) {
             try {
                 future_.wait();
-            } catch (...) {
-                std::ignore = this;
+            } catch (...) { // NOLINT(bugprone-empty-catch): noexcept wait after valid()
             }
         }
         join_nothrow();
@@ -73,8 +71,7 @@ private:
         try {
             if (thread_.joinable())
                 thread_.join();
-        } catch (...) {
-            std::ignore = this;
+        } catch (...) { // NOLINT(bugprone-empty-catch): noexcept join cleanup
         }
     }
 

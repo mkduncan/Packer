@@ -5,6 +5,7 @@
 
 #include "core/bytes.hpp"
 #include "core/error.hpp"
+#include "core/platform.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -15,6 +16,14 @@
 #include <vector>
 
 namespace packer::fs {
+
+#if defined(PACKER_OS_WINDOWS)
+using NativeHandle = void*;
+inline constexpr NativeHandle kInvalidHandle = nullptr;
+#else
+using NativeHandle = int;
+inline constexpr NativeHandle kInvalidHandle = -1;
+#endif
 
 // Identity and change-detection stamp of an open file.
 struct FileStamp {
@@ -64,7 +73,7 @@ public:
 
 private:
     void close() noexcept;
-    std::intptr_t handle_ = -1;
+    NativeHandle handle_ = kInvalidHandle;
     std::filesystem::path path_;
     mutable std::atomic<std::uint64_t> max_read_{0};
 };
@@ -120,7 +129,7 @@ public:
 
 private:
     void close() noexcept;
-    std::intptr_t handle_ = -1;
+    NativeHandle handle_ = kInvalidHandle;
     std::uint64_t pos_ = 0;
     std::filesystem::path temp_;
     std::filesystem::path final_;
