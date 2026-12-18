@@ -290,7 +290,7 @@ jobs:
         run: |
           cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=ON -DPACKER_BUILD_TESTS=OFF
           cmake --build --preset linux-clang --target packer_engine packer_cli packer_gui
-          find src -maxdepth 3 -name '*.cpp' -print0 | xargs -0 -n 4 -P 4 clang-tidy-19 -p build/linux-clang --quiet
+          find src -name '*.cpp' -print0 | xargs -0 -n 4 -P 4 clang-tidy-19 -p build/linux-clang --quiet
 
   macos:
     runs-on: macos-15

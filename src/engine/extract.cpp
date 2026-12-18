@@ -1149,7 +1149,7 @@ Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, con
                                   " MiB to decode; the memory limit is " +
                                   std::to_string(o.limits.max_block_memory >> 20) + " MiB");
     }
-    Job job(o, pr, std::move(stop), r, rep);
+    Job job(o, pr, stop, r, rep);
     const auto s = job.run();
     job.record_items();
     rep.blocks_decoded = r.blocks_decoded();
