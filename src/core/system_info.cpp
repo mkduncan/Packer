@@ -155,6 +155,26 @@ SystemInfo system_info() {
     }
     if (s.os.empty())
         s.os = "Windows";
+#ifdef _WIN32
+    {
+        char probe[] = "a,b";
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#elif defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+        const char* tok = std::strtok(probe, ",");
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#elif defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+        if (!tok)
+            s.os = "Windows";
+    }
+#endif
 #else
     const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGESIZE);
     if (pages > 0 && page > 0)
