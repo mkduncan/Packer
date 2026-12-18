@@ -6,6 +6,7 @@
 
 #include "config/profile.hpp"
 #include "config/settings.hpp"
+#include "core/async.hpp"
 #include "core/system_info.hpp"
 #include "engine/analyze.hpp"
 #include "engine/bench.hpp"
@@ -597,7 +598,7 @@ private:
         bool interactive = false;     // starts at once and is not kept in the history
         std::filesystem::path writes; // creation: the archive it writes
         std::unique_ptr<engine::Progress> progress = std::make_unique<engine::Progress>();
-        std::jthread worker;
+        StopThread worker;
     };
     std::uint64_t enqueue(JobKind kind, std::string title, std::string profile, Work work, Work resume = {},
                           bool interactive = false, std::filesystem::path writes = {}, bool secret = false,
@@ -626,7 +627,7 @@ private:
     std::vector<InputItem> inputs_;
     InputTotals totals_;
     std::uint64_t scan_generation_ = 0;
-    std::jthread scan_thread_;
+    StopThread scan_thread_;
 
     std::optional<engine::CreateReport> last_create_;
     std::optional<engine::AnalysisReport> last_analysis_;

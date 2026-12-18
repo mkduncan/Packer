@@ -4,9 +4,11 @@
 #pragma once
 
 #include <chrono>
+#include <concepts>
 #include <future>
 #include <memory>
 #include <new>
+#include <stop_token>
 #include <system_error>
 #include <thread>
 #include <type_traits>
@@ -33,6 +35,14 @@ inline std::mutex& thread_runtime_mutex() noexcept {
     return mu;
 }
 #endif
+
+inline void join_nothrow(std::thread& t) noexcept {
+    try {
+        if (t.joinable())
+            t.join();
+    } catch (...) { // NOLINT(bugprone-empty-catch): noexcept join cleanup
+    }
+}
 
 } // namespace detail
 
@@ -73,6 +83,60 @@ std::thread start_thread(F&& fn) {
     }
 #endif
     return std::thread(std::forward<F>(fn));
+}
+
+// Stoppable joining thread whose OS thread is launched through start_thread()
+// (replacing direct std::jthread construction so Windows first-thread priming
+// covers every thread in src/).
+class StopThread {
+public:
+    StopThread() noexcept = default;
+    StopThread(StopThread&& o) noexcept : source_(std::move(o.source_)), thread_(std::move(o.thread_)) {}
+    StopThread& operator=(StopThread&& o) noexcept {
+        if (this != &o) {
+            stop_and_join();
+            source_ = std::move(o.source_);
+            thread_ = std::move(o.thread_);
+        }
+        return *this;
+    }
+    StopThread(const StopThread&) = delete;
+    StopThread& operator=(const StopThread&) = delete;
+    ~StopThread() noexcept { stop_and_join(); }
+
+    [[nodiscard]] bool joinable() const noexcept { return thread_.joinable(); }
+    bool request_stop() noexcept { return source_.request_stop(); }
+    void join() { thread_.join(); }
+
+private:
+    template <class F>
+    friend StopThread start_stop_thread(F&& fn);
+
+    StopThread(std::stop_source src, std::thread thr) noexcept
+        : source_(std::move(src)), thread_(std::move(thr)) {}
+
+    void stop_and_join() noexcept {
+        if (thread_.joinable()) {
+            (void)source_.request_stop();
+            detail::join_nothrow(thread_);
+        }
+    }
+
+    std::stop_source source_{std::nostopstate};
+    std::thread thread_;
+};
+
+template <class F>
+StopThread start_stop_thread(F&& fn) {
+    std::stop_source src;
+    if constexpr (std::invocable<std::decay_t<F>&, std::stop_token>) {
+        std::stop_token tok = src.get_token();
+        std::thread thr = start_thread([tok, func = std::forward<F>(fn)]() mutable { func(tok); });
+        return StopThread(std::move(src), std::move(thr));
+    } else {
+        std::thread thr = start_thread(std::forward<F>(fn));
+        return StopThread(std::move(src), std::move(thr));
+    }
 }
 
 template <class T>
@@ -128,13 +192,7 @@ private:
 
     TaskHandle(std::future<T> f, std::thread t) noexcept : future_(std::move(f)), thread_(std::move(t)) {}
 
-    void join_nothrow() noexcept {
-        try {
-            if (thread_.joinable())
-                thread_.join();
-        } catch (...) { // NOLINT(bugprone-empty-catch): noexcept join cleanup
-        }
-    }
+    void join_nothrow() noexcept { detail::join_nothrow(thread_); }
 
     std::future<T> future_;
     std::thread thread_;

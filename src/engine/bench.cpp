@@ -1,6 +1,7 @@
 #include "engine/bench.hpp"
 
 #include "archive/reader.hpp"
+#include "core/async.hpp"
 #include "core/build_info.hpp"
 #include "engine/create.hpp"
 #include "engine/extract.hpp"
@@ -104,12 +105,12 @@ class StepSampler {
 public:
     StepSampler(const Progress& step, Progress& outer, std::uint64_t outer_done)
         : step_(step), outer_(outer), outer_done_(outer_done), base_(sysinfo::process_resident_bytes()),
-          peak_(base_), thread_([this](const std::stop_token& st) {
+          peak_(base_), thread_(start_stop_thread([this](const std::stop_token& st) {
               while (!st.stop_requested()) {
                   sample();
                   std::this_thread::sleep_for(std::chrono::milliseconds(2));
               }
-          }) {}
+          })) {}
     struct Usage {
         std::uint64_t memory = 0, temp = 0;
     };
@@ -135,7 +136,7 @@ private:
     std::uint64_t outer_done_;
     std::uint64_t base_;
     std::atomic<std::uint64_t> peak_, temp_{0};
-    std::jthread thread_;
+    StopThread thread_;
 };
 
 stdfs::path root_of(const stdfs::path& input) {

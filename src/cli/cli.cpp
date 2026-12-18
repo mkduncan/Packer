@@ -6,6 +6,7 @@
 #include "cli/password.hpp"
 #include "config/profile.hpp"
 #include "config/settings.hpp"
+#include "core/async.hpp"
 #include "core/build_info.hpp"
 #include "core/notices.hpp"
 #include "core/system_info.hpp"
@@ -161,7 +162,7 @@ public:
         if (use_pipes_) {
             const int sig_rd = sig_pipe_[0];
             const int wake_rd = wake_pipe_[0];
-            watch_ = std::jthread([sig_rd, wake_rd]() {
+            watch_ = start_stop_thread([sig_rd, wake_rd]() {
                 struct pollfd fds[2]{};
                 fds[0].fd = sig_rd;
                 fds[0].events = POLLIN;
@@ -183,7 +184,7 @@ public:
                 }
             });
         } else {
-            watch_ = std::jthread([](const std::stop_token& st) {
+            watch_ = start_stop_thread([](const std::stop_token& st) {
                 while (!st.stop_requested()) {
                     if (g_signalled.load(std::memory_order_relaxed)) {
                         interrupt_source().request_stop();
@@ -228,7 +229,7 @@ private:
     int sig_pipe_[2]{-1, -1};
     int wake_pipe_[2]{-1, -1};
     bool use_pipes_ = false;
-    std::jthread watch_;
+    StopThread watch_;
 };
 #endif
 
@@ -731,7 +732,7 @@ public:
         if (a.has("quiet") || (!tty && !a.has("progress")))
             return;
         tty_ = tty;
-        thread_ = std::jthread([this](const std::stop_token& st) { loop(st); });
+        thread_ = start_stop_thread([this](const std::stop_token& st) { loop(st); });
     }
     ~ProgressPrinter() {
         if (!thread_.joinable())
@@ -763,7 +764,7 @@ private:
     }
     const engine::Progress& p_;
     bool tty_ = false;
-    std::jthread thread_;
+    StopThread thread_;
 };
 
 using engine::method_list;
