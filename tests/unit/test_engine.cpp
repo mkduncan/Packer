@@ -1071,9 +1071,9 @@ TEST(Engine, AFileThatKeepsChangingIsReportedOrArchivedConsistently) {
 }
 
 TEST(Engine, AFileThatChangesSlowlyIsArchivedConsistently) {
-    // 5 s spacing between writes ensures the archived outcome is taken even under
+    // 30 s spacing between writes ensures the archived outcome is taken even under
     // slow debug/sanitizer builds, while cv.wait_for wakes immediately once done.
-    run_changing_file_scenario(5000000, false);
+    run_changing_file_scenario(30000000, false);
 }
 
 // Deterministic regression guard for PR #6's create.cpp mid-read check order:

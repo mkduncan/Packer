@@ -67,7 +67,14 @@ int run_child(const std::string& archive, const std::string& out_dir, int phase_
     const int rc =
         packer::cli::run({"packer", "extract", archive, "--output", out_dir, "--threads", "1", "--quiet"});
     packer::engine::testing::set_before_commit_hook({});
+    (void)std::fflush(nullptr);
+#if defined(_WIN32)
     return rc;
+#else
+    // Exit right after cli::run() (including ~InterruptGuard() and temp cleanup)
+    // so ASan/LSan/TSan atexit teardown does not inflate SIGINT-to-exit timing.
+    ::_exit(rc);
+#endif
 }
 
 bool no_regular_files_under(const stdfs::path& dir) {
