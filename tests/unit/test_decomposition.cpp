@@ -586,6 +586,13 @@ TEST(Decomposition, AnalyzeEstimatesTheDecomposedArchive) {
     // deterministic mode omits filesystem timestamps per D-0088.
     auto c = create(p, t / "in", t / "x.pkra", 0, false);
     ASSERT_TRUE(c) << c.error().message;
+    engine::Progress pr2;
+    auto a2 = engine::analyze_inputs(o, pr2);
+    ASSERT_TRUE(a2) << a2.error().message;
+    ASSERT_EQ(a2->estimates.size(), 1u);
+    EXPECT_EQ(a2->estimates[0].size_low, e.size_low);
+    EXPECT_EQ(a2->estimates[0].size_expected, e.size_expected);
+    EXPECT_EQ(a2->estimates[0].size_high, e.size_high);
     EXPECT_LE(e.size_low, c->archive_bytes);
     EXPECT_GE(e.size_high, c->archive_bytes);
     EXPECT_LT(std::abs(static_cast<double>(e.size_expected) - static_cast<double>(c->archive_bytes)), 512.0)
