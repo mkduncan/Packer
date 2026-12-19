@@ -148,6 +148,7 @@ jobs:
                   "cmake", "-S", str(src), "-B", "/tmp/precomp-build", "-G", "Ninja",
                   "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
                   "-DCMAKE_C_COMPILER=gcc-14", "-DCMAKE_CXX_COMPILER=g++-14",
+                  "-DCMAKE_C_FLAGS=-include assert.h",
               ])
               subprocess.check_call(["cmake", "--build", "/tmp/precomp-build"])
               bin_p = next(q for q in pathlib.Path("/tmp/precomp-build").rglob("precomp") if q.is_file() and os.access(q, os.X_OK))
