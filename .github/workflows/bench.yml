@@ -225,7 +225,12 @@ jobs:
               sha = re.search(r'\bSHA256\s+(\S+)', blk).group(1)
               ext = '.7z' if nm == 'lzmasdk' else '.tar.gz'
               arch = dl / f'{nm}-{ver}{ext}'
-              assert arch.is_file(), f'missing {arch}'
+              if not arch.is_file():
+                  # cmake/PackerDeps.cmake regex omits .7z, so FetchContent caches lzmasdk as `lzmasdk-25.01`.
+                  alt = dl / f'{nm}-{ver}'
+                  if alt.is_file():
+                      arch = alt
+              assert arch.is_file(), f'missing {arch} (dir contains: {sorted(p.name for p in dl.iterdir())})'
               assert hashlib.sha256(arch.read_bytes()).hexdigest() == sha, f'sha mismatch for {arch}'
               dst = deps / f'{nm}-src'
               shutil.rmtree(dst, ignore_errors=True)
