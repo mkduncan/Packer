@@ -1618,9 +1618,9 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     };
     std::mutex watchdog_mutex;
     std::condition_variable watchdog_cv;
-    std::jthread watchdog;
+    StopThread watchdog;
     if (opt.hard_time_limit && opt.time_budget_seconds) {
-        watchdog = std::jthread([&](std::stop_token st) {
+        watchdog = start_stop_thread([&](std::stop_token st) {
             std::stop_callback wake(st, [&] {
                 {
                     std::lock_guard lock(watchdog_mutex);

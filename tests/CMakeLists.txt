@@ -272,7 +272,7 @@ add_test(NAME full.Cli.MemoryCapEndsWithADocumentedExitCode
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
           "-DMIN_CAP_MIB=${_min_cap_mib}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/memory-cap"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/memory_cap.cmake")
-set_tests_properties(full.Cli.MemoryCapEndsWithADocumentedExitCode PROPERTIES LABELS full RUN_SERIAL TRUE)
+set_tests_properties(full.Cli.MemoryCapEndsWithADocumentedExitCode PROPERTIES LABELS full RUN_SERIAL TRUE SKIP_REGULAR_EXPRESSION "PACKER_TEST_SKIP:")
 if(PACKER_SANITIZER MATCHES "address|thread")
   # AddressSanitizer and ThreadSanitizer shadow memory and quarantine do not fit
   # the caps, and their own out-of-memory exit (1) cannot be told from Packer's;
@@ -283,7 +283,7 @@ add_test(NAME full.Cli.MemoryCapNestedTasksDoNotHang
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
           "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/memory-cap-nested"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/memory_cap_nested.cmake")
-set_tests_properties(full.Cli.MemoryCapNestedTasksDoNotHang PROPERTIES LABELS full RUN_SERIAL TRUE TIMEOUT 300)
+set_tests_properties(full.Cli.MemoryCapNestedTasksDoNotHang PROPERTIES LABELS full RUN_SERIAL TRUE TIMEOUT 300 SKIP_REGULAR_EXPRESSION "PACKER_TEST_SKIP:")
 if(PACKER_SANITIZER MATCHES "address|thread")
   # AddressSanitizer and ThreadSanitizer shadow memory and quarantine do not fit
   # the caps, and their own out-of-memory exit (1) cannot be told from Packer's;

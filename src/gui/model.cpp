@@ -387,7 +387,7 @@ void Model::rescan_inputs() {
         scan_thread_.request_stop();
         scan_thread_.join();
     }
-    scan_thread_ = std::jthread([this, gen, roots = std::move(roots)](const std::stop_token& st) {
+    scan_thread_ = start_stop_thread([this, gen, roots = std::move(roots)](const std::stop_token& st) {
         fs::ScanOptions so;
         so.capture_security = so.capture_ownership = so.capture_xattrs = false;
         auto r = fs::scan(roots, so, st, {});
@@ -1756,8 +1756,8 @@ void Model::launch(Job& j) {
                         j.info.priority, std::count_if(jobs_.begin(), jobs_.end(), [](const auto& q) {
                             return q->info.state == JobState::running;
                         })));
-    j.worker =
-        std::jthread([this, id = j.info.id, work = j.work, &pr = *j.progress](const std::stop_token& st) {
+    j.worker = start_stop_thread(
+        [this, id = j.info.id, work = j.work, &pr = *j.progress](const std::stop_token& st) {
             JobOutcome out;
             try {
                 out = work(pr, st);
