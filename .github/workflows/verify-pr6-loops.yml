@@ -1,5 +1,6 @@
-# Temporary workflow_dispatch-only workflow for running the three deterministic PR #6
-# regression tests 200/200 on the exact commit to be tagged for v0.2.4.
+# Temporary workflow_dispatch-only workflow for running all three deterministic PR #6
+# regression tests and the discriminating decomposition estimate test 200/200 as separate
+# exit-code-counted processes on the exact commit to be tagged for v0.2.4.
 # Deleted in the PR immediately following v0.2.4 that records its run and fuzz logs.
 name: verify-pr6-loops
 
@@ -25,7 +26,7 @@ jobs:
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
       - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14
       - run: cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 && cmake --build --preset linux-static-core --target packer_unit_tests packer_cli_interrupt_probe
-      - name: Run 200/200 deterministic loops (Linux)
+      - name: Run 200/200 separate-process loops (Linux)
         run: |
           set -euo pipefail
           mkdir -p evidence
@@ -37,15 +38,29 @@ jobs:
           for label, filt in [
               ("CREATE_200", "Engine.MidReadFileChangeDoesNotBufferStaleChunk"),
               ("EXTRACT_200", "Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit"),
+              ("DECOMP_200", "Decomposition.AnalyzeEstimatesTheDecomposedArchive"),
           ]:
               t0 = time.monotonic()
-              r = subprocess.run([str(unit), f"--gtest_filter={filt}", "--gtest_repeat=200", "--gtest_brief=1"],
-                                 capture_output=True, text=True)
+              passed = failed = 0
+              sanity_ok = False
+              for i in range(1, 201):
+                  r = subprocess.run([str(unit), f"--gtest_filter={filt}"],
+                                     capture_output=True, text=True, timeout=120)
+                  out = r.stdout + "\n" + r.stderr
+                  if i == 1:
+                      sanity_ok = "[  PASSED  ] 1 test." in out
+                      if not sanity_ok:
+                          print(f"[LINUX_{label} #1] SANITY FAIL (expected '[  PASSED  ] 1 test.'): {out[-600:]}", flush=True)
+                          ok = False
+                  if r.returncode == 0:
+                      passed += 1
+                  else:
+                      failed += 1
+                      if failed <= 3:
+                          print(f"[LINUX_{label} #{i}] FAIL rc={r.returncode}: {out[-600:]}", flush=True)
               dt = time.monotonic() - t0
-              p = r.returncode == 0
-              print(f"LINUX_{label}: rc={r.returncode} passed={'200/200' if p else 'FAIL'} elapsed={dt:.1f}s", flush=True)
-              if not p:
-                  print((r.stdout + "\n" + r.stderr)[-1200:], flush=True)
+              print(f"LINUX_{label}: passed={passed}/200 failed={failed}/200 sanity_1={sanity_ok} elapsed={dt:.1f}s", flush=True)
+              if failed or not sanity_ok:
                   ok = False
           t0 = time.monotonic()
           passed = failed = 0
@@ -62,7 +77,7 @@ jobs:
                   else:
                       failed += 1
                       if failed <= 3:
-                          print(f"[CLI #{i}] FAIL rc={r.returncode}: {out.strip()[-400:]}", flush=True)
+                          print(f"[LINUX_CLI_SIGINT_200 #{i}] FAIL rc={r.returncode}: {out.strip()[-400:]}", flush=True)
           dt = time.monotonic() - t0
           ms = f"median={statistics.median(meds):.2f}ms min={min(meds):.2f}ms max={max(meds):.2f}ms" if meds else "none"
           print(f"LINUX_CLI_SIGINT_200: passed={passed}/200 failed={failed}/200 {ms} elapsed={dt:.1f}s", flush=True)
@@ -88,7 +103,7 @@ jobs:
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
       - run: brew install ninja
       - run: cmake --preset macos-release -DPACKER_BUILD_GUI=OFF && cmake --build --preset macos-release --target packer_unit_tests packer_cli_interrupt_probe
-      - name: Run 200/200 deterministic loops (macOS)
+      - name: Run 200/200 separate-process loops (macOS)
         run: |
           set -euo pipefail
           mkdir -p evidence
@@ -100,15 +115,29 @@ jobs:
           for label, filt in [
               ("CREATE_200", "Engine.MidReadFileChangeDoesNotBufferStaleChunk"),
               ("EXTRACT_200", "Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit"),
+              ("DECOMP_200", "Decomposition.AnalyzeEstimatesTheDecomposedArchive"),
           ]:
               t0 = time.monotonic()
-              r = subprocess.run([str(unit), f"--gtest_filter={filt}", "--gtest_repeat=200", "--gtest_brief=1"],
-                                 capture_output=True, text=True)
+              passed = failed = 0
+              sanity_ok = False
+              for i in range(1, 201):
+                  r = subprocess.run([str(unit), f"--gtest_filter={filt}"],
+                                     capture_output=True, text=True, timeout=120)
+                  out = r.stdout + "\n" + r.stderr
+                  if i == 1:
+                      sanity_ok = "[  PASSED  ] 1 test." in out
+                      if not sanity_ok:
+                          print(f"[MACOS_{label} #1] SANITY FAIL (expected '[  PASSED  ] 1 test.'): {out[-600:]}", flush=True)
+                          ok = False
+                  if r.returncode == 0:
+                      passed += 1
+                  else:
+                      failed += 1
+                      if failed <= 3:
+                          print(f"[MACOS_{label} #{i}] FAIL rc={r.returncode}: {out[-600:]}", flush=True)
               dt = time.monotonic() - t0
-              p = r.returncode == 0
-              print(f"MACOS_{label}: rc={r.returncode} passed={'200/200' if p else 'FAIL'} elapsed={dt:.1f}s", flush=True)
-              if not p:
-                  print((r.stdout + "\n" + r.stderr)[-1200:], flush=True)
+              print(f"MACOS_{label}: passed={passed}/200 failed={failed}/200 sanity_1={sanity_ok} elapsed={dt:.1f}s", flush=True)
+              if failed or not sanity_ok:
                   ok = False
           t0 = time.monotonic()
           passed = failed = 0
@@ -125,7 +154,7 @@ jobs:
                   else:
                       failed += 1
                       if failed <= 3:
-                          print(f"[CLI #{i}] FAIL rc={r.returncode}: {out.strip()[-400:]}", flush=True)
+                          print(f"[MACOS_CLI_SIGINT_200 #{i}] FAIL rc={r.returncode}: {out.strip()[-400:]}", flush=True)
           dt = time.monotonic() - t0
           ms = f"median={statistics.median(meds):.2f}ms min={min(meds):.2f}ms max={max(meds):.2f}ms" if meds else "none"
           print(f"MACOS_CLI_SIGINT_200: passed={passed}/200 failed={failed}/200 {ms} elapsed={dt:.1f}s", flush=True)
@@ -157,7 +186,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_unit_tests packer_cli_interrupt_probe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Run 200/200 deterministic loops (Windows)
+      - name: Run 200/200 separate-process loops (Windows)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -173,15 +202,29 @@ jobs:
           for label, filt in [
               ("CREATE_200", "Engine.MidReadFileChangeDoesNotBufferStaleChunk"),
               ("EXTRACT_200", "Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit"),
+              ("DECOMP_200", "Decomposition.AnalyzeEstimatesTheDecomposedArchive"),
           ]:
               t0 = time.monotonic()
-              r = subprocess.run([str(unit), f"--gtest_filter={filt}", "--gtest_repeat=200", "--gtest_brief=1"],
-                                 capture_output=True, text=True)
+              passed = failed = 0
+              sanity_ok = False
+              for i in range(1, 201):
+                  r = subprocess.run([str(unit), f"--gtest_filter={filt}"],
+                                     capture_output=True, text=True, timeout=120)
+                  out = r.stdout + "\n" + r.stderr
+                  if i == 1:
+                      sanity_ok = "[  PASSED  ] 1 test." in out
+                      if not sanity_ok:
+                          emit(f"[WIN_{label} #1] SANITY FAIL (expected '[  PASSED  ] 1 test.'): {out[-600:]}")
+                          ok = False
+                  if r.returncode == 0:
+                      passed += 1
+                  else:
+                      failed += 1
+                      if failed <= 3:
+                          emit(f"[WIN_{label} #{i}] FAIL rc={r.returncode}: {out[-600:]}")
               dt = time.monotonic() - t0
-              p = r.returncode == 0
-              emit(f"WIN_{label}: rc={r.returncode} passed={'200/200' if p else 'FAIL'} elapsed={dt:.1f}s")
-              if not p:
-                  emit((r.stdout + "\n" + r.stderr)[-1200:])
+              emit(f"WIN_{label}: passed={passed}/200 failed={failed}/200 sanity_1={sanity_ok} elapsed={dt:.1f}s")
+              if failed or not sanity_ok:
                   ok = False
           emit("WIN_CLI_SIGINT_200: skipped (self-pipe Ctrl+C test runs on Linux and macOS only)")
           pathlib.Path("evidence/windows-200x.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
