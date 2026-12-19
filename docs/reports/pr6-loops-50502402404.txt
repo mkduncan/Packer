@@ -1,0 +1,17 @@
+=== linux-200x.txt ===
+LINUX_CREATE_200: passed=200/200 failed=0/200 sanity_1=True elapsed=18.6s
+LINUX_EXTRACT_200: passed=200/200 failed=0/200 sanity_1=True elapsed=2.4s
+LINUX_DECOMP_200: passed=200/200 failed=0/200 sanity_1=True elapsed=19.9s
+LINUX_CLI_SIGINT_200: passed=200/200 failed=0/200 median=0.38ms min=0.35ms max=0.43ms elapsed=17.2s
+
+=== macos-200x.txt ===
+MACOS_CREATE_200: passed=200/200 failed=0/200 sanity_1=True elapsed=24.9s
+MACOS_EXTRACT_200: passed=200/200 failed=0/200 sanity_1=True elapsed=3.1s
+MACOS_DECOMP_200: passed=200/200 failed=0/200 sanity_1=True elapsed=20.8s
+MACOS_CLI_SIGINT_200: passed=200/200 failed=0/200 median=1.00ms min=0.47ms max=6.00ms elapsed=67.4s
+
+=== windows-200x.txt ===
+WIN_CREATE_200: passed=200/200 failed=0/200 sanity_1=True elapsed=25.9s
+WIN_EXTRACT_200: passed=200/200 failed=0/200 sanity_1=True elapsed=4.7s
+WIN_DECOMP_200: passed=200/200 failed=0/200 sanity_1=True elapsed=26.0s
+WIN_CLI_SIGINT_200: skipped (self-pipe Ctrl+C test runs on Linux and macOS only)

@@ -166,6 +166,9 @@ def tool_version(cmd: list[str]) -> str:
         for line in text:
             s = line.strip()
             if s:
+                # Strip build-date suffixes (e.g. zpaq's ", compiled Dec 19 2026") so
+                # version metadata stays deterministic across cold-cache midnight rebuilds.
+                s = re.sub(r",\s*compiled\s+[A-Z][a-z]{2}\s+\d+\s+\d{4}.*$", "", s)
                 return s[:160]
         return ""
     except (OSError, subprocess.TimeoutExpired):
@@ -454,7 +457,7 @@ def build_candidates(t: dict[str, str | None], packer_profiles: list[str], threa
         os.utime(tf, (1577836800, 1577836800))
         if os.name != "nt":
             os.chmod(tf, 0o644)
-        w2, c2, m2, _ = run_pipeline([[t["zpaq"], "a", str(arc), "in.tar", "-m5", f"-t{threads}"]], work)
+        w2, c2, m2, _ = run_pipeline([[t["zpaq"], "a", str(arc), "in.tar", "-m5", "-noattributes", f"-t{threads}"]], work)
         tf.unlink(missing_ok=True)
         return w1 + w2, c1 + c2, max(m1, m2), arc.stat().st_size, ""
 
@@ -598,6 +601,13 @@ def render_readme_md(res: dict) -> str:
             ds_s = "n/a"
         lines.append(f"| **`{cname}`** | {c['files']:,} | {raw:,} B | {pm_s} | {b_s} | {diff_s} | {ds_s} |")
     lines.append("")
+    # Full per-tool comparison table (every pinned tool row)
+    lines.append("<details><summary>Full per-tool deterministic size table</summary>")
+    lines.append("")
+    lines.append(render_sizes_md(res).strip())
+    lines.append("")
+    lines.append("</details>")
+    lines.append("")
     # Pinned tools summary
     vers = res.get("environment", {}).get("versions", {})
     if vers:
@@ -679,6 +689,7 @@ def main() -> None:
     ap.add_argument("--tools", nargs="*", help="tools to measure (default: all found)")
     ap.add_argument("--profiles", nargs="*", default=["Quick", "Balanced", "Maximum", "Fast Extraction"])
     ap.add_argument("--deflate-tool", help="path to packer_testtool for deflate-share reporting")
+    ap.add_argument("--strict", action="store_true", help="exit non-zero on any error, missing tool, mismatch, varying size, or deflate-share failure")
     for name in ("packer", "packer-baseline", "sevenzip", "tar", "xz", "brotli", "bzip2", "zstd", "bsc", "zpaq", "kanzi", "precomp"):
         ap.add_argument(f"--{name}")
     a = ap.parse_args()
@@ -731,6 +742,7 @@ def main() -> None:
     names = a.only or sorted(p.name for p in corpora.iterdir() if (p / "manifest.json").is_file())
     cands = build_candidates(tools, a.profiles, a.threads)
 
+    strict_failures: list[str] = []
     for cname in names:
         mf = json.loads((corpora / cname / "manifest.json").read_text(encoding="utf-8"))
         files = mf["files"]
@@ -753,6 +765,7 @@ def main() -> None:
                 print(f"== {cname} deflate-share: {cmeta['deflate_share']}", flush=True)
             except Exception as e:
                 print(f"== {cname} deflate-share FAILED: {e}", flush=True)
+                strict_failures.append(f"{cname}: deflate-share failed: {e}")
         results["corpora"][cname] = cmeta
         print(f"== {cname}: {len(files)} files, {total:,} bytes", flush=True)
 
@@ -827,6 +840,23 @@ def main() -> None:
             Path(a.out).write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8", newline="\n")
     Path(a.out).write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8", newline="\n")
     print_compare_ratios(results)
+    if a.strict:
+        for row in results["results"]:
+            label = f"{row['corpus']} {row['tool']} ({row['setting']})"
+            if "error" in row:
+                strict_failures.append(f"{label}: error={row['error']}")
+            elif "not_measured" in row:
+                strict_failures.append(f"{label}: not_measured={row['not_measured']}")
+            else:
+                if not row.get("bit_exact", False):
+                    strict_failures.append(f"{label}: bit_exact=False")
+                if row.get("sizes_vary", False):
+                    strict_failures.append(f"{label}: sizes_vary=True")
+        if strict_failures:
+            print("STRICT FAILURES:", file=sys.stderr)
+            for msg in strict_failures:
+                print(f"  - {msg}", file=sys.stderr)
+            sys.exit(1)
 
 
 if __name__ == "__main__":

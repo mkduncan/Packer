@@ -244,6 +244,7 @@ jobs:
             --only "${{ matrix.corpus }}" --repeat "${{ inputs.repeat || '1' }}" --threads 4 \
             --packer stage-bin/packer \
             --deflate-tool stage-bin/packer_testtool \
+            --strict \
             --sevenzip stage-bin/baselines/7zz \
             --xz stage-bin/baselines/xz \
             --zstd stage-bin/baselines/zstd \
@@ -274,6 +275,7 @@ jobs:
           merge-multiple: true
       - name: Merge results and emit deterministic size table
         run: |
+          set -euo pipefail
           python3 scripts/bench-baselines.py --merge bench-parts/bench-*.json --out bench-ci.json
           python3 scripts/bench-baselines.py --emit-sizes bench-ci.json --out bench-sizes.md
           python3 scripts/bench-baselines.py --emit-readme bench-ci.json --out bench-readme.md
@@ -293,7 +295,7 @@ jobs:
 
   compare-linux:
     needs: build-tools
-    if: inputs.mode == 'compare'
+    if: inputs.mode == 'compare' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -310,14 +312,24 @@ jobs:
         with:
           name: bench-tools-linux
           path: stage-bin
-      - name: Download baseline release binary (${{ inputs.baseline_tag }})
+      - name: Download baseline release binary
         env:
           GH_TOKEN: ${{ github.token }}
+          BASELINE_TAG: ${{ inputs.baseline_tag }}
         run: |
           set -euo pipefail
+          tag="$BASELINE_TAG"
+          if [ -z "$tag" ]; then
+            tag="$(gh release list --limit 10 --json tagName,isDraft,isPrerelease --jq '[.[] | select(.isDraft==false and .isPrerelease==false) | .tagName]' | python3 -c "import json, os, sys; cur=os.environ.get('GITHUB_REF_NAME',''); tags=[t for t in json.load(sys.stdin) if t != cur]; print(tags[0] if tags else '')")"
+          fi
+          if [ -z "$tag" ]; then
+            echo "No previous release tag found for compare-linux" >&2
+            exit 1
+          fi
+          echo "Using baseline tag: $tag"
           chmod +x stage-bin/packer stage-bin/packer_unit_tests stage-bin/packer_testtool
           mkdir -p /tmp/base-dl /tmp/base-bin
-          gh release download "${{ inputs.baseline_tag }}" --pattern 'packer-*-linux-x64.tar.gz' -D /tmp/base-dl
+          gh release download "$tag" --pattern 'packer-*-linux-x64.tar.gz' -D /tmp/base-dl
           tar -xzf /tmp/base-dl/*.tar.gz -C /tmp/base-bin
           cp $(find /tmp/base-bin -name packer -type f | head -n1) stage-bin/packer-baseline
           chmod +x stage-bin/packer-baseline
@@ -330,12 +342,14 @@ jobs:
           cp stage-bin/packer_unit_tests build/linux-static-core/tests/packer_unit_tests
           cp stage-bin/packer_testtool build/linux-static-core/tests/packer_testtool
           cmake --preset linux-static-core -DPACKER_BUILD_TESTS=OFF -DPACKER_BUILD_GUI=OFF -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 >/dev/null
+          corpora="${{ inputs.corpora || 'silesia sources mixed docs-office' }}"
+          profiles="${{ inputs.profiles || 'Balanced Maximum' }}"
           python3 scripts/bench-corpus.py --build build/linux-static-core --out /tmp/corpora \
-            --external-manifest scripts/bench-corpora.json --cache .bench-cache --only ${{ inputs.corpora }}
+            --external-manifest scripts/bench-corpora.json --cache .bench-cache --only $corpora
           python3 scripts/bench-baselines.py \
             --corpora /tmp/corpora --work /tmp/bench-work --out compare-linux.json \
-            --only ${{ inputs.corpora }} --profiles ${{ inputs.profiles }} \
-            --tools packer packer-baseline \
+            --only $corpora --profiles $profiles \
+            --tools packer packer-baseline --strict \
             --repeat "${{ inputs.repeat || '5' }}" --threads 4 \
             --packer stage-bin/packer --packer-baseline stage-bin/packer-baseline | tee compare-linux.txt
           cat compare-linux.txt >> "$GITHUB_STEP_SUMMARY"
@@ -378,7 +392,9 @@ jobs:
           $corpora = "${{ inputs.corpora }}".Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
           $profiles = "${{ inputs.profiles }}".Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
           python scripts/bench-corpus.py --build build/win-release --out D:\bench-corpora --external-manifest scripts/bench-corpora.json --cache D:\bench-cache --only @corpora
-          python scripts/bench-baselines.py --corpora D:\bench-corpora --work D:\bench-work --out compare-windows.json --only @corpora --profiles @profiles --tools packer packer-baseline --repeat "${{ inputs.repeat || '5' }}" --threads 4 --packer D:\bench-bin\packer-cur.exe --packer-baseline D:\bench-bin\packer-base.exe | Tee-Object -FilePath compare-windows.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/bench-baselines.py --corpora D:\bench-corpora --work D:\bench-work --out compare-windows.json --only @corpora --profiles @profiles --tools packer packer-baseline --strict --repeat "${{ inputs.repeat || '5' }}" --threads 4 --packer D:\bench-bin\packer-cur.exe --packer-baseline D:\bench-bin\packer-base.exe | Tee-Object -FilePath compare-windows.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

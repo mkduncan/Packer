@@ -2,6 +2,7 @@
 
 #include "archive/codec.hpp"
 #include "archive/pipeline.hpp"
+#include "core/async.hpp"
 #include "core/checked.hpp"
 #include "registry/registry.hpp"
 
@@ -115,7 +116,7 @@ public:
         // their block and the caller decodes the rest (D-0065).
         try {
             for (unsigned i = 0; i < threads; ++i)
-                threads_.emplace_back([this] { work(); });
+                threads_.push_back(start_thread([this] { work(); }));
         } catch (const std::exception&) {
             std::lock_guard lock(m_);
             off_ = true;
@@ -267,6 +268,7 @@ private:
     std::optional<std::stop_callback<Wake>> on_stop_; // destroyed first: no wake-up after the members go
 };
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 ArchiveReader::ArchiveReader(ArchiveReader&&) noexcept = default;
 ArchiveReader& ArchiveReader::operator=(ArchiveReader&&) noexcept = default;
 ArchiveReader::~ArchiveReader() = default;

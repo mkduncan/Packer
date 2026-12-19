@@ -960,6 +960,16 @@ TEST(Engine, CancellationLeavesNoArchive) {
     EXPECT_FALSE(stdfs::exists(t / "x.pkra"));
 }
 
+class ScopedAfterChunkReadHook {
+public:
+    explicit ScopedAfterChunkReadHook(engine::testing::AfterChunkReadHook h) {
+        engine::testing::set_after_chunk_read_hook(std::move(h));
+    }
+    ~ScopedAfterChunkReadHook() { engine::testing::set_after_chunk_read_hook({}); }
+    ScopedAfterChunkReadHook(const ScopedAfterChunkReadHook&) = delete;
+    ScopedAfterChunkReadHook& operator=(const ScopedAfterChunkReadHook&) = delete;
+};
+
 void run_changing_file_scenario(std::uint64_t delay_us, std::optional<bool> expect_reported) {
     TempDir t;
     put(t / "in/stable.txt", "stable");
@@ -970,7 +980,9 @@ void run_changing_file_scenario(std::uint64_t delay_us, std::optional<bool> expe
     put(t / "in/growing.bin", start);
     std::mutex mu;
     std::condition_variable cv;
+    std::condition_variable write_cv;
     bool done = false;
+    bool writer_exited = false;
     std::atomic<std::uint32_t> writes{0};
     std::latch started(1);
     std::thread writer([&] {
@@ -988,7 +1000,11 @@ void run_changing_file_scenario(std::uint64_t delay_us, std::optional<bool> expe
             const char b = static_cast<char>(++n % 255 + 1);
             f.write(&b, 1);
             f.flush();
-            writes.fetch_add(1, std::memory_order_relaxed);
+            {
+                std::lock_guard lock(mu);
+                writes.fetch_add(1, std::memory_order_release);
+            }
+            write_cv.notify_all();
             if (delay_us == 0) {
                 std::this_thread::yield();
             } else {
@@ -997,9 +1013,30 @@ void run_changing_file_scenario(std::uint64_t delay_us, std::optional<bool> expe
                     break;
             }
         }
+        {
+            std::lock_guard lock(mu);
+            writer_exited = true;
+        }
+        write_cv.notify_all();
     });
     started.wait();
+    // Synchronize one writer flush per chunk-0 read when expecting the `reported`
+    // outcome so OS-scheduler / sanitizer preemption cannot starve the writer across
+    // read_stream_into()'s 3 attempts. Production code and concurrency stay unchanged.
+    std::optional<ScopedAfterChunkReadHook> hook_guard;
+    if (expect_reported && *expect_reported) {
+        hook_guard.emplace([&](const stdfs::path& p, std::uint64_t off, std::size_t, int) {
+            if (p.filename() == "growing.bin" && off == 0) {
+                std::unique_lock lock(mu);
+                const std::uint32_t before_w = writes.load(std::memory_order_acquire);
+                write_cv.wait_for(lock, std::chrono::seconds(10), [&] {
+                    return done || writer_exited || writes.load(std::memory_order_acquire) > before_w;
+                });
+            }
+        });
+    }
     auto c = make({t / "in"}, t / "x.pkra");
+    hook_guard.reset();
     {
         std::lock_guard lock(mu);
         done = true;
@@ -1093,28 +1130,23 @@ TEST(Engine, MidReadFileChangeDoesNotBufferStaleChunk) {
     const stdfs::path src = t / "in/changing.bin";
     put(src, data);
 
-    struct HookGuard {
-        explicit HookGuard(engine::testing::AfterChunkReadHook h) {
-            engine::testing::set_after_chunk_read_hook(std::move(h));
-        }
-        ~HookGuard() { engine::testing::set_after_chunk_read_hook({}); }
-    };
     int hook_calls = 0;
     {
-        HookGuard guard([&](const stdfs::path& p, std::uint64_t off, std::size_t got, int attempt) {
-            if (attempt == 0 && off == 0 && p.filename() == "changing.bin" && got > kFinal.size()) {
-                ++hook_calls;
-                std::fstream f(p, std::ios::binary | std::ios::in | std::ios::out);
-                ASSERT_TRUE(f.is_open());
-                f.seekp(0);
-                f.write(kFinal.data(), static_cast<std::streamsize>(kFinal.size()));
-                f.seekp(0, std::ios::end);
-                const char extra = 'Z';
-                f.write(&extra, 1);
-                f.flush();
-                ASSERT_TRUE(static_cast<bool>(f));
-            }
-        });
+        ScopedAfterChunkReadHook guard(
+            [&](const stdfs::path& p, std::uint64_t off, std::size_t got, int attempt) {
+                if (attempt == 0 && off == 0 && p.filename() == "changing.bin" && got > kFinal.size()) {
+                    ++hook_calls;
+                    std::fstream f(p, std::ios::binary | std::ios::in | std::ios::out);
+                    ASSERT_TRUE(f.is_open());
+                    f.seekp(0);
+                    f.write(kFinal.data(), static_cast<std::streamsize>(kFinal.size()));
+                    f.seekp(0, std::ios::end);
+                    const char extra = 'Z';
+                    f.write(&extra, 1);
+                    f.flush();
+                    ASSERT_TRUE(static_cast<bool>(f));
+                }
+            });
         CreateOptions co;
         co.inputs = {t / "in"};
         co.output = t / "x.pkra";

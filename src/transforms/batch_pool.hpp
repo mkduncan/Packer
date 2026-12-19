@@ -3,6 +3,8 @@
 // exception back to the caller thread (D-07, Q8).
 #pragma once
 
+#include "core/async.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -89,7 +91,7 @@ private:
             return;
         workers_.reserve(max_workers_);
         for (unsigned w = 0; w < max_workers_; ++w) {
-            workers_.emplace_back([this] {
+            workers_.push_back(start_thread([this] {
                 std::uint64_t seen = 0;
                 for (;;) {
                     const std::function<void(std::size_t)>* fn = nullptr;
@@ -121,7 +123,7 @@ private:
                     if (--active_ == 0)
                         done_cv_.notify_one();
                 }
-            });
+            }));
         }
     }
 
