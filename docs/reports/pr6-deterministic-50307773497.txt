@@ -1,6 +1,6 @@
-# Verbatim final pre-tag v0.2.4 3-OS 200x deterministic evidence (post-Item 3 clang-tidy)
+# Verbatim pre-tag 3-OS 200x deterministic evidence (post-Item 3 clang-tidy, pre-PR #13/#15-#17)
 # Workflow: verify-pr6-deterministic (run 50307773497)
-# Commit: 234e472 (2026-12-18; src/, tests/, and CMakeLists.txt identical to tagged v0.2.4 commit)
+# Commit: 234e4729b8dd63965b5585f2103897136104cccc (2026-12-18; earlier release/0.2.4 snapshot — NOT the tagged v0.2.4 commit; superseded by verify-pr6-loops on the tagged commit)
 # URL: https://github.com/mkduncan/Packer/actions/runs/50307773497
 # Jobs: linux=155177904686, macos=155177905144, win-races=155177905131
 

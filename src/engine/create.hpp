@@ -23,6 +23,7 @@ namespace packer::engine {
 
 enum class UnreadablePolicy : std::uint8_t { skip, abort };
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct CreateOptions {
     std::vector<std::filesystem::path> inputs;
     std::filesystem::path output;

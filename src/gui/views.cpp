@@ -531,9 +531,11 @@ void dashboard_panel(Model& m, UiState& ui, Platform& platform) {
     };
     ImGui::SeparatorText(T("Inputs"));
     if (ImGui::Button(T("Add files...")))
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         platform.open_files([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); }, false);
     ImGui::SameLine();
     if (ImGui::Button(T("Add folder...")))
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         platform.open_folders([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
     ImGui::SameLine();
     if (ImGui::Button(T("Edit inputs")))
@@ -703,9 +705,11 @@ void create_panel(Model& m, UiState& ui, Platform& platform) {
     }
     ImGui::SeparatorText(T("Inputs"));
     if (ImGui::Button(T("Add files...")))
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         platform.open_files([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); }, false);
     ImGui::SameLine();
     if (ImGui::Button(T("Add folder...")))
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         platform.open_folders([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
     ImGui::SameLine();
     if (ImGui::Button(T("Clear")))
@@ -799,6 +803,7 @@ void create_panel(Model& m, UiState& ui, Platform& platform) {
         platform.save_archive(
             [&m](const auto& p) {
                 if (!p.empty())
+                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                     m.post([p](Model& mm) { mm.output = p.front(); });
             },
             m.output);
@@ -1286,6 +1291,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
         platform.open_files(
             [&m](const auto& p) {
                 if (!p.empty())
+                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                     m.post([p](Model& mm) { mm.open_archive(p.front()); });
             },
             true);
@@ -1404,6 +1410,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
     if (ImGui::Button(T("Browse...##dest")))
         platform.open_folders([&m](const auto& p) {
             if (!p.empty())
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                 m.post([p](Model& mm) { mm.extract_options.destination = p.front(); });
         });
     const char* existing[] = {T("Stop: report as failure"), T("Skip existing files"),
@@ -1610,6 +1617,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
                 [&m](const auto& p) {
                     if (p.empty())
                         return;
+                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                     m.post([p](Model& mm) {
                         if (auto s2 = mm.export_extract_report(p.front()); !s2)
                             mm.message(Level::error, s2.error().message);
@@ -2414,6 +2422,7 @@ void profiles_panel(Model& m, UiState& ui, Platform& platform) {
     if (ImGui::Button(T("Import...")))
         platform.open_profile([&m](const auto& p) {
             if (!p.empty())
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                 m.post([p](Model& mm) {
                     if (auto s = mm.import_profile(p.front()); !s)
                         mm.message(Level::error, "import: " + s.error().message);
@@ -2424,6 +2433,7 @@ void profiles_panel(Model& m, UiState& ui, Platform& platform) {
         platform.save_profile(
             [&m, name = sel->name](const auto& p) {
                 if (!p.empty())
+                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                     m.post([p, name](Model& mm) {
                         if (auto s = mm.export_profile(name, p.front()); !s)
                             mm.message(Level::error, "export: " + s.error().message);
@@ -2650,6 +2660,7 @@ void bench_panel(Model& m, UiState& ui, Platform& platform) {
             b.inputs.erase(b.inputs.begin() + static_cast<std::ptrdiff_t>(remove));
     }
     auto add_paths = [&m](const std::vector<std::filesystem::path>& p) {
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         m.post([p](Model& mm) {
             for (const auto& x : p)
                 if (std::find(mm.bench.inputs.begin(), mm.bench.inputs.end(), x) == mm.bench.inputs.end())
@@ -2826,6 +2837,7 @@ void bench_panel(Model& m, UiState& ui, Platform& platform) {
         platform.save_table(
             [&m](const auto& p) {
                 if (!p.empty())
+                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                     m.post([p](Model& mm) {
                         if (auto s = mm.export_bench(p.front()); !s)
                             mm.message(Level::error, s.error().message);
@@ -3333,6 +3345,7 @@ void jobs_panel(Model& m, UiState& ui, Platform& platform) {
             [&m, id](const auto& p) {
                 if (p.empty())
                     return;
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                 m.post([p, id](Model& mm) {
                     if (auto s = mm.export_report(id, p.front()); !s)
                         mm.message(Level::error, s.error().message);
@@ -3585,6 +3598,7 @@ void settings_window(Model& m, UiState& ui, Platform& platform) {
         platform.open_folders([&m](const auto& p) {
             if (p.empty())
                 return;
+            // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
             m.post([p](Model& mm) {
                 auto ns = mm.settings();
                 ns.temp_dir = utf8_from_path(p.front());
@@ -3715,14 +3729,17 @@ void draw(Model& m, UiState& ui, Platform& platform) {
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu(T("File"))) {
             if (ImGui::MenuItem(T("Add files to archive...")))
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                 platform.open_files([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); },
                                     false);
             if (ImGui::MenuItem(T("Add folder to archive...")))
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                 platform.open_folders([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
             if (ImGui::MenuItem(T("Open archive..."), "Ctrl+O"))
                 platform.open_files(
                     [&m](const auto& p) {
                         if (!p.empty())
+                            // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                             m.post([p](Model& mm) { mm.open_archive(p.front()); });
                     },
                     true);
@@ -3796,6 +3813,7 @@ void draw(Model& m, UiState& ui, Platform& platform) {
         platform.open_files(
             [&m](const auto& p) {
                 if (!p.empty())
+                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                     m.post([p](Model& mm) { mm.open_archive(p.front()); });
             },
             true);

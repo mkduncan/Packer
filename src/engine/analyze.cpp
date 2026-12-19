@@ -20,7 +20,9 @@
 #include <future>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
+#include <span>
 #include <tuple>
 
 namespace packer::engine {
@@ -159,12 +161,13 @@ struct Sample {
 
 struct SampleResult {
     bool ok = false;
-    std::uint64_t raw = 0, stored = 0, block_desc = 0;
+    std::uint64_t raw = 0, stored = 0, on_disk = 0;
     double seconds = 0;              // measured optimizer time for the sample block
     double decode_seconds = 0;       // modeled
     std::uint64_t decode_memory = 0; // at the real block size
     std::string method;
     BlockDecision decision;
+    std::optional<archive::BlockDesc> block_desc;
     std::uint64_t runs = 0; // chunk descriptors referencing repeats removed from the sample
 };
 
@@ -259,8 +262,13 @@ SampleResult summarize(Timed& t, std::uint64_t real_block) {
     const BlockDecision& d = t.block.decision;
     r.raw = d.raw_size;
     r.stored = d.stored_cost;
-    const std::uint64_t raw_block = t.block.block.payload.size() + archive::kBlockHeaderSize;
-    r.block_desc = d.stored_cost > raw_block ? d.stored_cost - raw_block : 0;
+    r.on_disk = archive::kBlockHeaderSize + t.block.block.payload.size();
+    archive::BlockDesc bd;
+    bd.stored_size = t.block.block.payload.size();
+    bd.raw_size = t.block.block.raw_size;
+    bd.decode_memory = t.block.block.decode_memory;
+    bd.stages = t.block.block.stages;
+    r.block_desc = std::move(bd);
     r.seconds = t.seconds;
     const auto& reg = Registry::instance();
     for (const auto& st : t.block.block.stages) {
@@ -299,8 +307,10 @@ struct Filler {
 
 // Archive bytes besides the blocks: header, trailer, and both index copies,
 // from an index built like create builds it (entries with their captured
-// metadata, streams, and chunks split at the lanes' block boundaries). Block
-// descriptors are part of each block's stored cost and are left out here.
+// metadata, streams, chunks split at the lanes' block boundaries, and the
+// block descriptors of exact lanes so they are compressed inside the index
+// record rather than counted uncompressed by block_overhead()). Block
+// descriptors for sampled (non-exact) lanes stay in each block's stored cost.
 // `extra_chunks`: chunk descriptors added by chunk deduplication (repeat
 // runs and the new-bytes chunks that follow them, two per run).
 struct Overhead {
@@ -314,10 +324,12 @@ struct Overhead {
 };
 
 Overhead fixed_overhead(const fs::ScanResult& scan, const std::vector<Stream>& streams,
-                        const std::map<std::string, Lane>& lanes, std::uint64_t block_size,
-                        std::uint64_t extra_chunks, bool redundant_index) {
+                        const std::map<std::string, Lane>& lanes,
+                        std::span<const archive::BlockDesc> exact_blocks, std::uint64_t block_size,
+                        std::uint64_t extra_chunks, bool redundant_index, bool shares_streams) {
     archive::Index x;
     x.writer = std::string(build_info::product_name) + " " + build_info::version;
+    x.optional_features = redundant_index ? archive::optional_feature::redundant_index : 0;
     struct Where {
         std::uint64_t offset = 0, block_base = 0;
     };
@@ -364,6 +376,9 @@ Overhead fixed_overhead(const fs::ScanResult& scan, const std::vector<Stream>& s
         id_of[i] = x.streams.size() - 1;
         return id_of[i];
     };
+    using DerivedKey =
+        std::tuple<std::uint64_t, Digest256, std::uint16_t, std::uint16_t, Bytes, std::vector<std::uint64_t>>;
+    std::map<DerivedKey, std::uint64_t> derived_first;
     for (std::size_t i = 0; i < streams.size(); ++i) {
         const Stream& s = streams[i];
         if (!s.readable || s.part)
@@ -392,6 +407,15 @@ Overhead fixed_overhead(const fs::ScanResult& scan, const std::vector<Stream>& s
                 for (const std::size_t in : n.inputs)
                     d.inputs.push_back(ids[in]);
                 d.digest = n.digest;
+                if (shares_streams && k + 1 < s.tree->nodes.size()) {
+                    const auto [dit, ins] = derived_first.try_emplace(
+                        DerivedKey{d.size, d.digest, d.method.id, d.method.version, d.params, d.inputs},
+                        x.streams.size());
+                    if (!ins) {
+                        ids[k] = dit->second;
+                        continue;
+                    }
+                }
                 ids[k] = x.streams.size();
                 x.streams.push_back(std::move(d));
             }
@@ -429,6 +453,18 @@ Overhead fixed_overhead(const fs::ScanResult& scan, const std::vector<Stream>& s
     }
     for (std::uint64_t k = 0; k < extra_chunks; ++k)
         x.chunks.push_back({0, block_size / 2, block_size / 8, fill.next()});
+    std::uint64_t data_offset = archive::kHeaderSize;
+    x.blocks.reserve(exact_blocks.size());
+    for (archive::BlockDesc bd : exact_blocks) {
+        bd.offset = data_offset;
+        const Digest256 cs = fill.next();
+        std::uint64_t checksum = 0;
+        for (std::size_t k = 0; k < 8; ++k)
+            checksum |= static_cast<std::uint64_t>(cs[k]) << (8 * k);
+        bd.payload_checksum = checksum;
+        data_offset += archive::kBlockHeaderSize + bd.stored_size;
+        x.blocks.push_back(std::move(bd));
+    }
     archive::finalize_index_metadata(x);
     std::uint64_t index = 0;
     if (auto rec = archive::encode_index_record(x, 0))
@@ -729,6 +765,7 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
             sample_runs[idx] = runs;
             batch.emplace_back(
                 idx,
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                 spawn_task([raw = std::move(*bytes), hint = std::move(hint), &cfg, stop]() -> Result<Timed> {
                     const auto t0 = Clock::now();
                     PACKER_TRY_ASSIGN(OptimizedBlock b, optimize_block(raw, hint, cfg, stop));
@@ -754,12 +791,13 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
     }
 
     // Extrapolate per lane.
-    double cpu_seconds = 0, low = 0, expected = 0, high = 0, block_desc_bytes = 0;
+    double cpu_seconds = 0, low = 0, expected = 0, high = 0;
     double longest_block = 0; // modeled time of the slowest single block (the critical path)
     bool all_exact = true, all_measured = true, sub_block = false;
     std::size_t min_samples = ~std::size_t{0};
     std::map<std::string, std::uint64_t> methods;
     double dedup_runs = 0; // extrapolated repeat runs
+    std::vector<archive::BlockDesc> exact_blocks;
     for (const auto& [key, L] : lanes) {
         LaneEstimate le;
         le.lane = key;
@@ -861,8 +899,12 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
         if (le.exact) {
             std::uint64_t s = 0;
             for (const auto* r : rs) {
-                s += r->stored;
-                block_desc_bytes += static_cast<double>(r->block_desc);
+                if (r->block_desc) {
+                    s += r->on_disk;
+                    exact_blocks.push_back(*r->block_desc);
+                } else {
+                    s += r->stored;
+                }
             }
             if (const auto dit = lane_dicts.find(key); dit != lane_dicts.end())
                 s += dit->second.cost;
@@ -881,16 +923,12 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
     for (const auto& [m, b] : methods)
         est.methods.emplace_back(m, b);
 
-    const Overhead fixed =
-        fixed_overhead(scan, streams, lanes, bs, 2 * static_cast<std::uint64_t>(std::llround(dedup_runs)),
-                       p.verification.redundant_index);
+    const Overhead fixed = fixed_overhead(scan, streams, lanes, exact_blocks, bs,
+                                          2 * static_cast<std::uint64_t>(std::llround(dedup_runs)),
+                                          p.verification.redundant_index, dedup.shares_streams());
     const double index_slack = 0.05 * static_cast<double>(fixed.bytes); // the index record is compressed
-    // Block descriptors in `low` are charged uncompressed by block_overhead(), whereas
-    // the archive stores them inside the zstd-compressed index record; allow up to half
-    // of their raw bytes on the lower bound without widening expected or upper bounds.
-    const double desc_slack = 0.5 * block_desc_bytes;
-    est.size_low = static_cast<std::uint64_t>(
-        std::max(0.0, low + static_cast<double>(fixed.bytes) - index_slack - desc_slack));
+    est.size_low =
+        static_cast<std::uint64_t>(std::max(0.0, low + static_cast<double>(fixed.bytes) - index_slack));
     est.size_expected =
         static_cast<std::uint64_t>(std::llround(expected)) + fixed.bytes + fixed.split_digests / 2;
     est.size_high = static_cast<std::uint64_t>(
