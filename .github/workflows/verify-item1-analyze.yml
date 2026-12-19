@@ -1,0 +1,208 @@
+# Temporary workflow to prove Decomposition.AnalyzeEstimatesTheDecomposedArchive
+# discriminates between fixed analyze.cpp (1,000/1,000 separate processes pass)
+# and reverted f1c1e1c:src/engine/analyze.cpp (>=19/20 and >=190/200 separate
+# processes fail) on linux-clang and Windows using the exact same exit-code
+# counting helper. Deleted before merging PR #19.
+name: verify-item1-analyze
+
+on:
+  push:
+    branches:
+      - fix/item1-discriminating-decomp-test
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-item1-analyze-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-clang:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libstdc++-14-dev
+      - name: Run 1000x fixed, 200x reverted, 10x restored (separate processes)
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=OFF
+          cmake --build --preset linux-clang --target packer_unit_tests
+          python3 - <<'PY' | tee evidence/linux-clang-item1.txt
+          import pathlib, subprocess, sys, time
+
+          exe = pathlib.Path("build/linux-clang/tests/packer_unit_tests")
+          filt = "Decomposition.AnalyzeEstimatesTheDecomposedArchive"
+
+          def run_separate_processes(binary, test_filter, n, checkpoints=()):
+              passed = failed = 0
+              first_fail = ""
+              t0 = time.monotonic()
+              cp_stats = {}
+              for i in range(1, n + 1):
+                  r = subprocess.run([str(binary), f"--gtest_filter={test_filter}"],
+                                     capture_output=True, text=True, timeout=60)
+                  if r.returncode == 0:
+                      passed += 1
+                  else:
+                      failed += 1
+                      if not first_fail:
+                          first_fail = (r.stdout + "\n" + r.stderr).strip()[-1000:]
+                  if i in checkpoints:
+                      cp_stats[i] = (passed, failed)
+                      print(f"  checkpoint {i}/{n}: passed={passed} failed={failed}", flush=True)
+              dt = time.monotonic() - t0
+              return passed, failed, dt, cp_stats, first_fail
+
+          # Sanity run of Analyze.* and Dedup.AnalyzeEstimatesRepeatedChunks once.
+          sanity = subprocess.run([str(exe), "--gtest_filter=Analyze.*:Dedup.AnalyzeEstimatesRepeatedChunks"],
+                                  capture_output=True, text=True, timeout=180)
+          print(f"LINUX_SANITY: rc={sanity.returncode}", flush=True)
+          if sanity.returncode != 0:
+              print((sanity.stdout + "\n" + sanity.stderr)[-1200:], flush=True)
+              sys.exit(1)
+
+          p_fix, f_fix, dt_fix, _, ff_fix = run_separate_processes(exe, filt, 1000, checkpoints=(200, 500, 1000))
+          print(f"LINUX_FIXED_1000: passed={p_fix}/1000 failed={f_fix}/1000 elapsed={dt_fix:.1f}s ({dt_fix/1000:.3f}s/proc)", flush=True)
+          if f_fix:
+              print(f"LINUX_FIXED_FIRST_FAIL:\n{ff_fix}", flush=True)
+              sys.exit(1)
+
+          subprocess.check_call(["git", "checkout", "f1c1e1c", "--", "src/engine/analyze.cpp"])
+          subprocess.check_call(["cmake", "--build", "--preset", "linux-clang", "--target", "packer_unit_tests"])
+          p_rev, f_rev, dt_rev, cp_rev, ff_rev = run_separate_processes(exe, filt, 200, checkpoints=(20, 200))
+          p20, f20 = cp_rev[20]
+          print(f"LINUX_REVERTED_20: passed={p20}/20 failed={f20}/20", flush=True)
+          print(f"LINUX_REVERTED_200: passed={p_rev}/200 failed={f_rev}/200 elapsed={dt_rev:.1f}s ({dt_rev/200:.3f}s/proc)", flush=True)
+          if ff_rev:
+              print(f"LINUX_REVERTED_FIRST_FAIL:\n{ff_rev}", flush=True)
+          if f20 < 19 or f_rev < 190:
+              print(f"ERROR: reverted did not fail enough (first20={f20}/20, total={f_rev}/200)", flush=True)
+              sys.exit(1)
+
+          subprocess.check_call(["git", "checkout", "HEAD", "--", "src/engine/analyze.cpp"])
+          subprocess.check_call(["cmake", "--build", "--preset", "linux-clang", "--target", "packer_unit_tests"])
+          p_res, f_res, dt_res, _, ff_res = run_separate_processes(exe, filt, 10)
+          print(f"LINUX_RESTORED_10: passed={p_res}/10 failed={f_res}/10 elapsed={dt_res:.1f}s", flush=True)
+          if f_res:
+              print(f"LINUX_RESTORED_FIRST_FAIL:\n{ff_res}", flush=True)
+              sys.exit(1)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item1-analyze-linux-clang
+          path: evidence/
+          retention-days: 7
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Configure and build win-release (-DPACKER_LTO=OFF)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & cmd /c "scripts\msvc-env.cmd cmake --preset win-release -DPACKER_LTO=OFF -DPACKER_BUILD_GUI=OFF"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_unit_tests"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run 1000x fixed, 200x reverted, 10x restored (separate processes)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path evidence | Out-Null
+          @'
+          import pathlib, subprocess, sys, time
+
+          exe = pathlib.Path("build/win-release/tests/packer_unit_tests.exe")
+          filt = "Decomposition.AnalyzeEstimatesTheDecomposedArchive"
+          log_lines = []
+
+          def emit(s):
+              print(s, flush=True)
+              log_lines.append(s)
+
+          def run_separate_processes(binary, test_filter, n, checkpoints=()):
+              passed = failed = 0
+              first_fail = ""
+              t0 = time.monotonic()
+              cp_stats = {}
+              for i in range(1, n + 1):
+                  r = subprocess.run([str(binary), f"--gtest_filter={test_filter}"],
+                                     capture_output=True, text=True, timeout=60)
+                  if r.returncode == 0:
+                      passed += 1
+                  else:
+                      failed += 1
+                      if not first_fail:
+                          first_fail = (r.stdout + "\n" + r.stderr).strip()[-1000:]
+                  if i in checkpoints:
+                      cp_stats[i] = (passed, failed)
+                      emit(f"  checkpoint {i}/{n}: passed={passed} failed={failed}")
+              dt = time.monotonic() - t0
+              return passed, failed, dt, cp_stats, first_fail
+
+          def save():
+              pathlib.Path("evidence/windows-item1.txt").write_text("\n".join(log_lines) + "\n", encoding="utf-8", newline="\n")
+
+          sanity = subprocess.run([str(exe), "--gtest_filter=Analyze.*:Dedup.AnalyzeEstimatesRepeatedChunks"],
+                                  capture_output=True, text=True, timeout=180)
+          emit(f"WIN_SANITY: rc={sanity.returncode}")
+          if sanity.returncode != 0:
+              emit((sanity.stdout + "\n" + sanity.stderr)[-1200:])
+              save()
+              sys.exit(1)
+
+          p_fix, f_fix, dt_fix, _, ff_fix = run_separate_processes(exe, filt, 1000, checkpoints=(200, 500, 1000))
+          emit(f"WIN_FIXED_1000: passed={p_fix}/1000 failed={f_fix}/1000 elapsed={dt_fix:.1f}s ({dt_fix/1000:.3f}s/proc)")
+          if f_fix:
+              emit(f"WIN_FIXED_FIRST_FAIL:\n{ff_fix}")
+              save()
+              sys.exit(1)
+
+          subprocess.check_call(["git", "checkout", "f1c1e1c", "--", "src/engine/analyze.cpp"])
+          subprocess.check_call(["cmd", "/c", r"scripts\msvc-env.cmd cmake --build --preset win-release --target packer_unit_tests"])
+          p_rev, f_rev, dt_rev, cp_rev, ff_rev = run_separate_processes(exe, filt, 200, checkpoints=(20, 200))
+          p20, f20 = cp_rev[20]
+          emit(f"WIN_REVERTED_20: passed={p20}/20 failed={f20}/20")
+          emit(f"WIN_REVERTED_200: passed={p_rev}/200 failed={f_rev}/200 elapsed={dt_rev:.1f}s ({dt_rev/200:.3f}s/proc)")
+          if ff_rev:
+              emit(f"WIN_REVERTED_FIRST_FAIL:\n{ff_rev}")
+          if f20 < 19 or f_rev < 190:
+              emit(f"ERROR: reverted did not fail enough (first20={f20}/20, total={f_rev}/200)")
+              save()
+              sys.exit(1)
+
+          subprocess.check_call(["git", "checkout", "HEAD", "--", "src/engine/analyze.cpp"])
+          subprocess.check_call(["cmd", "/c", r"scripts\msvc-env.cmd cmake --build --preset win-release --target packer_unit_tests"])
+          p_res, f_res, dt_res, _, ff_res = run_separate_processes(exe, filt, 10)
+          emit(f"WIN_RESTORED_10: passed={p_res}/10 failed={f_res}/10 elapsed={dt_res:.1f}s")
+          if f_res:
+              emit(f"WIN_RESTORED_FIRST_FAIL:\n{ff_res}")
+              save()
+              sys.exit(1)
+          save()
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item1-analyze-windows
+          path: evidence/
+          retention-days: 7
