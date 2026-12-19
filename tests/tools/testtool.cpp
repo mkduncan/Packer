@@ -28,6 +28,7 @@
 #include "engine/selftest.hpp"
 #include "filesystem/file.hpp"
 #include "registry/registry.hpp"
+#include "transforms/transforms.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -1642,6 +1643,69 @@ int cmd_kill(const stdfs::path& dir, std::uint64_t min_bytes, const std::vector<
     return 0;
 }
 
+void scan_deflate_share(packer::ByteSpan data, int depth, packer::transforms::DeflateShare& total) {
+    if (depth > 4 || data.size() < 16)
+        return;
+    if (depth < 4) {
+        if (auto layout = packer::transforms::container_layout(data); layout && !layout->pieces.empty()) {
+            if (auto split = packer::transforms::container_split_output(data, layout->pieces);
+                split && !split->parts.empty()) {
+                for (std::size_t i = 0; i < split->parts.size(); ++i)
+                    scan_deflate_share(split->parts[i], depth + 1, total);
+                return;
+            }
+        }
+    }
+    packer::TransformContext ctx;
+    ctx.threads = 4;
+    ctx.max_expansion = std::max<std::uint64_t>(static_cast<std::uint64_t>(data.size()) * 16, 128ull << 20);
+    const auto s = packer::transforms::deflate_share(data, ctx);
+    total.deflate_bytes_total += s.deflate_bytes_total;
+    total.deflate_bytes_rebuilt += s.deflate_bytes_rebuilt;
+    total.deflate_bytes_skipped_small += s.deflate_bytes_skipped_small;
+    total.deflate_streams_total += s.deflate_streams_total;
+    total.deflate_streams_rebuilt += s.deflate_streams_rebuilt;
+}
+
+int cmd_deflate_share(const stdfs::path& root) {
+    std::vector<stdfs::path> files;
+    std::error_code ec;
+    if (stdfs::is_regular_file(root, ec)) {
+        files.push_back(root);
+    } else if (stdfs::is_directory(root, ec)) {
+        for (const auto& entry : stdfs::recursive_directory_iterator(root, ec)) {
+            if (entry.is_regular_file(ec))
+                files.push_back(entry.path());
+        }
+        std::sort(files.begin(), files.end());
+    } else {
+        die("deflate-share: path does not exist: " + root.string());
+    }
+    packer::transforms::DeflateShare total;
+    std::uint64_t scanned = 0;
+    constexpr std::uint64_t kMaxFile = 512ull << 20;
+    for (const auto& f : files) {
+        const auto sz = stdfs::file_size(f, ec);
+        if (ec || sz > kMaxFile)
+            continue;
+        packer::Bytes buf;
+        if (auto r = packer::fs::read_whole_file(f, buf, kMaxFile); !r)
+            continue;
+        scan_deflate_share(buf, 0, total);
+        ++scanned;
+    }
+    std::printf("{\"deflate_bytes_total\":%llu,\"deflate_bytes_rebuilt\":%llu,"
+                "\"deflate_bytes_skipped_small\":%llu,\"deflate_streams_total\":%llu,"
+                "\"deflate_streams_rebuilt\":%llu,\"files_scanned\":%llu}\n",
+                static_cast<unsigned long long>(total.deflate_bytes_total),
+                static_cast<unsigned long long>(total.deflate_bytes_rebuilt),
+                static_cast<unsigned long long>(total.deflate_bytes_skipped_small),
+                static_cast<unsigned long long>(total.deflate_streams_total),
+                static_cast<unsigned long long>(total.deflate_streams_rebuilt),
+                static_cast<unsigned long long>(scanned));
+    return 0;
+}
+
 } // namespace
 
 #if defined(_WIN32)
@@ -1726,6 +1790,8 @@ int main(int argc, char** argv) {
     }
     if (args.size() == 4 && args[1] == "complete")
         return cmd_complete(path(args[2]), path(args[3]));
+    if (args.size() == 3 && args[1] == "deflate-share")
+        return cmd_deflate_share(path(args[2]));
     if (args.size() == 3 && args[1] == "hostile")
         return cmd_hostile(path(args[2])), 0;
     if (args.size() == 3 && args[1] == "hostile-archive")

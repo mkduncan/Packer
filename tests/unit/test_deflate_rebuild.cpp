@@ -626,3 +626,20 @@ TEST(DeflateRebuildArchive, TransformedArchivesAreDeterministic) {
     EXPECT_EQ(applied(*one).size(), 3u);
     EXPECT_EQ(read_file(t / "one.pkra"), read_file(t / "many.pkra"));
 }
+
+TEST(DeflateRebuildArchive, DeflateShareCountsRebuiltAndPlain) {
+    TransformContext ctx;
+    ctx.threads = 2;
+    ctx.max_expansion = 16u << 20;
+    const Bytes gz = gzip_member(kat_input(), 6);
+    const auto s_gz = transforms::deflate_share(gz, ctx);
+    EXPECT_EQ(s_gz.deflate_streams_total, 1u);
+    EXPECT_EQ(s_gz.deflate_streams_rebuilt, 1u);
+    EXPECT_GT(s_gz.deflate_bytes_total, 0u);
+    EXPECT_EQ(s_gz.deflate_bytes_rebuilt, s_gz.deflate_bytes_total);
+
+    const Bytes plain(4096, std::uint8_t{'A'});
+    const auto s_plain = transforms::deflate_share(plain, ctx);
+    EXPECT_EQ(s_plain.deflate_streams_total, 0u);
+    EXPECT_EQ(s_plain.deflate_bytes_total, 0u);
+}

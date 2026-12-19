@@ -338,6 +338,7 @@ public:
 
     std::vector<Stream> streams;
     std::size_t unmatched = 0;
+    DeflateShare share;
     // A rebuilt PNG image data stream: where it starts and the image header
     // (IHDR data) that png-unfilter needs (D-0058).
     std::optional<std::uint64_t> png_stream;
@@ -381,8 +382,14 @@ private:
             at += a.length;
         }
         const Range r{segs.front().offset, segs.back().offset + segs.back().length};
-        if (body.size() < kMinBody || inf->data.size() <= body.size() || segs.size() > kMaxSegments)
+        if (body.size() < kMinBody) {
+            share.deflate_bytes_skipped_small += body.size();
             return r;
+        }
+        if (inf->data.size() <= body.size() || segs.size() > kMaxSegments)
+            return r;
+        share.deflate_bytes_total += body.size();
+        ++share.deflate_streams_total;
         const std::size_t table = 24 + 20 * segs.size(); // upper bound of its table entry
         if (table_bytes_ + table > kMaxParams)
             return r;
@@ -393,6 +400,8 @@ private:
             if (p->strategy >= 0x20)
                 zopfli_matched_bytes_ += inf->data.size();
             table_bytes_ += table;
+            share.deflate_bytes_rebuilt += body.size();
+            ++share.deflate_streams_rebuilt;
             streams.push_back({std::move(segs), *p, std::move(inf->data)});
             return r;
         }
@@ -907,6 +916,13 @@ Result<Bytes> pinned_deflate(ByteSpan data, int level, int mem_level, int window
         }))
         return make_error(ErrorCode::internal, "pinned_deflate: zlib failed");
     return out;
+}
+
+DeflateShare deflate_share(ByteSpan input, const TransformContext& ctx) {
+    codecs::init_libdeflate_dispatch();
+    Finder f(input, ctx);
+    f.run();
+    return f.share;
 }
 
 } // namespace packer::transforms

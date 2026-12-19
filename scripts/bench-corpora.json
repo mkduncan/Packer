@@ -1,0 +1,80 @@
+{
+  "tools": {
+    "7z": {
+      "version": "26.06",
+      "license": "LGPL-2.1-or-later AND BSD-3-Clause AND LicenseRef-Public-Domain",
+      "note": "External benchmark comparison tool only; never linked or shipped by Packer.",
+      "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-linux-x64.tar.xz",
+      "sha256": "2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e"
+    },
+    "precomp": {
+      "version": "0.4.7",
+      "license": "Apache-2.0",
+      "note": "External benchmark comparison tool only (built from source in bench.yml); never linked or shipped by Packer.",
+      "url": "https://github.com/schnaader/precomp-cpp/archive/refs/tags/v0.4.7.tar.gz",
+      "sha256": "b4064f9a18b9885e574c274f93d73d8a4e7f2bbd9e959beaa773f2e61292fb2b"
+    }
+  },
+  "corpora": {
+    "silesia": {
+      "description": "Standard public Silesia Compression Corpus (12 files, 211,938,580 bytes unpacked)",
+      "license": "Public domain / freely distributable research corpus (S. Deorowicz, 2003)",
+      "source": "https://sun.aei.polsl.pl/~sdeor/corpus/",
+      "kind": "zip",
+      "url": "https://sun.aei.polsl.pl/~sdeor/corpus/silesia.zip",
+      "sha256": "0626e25f45c0ffb5dc801f13b7c82a3b75743ba07e3a71835a41e3d9f63c77af"
+    },
+    "enwik8": {
+      "description": "First 100,000,000 bytes of the 2006-03-03 English Wikipedia XML dump",
+      "license": "GFDL-1.2-or-later / CC-BY-SA-3.0 (Wikipedia dump, via M. Mahoney Hutter Prize corpus)",
+      "source": "https://mattmahoney.net/dc/textdata.html",
+      "kind": "zip",
+      "url": "https://mattmahoney.net/dc/enwik8.zip",
+      "sha256": "547994d9980ebed1288380d652999f38a14fe291a6247c157c3d33d4932534bc",
+      "unpacked_sha256": {
+        "enwik8": "2b49720ec4d78c3c9fabaee6e4179a5e997302b3a70029f30f2d582218c024a8"
+      }
+    },
+    "wav-cc0": {
+      "description": "11 distinct CC0 lossless audio tracks (8/12/16/20/24-bit, 1/2/6 ch, 22.05-192 kHz, ~32.5 MB PCM) from ietf-wg-cellar/flac-test-files subset, decoded losslessly to canonical WAV",
+      "license": "CC0-1.0",
+      "source": "https://github.com/ietf-wg-cellar/flac-test-files (commit aa7b0c6cf32994c106ae517a08134c28a96ff5b2)",
+      "kind": "flac-to-wav",
+      "files": [
+        {"name": "01-44k1-2ch-16b-a.flac", "url": "https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/aa7b0c6cf32994c106ae517a08134c28a96ff5b2/subset/01%20-%20blocksize%204096.flac", "sha256": "02c7e60ae7788c2cb6898a0a46985d759f1e62482ddd965a374dfd09a2a8390f"},
+        {"name": "02-44k1-2ch-16b-b.flac", "url": "https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/aa7b0c6cf32994c106ae517a08134c28a96ff5b2/subset/02%20-%20blocksize%204608.flac", "sha256": "f4e97914fb9a8cd95b9be90c9970f6d553d76ded55a7a443dbd0d5dfa7bd2819"},
+        {"name": "21-22k05-2ch-16b.flac", "url": "https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/aa7b0c6cf32994c106ae517a08134c28a96ff5b2/subset/21%20-%20samplerate%2022050Hz.flac", "sha256": "a808ffa5c3cb99c7bc8268141f2d01fb7ccb4c3ced617fd7909f578fb9363f88"},
+        {"name": "22-44k1-2ch-12b.flac", "url": "https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/aa7b0c6cf32994c106ae517a08134c28a96ff5b2/subset/22%20-%2012%20bit%20per%20sample.flac", "sha256": "d9c385129c4253da4c0de34ed5b163b404523aa971773277b8b74ef92f7d4f44"},
+        {"name": "23-44k1-2ch-8b.flac", "url": "https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/aa7b0c6cf32994c106ae517a08134c28a96ff5b2/subset/23%20-%208%20bit%20per%20sample.flac", "sha256": "d72ad54e1d0ebe5d65b1b1addd13ee873d38c58cb3357774a1943ced2d984cf9"},
+        {"name": "24-44k1-2ch-16b-c.flac", "url": "https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/aa7b0c6cf32994c106ae517a08134c28a96ff5b2/subset/24%20-%20variable%20blocksize%20file%20created%20with%20flake%20revision%20264.flac", "sha256": "c6664710c935e4d862ab04f146ddd7f6df9e2278b651c17a432934e61488eaf7"},
+        {"name": "28-96k-2ch-24b.flac", "url": "https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/aa7b0c6cf32994c106ae517a08134c28a96ff5b2/subset/28%20-%20high%20resolution%20audio%2C%20default%20settings.flac", "sha256": "62322a5c7821081bae99cc1a3f398f177a17cf9312131a5fbcfcc2ee38539346"},
+        {"name": "33-192k-2ch-24b.flac", "url": "https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/aa7b0c6cf32994c106ae517a08134c28a96ff5b2/subset/33%20-%20samplerate%20192kHz.flac", "sha256": "4833aafc6a7d652bac05de6d304d3e63cc419a731df995b146d91294062bbcd0"},
+        {"name": "37-96k-2ch-20b.flac", "url": "https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/aa7b0c6cf32994c106ae517a08134c28a96ff5b2/subset/37%20-%2020%20bit%20per%20sample.flac", "sha256": "8d8c0526b7823099974a348a6ae80eff9c7eeb4be4e3da270e8e2e9e45d74b3c"},
+        {"name": "41-44k1-6ch-16b.flac", "url": "https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/aa7b0c6cf32994c106ae517a08134c28a96ff5b2/subset/41%20-%206%20channels%20%285.1%29.flac", "sha256": "c12650fda54a384abf017d4b931491de043eaa7a815ae74c7a9b49d4087d6193"},
+        {"name": "60-44k1-1ch-16b.flac", "url": "https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/aa7b0c6cf32994c106ae517a08134c28a96ff5b2/subset/60%20-%20mono%20audio.flac", "sha256": "20539fbbd6ae28cea2b2182a4c60c6c70cbb710a136199fc83200c4e5fa00b1c"}
+      ]
+    },
+    "docs-office": {
+      "description": "14 public CC0 scanned/image-bearing PDFs (5) and legacy OLE Office .doc/.xls/.ppt documents (9) from openpreserve/format-corpus (excludes govdocs1 and pdfCabinetOfHorrors)",
+      "license": "CC0-1.0",
+      "source": "https://github.com/openpreserve/format-corpus (commit be8d9e968cf857859ef2da032baaaa37252bd977)",
+      "kind": "files",
+      "files": [
+        {"name": "ole-unc-oxford.ppt", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/office-examples/powerpoint4-mac/unc-%20oxford.ppt", "sha256": "7722db359fdc756174724f08d29e93c35ce31e353c09e918f5538c682309c406"},
+        {"name": "ole-unc-oxford2001.ppt", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/office-examples/powerpoint4-mac/unc-%2Boxford2001.ppt", "sha256": "d40d0b35e57f17f8ba6d392203e0a38d387221e5d53a20e62ac2f30905a95549"},
+        {"name": "ole-valid.xls", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/office/spreadsheet/xls/valid.xls", "sha256": "4fe7b0d3552075601233a95e61782e7c7e90c1f948d70cc6afd706a6af8dd453"},
+        {"name": "ole-MonteCarlo.xls", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/office/spreadsheet/xls/MonteCarlo.xls", "sha256": "1fd97cc1c3548dd7f94149932dfe2e78ccdee7928a0325e223366cf35feebd5a"},
+        {"name": "ole-Reviews.xls", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/office-examples/Old%20Access/Reviews.xls", "sha256": "f4c53546115a265b86470c2ec352951cfdedfad41f64d7a7f592d872dfd1b10a"},
+        {"name": "ole-ecdl-paris.ppt", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/office-examples/powerpoint4-mac/ecdl%20paris.ppt", "sha256": "49d6eaf771a57053571a6b1de9fed28be5ea5f7eb0d4a965e8619e05c4cf0b1d"},
+        {"name": "ole-ecdl-paris2001.ppt", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/office-examples/powerpoint4-mac/ecdl%2Bparis2001.ppt", "sha256": "4bc71ee7fabdc5f511cc949e85e8848342d690f7e00b5a77b29df6debbb72a53"},
+        {"name": "ole-lorem-ipsum.doc", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/variations/variations/application/msword/lorem-ipsum.doc", "sha256": "7aee318e450b08506f213ebd9df32d37b78f2ea8791993390ad2555d3e991c81"},
+        {"name": "ole-lorem-ipsum-pages.doc", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/variations/variations/application/msword/lorem-ipsum-pages-09-4.1-923.doc", "sha256": "877d1dcf08b9b0eaeed7ff1ec18744a95f1bc38e93dbcdc4963a02c1467a7e83"},
+        {"name": "pdf-UMURF-Issue04-2007.pdf", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/jhove-errors/PDF-HUL-165/UMURF-Issue04_2007.pdf", "sha256": "253969888a61777ba7ad8033f99436735de6f58cfed2886b38ff3794615204b7"},
+        {"name": "pdf-MICOM-Lighthouse-Poster.pdf", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/jhove-errors/PDF-HUL-71/MICOM%20MI%20Lighthouse%20Poster.pdf", "sha256": "6aa88d9f5cd431b76c5ca3a00505937e28b4e03b031be8ee012cbc835f58ee5b"},
+        {"name": "pdf-mipeng-poster-w24.pdf", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/jhove-errors/PDF-HUL-71/mipeng_poster_w24.pdf", "sha256": "203fde362b43b0a353838541136b1c31115e5d2ed7c2331cc7f2f0852b8d5c7a"},
+        {"name": "pdf-All-Quiet-Third-Coast.pdf", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/jhove-errors/PDF-HUL-85/All%20Quiet%20on%20the%20Third%20Coast.pdf", "sha256": "2833f92c629df573cb91d0689ce11f5454db1db0e2fba24cf9ee3049ced3ade9"},
+        {"name": "pdf-103199.pdf", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/jhove-errors/PDF-HUL-136/103199.pdf", "sha256": "ec9b91a41a81428238430aa5a1b8dd307e8d6b3164abf59c540ef55c53c56f27"}
+      ]
+    }
+  }
+}
