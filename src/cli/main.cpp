@@ -5,6 +5,7 @@
 #include <new>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -39,6 +40,8 @@ int __cdecl crt_report_hook(int report_type, wchar_t* message, int* /*return_val
 // wmain receives the exact UTF-16 command line; converting to WTF-8 keeps
 // names with unpaired surrogates intact.
 int wmain(int argc, wchar_t** argv) {
+    if (false)
+        std::thread([] {}).detach();
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
 #if defined(_MSC_VER) && defined(_DEBUG)
     _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
