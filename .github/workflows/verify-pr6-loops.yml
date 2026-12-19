@@ -1,0 +1,196 @@
+# Temporary workflow_dispatch-only workflow for running the three deterministic PR #6
+# regression tests 200/200 on the exact commit to be tagged for v0.2.4.
+# Deleted in the PR immediately following v0.2.4 that records its run and fuzz logs.
+name: verify-pr6-loops
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: verify-pr6-loops-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14
+      - run: cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 && cmake --build --preset linux-static-core --target packer_unit_tests packer_cli_interrupt_probe
+      - name: Run 200/200 deterministic loops (Linux)
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 - <<'PY' | tee evidence/linux-200x.txt
+          import pathlib, re, statistics, subprocess, sys, tempfile, time
+          unit = pathlib.Path("build/linux-static-core/tests/packer_unit_tests")
+          probe = pathlib.Path("build/linux-static-core/tests/packer_cli_interrupt_probe")
+          ok = True
+          for label, filt in [
+              ("CREATE_200", "Engine.MidReadFileChangeDoesNotBufferStaleChunk"),
+              ("EXTRACT_200", "Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit"),
+          ]:
+              t0 = time.monotonic()
+              r = subprocess.run([str(unit), f"--gtest_filter={filt}", "--gtest_repeat=200", "--gtest_brief=1"],
+                                 capture_output=True, text=True)
+              dt = time.monotonic() - t0
+              p = r.returncode == 0
+              print(f"LINUX_{label}: rc={r.returncode} passed={'200/200' if p else 'FAIL'} elapsed={dt:.1f}s", flush=True)
+              if not p:
+                  print((r.stdout + "\n" + r.stderr)[-1200:], flush=True)
+                  ok = False
+          t0 = time.monotonic()
+          passed = failed = 0
+          meds = []
+          with tempfile.TemporaryDirectory(prefix="pkr_sig_") as td:
+              for i in range(1, 201):
+                  r = subprocess.run([str(probe), "measure", f"{td}/r{i}"], capture_output=True, text=True, timeout=120)
+                  out = r.stdout + "\n" + r.stderr
+                  m = re.search(r"median_ms=([0-9.]+)", out)
+                  if m:
+                      meds.append(float(m.group(1)))
+                  if r.returncode == 0:
+                      passed += 1
+                  else:
+                      failed += 1
+                      if failed <= 3:
+                          print(f"[CLI #{i}] FAIL rc={r.returncode}: {out.strip()[-400:]}", flush=True)
+          dt = time.monotonic() - t0
+          ms = f"median={statistics.median(meds):.2f}ms min={min(meds):.2f}ms max={max(meds):.2f}ms" if meds else "none"
+          print(f"LINUX_CLI_SIGINT_200: passed={passed}/200 failed={failed}/200 {ms} elapsed={dt:.1f}s", flush=True)
+          if failed:
+              ok = False
+          sys.exit(0 if ok else 1)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pr6-loops-linux
+          path: evidence/
+          retention-days: 7
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: brew install ninja
+      - run: cmake --preset macos-release -DPACKER_BUILD_GUI=OFF && cmake --build --preset macos-release --target packer_unit_tests packer_cli_interrupt_probe
+      - name: Run 200/200 deterministic loops (macOS)
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 - <<'PY' | tee evidence/macos-200x.txt
+          import pathlib, re, statistics, subprocess, sys, tempfile, time
+          unit = pathlib.Path("build/macos-release/tests/packer_unit_tests")
+          probe = pathlib.Path("build/macos-release/tests/packer_cli_interrupt_probe")
+          ok = True
+          for label, filt in [
+              ("CREATE_200", "Engine.MidReadFileChangeDoesNotBufferStaleChunk"),
+              ("EXTRACT_200", "Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit"),
+          ]:
+              t0 = time.monotonic()
+              r = subprocess.run([str(unit), f"--gtest_filter={filt}", "--gtest_repeat=200", "--gtest_brief=1"],
+                                 capture_output=True, text=True)
+              dt = time.monotonic() - t0
+              p = r.returncode == 0
+              print(f"MACOS_{label}: rc={r.returncode} passed={'200/200' if p else 'FAIL'} elapsed={dt:.1f}s", flush=True)
+              if not p:
+                  print((r.stdout + "\n" + r.stderr)[-1200:], flush=True)
+                  ok = False
+          t0 = time.monotonic()
+          passed = failed = 0
+          meds = []
+          with tempfile.TemporaryDirectory(prefix="pkr_sig_") as td:
+              for i in range(1, 201):
+                  r = subprocess.run([str(probe), "measure", f"{td}/r{i}"], capture_output=True, text=True, timeout=120)
+                  out = r.stdout + "\n" + r.stderr
+                  m = re.search(r"median_ms=([0-9.]+)", out)
+                  if m:
+                      meds.append(float(m.group(1)))
+                  if r.returncode == 0:
+                      passed += 1
+                  else:
+                      failed += 1
+                      if failed <= 3:
+                          print(f"[CLI #{i}] FAIL rc={r.returncode}: {out.strip()[-400:]}", flush=True)
+          dt = time.monotonic() - t0
+          ms = f"median={statistics.median(meds):.2f}ms min={min(meds):.2f}ms max={max(meds):.2f}ms" if meds else "none"
+          print(f"MACOS_CLI_SIGINT_200: passed={passed}/200 failed={failed}/200 {ms} elapsed={dt:.1f}s", flush=True)
+          if failed:
+              ok = False
+          sys.exit(0 if ok else 1)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pr6-loops-macos
+          path: evidence/
+          retention-days: 7
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Build Windows targets (-DPACKER_LTO=OFF)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & cmd /c "scripts\msvc-env.cmd cmake --preset win-release -DPACKER_LTO=OFF -DPACKER_BUILD_GUI=OFF"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_unit_tests packer_cli_interrupt_probe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run 200/200 deterministic loops (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path evidence | Out-Null
+          @'
+          import pathlib, subprocess, sys, time
+          unit = pathlib.Path("build/win-release/tests/packer_unit_tests.exe")
+          lines = []
+          def emit(s):
+              print(s, flush=True)
+              lines.append(s)
+          ok = True
+          for label, filt in [
+              ("CREATE_200", "Engine.MidReadFileChangeDoesNotBufferStaleChunk"),
+              ("EXTRACT_200", "Engine.StopRequestedAfterDigestDiscardsTempAndDoesNotCommit"),
+          ]:
+              t0 = time.monotonic()
+              r = subprocess.run([str(unit), f"--gtest_filter={filt}", "--gtest_repeat=200", "--gtest_brief=1"],
+                                 capture_output=True, text=True)
+              dt = time.monotonic() - t0
+              p = r.returncode == 0
+              emit(f"WIN_{label}: rc={r.returncode} passed={'200/200' if p else 'FAIL'} elapsed={dt:.1f}s")
+              if not p:
+                  emit((r.stdout + "\n" + r.stderr)[-1200:])
+                  ok = False
+          emit("WIN_CLI_SIGINT_200: skipped (self-pipe Ctrl+C test runs on Linux and macOS only)")
+          pathlib.Path("evidence/windows-200x.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+          sys.exit(0 if ok else 1)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pr6-loops-windows
+          path: evidence/
+          retention-days: 7
