@@ -266,7 +266,7 @@ pwsh scripts/build.ps1 -Preset win-msvc-release -Tier full -Verify
 pwsh scripts/build.ps1 -Preset win-release-cxx26 -Tier full -Verify
 ```
 
-The portable package is written to `dist/packer-0.2.3-windows-x64.zip` (with `.sha256` checksum, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `sbom.spdx.json`, `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`). Published release binaries are currently unsigned (see [SECURITY.md](SECURITY.md) for SHA-256 verification instructions).
+The portable package is written to `dist/packer-0.2.4-windows-x64.zip` (with `.sha256` checksum, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `sbom.spdx.json`, `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`). Published release binaries are currently unsigned (see [SECURITY.md](SECURITY.md) for SHA-256 verification instructions).
 
 ### Linux Build (Tier 2)
 
