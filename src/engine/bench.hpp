@@ -24,6 +24,7 @@ namespace packer::engine {
 enum class BenchKind : std::uint8_t { codec, profile, ablation };
 std::string_view bench_kind_name(BenchKind k) noexcept;
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct BenchCandidate {
     std::string label;
     BenchKind kind = BenchKind::profile;

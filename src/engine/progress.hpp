@@ -31,6 +31,7 @@ const char* job_phase_name(JobPhase p) noexcept;
 
 // Statistics for the live monitor. The engine adds to them as
 // work completes; readers take a copy.
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct LiveStats {
     struct Savings {
         std::uint64_t in = 0, out = 0;

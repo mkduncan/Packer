@@ -134,6 +134,7 @@ struct MonitorSample {
 };
 
 // The live statistics of a running job, or of the job that finished last.
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct JobStatistics {
     std::uint64_t id = 0;
     JobKind kind = JobKind::none;

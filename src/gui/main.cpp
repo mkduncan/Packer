@@ -337,8 +337,8 @@ public:
             if (!st || st->id != h.back().id || st->kind != JobKind::create || st->stats.blocks_done == 0 ||
                 st->stats.stage_seconds.empty())
                 return fail("the monitor has no statistics of the queued creation");
-            std::error_code ec;
-            if (stdfs::file_size(m.log_file(), ec) == 0 || ec)
+            std::ifstream log_in(m.log_file(), std::ios::binary | std::ios::ate);
+            if (!log_in || log_in.tellg() <= 0)
                 return fail("the diagnostic log was not written");
             frames_at_end_ = frame;
             ++stage_;

@@ -268,6 +268,7 @@ private:
     std::optional<std::stop_callback<Wake>> on_stop_; // destroyed first: no wake-up after the members go
 };
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 ArchiveReader::ArchiveReader(ArchiveReader&&) noexcept = default;
 ArchiveReader& ArchiveReader::operator=(ArchiveReader&&) noexcept = default;
 ArchiveReader::~ArchiveReader() = default;

@@ -301,6 +301,7 @@ struct ParentGroup {
     std::vector<FastEntry> fallback; // entries without a fixed byte at offset 0
 };
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct Index {
     std::map<std::string_view, ParentGroup, std::less<>> by_parent;
     const ParentGroup* standalone = nullptr;
