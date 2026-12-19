@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Verify release notes before publishing a GitHub release.
+
+Checks:
+  1. Non-empty UTF-8 text with no ASCII control characters (except LF/TAB) and
+     no common UTF-8-as-Windows-1252/Latin-1 mojibake sequences or U+FFFD.
+  2. Required verification figures are present: full tagged commit SHA,
+     Push CI run URL + pass count + timing, Fuzz campaign URL + pass count +
+     timing, and all four coverage percentages (lines, functions, regions,
+     branches), with no placeholder tokens in the Verification section.
+  3. Every cited GitHub Actions run (both full run URLs and bare 10-11 digit
+     run IDs, excluding the currently running workflow's --self-run-id) is
+     completed with conclusion == "success".
+
+Usage:
+    python3 scripts/check-release-gate.py --self-test
+    python3 scripts/check-release-gate.py --repo OWNER/REPO --sha SHA \\
+        --notes-file release-notes.md --self-run-id ID
+"""
+import argparse
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+MOJIBAKE_MARKERS = (
+    "\u00e2\u20ac\u201d",  # â€” (em dash)
+    "\u00e2\u20ac\u201c",  # â€“ (en dash)
+    "\u00e2\u20ac\u2122",  # â€™ (right single quote)
+    "\u00e2\u20ac\u02dc",  # â€˜ (left single quote)
+    "\u00e2\u20ac\u0153",  # â€œ (left double quote)
+    "\u00e2\u20ac\u009d",  # â€ (right double quote)
+    "\u00c3\u00a9",        # Ã©
+    "\u00c3\u00a8",        # Ã¨
+    "\u00c3\u00a0",        # Ã 
+    "\u00c3\u00a4",        # Ã¤
+    "\u00c3\u00b6",        # Ã¶
+    "\u00c3\u00bc",        # Ã¼
+    "\u00c3\u009f",        # ÃŸ
+    "\ufffd",              # replacement char
+)
+
+RUN_URL_RE = re.compile(r"https://github\.com/([^/\s]+)/([^/\s]+)/actions/runs/(\d+)")
+# Strip 40-char hex SHAs, commit URLs, and 64-char SHA-256 hashes before scanning bare IDs.
+HEX_LONG_RE = re.compile(r"\b[0-9a-fA-F]{16,64}\b")
+BARE_RUN_ID_RE = re.compile(r"(?<![0-9A-Za-z_,])(?<!\d\.)(\d{10,11})(?![0-9A-Za-z_,])(?!\.\d)")
+
+
+def extract_cited_runs(text: str, default_repo: str) -> list[tuple[str, str]]:
+    """Return sorted unique (repo, run_id) pairs cited via URL or bare ID."""
+    found: set[tuple[str, str]] = set()
+    for m in RUN_URL_RE.finditer(text):
+        found.add((f"{m.group(1)}/{m.group(2)}", m.group(3)))
+    stripped = RUN_URL_RE.sub(" ", text)
+    stripped = HEX_LONG_RE.sub(" ", stripped)
+    for m in BARE_RUN_ID_RE.finditer(stripped):
+        found.add((default_repo, m.group(1)))
+    return sorted(found)
+
+
+def query_run_gh(repo: str, run_id: str) -> tuple[str | None, str | None, str | None]:
+    r = subprocess.run(
+        ["gh", "api", f"repos/{repo}/actions/runs/{run_id}", "--jq", "{status,conclusion}"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if r.returncode != 0:
+        return None, None, f"gh api failed (rc={r.returncode}): {r.stderr.strip()[:200]}"
+    try:
+        data = json.loads(r.stdout)
+    except json.JSONDecodeError as exc:
+        return None, None, f"invalid JSON from gh api: {exc}"
+    return data.get("status"), data.get("conclusion"), None
+
+
+def check_notes(
+    text: str,
+    repo: str,
+    sha: str,
+    self_run_id: str = "",
+    run_lookup=None,
+) -> list[str]:
+    errors: list[str] = []
+    if not text.strip():
+        return ["release notes are empty"]
+
+    # 1. Control characters and mojibake.
+    for idx, ch in enumerate(text):
+        code = ord(ch)
+        if (code < 32 and ch not in ("\n", "\t")) or code == 0x7F:
+            line_no = text.count("\n", 0, idx) + 1
+            errors.append(f"control character 0x{code:02X} at line {line_no}")
+            break
+    for marker in MOJIBAKE_MARKERS:
+        if marker in text:
+            line_no = text.count("\n", 0, text.index(marker)) + 1
+            errors.append(f"possible mis-encoded text {marker!r} at line {line_no}")
+
+    # 2. Required verification figures.
+    if sha and f"`{sha}`" not in text:
+        errors.append(f"missing full tagged commit SHA `{sha}`")
+    if not re.search(
+        rf"\*\*Push CI run on `[^`]+` \(\d+/\d+ passed,\s*[^)]+\):\*\*\s*https://github\.com/{re.escape(repo)}/actions/runs/\d+",
+        text,
+    ):
+        errors.append("missing Push CI run citation with pass count, wall-clock timing, and run URL")
+    if not re.search(
+        rf"\*\*Fuzz campaign on `[^`]+` \(\d+/\d+ passed,\s*[^)]+\):\*\*\s*https://github\.com/{re.escape(repo)}/actions/runs/\d+",
+        text,
+    ):
+        errors.append("missing Fuzz campaign citation with pass count, wall-clock timing, and run URL")
+    if not re.search(
+        r"\*\*Coverage \(`win-coverage` on `[^`]+`\):\*\*\s*"
+        r"\d+\.\d+%\s+lines\s+\([^)]+\),\s*"
+        r"\d+\.\d+%\s+functions\s+\([^)]+\),\s*"
+        r"\d+\.\d+%\s+regions\s+\([^)]+\),\s*"
+        r"\d+\.\d+%\s+branches\s+\([^)]+\)",
+        text,
+    ):
+        errors.append("missing or incomplete Coverage line (requires lines, functions, regions, branches %)")
+
+    # Reject placeholder words inside Verification & Signing.
+    vm = re.search(r"^### Verification & Signing\b.*", text, re.M | re.S)
+    if not vm:
+        errors.append("missing '### Verification & Signing' section")
+    else:
+        vsec = vm.group(0)
+        pm = re.search(r"\b(TBD|TODO|N/A|MISSING|PLACEHOLDER|UNKNOWN)\b", vsec, re.I)
+        if pm:
+            errors.append(f"placeholder token {pm.group(0)!r} in Verification & Signing section")
+
+    # 3. Every cited run succeeded.
+    if run_lookup is not None:
+        for run_repo, run_id in extract_cited_runs(text, repo):
+            if run_repo == repo and self_run_id and run_id == self_run_id:
+                continue
+            status, conclusion, err = run_lookup(run_repo, run_id)
+            if err:
+                errors.append(f"cited run {run_repo}#{run_id} could not be verified: {err}")
+            elif status != "completed" or conclusion != "success":
+                errors.append(
+                    f"cited run {run_repo}#{run_id} did not succeed (status={status!r}, conclusion={conclusion!r})"
+                )
+    return errors
+
+
+def self_test() -> int:
+    repo = "mkduncan/Packer"
+    sha = "a" * 40
+    self_id = "50999999999"
+    good = (
+        "Summary of changes.\n"
+        f"Also verified in bare run 50342571143.\n\n"
+        "### Verification & Signing\n\n"
+        f"- **Tagged commit:** `{sha}`\n"
+        f"- **Release workflow:** https://github.com/{repo}/actions/runs/{self_id}\n"
+        f"- **Push CI run on `aaaaaaa` (18/18 passed, 50m41s):** https://github.com/{repo}/actions/runs/50342571143\n"
+        f"- **Fuzz campaign on `aaaaaaa` (2/2 passed, 52m10s):** https://github.com/{repo}/actions/runs/50342571144\n"
+        "- **Coverage (`win-coverage` on `aaaaaaa`):** 88.01% lines (41,031 lines), 94.77% functions (2,238), "
+        "86.50% regions (34,183), 75.04% branches (25,062)\n"
+    )
+    mock = {
+        (repo, "50342571143"): ("completed", "success", None),
+        (repo, "50342571144"): ("completed", "success", None),
+        (repo, "50352659631"): ("completed", "failure", None),
+        (repo, "50367448482"): ("completed", "cancelled", None),
+        (repo, "50370000000"): ("in_progress", None, None),
+    }
+
+    def lookup(r: str, rid: str):
+        return mock.get((r, rid), (None, None, "404 Not Found"))
+
+    errs = check_notes(good, repo, sha, self_id, lookup)
+    if errs:
+        print(f"SELF-TEST FAIL: good notes rejected: {errs}", file=sys.stderr)
+        return 1
+
+    bad_cases = [
+        ("empty", ""),
+        ("missing_sha", good.replace(f"`{sha}`", "`deadbeef`")),
+        ("missing_coverage", "\n".join(l for l in good.splitlines() if "Coverage (" not in l)),
+        ("partial_coverage", good.replace(", 75.04% branches (25,062)", "")),
+        ("missing_ci_timing", good.replace("(18/18 passed, 50m41s)", "(18/18 passed)")),
+        ("missing_fuzz_timing", good.replace("(2/2 passed, 52m10s)", "(2/2 passed)")),
+        ("placeholder_tbd", good.replace("50m41s", "TBD")),
+        ("failed_run_url", good + f"\nSee https://github.com/{repo}/actions/runs/50352659631\n"),
+        ("failed_run_bare_id", good + "\nSee run 50352659631.\n"),
+        ("cancelled_run_bare_id", good + "\nSee run `50367448482`.\n"),
+        ("in_progress_run", good + "\nSee run 50370000000.\n"),
+        ("unknown_run_id", good + "\nSee run 50999999998.\n"),
+        ("control_char", good + "\x0c"),
+        ("mojibake_emdash", good + "\nHello \u00e2\u20ac\u201d world\n"),
+        ("replacement_char", good + "\nBad \ufffd char\n"),
+    ]
+    for name, txt in bad_cases:
+        e = check_notes(txt, repo, sha, self_id, lookup)
+        if not e:
+            print(f"SELF-TEST FAIL: {name} was expected to fail but passed", file=sys.stderr)
+            return 1
+    print(f"check-release-gate self-test PASSED (1 passing + {len(bad_cases)} failing cases).")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--repo", default="")
+    ap.add_argument("--sha", default="")
+    ap.add_argument("--notes-file", type=pathlib.Path)
+    ap.add_argument("--self-run-id", default="")
+    ap.add_argument("--skip-api", action="store_true", help="skip live gh api run-status queries")
+    args = ap.parse_args()
+
+    if args.self_test:
+        rc = self_test()
+        if rc != 0 or not args.notes_file:
+            return rc
+
+    if not args.notes_file or not args.repo or not args.sha:
+        ap.error("--repo, --sha, and --notes-file are required")
+    text = args.notes_file.read_text(encoding="utf-8")
+    lookup = None if args.skip_api else query_run_gh
+    errors = check_notes(text, args.repo, args.sha, args.self_run_id, lookup)
+    if errors:
+        print(f"Release gate FAILED ({len(errors)} issue(s)):", file=sys.stderr)
+        for e in errors:
+            print(f"  - {e}", file=sys.stderr)
+        return 1
+    cited = extract_cited_runs(text, args.repo)
+    print(f"Release gate PASSED ({len(cited)} cited run reference(s) verified, 0 control/encoding issues).")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -48,6 +48,11 @@ jobs:
         run: |
           python scripts/check-thread-starts.py --self-test src
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test release gate note checker
+        shell: pwsh
+        run: |
+          python scripts/check-release-gate.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows:
     runs-on: windows-2025
