@@ -149,32 +149,41 @@ stdfs::path root_of(const stdfs::path& input) {
     return abs;
 }
 
+std::uint64_t file_size_of(const stdfs::path& p) {
+    std::ifstream f(p, std::ios::binary | std::ios::ate);
+    if (!f)
+        return 0;
+    const auto pos = f.tellg();
+    return pos > 0 ? static_cast<std::uint64_t>(pos) : 0;
+}
+
 std::uint64_t input_bytes_of(const std::vector<stdfs::path>& inputs) {
     std::uint64_t total = 0;
     for (const auto& in : inputs) {
         std::error_code ec;
         const stdfs::path r = root_of(in);
         if (stdfs::is_regular_file(stdfs::symlink_status(r, ec))) {
-            total += stdfs::file_size(r, ec);
+            total += file_size_of(r);
             continue;
         }
         for (stdfs::recursive_directory_iterator it(r, stdfs::directory_options::skip_permission_denied, ec),
              end;
              !ec && it != end; it.increment(ec))
             if (it->is_regular_file(ec) && !it->is_symlink(ec))
-                total += it->file_size(ec);
+                total += file_size_of(it->path());
     }
     return total;
 }
 
 bool same_content(const stdfs::path& a, const stdfs::path& b, std::uint64_t& bytes) {
-    std::error_code ec;
-    const auto size = stdfs::file_size(a, ec);
-    if (ec || size != stdfs::file_size(b, ec) || ec)
-        return false;
-    std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
+    std::ifstream fa(a, std::ios::binary | std::ios::ate), fb(b, std::ios::binary | std::ios::ate);
     if (!fa || !fb)
         return false;
+    const auto sa = fa.tellg(), sb = fb.tellg();
+    if (sa < 0 || sb < 0 || sa != sb)
+        return false;
+    fa.seekg(0);
+    fb.seekg(0);
     std::vector<char> ba(1 << 20), bb(1 << 20);
     for (;;) {
         fa.read(ba.data(), static_cast<std::streamsize>(ba.size()));

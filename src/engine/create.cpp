@@ -329,6 +329,7 @@ private:
         Blake3 hash;
         explicit Run(const Where& w) : where(w) {}
     };
+    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
     struct Pending {
         TaskHandle<Result<OptimizedBlock>> result;
         std::uint64_t id = 0;
@@ -730,6 +731,7 @@ private:
         p.reserved_bytes = reserved;
         p.delta = delta;
         p.formats = hint.formats;
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         p.result = spawn_task([raw = std::move(raw), hint = std::move(hint), &cfg = cfg_, stop = stop_,
                                &pr = pr_, block_threads, task_budget]() mutable {
             const auto t0 = std::chrono::steady_clock::now();

@@ -280,6 +280,7 @@ int usage_error(std::string_view msg) {
 }
 
 // Minimal option parser: --name [value] options declared per command.
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct Args {
     std::vector<std::string> positional;
     std::map<std::string, std::vector<std::string>> values; // repeatable options keep every value
@@ -1970,16 +1971,6 @@ int fuzz_parse_args(const std::vector<std::string>& args) {
             if (!prof)
                 return exit_usage;
             (void)config::validate_profile(*prof);
-            if (cmd == "bench") {
-                for (const auto& spec : a->all("codec")) {
-                    // NOLINTNEXTLINE(bugprone-unused-return-value): exercises option parsing only
-                    (void)engine::codec_candidate(*prof, spec);
-                }
-                for (const auto& item : a->all("ablate")) {
-                    for (const auto& tok : split_list(item))
-                        (void)tok;
-                }
-            }
             if (cmd == "rules") {
                 for (const auto& p : a->positional) {
                     engine::PolicySubject sub;

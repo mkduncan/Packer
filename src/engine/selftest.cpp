@@ -475,6 +475,7 @@ void archive_check(Runner& r, std::stop_token stop) {
         PACKER_TRY_STATUS(fs::os::create_private_directory(root));
         struct Cleanup {
             stdfs::path p;
+            // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
             ~Cleanup() {
                 std::error_code ec;
                 stdfs::remove_all(p, ec);

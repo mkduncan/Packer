@@ -296,6 +296,17 @@ jobs:
           cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=ON -DPACKER_BUILD_TESTS=OFF
           cmake --build --preset linux-clang --target packer_engine packer_cli packer_gui
           find src -name '*.cpp' -print0 | xargs -0 -n 4 -P 4 clang-tidy-19 -p build/linux-clang --quiet
+          python3 - <<'PY'
+          import collections, pathlib, re
+          c = collections.Counter()
+          for p in sorted(pathlib.Path("src").rglob("*")):
+              if p.is_file() and p.suffix in {".c", ".cpp", ".h", ".hpp"}:
+                  for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                      m = re.search(r"NOLINT(?:NEXTLINE|BEGIN)?\(([^)]+)\)", ln)
+                      if m:
+                          c[m.group(1)] += 1
+          print(f"NOLINT directives in src/: {sum(c.values())} ({dict(sorted(c.items()))})")
+          PY
 
   clang-tidy-windows:
     runs-on: windows-2025
@@ -332,14 +343,9 @@ jobs:
           print(subprocess.check_output([tidy, "--version"], text=True).strip(), flush=True)
           files = sorted(str(p) for p in pathlib.Path("src").rglob("*.cpp"))
           print(f"Checking {len(files)} translation units under src/", flush=True)
-          # Disable clang-analyzer-optin.core.EnumCastOutOfRange on Windows only:
-          # Clang Static Analyzer emits it inside MSVC STL's xfilesystem_abi.h
-          # (_BITMASK_OPS(__std_fs_stats_flags)) regardless of HeaderFilterRegex;
-          # the check remains enabled on Linux.
           def check(f):
               r = subprocess.run(
-                  [tidy, "-p", "build/win-release", "--quiet",
-                   "--checks=-clang-analyzer-optin.core.EnumCastOutOfRange", f],
+                  [tidy, "-p", "build/win-release", "--quiet", f],
                   capture_output=True, text=True, encoding="utf-8", errors="replace",
               )
               return f, r.returncode, r.stdout, r.stderr
@@ -355,6 +361,15 @@ jobs:
                   if rc != 0:
                       failed += 1
           print(f"clang-tidy-windows: {len(files) - failed}/{len(files)} clean, {failed} failed", flush=True)
+          import collections, re
+          c = collections.Counter()
+          for p in sorted(pathlib.Path("src").rglob("*")):
+              if p.is_file() and p.suffix in {".c", ".cpp", ".h", ".hpp"}:
+                  for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                      m = re.search(r"NOLINT(?:NEXTLINE|BEGIN)?\(([^)]+)\)", ln)
+                      if m:
+                          c[m.group(1)] += 1
+          print(f"NOLINT directives in src/: {sum(c.values())} ({dict(sorted(c.items()))})", flush=True)
           sys.exit(1 if failed else 0)
           '@ | Set-Content -Encoding UTF8 $script
           & cmd /c "scripts\msvc-env.cmd python `"$script`""
