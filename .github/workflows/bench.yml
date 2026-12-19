@@ -144,11 +144,16 @@ jobs:
               with tarfile.open(p, "r:gz") as tf:
                   tf.extractall(out)
               src = next(out.iterdir())
+              # precomp-cpp 0.4.7 unconditionally overwrites CMAKE_C_FLAGS in CMakeLists.txt,
+              # so patch the missing <assert.h> include directly for GCC 14.
+              re_hdr = src / "contrib" / "liblzma" / "rangecoder" / "range_encoder.h"
+              re_txt = re_hdr.read_text(encoding="utf-8")
+              if "#include <assert.h>" not in re_txt:
+                  re_hdr.write_text("#include <assert.h>\n" + re_txt, encoding="utf-8")
               subprocess.check_call([
                   "cmake", "-S", str(src), "-B", "/tmp/precomp-build", "-G", "Ninja",
                   "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
                   "-DCMAKE_C_COMPILER=gcc-14", "-DCMAKE_CXX_COMPILER=g++-14",
-                  "-DCMAKE_C_FLAGS=-include assert.h",
               ])
               subprocess.check_call(["cmake", "--build", "/tmp/precomp-build"])
               bin_p = next(q for q in pathlib.Path("/tmp/precomp-build").rglob("precomp") if q.is_file() and os.access(q, os.X_OK))
