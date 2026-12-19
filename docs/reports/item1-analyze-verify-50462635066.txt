@@ -1,0 +1,85 @@
+# Verbatim Item 1 discriminating decomposition test verification
+# Workflow: verify-item1-analyze (run 50462635066)
+# Commit: b064472b89cf768f4ea9420c277ff2a26c747384
+# URL: https://github.com/mkduncan/Packer/actions/runs/50462635066
+# Method: identical separate-process Python helper counting r.returncode == 0
+
+================ LINUX-CLANG (ubuntu-24.04, job 155705503584) ================
+LINUX_SANITY: rc=0
+  checkpoint 200/1000: passed=200 failed=0
+  checkpoint 500/1000: passed=500 failed=0
+  checkpoint 1000/1000: passed=1000 failed=0
+LINUX_FIXED_1000: passed=1000/1000 failed=0/1000 elapsed=70.4s (0.070s/proc)
+[1/4] Building CXX object src/CMakeFiles/packer_engine.dir/engine/analyze.cpp.o
+[2/4] Linking CXX static library src/libpacker_engine.a
+[3/4] Linking CXX executable src/packer
+[4/4] Linking CXX executable tests/packer_unit_tests
+  checkpoint 20/200: passed=0 failed=20
+  checkpoint 200/200: passed=0 failed=200
+LINUX_REVERTED_20: passed=0/20 failed=20/20
+LINUX_REVERTED_200: passed=0/200 failed=200/200 elapsed=14.0s (0.070s/proc)
+LINUX_REVERTED_FIRST_FAIL:
+_main.cc
+Note: Google Test filter = Decomposition.AnalyzeEstimatesTheDecomposedArchive
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from Decomposition
+[ RUN      ] Decomposition.AnalyzeEstimatesTheDecomposedArchive
+/packer-src/tests/unit/test_decomposition.cpp:679: Failure
+Expected: (e2.size_low) <= (c2->archive_bytes), actual: 15697 vs 15128
+15697 vs 15128
+
+/packer-src/tests/unit/test_decomposition.cpp:681: Failure
+Expected: (std::abs(static_cast<double>(e2.size_expected) - static_cast<double>(c2->archive_bytes))) < (512.0), actual: 770 vs 512
+15898 vs 15128
+
+[  FAILED  ] Decomposition.AnalyzeEstimatesTheDecomposedArchive (65 ms)
+[----------] 1 test from Decomposition (65 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (65 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] Decomposition.AnalyzeEstimatesTheDecomposedArchive
+
+ 1 FAILED TEST
+[1/4] Building CXX object src/CMakeFiles/packer_engine.dir/engine/analyze.cpp.o
+[2/4] Linking CXX static library src/libpacker_engine.a
+[3/4] Linking CXX executable src/packer
+[4/4] Linking CXX executable tests/packer_unit_tests
+LINUX_RESTORED_10: passed=10/10 failed=0/10 elapsed=0.7s
+
+================ WINDOWS (windows-2025, job 155705503401) ================
+WIN_SANITY: rc=0
+  checkpoint 200/1000: passed=200 failed=0
+  checkpoint 500/1000: passed=500 failed=0
+  checkpoint 1000/1000: passed=1000 failed=0
+WIN_FIXED_1000: passed=1000/1000 failed=0/1000 elapsed=261.3s (0.261s/proc)
+  checkpoint 20/200: passed=0 failed=20
+  checkpoint 200/200: passed=0 failed=200
+WIN_REVERTED_20: passed=0/20 failed=20/20
+WIN_REVERTED_200: passed=0/200 failed=200/200 elapsed=43.1s (0.216s/proc)
+WIN_REVERTED_FIRST_FAIL:
+in.cc
+Note: Google Test filter = Decomposition.AnalyzeEstimatesTheDecomposedArchive
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from Decomposition
+[ RUN      ] Decomposition.AnalyzeEstimatesTheDecomposedArchive
+\packer-src\tests\unit\test_decomposition.cpp(679): error: Expected: (e2.size_low) <= (c2->archive_bytes), actual: 15707 vs 15134
+15707 vs 15134
+
+\packer-src\tests\unit\test_decomposition.cpp(681): error: Expected: (std::abs(static_cast<double>(e2.size_expected) - static_cast<double>(c2->archive_bytes))) < (512.0), actual: 774 vs 512
+15908 vs 15134
+
+[  FAILED  ] Decomposition.AnalyzeEstimatesTheDecomposedArchive (199 ms)
+[----------] 1 test from Decomposition (199 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (199 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] Decomposition.AnalyzeEstimatesTheDecomposedArchive
+
+ 1 FAILED TEST
+WIN_RESTORED_10: passed=10/10 failed=0/10 elapsed=2.1s
