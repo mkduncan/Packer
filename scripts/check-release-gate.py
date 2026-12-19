@@ -129,7 +129,7 @@ def check_notes(
         errors.append("missing '### Verification & Signing' section")
     else:
         vsec = vm.group(0)
-        pm = re.search(r"\b(TBD|TODO|N/A|MISSING|PLACEHOLDER|UNKNOWN)\b", vsec, re.I)
+        pm = re.search(r"(?<![A-Za-z0-9_-])(TBD|TODO|N/A|MISSING|PLACEHOLDER|UNKNOWN)(?![A-Za-z0-9_-])", vsec, re.I)
         if pm:
             errors.append(f"placeholder token {pm.group(0)!r} in Verification & Signing section")
 
@@ -161,7 +161,8 @@ def self_test() -> int:
         f"- **Push CI run on `aaaaaaa` (18/18 passed, 50m41s):** https://github.com/{repo}/actions/runs/50342571143\n"
         f"- **Fuzz campaign on `aaaaaaa` (2/2 passed, 52m10s):** https://github.com/{repo}/actions/runs/50342571144\n"
         "- **Coverage (`win-coverage` on `aaaaaaa`):** 88.01% lines (41,031 lines), 94.77% functions (2,238), "
-        "86.50% regions (34,183), 75.04% branches (25,062)\n"
+        "86.50% regions (34,183), 75.04% branches (25,062)\n\n"
+        "Verify with `sha256sum -c --ignore-missing SHA256SUMS.txt`.\n"
     )
     mock = {
         (repo, "50342571143"): ("completed", "success", None),
@@ -187,6 +188,7 @@ def self_test() -> int:
         ("missing_ci_timing", good.replace("(18/18 passed, 50m41s)", "(18/18 passed)")),
         ("missing_fuzz_timing", good.replace("(2/2 passed, 52m10s)", "(2/2 passed)")),
         ("placeholder_tbd", good.replace("50m41s", "TBD")),
+        ("placeholder_missing", good + "\nTiming: missing\n"),
         ("failed_run_url", good + f"\nSee https://github.com/{repo}/actions/runs/50352659631\n"),
         ("failed_run_bare_id", good + "\nSee run 50352659631.\n"),
         ("cancelled_run_bare_id", good + "\nSee run `50367448482`.\n"),
