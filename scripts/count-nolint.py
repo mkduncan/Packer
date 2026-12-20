@@ -7,7 +7,7 @@ Matches bare `// NOLINT`, `// NOLINTNEXTLINE`, `// NOLINTBEGIN`, `/* NOLINT */`,
 `NOLINTEND`.
 
 Usage:
-    python scripts/count-nolint.py [--self-test] [dir ...]
+    python scripts/count-nolint.py [--self-test] [--max N | --max-file PATH] [dir ...]
 """
 import argparse
 import collections
@@ -51,6 +51,28 @@ def scan_paths(paths: list[pathlib.Path]) -> collections.Counter[str]:
     return total
 
 
+def load_max_file(path: pathlib.Path) -> int:
+    values: list[str] = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line:
+            values.append(line)
+    if len(values) != 1 or not values[0].isdigit():
+        raise ValueError(f"Expected exactly one non-negative integer in {path}, got {values!r}")
+    return int(values[0])
+
+
+def check_budget(counts: collections.Counter[str], limit: int, label: str) -> tuple[bool, str]:
+    total = sum(counts.values())
+    detail = dict(sorted(counts.items()))
+    if total > limit:
+        return (
+            False,
+            f"NOLINT gate FAILED in {label}: {total} > committed max {limit} (rise of +{total - limit}) ({detail})",
+        )
+    return (True, f"NOLINT gate PASSED in {label}: {total} <= {limit} ({detail})")
+
+
 def self_test() -> int:
     cases = [
         ("bare_line", "int x = 0; // NOLINT\n", {"<bare>": 1}),
@@ -76,13 +98,50 @@ def self_test() -> int:
             if got != expected:
                 print(f"SELF-TEST FAIL: {name}: expected {expected}, got {got}", file=sys.stderr)
                 return 1
-    print(f"count-nolint self-test PASSED ({len(cases)} cases).")
+        budget_cases = [
+            ("budget_equal", collections.Counter({"a": 2}), 2, True),
+            ("budget_below", collections.Counter({"a": 1}), 2, True),
+            ("budget_above_named", collections.Counter({"a": 3}), 2, False),
+            ("budget_above_bare", collections.Counter({"<bare>": 1, "a": 1}), 1, False),
+        ]
+        for name, counts, limit, expect_ok in budget_cases:
+            ok, msg = check_budget(counts, limit, "test/")
+            if ok != expect_ok:
+                print(f"SELF-TEST FAIL: {name}: expected ok={expect_ok}, got ok={ok} ({msg})", file=sys.stderr)
+                return 1
+        good_file = base / "good.txt"
+        good_file.write_text("# comment\n\n46  # ceiling\n", encoding="utf-8", newline="\n")
+        if load_max_file(good_file) != 46:
+            print("SELF-TEST FAIL: load_max_file(good.txt) != 46", file=sys.stderr)
+            return 1
+        bad_files = [
+            ("bad_non_int.txt", "abc\n"),
+            ("bad_negative.txt", "-1\n"),
+            ("bad_empty.txt", "# only comments\n\n"),
+            ("bad_multi.txt", "10\n20\n"),
+        ]
+        for fname, text in bad_files:
+            bp = base / fname
+            bp.write_text(text, encoding="utf-8", newline="\n")
+            try:
+                load_max_file(bp)
+            except ValueError:
+                continue
+            print(f"SELF-TEST FAIL: load_max_file({fname}) did not raise ValueError", file=sys.stderr)
+            return 1
+    total_cases = len(cases) + len(budget_cases) + 1 + len(bad_files)
+    print(f"count-nolint self-test PASSED ({total_cases} cases).")
     return 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--self-test", action="store_true", help="run built-in unit tests")
+    limit_grp = ap.add_mutually_exclusive_group()
+    limit_grp.add_argument("--max", type=int, default=None, help="fail if total directives exceed this ceiling")
+    limit_grp.add_argument(
+        "--max-file", type=pathlib.Path, default=None, help="file containing the committed directive ceiling"
+    )
     ap.add_argument("paths", nargs="*", type=pathlib.Path, help="directories or files to scan (default: src)")
     args = ap.parse_args()
 
@@ -91,6 +150,19 @@ def main() -> int:
         if rc != 0:
             return rc
 
+    limit: int | None = None
+    if args.max is not None:
+        if args.max < 0:
+            print(f"ERROR: --max must be non-negative, got {args.max}", file=sys.stderr)
+            return 2
+        limit = args.max
+    elif args.max_file is not None:
+        try:
+            limit = load_max_file(args.max_file)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+
     targets = args.paths if args.paths else [pathlib.Path("src")]
     counts = scan_paths(targets)
     if len(targets) == 1:
@@ -98,6 +170,10 @@ def main() -> int:
         label = p.as_posix().rstrip("/") + ("/" if p.is_dir() else "")
     else:
         label = ", ".join(p.as_posix() for p in targets)
+    if limit is not None:
+        ok, msg = check_budget(counts, limit, label)
+        print(msg, file=sys.stdout if ok else sys.stderr)
+        return 0 if ok else 1
     print(f"NOLINT directives in {label}: {sum(counts.values())} ({dict(sorted(counts.items()))})")
     return 0
 

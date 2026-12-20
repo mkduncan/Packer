@@ -53,10 +53,10 @@ jobs:
         run: |
           python scripts/check-release-gate.py --self-test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Count clang-tidy NOLINT suppressions in src/ (incl. bare NOLINT)
+      - name: Gate clang-tidy NOLINT suppression count in src/ (incl. bare NOLINT)
         shell: pwsh
         run: |
-          python scripts/count-nolint.py --self-test src
+          python scripts/count-nolint.py --self-test --max-file scripts/nolint-budget.txt src
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Self-test pinned benchmark corpus manifest and mismatch gate
         shell: pwsh
@@ -316,7 +316,7 @@ jobs:
           cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=ON -DPACKER_BUILD_TESTS=OFF
           cmake --build --preset linux-clang --target packer_engine packer_cli packer_gui
           find src -name '*.cpp' -print0 | xargs -0 -n 4 -P 4 clang-tidy-19 -p build/linux-clang --quiet
-          python3 scripts/count-nolint.py --self-test src
+          python3 scripts/count-nolint.py --self-test --max-file scripts/nolint-budget.txt src
 
   clang-tidy-windows:
     runs-on: windows-2025
@@ -375,7 +375,7 @@ jobs:
           '@ | Set-Content -Encoding UTF8 $script
           & cmd /c "scripts\msvc-env.cmd python `"$script`""
           $rc = $LASTEXITCODE
-          python scripts/count-nolint.py --self-test src
+          python scripts/count-nolint.py --self-test --max-file scripts/nolint-budget.txt src
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           exit $rc
 

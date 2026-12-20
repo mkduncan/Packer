@@ -9,6 +9,7 @@ the archive format is versioned independently (docs/format/).
 - **Reproducible CI benchmarks (`scripts/bench-corpora.json`, `scripts/bench-corpus.py`, `scripts/bench-baselines.py`, `.github/workflows/bench.yml`, `docs/reports/bench-ci.json`):** pinned all 9 benchmark corpora (5 scripted + 4 external) by SHA-256 (with `binaries` and `mixed` using immutable `v0.2.4` release executables and normalized ZIP/tar/gzip OS headers), added `is_7z_file()` magic detection and recursive manifest hash validation, committed byte-identical two-run `bench.yml` results on `main` commit `44f8f54` (`11,455,652 / 18,636,087` B = `61.47%` `deflate-rebuild` share), generated `README.md`'s CI benchmark tables from `docs/reports/bench-ci.json`, and enforced an unconditional drift check in CI (`format`).
 
 ### Changed
+- **Gated `clang-tidy` `NOLINT` suppression count (`scripts/nolint-budget.txt`, `scripts/count-nolint.py`, `.github/workflows/ci.yml`):** added `--max` / `--max-file` budget enforcement (with passing and failing self-tests) and gated `format`, `clang-tidy`, and `clang-tidy-windows` against committed ceiling `46` so any rise (including bare `// NOLINT`) fails CI.
 - **Evaluated diff-based DEFLATE reconstruction (`D-0091`):** measured `7,180,435` missed DEFLATE bytes (`38.53%`, of which `6,423,724` B = `89.46%` is in `docs-office`); declined to add Rust/`preflate-rs` (`D-0006` and `D-0030` stand) in favor of pure-C++ OLE/embedded-media splitting and expanded DEFLATE reach.
 
 ### Fixed
