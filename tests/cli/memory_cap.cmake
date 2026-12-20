@@ -70,12 +70,6 @@ endforeach()
 if(NOT DEFINED MIN_CAP_MIB)
   set(MIN_CAP_MIB 12)
 endif()
-if(NOT DEFINED DICT_CAP_MIB)
-  set(DICT_CAP_MIB 80)
-endif()
-if(NOT DEFINED ZOPFLI_CAP_MIB)
-  set(ZOPFLI_CAP_MIB 32)
-endif()
 run(0 "${PACKER}" create "${WORK}/m.pkra" "${WORK}/corpus" --profile Maximum --quiet)
 foreach(mib 60 25 ${MIN_CAP_MIB})
   set(_allowed "0;5")
@@ -99,79 +93,4 @@ foreach(mib 60 25 ${MIN_CAP_MIB})
     return()
   endif()
 endforeach()
-
-# Dedicated dictionary-training OOM case: control (dictionaries disabled) must
-# succeed with exit 0 under DICT_CAP_MIB, while enabling COVER dictionary
-# training under the same cap must fail with exact exit code 5.
-file(MAKE_DIRECTORY "${WORK}/dict-in")
-set(_dict_line "packer_dict_oom_guard_0123456789abcdef_token_alpha_beta_gamma_delta_epsilon_zeta_line\n")
-string(REPEAT "${_dict_line}" 1024 _dict_88k)
-string(REPEAT "${_dict_88k}" 96 _dict_8m)
-file(WRITE "${WORK}/dict-in/a.txt" "${_dict_8m}")
-file(WRITE "${WORK}/dict-in/b.txt" "${_dict_8m}_b\n")
-capped(rc "0" ${DICT_CAP_MIB} "${PACKER}" create "${WORK}/dict-ctrl.pkra" "${WORK}/dict-in"
-       --codec zstd --level 1 --threads 1
-       --set solid.block_mib=8
-       --set deduplication.enabled=false
-       --set dictionaries.enabled=false
-       --set optimization.analysis_depth=1
-       --no-verify --quiet)
-if(rc STREQUAL "77")
-  execute_process(COMMAND "${TOOL}" remove "${WORK}")
-  message(STATUS "PACKER_TEST_SKIP: ${SKIP_REASON}")
-  return()
-endif()
-no_temporary_files("${WORK}")
-capped(rc "5" ${DICT_CAP_MIB} "${PACKER}" create "${WORK}/dict-oom.pkra" "${WORK}/dict-in"
-       --codec zstd --level 1 --threads 1
-       --set solid.block_mib=8
-       --set deduplication.enabled=false
-       --set dictionaries.enabled=true
-       --set dictionaries.training_effort=3
-       --set dictionaries.size_kib=256
-       --set optimization.analysis_depth=1
-       --no-verify --quiet)
-if(NOT LAST_OUTPUT MATCHES "out_of_memory" OR NOT LAST_OUTPUT MATCHES "dictionary training")
-  message(FATAL_ERROR "dictionary-training OOM did not report out_of_memory from dictionary training:\n${LAST_OUTPUT}")
-endif()
-if(EXISTS "${WORK}/dict-oom.pkra")
-  message(FATAL_ERROR "dictionary-training OOM left an archive behind")
-endif()
-no_temporary_files("${WORK}")
-
-# Dedicated Zopfli OOM case: control (store) must succeed with exit 0 under
-# ZOPFLI_CAP_MIB, while Zopfli encoding the same 1 MiB text block under the same
-# cap must unwind cleanly and fail with exact exit code 5.
-file(MAKE_DIRECTORY "${WORK}/zopfli-in")
-set(_zop_line "packer_zopfli_oom_guard_0123456789abcdef_match_window_entropy_symbol_tree_line\n")
-string(REPEAT "${_zop_line}" 1024 _zop_80k)
-string(REPEAT "${_zop_80k}" 13 _zop_1m)
-file(WRITE "${WORK}/zopfli-in/a.txt" "${_zop_1m}")
-capped(rc "0" ${ZOPFLI_CAP_MIB} "${PACKER}" create "${WORK}/zopfli-ctrl.pkra" "${WORK}/zopfli-in"
-       --codec store --threads 1
-       --set solid.block_mib=1
-       --set deduplication.enabled=false
-       --set dictionaries.enabled=false
-       --set optimization.analysis_depth=0
-       --no-verify --quiet)
-if(rc STREQUAL "77")
-  execute_process(COMMAND "${TOOL}" remove "${WORK}")
-  message(STATUS "PACKER_TEST_SKIP: ${SKIP_REASON}")
-  return()
-endif()
-no_temporary_files("${WORK}")
-capped(rc "5" ${ZOPFLI_CAP_MIB} "${PACKER}" create "${WORK}/zopfli-oom.pkra" "${WORK}/zopfli-in"
-       --codec zopfli --level 1 --threads 1
-       --set solid.block_mib=1
-       --set deduplication.enabled=false
-       --set dictionaries.enabled=false
-       --set optimization.analysis_depth=0
-       --no-verify --quiet)
-if(NOT LAST_OUTPUT MATCHES "out_of_memory" OR NOT LAST_OUTPUT MATCHES "zopfli")
-  message(FATAL_ERROR "zopfli OOM did not report out_of_memory from zopfli:\n${LAST_OUTPUT}")
-endif()
-if(EXISTS "${WORK}/zopfli-oom.pkra")
-  message(FATAL_ERROR "zopfli OOM left an archive behind")
-endif()
-no_temporary_files("${WORK}")
 run(0 "${TOOL}" remove "${WORK}")

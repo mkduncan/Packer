@@ -264,18 +264,17 @@ add_test(NAME full.Cli.AcceptanceMetadataRedactionPasswordAndPolicies
           "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli-acceptance" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/cli_acceptance.cmake")
 set_tests_properties(full.Cli.AcceptanceMetadataRedactionPasswordAndPolicies PROPERTIES LABELS full)
 set(_min_cap_mib 12)
-set(_dict_cap_mib 80)
-set(_zopfli_cap_mib 32)
+set(_dict_cap_mib 68)
+set(_zopfli_cap_mib 24)
 if(PACKER_SANITIZER STREQUAL "undefined")
   # UBSan check-location tables add ~4.6 MiB of writable .data pages at image load.
   set(_min_cap_mib 18)
-  set(_dict_cap_mib 86)
-  set(_zopfli_cap_mib 38)
+  set(_dict_cap_mib 74)
+  set(_zopfli_cap_mib 30)
 endif()
 add_test(NAME full.Cli.MemoryCapEndsWithADocumentedExitCode
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
-          "-DMIN_CAP_MIB=${_min_cap_mib}" "-DDICT_CAP_MIB=${_dict_cap_mib}"
-          "-DZOPFLI_CAP_MIB=${_zopfli_cap_mib}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/memory-cap"
+          "-DMIN_CAP_MIB=${_min_cap_mib}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/memory-cap"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/memory_cap.cmake")
 set_tests_properties(full.Cli.MemoryCapEndsWithADocumentedExitCode PROPERTIES LABELS full RUN_SERIAL TRUE SKIP_REGULAR_EXPRESSION "PACKER_TEST_SKIP:")
 if(PACKER_SANITIZER MATCHES "address|thread")
@@ -283,6 +282,18 @@ if(PACKER_SANITIZER MATCHES "address|thread")
   # the caps, and their own out-of-memory exit (1) cannot be told from Packer's;
   # the test runs in every other configuration.
   set_tests_properties(full.Cli.MemoryCapEndsWithADocumentedExitCode PROPERTIES DISABLED TRUE)
+endif()
+add_test(NAME full.Cli.MemoryCapDictAndZopfliExit5
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DDICT_CAP_MIB=${_dict_cap_mib}" "-DZOPFLI_CAP_MIB=${_zopfli_cap_mib}"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/memory-cap-oom-exact"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/memory_cap_oom_exact.cmake")
+set_tests_properties(full.Cli.MemoryCapDictAndZopfliExit5 PROPERTIES LABELS full RUN_SERIAL TRUE TIMEOUT 300 SKIP_REGULAR_EXPRESSION "PACKER_TEST_SKIP:")
+if(PACKER_SANITIZER MATCHES "address|thread")
+  # AddressSanitizer and ThreadSanitizer shadow memory and quarantine do not fit
+  # the caps, and their own out-of-memory exit (1) cannot be told from Packer's;
+  # the test runs in every other configuration.
+  set_tests_properties(full.Cli.MemoryCapDictAndZopfliExit5 PROPERTIES DISABLED TRUE)
 endif()
 add_test(NAME full.Cli.MemoryCapNestedTasksDoNotHang
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
