@@ -197,8 +197,7 @@ public:
             ++delta_left_to_codec;
             return std::nullopt;
         }
-        PACKER_TRY_ASSIGN(const DeltaEstimate est,
-                          delta_estimate(*data, fresh_bytes(*data, route), *base, cfg_));
+        const DeltaEstimate est = delta_estimate(*data, fresh_bytes(*data, route), *base, cfg_);
         const std::uint64_t cost =
             block_overhead({}, data->size(), est.with, data->size(), std::span(&base_stream, 1));
         std::set<const Lane*> open;
@@ -606,13 +605,12 @@ private:
                 return {};
             }
             L.dict = std::make_shared<const Bytes>(std::move(*r));
-            PACKER_TRY_ASSIGN(L.dict_cost, dictionary_cost(*L.dict, cfg_, L.hint));
+            L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint);
             L.dict_state = S::testing;
         }
         if (L.dict_state != S::testing)
             return {};
-        PACKER_TRY_ASSIGN(const std::uint64_t g, dictionary_gain(L.buf, *L.dict, cfg_, L.hint));
-        L.dict_gain += g;
+        L.dict_gain += dictionary_gain(L.buf, *L.dict, cfg_, L.hint);
         ++L.dict_tests;
         if (L.dict_gain >= L.dict_cost) {
             dictionary_notes.push_back(std::format(

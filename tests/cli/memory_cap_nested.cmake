@@ -77,7 +77,11 @@ endforeach()
 
 foreach(mib 160 128 96 64 48 40 36 24)
   set(_allowed "0;5")
-  if(mib LESS_EQUAL 36)
+  # Measurement run 50678264501 showed Linux 36 MiB finishes with exit 0 in
+  # 3/10 runs once optional optimizer trials skip OOM candidates (matching
+  # v0.2.4), while 24 MiB fails required allocations 10/10 with exact exit 5
+  # on both Linux and Windows.
+  if(mib LESS_EQUAL 24)
     set(_allowed "5")
   endif()
   capped(rc "${_allowed}" 60 ${mib}

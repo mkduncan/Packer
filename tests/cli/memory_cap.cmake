@@ -1,9 +1,11 @@
 cmake_minimum_required(VERSION 3.28)
 # Creation, extraction, and verification with the process's memory capped
-# (excessive resource allocation; D-0047): every run ends with exit code 0 or
-# exact exit code 5 on out-of-memory (never 1, a crash, or a hang), no run
-# leaves a temporary file, and what a run reports as written restores
-# bit-exactly.
+# (excessive resource allocation; D-0047): optional multi-codec/filter/estimate
+# and transform trials skip OOM candidates so creation can finish cleanly with
+# exit code 0, while required allocations (buffers, dictionary training,
+# forced single codec, extraction, and verification) end with exact exit code 5
+# (never 1, a crash, or a hang), no run leaves a temporary file, and what a run
+# reports as written restores bit-exactly.
 # -DPACKER=<packer> -DTOOL=<packer_testtool> -DWORK=<scratch directory>
 function(run expect)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
@@ -49,7 +51,7 @@ run(0 "${TOOL}" corpus "${WORK}/corpus" --tier fast)
 
 foreach(mib 200 80 40)
   set(_allowed "0;5")
-  if(mib EQUAL 40)
+  if(mib LESS_EQUAL 80)
     set(_allowed "5")
   endif()
   capped(rc "${_allowed}" ${mib} "${PACKER}" create "${WORK}/c${mib}.pkra" "${WORK}/corpus" --profile Maximum --quiet)
@@ -73,7 +75,7 @@ endif()
 run(0 "${PACKER}" create "${WORK}/m.pkra" "${WORK}/corpus" --profile Maximum --quiet)
 foreach(mib 60 25 ${MIN_CAP_MIB})
   set(_allowed "0;5")
-  if(mib EQUAL MIN_CAP_MIB)
+  if(mib LESS_EQUAL 25)
     set(_allowed "5")
   endif()
   capped(rc "${_allowed}" ${mib} "${PACKER}" extract "${WORK}/m.pkra" --output "${WORK}/xm${mib}" --links restore --quiet)
