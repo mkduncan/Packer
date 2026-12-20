@@ -70,7 +70,11 @@ jobs:
       - name: Build Packer CLI and test binaries
         run: |
           cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
-          cmake --build --preset linux-static-core --target packer_cli packer_unit_tests packer_testtool
+          if [ "${{ inputs.mode || 'sizes' }}" = "sizes" ]; then
+            cmake --build --preset linux-static-core --target packer_cli packer_testtool
+          else
+            cmake --build --preset linux-static-core --target packer_cli
+          fi
       - name: Build pinned external baseline CLIs (if not cached)
         if: (inputs.mode || 'sizes') == 'sizes'
         run: |
@@ -165,8 +169,9 @@ jobs:
         run: |
           mkdir -p stage-bin
           cp build/linux-static-core/src/packer stage-bin/packer
-          cp build/linux-static-core/tests/packer_unit_tests stage-bin/packer_unit_tests
-          cp build/linux-static-core/tests/packer_testtool stage-bin/packer_testtool
+          if [ -f build/linux-static-core/tests/packer_testtool ]; then
+            cp build/linux-static-core/tests/packer_testtool stage-bin/packer_testtool
+          fi
           if [ -d build/baselines ]; then cp -r build/baselines stage-bin/baselines; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -198,70 +203,15 @@ jobs:
           name: bench-tools-linux
           path: stage-bin
       - run: |
-          chmod +x stage-bin/packer stage-bin/packer_unit_tests stage-bin/packer_testtool stage-bin/baselines/*
+          chmod +x stage-bin/packer stage-bin/packer_testtool stage-bin/baselines/*
           if [ "${{ matrix.corpus }}" = "wav-cc0" ]; then
             sudo apt-get update && sudo apt-get install -y flac
           fi
-          mkdir -p build/linux-static-core/src build/linux-static-core/tests build/linux-static-core/_deps
-          cp stage-bin/packer build/linux-static-core/src/packer
-          cp stage-bin/packer_unit_tests build/linux-static-core/tests/packer_unit_tests
-          cp stage-bin/packer_testtool build/linux-static-core/tests/packer_testtool
-      - name: Unpack pinned source deps for scripted corpora
-        if: matrix.corpus == 'public-text' || matrix.corpus == 'sources' || matrix.corpus == 'mixed'
-        shell: python3 {0}
-        run: |
-          import hashlib, pathlib, re, shutil, subprocess, tarfile, urllib.request
-          dl = pathlib.Path('.deps/dl')
-          deps = pathlib.Path('build/linux-static-core/_deps')
-          deps.mkdir(parents=True, exist_ok=True)
-          txt = pathlib.Path('dependencies/manifest.cmake').read_text(encoding='utf-8')
-          want = {'zstd', 'xz', 'zlib', 'snappy', 'lzmasdk'}
-          for m in re.finditer(r'packer_dep\((.*?)\)', txt, re.S):
-              blk = m.group(1)
-              nm = re.search(r'\bNAME\s+(\S+)', blk).group(1)
-              if nm not in want:
-                  continue
-              ver = re.search(r'\bVERSION\s+(\S+)', blk).group(1)
-              url = re.search(r'\bURL\s+(\S+)', blk).group(1)
-              sha = re.search(r'\bSHA256\s+(\S+)', blk).group(1)
-              ext = '.7z' if nm == 'lzmasdk' else '.tar.gz'
-              arch = dl / f'{nm}-{ver}{ext}'
-              if not arch.is_file():
-                  alt = dl / f'{nm}-{ver}'
-                  if alt.is_file():
-                      arch = alt
-                  else:
-                      # If the cache holds the archive under another name (e.g. archive.tar), match by SHA-256.
-                      hit = next(
-                          (p for p in dl.iterdir() if p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == sha),
-                          None,
-                      ) if dl.is_dir() else None
-                      if hit is not None:
-                          arch = hit
-                      else:
-                          tmp_dl = pathlib.Path(f'/tmp/{nm}-{ver}{ext}')
-                          req = urllib.request.Request(url, headers={'User-Agent': 'Packer-CI'})
-                          with urllib.request.urlopen(req) as resp, tmp_dl.open('wb') as out:
-                              shutil.copyfileobj(resp, out)
-                          arch = tmp_dl
-              got = hashlib.sha256(arch.read_bytes()).hexdigest()
-              assert got == sha, f'sha mismatch for {arch}: {got} != {sha}'
-              dst = deps / f'{nm}-src'
-              shutil.rmtree(dst, ignore_errors=True)
-              if ext == '.7z':
-                  subprocess.check_call(['stage-bin/baselines/7zz', 'x', str(arch), f'-o{dst}', '-y', '-bso0', '-bsp0'])
-              else:
-                  tmp = pathlib.Path(f'/tmp/unpack-{nm}')
-                  shutil.rmtree(tmp, ignore_errors=True)
-                  tmp.mkdir(parents=True)
-                  with tarfile.open(arch, 'r:*') as tf:
-                      tf.extractall(tmp)
-                  items = list(tmp.iterdir())
-                  shutil.move(str(items[0] if len(items) == 1 and items[0].is_dir() else tmp), str(dst))
       - name: Materialize corpus ${{ matrix.corpus }}
         run: |
-          python3 scripts/bench-corpus.py --build build/linux-static-core --out /tmp/corpora \
-            --external-manifest scripts/bench-corpora.json --cache .bench-cache --only "${{ matrix.corpus }}"
+          python3 scripts/bench-corpus.py --out /tmp/corpora \
+            --external-manifest scripts/bench-corpora.json --cache .bench-cache \
+            --deps-cache .deps/dl --sevenzip stage-bin/baselines/7zz --only "${{ matrix.corpus }}"
       - name: Run benchmark for ${{ matrix.corpus }}
         run: |
           python3 scripts/bench-baselines.py \
@@ -301,7 +251,8 @@ jobs:
       - name: Merge results and emit deterministic size table
         run: |
           set -euo pipefail
-          python3 scripts/bench-baselines.py --merge bench-parts/bench-*.json --out bench-ci.json
+          python3 scripts/bench-baselines.py --self-test
+          python3 scripts/bench-baselines.py --merge bench-parts/bench-*.json --commit "${{ github.sha }}" --out bench-ci.json
           python3 scripts/bench-baselines.py --emit-sizes bench-ci.json --out bench-sizes.md
           python3 scripts/bench-baselines.py --emit-readme bench-ci.json --out bench-readme.md
           sha256sum bench-sizes.md | tee bench-sizes.md.sha256
@@ -352,7 +303,7 @@ jobs:
             exit 1
           fi
           echo "Using baseline tag: $tag"
-          chmod +x stage-bin/packer stage-bin/packer_unit_tests stage-bin/packer_testtool
+          chmod +x stage-bin/packer
           mkdir -p /tmp/base-dl /tmp/base-bin
           gh release download "$tag" --pattern 'packer-*-linux-x64.tar.gz' -D /tmp/base-dl
           tar -xzf /tmp/base-dl/*.tar.gz -C /tmp/base-bin
@@ -361,18 +312,15 @@ jobs:
       - name: Build requested corpora and run interleaved compare
         run: |
           set -euo pipefail
-          sudo apt-get update && sudo apt-get install -y flac ninja-build cmake g++-14
-          mkdir -p build/linux-static-core/src build/linux-static-core/tests
-          cp stage-bin/packer build/linux-static-core/src/packer
-          cp stage-bin/packer_unit_tests build/linux-static-core/tests/packer_unit_tests
-          cp stage-bin/packer_testtool build/linux-static-core/tests/packer_testtool
-          cmake --preset linux-static-core -DPACKER_BUILD_TESTS=OFF -DPACKER_BUILD_GUI=OFF -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 >/dev/null
+          sudo apt-get update && sudo apt-get install -y flac 7zip
           corpora="${{ inputs.corpora || 'silesia sources mixed docs-office' }}"
           profiles="${{ inputs.profiles || 'Balanced Maximum' }}"
-          python3 scripts/bench-corpus.py --build build/linux-static-core --out /tmp/corpora \
-            --external-manifest scripts/bench-corpora.json --cache .bench-cache --only $corpora
+          python3 scripts/bench-corpus.py --out /tmp/corpora \
+            --external-manifest scripts/bench-corpora.json --cache .bench-cache \
+            --deps-cache .deps/dl --only $corpora
           python3 scripts/bench-baselines.py \
             --corpora /tmp/corpora --work /tmp/bench-work --out compare-linux.json \
+            --commit "${{ github.sha }}" \
             --only $corpora --profiles $profiles \
             --tools packer packer-baseline --strict \
             --repeat "${{ inputs.repeat || '5' }}" --threads 4 \
@@ -397,28 +345,39 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - name: Build current packer.exe and download baseline ${{ inputs.baseline_tag }}
+      - name: Build current packer.exe and download baseline release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          BASELINE_TAG: ${{ inputs.baseline_tag }}
         run: |
+          $tag = $env:BASELINE_TAG
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            $tag = (gh release list --limit 10 --json tagName,isDraft,isPrerelease | python -c "import json, os, sys; cur=os.environ.get('GITHUB_REF_NAME',''); tags=[r['tagName'] for r in json.load(sys.stdin) if not r['isDraft'] and not r['isPrerelease'] and r['tagName'] != cur]; print(tags[0] if tags else '')").Trim()
+          }
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            Write-Error "No previous release tag found for compare-windows"
+            exit 1
+          }
+          Write-Host "Using baseline tag: $tag"
           & cmd /c "scripts\msvc-env.cmd cmake --preset win-release -DPACKER_BUILD_GUI=OFF -DPACKER_BUILD_TESTS=OFF"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_cli"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path D:\bench-bin | Out-Null
           Copy-Item build\win-release\src\packer.exe D:\bench-bin\packer-cur.exe
-          gh release download "${{ inputs.baseline_tag }}" --pattern 'packer-*-windows-x64.zip' -D D:\bench-bin\dl
+          gh release download $tag --pattern 'packer-*-windows-x64.zip' -D D:\bench-bin\dl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Expand-Archive (Get-ChildItem D:\bench-bin\dl\*.zip)[0].FullName -DestinationPath D:\bench-bin\base
           Copy-Item (Get-ChildItem -Recurse D:\bench-bin\base -Filter packer.exe)[0].FullName D:\bench-bin\packer-base.exe
       - name: Build corpora and run interleaved Windows compare
         shell: pwsh
         run: |
-          $corpora = "${{ inputs.corpora }}".Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
-          $profiles = "${{ inputs.profiles }}".Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
-          python scripts/bench-corpus.py --build build/win-release --out D:\bench-corpora --external-manifest scripts/bench-corpora.json --cache D:\bench-cache --only @corpora
+          $corpora = "${{ inputs.corpora || 'silesia sources mixed docs-office' }}".Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
+          $profiles = "${{ inputs.profiles || 'Balanced Maximum' }}".Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
+          python scripts/bench-corpus.py --out D:\bench-corpora --external-manifest scripts/bench-corpora.json --cache D:\bench-cache --deps-cache .deps/dl --only @corpora
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/bench-baselines.py --corpora D:\bench-corpora --work D:\bench-work --out compare-windows.json --only @corpora --profiles @profiles --tools packer packer-baseline --strict --repeat "${{ inputs.repeat || '5' }}" --threads 4 --packer D:\bench-bin\packer-cur.exe --packer-baseline D:\bench-bin\packer-base.exe | Tee-Object -FilePath compare-windows.txt
+          python scripts/bench-baselines.py --corpora D:\bench-corpora --work D:\bench-work --out compare-windows.json --commit "${{ github.sha }}" --only @corpora --profiles @profiles --tools packer packer-baseline --strict --repeat "${{ inputs.repeat || '5' }}" --threads 4 --packer D:\bench-bin\packer-cur.exe --packer-baseline D:\bench-bin\packer-base.exe | Tee-Object -FilePath compare-windows.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

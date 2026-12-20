@@ -58,6 +58,16 @@ jobs:
         run: |
           python scripts/count-nolint.py --self-test src
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test pinned benchmark corpus manifest and mismatch gate
+        shell: pwsh
+        run: |
+          python scripts/bench-corpus.py --self-test --external-manifest scripts/bench-corpora.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test benchmark renderer determinism and README drift gate
+        shell: pwsh
+        run: |
+          python scripts/bench-baselines.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows:
     runs-on: windows-2025

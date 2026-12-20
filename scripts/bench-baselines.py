@@ -13,11 +13,14 @@ Modes:
     python scripts/bench-baselines.py --emit-sizes <merged.json> [--out <sizes.md>]
   Emit full report or README CI tables (no absolute times in README tables):
     python scripts/bench-baselines.py --report <merged.json>
-    python scripts/bench-baselines.py --emit-readme <merged.json> [--out <snippet.md>] [--update-readme README.md]
+    python scripts/bench-baselines.py --emit-readme <merged.json> [--out <snippet.md>] [--update-readme README.md | --check-readme README.md]
+  Self-test deterministic renderers and README drift gate:
+    python scripts/bench-baselines.py --self-test
 """
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
 import json
 import os
@@ -227,7 +230,20 @@ def packer_libraries(packer: str) -> list[str]:
     return sorted(libs.values(), key=str.lower)
 
 
-def environment(tools: dict[str, str | None]) -> dict:
+def git_head_sha() -> str:
+    if not (ROOT / ".git").exists():
+        return ""
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=15,
+        )
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def environment(tools: dict[str, str | None], commit: str | None = None) -> dict:
     cpu, mem = get_host_info()
     vcmds = {
         "packer": [tools["packer"], "version"] if tools["packer"] else None,
@@ -245,6 +261,7 @@ def environment(tools: dict[str, str | None]) -> dict:
     }
     versions = {k: tool_version(c) for k, c in vcmds.items() if c}
     return {
+        "commit": commit or os.environ.get("GITHUB_SHA") or git_head_sha(),
         "cpu": cpu,
         "logical_processors": os.cpu_count(),
         "memory_bytes": mem,
@@ -572,10 +589,12 @@ def render_sizes_md(res: dict) -> str:
 
 def render_readme_md(res: dict) -> str:
     """README CI benchmark summary (size tables + deflate share; no absolute hosted-runner times)."""
+    commit = (res.get("environment", {}).get("commit") or "").strip()
+    commit_clause = f", commit `{commit[:7]}`" if commit else ""
     lines = [
         "### Reproducible CI Size & Deflate-Reconstruction Tables",
         "",
-        "Generated from committed CI benchmark results (`docs/reports/bench-ci.json`, produced by `.github/workflows/bench.yml` on `ubuntu-24.04`, `--deterministic --no-verify --no-security`; every extracted file verified by SHA-256). No absolute wall-clock times from hosted runners are quoted here.",
+        f"Generated from committed CI benchmark results (`docs/reports/bench-ci.json`{commit_clause}, produced by `.github/workflows/bench.yml` on `ubuntu-24.04`, `--deterministic --no-verify --no-security`; every extracted file verified by SHA-256). No absolute wall-clock times from hosted runners are quoted here.",
         "",
         "| Corpus | Files | Raw Size | `packer Maximum` | Best External Baseline | Size vs. Best | `deflate-rebuild` Share |",
         "|---|---:|---:|---:|---:|---:|---:|",
@@ -624,17 +643,151 @@ def render_readme_md(res: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def merge_files(paths: list[str]) -> dict:
+def merge_files(paths: list[str], commit: str | None = None) -> dict:
     merged: dict = {"environment": {}, "repeat": 1, "corpora": {}, "results": []}
     for p in sorted(paths):
         doc = json.loads(Path(p).read_text(encoding="utf-8"))
         if not merged["environment"] and doc.get("environment"):
-            merged["environment"] = doc["environment"]
+            merged["environment"] = dict(doc["environment"])
         merged["repeat"] = max(merged["repeat"], doc.get("repeat", 1))
         merged["corpora"].update(doc.get("corpora", {}))
         merged["results"].extend(doc.get("results", []))
+    if commit:
+        merged["environment"]["commit"] = commit
     merged["results"].sort(key=lambda r: (r["corpus"], r.get("size", 1 << 62), r["tool"], r["setting"]))
     return merged
+
+
+def check_readme_drift(json_path: Path, readme_path: Path) -> list[str]:
+    if not json_path.is_file():
+        return [f"benchmark JSON not found: {json_path}"]
+    if not readme_path.is_file():
+        return [f"README file not found: {readme_path}"]
+    res = json.loads(json_path.read_text(encoding="utf-8"))
+    expected = render_readme_md(res)
+    txt = readme_path.read_text(encoding="utf-8")
+    start, end = "<!-- BENCH-CI-START -->", "<!-- BENCH-CI-END -->"
+    if start not in txt or end not in txt:
+        return [f"missing {start}/{end} markers in {readme_path}"]
+    i = txt.index(start) + len(start)
+    j = txt.index(end)
+    if j < i:
+        return [f"misordered {start}/{end} markers in {readme_path}"]
+    actual = txt[i + 1 : j] if txt[i : i + 1] == "\n" else txt[i:j]
+    if actual != expected:
+        diff = list(
+            difflib.unified_diff(
+                expected.splitlines(keepends=True),
+                actual.splitlines(keepends=True),
+                fromfile=f"{json_path} (generated)",
+                tofile=f"{readme_path} (actual)",
+            )
+        )
+        return [f"README CI benchmark tables drifted from {json_path}:\n" + "".join(diff)]
+    return []
+
+
+def self_test() -> int:
+    def make_doc(date: str, cpu: str, cs: float, xs: float) -> dict:
+        return {
+            "environment": {
+                "commit": "0123456789abcdef0123456789abcdef01234567",
+                "cpu": cpu,
+                "date": date,
+                "versions": {"packer": "Packer 0.2.4", "xz": "xz 5.8.4"},
+            },
+            "repeat": 1,
+            "corpora": {
+                "tiny": {
+                    "files": 2,
+                    "bytes": 1000,
+                    "license": "MIT",
+                    "pinned_sha256": "a" * 64,
+                    "deflate_share": {
+                        "deflate_bytes_total": 100,
+                        "deflate_bytes_rebuilt": 75,
+                        "deflate_streams_total": 4,
+                        "deflate_streams_rebuilt": 3,
+                    },
+                }
+            },
+            "results": [
+                {
+                    "corpus": "tiny",
+                    "tool": "packer",
+                    "setting": "Maximum",
+                    "size": 400,
+                    "bit_exact": True,
+                    "compress_s": {"median": cs},
+                    "extract_s": {"median": xs},
+                },
+                {
+                    "corpus": "tiny",
+                    "tool": "xz",
+                    "setting": "tar | xz -9 -T4",
+                    "size": 450,
+                    "bit_exact": True,
+                    "compress_s": {"median": cs * 2},
+                    "extract_s": {"median": xs * 2},
+                },
+            ],
+        }
+
+    d1 = make_doc("2026-12-19T00:00:00Z", "CPU-A", 1.23, 0.45)
+    d2 = make_doc("2026-12-20T12:34:56Z", "CPU-B", 9.87, 3.21)
+    if render_sizes_md(d1) != render_sizes_md(d2):
+        print("SELF-TEST FAIL: render_sizes_md depends on date/cpu/timing", file=sys.stderr)
+        return 1
+    if render_readme_md(d1) != render_readme_md(d2):
+        print("SELF-TEST FAIL: render_readme_md depends on date/cpu/timing", file=sys.stderr)
+        return 1
+    if "commit `0123456`" not in render_readme_md(d1):
+        print("SELF-TEST FAIL: render_readme_md missing commit label", file=sys.stderr)
+        return 1
+
+    with tempfile.TemporaryDirectory(prefix="packer-bench-selftest-") as td:
+        base = Path(td)
+        jp = base / "bench-ci.json"
+        rp = base / "README.md"
+        jp.write_text(json.dumps(d1, indent=1) + "\n", encoding="utf-8", newline="\n")
+        md = render_readme_md(d1)
+        rp.write_text(
+            "# Header\n\n<!-- BENCH-CI-START -->\n" + md + "<!-- BENCH-CI-END -->\n",
+            encoding="utf-8", newline="\n",
+        )
+        # 1. Exact match passes.
+        errs = check_readme_drift(jp, rp)
+        if errs:
+            print(f"SELF-TEST FAIL: matching README rejected: {errs}", file=sys.stderr)
+            return 1
+        # 2. Byte count edit fails.
+        rp_num = base / "README-num.md"
+        rp_num.write_text(rp.read_text(encoding="utf-8").replace("400 B", "401 B"), encoding="utf-8", newline="\n")
+        if not check_readme_drift(jp, rp_num):
+            print("SELF-TEST FAIL: perturbed byte count was not detected", file=sys.stderr)
+            return 1
+        # 3. Prose edit inside block fails.
+        rp_prose = base / "README-prose.md"
+        rp_prose.write_text(
+            rp.read_text(encoding="utf-8").replace("No absolute wall-clock times", "Some absolute wall-clock times"),
+            encoding="utf-8", newline="\n",
+        )
+        if not check_readme_drift(jp, rp_prose):
+            print("SELF-TEST FAIL: perturbed prose was not detected", file=sys.stderr)
+            return 1
+        # 4. Missing end marker fails.
+        rp_nomark = base / "README-nomark.md"
+        rp_nomark.write_text(rp.read_text(encoding="utf-8").replace("<!-- BENCH-CI-END -->", ""), encoding="utf-8", newline="\n")
+        if not check_readme_drift(jp, rp_nomark):
+            print("SELF-TEST FAIL: missing end marker was not detected", file=sys.stderr)
+            return 1
+        # 5. Missing JSON file fails.
+        if not check_readme_drift(base / "does-not-exist.json", rp):
+            print("SELF-TEST FAIL: missing JSON file was not detected", file=sys.stderr)
+            return 1
+
+    print("bench-baselines self-test PASSED (6 cases).")
+    return 0
 
 
 def print_compare_ratios(res: dict) -> None:
@@ -676,9 +829,12 @@ def print_compare_ratios(res: dict) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--merge", nargs="+", help="merge per-corpus JSON files into --out")
+    ap.add_argument("--commit", help="explicit git commit SHA recorded in merged/run environment")
     ap.add_argument("--emit-sizes", help="emit deterministic size table from merged JSON")
     ap.add_argument("--emit-readme", help="emit README summary snippet from merged JSON")
     ap.add_argument("--update-readme", help="replace <!-- BENCH-CI-START/END --> block in this file")
+    ap.add_argument("--check-readme", help="fail with unified diff if <!-- BENCH-CI-START/END --> block drifted from --emit-readme JSON")
+    ap.add_argument("--self-test", action="store_true", help="verify deterministic renderers and README drift gate")
     ap.add_argument("--report", help="print full markdown report (including baseline ratios) from JSON")
     ap.add_argument("--corpora", help="directory written by bench-corpus.py")
     ap.add_argument("--work", help="scratch directory for archives and extractions")
@@ -694,8 +850,13 @@ def main() -> None:
         ap.add_argument(f"--{name}")
     a = ap.parse_args()
 
+    if a.self_test:
+        rc = self_test()
+        if rc != 0 or not (a.merge or a.emit_sizes or a.emit_readme or a.report or a.corpora):
+            sys.exit(rc)
+
     if a.merge:
-        merged = merge_files(a.merge)
+        merged = merge_files(a.merge, commit=a.commit)
         txt = json.dumps(merged, indent=1) + "\n"
         if a.out:
             Path(a.out).write_text(txt, encoding="utf-8", newline="\n")
@@ -710,6 +871,14 @@ def main() -> None:
             sys.stdout.write(md)
         return
     if a.emit_readme:
+        if a.check_readme:
+            errs = check_readme_drift(Path(a.emit_readme), Path(a.check_readme))
+            if errs:
+                for e in errs:
+                    print(e, file=sys.stderr)
+                sys.exit(1)
+            print(f"README CI benchmark tables match {a.emit_readme} (PASS).")
+            return
         md = render_readme_md(json.loads(Path(a.emit_readme).read_text(encoding="utf-8")))
         if a.update_readme:
             rp = Path(a.update_readme)
@@ -738,7 +907,7 @@ def main() -> None:
     corpora = Path(a.corpora)
     work = Path(a.work)
     work.mkdir(parents=True, exist_ok=True)
-    results = {"environment": environment(tools), "repeat": a.repeat, "corpora": {}, "results": []}
+    results = {"environment": environment(tools, commit=a.commit), "repeat": a.repeat, "corpora": {}, "results": []}
     names = a.only or sorted(p.name for p in corpora.iterdir() if (p / "manifest.json").is_file())
     cands = build_candidates(tools, a.profiles, a.threads)
 
