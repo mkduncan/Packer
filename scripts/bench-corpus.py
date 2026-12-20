@@ -12,6 +12,7 @@ Each corpus is <out>/<name>/data/ with <out>/<name>/manifest.json beside it.
 from __future__ import annotations
 
 import argparse
+import copy
 import gzip
 import hashlib
 import io
@@ -440,11 +441,49 @@ def write_manifest(corpus: Path, meta: dict, verify_tree: bool = True) -> tuple[
     return len(files), sum(x["size"] for x in files), tree_sha256
 
 
+def validate_manifest_hashes(manifest: dict) -> list[str]:
+    """Recursively verify every SHA-256 field in the manifest is 64 lowercase hex chars (non-zero)."""
+    errors: list[str] = []
+
+    def check_hex(path: str, val: object) -> None:
+        if not isinstance(val, str) or not HEX64_RE.fullmatch(val) or set(val) == {"0"}:
+            errors.append(f"{path} has invalid sha256: {val!r}")
+
+    def walk(obj: object, path: str) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                child = f"{path}.{k}" if path else k
+                if k in ("sha256", "expected_tree_sha256"):
+                    check_hex(child, v)
+                elif k in ("unpacked_sha256", "repo_files") and isinstance(v, dict):
+                    for fn, h in v.items():
+                        check_hex(f"{child}[{fn!r}]", h)
+                else:
+                    walk(v, child)
+        elif isinstance(obj, list):
+            for idx, item in enumerate(obj):
+                walk(item, f"{path}[{idx}]")
+
+    walk(manifest, "")
+    return errors
+
+
 def self_test(manifest_path: Path) -> int:
     if not manifest_path.is_file():
         print(f"SELF-TEST FAIL: manifest not found: {manifest_path}", file=sys.stderr)
         return 1
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    hash_errs = validate_manifest_hashes(manifest)
+    if hash_errs:
+        print(f"SELF-TEST FAIL: invalid hashes in {manifest_path}: {hash_errs}", file=sys.stderr)
+        return 1
+    # Negative self-test: a truncated 63-char sha256 inside a nested files[] entry must be caught.
+    bad_manifest = copy.deepcopy(manifest)
+    orig_h = bad_manifest["corpora"]["docs-office"]["files"][0]["sha256"]
+    bad_manifest["corpora"]["docs-office"]["files"][0]["sha256"] = orig_h[:-1]
+    if not validate_manifest_hashes(bad_manifest):
+        print("SELF-TEST FAIL: validate_manifest_hashes accepted a 63-char sha256", file=sys.stderr)
+        return 1
     archives = manifest.get("archives", {})
     corpora = manifest.get("corpora", {})
 
@@ -526,7 +565,7 @@ def self_test(manifest_path: Path) -> int:
 
     print(
         f"bench-corpus self-test PASSED "
-        f"({len(EXPECTED_CORPORA)} corpora, {len(repo_files)} repo fixtures, gzip OS=3, 7z magic, mismatch gate)."
+        f"({len(EXPECTED_CORPORA)} corpora, {len(repo_files)} repo fixtures, recursive sha256 gate, gzip OS=3, 7z magic, mismatch gate)."
     )
     return 0
 
