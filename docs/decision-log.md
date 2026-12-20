@@ -4471,3 +4471,47 @@ decision gets a new entry that supersedes the old one.
     workarounds to `src/codecs/bsc.cpp` or `libbsc`; keep `win-coverage` in
     `.github/workflows/ci.yml` as the continuous regression guard for Debug
     clang-cl `full.RoundTrip.Codec.bsc`.
+
+<a id="d-0091"></a>
+## D-0091 Diff-based DEFLATE reconstruction evaluated by measurement — no Rust (2026-12-20)
+
+- **Question:** should Packer add a diff-based DEFLATE reconstructor (such as
+  `preflate-rs`) to recover the DEFLATE bytes missed by `deflate-rebuild` v2
+  in `fidelity = bytes` mode?
+- **Measurement (`main` commit `44f8f54`, `bench.yml` `mode=sizes` runs
+  `50580383806` and `50587427488`, byte-identical across all 9 pinned corpora):**
+  - Total across all 9 corpora: `11,455,652 / 18,636,087` bytes reconstructed
+    (**61.47%**), `3,788 / 4,234` streams; **missed `7,180,435` bytes
+    (38.53%), `446` streams**.
+  - Per corpus with DEFLATE streams:
+    - `docs-office`: `3,850,870 / 10,274,594` B (`37.48%`, missed
+      `6,423,724` B = **89.46%** of all missed DEFLATE bytes, `404` streams);
+    - `sources`: `996,809 / 1,432,449` B (`69.59%`, missed `435,640` B,
+      `9` streams);
+    - `silesia`: `3,303,408 / 3,582,271` B (`92.22%`, missed `278,863` B,
+      `23` streams);
+    - `mixed`: `3,304,565 / 3,325,669` B (`99.37%`, missed `21,104` B,
+      `5` streams);
+    - `public-text`: `0 / 21,104` B (`0.00%`, missed `21,104` B, `5` streams);
+    - `binaries`, `enwik8`, `logs`, `wav-cc0`: `0 / 0`.
+  - On `docs-office`, `precomp+7z` stores `9,477,921` B versus
+    `packer Maximum` at `13,686,241` B (`-4,208,320` B), reflecting both missed
+    PDF/Office DEFLATE streams and unsplit OLE/embedded-media payloads (`L-018`).
+- **What a diff-based method would recover:** at most the `7,180,435` missed
+  DEFLATE bytes across all 9 corpora (less ~1–5% correction-stream overhead,
+  after solid recompression). Almost all of that gap (`6.42 MiB`, `89.46%`)
+  sits in `docs-office`; `mixed` (`99.37%`) and `silesia` (`92.22%`) are
+  already above `92%`.
+- **What it would cost:**
+  1. Permanently adding a Rust toolchain (`rustc`/`cargo`) to Packer's C++23
+     build, sanitizer, coverage, musl `-static-pie`, fuzzing, SBOM, and
+     offline-vendoring matrix, overturning `D-0006`.
+  2. Pinning a Rust crate version (and its internal predictor and diff
+     bitstream format) **forever** to guarantee bit-exact decoding of every
+     archive written with it.
+  3. The alternative C++ `preflate` codebase remains unmaintained since 2018
+     and unfuzzed (`D-0030`).
+- **Decision:** Do **not** add Rust or `preflate-rs` (`D-0006` and `D-0030`
+  stand). Address `docs-office` in pure C++ instead through OLE compound-file
+  splitting and embedded JPEG/PNG/WAV extraction (`container-split`, no format
+  change) and expanded pure-C++ DEFLATE reach.
