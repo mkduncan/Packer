@@ -43,8 +43,8 @@ jobs:
           PACKER = BUILD / "src" / "packer"
           TOOL = BUILD / "tests" / "packer_testtool"
           WORK = BUILD / "tests" / "verify-item2-work"
-          DICT_CAP = "76"
-          ZOPFLI_CAP = "28"
+          DICT_CAP = "68"
+          ZOPFLI_CAP = "8"
           CFG = ["cmake", "--preset", PRESET, "-DCMAKE_C_COMPILER=clang-19",
                  "-DCMAKE_CXX_COMPILER=clang++-19", "-DPACKER_BUILD_GUI=OFF"]
           BLD = ["cmake", "--build", "--preset", PRESET, "--target", "packer_cli", "packer_testtool"]

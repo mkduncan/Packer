@@ -6,7 +6,9 @@ cmake_minimum_required(VERSION 3.28)
 # with the expected out_of_memory diagnostic, no archive written, and no
 # temporary file left behind.
 # -DPACKER=<packer> -DTOOL=<packer_testtool> -DWORK=<scratch directory>
-# Optional: -DDICT_CAP_MIB=<MiB> (default 76) -DZOPFLI_CAP_MIB=<MiB> (default 28)
+# Optional: -DDICT_CAP_MIB=<MiB> -DZOPFLI_CAP_MIB=<MiB>
+# (defaults: 76/28 MiB on Windows Job Objects; 68/8 MiB on POSIX where testtool
+# memcap offsets RLIMIT_AS by img + 24 MiB)
 function(capped var allowed mib)
   execute_process(COMMAND "${TOOL}" memcap ${mib} ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
   string(LENGTH "${err}" n)
@@ -36,10 +38,18 @@ function(no_temporary_files dir)
 endfunction()
 
 if(NOT DEFINED DICT_CAP_MIB)
-  set(DICT_CAP_MIB 76)
+  if(WIN32)
+    set(DICT_CAP_MIB 76)
+  else()
+    set(DICT_CAP_MIB 68)
+  endif()
 endif()
 if(NOT DEFINED ZOPFLI_CAP_MIB)
-  set(ZOPFLI_CAP_MIB 28)
+  if(WIN32)
+    set(ZOPFLI_CAP_MIB 28)
+  else()
+    set(ZOPFLI_CAP_MIB 8)
+  endif()
 endif()
 
 execute_process(COMMAND "${TOOL}" remove "${WORK}")
