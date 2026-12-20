@@ -264,13 +264,18 @@ add_test(NAME full.Cli.AcceptanceMetadataRedactionPasswordAndPolicies
           "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli-acceptance" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/cli_acceptance.cmake")
 set_tests_properties(full.Cli.AcceptanceMetadataRedactionPasswordAndPolicies PROPERTIES LABELS full)
 set(_min_cap_mib 12)
-set(_dict_cap_mib 68)
-set(_zopfli_cap_mib 24)
+set(_dict_cap_mib 76)
+set(_zopfli_cap_mib 28)
 if(PACKER_SANITIZER STREQUAL "undefined")
   # UBSan check-location tables add ~4.6 MiB of writable .data pages at image load.
   set(_min_cap_mib 18)
-  set(_dict_cap_mib 74)
-  set(_zopfli_cap_mib 30)
+  set(_dict_cap_mib 84)
+  set(_zopfli_cap_mib 34)
+elseif(PACKER_COVERAGE)
+  # LLVM coverage counters and Debug CRT raise dict-ctrl's floor from 48 MiB
+  # on win-release to 64 MiB and shift the COVER OOM window upward.
+  set(_dict_cap_mib 84)
+  set(_zopfli_cap_mib 34)
 endif()
 add_test(NAME full.Cli.MemoryCapEndsWithADocumentedExitCode
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"

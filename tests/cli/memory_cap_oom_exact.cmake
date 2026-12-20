@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.28)
 # with the expected out_of_memory diagnostic, no archive written, and no
 # temporary file left behind.
 # -DPACKER=<packer> -DTOOL=<packer_testtool> -DWORK=<scratch directory>
-# Optional: -DDICT_CAP_MIB=<MiB> (default 68) -DZOPFLI_CAP_MIB=<MiB> (default 24)
+# Optional: -DDICT_CAP_MIB=<MiB> (default 76) -DZOPFLI_CAP_MIB=<MiB> (default 28)
 function(capped var allowed mib)
   execute_process(COMMAND "${TOOL}" memcap ${mib} ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
   string(LENGTH "${err}" n)
@@ -36,10 +36,10 @@ function(no_temporary_files dir)
 endfunction()
 
 if(NOT DEFINED DICT_CAP_MIB)
-  set(DICT_CAP_MIB 68)
+  set(DICT_CAP_MIB 76)
 endif()
 if(NOT DEFINED ZOPFLI_CAP_MIB)
-  set(ZOPFLI_CAP_MIB 24)
+  set(ZOPFLI_CAP_MIB 28)
 endif()
 
 execute_process(COMMAND "${TOOL}" remove "${WORK}")
@@ -57,6 +57,7 @@ file(WRITE "${WORK}/dict-in/b.txt" "${_dict_8m}_b\n")
 capped(rc "0" ${DICT_CAP_MIB} "${PACKER}" create "${WORK}/dict-ctrl.pkra" "${WORK}/dict-in"
        --codec zstd --level 1 --threads 1
        --set solid.block_mib=8
+       --set codecs.zstd.window_log=18
        --set deduplication.enabled=false
        --set dictionaries.enabled=false
        --set optimization.analysis_depth=1
@@ -70,6 +71,7 @@ no_temporary_files("${WORK}")
 capped(rc "5" ${DICT_CAP_MIB} "${PACKER}" create "${WORK}/dict-oom.pkra" "${WORK}/dict-in"
        --codec zstd --level 1 --threads 1
        --set solid.block_mib=8
+       --set codecs.zstd.window_log=18
        --set deduplication.enabled=false
        --set dictionaries.enabled=true
        --set dictionaries.training_effort=3
