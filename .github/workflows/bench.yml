@@ -144,11 +144,16 @@ jobs:
               with tarfile.open(p, "r:gz") as tf:
                   tf.extractall(out)
               src = next(out.iterdir())
+              # precomp-cpp 0.4.7 unconditionally overwrites CMAKE_C_FLAGS in CMakeLists.txt,
+              # so patch the missing <assert.h> include directly for GCC 14.
+              re_hdr = src / "contrib" / "liblzma" / "rangecoder" / "range_encoder.h"
+              re_txt = re_hdr.read_text(encoding="utf-8")
+              if "#include <assert.h>" not in re_txt:
+                  re_hdr.write_text("#include <assert.h>\n" + re_txt, encoding="utf-8")
               subprocess.check_call([
                   "cmake", "-S", str(src), "-B", "/tmp/precomp-build", "-G", "Ninja",
                   "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
                   "-DCMAKE_C_COMPILER=gcc-14", "-DCMAKE_CXX_COMPILER=g++-14",
-                  "-DCMAKE_C_FLAGS=-include assert.h",
               ])
               subprocess.check_call(["cmake", "--build", "/tmp/precomp-build"])
               bin_p = next(q for q in pathlib.Path("/tmp/precomp-build").rglob("precomp") if q.is_file() and os.access(q, os.X_OK))
@@ -205,7 +210,7 @@ jobs:
         if: matrix.corpus == 'public-text' || matrix.corpus == 'sources' || matrix.corpus == 'mixed'
         shell: python3 {0}
         run: |
-          import hashlib, pathlib, re, shutil, subprocess, tarfile
+          import hashlib, pathlib, re, shutil, subprocess, tarfile, urllib.request
           dl = pathlib.Path('.deps/dl')
           deps = pathlib.Path('build/linux-static-core/_deps')
           deps.mkdir(parents=True, exist_ok=True)
@@ -217,11 +222,30 @@ jobs:
               if nm not in want:
                   continue
               ver = re.search(r'\bVERSION\s+(\S+)', blk).group(1)
+              url = re.search(r'\bURL\s+(\S+)', blk).group(1)
               sha = re.search(r'\bSHA256\s+(\S+)', blk).group(1)
               ext = '.7z' if nm == 'lzmasdk' else '.tar.gz'
               arch = dl / f'{nm}-{ver}{ext}'
-              assert arch.is_file(), f'missing {arch}'
-              assert hashlib.sha256(arch.read_bytes()).hexdigest() == sha, f'sha mismatch for {arch}'
+              if not arch.is_file():
+                  alt = dl / f'{nm}-{ver}'
+                  if alt.is_file():
+                      arch = alt
+                  else:
+                      # If the cache holds the archive under another name (e.g. archive.tar), match by SHA-256.
+                      hit = next(
+                          (p for p in dl.iterdir() if p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == sha),
+                          None,
+                      ) if dl.is_dir() else None
+                      if hit is not None:
+                          arch = hit
+                      else:
+                          tmp_dl = pathlib.Path(f'/tmp/{nm}-{ver}{ext}')
+                          req = urllib.request.Request(url, headers={'User-Agent': 'Packer-CI'})
+                          with urllib.request.urlopen(req) as resp, tmp_dl.open('wb') as out:
+                              shutil.copyfileobj(resp, out)
+                          arch = tmp_dl
+              got = hashlib.sha256(arch.read_bytes()).hexdigest()
+              assert got == sha, f'sha mismatch for {arch}: {got} != {sha}'
               dst = deps / f'{nm}-src'
               shutil.rmtree(dst, ignore_errors=True)
               if ext == '.7z':

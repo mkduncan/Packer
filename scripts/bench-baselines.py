@@ -589,7 +589,7 @@ def render_readme_md(res: dict) -> str:
         raw = c["bytes"]
         pm_s = f"**{pm['size']:,} B** ({100*pm['size']/raw:.2f}%)" if pm else "—"
         if best:
-            b_lbl = f"`{best['tool']}` ({best['setting'].replace('tar | ', '')})"
+            b_lbl = f"`{best['tool']}` ({best['setting'].replace('tar | ', '').replace('|', '\\|')})"
             b_s = f"{b_lbl}: {best['size']:,} B ({100*best['size']/raw:.2f}%)"
         else:
             b_s = "—"
