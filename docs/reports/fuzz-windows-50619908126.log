@@ -1,0 +1,31 @@
+Packer fuzz campaign
+date: 2026-12-20T11:54:01.8676672+00:00
+seconds per target: 300
+
+target: fuzz_index  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 2211512
+  stat::peak_rss_mb:              270
+target: fuzz_archive  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 351481
+  stat::peak_rss_mb:              358
+target: fuzz_profile  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 122025
+  stat::peak_rss_mb:              521
+target: fuzz_codec  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 8176
+  stat::peak_rss_mb:              649
+target: fuzz_identify  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 202627
+  stat::peak_rss_mb:              421
+target: fuzz_transform  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 2484
+  stat::peak_rss_mb:              531
+target: fuzz_extract  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 96188
+  stat::peak_rss_mb:              201
+target: fuzz_cli  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 17882
+  stat::peak_rss_mb:              508
+target: fuzz_gui_files  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 154502
+  stat::peak_rss_mb:              518

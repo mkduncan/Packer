@@ -1,0 +1,29 @@
+Packer Linux fuzz campaign
+date: 2026-12-20T11:49:44Z
+seconds per target: 300
+
+target: fuzz_index  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 13034166
+  stat::peak_rss_mb:              368
+target: fuzz_archive  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 845718
+  stat::peak_rss_mb:              370
+target: fuzz_profile  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 2577791
+  stat::peak_rss_mb:              538
+target: fuzz_codec  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 43685
+  stat::peak_rss_mb:              602
+target: fuzz_identify  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 1038933
+  stat::peak_rss_mb:              343
+target: fuzz_transform  exit: 0  new artifacts: 0  result: PASS
+target: fuzz_extract  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 758624
+  stat::peak_rss_mb:              264
+target: fuzz_cli  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 283876
+  stat::peak_rss_mb:              534
+target: fuzz_gui_files  exit: 0  new artifacts: 0  result: PASS
+  stat::number_of_executed_units: 1255589
+  stat::peak_rss_mb:              466
