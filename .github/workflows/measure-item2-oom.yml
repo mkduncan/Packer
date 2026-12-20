@@ -1,0 +1,116 @@
+# Temporary measurement workflow for Work Item 2 (OOM policy: v0.2.4 vs main).
+# Delete in the Item 2 PR after recording the results.
+name: measure-item2-oom
+on:
+  push:
+    branches: [fix/item2-oom-policy]
+  workflow_dispatch:
+concurrency:
+  group: measure-item2-oom-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  measure-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libstdc++-14-dev pkg-config
+      - name: Build main (packer_cli + packer_testtool)
+        run: |
+          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=OFF
+          cmake --build --preset linux-clang --target packer_cli packer_testtool
+      - name: Build v0.2.4 in isolated worktree (sharing .deps/dl only)
+        run: |
+          git worktree add wt-v024 v0.2.4
+          mkdir -p .deps/dl wt-v024/.deps
+          ln -s "$PWD/.deps/dl" wt-v024/.deps/dl
+          (
+            cd wt-v024
+            cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=OFF
+            cmake --build --preset linux-clang --target packer_cli packer_testtool
+          )
+      - name: Measure OOM exit-code distributions (v0.2.4 vs main)
+        run: |
+          python3 scripts/measure-item2-oom.py \
+            --main-packer build/linux-clang/src/packer \
+            --main-tool build/linux-clang/tests/packer_testtool \
+            --v024-packer wt-v024/build/linux-clang/src/packer \
+            --v024-tool wt-v024/build/linux-clang/tests/packer_testtool \
+            --work /tmp/item2-oom-work \
+            --out-txt build/measure-linux.txt \
+            --out-json build/measure-linux.json \
+            --include-v024-own-tool
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item2-oom-measure-linux
+          retention-days: 14
+          path: |
+            build/measure-linux.txt
+            build/measure-linux.json
+          if-no-files-found: ignore
+
+  measure-windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Build main (packer_cli + packer_testtool)
+        shell: pwsh
+        run: |
+          & cmd /c "scripts\msvc-env.cmd cmake --preset win-release -DPACKER_BUILD_GUI=OFF"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_cli packer_testtool"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build v0.2.4 in isolated worktree (sharing .deps/dl only)
+        shell: pwsh
+        run: |
+          git worktree add wt-v024 v0.2.4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force .deps\dl, wt-v024\.deps | Out-Null
+          & cmd /c "mklink /J wt-v024\.deps\dl ""$PWD\.deps\dl"""
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location wt-v024
+          try {
+            & cmd /c "scripts\msvc-env.cmd cmake --preset win-release -DPACKER_BUILD_GUI=OFF"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_cli packer_testtool"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+      - name: Measure OOM exit-code distributions (v0.2.4 vs main)
+        shell: pwsh
+        run: |
+          python scripts/measure-item2-oom.py `
+            --main-packer build/win-release/src/packer.exe `
+            --main-tool build/win-release/tests/packer_testtool.exe `
+            --v024-packer wt-v024/build/win-release/src/packer.exe `
+            --v024-tool wt-v024/build/win-release/tests/packer_testtool.exe `
+            --work "$env:RUNNER_TEMP\item2-oom-work" `
+            --out-txt build/measure-windows.txt `
+            --out-json build/measure-windows.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item2-oom-measure-windows
+          retention-days: 14
+          path: |
+            build/measure-windows.txt
+            build/measure-windows.json
+          if-no-files-found: ignore
