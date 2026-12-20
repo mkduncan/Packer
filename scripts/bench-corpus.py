@@ -181,6 +181,12 @@ def find_7z_extractor(sevenzip: str | None) -> list[str]:
     sys.exit("7z/7zz or cmake is required to extract .7z archive; pass --sevenzip")
 
 
+def is_7z_file(path: Path) -> bool:
+    """Return True if the file begins with the 6-byte 7z archive signature."""
+    with path.open("rb") as f:
+        return f.read(6) == b"7z\xbc\xaf\x27\x1c"
+
+
 def extract_7z_regular(archive: Path, dst: Path, sevenzip: str | None) -> None:
     cmd_base = find_7z_extractor(sevenzip)
     with tempfile.TemporaryDirectory(prefix="packer-7z-") as td:
@@ -188,7 +194,7 @@ def extract_7z_regular(archive: Path, dst: Path, sevenzip: str | None) -> None:
         if Path(cmd_base[0]).stem.lower() == "cmake":
             subprocess.check_call([*cmd_base, str(archive)], cwd=tmp, stdout=subprocess.DEVNULL)
         else:
-            subprocess.check_call([*cmd_base, str(archive), f"-o{tmp}", "-y", "-bso0", "-bsp0"])
+            subprocess.check_call([*cmd_base, "-t7z", str(archive), f"-o{tmp}", "-y", "-bso0", "-bsp0"])
         dst.mkdir(parents=True, exist_ok=True)
         for f in sorted(tmp.rglob("*"), key=lambda p: p.relative_to(tmp).as_posix()):
             if f.is_symlink() or not f.is_file():
@@ -287,7 +293,7 @@ def build_sources(out: Path, archives: dict[str, Path], sevenzip: str | None) ->
     for key, dst_name in SOURCES_MAP:
         arch = archives[key]
         dst = out / dst_name
-        if arch.suffix.lower() == ".7z":
+        if is_7z_file(arch):
             extract_7z_regular(arch, dst, sevenzip)
         else:
             extract_tar_regular(arch, dst)
@@ -510,10 +516,17 @@ def self_test(manifest_path: Path) -> int:
         if not failed_as_expected:
             print("SELF-TEST FAIL: write_manifest did not reject mismatched expected_tree_sha256", file=sys.stderr)
             return 1
+        fake_7z = Path(td) / "archive.tar"
+        fake_7z.write_bytes(b"7z\xbc\xaf\x27\x1c\x00\x04")
+        fake_other = Path(td) / "not7z.7z"
+        fake_other.write_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00")
+        if not is_7z_file(fake_7z) or is_7z_file(fake_other):
+            print("SELF-TEST FAIL: is_7z_file magic detection failed", file=sys.stderr)
+            return 1
 
     print(
         f"bench-corpus self-test PASSED "
-        f"({len(EXPECTED_CORPORA)} corpora, {len(repo_files)} repo fixtures, gzip OS=3, mismatch gate)."
+        f"({len(EXPECTED_CORPORA)} corpora, {len(repo_files)} repo fixtures, gzip OS=3, 7z magic, mismatch gate)."
     )
     return 0
 
