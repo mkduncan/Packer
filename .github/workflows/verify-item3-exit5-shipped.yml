@@ -1,0 +1,113 @@
+# Temporary workflow to prove Work Item 3: the shipped
+# full.Cli.MemoryCapDictAndZopfliExit5 test (default caps, no overrides,
+# standard LTO) passes 200/200 separate processes with the fixes and fails 20/20
+# with each part reverted (Revert A dict, Revert B Zopfli, Revert C
+# required_single_codec, Revert D dict+Zopfli) across linux-static-core,
+# linux-clang, linux-musl-static, and Windows. NEVER MERGE this PR.
+name: verify-item3-exit5-shipped
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-item3-exit5-shipped-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-static-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 pkg-config
+      - name: Run shipped exit-5 loop (linux-static-core)
+        run: python3 scripts/verify-item3-exit5-shipped.py --preset linux-static-core --out evidence/item3-exit5-linux-static-core.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item3-exit5-linux-static-core
+          path: evidence/item3-exit5-linux-static-core.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
+  linux-clang:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libstdc++-14-dev pkg-config
+      - name: Run shipped exit-5 loop (linux-clang)
+        run: python3 scripts/verify-item3-exit5-shipped.py --preset linux-clang --out evidence/item3-exit5-linux-clang.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item3-exit5-linux-clang
+          path: evidence/item3-exit5-linux-clang.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
+  linux-musl-static:
+    runs-on: ubuntu-24.04
+    container:
+      image: alpine:3.21
+    timeout-minutes: 60
+    steps:
+      - run: apk add --no-cache git bash cmake ninja g++ python3 binutils file linux-headers
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Run shipped exit-5 loop (linux-musl-static)
+        run: |
+          git config --global --add safe.directory "$(pwd)"
+          python3 scripts/verify-item3-exit5-shipped.py --preset linux-musl-static --out evidence/item3-exit5-linux-musl-static.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item3-exit5-linux-musl-static
+          path: evidence/item3-exit5-linux-musl-static.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Run shipped exit-5 loop (win-release)
+        shell: pwsh
+        run: |
+          python scripts/verify-item3-exit5-shipped.py --preset win-release --out evidence/item3-exit5-windows.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item3-exit5-windows
+          path: evidence/item3-exit5-windows.txt
+          retention-days: 14
+          if-no-files-found: ignore
