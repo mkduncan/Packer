@@ -102,7 +102,8 @@ public:
         if (g_bz_internal_error)
             return make_error(ErrorCode::internal, "bzip2: internal error");
         if (r != BZ_OK)
-            return make_error(ErrorCode::internal, "bzip2: compression failed (" + std::to_string(r) + ")");
+            return make_error(r == BZ_MEM_ERROR ? ErrorCode::out_of_memory : ErrorCode::internal,
+                              "bzip2: compression failed (" + std::to_string(r) + ")");
         out.resize(n);
         return out;
     }

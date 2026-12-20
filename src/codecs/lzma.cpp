@@ -254,7 +254,9 @@ public:
         const lzma_ret r = lzma_raw_buffer_encode(filters, nullptr, in.empty() ? &none : in.data(), in.size(),
                                                   out.data(), &pos, out.size());
         if (r != LZMA_OK)
-            return make_error(ErrorCode::internal, "lzma: compression failed (" + std::to_string(r) + ")");
+            return make_error((r == LZMA_MEM_ERROR || r == LZMA_MEMLIMIT_ERROR) ? ErrorCode::out_of_memory
+                                                                                : ErrorCode::internal,
+                              "lzma: compression failed (" + std::to_string(r) + ")");
         out.resize(pos);
         return out;
     }

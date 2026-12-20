@@ -138,7 +138,7 @@ def run_create_suite(
                 diag = extract_diagnostic(out, err)
                 if rc != 0:
                     st["diagnostics"][f"rc={rc}: {diag}"] += 1
-                if rc == 0:
+                if rc in (0, 1):
                     if not pkra.exists():
                         st["verify_failures"] += 1
                         hard_violations += 1
@@ -250,7 +250,13 @@ def format_report(data: dict[str, Any]) -> str:
     lines: list[str] = []
     lines.append(f"Item 2 OOM Measurement Report ({data['platform']})")
     lines.append(f"commit_main={data['main_sha']}  iters={data['iters']}  aux_iters={data['aux_iters']}")
-    lines.append(f"m_pkra_bytes={data['m_pkra_bytes']}  hard_violations={data['hard_violations']}")
+    det = data["deterministic_check"]
+    lines.append(
+        f"m_pkra_bytes={data['m_pkra_bytes']}  hard_violations={data['hard_violations']}  "
+        f"det_identical={det['identical']}  v024_det_bytes={det['v024_bytes']}  main_det_bytes={det['main_bytes']}"
+    )
+    lines.append(f"det_v024_sha256={det['v024_sha256']}")
+    lines.append(f"det_main_sha256={det['main_sha256']}")
     lines.append("")
 
     for section_title, section_key in [
@@ -331,6 +337,36 @@ def main() -> int:
     ]
 
     total_violations = 0
+
+    # Uncapped deterministic archive byte-identity check: v0.2.4 vs main.
+    det_v024 = work / "det_v024.pkra"
+    det_main = work / "det_main.pkra"
+    rc_v, out_v, err_v, _ = run_cmd(
+        [args.v024_packer, "create", str(det_v024), str(corpus_dir), "--profile", "Maximum", "--deterministic", "--quiet"],
+        timeout_s=180,
+    )
+    rc_m, out_m, err_m, _ = run_cmd(
+        [args.main_packer, "create", str(det_main), str(corpus_dir), "--profile", "Maximum", "--deterministic", "--quiet"],
+        timeout_s=180,
+    )
+    if rc_v != 0 or rc_m != 0:
+        print(f"FATAL: deterministic Maximum archive creation failed (v024={rc_v}, main={rc_m}):\n{out_v}{err_v}\n{out_m}{err_m}", file=sys.stderr)
+        return 1
+    det_v024_bytes = det_v024.stat().st_size
+    det_main_bytes = det_main.stat().st_size
+    det_v024_sha = sha256_file(det_v024)
+    det_main_sha = sha256_file(det_main)
+    det_identical = (det_v024_bytes == det_main_bytes) and (det_v024_sha == det_main_sha)
+    if not det_identical:
+        total_violations += 1
+    print(f"[det] v024={det_v024_bytes} ({det_v024_sha[:12]}) main={det_main_bytes} ({det_main_sha[:12]}) identical={det_identical}", flush=True)
+    det_check = {
+        "v024_bytes": det_v024_bytes,
+        "main_bytes": det_main_bytes,
+        "v024_sha256": det_v024_sha,
+        "main_sha256": det_main_sha,
+        "identical": det_identical,
+    }
     primary_create, v = run_create_suite(
         name="prim_create",
         caps=[200, 80],
@@ -397,6 +433,7 @@ def main() -> int:
         "iters": args.iters,
         "aux_iters": args.aux_iters,
         "m_pkra_bytes": m_pkra.stat().st_size,
+        "deterministic_check": det_check,
         "hard_violations": total_violations,
         "primary_create_max": primary_create,
         "aux_create_max_40": aux_create_40,

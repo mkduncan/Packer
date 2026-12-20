@@ -534,7 +534,7 @@ Result<std::optional<TransformOutput>> Decomposer::run(const StreamTransform& tf
     tc.hint = context;
     tc.deadline = deadline_;
     auto r = tf.forward(data, tc);
-    if (!r && (r.error().code == ErrorCode::cancelled || r.error().code == ErrorCode::out_of_memory))
+    if (!r && r.error().code == ErrorCode::cancelled)
         return std::unexpected(r.error());
     if (!r)
         rec.note = "not applied: " + r.error().message;
@@ -635,7 +635,7 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
     tc.stop = stop_;
     const std::vector<ByteSpan> spans(out.parts.begin(), out.parts.end());
     auto back = tf.inverse(spans, out.params, data.size(), tc);
-    if (!back && (back.error().code == ErrorCode::cancelled || back.error().code == ErrorCode::out_of_memory))
+    if (!back && back.error().code == ErrorCode::cancelled)
         return std::unexpected(back.error());
     if (!back || *back != data) {
         rec.note = "not applied: the inverse did not reproduce the stream" +
