@@ -707,8 +707,8 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
             auto pbytes = read_range(L, streams, bs, probe_len, ph, starts, stop);
             if (!pbytes || pbytes->empty())
                 continue;
-            const std::uint64_t dcost = dictionary_cost(*dict, cfg, ph);
-            const std::uint64_t gain = dictionary_gain(*pbytes, *dict, cfg, ph);
+            PACKER_TRY_ASSIGN(const std::uint64_t dcost, dictionary_cost(*dict, cfg, ph));
+            PACKER_TRY_ASSIGN(const std::uint64_t gain, dictionary_gain(*pbytes, *dict, cfg, ph));
             const std::uint64_t nb = (L.bytes + bs - 1) / bs;
             const std::uint64_t tests = std::min<std::uint64_t>(nb - 1, 8);
             if (gain == 0 || gain * tests < dcost)

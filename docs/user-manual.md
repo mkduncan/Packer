@@ -235,10 +235,11 @@ write. Extract into a folder other users cannot write to.
 
 Profiles set time, memory, processor, and temporary-storage budgets
 (Resources panel, or `--set` keys in docs/profiles.md); `--threads`
-overrides the thread count. When a limit is reached, Packer chooses a
-cheaper method or stops with exit 5; it never stores data it has not
-verified. `packer analyze` estimates size and time before you commit to a
-long job.
+overrides the thread count. When a limit is reached or memory runs out
+(including dictionary training and Zopfli encoding), Packer chooses a
+cheaper method or stops cleanly with exit 5 without leaving temporary files;
+it never stores data it has not verified. `packer analyze` estimates size
+and time before you commit to a long job.
 
 ## 8. When something goes wrong
 

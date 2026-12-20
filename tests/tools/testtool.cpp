@@ -34,6 +34,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -1351,6 +1352,9 @@ int cmd_memcap(std::uint64_t mib, std::uint64_t timeout_sec, const std::vector<s
     }
     if (pid == 0) {
         (void)::close(err_pipe[0]);
+        // Prevent glibc from reserving 64 MiB PROT_NONE per-thread arenas that
+        // count against RLIMIT_AS even when unbacked.
+        (void)::setenv("MALLOC_ARENA_MAX", "1", 1);
         const rlimit rs{2u << 20, 2u << 20};
         (void)setrlimit(RLIMIT_STACK, &rs);
         const auto cap = static_cast<rlim_t>((mib << 20) + base);

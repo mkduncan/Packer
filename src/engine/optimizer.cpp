@@ -8,10 +8,12 @@
 #include "filesystem/scan.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <format>
 #include <future>
+#include <mutex>
 #include <span>
 
 namespace packer::engine {
@@ -252,8 +254,8 @@ struct FilterChoice {
 //   identification recommends "delta" (PCM audio, bitmaps, arrays);
 // - RLE when at least half the bytes repeat their predecessor (tried only
 //   before context-model and BWT codecs; LZ matches cover runs already).
-std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hint,
-                                       const OptimizerConfig& cfg) {
+Result<std::vector<FilterChoice>> pick_filters(const Bytes& sample, const BlockHint& hint,
+                                               const OptimizerConfig& cfg) {
     std::vector<FilterChoice> out;
     auto enabled = [&](std::string_view key) -> const OptimizerConfig::Candidate* {
         for (const auto& f : cfg.filters)
@@ -292,10 +294,10 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
             FilterChoice c;
         };
         std::vector<Scored> scored;
-        auto consider = [&](std::string_view key, std::initializer_list<std::int64_t> widths) {
+        auto consider = [&](std::string_view key, std::initializer_list<std::int64_t> widths) -> Status {
             const auto* f = enabled(key);
             if (!f)
-                return;
+                return {};
             std::optional<Scored> best;
             for (const std::int64_t w : widths) {
                 ParamValues p = f->params;
@@ -303,8 +305,11 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
                 if (!f->method->block->check_params(p))
                     continue;
                 auto enc = f->method->block->encode(slice, p, {});
-                if (!enc)
+                if (!enc) {
+                    if (enc.error().code == ErrorCode::out_of_memory)
+                        return std::unexpected(enc.error());
                     continue;
+                }
                 double h = 0;
                 if (key == "byte-shuffle") {
                     const std::size_t plane = enc->size() / static_cast<std::size_t>(w);
@@ -331,13 +336,14 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
             }
             if (best && best->gain >= 0.3)
                 scored.push_back(std::move(*best));
+            return {};
         };
-        consider("delta", {1, 2, 3, 4, 8});
-        consider("xor-delta", {4, 8, 16});
-        consider("int-delta", {2, 4, 8});
-        consider("delta-of-delta", {1, 2, 4, 8});
-        consider("byte-shuffle", {2, 4, 8});
-        consider("bit-shuffle", {1, 2, 4, 8});
+        PACKER_TRY_STATUS(consider("delta", {1, 2, 3, 4, 8}));
+        PACKER_TRY_STATUS(consider("xor-delta", {4, 8, 16}));
+        PACKER_TRY_STATUS(consider("int-delta", {2, 4, 8}));
+        PACKER_TRY_STATUS(consider("delta-of-delta", {1, 2, 4, 8}));
+        PACKER_TRY_STATUS(consider("byte-shuffle", {2, 4, 8}));
+        PACKER_TRY_STATUS(consider("bit-shuffle", {1, 2, 4, 8}));
         if (const auto* es = enabled("endian-swap")) {
             // Propose endian-swap when big-endian byte-swapping improves
             // integer-delta entropy over unswapped little-endian ordering.
@@ -348,10 +354,16 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
                     ep[0] = w;
                     ParamValues ip{w};
                     auto raw_d = id->block->encode(slice, ip, {});
+                    if (!raw_d && raw_d.error().code == ErrorCode::out_of_memory)
+                        return std::unexpected(raw_d.error());
                     auto swapped = es->method->block->encode(slice, ep, {});
+                    if (!swapped && swapped.error().code == ErrorCode::out_of_memory)
+                        return std::unexpected(swapped.error());
                     if (!raw_d || !swapped)
                         continue;
                     auto swap_d = id->block->encode(*swapped, ip, {});
+                    if (!swap_d && swap_d.error().code == ErrorCode::out_of_memory)
+                        return std::unexpected(swap_d.error());
                     if (!swap_d)
                         continue;
                     const double hr = analysis::entropy(*raw_d), hs = analysis::entropy(*swap_d);
@@ -958,6 +970,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         const ByteSpan bytes = ByteSpan(sample).first(std::min<std::size_t>(sample.size(), 64u << 10));
         if (probe && probe->block) {
             auto pr = probe->block->encode(bytes, default_params(probe->info), ctx);
+            if (!pr && pr.error().code == ErrorCode::out_of_memory)
+                return std::unexpected(pr.error());
             if (pr && pr->size() * 100 > bytes.size() * 99)
                 return store(std::format(
                     "incompressible: entropy {:.2f} bits/byte, fast probe saved {:.1f}%", d.entropy,
@@ -967,9 +981,21 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
 
     // Stage 6 candidates are chosen from the sample before sampling starts:
     // trying a filter needs the codec's own sample size to compare with.
-    const std::vector<FilterChoice> filter_choices = hint.force_codec.empty() && cfg.depth >= 1
-                                                         ? pick_filters(sample, hint, cfg)
-                                                         : std::vector<FilterChoice>{};
+    std::vector<FilterChoice> filter_choices;
+    if (hint.force_codec.empty() && cfg.depth >= 1) {
+        PACKER_TRY_ASSIGN(filter_choices, pick_filters(sample, hint, cfg));
+    }
+
+    std::atomic<bool> has_oom{false};
+    std::mutex oom_mutex;
+    std::optional<Error> sample_oom;
+    auto record_oom = [&](const Error& e) {
+        std::lock_guard lock(oom_mutex);
+        if (!sample_oom) {
+            sample_oom = e;
+            has_oom.store(true, std::memory_order_release);
+        }
+    };
 
     // Runs trials, `concurrency` at a time; once a deadline passes no new
     // ones start (stage 4 and 5 are low-priority experiments).
@@ -988,7 +1014,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             conc = std::min(conc, fit);
         }
         for (std::size_t i = 0; i < todo.size();) {
-            if (stop.stop_requested())
+            if (stop.stop_requested() || has_oom.load(std::memory_order_acquire))
                 return;
             if (i > 0 && deadline_passed()) {
                 for (; i < todo.size(); ++i)
@@ -1014,6 +1040,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     auto sample_one = [&](Trial& t) {
         auto enc = encode_block(sample, stage_specs(t), ctx_for(t));
         if (!enc) {
+            if (enc.error().code == ErrorCode::out_of_memory)
+                record_oom(enc.error());
             t.r.stage = "failed";
             t.r.note += (t.r.note.empty() ? "" : "; ") + enc.error().message;
             return;
@@ -1082,7 +1110,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             };
             std::vector<std::size_t> pruned;
             run({todo.begin(), todo.begin() + static_cast<std::ptrdiff_t>(first)}, sample_one);
-            for (std::size_t i = first; i < todo.size() && !stop.stop_requested();) {
+            for (std::size_t i = first;
+                 i < todo.size() && !stop.stop_requested() && !has_oom.load(std::memory_order_acquire);) {
                 if (deadline_passed()) {
                     for (; i < todo.size(); ++i)
                         trials[todo[i]].r.note += (trials[todo[i]].r.note.empty() ? "" : "; ") +
@@ -1112,6 +1141,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 trials.erase(trials.begin() + static_cast<std::ptrdiff_t>(i));
             }
         }
+        if (has_oom.load(std::memory_order_acquire))
+            return std::unexpected(*sample_oom);
         if (stop.stop_requested())
             return make_error(ErrorCode::cancelled, "cancelled");
     }
@@ -1159,6 +1190,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                     }
                 }
                 run(added, sample_one);
+                if (has_oom.load(std::memory_order_acquire))
+                    return std::unexpected(*sample_oom);
                 if (stop.stop_requested())
                     return make_error(ErrorCode::cancelled, "cancelled");
             }
@@ -1175,6 +1208,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 }
             }
             run(added, sample_one);
+            if (has_oom.load(std::memory_order_acquire))
+                return std::unexpected(*sample_oom);
             if (stop.stop_requested())
                 return make_error(ErrorCode::cancelled, "cancelled");
         }
@@ -1201,6 +1236,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 }
             }
             run(added, sample_one);
+            if (has_oom.load(std::memory_order_acquire))
+                return std::unexpected(*sample_oom);
             if (stop.stop_requested())
                 return make_error(ErrorCode::cancelled, "cancelled");
             for (auto it = added.rbegin(); it != added.rend(); ++it) {
@@ -1299,7 +1336,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             Trial& t = trials[need_full[pos + k]];
             auto& enc = encoded[k];
             if (!enc) {
-                if (enc.error().code == ErrorCode::cancelled)
+                if (enc.error().code == ErrorCode::cancelled || enc.error().code == ErrorCode::out_of_memory)
                     return std::unexpected(enc.error());
                 t.r.stage = "failed";
                 t.r.note += (t.r.note.empty() ? "" : "; ") + enc.error().message;
@@ -1363,7 +1400,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                           t.r.method, size_text(t.r.stored_cost), size_text(raw_cost)));
         }
         if (auto v = verify_encoded(raw, *t.full, ctx_for(t)); !v) {
-            if (v.error().code == ErrorCode::cancelled)
+            if (v.error().code == ErrorCode::cancelled || v.error().code == ErrorCode::out_of_memory)
                 return std::unexpected(v.error());
             t.r.stage = "failed";
             t.r.note +=

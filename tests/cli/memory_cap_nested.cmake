@@ -76,7 +76,11 @@ foreach(idx RANGE 0 11)
 endforeach()
 
 foreach(mib 160 128 96 64 48 40 36 24)
-  capped(rc "0;1;5" 60 ${mib}
+  set(_allowed "0;5")
+  if(mib LESS_EQUAL 36)
+    set(_allowed "5")
+  endif()
+  capped(rc "${_allowed}" 60 ${mib}
          "${PACKER}" create "${WORK}/c${mib}.pkra" "${WORK}/in"
          --profile Balanced --threads 16
          --set solid.block_mib=1
@@ -89,7 +93,7 @@ foreach(mib 160 128 96 64 48 40 36 24)
     message(STATUS "PACKER_TEST_SKIP: ${SKIP_REASON}")
     return()
   endif()
-  if(rc LESS 2)
+  if(rc EQUAL 0)
     run(0 "${PACKER}" extract "${WORK}/c${mib}.pkra" --output "${WORK}/xc${mib}" --quiet)
     run(0 "${TOOL}" compare "${WORK}/in" "${WORK}/xc${mib}/in")
   elseif(EXISTS "${WORK}/c${mib}.pkra")
