@@ -11,6 +11,9 @@ the archive format is versioned independently (docs/format/).
 ### Changed
 - **Evaluated diff-based DEFLATE reconstruction (`D-0091`):** measured `7,180,435` missed DEFLATE bytes (`38.53%`, of which `6,423,724` B = `89.46%` is in `docs-office`); declined to add Rust/`preflate-rs` (`D-0006` and `D-0030` stand) in favor of pure-C++ OLE/embedded-media splitting and expanded DEFLATE reach.
 
+### Fixed
+- **Exact exit code `5` (`out_of_memory`) across Zopfli, dictionary training, optimizer, and decomposer:** added configure-time patch `cmake/deps/patches/zopfli-1.0.3-oom-recovery.patch` (listed in `THIRD_PARTY_NOTICES.txt`) and a thread-local tracked allocator with `setjmp`/`longjmp` unwinding (`src/codecs/zopfli_oom.{h,c}`, `src/codecs/zopfli_oom_wrap.h`) so Zopfli allocation failures free live allocations and return `ErrorCode::out_of_memory` instead of calling `exit(1)`; mapped `ZDICT_getDictHeaderSize` `ZSTD_error_memory_allocation` to `out_of_memory` and propagated `out_of_memory` through `dictionary_gain`/`dictionary_cost`/`delta_estimate`, `create.cpp`, `analyze.cpp`, `optimizer.cpp`, `decompose.cpp`, and `deflate_rebuild.cpp`; tightened `tests/cli/memory_cap.cmake` and `tests/cli/memory_cap_nested.cmake` to reject exit `1` and require exact exit `5` under tight caps; added dedicated `full.Cli.MemoryCapDictAndZopfliExit5` (`tests/cli/memory_cap_oom_exact.cmake`) with OS-calibrated caps (`88/28 MiB` Windows Job Objects, `68/8 MiB` POSIX `RLIMIT_AS`, `100/34` Windows / `74/14` POSIX under UBSan, `100/34` under `PACKER_COVERAGE`); set `MALLOC_ARENA_MAX=1` in POSIX `packer_testtool memcap` so glibc per-thread virtual arenas do not trigger spurious `RLIMIT_AS` OOMs; and proved `200/200` fixed, `0/20` on all three reverts, and `10/10` restored on both `linux-clang` and Windows in run `50613789920`.
+
 ## [0.2.4] - 2026-12-19
 
 **What you get:**
