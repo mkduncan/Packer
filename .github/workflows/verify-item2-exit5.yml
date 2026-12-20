@@ -1,0 +1,396 @@
+# Temporary workflow to prove Work Item 2 (full.Cli.MemoryCapDictAndZopfliExit5)
+# passes 200/200 separate processes with the OOM->exit-5 fixes and fails 20/20
+# with dictionary OOM mapping reverted (Revert A), Zopfli OOM recovery reverted
+# (Revert B), and both reverted together (Revert C) on linux-clang and Windows,
+# using the exact same exit-code-counting helper. Deleted before opening the PR.
+name: verify-item2-exit5
+
+on:
+  push:
+    branches:
+      - fix/item2-exit5-exact
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-item2-exit5-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-clang:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libstdc++-14-dev
+      - name: Run 200x fixed, 20x each revert, 10x restored (separate processes)
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 - <<'PY' | tee evidence/item2-exit5-linux.txt
+          import pathlib, shutil, subprocess, sys, time
+
+          MAIN_SHA = "e75230e0db943d6baf1452e1f3253d254c84d28d"
+          PRESET = "linux-clang"
+          BUILD = pathlib.Path("build") / PRESET
+          PACKER = BUILD / "src" / "packer"
+          TOOL = BUILD / "tests" / "packer_testtool"
+          WORK = BUILD / "tests" / "verify-item2-work"
+          DICT_CAP = "68"
+          ZOPFLI_CAP = "24"
+          CFG = ["cmake", "--preset", PRESET, "-DCMAKE_C_COMPILER=clang-19",
+                 "-DCMAKE_CXX_COMPILER=clang++-19", "-DPACKER_BUILD_GUI=OFF"]
+          BLD = ["cmake", "--build", "--preset", PRESET, "--target", "packer_cli", "packer_testtool"]
+
+          def run_cmd(cmd, timeout=600):
+              r = subprocess.run(cmd, text=True, capture_output=True, timeout=timeout)
+              if r.returncode != 0:
+                  print(f"CMD FAILED ({r.returncode}): {cmd}\n{r.stdout[-1500:]}\n{r.stderr[-1500:]}", flush=True)
+                  sys.exit(1)
+
+          def run_separate_processes(script, extra_defs, n):
+              cmd = ["cmake", f"-DPACKER={PACKER}", f"-DTOOL={TOOL}", f"-DWORK={WORK}"] + extra_defs + ["-P", script]
+              passed = failed = 0
+              first_fail = ""
+              t0 = time.monotonic()
+              for i in range(1, n + 1):
+                  r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+                  if r.returncode == 0:
+                      passed += 1
+                  else:
+                      failed += 1
+                      if not first_fail:
+                          first_fail = (r.stdout + "\n" + r.stderr).strip()[-1500:]
+                  if i in (20, 50, 100, 150, 200):
+                      print(f"  checkpoint {i}/{n}: passed={passed} failed={failed}", flush=True)
+              return passed, failed, time.monotonic() - t0, first_fail
+
+          def apply_revert_a():
+              dp = pathlib.Path("src/engine/dictionary.cpp")
+              dt = dp.read_text(encoding="utf-8")
+              old_d1 = (
+                  '    if (ZDICT_isError(r)) {\n'
+                  '        const ErrorCode code = ZSTD_getErrorCode(r) == ZSTD_error_memory_allocation\n'
+                  '                                   ? ErrorCode::out_of_memory\n'
+                  '                                   : ErrorCode::invalid_argument;\n'
+                  '        return make_error(code, std::string("dictionary training: ") + ZDICT_getErrorName(r));\n'
+                  '    }'
+              )
+              new_d1 = (
+                  '    if (ZDICT_isError(r))\n'
+                  '        return make_error(ErrorCode::invalid_argument,\n'
+                  '                          std::string("dictionary training: ") + ZDICT_getErrorName(r));'
+              )
+              if dt.count(old_d1) != 1:
+                  print(f"Revert A dict.cpp match1 count={dt.count(old_d1)}", flush=True)
+                  sys.exit(1)
+              dt = dt.replace(old_d1, new_d1, 1)
+              old_d2 = (
+                  '    if (ZDICT_isError(header) || header >= dict.size()) {\n'
+                  '        if (ZDICT_isError(header) && ZSTD_getErrorCode(header) == ZSTD_error_memory_allocation)\n'
+                  '            return make_error(ErrorCode::out_of_memory,\n'
+                  '                              std::string("dictionary training: ") + ZDICT_getErrorName(header));\n'
+                  '        return make_error(ErrorCode::internal, "dictionary training produced no content");\n'
+                  '    }'
+              )
+              new_d2 = (
+                  '    if (ZDICT_isError(header) || header >= dict.size())\n'
+                  '        return make_error(ErrorCode::internal, "dictionary training produced no content");'
+              )
+              if dt.count(old_d2) != 1:
+                  print(f"Revert A dict.cpp match2 count={dt.count(old_d2)}", flush=True)
+                  sys.exit(1)
+              dt = dt.replace(old_d2, new_d2, 1)
+              dp.write_text(dt, encoding="utf-8")
+
+              cp = pathlib.Path("src/engine/create.cpp")
+              ct = cp.read_text(encoding="utf-8")
+              old_c1 = (
+                  '                if (!r && r.error().code == ErrorCode::out_of_memory)\n'
+                  '                    return std::unexpected(r.error());\n'
+              )
+              old_c2 = (
+                  '            if (!r && r.error().code == ErrorCode::out_of_memory)\n'
+                  '                return std::unexpected(r.error());\n'
+              )
+              if ct.count(old_c1) != 1 or ct.count(old_c2) != 1:
+                  print(f"Revert A create.cpp counts={ct.count(old_c1)},{ct.count(old_c2)}", flush=True)
+                  sys.exit(1)
+              ct = ct.replace(old_c1, "", 1).replace(old_c2, "", 1)
+              cp.write_text(ct, encoding="utf-8")
+
+          def reset_zopfli_deps():
+              for sub in ("zopfli-src", "zopfli-subbuild"):
+                  p = BUILD / "_deps" / sub
+                  if p.exists():
+                      shutil.rmtree(p)
+
+          extra = [f"-DDICT_CAP_MIB={DICT_CAP}", f"-DZOPFLI_CAP_MIB={ZOPFLI_CAP}"]
+          script = "tests/cli/memory_cap_oom_exact.cmake"
+
+          run_cmd(CFG)
+          run_cmd(BLD)
+
+          for name, sc, defs in [
+              ("memory_cap", "tests/cli/memory_cap.cmake", ["-DMIN_CAP_MIB=12"]),
+              ("memory_cap_nested", "tests/cli/memory_cap_nested.cmake", []),
+              ("memory_cap_oom_exact", script, extra),
+          ]:
+              p, f, dt, ff = run_separate_processes(sc, defs, 1)
+              print(f"LINUX_SANITY_{name}: passed={p}/1 failed={f}/1 elapsed={dt:.1f}s", flush=True)
+              if f:
+                  print(f"FIRST_FAIL:\n{ff}", flush=True)
+                  sys.exit(1)
+
+          p, f, dt, ff = run_separate_processes(script, extra, 200)
+          print(f"LINUX_FIXED_200: passed={p}/200 failed={f}/200 elapsed={dt:.1f}s", flush=True)
+          if f:
+              print(f"LINUX_FIXED_FIRST_FAIL:\n{ff}", flush=True)
+              sys.exit(1)
+
+          # Revert A: dict OOM mapping reverted
+          apply_revert_a()
+          run_cmd(BLD)
+          p, f, dt, ff = run_separate_processes(script, extra, 20)
+          print(f"LINUX_REVERT_A_DICT_20: passed={p}/20 failed={f}/20 elapsed={dt:.1f}s", flush=True)
+          print(f"LINUX_REVERT_A_FIRST_FAIL:\n{ff}", flush=True)
+          if f != 20:
+              sys.exit(1)
+
+          # Revert B: Zopfli OOM recovery + mapping reverted
+          run_cmd(["git", "checkout", "HEAD", "--", "src/engine/dictionary.cpp", "src/engine/create.cpp"])
+          run_cmd(["git", "checkout", MAIN_SHA, "--", "cmake/deps/zopfli.cmake", "src/codecs/zopfli.cpp",
+                   "src/transforms/deflate_rebuild.cpp", "src/engine/optimizer.cpp"])
+          reset_zopfli_deps()
+          run_cmd(CFG)
+          run_cmd(BLD)
+          p, f, dt, ff = run_separate_processes(script, extra, 20)
+          print(f"LINUX_REVERT_B_ZOPFLI_20: passed={p}/20 failed={f}/20 elapsed={dt:.1f}s", flush=True)
+          print(f"LINUX_REVERT_B_FIRST_FAIL:\n{ff}", flush=True)
+          if f != 20:
+              sys.exit(1)
+
+          # Revert C: both reverted together
+          apply_revert_a()
+          run_cmd(BLD)
+          p, f, dt, ff = run_separate_processes(script, extra, 20)
+          print(f"LINUX_REVERT_C_BOTH_20: passed={p}/20 failed={f}/20 elapsed={dt:.1f}s", flush=True)
+          print(f"LINUX_REVERT_C_FIRST_FAIL:\n{ff}", flush=True)
+          if f != 20:
+              sys.exit(1)
+
+          # Restored
+          run_cmd(["git", "checkout", "HEAD", "--", "cmake/deps/zopfli.cmake", "src/codecs/zopfli.cpp",
+                   "src/transforms/deflate_rebuild.cpp", "src/engine/optimizer.cpp",
+                   "src/engine/dictionary.cpp", "src/engine/create.cpp"])
+          reset_zopfli_deps()
+          run_cmd(CFG)
+          run_cmd(BLD)
+          p, f, dt, ff = run_separate_processes(script, extra, 10)
+          print(f"LINUX_RESTORED_10: passed={p}/10 failed={f}/10 elapsed={dt:.1f}s", flush=True)
+          if f:
+              print(f"LINUX_RESTORED_FIRST_FAIL:\n{ff}", flush=True)
+              sys.exit(1)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item2-exit5-linux
+          path: evidence/
+          retention-days: 7
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Run 200x fixed, 20x each revert, 10x restored (separate processes)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path evidence | Out-Null
+          @'
+          import pathlib, shutil, subprocess, sys, time
+
+          MAIN_SHA = "e75230e0db943d6baf1452e1f3253d254c84d28d"
+          PRESET = "win-release"
+          BUILD = pathlib.Path("build") / PRESET
+          PACKER = (BUILD / "src" / "packer.exe").resolve()
+          TOOL = (BUILD / "tests" / "packer_testtool.exe").resolve()
+          WORK = (BUILD / "tests" / "verify-item2-work").resolve()
+          DICT_CAP = "68"
+          ZOPFLI_CAP = "24"
+          CFG = ["cmd", "/c", "scripts\\msvc-env.cmd cmake --preset win-release -DPACKER_LTO=OFF -DPACKER_BUILD_GUI=OFF"]
+          BLD = ["cmd", "/c", "scripts\\msvc-env.cmd cmake --build --preset win-release --target packer_cli packer_testtool"]
+
+          def run_cmd(cmd, timeout=600):
+              r = subprocess.run(cmd, text=True, capture_output=True, timeout=timeout)
+              if r.returncode != 0:
+                  print(f"CMD FAILED ({r.returncode}): {cmd}\n{r.stdout[-1500:]}\n{r.stderr[-1500:]}", flush=True)
+                  sys.exit(1)
+
+          def run_separate_processes(script, extra_defs, n):
+              cmd = ["cmake", f"-DPACKER={PACKER.as_posix()}", f"-DTOOL={TOOL.as_posix()}",
+                     f"-DWORK={WORK.as_posix()}"] + extra_defs + ["-P", script]
+              passed = failed = 0
+              first_fail = ""
+              t0 = time.monotonic()
+              for i in range(1, n + 1):
+                  r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+                  if r.returncode == 0:
+                      passed += 1
+                  else:
+                      failed += 1
+                      if not first_fail:
+                          first_fail = (r.stdout + "\n" + r.stderr).strip()[-1500:]
+                  if i in (20, 50, 100, 150, 200):
+                      print(f"  checkpoint {i}/{n}: passed={passed} failed={failed}", flush=True)
+              return passed, failed, time.monotonic() - t0, first_fail
+
+          def apply_revert_a():
+              dp = pathlib.Path("src/engine/dictionary.cpp")
+              dt = dp.read_text(encoding="utf-8")
+              old_d1 = (
+                  '    if (ZDICT_isError(r)) {\n'
+                  '        const ErrorCode code = ZSTD_getErrorCode(r) == ZSTD_error_memory_allocation\n'
+                  '                                   ? ErrorCode::out_of_memory\n'
+                  '                                   : ErrorCode::invalid_argument;\n'
+                  '        return make_error(code, std::string("dictionary training: ") + ZDICT_getErrorName(r));\n'
+                  '    }'
+              )
+              new_d1 = (
+                  '    if (ZDICT_isError(r))\n'
+                  '        return make_error(ErrorCode::invalid_argument,\n'
+                  '                          std::string("dictionary training: ") + ZDICT_getErrorName(r));'
+              )
+              if dt.count(old_d1) != 1:
+                  print(f"Revert A dict.cpp match1 count={dt.count(old_d1)}", flush=True)
+                  sys.exit(1)
+              dt = dt.replace(old_d1, new_d1, 1)
+              old_d2 = (
+                  '    if (ZDICT_isError(header) || header >= dict.size()) {\n'
+                  '        if (ZDICT_isError(header) && ZSTD_getErrorCode(header) == ZSTD_error_memory_allocation)\n'
+                  '            return make_error(ErrorCode::out_of_memory,\n'
+                  '                              std::string("dictionary training: ") + ZDICT_getErrorName(header));\n'
+                  '        return make_error(ErrorCode::internal, "dictionary training produced no content");\n'
+                  '    }'
+              )
+              new_d2 = (
+                  '    if (ZDICT_isError(header) || header >= dict.size())\n'
+                  '        return make_error(ErrorCode::internal, "dictionary training produced no content");'
+              )
+              if dt.count(old_d2) != 1:
+                  print(f"Revert A dict.cpp match2 count={dt.count(old_d2)}", flush=True)
+                  sys.exit(1)
+              dt = dt.replace(old_d2, new_d2, 1)
+              dp.write_text(dt, encoding="utf-8")
+
+              cp = pathlib.Path("src/engine/create.cpp")
+              ct = cp.read_text(encoding="utf-8")
+              old_c1 = (
+                  '                if (!r && r.error().code == ErrorCode::out_of_memory)\n'
+                  '                    return std::unexpected(r.error());\n'
+              )
+              old_c2 = (
+                  '            if (!r && r.error().code == ErrorCode::out_of_memory)\n'
+                  '                return std::unexpected(r.error());\n'
+              )
+              if ct.count(old_c1) != 1 or ct.count(old_c2) != 1:
+                  print(f"Revert A create.cpp counts={ct.count(old_c1)},{ct.count(old_c2)}", flush=True)
+                  sys.exit(1)
+              ct = ct.replace(old_c1, "", 1).replace(old_c2, "", 1)
+              cp.write_text(ct, encoding="utf-8")
+
+          def reset_zopfli_deps():
+              for sub in ("zopfli-src", "zopfli-subbuild"):
+                  p = BUILD / "_deps" / sub
+                  if p.exists():
+                      shutil.rmtree(p)
+
+          extra = [f"-DDICT_CAP_MIB={DICT_CAP}", f"-DZOPFLI_CAP_MIB={ZOPFLI_CAP}"]
+          script = "tests/cli/memory_cap_oom_exact.cmake"
+
+          run_cmd(CFG)
+          run_cmd(BLD)
+
+          for name, sc, defs in [
+              ("memory_cap", "tests/cli/memory_cap.cmake", ["-DMIN_CAP_MIB=12"]),
+              ("memory_cap_nested", "tests/cli/memory_cap_nested.cmake", []),
+              ("memory_cap_oom_exact", script, extra),
+          ]:
+              p, f, dt, ff = run_separate_processes(sc, defs, 1)
+              print(f"WIN_SANITY_{name}: passed={p}/1 failed={f}/1 elapsed={dt:.1f}s", flush=True)
+              if f:
+                  print(f"FIRST_FAIL:\n{ff}", flush=True)
+                  sys.exit(1)
+
+          p, f, dt, ff = run_separate_processes(script, extra, 200)
+          print(f"WIN_FIXED_200: passed={p}/200 failed={f}/200 elapsed={dt:.1f}s", flush=True)
+          if f:
+              print(f"WIN_FIXED_FIRST_FAIL:\n{ff}", flush=True)
+              sys.exit(1)
+
+          # Revert A: dict OOM mapping reverted
+          apply_revert_a()
+          run_cmd(BLD)
+          p, f, dt, ff = run_separate_processes(script, extra, 20)
+          print(f"WIN_REVERT_A_DICT_20: passed={p}/20 failed={f}/20 elapsed={dt:.1f}s", flush=True)
+          print(f"WIN_REVERT_A_FIRST_FAIL:\n{ff}", flush=True)
+          if f != 20:
+              sys.exit(1)
+
+          # Revert B: Zopfli OOM recovery + mapping reverted
+          run_cmd(["git", "checkout", "HEAD", "--", "src/engine/dictionary.cpp", "src/engine/create.cpp"])
+          run_cmd(["git", "checkout", MAIN_SHA, "--", "cmake/deps/zopfli.cmake", "src/codecs/zopfli.cpp",
+                   "src/transforms/deflate_rebuild.cpp", "src/engine/optimizer.cpp"])
+          reset_zopfli_deps()
+          run_cmd(CFG)
+          run_cmd(BLD)
+          p, f, dt, ff = run_separate_processes(script, extra, 20)
+          print(f"WIN_REVERT_B_ZOPFLI_20: passed={p}/20 failed={f}/20 elapsed={dt:.1f}s", flush=True)
+          print(f"WIN_REVERT_B_FIRST_FAIL:\n{ff}", flush=True)
+          if f != 20:
+              sys.exit(1)
+
+          # Revert C: both reverted together
+          apply_revert_a()
+          run_cmd(BLD)
+          p, f, dt, ff = run_separate_processes(script, extra, 20)
+          print(f"WIN_REVERT_C_BOTH_20: passed={p}/20 failed={f}/20 elapsed={dt:.1f}s", flush=True)
+          print(f"WIN_REVERT_C_FIRST_FAIL:\n{ff}", flush=True)
+          if f != 20:
+              sys.exit(1)
+
+          # Restored
+          run_cmd(["git", "checkout", "HEAD", "--", "cmake/deps/zopfli.cmake", "src/codecs/zopfli.cpp",
+                   "src/transforms/deflate_rebuild.cpp", "src/engine/optimizer.cpp",
+                   "src/engine/dictionary.cpp", "src/engine/create.cpp"])
+          reset_zopfli_deps()
+          run_cmd(CFG)
+          run_cmd(BLD)
+          p, f, dt, ff = run_separate_processes(script, extra, 10)
+          print(f"WIN_RESTORED_10: passed={p}/10 failed={f}/10 elapsed={dt:.1f}s", flush=True)
+          if f:
+              print(f"WIN_RESTORED_FIRST_FAIL:\n{ff}", flush=True)
+              sys.exit(1)
+          '@ | python - | Tee-Object -FilePath evidence/item2-exit5-windows.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item2-exit5-windows
+          path: evidence/
+          retention-days: 7
