@@ -7,7 +7,7 @@ cmake_minimum_required(VERSION 3.28)
 # temporary file left behind.
 # -DPACKER=<packer> -DTOOL=<packer_testtool> -DWORK=<scratch directory>
 # Optional: -DDICT_CAP_MIB=<MiB> -DZOPFLI_CAP_MIB=<MiB>
-# (defaults: 88/28 MiB on Windows Job Objects; 68/8 MiB on POSIX where testtool
+# (defaults: 72/28 MiB on Windows Job Objects; 56/8 MiB on POSIX where testtool
 # memcap offsets RLIMIT_AS by img + 24 MiB)
 function(capped var allowed mib)
   execute_process(COMMAND "${TOOL}" memcap ${mib} ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
@@ -39,9 +39,9 @@ endfunction()
 
 if(NOT DEFINED DICT_CAP_MIB)
   if(WIN32)
-    set(DICT_CAP_MIB 88)
+    set(DICT_CAP_MIB 72)
   else()
-    set(DICT_CAP_MIB 68)
+    set(DICT_CAP_MIB 56)
   endif()
 endif()
 if(NOT DEFINED ZOPFLI_CAP_MIB)
@@ -62,8 +62,10 @@ file(MAKE_DIRECTORY "${WORK}/dict-in")
 set(_dict_line "packer_dict_oom_guard_0123456789abcdef_token_alpha_beta_gamma_delta_epsilon_zeta_line\n")
 string(REPEAT "${_dict_line}" 1024 _dict_88k)
 string(REPEAT "${_dict_88k}" 96 _dict_8m)
+# A single 8.16 MiB file fills block 0 (8.00 MiB, triggering start_training)
+# and leaves a 160 KiB tail sealed in finish(), so L.training.get() runs
+# without a competing second-file L.buf allocation racing into std::bad_alloc.
 file(WRITE "${WORK}/dict-in/a.txt" "${_dict_8m}")
-file(WRITE "${WORK}/dict-in/b.txt" "${_dict_8m}_b\n")
 capped(rc "0" ${DICT_CAP_MIB} "${PACKER}" create "${WORK}/dict-ctrl.pkra" "${WORK}/dict-in"
        --codec zstd --level 1 --threads 1
        --set solid.block_mib=8

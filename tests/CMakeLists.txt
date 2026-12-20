@@ -265,28 +265,28 @@ add_test(NAME full.Cli.AcceptanceMetadataRedactionPasswordAndPolicies
 set_tests_properties(full.Cli.AcceptanceMetadataRedactionPasswordAndPolicies PROPERTIES LABELS full)
 set(_min_cap_mib 12)
 if(WIN32)
-  set(_dict_cap_mib 88)
+  set(_dict_cap_mib 72)
   set(_zopfli_cap_mib 28)
 else()
   # testtool memcap offsets POSIX RLIMIT_AS by img + 24 MiB (~12-22 MiB
   # above mib depending on static vs dynamic linking).
-  set(_dict_cap_mib 68)
+  set(_dict_cap_mib 56)
   set(_zopfli_cap_mib 8)
 endif()
 if(PACKER_SANITIZER STREQUAL "undefined")
   # UBSan check-location tables add ~4.6 MiB of writable .data pages at image load.
   set(_min_cap_mib 18)
   if(WIN32)
-    set(_dict_cap_mib 100)
+    set(_dict_cap_mib 84)
     set(_zopfli_cap_mib 34)
   else()
-    set(_dict_cap_mib 74)
+    set(_dict_cap_mib 62)
     set(_zopfli_cap_mib 14)
   endif()
 elseif(PACKER_COVERAGE)
-  # LLVM coverage counters and Debug CRT raise dict-ctrl's floor from 48 MiB
-  # on win-release to 64 MiB and shift the COVER OOM window upward.
-  set(_dict_cap_mib 100)
+  # LLVM coverage counters and Debug CRT raise dict-ctrl's floor from 32 MiB
+  # on win-release to 48 MiB and shift the COVER OOM window upward.
+  set(_dict_cap_mib 84)
   set(_zopfli_cap_mib 34)
 endif()
 add_test(NAME full.Cli.MemoryCapEndsWithADocumentedExitCode
