@@ -71,9 +71,14 @@ def run_cmd(cmd: list[str], timeout_s: int = 300) -> tuple[int, str, str, float]
         return -999, out, err + "\n[python timeout expired]", time.monotonic() - t0
 
 
-def remove_tree(path: pathlib.Path) -> None:
-    if path.exists():
-        shutil.rmtree(path, ignore_errors=False)
+def remove_tree(path: pathlib.Path, tool_bin: str | None = None) -> None:
+    if not path.exists():
+        return
+    if tool_bin is not None:
+        rc, _, _, _ = run_cmd([tool_bin, "remove", str(path)], timeout_s=60)
+        if rc == 0 and not path.exists():
+            return
+    shutil.rmtree(path, ignore_errors=False)
 
 
 def make_stats() -> dict[str, Any]:
@@ -125,7 +130,7 @@ def run_create_suite(
             for arm_name, tool_bin, packer_bin in arms:
                 st = arm_stats[arm_name]
                 iter_dir = work_root / f"{name}_{cap}_{i}_{arm_name}"
-                remove_tree(iter_dir)
+                remove_tree(iter_dir, main_tool)
                 iter_dir.mkdir(parents=True, exist_ok=True)
                 pkra = iter_dir / "out.pkra"
                 cmd = [tool_bin, "memcap"]
@@ -171,7 +176,7 @@ def run_create_suite(
                 if tmps:
                     st["leftover_tmp"] += len(tmps)
                     hard_violations += 1
-                remove_tree(iter_dir)
+                remove_tree(iter_dir, main_tool)
         for arm_name, _, _ in arms:
             suite_results[cap_key][arm_name] = serialize_stats(arm_stats[arm_name])
         print(f"[{name}] cap={cap} MiB done ({iters} iters x {len(arms)} arms)", flush=True)
@@ -199,7 +204,7 @@ def run_extract_verify_suite(
                 # extract
                 st = ex_stats[arm_name]
                 iter_dir = work_root / f"extract_{cap}_{i}_{arm_name}"
-                remove_tree(iter_dir)
+                remove_tree(iter_dir, main_tool)
                 iter_dir.mkdir(parents=True, exist_ok=True)
                 xdir = iter_dir / "x"
                 rc, out, err, dt = run_cmd(
@@ -224,7 +229,7 @@ def run_extract_verify_suite(
                 if tmps:
                     st["leftover_tmp"] += len(tmps)
                     hard_violations += 1
-                remove_tree(iter_dir)
+                remove_tree(iter_dir, main_tool)
 
                 # verify
                 vst = vf_stats[arm_name]
@@ -297,7 +302,7 @@ def main() -> int:
     args = ap.parse_args()
 
     work = pathlib.Path(args.work)
-    remove_tree(work)
+    remove_tree(work, args.main_tool)
     work.mkdir(parents=True, exist_ok=True)
 
     corpus_dir = work / "corpus"
@@ -451,7 +456,7 @@ def main() -> int:
     out_json.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(report, end="", flush=True)
 
-    remove_tree(work)
+    remove_tree(work, args.main_tool)
     if total_violations > 0:
         print(f"FAIL: {total_violations} hard violation(s) detected", file=sys.stderr)
         return 1
