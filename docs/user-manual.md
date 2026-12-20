@@ -235,10 +235,15 @@ write. Extract into a folder other users cannot write to.
 
 Profiles set time, memory, processor, and temporary-storage budgets
 (Resources panel, or `--set` keys in docs/profiles.md); `--threads`
-overrides the thread count. When a limit is reached or memory runs out
-(including dictionary training and Zopfli encoding), Packer chooses a
-cheaper method or stops cleanly with exit 5 without leaving temporary files;
-it never stores data it has not verified. `packer analyze` estimates size
+overrides the thread count. When an optional candidate runs out of memory
+during archive creation (an optimizer codec or filter trial, a dictionary/delta
+gain estimate, or an optional stream transform), Packer skips that candidate
+and chooses a cheaper method, finishing cleanly with exit 0. When a required
+allocation runs out of memory (input or block buffers, explicitly enabled
+dictionary training, a single required codec such as `--codec zopfli` or a
+`codec:` format rule, or decoding during extraction and verification), Packer
+stops cleanly with exit 5 without leaving an archive or temporary files; it
+never stores data it has not verified. `packer analyze` estimates size
 and time before you commit to a long job.
 
 ## 8. When something goes wrong
