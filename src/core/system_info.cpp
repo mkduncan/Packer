@@ -35,7 +35,7 @@ namespace {
 
 std::string processor_brand() {
 #if defined(PACKER_HAS_CPUID)
-    std::array<unsigned, 12> words{}; // NOLINT
+    std::array<unsigned, 12> words{};
     auto cpuid = [](unsigned leaf, unsigned* out) {
 #if defined(_MSC_VER)
         int r[4];
