@@ -7,7 +7,7 @@ cmake_minimum_required(VERSION 3.28)
 # temporary file left behind.
 # -DPACKER=<packer> -DTOOL=<packer_testtool> -DWORK=<scratch directory>
 # Optional: -DDICT_CAP_MIB=<MiB> -DZOPFLI_CAP_MIB=<MiB>
-# (defaults: 76/28 MiB on Windows Job Objects; 68/8 MiB on POSIX where testtool
+# (defaults: 88/28 MiB on Windows Job Objects; 68/8 MiB on POSIX where testtool
 # memcap offsets RLIMIT_AS by img + 24 MiB)
 function(capped var allowed mib)
   execute_process(COMMAND "${TOOL}" memcap ${mib} ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
@@ -39,7 +39,7 @@ endfunction()
 
 if(NOT DEFINED DICT_CAP_MIB)
   if(WIN32)
-    set(DICT_CAP_MIB 76)
+    set(DICT_CAP_MIB 88)
   else()
     set(DICT_CAP_MIB 68)
   endif()

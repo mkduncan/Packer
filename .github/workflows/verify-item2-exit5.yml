@@ -231,7 +231,7 @@ jobs:
           PACKER = (BUILD / "src" / "packer.exe").resolve()
           TOOL = (BUILD / "tests" / "packer_testtool.exe").resolve()
           WORK = (BUILD / "tests" / "verify-item2-work").resolve()
-          DICT_CAP = "76"
+          DICT_CAP = "88"
           ZOPFLI_CAP = "28"
           CFG = ["cmd", "/c", "scripts\\msvc-env.cmd cmake --preset win-release -DPACKER_LTO=OFF -DPACKER_BUILD_GUI=OFF"]
           BLD = ["cmd", "/c", "scripts\\msvc-env.cmd cmake --build --preset win-release --target packer_cli packer_testtool"]
