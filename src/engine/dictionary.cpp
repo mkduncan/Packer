@@ -76,22 +76,30 @@ std::vector<OptimizerConfig::Candidate> rival_codecs(const OptimizerConfig& cfg,
 }
 
 // The output size of one codec on `data`, with `dictionary` as the block's
-// dependency when it is not empty (the maximum when encoding fails).
-std::uint64_t encoded_size(const OptimizerConfig::Candidate& c, ByteSpan data, ByteSpan dictionary) {
+// dependency when it is not empty (the maximum when encoding fails for a
+// non-OOM reason; out_of_memory is propagated).
+Result<std::uint64_t> encoded_size(const OptimizerConfig::Candidate& c, ByteSpan data, ByteSpan dictionary) {
     BlockContext ctx;
     if (!dictionary.empty())
         ctx.dependencies = std::span(&dictionary, 1);
     auto r = c.method->block->encode(data, c.params, ctx);
-    return r ? r->size() : std::numeric_limits<std::uint64_t>::max();
+    if (!r) {
+        if (r.error().code == ErrorCode::out_of_memory)
+            return std::unexpected(r.error());
+        return std::numeric_limits<std::uint64_t>::max();
+    }
+    return r->size();
 }
 
 // The smallest output of `codecs` on `data`, with `dictionary` as the
 // block's dependency when it is not empty.
-std::uint64_t smallest(const std::vector<OptimizerConfig::Candidate>& codecs, ByteSpan data,
-                       ByteSpan dictionary) {
+Result<std::uint64_t> smallest(const std::vector<OptimizerConfig::Candidate>& codecs, ByteSpan data,
+                               ByteSpan dictionary) {
     std::uint64_t best = std::numeric_limits<std::uint64_t>::max();
-    for (const auto& c : codecs)
-        best = std::min(best, encoded_size(c, data, dictionary));
+    for (const auto& c : codecs) {
+        PACKER_TRY_ASSIGN(const std::uint64_t n, encoded_size(c, data, dictionary));
+        best = std::min(best, n);
+    }
     return best;
 }
 
@@ -135,8 +143,12 @@ Result<Bytes> train_dictionary(ByteSpan data, std::span<const std::size_t> sampl
     }
     dict.resize(r);
     const std::size_t header = ZDICT_getDictHeaderSize(dict.data(), dict.size());
-    if (ZDICT_isError(header) || header >= dict.size())
+    if (ZDICT_isError(header) || header >= dict.size()) {
+        if (ZDICT_isError(header) && ZSTD_getErrorCode(header) == ZSTD_error_memory_allocation)
+            return make_error(ErrorCode::out_of_memory,
+                              std::string("dictionary training: ") + ZDICT_getErrorName(header));
         return make_error(ErrorCode::internal, "dictionary training produced no content");
+    }
     return Bytes(dict.begin() + static_cast<std::ptrdiff_t>(header), dict.end());
 }
 
@@ -146,18 +158,18 @@ bool dictionary_lane(const OptimizerConfig& cfg, const BlockHint& hint) {
     return !dictionary_codecs(cfg, hint, cfg.dictionary_size).empty();
 }
 
-std::uint64_t dictionary_gain(ByteSpan block, ByteSpan dictionary, const OptimizerConfig& cfg,
-                              const BlockHint& hint) {
+Result<std::uint64_t> dictionary_gain(ByteSpan block, ByteSpan dictionary, const OptimizerConfig& cfg,
+                                      const BlockHint& hint) {
     const auto codecs = dictionary_codecs(cfg, hint, block.size());
     if (codecs.empty())
-        return 0;
+        return std::uint64_t{0};
     const auto rivals = rival_codecs(cfg, hint, block.size());
     constexpr std::size_t kStep = 1u << 20;
     const std::size_t n1 = std::min(block.size(), kStep), n2 = std::min(block.size(), 2 * kStep);
     // Every encoding is independent: they run at once (D-0046), and the
     // estimate is the same as encoding one after another.
     struct Part {
-        std::vector<TaskHandle<std::uint64_t>> without, with;
+        std::vector<TaskHandle<Result<std::uint64_t>>> without, with;
     };
     auto start = [&](ByteSpan part) {
         Part p;
@@ -170,22 +182,47 @@ std::uint64_t dictionary_gain(ByteSpan block, ByteSpan dictionary, const Optimiz
             p.without.push_back(spawn_task([&r, part] { return encoded_size(r, part, {}); }));
         return p;
     };
-    auto gain = [](Part& p) -> std::uint64_t {
+    auto gain = [](Part& p) -> Result<std::uint64_t> {
         std::uint64_t without = std::numeric_limits<std::uint64_t>::max(), with = without;
-        for (auto& f : p.without)
-            without = std::min(without, f.get());
-        for (auto& f : p.with)
-            with = std::min(with, f.get());
+        std::optional<Error> oom;
+        for (auto& f : p.without) {
+            auto r = f.get();
+            if (!r) {
+                if (!oom)
+                    oom = r.error();
+                continue;
+            }
+            without = std::min(without, *r);
+        }
+        for (auto& f : p.with) {
+            auto r = f.get();
+            if (!r) {
+                if (!oom)
+                    oom = r.error();
+                continue;
+            }
+            with = std::min(with, *r);
+        }
+        if (oom)
+            return std::unexpected(*oom);
         return without > with && without != std::numeric_limits<std::uint64_t>::max() ? without - with : 0;
     };
     Part first = start(block.first(n1));
     std::optional<Part> second;
     if (block.size() > kStep)
         second = start(block.first(n2));
-    const std::uint64_t g1 = gain(first);
-    if (!second)
+    auto r1 = gain(first);
+    std::optional<Result<std::uint64_t>> r2;
+    if (second)
+        r2 = gain(*second);
+    if (!r1)
+        return std::unexpected(r1.error());
+    const std::uint64_t g1 = *r1;
+    if (!r2)
         return g1;
-    const std::uint64_t g2 = gain(*second);
+    if (!*r2)
+        return std::unexpected(r2->error());
+    const std::uint64_t g2 = **r2;
     if (block.size() <= n2 || g2 <= g1)
         return g2;
     const double per_byte = static_cast<double>(g2 - g1) / static_cast<double>(n2 - kStep);
@@ -201,7 +238,8 @@ bool delta_lane(const OptimizerConfig& cfg, const BlockHint& hint) {
     });
 }
 
-DeltaEstimate delta_estimate(ByteSpan target, ByteSpan fresh, ByteSpan base, const OptimizerConfig& cfg) {
+Result<DeltaEstimate> delta_estimate(ByteSpan target, ByteSpan fresh, ByteSpan base,
+                                     const OptimizerConfig& cfg) {
     DeltaEstimate out{fresh.size(), target.size()};
     const MethodEntry* e = nullptr;
     ParamValues p;
@@ -229,7 +267,7 @@ DeltaEstimate delta_estimate(ByteSpan target, ByteSpan fresh, ByteSpan base, con
         if (auto q = m.limit_dictionary(p, target.size(), cfg.max_dictionary))
             p = std::move(*q);
     // Compressed size of `data` after `prefix` (none when empty).
-    auto size_after = [&](ByteSpan data, ByteSpan prefix) -> std::uint64_t {
+    auto size_after = [&](ByteSpan data, ByteSpan prefix) -> Result<std::uint64_t> {
         BlockContext ctx;
         ParamValues q = p;
         if (!prefix.empty()) {
@@ -239,21 +277,27 @@ DeltaEstimate delta_estimate(ByteSpan target, ByteSpan fresh, ByteSpan base, con
                 q = p;
         }
         auto r = m.encode(data, q, ctx);
-        return r ? std::min<std::uint64_t>(r->size(), data.size()) : data.size();
+        if (!r) {
+            if (r.error().code == ErrorCode::out_of_memory)
+                return std::unexpected(r.error());
+            return data.size();
+        }
+        return std::min<std::uint64_t>(r->size(), data.size());
     };
-    out.without = size_after(fresh, {});
-    out.with = size_after(target, base);
+    PACKER_TRY_ASSIGN(out.without, size_after(fresh, {}));
+    PACKER_TRY_ASSIGN(out.with, size_after(target, base));
     return out;
 }
 
-std::uint64_t dictionary_cost(ByteSpan dictionary, const OptimizerConfig& cfg, const BlockHint& hint) {
+Result<std::uint64_t> dictionary_cost(ByteSpan dictionary, const OptimizerConfig& cfg,
+                                      const BlockHint& hint) {
     // Block header and descriptor (block_overhead), one chunk descriptor
     // (block, offset, length, 32-byte digest) and one stored-stream
     // descriptor, each in both index copies.
     constexpr std::uint64_t kChunk = 4 + 4 + 4 + 32, kStream = 1 + 4 + 2 + 4;
     const auto codecs = dictionary_codecs(cfg, hint, dictionary.size());
-    const std::uint64_t payload =
-        std::min<std::uint64_t>(smallest(codecs, dictionary, {}), dictionary.size());
+    PACKER_TRY_ASSIGN(const std::uint64_t best, smallest(codecs, dictionary, {}));
+    const std::uint64_t payload = std::min<std::uint64_t>(best, dictionary.size());
     return payload + block_overhead({}, dictionary.size(), payload, dictionary.size()) +
            2 * (kChunk + kStream);
 }

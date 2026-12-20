@@ -8,6 +8,7 @@
 // Method version 1 is bound to zlib 1.3.1: another encoder version needs a
 // new method version, and version 1 must stay decodable.
 #include "codecs/codecs.hpp"
+#include "codecs/zopfli_oom.h"
 #include "core/checked.hpp"
 #include "core/serialize.hpp"
 #include "registry/method_ids.hpp"
@@ -128,11 +129,15 @@ std::optional<Inflated> inflate_raw(ByteSpan in, std::uint64_t max_out, std::uin
 // which returns false to stop. True when the stream completed with every
 // chunk accepted. Input and output are fed identically in both directions.
 template <typename Sink>
-bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_body = ~std::size_t{0}) {
+bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_body = ~std::size_t{0},
+                 bool* oom = nullptr) {
     if (p.strategy == 0x10) {
         libdeflate_compressor* c = libdeflate_alloc_compressor(p.level);
-        if (!c)
+        if (!c) {
+            if (oom)
+                *oom = true;
             return false;
+        }
         const std::size_t cap =
             max_body != ~std::size_t{0} ? max_body : libdeflate_deflate_compress_bound(c, data.size());
         Bytes out(cap);
@@ -158,15 +163,23 @@ bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_b
         unsigned char bp = 0;
         unsigned char* out = nullptr;
         std::size_t size = 0;
-        ZopfliDeflate(&zo, 2, 1, data.data(), data.size(), &bp, &out, &size);
+        if (!packer_zopfli_deflate(&zo, 2, 1, data.data(), data.size(), &bp, &out, &size)) {
+            if (oom)
+                *oom = true;
+            return false;
+        }
         const std::unique_ptr<unsigned char, decltype(&std::free)> owned(out, &std::free);
         if (!out)
             return false;
         return sink(ByteSpan(out, size));
     }
     z_stream z{};
-    if (deflateInit2(&z, p.level, Z_DEFLATED, -p.window_bits, p.mem_level, p.strategy) != Z_OK)
+    const int init_rc = deflateInit2(&z, p.level, Z_DEFLATED, -p.window_bits, p.mem_level, p.strategy);
+    if (init_rc != Z_OK) {
+        if (init_rc == Z_MEM_ERROR && oom)
+            *oom = true;
         return false;
+    }
     std::array<Bytef, kChunk> buf{};
     std::size_t fed = 0;
     bool ok = false;
@@ -195,8 +208,8 @@ bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_b
 }
 
 // `give_up` is polled between output chunks: a try stops once it returns true.
-bool reproduces(ByteSpan inflated, ByteSpan body, const ZParams& p,
-                const std::function<bool()>& give_up = {}) {
+bool reproduces(ByteSpan inflated, ByteSpan body, const ZParams& p, const std::function<bool()>& give_up = {},
+                bool* oom = nullptr) {
     if (give_up && give_up())
         return false;
     std::size_t pos = 0;
@@ -210,7 +223,7 @@ bool reproduces(ByteSpan inflated, ByteSpan body, const ZParams& p,
             pos += out.size();
             return true;
         },
-        body.size());
+        body.size(), oom);
     return done && pos == body.size();
 }
 
@@ -339,6 +352,7 @@ public:
     std::vector<Stream> streams;
     std::size_t unmatched = 0;
     DeflateShare share;
+    std::atomic<bool> oom{false};
     // A rebuilt PNG image data stream: where it starts and the image header
     // (IHDR data) that png-unfilter needs (D-0058).
     std::optional<std::uint64_t> png_stream;
@@ -405,6 +419,8 @@ private:
             streams.push_back({std::move(segs), *p, std::move(inf->data)});
             return r;
         }
+        if (oom.load(std::memory_order_relaxed))
+            return r;
         if (!ctx_.expired())
             ++unmatched;
         return r;
@@ -417,7 +433,7 @@ private:
     // thread in strict index order so `zopfli_budget_` draws are identical at
     // every thread count.
     std::optional<ZParams> first_match(const std::vector<ZParams>& order, ByteSpan inflated, ByteSpan body) {
-        if (order.empty() || ctx_.expired())
+        if (order.empty() || ctx_.expired() || oom.load(std::memory_order_relaxed))
             return std::nullopt;
         auto allow_non_zopfli = [&](const ZParams& p) -> bool {
             if (p.strategy == 0x10 && p.level >= 10 && inflated.size() > (64u << 10) && ctx_.deadline &&
@@ -437,21 +453,34 @@ private:
             if (zopfli_budget_ < inflated.size())
                 return false;
             zopfli_budget_ -= inflated.size();
-            return reproduces(inflated, body, p, [&] { return ctx_.expired(); });
+            bool local_oom = false;
+            const bool ok = reproduces(inflated, body, p, [&] { return ctx_.expired(); }, &local_oom);
+            if (local_oom)
+                oom.store(true, std::memory_order_relaxed);
+            return ok;
         };
         if (order[0].strategy >= 0x20) {
             if (try_zopfli(order[0]))
                 return order[0];
+            if (oom.load(std::memory_order_relaxed))
+                return std::nullopt;
         } else if (allow_non_zopfli(order[0])) {
-            if (reproduces(inflated, body, order[0], [&] { return ctx_.expired(); }))
+            bool local_oom = false;
+            if (reproduces(inflated, body, order[0], [&] { return ctx_.expired(); }, &local_oom))
                 return order[0];
+            if (local_oom) {
+                oom.store(true, std::memory_order_relaxed);
+                return std::nullopt;
+            }
         }
         for (std::size_t idx = 1; idx < order.size();) {
-            if (ctx_.expired())
+            if (ctx_.expired() || oom.load(std::memory_order_relaxed))
                 return std::nullopt;
             if (order[idx].strategy >= 0x20) {
                 if (try_zopfli(order[idx]))
                     return order[idx];
+                if (oom.load(std::memory_order_relaxed))
+                    return std::nullopt;
                 ++idx;
                 continue;
             }
@@ -462,15 +491,22 @@ private:
                 ++run_end;
             std::atomic<std::size_t> found = order.size();
             for (std::size_t next = idx; next < run_end && found == order.size();) {
-                if (ctx_.expired())
+                if (ctx_.expired() || oom.load(std::memory_order_relaxed))
                     return std::nullopt;
                 const std::size_t n = std::min<std::size_t>(threads_, run_end - next);
                 pool_.run(n, [&](std::size_t k) {
                     const std::size_t i = next + k;
                     if (!allow_non_zopfli(order[i]))
                         return;
-                    const bool ok =
-                        reproduces(inflated, body, order[i], [&] { return found < i || ctx_.expired(); });
+                    bool local_oom = false;
+                    const bool ok = reproduces(
+                        inflated, body, order[i],
+                        [&] { return found < i || ctx_.expired() || oom.load(std::memory_order_relaxed); },
+                        &local_oom);
+                    if (local_oom) {
+                        oom.store(true, std::memory_order_relaxed);
+                        return;
+                    }
                     if (!ok)
                         return;
                     std::size_t f = found;
@@ -479,6 +515,8 @@ private:
                 });
                 next += n;
             }
+            if (oom.load(std::memory_order_relaxed))
+                return std::nullopt;
             if (found != order.size())
                 return ctx_.expired() ? std::nullopt : std::optional<ZParams>(order[found]);
             idx = run_end;
@@ -727,6 +765,8 @@ public:
         f.run();
         if (ctx.stop.stop_requested())
             return make_error(ErrorCode::cancelled, "cancelled");
+        if (f.oom.load(std::memory_order_relaxed))
+            return make_error(ErrorCode::out_of_memory, "deflate-rebuild: out of memory");
         if (f.streams.empty())
             return std::optional<TransformOutput>{};
         auto& streams = f.streams;
@@ -863,6 +903,7 @@ public:
             }
             Bytes z;
             z.reserve(static_cast<std::size_t>(body));
+            bool oom = false;
             const bool done = run_deflate(
                 inflated.subspan(static_cast<std::size_t>(ip), static_cast<std::size_t>(isize)), p,
                 [&](ByteSpan c) {
@@ -871,7 +912,9 @@ public:
                     z.insert(z.end(), c.begin(), c.end());
                     return true;
                 },
-                static_cast<std::size_t>(body));
+                static_cast<std::size_t>(body), &oom);
+            if (oom)
+                return make_error(ErrorCode::out_of_memory, "deflate-rebuild: out of memory");
             if (!done || z.size() != body)
                 return corrupt("re-encoded stream differs in size from the recorded stream");
             std::uint64_t zp = 0;
@@ -910,11 +953,16 @@ Result<Bytes> pinned_deflate(ByteSpan data, int level, int mem_level, int window
     if (!valid_v1(p))
         return make_error(ErrorCode::invalid_argument, "pinned_deflate: settings out of range");
     Bytes out;
-    if (!run_deflate(data, p, [&](ByteSpan c) {
-            out.insert(out.end(), c.begin(), c.end());
-            return true;
-        }))
-        return make_error(ErrorCode::internal, "pinned_deflate: zlib failed");
+    bool oom = false;
+    if (!run_deflate(
+            data, p,
+            [&](ByteSpan c) {
+                out.insert(out.end(), c.begin(), c.end());
+                return true;
+            },
+            ~std::size_t{0}, &oom))
+        return make_error(oom ? ErrorCode::out_of_memory : ErrorCode::internal,
+                          oom ? "pinned_deflate: out of memory" : "pinned_deflate: zlib failed");
     return out;
 }
 

@@ -1,0 +1,102 @@
+# Upstream Zopfli 1.0.3 calls exit(-1) / exit(EXIT_FAILURE) and leaves
+# malloc()/realloc() unchecked across its DEFLATE encoder instead of returning
+# an allocation error. Redirect allocations through zopfli_oom_wrap.h and route
+# OOM exits to packer_zopfli_oom_abort() so packer_zopfli_deflate() unwinds
+# cleanly via thread-local setjmp/longjmp, frees every live allocation, and
+# returns 0 (mapped to ErrorCode::out_of_memory / exit code 5).
+# Applied idempotently at configure time by cmake/deps/zopfli.cmake and listed
+# in THIRD_PARTY_NOTICES.txt.
+--- a/src/zopfli/blocksplitter.c
++++ b/src/zopfli/blocksplitter.c
+@@ -26,6 +26,7 @@
+ #include "deflate.h"
+ #include "squeeze.h"
+ #include "tree.h"
+ #include "util.h"
++#include "zopfli_oom_wrap.h"
+@@ -225,7 +226,7 @@
+   done = (unsigned char*)malloc(lz77->size);
+-  if (!done) exit(-1); /* Allocation failed. */
++  if (!done) packer_zopfli_oom_abort(); /* Allocation failed. */
+   for (i = 0; i < lz77->size; i++) done[i] = 0;
+--- a/src/zopfli/cache.c
++++ b/src/zopfli/cache.c
+@@ -21,6 +21,7 @@
+ #include <assert.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include "zopfli_oom_wrap.h"
+@@ -34,8 +35,5 @@
+   if(lmc->sublen == NULL) {
+-    fprintf(stderr,
+-        "Error: Out of memory. Tried allocating %lu bytes of memory.\n",
+-        ZOPFLI_CACHE_LENGTH * 3 * blocksize);
+-    exit (EXIT_FAILURE);
++    packer_zopfli_oom_abort();
+   }
+--- a/src/zopfli/deflate.c
++++ b/src/zopfli/deflate.c
+@@ -26,6 +26,7 @@
+ #include "blocksplitter.h"
+ #include "squeeze.h"
+ #include "symbols.h"
+ #include "tree.h"
++#include "zopfli_oom_wrap.h"
+--- a/src/zopfli/hash.c
++++ b/src/zopfli/hash.c
+@@ -21,6 +21,7 @@
+ #include <assert.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include "zopfli_oom_wrap.h"
+--- a/src/zopfli/katajainen.c
++++ b/src/zopfli/katajainen.c
+@@ -26,6 +26,7 @@
+ #include "katajainen.h"
+ #include <assert.h>
+ #include <stdlib.h>
+ #include <limits.h>
++#include "zopfli_oom_wrap.h"
+--- a/src/zopfli/lz77.c
++++ b/src/zopfli/lz77.c
+@@ -23,6 +23,7 @@
+ #include <assert.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include "zopfli_oom_wrap.h"
+@@ -72,7 +73,7 @@
+   /* Allocation failed. */
+-  if (!dest->litlens || !dest->dists) exit(-1);
+-  if (!dest->pos) exit(-1);
+-  if (!dest->ll_symbol || !dest->d_symbol) exit(-1);
+-  if (!dest->ll_counts || !dest->d_counts) exit(-1);
++  if (!dest->litlens || !dest->dists) packer_zopfli_oom_abort();
++  if (!dest->pos) packer_zopfli_oom_abort();
++  if (!dest->ll_symbol || !dest->d_symbol) packer_zopfli_oom_abort();
++  if (!dest->ll_counts || !dest->d_counts) packer_zopfli_oom_abort();
+--- a/src/zopfli/squeeze.c
++++ b/src/zopfli/squeeze.c
+@@ -27,6 +27,7 @@
+ #include "deflate.h"
+ #include "symbols.h"
+ #include "tree.h"
+ #include "util.h"
++#include "zopfli_oom_wrap.h"
+@@ -468,6 +469,6 @@
+-  if (!costs) exit(-1); /* Allocation failed. */
+-  if (!length_array) exit(-1); /* Allocation failed. */
++  if (!costs) packer_zopfli_oom_abort(); /* Allocation failed. */
++  if (!length_array) packer_zopfli_oom_abort(); /* Allocation failed. */
+@@ -542,6 +543,6 @@
+-  if (!costs) exit(-1); /* Allocation failed. */
+-  if (!length_array) exit(-1); /* Allocation failed. */
++  if (!costs) packer_zopfli_oom_abort(); /* Allocation failed. */
++  if (!length_array) packer_zopfli_oom_abort(); /* Allocation failed. */
+--- a/src/zopfli/tree.c
++++ b/src/zopfli/tree.c
+@@ -25,6 +25,7 @@
+ #include <stdlib.h>
+ 
+ #include "katajainen.h"
+ #include "util.h"
++#include "zopfli_oom_wrap.h"
