@@ -5,6 +5,16 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-21
+
+**What you get:**
+- Out-of-memory handling restored to `D-0047`: optional steps and user-chosen codecs warn and exit `1` instead of failing silently or aborting the process (Zopfli now recovers cleanly); `--json` and `--explain` list skipped candidates.
+- Required allocations (dictionary training, buffers, extraction, verification) exit cleanly with code `5` (`resource_error`), verified with 200× loops on the shipped test across four configurations.
+- Release workflow now extracts each packaged archive and runs the shipped `packer` CLI and `packer-gui` (under `Xvfb` on Linux, native desktop on Windows) before publishing.
+- Pinned, reproducible 9-corpus CI benchmarks and corrected public records (including a dated correction on `v0.2.4`).
+
+**Archive format 1.1 is unchanged** (all 166 reference archives are unchanged and bit-exact).
+
 ### Changed behaviour
 - **Out-of-memory warnings and Zopfli recovery (relative to `0.2.4`; restores `D-0047`):**
   - Optional candidates, estimates (compressibility/filter probes, dictionary/delta estimates, transform-guard estimates), and optional stream transforms that run out of memory now emit a one-line warning naming what was skipped and the active memory cap, list each entry in `--json` (`skipped_candidates`) and `--explain` (`skipped candidates:`), and exit `1` (in `0.2.4`, failed samples could fall back silently with exit `0`).
