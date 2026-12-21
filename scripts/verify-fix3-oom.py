@@ -64,7 +64,8 @@ CASES: tuple[Case, ...] = (
             "src/engine/dictionary.cpp",
             '        if (es.oom_message)\n'
             '            record_estimate_skip(skipped, cfg, kind, es.codec, *es.oom_message);',
-            '        (void)es.oom_message;',
+            '        if (false && es.oom_message)\n'
+            '            record_estimate_skip(skipped, cfg, kind, es.codec, *es.oom_message);',
         ), (
             "src/engine/dictionary.cpp",
             '        for (auto& f : p.without) {\n'
