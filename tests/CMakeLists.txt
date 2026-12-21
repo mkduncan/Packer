@@ -45,6 +45,7 @@ packer_add_test_executable(packer_unit_tests fast
   unit/test_core.cpp
   unit/test_format.cpp
   unit/test_graph.cpp
+  unit/test_oom_policy.cpp
   unit/test_optimizer.cpp
   unit/test_analyze.cpp
   unit/test_bench.cpp
@@ -89,6 +90,8 @@ target_link_libraries(packer_unit_tests PRIVATE packer_snappy)
 target_link_libraries(packer_unit_tests PRIVATE packer_webp packer_jxl)
 # test_bench: parses the JSON report.
 target_link_libraries(packer_unit_tests PRIVATE packer_json)
+# test_oom_policy: exercises CLI exit codes and Zopfli's OOM test hook.
+target_link_libraries(packer_unit_tests PRIVATE packer_cli_lib packer_zopfli)
 target_compile_definitions(packer_unit_tests PRIVATE PACKER_TEST_EXE="$<TARGET_FILE:packer_cli>")
 add_dependencies(packer_unit_tests packer_cli)
 

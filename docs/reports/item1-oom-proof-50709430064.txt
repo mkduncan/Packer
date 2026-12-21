@@ -1,0 +1,433 @@
+﻿ITEM1_OOM_PROOF preset=linux-clang sha=f1c945105d179cdc60ebe9b80e5160942e96c933
+linux-clang:FIXED_200 [OomPolicy.OptionalCandidateStage7SkipsWarnsAndExits1]: passed=200/200 failed=0/200 elapsed=6.1s
+linux-clang:FIXED_200 [OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1]: passed=200/200 failed=0/200 elapsed=4.8s
+linux-clang:FIXED_200 [OomPolicy.OptionalEstimateAndTransformOomSkipWarnAndExit1]: passed=200/200 failed=0/200 elapsed=15.3s
+linux-clang:FIXED_200 [OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1]: passed=200/200 failed=0/200 elapsed=3.4s
+linux-clang:FIXED_200 [OomPolicy.RequiredAllocationsExit5WithNoArchive]: passed=200/200 failed=0/200 elapsed=3.8s
+linux-clang:REVERT_PATH1_20 [OomPolicy.OptionalCandidateStage7SkipsWarnsAndExits1]: passed=0/20 failed=20/20 elapsed=0.4s
+linux-clang:REVERT_PATH1_20_FIRST_FAIL [OomPolicy.OptionalCandidateStage7SkipsWarnsAndExits1]:
+links, 0 hard links
+  1572864 bytes -> 76207 bytes (4.85%) in 0.01 s
+  1 blocks (0 stored raw): snappy x1
+  post-write verification: passed
+  objective: minimize_archive_size: smallest stored size (ties: faster decoding)
+  deltas: 0 similar streams, 0 delta-coded (0 bytes), 0 read their base
+    similarity threshold 50%, delta chains of at most 2; streams of 64 KiB to 6 MiB looked up
+decisions:
+  block 0: 1572864 bytes, lane text, text 100%; entropy 4.40
+    chosen snappy -> 75695 bytes: smallest measured size under minimize_archive_size: stored 73.9 KiB (ratio 0.048); 2 candidates, 2 sampled, 1 compressed in full
+      failed     ppmd(order=64,memory_mib=16)  sample 1048576 -> 491  est. 856  (skipped (out of memory, memory cap 200 MiB): ppmd: out of memory)
+      selected   snappy  sample 1048576 -> 50399  stored 75695
+
+
+[  FAILED  ] OomPolicy.OptionalCandidateStage7SkipsWarnsAndExits1 (15 ms)
+[----------] 1 test from OomPolicy (15 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (15 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.OptionalCandidateStage7SkipsWarnsAndExits1
+
+ 1 FAILED TEST
+linux-clang:REVERT_PATH1_20 [OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1]: passed=0/20 failed=20/20 elapsed=0.3s
+linux-clang:REVERT_PATH1_20_FIRST_FAIL [OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1]:
+ries, 0 links, 0 hard links
+  1572864 bytes -> 76207 bytes (4.85%) in 0.01 s
+  1 blocks (0 stored raw): snappy x1
+  post-write verification: passed
+  objective: minimize_archive_size: smallest stored size (ties: faster decoding)
+  deltas: 0 similar streams, 0 delta-coded (0 bytes), 0 read their base
+    similarity threshold 50%, delta chains of at most 2; streams of 64 KiB to 6 MiB looked up
+decisions:
+  block 0: 1572864 bytes, lane text, text 100%; entropy 4.40
+    chosen snappy -> 75695 bytes: smallest measured size under minimize_archive_size: stored 73.9 KiB (ratio 0.048); 2 candidates, 1 sampled, 1 compressed in full
+      failed     ppmd(order=64,memory_mib=16)  est. 377609  (ppmd: out of memory; skipped (out of memory, memory cap 200 MiB))
+      selected   snappy  sample 1048576 -> 50399  stored 75695
+
+
+[  FAILED  ] OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1 (11 ms)
+[----------] 1 test from OomPolicy (11 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (11 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1
+
+ 1 FAILED TEST
+linux-clang:REVERT_PATH1_20 [OomPolicy.OptionalEstimateAndTransformOomSkipWarnAndExit1]: passed=0/20 failed=20/20 elapsed=0.8s
+linux-clang:REVERT_PATH1_20_FIRST_FAIL [OomPolicy.OptionalEstimateAndTransformOomSkipWarnAndExit1]:
+lz4(level=1)  sample 1048576 -> 4201  stored 4313  (ranked last: 4.2 KiB is more than 1.10 x 299 B, the smallest candidate modeled at 20 MB/s or faster)
+  block 2: 524288 bytes, lane text, text 100%; entropy 4.40
+    chosen zstd(level=9,window_log=27,long=0) -> 251 bytes: lowest measured cost under balanced: stored 251 B (ratio 0.000); 2 candidates, 2 sampled, 2 compressed in full
+      filtered   lzma2(preset=6,extreme=0,dict_log=0,encoder=0)  est. 150421  (cannot be selected under balanced: its modeled time alone scores 0.08014, a sampled candidate 0.003414)
+      selected   zstd(level=9,window_log=27,long=0)  sample 524288 -> 131  stored 251
+      compressed lz4(level=1)  sample 524288 -> 2147  stored 2259  (ranked last: 2.2 KiB is more than 1.10 x 251 B, the smallest candidate modeled at 20 MB/s or faster)
+
+
+[  FAILED  ] OomPolicy.OptionalEstimateAndTransformOomSkipWarnAndExit1 (34 ms)
+[----------] 1 test from OomPolicy (34 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (34 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.OptionalEstimateAndTransformOomSkipWarnAndExit1
+
+ 1 FAILED TEST
+linux-clang:REVERT_PATH2_20 [OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1]: passed=0/20 failed=20/20 elapsed=0.2s
+linux-clang:REVERT_PATH2_20_FIRST_FAIL [OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1]:
+Running main() from /packer-build/_deps/googletest-src/googletest/src/gtest_main.cc
+Note: Google Test filter = OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from OomPolicy
+[ RUN      ] OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1
+/packer-src/tests/unit/test_oom_policy.cpp:424: Failure
+Expected equality of these values:
+  jr.code
+    Which is: 5
+  1
+error (out_of_memory): zstd: out of memory
+
+
+[  FAILED  ] OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1 (5 ms)
+[----------] 1 test from OomPolicy (5 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (5 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1
+
+ 1 FAILED TEST
+linux-clang:REVERT_PATH2_FAULT1_20 [OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1]: passed=0/20 failed=20/20 elapsed=0.3s
+linux-clang:REVERT_PATH2_FAULT1_20_FIRST_FAIL [OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1]:
+ge41749145339-0/out.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  1572864 bytes -> 76207 bytes (4.85%) in 0.01 s
+  1 blocks (0 stored raw): snappy x1
+  post-write verification: passed
+  objective: minimize_archive_size: smallest stored size (ties: faster decoding)
+  deltas: 0 similar streams, 0 delta-coded (0 bytes), 0 read their base
+    similarity threshold 50%, delta chains of at most 2; streams of 64 KiB to 6 MiB looked up
+decisions:
+  block 0: 1572864 bytes, lane text, text 100%; entropy 4.40
+    chosen snappy -> 75695 bytes: smallest measured size under minimize_archive_size: stored 73.9 KiB (ratio 0.048); 2 candidates, 1 sampled, 1 compressed in full
+      failed     ppmd(order=64,memory_mib=16)  est. 377609  (ppmd: out of memory)
+      selected   snappy  sample 1048576 -> 50399  stored 75695
+
+
+[  FAILED  ] OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1 (13 ms)
+[----------] 1 test from OomPolicy (13 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (13 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1
+
+ 1 FAILED TEST
+linux-clang:REVERT_PATH2_FAULT1_20 [OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1]: passed=0/20 failed=20/20 elapsed=0.2s
+linux-clang:REVERT_PATH2_FAULT1_20_FIRST_FAIL [OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1]:
+[],
+    "similar": 0,
+    "stored": 0,
+    "stored_bytes": 0
+  },
+  "dictionaries": {
+    "blocks_using": 0,
+    "notes": [],
+    "stored": 0,
+    "stored_bytes": 0,
+    "trained": 0
+  },
+  "directories": 1,
+  "encryption_overhead_bytes": 0,
+  "excluded": [],
+  "files": 1,
+  "hardlinks": 0,
+  "input_bytes": 65536,
+  "issues": [],
+  "leftovers": [],
+  "links": 0,
+  "methods": [
+    "store x1"
+  ],
+  "notes": [],
+  "objective": "balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last",
+  "post_write_verified": true,
+  "profile": "Balanced",
+  "ratio": 1.00921630859375,
+  "reencoded_files": 0,
+  "seconds": 0.00471804,
+  "skipped_candidates": [],
+  "specials": 0,
+  "stored_blocks": 1,
+  "transforms": []
+}
+
+
+[  FAILED  ] OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1 (5 ms)
+[----------] 1 test from OomPolicy (5 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (5 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1
+
+ 1 FAILED TEST
+linux-clang:REVERT_PATH3_20 [OomPolicy.RequiredAllocationsExit5WithNoArchive]: passed=0/20 failed=20/20 elapsed=0.4s
+linux-clang:REVERT_PATH3_20_FIRST_FAIL [OomPolicy.RequiredAllocationsExit5WithNoArchive]:
+[----------] Global test environment set-up.
+[----------] 1 test from OomPolicy
+[ RUN      ] OomPolicy.RequiredAllocationsExit5WithNoArchive
+/packer-src/tests/unit/test_oom_policy.cpp:611: Failure
+Expected equality of these values:
+  cr.code
+    Which is: 0
+  5
+created /tmp/oom-req-dict652142963-0/dict.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  1572864 bytes -> 1168 bytes (0.07%) in 0.02 s
+  2 blocks (0 stored raw): zstd(level=9,window_log=27,long=0) x2
+  post-write verification: passed
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+  dictionaries: 1 trained, 0 stored (0 bytes), read by 0 blocks
+    lane text: no dictionary (dictionary training: Allocation error : not enough memory; 0.00 s)
+
+
+[  FAILED  ] OomPolicy.RequiredAllocationsExit5WithNoArchive (19 ms)
+[----------] 1 test from OomPolicy (19 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (19 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.RequiredAllocationsExit5WithNoArchive
+
+ 1 FAILED TEST
+linux-clang:RESTORED_10 [OomPolicy.OptionalCandidateStage7SkipsWarnsAndExits1]: passed=10/10 failed=0/10 elapsed=0.3s
+linux-clang:RESTORED_10 [OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1]: passed=10/10 failed=0/10 elapsed=0.3s
+linux-clang:RESTORED_10 [OomPolicy.OptionalEstimateAndTransformOomSkipWarnAndExit1]: passed=10/10 failed=0/10 elapsed=0.8s
+linux-clang:RESTORED_10 [OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1]: passed=10/10 failed=0/10 elapsed=0.2s
+linux-clang:RESTORED_10 [OomPolicy.RequiredAllocationsExit5WithNoArchive]: passed=10/10 failed=0/10 elapsed=0.2s
+linux-clang:OVERALL=PASS
+
+ITEM1_OOM_PROOF preset=win-release sha=f1c945105d179cdc60ebe9b80e5160942e96c933
+win-release:FIXED_200 [OomPolicy.OptionalCandidateStage7SkipsWarnsAndExits1]: passed=200/200 failed=0/200 elapsed=18.6s
+win-release:FIXED_200 [OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1]: passed=200/200 failed=0/200 elapsed=16.5s
+win-release:FIXED_200 [OomPolicy.OptionalEstimateAndTransformOomSkipWarnAndExit1]: passed=200/200 failed=0/200 elapsed=35.6s
+win-release:FIXED_200 [OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1]: passed=200/200 failed=0/200 elapsed=22.7s
+win-release:FIXED_200 [OomPolicy.RequiredAllocationsExit5WithNoArchive]: passed=200/200 failed=0/200 elapsed=11.2s
+win-release:REVERT_PATH1_20 [OomPolicy.OptionalCandidateStage7SkipsWarnsAndExits1]: passed=0/20 failed=20/20 elapsed=1.0s
+win-release:REVERT_PATH1_20_FIRST_FAIL [OomPolicy.OptionalCandidateStage7SkipsWarnsAndExits1]:
+links, 0 hard links
+  1572864 bytes -> 76369 bytes (4.86%) in 0.03 s
+  1 blocks (0 stored raw): snappy x1
+  post-write verification: passed
+  objective: minimize_archive_size: smallest stored size (ties: faster decoding)
+  deltas: 0 similar streams, 0 delta-coded (0 bytes), 0 read their base
+    similarity threshold 50%, delta chains of at most 2; streams of 64 KiB to 6 MiB looked up
+decisions:
+  block 0: 1572864 bytes, lane text, text 100%; entropy 4.40
+    chosen snappy -> 75695 bytes: smallest measured size under minimize_archive_size: stored 73.9 KiB (ratio 0.048); 2 candidates, 2 sampled, 1 compressed in full
+      failed     ppmd(order=64,memory_mib=16)  sample 1048576 -> 491  est. 856  (skipped (out of memory, memory cap 200 MiB): ppmd: out of memory)
+      selected   snappy  sample 1048576 -> 50399  stored 75695
+
+
+[  FAILED  ] OomPolicy.OptionalCandidateStage7SkipsWarnsAndExits1 (36 ms)
+[----------] 1 test from OomPolicy (36 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (36 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.OptionalCandidateStage7SkipsWarnsAndExits1
+
+ 1 FAILED TEST
+win-release:REVERT_PATH1_20 [OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1]: passed=0/20 failed=20/20 elapsed=1.0s
+win-release:REVERT_PATH1_20_FIRST_FAIL [OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1]:
+ries, 0 links, 0 hard links
+  1572864 bytes -> 76359 bytes (4.85%) in 0.02 s
+  1 blocks (0 stored raw): snappy x1
+  post-write verification: passed
+  objective: minimize_archive_size: smallest stored size (ties: faster decoding)
+  deltas: 0 similar streams, 0 delta-coded (0 bytes), 0 read their base
+    similarity threshold 50%, delta chains of at most 2; streams of 64 KiB to 6 MiB looked up
+decisions:
+  block 0: 1572864 bytes, lane text, text 100%; entropy 4.40
+    chosen snappy -> 75695 bytes: smallest measured size under minimize_archive_size: stored 73.9 KiB (ratio 0.048); 2 candidates, 1 sampled, 1 compressed in full
+      failed     ppmd(order=64,memory_mib=16)  est. 377609  (ppmd: out of memory; skipped (out of memory, memory cap 200 MiB))
+      selected   snappy  sample 1048576 -> 50399  stored 75695
+
+
+[  FAILED  ] OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1 (30 ms)
+[----------] 1 test from OomPolicy (30 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (30 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1
+
+ 1 FAILED TEST
+win-release:REVERT_PATH1_20 [OomPolicy.OptionalEstimateAndTransformOomSkipWarnAndExit1]: passed=0/20 failed=20/20 elapsed=1.5s
+win-release:REVERT_PATH1_20_FIRST_FAIL [OomPolicy.OptionalEstimateAndTransformOomSkipWarnAndExit1]:
+lz4(level=1)  sample 1048576 -> 4201  stored 4313  (ranked last: 4.2 KiB is more than 1.10 x 299 B, the smallest candidate modeled at 20 MB/s or faster)
+  block 2: 524288 bytes, lane text, text 100%; entropy 4.40
+    chosen zstd(level=9,window_log=27,long=0) -> 251 bytes: lowest measured cost under balanced: stored 251 B (ratio 0.000); 2 candidates, 2 sampled, 2 compressed in full
+      filtered   lzma2(preset=6,extreme=0,dict_log=0,encoder=0)  est. 150421  (cannot be selected under balanced: its modeled time alone scores 0.08014, a sampled candidate 0.003414)
+      selected   zstd(level=9,window_log=27,long=0)  sample 524288 -> 131  stored 251
+      compressed lz4(level=1)  sample 524288 -> 2147  stored 2259  (ranked last: 2.2 KiB is more than 1.10 x 251 B, the smallest candidate modeled at 20 MB/s or faster)
+
+
+[  FAILED  ] OomPolicy.OptionalEstimateAndTransformOomSkipWarnAndExit1 (56 ms)
+[----------] 1 test from OomPolicy (56 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (56 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.OptionalEstimateAndTransformOomSkipWarnAndExit1
+
+ 1 FAILED TEST
+win-release:REVERT_PATH2_20 [OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1]: passed=0/20 failed=20/20 elapsed=0.6s
+win-release:REVERT_PATH2_20_FIRST_FAIL [OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1]:
+Running main() from \packer-build\_deps\googletest-src\googletest\src\gtest_main.cc
+Note: Google Test filter = OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from OomPolicy
+[ RUN      ] OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1
+\packer-src\tests\unit\test_oom_policy.cpp(424): error: Expected equality of these values:
+  jr.code
+    Which is: 5
+  1
+error (out_of_memory): zstd: out of memory
+
+
+[  FAILED  ] OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1 (15 ms)
+[----------] 1 test from OomPolicy (15 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (15 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1
+
+ 1 FAILED TEST
+win-release:REVERT_PATH2_FAULT1_20 [OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1]: passed=0/20 failed=20/20 elapsed=1.0s
+win-release:REVERT_PATH2_FAULT1_20_FIRST_FAIL [OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1]:
+ge43293780718-0\out.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  1572864 bytes -> 76359 bytes (4.85%) in 0.02 s
+  1 blocks (0 stored raw): snappy x1
+  post-write verification: passed
+  objective: minimize_archive_size: smallest stored size (ties: faster decoding)
+  deltas: 0 similar streams, 0 delta-coded (0 bytes), 0 read their base
+    similarity threshold 50%, delta chains of at most 2; streams of 64 KiB to 6 MiB looked up
+decisions:
+  block 0: 1572864 bytes, lane text, text 100%; entropy 4.40
+    chosen snappy -> 75695 bytes: smallest measured size under minimize_archive_size: stored 73.9 KiB (ratio 0.048); 2 candidates, 1 sampled, 1 compressed in full
+      failed     ppmd(order=64,memory_mib=16)  est. 377609  (ppmd: out of memory)
+      selected   snappy  sample 1048576 -> 50399  stored 75695
+
+
+[  FAILED  ] OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1 (31 ms)
+[----------] 1 test from OomPolicy (31 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (31 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1
+
+ 1 FAILED TEST
+win-release:REVERT_PATH2_FAULT1_20 [OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1]: passed=0/20 failed=20/20 elapsed=0.7s
+win-release:REVERT_PATH2_FAULT1_20_FIRST_FAIL [OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1]:
+
+    "similar": 0,
+    "stored": 0,
+    "stored_bytes": 0
+  },
+  "dictionaries": {
+    "blocks_using": 0,
+    "notes": [],
+    "stored": 0,
+    "stored_bytes": 0,
+    "trained": 0
+  },
+  "directories": 1,
+  "encryption_overhead_bytes": 0,
+  "excluded": [],
+  "files": 1,
+  "hardlinks": 0,
+  "input_bytes": 65536,
+  "issues": [],
+  "leftovers": [],
+  "links": 0,
+  "methods": [
+    "store x1"
+  ],
+  "notes": [],
+  "objective": "balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last",
+  "post_write_verified": true,
+  "profile": "Balanced",
+  "ratio": 1.011505126953125,
+  "reencoded_files": 0,
+  "seconds": 0.0177123,
+  "skipped_candidates": [],
+  "specials": 0,
+  "stored_blocks": 1,
+  "transforms": []
+}
+
+
+[  FAILED  ] OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1 (23 ms)
+[----------] 1 test from OomPolicy (23 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (23 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1
+
+ 1 FAILED TEST
+win-release:REVERT_PATH3_20 [OomPolicy.RequiredAllocationsExit5WithNoArchive]: passed=0/20 failed=20/20 elapsed=1.1s
+win-release:REVERT_PATH3_20_FIRST_FAIL [OomPolicy.RequiredAllocationsExit5WithNoArchive]:
+ent set-up.
+[----------] 1 test from OomPolicy
+[ RUN      ] OomPolicy.RequiredAllocationsExit5WithNoArchive
+\packer-src\tests\unit\test_oom_policy.cpp(611): error: Expected equality of these values:
+  cr.code
+    Which is: 0
+  5
+created C:\Users\RUNNER~1\AppData\Local\Temp\oom-req-dict4082929299-0\dict.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  1572864 bytes -> 1340 bytes (0.09%) in 0.03 s
+  2 blocks (0 stored raw): zstd(level=9,window_log=27,long=0) x2
+  post-write verification: passed
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+  dictionaries: 1 trained, 0 stored (0 bytes), read by 0 blocks
+    lane text: no dictionary (dictionary training: Allocation error : not enough memory; 0.00 s)
+
+
+[  FAILED  ] OomPolicy.RequiredAllocationsExit5WithNoArchive (35 ms)
+[----------] 1 test from OomPolicy (35 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (35 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] OomPolicy.RequiredAllocationsExit5WithNoArchive
+
+ 1 FAILED TEST
+win-release:RESTORED_10 [OomPolicy.OptionalCandidateStage7SkipsWarnsAndExits1]: passed=10/10 failed=0/10 elapsed=0.9s
+win-release:RESTORED_10 [OomPolicy.OptionalCandidateStage4SampleSkipsWarnsAndExits1]: passed=10/10 failed=0/10 elapsed=0.8s
+win-release:RESTORED_10 [OomPolicy.OptionalEstimateAndTransformOomSkipWarnAndExit1]: passed=10/10 failed=0/10 elapsed=1.8s
+win-release:RESTORED_10 [OomPolicy.UserChosenCodecOomStoresUncompressedWarnsAndExits1]: passed=10/10 failed=0/10 elapsed=1.1s
+win-release:RESTORED_10 [OomPolicy.RequiredAllocationsExit5WithNoArchive]: passed=10/10 failed=0/10 elapsed=0.6s
+win-release:OVERALL=PASS

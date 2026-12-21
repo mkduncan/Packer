@@ -16,6 +16,10 @@ extern "C" {
 int packer_zopfli_deflate(const ZopfliOptions* options, int btype, int final, const unsigned char* in,
                           size_t insize, unsigned char* bp, unsigned char** out, size_t* outsize);
 
+/* Test-only fault injection: fail the N-th allocation inside
+ * packer_zopfli_deflate() (0 disables). */
+void packer_zopfli_set_oom_after(size_t alloc_count);
+
 #ifdef __cplusplus
 }
 #endif

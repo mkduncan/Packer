@@ -1761,6 +1761,27 @@ decision gets a new entry that supersedes the old one.
   to 15 MiB and 100 down to 15 MiB ends with exit 0 and a bit-exact restore
   or with exit 5; verification of the mixed archive capped at 100 down to
   15 MiB passes or exits 5. No crash or hang in any run.
+- **Clarification (0.2.5):** all three out-of-memory paths remain as decided
+  here and are enforced by injected-failure unit tests (`OomPolicy.*`):
+  1. Optional candidates, estimates (compressibility/filter probes,
+     dictionary/delta estimates, transform-guard estimates), and optional
+     stream transforms that run out of memory are skipped; the job finishes
+     with another candidate, emits a one-line warning naming what was
+     skipped and the active memory cap, lists each skipped entry in `--json`
+     (`skipped_candidates`) and `--explain` (`skipped candidates:`), and
+     exits `1`.
+  2. A codec chosen explicitly by the user (`--codec`, the GUI's
+     single-codec selector, or a `codec:` format rule, including Zopfli)
+     that runs out of memory stores that block uncompressed, emits a one-line
+     warning naming the codec and the active memory cap, lists it in
+     `--json` and `--explain`, and exits `1`. This fixes 0.2.4's two faults:
+     a failed sample previously fell back without a warning, and Zopfli
+     previously ended the process with `exit(1)`.
+  3. Required allocations (dictionary training — which is on by default in
+     all built-in profiles — input and block buffers, extraction, and
+     verification) end the job with exit `5` without leaving an archive or
+     temporary files. An archive written under a tight memory cap can be
+     roughly twice its uncapped size.
 
 <a id="d-0048"></a>
 ## D-0048 Scheduling: background priority, processor features, and what was evaluated (Phase 10)

@@ -1,10 +1,9 @@
 cmake_minimum_required(VERSION 3.28)
-# Dedicated exact exit-code-5 guards for dictionary training (ZDICT COVER) and
-# Zopfli DEFLATE encoding under tight OS memory caps (Job Object on Windows,
-# RLIMIT_AS on Linux). Each case first runs a matched control under the same
-# cap that must exit 0, then enables the target path and requires exact exit 5
-# with the expected out_of_memory diagnostic, no archive written, and no
-# temporary file left behind.
+# Dedicated OOM guards for dictionary training (ZDICT COVER, required ->
+# exact exit code 5) and Zopfli DEFLATE encoding (user-chosen codec -> stores
+# block uncompressed, warns naming codec and cap, exits 1; D-0047) under tight
+# OS memory caps (Job Object on Windows, RLIMIT_AS on Linux). Each case first
+# runs a matched control under the same cap that must exit 0.
 # -DPACKER=<packer> -DTOOL=<packer_testtool> -DWORK=<scratch directory>
 # Optional: -DDICT_CAP_MIB=<MiB> -DZOPFLI_CAP_MIB=<MiB>
 # (defaults: 72/28 MiB on Windows Job Objects; 56/8 MiB on POSIX where testtool
@@ -98,9 +97,10 @@ if(EXISTS "${WORK}/dict-oom.pkra")
 endif()
 no_temporary_files("${WORK}")
 
-# Zopfli OOM case: control (store) must succeed with exit 0 under
+# Zopfli OOM case (D-0047): control (store) must succeed with exit 0 under
 # ZOPFLI_CAP_MIB, while Zopfli encoding the same 1 MiB text block under the same
-# cap must unwind cleanly and fail with exact exit code 5.
+# cap must unwind cleanly, store the block uncompressed, warn naming zopfli and
+# the cap, exit 1, and extract bit-identically.
 file(MAKE_DIRECTORY "${WORK}/zopfli-in")
 set(_zop_line "packer_zopfli_oom_guard_0123456789abcdef_match_window_entropy_symbol_tree_line\n")
 string(REPEAT "${_zop_line}" 1024 _zop_80k)
@@ -119,19 +119,34 @@ if(rc STREQUAL "77")
   return()
 endif()
 no_temporary_files("${WORK}")
-capped(rc "5" ${ZOPFLI_CAP_MIB} "${PACKER}" create "${WORK}/zopfli-oom.pkra" "${WORK}/zopfli-in"
+capped(rc "1" ${ZOPFLI_CAP_MIB} "${PACKER}" create "${WORK}/zopfli-oom.pkra" "${WORK}/zopfli-in"
        --codec zopfli --level 1 --threads 1
        --set solid.block_mib=1
        --set deduplication.enabled=false
        --set dictionaries.enabled=false
        --set optimization.analysis_depth=0
        --no-verify --quiet)
-if(NOT LAST_OUTPUT MATCHES "out_of_memory" OR NOT LAST_OUTPUT MATCHES "zopfli")
-  message(FATAL_ERROR "zopfli OOM did not report out_of_memory from zopfli:\n${LAST_OUTPUT}")
+if(NOT LAST_OUTPUT MATCHES "warning:" OR NOT LAST_OUTPUT MATCHES "zopfli" OR NOT LAST_OUTPUT MATCHES "memory cap")
+  message(FATAL_ERROR "zopfli OOM did not warn naming zopfli and memory cap:\n${LAST_OUTPUT}")
 endif()
-if(EXISTS "${WORK}/zopfli-oom.pkra")
-  message(FATAL_ERROR "zopfli OOM left an archive behind")
+if(NOT EXISTS "${WORK}/zopfli-oom.pkra")
+  message(FATAL_ERROR "zopfli OOM did not write a fallback archive")
 endif()
 no_temporary_files("${WORK}")
+execute_process(COMMAND "${PACKER}" inspect "${WORK}/zopfli-oom.pkra"
+                RESULT_VARIABLE _irc OUTPUT_VARIABLE _iout ERROR_VARIABLE _ierr)
+if(NOT _irc EQUAL 0 OR NOT _iout MATCHES "store")
+  message(FATAL_ERROR "zopfli OOM fallback archive did not inspect as stored (rc=${_irc}):\n${_iout}${_ierr}")
+endif()
+execute_process(COMMAND "${PACKER}" extract "${WORK}/zopfli-oom.pkra" --output "${WORK}/zopfli-out" --quiet
+                RESULT_VARIABLE _erc OUTPUT_VARIABLE _eout ERROR_VARIABLE _eerr)
+if(NOT _erc EQUAL 0)
+  message(FATAL_ERROR "zopfli OOM fallback archive failed to extract (rc=${_erc}):\n${_eout}${_eerr}")
+endif()
+execute_process(COMMAND "${TOOL}" compare "${WORK}/zopfli-in" "${WORK}/zopfli-out/zopfli-in"
+                RESULT_VARIABLE _crc OUTPUT_VARIABLE _cout ERROR_VARIABLE _cerr)
+if(NOT _crc EQUAL 0)
+  message(FATAL_ERROR "zopfli OOM fallback archive did not restore bit-identically:\n${_cout}${_cerr}")
+endif()
 
 execute_process(COMMAND "${TOOL}" remove "${WORK}")

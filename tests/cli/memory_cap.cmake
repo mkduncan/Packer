@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.28)
 # Creation, extraction, and verification with the process's memory capped
-# (excessive resource allocation; D-0047): optional multi-codec/filter/estimate
-# and transform trials skip OOM candidates so creation can finish cleanly with
-# exit code 0, while required allocations (buffers, dictionary training,
-# forced single codec, extraction, and verification) end with exact exit code 5
-# (never 1, a crash, or a hang), no run leaves a temporary file, and what a run
-# reports as written restores bit-exactly.
+# (excessive resource allocation; D-0047): optional candidates, estimates,
+# transforms, and user-chosen codecs that run out of memory skip or store
+# uncompressed with a warning (exit code 1), while required allocations
+# (buffers, dictionary training, extraction, and verification) end with exact
+# exit code 5 (never a crash or a hang), no run leaves a temporary file, and
+# what a run reports as written restores bit-exactly.
 # -DPACKER=<packer> -DTOOL=<packer_testtool> -DWORK=<scratch directory>
 function(run expect)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
@@ -50,7 +50,7 @@ file(MAKE_DIRECTORY "${WORK}")
 run(0 "${TOOL}" corpus "${WORK}/corpus" --tier fast)
 
 foreach(mib 200 80 40)
-  set(_allowed "0;5")
+  set(_allowed "0;1;5")
   if(mib LESS_EQUAL 80)
     set(_allowed "5")
   endif()
@@ -60,7 +60,10 @@ foreach(mib 200 80 40)
     message(STATUS "PACKER_TEST_SKIP: ${SKIP_REASON}")
     return()
   endif()
-  if(rc EQUAL 0)
+  if(rc EQUAL 1 AND NOT LAST_OUTPUT MATCHES "warning:")
+    message(FATAL_ERROR "creation exited 1 at ${mib} MiB without a warning:\n${LAST_OUTPUT}")
+  endif()
+  if(rc LESS 2)
     run(0 "${PACKER}" extract "${WORK}/c${mib}.pkra" --output "${WORK}/xc${mib}" --links restore --quiet)
     run(0 "${TOOL}" compare "${WORK}/corpus" "${WORK}/xc${mib}/corpus")
   elseif(EXISTS "${WORK}/c${mib}.pkra")

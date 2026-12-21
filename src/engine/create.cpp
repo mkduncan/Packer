@@ -5,6 +5,7 @@
 #include "archive/writer.hpp"
 #include "core/async.hpp"
 #include "core/build_info.hpp"
+#include "core/oom_inject.hpp"
 #include "core/unicode.hpp"
 #include "engine/decompose.hpp"
 #include "engine/dedup.hpp"
@@ -197,7 +198,8 @@ public:
             ++delta_left_to_codec;
             return std::nullopt;
         }
-        const DeltaEstimate est = delta_estimate(*data, fresh_bytes(*data, route), *base, cfg_);
+        const DeltaEstimate est =
+            delta_estimate(*data, fresh_bytes(*data, route), *base, cfg_, &skipped_candidates);
         const std::uint64_t cost =
             block_overhead({}, data->size(), est.with, data->size(), std::span(&base_stream, 1));
         std::set<const Lane*> open;
@@ -282,6 +284,7 @@ public:
     bool dedup_index_full = false;
     std::map<std::string, std::uint64_t> methods;
     std::vector<std::string> notes;
+    std::vector<SkippedCandidate> skipped_candidates;
     std::vector<BlockDecision> decisions;
     std::vector<TransformRecord> transforms;
     // Shared dictionaries (D-0035): trained per lane, stored, the bytes they
@@ -605,12 +608,12 @@ private:
                 return {};
             }
             L.dict = std::make_shared<const Bytes>(std::move(*r));
-            L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint);
+            L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint, &skipped_candidates);
             L.dict_state = S::testing;
         }
         if (L.dict_state != S::testing)
             return {};
-        L.dict_gain += dictionary_gain(L.buf, *L.dict, cfg_, L.hint);
+        L.dict_gain += dictionary_gain(L.buf, *L.dict, cfg_, L.hint, &skipped_candidates);
         ++L.dict_tests;
         if (L.dict_gain >= L.dict_cost) {
             dictionary_notes.push_back(std::format(
@@ -774,6 +777,10 @@ private:
             ++stored_blocks;
         if (!r->fallback_note.empty())
             notes.push_back(std::format("block {}: {}", id, r->fallback_note));
+        for (auto& s : r->skipped_candidates) {
+            s.block = id;
+            skipped_candidates.push_back(std::move(s));
+        }
         ++methods[describe_stages(r->block.stages)];
         r->decision.block = id;
         decisions.push_back(std::move(r->decision));
@@ -1103,6 +1110,9 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
             auto more = f.read_at(before.size, MutableByteSpan(&extra, 1));
             return !(more && *more != 0);
         };
+        if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::create_buffer, "read_buffer",
+                                                 before.size))
+            throw std::bad_alloc();
         Bytes buf(std::min<std::uint64_t>(before.size, 4u << 20));
         // A file as large as an earlier stream is hashed first, so a duplicate
         // adds no bytes to the blocks (chunks it repeats may be left to the
@@ -1213,7 +1223,7 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                            std::chrono::seconds(profile.resources.item_deadline_seconds);
             BuilderSink sink(b, shared, index, profile, name);
             Decomposer d(sink, b.transforms, profile, name, deadline, stop, before.size, threads,
-                         profile.optimization.transform_guard ? &b.cfg() : nullptr);
+                         profile.optimization.transform_guard ? &b.cfg() : nullptr, &b.skipped_candidates);
             std::uint64_t origin_kind = 0;
             if (reencode) {
                 if (cls.format == "png") {
@@ -1719,6 +1729,11 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     }
     for (auto& n : b.notes)
         rep.issues.push_back({fs::os::display(o.output), n, false});
+    for (const auto& s : b.skipped_candidates) {
+        const std::string msg = s.block ? std::format("block {}: {}", *s.block, s.reason) : s.reason;
+        rep.issues.push_back({!s.item.empty() ? s.item : fs::os::display(o.output), msg, false});
+    }
+    rep.skipped_candidates = std::move(b.skipped_candidates);
     if (soft_deadline_passed(cfg))
         rep.notes.push_back(
             std::format("soft time budget: 80% of {} s passed during compression; later blocks "

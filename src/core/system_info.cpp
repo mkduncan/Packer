@@ -207,6 +207,54 @@ double process_cpu_seconds() {
 #endif
 }
 
+std::uint64_t process_memory_limit_bytes() noexcept {
+    std::uint64_t lim = 0;
+    auto take_min = [&](std::uint64_t v) noexcept {
+        if (v != 0 && (lim == 0 || v < lim))
+            lim = v;
+    };
+#if defined(_WIN32)
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+    if (QueryInformationJobObject(nullptr, JobObjectExtendedLimitInformation, &info, sizeof info, nullptr)) {
+        const DWORD flags = info.BasicLimitInformation.LimitFlags;
+        if ((flags & JOB_OBJECT_LIMIT_PROCESS_MEMORY) != 0)
+            take_min(static_cast<std::uint64_t>(info.ProcessMemoryLimit));
+        if ((flags & JOB_OBJECT_LIMIT_JOB_MEMORY) != 0)
+            take_min(static_cast<std::uint64_t>(info.JobMemoryLimit));
+    }
+#else
+    rlimit rl{};
+    if (getrlimit(RLIMIT_AS, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY)
+        take_min(static_cast<std::uint64_t>(rl.rlim_cur));
+#if defined(RLIMIT_DATA)
+    if (getrlimit(RLIMIT_DATA, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY)
+        take_min(static_cast<std::uint64_t>(rl.rlim_cur));
+#endif
+#endif
+    return lim;
+}
+
+std::string format_memory_cap(std::uint64_t configured_bytes, std::uint64_t task_bytes) {
+    std::uint64_t cap = process_memory_limit_bytes();
+    auto take_min = [&](std::uint64_t v) noexcept {
+        if (v != 0 && (cap == 0 || v < cap))
+            cap = v;
+    };
+    take_min(configured_bytes);
+    take_min(task_bytes);
+    if (cap == 0)
+        return "system limit";
+    constexpr std::uint64_t kMiB = std::uint64_t{1} << 20;
+    if (cap >= kMiB) {
+        if ((cap & (kMiB - 1)) == 0)
+            return std::format("{} MiB", cap >> 20);
+        return std::format("{:.1f} MiB", static_cast<double>(cap) / static_cast<double>(kMiB));
+    }
+    if (cap >= 1024)
+        return std::format("{:.1f} KiB", static_cast<double>(cap) / 1024.0);
+    return std::format("{} B", cap);
+}
+
 Status set_process_priority(Priority p) {
 #if defined(_WIN32)
     const HANDLE process = GetCurrentProcess();
