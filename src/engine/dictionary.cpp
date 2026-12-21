@@ -358,7 +358,8 @@ DeltaEstimate delta_estimate(ByteSpan target, ByteSpan fresh, ByteSpan base, con
         if (!prefix.empty()) {
             ctx.dependencies = std::span(&prefix, 1);
             q = m.reach_dependency(p, data.size(), prefix.size());
-            if ((cfg.max_dictionary && m.dictionary_size(q, data.size() + prefix.size()) > cfg.max_dictionary) ||
+            if ((cfg.max_dictionary &&
+                 m.dictionary_size(q, data.size() + prefix.size()) > cfg.max_dictionary) ||
                 (cfg.codec_memory_budget &&
                  m.encode_memory(q, data.size()) + prefix.size() > cfg.codec_memory_budget))
                 q = p;
