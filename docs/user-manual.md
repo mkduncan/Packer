@@ -252,6 +252,10 @@ memory runs out:
   and verification) stop cleanly with exit 5 without leaving an archive or
   temporary files.
 
+If a candidate codec sample fails for a reason other than memory, Packer warns
+with the codec error, records it in the block decision, falls back to another
+candidate (or stores the block uncompressed), and exits 1.
+
 Packer never stores data it has not verified. An archive written under a tight
 memory cap can be about twice its uncapped size (because memory-heavy codecs
 and trials are skipped or stored uncompressed). `packer analyze` estimates size

@@ -5,6 +5,12 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+### Changed behaviour
+- **Non-OOM codec sample failure warning (present since `0.2.5`, now documented):** when a candidate codec sample fails for a reason other than running out of memory (`src/engine/optimizer.cpp`), Packer emits a warning naming the codec error, records it in the block decision, falls back to another candidate (or uncompressed), and exits `1` instead of silently skipping the sample.
+
+### Changed
+- **OOM policy tests and test rename:** split `OomPolicy` into 17 standalone unit tests covering every OOM path (including filter probe, `lz4` probe, delta estimate, and transform guard; proven 17/17 on Linux and Windows in never-merged PR #41 run `50916506097`) and renamed `full.Cli.MemoryCapDictAndZopfliExit5` to `full.Cli.MemoryCapDictExit5AndZopfliExit1` to match Zopfli's exit-`1` fallback under `D-0047`.
+
 ## [0.2.5] - 2026-12-21
 
 **What you get:**
