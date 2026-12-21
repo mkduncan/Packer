@@ -320,44 +320,44 @@ jobs:
           else
             bench_jobs_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${bench_id}/jobs" --jq '.jobs')"
             bench_jobs="$(python3 - "$bench_jobs_json" "$bench_id" <<'PY'
-            import json, sys
-            dec = json.JSONDecoder()
-            s, idx, jobs = sys.argv[1], 0, []
-            while idx < len(s):
-                while idx < len(s) and s[idx].isspace():
-                    idx += 1
-                if idx >= len(s):
-                    break
-                obj, idx = dec.raw_decode(s, idx)
-                jobs.extend(obj)
-            active = [j for j in jobs if j.get("conclusion") != "skipped"]
-            if not active:
-                sys.exit(f"Release gate failed: bench.yml run {sys.argv[2]} has 0 active jobs")
-            bad = [f"{j['name']}={j.get('conclusion')}" for j in active if j.get("conclusion") != "success"]
-            if bad:
-                sys.exit(f"Release gate failed: bench.yml run {sys.argv[2]} has non-passing active jobs: {', '.join(bad)}")
-            print(f"{len(active)}/{len(active)}")
-            PY
-            )"
+          import json, sys
+          dec = json.JSONDecoder()
+          s, idx, jobs = sys.argv[1], 0, []
+          while idx < len(s):
+              while idx < len(s) and s[idx].isspace():
+                  idx += 1
+              if idx >= len(s):
+                  break
+              obj, idx = dec.raw_decode(s, idx)
+              jobs.extend(obj)
+          active = [j for j in jobs if j.get("conclusion") != "skipped"]
+          if not active:
+              sys.exit(f"Release gate failed: bench.yml run {sys.argv[2]} has 0 active jobs")
+          bad = [f"{j['name']}={j.get('conclusion')}" for j in active if j.get("conclusion") != "success"]
+          if bad:
+              sys.exit(f"Release gate failed: bench.yml run {sys.argv[2]} has non-passing active jobs: {', '.join(bad)}")
+          print(f"{len(active)}/{len(active)}")
+          PY
+          )"
             bench_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${bench_id}"
             mkdir -p ci-bench
             gh run download "$bench_id" -R "${GITHUB_REPOSITORY}" -n bench-ci-summary -D ci-bench
             python3 - ci-bench/bench-readme.md ci-bench/bench-sizes.md.sha256 "$commit_sha" "$bench_url" <<'PY'
-            import pathlib, re, sys
-            readme_p, sha_p, commit_sha, bench_url = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4]
-            if not readme_p.is_file() or not sha_p.is_file():
-                sys.exit("Release gate failed: bench-readme.md or bench-sizes.md.sha256 missing from bench-ci-summary")
-            sizes_sha = sha_p.read_text(encoding="utf-8").strip().split()[0]
-            txt = readme_p.read_text(encoding="utf-8")
-            intro = (
-                f"Measured on tagged commit `{commit_sha[:7]}` by `.github/workflows/bench.yml` "
-                f"({bench_url}) on `ubuntu-24.04` (`--deterministic --no-verify --no-security`; "
-                f"every extracted file verified by SHA-256; `bench-sizes.md` SHA-256 `{sizes_sha}`). "
-                "No absolute wall-clock times from hosted runners are quoted here."
-            )
-            txt = re.sub(r"^Generated from committed CI benchmark results.*$", intro, txt, count=1, flags=re.M)
-            pathlib.Path("bench-section.md").write_text(txt.strip() + "\n", encoding="utf-8", newline="\n")
-            PY
+          import pathlib, re, sys
+          readme_p, sha_p, commit_sha, bench_url = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+          if not readme_p.is_file() or not sha_p.is_file():
+              sys.exit("Release gate failed: bench-readme.md or bench-sizes.md.sha256 missing from bench-ci-summary")
+          sizes_sha = sha_p.read_text(encoding="utf-8").strip().split()[0]
+          txt = readme_p.read_text(encoding="utf-8")
+          intro = (
+              f"Measured on tagged commit `{commit_sha[:7]}` by `.github/workflows/bench.yml` "
+              f"({bench_url}) on `ubuntu-24.04` (`--deterministic --no-verify --no-security`; "
+              f"every extracted file verified by SHA-256; `bench-sizes.md` SHA-256 `{sizes_sha}`). "
+              "No absolute wall-clock times from hosted runners are quoted here."
+          )
+          txt = re.sub(r"^Generated from committed CI benchmark results.*$", intro, txt, count=1, flags=re.M)
+          pathlib.Path("bench-section.md").write_text(txt.strip() + "\n", encoding="utf-8", newline="\n")
+          PY
           fi
 
           echo "version=$cmake_ver" >> "$GITHUB_OUTPUT"
@@ -422,7 +422,7 @@ jobs:
           bench_bullet = f"- **CI benchmark (`bench.yml` on `{sha[:7]}`, {bench_jobs} active jobs, {bench_dur}):** {bench_url}\n" if bench_url else ""
           cov_bullet = "" if (dry == "1" and miss_fig == "1") else (
               f"- **Coverage (`win-coverage` on `{sha[:7]}`):** {cov}\n"
-              f"- **Coverage delta ({cov_delta}):** all regressions listed explicitly above.\n"
+              f"- **Coverage delta:** {cov_delta}\n"
           )
           notes += (
               "\n\n### Verification & Signing\n\n"
