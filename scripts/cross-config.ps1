@@ -90,5 +90,36 @@ foreach ($p in $Profiles) {
         "{0,-22} FAILED: {1}" -f $p, ($problems -join "; ")
     }
 }
+# Capped-memory determinism (Item 6, D-0092): Maximum with resources.max_memory_mib=200.
+if ($Profiles -contains "Maximum") {
+    $capDigests = [ordered]@{}
+    foreach ($b in $builds.Keys) {
+        foreach ($t in 1, 8) {
+            $archive = Join-Path $Work "maximum-cap200-$b-$t.pkra"
+            Invoke-Checked $builds[$b] @("create", $archive, $in, "--profile", "Maximum", "--set", "resources.max_memory_mib=200", "--threads", "$t", "--deterministic", "--no-security", "--quiet")
+            $capDigests["$b$t"] = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+        }
+    }
+    $capProblems = @()
+    if (@($capDigests.Values | Select-Object -Unique).Count -ne 1) {
+        $capProblems += "archives differ: " + (($capDigests.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value.Substring(0, 12))" }) -join " ")
+    }
+    foreach ($pair in @(@("A", "B"), @("B", "A"))) {
+        $maker, $reader = $pair
+        $archive = Join-Path $Work "maximum-cap200-$maker-8.pkra"
+        Invoke-Checked $builds[$reader] @("verify", $archive, "--quiet")
+        $out = Join-Path $Work "maximum-cap200-$maker-by-$reader"
+        Invoke-Checked $builds[$reader] @("extract", $archive, "--output", $out, "--quiet")
+        $diff = Compare-Tree $source (Join-Path $out "in")
+        if ($diff) { $capProblems += "$reader extracting $maker's capped archive: $diff" }
+    }
+    $capSize = (Get-Item -LiteralPath (Join-Path $Work "maximum-cap200-A-8.pkra")).Length
+    if ($capProblems.Count -eq 0) {
+        "{0,-22} {1,10} bytes  {2}  identical on A/B x 1/8 threads; cross-verified and cross-extracted bit-exactly" -f "Maximum (200 MiB cap)", $capSize, $capDigests["A8"].Substring(0, 16)
+    } else {
+        $failures++
+        "{0,-22} FAILED: {1}" -f "Maximum (200 MiB cap)", ($capProblems -join "; ")
+    }
+}
 if ($failures -gt 0) { "$failures of $($Profiles.Count) profiles failed"; exit 1 }
 "all $($Profiles.Count) profiles passed"

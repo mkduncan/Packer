@@ -13,6 +13,7 @@
 #include <cmath>
 #include <format>
 #include <future>
+#include <limits>
 #include <new>
 #include <span>
 
@@ -605,6 +606,7 @@ OptimizerConfig make_optimizer_config(const config::Profile& p, bool determinist
     c.max_dictionary = p.resources.max_dictionary_mib << 20;
     c.max_memory = p.resources.max_memory_mib ? p.resources.max_memory_mib << 20 : std::uint64_t{2} << 30;
     c.max_task_memory = p.resources.max_task_memory_mib << 20;
+    c.codec_memory_budget = c.max_task_memory;
     c.target_ratio = o.target_archive_ratio;
     c.dictionaries = p.dictionaries.enabled;
     c.dictionary_size = std::uint64_t{p.dictionaries.size_kib} << 10;
@@ -659,6 +661,30 @@ std::string objective_formula(const OptimizerConfig& c) {
     return {};
 }
 
+std::uint64_t effective_memory_budget(const config::Profile& p) noexcept {
+    auto min_nonzero = [](std::uint64_t a, std::uint64_t b) noexcept {
+        if (a == 0)
+            return b;
+        if (b == 0)
+            return a;
+        return std::min(a, b);
+    };
+    const std::uint64_t cfg_mem = p.resources.max_memory_mib << 20;
+    const std::uint64_t os_lim = sysinfo::process_memory_limit_bytes();
+    if (cfg_mem == 0 && os_lim == 0)
+        return 0;
+    const std::uint64_t cfg_usable =
+        cfg_mem ? (cfg_mem > (32ull << 20) ? cfg_mem - (32ull << 20) : cfg_mem / 2) : 0;
+#if defined(_WIN32)
+    constexpr std::uint64_t kOsOverhead = 32ull << 20;
+#else
+    // POSIX RLIMIT_AS covers the binary image, shared libraries, and thread stacks.
+    constexpr std::uint64_t kOsOverhead = 72ull << 20;
+#endif
+    const std::uint64_t os_usable = os_lim ? (os_lim > kOsOverhead ? os_lim - kOsOverhead : os_lim / 2) : 0;
+    return min_nonzero(cfg_usable, os_usable);
+}
+
 std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const BlockHint& hint,
                                            std::uint64_t raw_size) {
     if (hint.force_store || raw_size == 0)
@@ -698,6 +724,15 @@ std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const Blo
         }
         if (!m.check_params(params))
             continue;
+        if (cfg.codec_memory_budget != 0) {
+            auto fitted = m.fit_memory(params, raw_size, cfg.codec_memory_budget);
+            if (!fitted) {
+                if (cands.size() > 1)
+                    continue;
+            } else {
+                params = std::move(*fitted);
+            }
+        }
         if (cfg.max_decode_memory && m.decode_memory(params, raw_size) > cfg.max_decode_memory)
             continue;
         std::uint64_t enc = m.encode_memory(params, raw_size);
@@ -721,10 +756,16 @@ std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const Blo
 
 Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, const OptimizerConfig& cfg,
                                       std::stop_token stop, unsigned threads, std::uint64_t memory_budget) {
-    const std::uint64_t effective_mem = (cfg.max_task_memory && memory_budget)
-                                            ? std::min(cfg.max_task_memory, memory_budget)
-                                        : cfg.max_task_memory ? cfg.max_task_memory
-                                                              : memory_budget;
+    auto min_nonzero = [](std::uint64_t a, std::uint64_t b) noexcept {
+        if (a == 0)
+            return b;
+        if (b == 0)
+            return a;
+        return std::min(a, b);
+    };
+    const std::uint64_t fit_budget = cfg.codec_memory_budget;
+    const std::uint64_t effective_mem =
+        min_nonzero(fit_budget, min_nonzero(cfg.max_task_memory, memory_budget));
     const auto t0 = cfg.now();
     OptimizedBlock out;
     BlockDecision& d = out.decision;
@@ -871,7 +912,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     // Admits a candidate configuration, optionally behind a block filter,
     // through the hard limits (stage 3).
     auto admit = [&](const MethodEntry* e, ParamValues params, std::string note,
-                     const FilterChoice* filter = nullptr) -> std::optional<Trial> {
+                     const FilterChoice* filter = nullptr,
+                     bool allow_over_budget = false) -> std::optional<Trial> {
         const BlockMethod& m = *e->block;
         if (e->info.key == "zstd" && params.size() >= 2 && params[1] >= 18 && raw.size() <= (256u << 10)) {
             params[1] = 0;
@@ -917,6 +959,24 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 filtered.push_back(std::move(r));
                 return std::nullopt;
             }
+        if (fit_budget != 0) {
+            const std::uint64_t cand_budget =
+                filter ? (fit_budget > raw.size() ? fit_budget - raw.size() : 0) : fit_budget;
+            auto fitted = m.fit_memory(params, raw.size(), cand_budget);
+            if (fitted) {
+                if (*fitted != params) {
+                    params = std::move(*fitted);
+                    note +=
+                        (note.empty() ? "" : "; ") + std::format("fitted to {} memory budget", size_text(cand_budget));
+                    r.method = prefix + describe_method(e->info, params);
+                }
+            } else if (!user_chosen_codec && !allow_over_budget) {
+                r.note = std::format("estimated encoder memory {} exceeds the {} memory budget",
+                                     size_text(m.encode_memory(params, raw.size())), size_text(cand_budget));
+                filtered.push_back(std::move(r));
+                return std::nullopt;
+            }
+        }
         r.decode_memory = m.decode_memory(params, raw.size());
         if (filter)
             r.decode_memory =
@@ -963,14 +1023,17 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     auto with_dictionary = [&](Trial t) -> std::optional<Trial> {
         if (cfg.max_decode_memory && t.r.decode_memory + dict_bytes.size() > cfg.max_decode_memory)
             return std::nullopt;
+        const BlockMethod& m = *t.method->block;
+        if (fit_budget != 0 && m.encode_memory(t.params, raw.size()) + dict_bytes.size() > fit_budget)
+            return std::nullopt;
         t.dict = true;
         std::string note;
         if (delta || t.method->info.key == "brotli") {
-            const BlockMethod& m = *t.method->block;
             ParamValues q = m.reach_dependency(t.params, raw.size(), dict_bytes.size());
             if (q != t.params &&
                 (!cfg.max_dictionary ||
-                 m.dictionary_size(q, raw.size() + dict_bytes.size()) <= cfg.max_dictionary)) {
+                 m.dictionary_size(q, raw.size() + dict_bytes.size()) <= cfg.max_dictionary) &&
+                (!fit_budget || m.encode_memory(q, raw.size()) + dict_bytes.size() <= fit_budget)) {
                 const std::uint64_t mem = m.decode_memory(q, raw.size());
                 if (!cfg.max_decode_memory || mem + dict_bytes.size() <= cfg.max_decode_memory) {
                     t.params = std::move(q);
@@ -1011,6 +1074,37 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     for (const auto& c : base)
         if (auto t = admit(c.method, c.params, {}))
             trials.push_back(std::move(*t));
+    if (trials.empty() && !base.empty() && fit_budget != 0 && !user_chosen_codec) {
+        const OptimizerConfig::Candidate* lightest = nullptr;
+        ParamValues lightest_params;
+        std::uint64_t lightest_mem = std::numeric_limits<std::uint64_t>::max();
+        for (const auto& c : base) {
+            if (!c.method || !c.method->block)
+                continue;
+            const BlockMethod& m = *c.method->block;
+            ParamValues params = c.params;
+            if (cfg.max_dictionary) {
+                auto q = m.limit_dictionary(params, raw.size(), cfg.max_dictionary);
+                if (!q)
+                    continue;
+                params = std::move(*q);
+            }
+            if (!m.check_params(params))
+                continue;
+            if (cfg.max_decode_memory && m.decode_memory(params, raw.size()) > cfg.max_decode_memory)
+                continue;
+            const std::uint64_t est = m.encode_memory(params, raw.size());
+            if (!lightest || est < lightest_mem) {
+                lightest = &c;
+                lightest_params = std::move(params);
+                lightest_mem = est;
+            }
+        }
+        if (lightest)
+            if (auto t = admit(lightest->method, std::move(lightest_params), "lightest fallback candidate",
+                               nullptr, /*allow_over_budget=*/true))
+                trials.push_back(std::move(*t));
+    }
     // A delta block tries every admitted codec that can read its base, kept
     // below or not (the base is why the block exists).
     std::vector<Trial> readers;
@@ -1357,9 +1451,10 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
 
     // Stage 7: full compression of the most promising candidates.
     std::uint32_t max_full = cfg.max_full;
-    if (cfg.max_task_memory && raw.size()) {
+    const std::uint64_t full_cap = fit_budget ? fit_budget : cfg.max_task_memory;
+    if (full_cap && raw.size()) {
         // Each full result is held at once: raw + results + a decode check.
-        const std::uint64_t fit = cfg.max_task_memory / raw.size();
+        const std::uint64_t fit = full_cap / raw.size();
         max_full = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(fit > 2 ? fit - 2 : 1, 1, max_full));
     }
     if (deadline_passed())

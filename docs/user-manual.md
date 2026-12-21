@@ -252,10 +252,12 @@ memory runs out:
   and verification) stop cleanly with exit 5 without leaving an archive or
   temporary files.
 
-Packer never stores data it has not verified. An archive written under a tight
-memory cap can be about twice its uncapped size (because memory-heavy codecs
-and trials are skipped or stored uncompressed). `packer analyze` estimates size
-and time before you commit to a long job.
+Packer never stores data it has not verified. When a configured
+`resources.max_memory_mib` limit or OS process memory cap is active, Packer
+automatically scales down solid block size and each codec's window, dictionary,
+model memory, or block size to fit before running candidates; if memory still
+runs out, the fallback rules above apply. `packer analyze` estimates size and
+time before you commit to a long job.
 
 ## 8. When something goes wrong
 

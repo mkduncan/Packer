@@ -297,6 +297,34 @@ public:
     std::uint64_t encode_memory(const ParamValues& p, std::uint64_t raw) const override {
         return decode_memory(p, raw) + raw;
     }
+
+    std::optional<ParamValues> fit_memory(const ParamValues& p, std::uint64_t raw,
+                                          std::uint64_t max_bytes) const override {
+        if (encode_memory(p, raw) <= max_bytes)
+            return p;
+        const std::int64_t cur_block_mib =
+            std::clamp<std::int64_t>(static_cast<std::int64_t>((block_size(p, raw) + kMiB - 1) / kMiB), 1, 256);
+        auto scan_b = [&](ParamValues q) -> std::optional<ParamValues> {
+            for (std::int64_t bm = cur_block_mib; bm >= 1; --bm) {
+                q[1] = bm;
+                if (encode_memory(q, raw) <= max_bytes)
+                    return q;
+            }
+            return std::nullopt;
+        };
+        if (auto q = scan_b(p))
+            return q;
+        if (p[0] >= 8) {
+            constexpr std::int64_t kLevels[] = {7, 6, 5, 4};
+            for (const std::int64_t lv : kLevels) {
+                ParamValues q = p;
+                q[0] = lv;
+                if (auto r = scan_b(q))
+                    return r;
+            }
+        }
+        return std::nullopt;
+    }
 };
 
 } // namespace

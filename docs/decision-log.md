@@ -4539,3 +4539,30 @@ decision gets a new entry that supersedes the old one.
   stand). Address `docs-office` in pure C++ instead through OLE compound-file
   splitting and embedded JPEG/PNG/WAV extraction (`container-split`, no format
   change) and expanded pure-C++ DEFLATE reach.
+
+<a id="d-0092"></a>
+## D-0092 Fit each codec and solid block to the active memory cap (Item 6)
+
+- **Context:** Under a 200 MiB memory cap, `v0.2.4` and `v0.2.5` let heavy
+  codecs run with uncapped window, dictionary, model memory, and solid block
+  settings. Candidates failed at allocation time against the OS cap, falling
+  back to weaker codecs or `store` (1.7–2.3× uncapped size) with run-to-run
+  variation depending on concurrent thread timing.
+- **Decision:** Add `BlockMethod::fit_memory(params, raw_size, max_bytes)` to
+  shrink window, dictionary, model memory, block size, or match-finder effort
+  deterministically before trying a candidate. Compute a deterministic usable
+  heap budget (`effective_memory_budget()`) from the smaller of
+  `resources.max_memory_mib` and any OS process memory limit (`JobObject` or
+  `RLIMIT_AS`) minus fixed overhead (never from runtime RSS). When capped,
+  cap the solid block size, partition open vs in-flight budgets, store the
+  deterministic per-block `codec_memory_budget` on `OptimizerConfig`, fit
+  dictionary/rival probes and run `dictionary_gain()` sequentially, and drop
+  multi-codec candidates that cannot fit (keeping the single lightest
+  candidate if none fit so creation does not jump straight to `store`).
+  User-chosen codecs (`--codec` / `codec:` rule) still attempt encoding if
+  even minimum settings exceed the budget so `D-0047` Path 2 governs genuine
+  OOM. When neither limit is set (`effective_memory_budget() == 0`), behavior
+  and archive bytes are unchanged from `v0.2.5`.
+- **Verification:** `MemoryFit.*` unit tests, capped-memory check in
+  `scripts/cross-config.ps1`, and 50 interleaved `memcap 200` runs against
+  released `v0.2.5` on Linux and Windows CI.
