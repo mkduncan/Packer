@@ -22,6 +22,7 @@
 #include <format>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <libdeflate.h>
 #include <random>
 #include <set>
 #include <string>
@@ -642,4 +643,83 @@ TEST(DeflateRebuildArchive, DeflateShareCountsRebuiltAndPlain) {
     const auto s_plain = transforms::deflate_share(plain, ctx);
     EXPECT_EQ(s_plain.deflate_streams_total, 0u);
     EXPECT_EQ(s_plain.deflate_bytes_total, 0u);
+}
+
+TEST(DeflateRebuild, TokenStreamPruningMatchesAllPinnedSettings) {
+    const Bytes full = kat_input(); // 232,539 B (multi-block)
+    const Bytes small(full.begin(), full.begin() + 6000);
+    // 70,000 B exercises libdeflate level-1 final-block tail merge (65535 + 4465 < 70535).
+    const Bytes tail_merge(full.begin(), full.begin() + 70000);
+    Bytes rle_in;
+    rle_in.reserve(80000);
+    for (int i = 0; i < 4000; ++i)
+        rle_in.insert(rle_in.end(), 20, static_cast<std::uint8_t>('A' + (i % 7)));
+    const std::array<std::pair<const char*, const Bytes*>, 4> inputs = {
+        {{"full", &full}, {"small", &small}, {"tail_merge", &tail_merge}, {"rle", &rle_in}}};
+
+    auto wrap_gzip = [](ByteSpan raw, ByteSpan orig) {
+        Bytes g{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3};
+        g.insert(g.end(), raw.begin(), raw.end());
+        le32(g, crc(orig));
+        le32(g, static_cast<std::uint32_t>(orig.size()));
+        return g;
+    };
+
+    for (const auto& [name, in_ptr] : inputs) {
+        const Bytes& in = *in_ptr;
+        const bool all_levels = std::string_view(name) != "full";
+        // zlib Z_DEFAULT_STRATEGY (1..9 x mem 8..9) and Z_FILTERED (4..9 x mem 8..9)
+        for (int s : {Z_DEFAULT_STRATEGY, Z_FILTERED}) {
+            const int lmin = (s == Z_FILTERED) ? 4 : 1;
+            for (int l = lmin; l <= 9; ++l) {
+                if (!all_levels && l != 1 && l != 4 && l != 6 && l != 9)
+                    continue;
+                for (int m : {8, 9}) {
+                    SCOPED_TRACE(std::format("{} zlib s={} l={} m={}", name, s, l, m));
+                    const Bytes z = zlib_stream(in, l, 15, m, s);
+                    auto r = round_trip(z);
+                    ASSERT_TRUE(r);
+                    EXPECT_EQ(rebuilt(r->out), 1u);
+                }
+            }
+        }
+        // zlib Z_RLE (deduped to level 6 in search_order; verify levels 1 and 9 match)
+        for (int l : {1, 6, 9}) {
+            SCOPED_TRACE(std::format("{} zlib Z_RLE l={}", name, l));
+            auto r = round_trip(zlib_stream(in, l, 15, 8, Z_RLE));
+            ASSERT_TRUE(r);
+            EXPECT_EQ(rebuilt(r->out), 1u);
+        }
+        // zlib Z_HUFFMAN_ONLY (matches all levels)
+        for (int l : {1, 9}) {
+            SCOPED_TRACE(std::format("{} zlib Z_HUFFMAN_ONLY l={}", name, l));
+            auto r = round_trip(zlib_stream(in, l, 15, 8, Z_HUFFMAN_ONLY));
+            ASSERT_TRUE(r);
+            EXPECT_EQ(rebuilt(r->out), 1u);
+        }
+        // zlib Z_FIXED (searched at levels 1, 6, 9, mem 8)
+        for (int l : {1, 6, 9}) {
+            SCOPED_TRACE(std::format("{} zlib Z_FIXED l={}", name, l));
+            auto r = round_trip(zlib_stream(in, l, 15, 8, Z_FIXED));
+            ASSERT_TRUE(r);
+            EXPECT_EQ(rebuilt(r->out), 1u);
+        }
+        // libdeflate levels 1..12 (every algorithm tier on full; all 1..12 on smaller inputs)
+        for (int l = 1; l <= 12; ++l) {
+            if (!all_levels && l != 1 && l != 2 && l != 5 && l != 8 && l != 10 && l != 12)
+                continue;
+            SCOPED_TRACE(std::format("{} libdeflate l={}", name, l));
+            libdeflate_compressor* c = libdeflate_alloc_compressor(l);
+            ASSERT_NE(c, nullptr);
+            Bytes raw(libdeflate_deflate_compress_bound(c, in.size()));
+            const std::size_t n =
+                libdeflate_deflate_compress(c, in.data(), in.size(), raw.data(), raw.size());
+            libdeflate_free_compressor(c);
+            ASSERT_GT(n, 0u);
+            raw.resize(n);
+            auto r = round_trip(wrap_gzip(raw, in));
+            ASSERT_TRUE(r);
+            EXPECT_EQ(rebuilt(r->out), 1u);
+        }
+    }
 }

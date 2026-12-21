@@ -205,7 +205,8 @@ Result<Bytes> train_dictionary(ByteSpan data, std::span<const std::size_t> sampl
 }
 
 bool dictionary_lane(const OptimizerConfig& cfg, const BlockHint& hint) {
-    if (!cfg.dictionaries || cfg.depth < 1 || hint.force_store || hint.lane == "compressed")
+    if (!cfg.dictionaries || cfg.depth < 1 || hint.force_store || hint.lane == "compressed" ||
+        hint.lane == "executable" || hint.lane == "object" || hint.lane == "binary")
         return false;
     return !dictionary_codecs(cfg, hint, cfg.dictionary_size).empty();
 }

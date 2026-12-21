@@ -105,18 +105,110 @@ struct Unpacked {
     std::uint8_t delta_dist = 0;
     std::uint32_t dict_size = 0;
     bool buffered = false;
+    std::uint16_t header_size = 0;
+    std::uint8_t block_flags = 0;
     Bytes data;
 };
+
+// Reads an XZ multibyte integer (up to 9 bytes) at `pos`; returns false if truncated/invalid.
+bool read_xz_vli(ByteSpan in, std::size_t& pos, std::uint64_t& out) {
+    out = 0;
+    for (unsigned i = 0; i < 9; ++i) {
+        if (pos >= in.size())
+            return false;
+        const std::uint8_t b = in[pos++];
+        out |= static_cast<std::uint64_t>(b & 0x7Fu) << (7u * i);
+        if ((b & 0x80u) == 0)
+            return true;
+    }
+    return false;
+}
+
+// Fast structural check before allocating any liblzma encoder: rules out .xz
+// streams that liblzma's single-stream encoder with lzma_lzma_preset (0..9,
+// normal/extreme, always lc=3/lp=0/pb=2 -> props 0x5D) can never emit.
+bool xz_can_match_preset(ByteSpan body, const Unpacked& u) {
+    if (body.size() < 32 || (body.size() & 3u) != 0)
+        return false;
+    // Stream Footer occupies the last 12 bytes (CRC32, backward_size, flags, "YZ").
+    const std::size_t footer = body.size() - 12;
+    if (body[footer + 10] != 'Y' || body[footer + 11] != 'Z')
+        return false;
+    const std::uint64_t bwd = (static_cast<std::uint64_t>(le32(body.data() + footer + 4)) + 1u) * 4u;
+    if (bwd < 8 || bwd > footer - 12)
+        return false;
+    const std::size_t idx_pos = footer - static_cast<std::size_t>(bwd);
+    if (body[idx_pos] != 0)
+        return false;
+    std::size_t p = idx_pos + 1;
+    std::uint64_t nblocks = 0;
+    if (!read_xz_vli(body, p, nblocks))
+        return false;
+    const std::uint64_t expected_blocks = u.data.empty() ? 0u : 1u;
+    if (nblocks != expected_blocks)
+        return false;
+    if (u.data.empty())
+        return body.size() == 32;
+    if (u.dict_size == 0 || u.header_size < 8 || 12u + u.header_size >= idx_pos)
+        return false;
+    // liblzma sets neither size flag (0x00, streaming) or both (0xC0, buffered),
+    // and never sets reserved bits (0x3C).
+    const std::uint8_t size_bits = u.block_flags & 0xC0u;
+    if ((u.block_flags & 0x3Cu) != 0 || (size_bits != 0x00u && size_bits != 0xC0u))
+        return false;
+    // Verify the first LZMA2 chunk's properties byte when it carries one (ctrl >= 0xC0).
+    // Every lzma_lzma_preset uses lc=3, lp=0, pb=2 -> (2*5 + 0)*9 + 3 = 0x5D.
+    const std::size_t lz2 = 12u + u.header_size;
+    const std::uint8_t ctrl = body[lz2];
+    if (ctrl >= 0xC0u && (lz2 + 5 >= idx_pos || body[lz2 + 5] != 0x5Du))
+        return false;
+    // Reject extra block-header padding bytes when unbuffered (exact header match).
+    if (!u.buffered) {
+        lzma_options_lzma lo;
+        std::memset(&lo, 0, sizeof(lo));
+        if (lzma_lzma_preset(&lo, 6))
+            return true;
+        lo.dict_size = u.dict_size;
+        lzma_options_delta dop{};
+        dop.type = LZMA_DELTA_TYPE_BYTE;
+        dop.dist = static_cast<std::uint32_t>(u.delta_dist) + 1;
+        lzma_filter filters[3]{};
+        std::size_t fi = 0;
+        if (u.pre_filter != 0) {
+            filters[fi].id = u.pre_filter;
+            filters[fi].options = u.pre_filter == LZMA_FILTER_DELTA ? static_cast<void*>(&dop) : nullptr;
+            ++fi;
+        }
+        filters[fi++] = {LZMA_FILTER_LZMA2, &lo};
+        filters[fi] = {LZMA_VLI_UNKNOWN, nullptr};
+        lzma_block blk{};
+        blk.version = 1;
+        blk.check = static_cast<lzma_check>(u.check);
+        blk.compressed_size = LZMA_VLI_UNKNOWN;
+        blk.uncompressed_size = LZMA_VLI_UNKNOWN;
+        blk.filters = filters;
+        if (lzma_block_header_size(&blk) != LZMA_OK || blk.header_size != u.header_size)
+            return false;
+        std::array<std::uint8_t, LZMA_BLOCK_HEADER_SIZE_MAX> hdr{};
+        if (lzma_block_header_encode(&blk, hdr.data()) != LZMA_OK)
+            return false;
+        if (std::memcmp(hdr.data(), body.data() + 12, blk.header_size) != 0)
+            return false;
+    }
+    return true;
+}
 
 void inspect_first_block_header(ByteSpan in, Unpacked& u) {
     if (in.size() < 16 || in[12] == 0)
         return;
+    u.block_flags = in[13];
     u.buffered = (in[13] & 0xC0u) == 0xC0u;
     lzma_filter filters[LZMA_FILTERS_MAX + 1]{};
     lzma_block blk{};
     blk.version = 1;
     blk.check = static_cast<lzma_check>(u.check);
     blk.header_size = lzma_block_header_size_decode(in[12]);
+    u.header_size = static_cast<std::uint16_t>(std::min<std::uint32_t>(blk.header_size, 1024u));
     blk.filters = filters;
     if (12 + blk.header_size > in.size())
         return;
@@ -378,6 +470,12 @@ public:
                     if (std::find(codes.begin(), codes.end(), c) == codes.end())
                         codes.push_back(c);
                 bool matched = false;
+                if (!xz_can_match_preset(body, *u)) {
+                    if (!ctx_.expired())
+                        ++unmatched;
+                    pos += u->body;
+                    continue;
+                }
                 if (u->pre_filter == 0) {
                     for (const std::uint8_t code : codes) {
                         if (ctx_.expired())
@@ -403,6 +501,12 @@ public:
                     }
                 }
                 if (!matched && (u->pre_filter != 0 || u->dict_size != 0)) {
+                    // With dict_size fixed to u->dict_size, several preset codes in
+                    // lzma_lzma_preset share identical (mode, mf, nice_len, depth)
+                    // (e.g. 6..9 normal, and 0|x,1|x,2|x,4|x,6|x..9|x extreme).
+                    // Skip exact duplicates while preserving first-match order.
+                    std::vector<std::uint64_t> seen_cfg;
+                    seen_cfg.reserve(20);
                     for (const std::uint8_t code : codes) {
                         if (ctx_.expired())
                             return;
@@ -416,6 +520,19 @@ public:
                                          u->delta_dist, u->dict_size, u->buffered};
                         if (!is_custom_chain(p))
                             continue;
+                        if (u->dict_size != 0) {
+                            lzma_options_lzma lo;
+                            std::memset(&lo, 0, sizeof(lo));
+                            if (lzma_lzma_preset(&lo, to_lzma_preset(code)))
+                                continue;
+                            const std::uint64_t key = (static_cast<std::uint64_t>(lo.mode) << 48) |
+                                                      (static_cast<std::uint64_t>(lo.mf) << 32) |
+                                                      (static_cast<std::uint64_t>(lo.nice_len) << 16) |
+                                                      static_cast<std::uint64_t>(lo.depth & 0xFFFFu);
+                            if (std::find(seen_cfg.begin(), seen_cfg.end(), key) != seen_cfg.end())
+                                continue;
+                            seen_cfg.push_back(key);
+                        }
                         if (reproduces(u->data, body, p, ctx_)) {
                             last_preset_ = code;
                             total_data_ += u->data.size();
