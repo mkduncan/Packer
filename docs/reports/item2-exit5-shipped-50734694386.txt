@@ -1,0 +1,497 @@
+# Item 2 shipped exit-5 proof loop (PR #35, exp/item3-exit5-shipped-loop, 8b07c55054e3017651fb5d001d2c180ba5a9e9b2)
+# Workflow run: https://github.com/mkduncan/Packer/actions/runs/50734694386 (4/4 PASS, 2026-12-21T05:22:15Z -> 05:50:23Z)
+# Base main commit: 5ad0e08461c5433003400d310f70283ab1d38d4d
+
+# ==== linux-static-core (item3-exit5-linux-static-core.txt) ====
+ITEM3_SHIPPED_LOOP preset=linux-static-core sha=229dba91f93d9a95e352fe6fb2deea5733f04fb3
+TEST_CMD: cmake -DPACKER=/home/runner/work/Packer/Packer/build/linux-static-core/src/packer -DTOOL=/home/runner/work/Packer/Packer/build/linux-static-core/tests/packer_testtool -DWORK=/home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work -P tests/cli/memory_cap_oom_exact.cmake
+linux-static-core:SANITY_memory_cap: passed=1/1 failed=0/1 elapsed=35.9s
+linux-static-core:SANITY_memory_cap_nested: passed=1/1 failed=0/1 elapsed=1.1s
+linux-static-core:SANITY_memory_cap_oom_exact: passed=1/1 failed=0/1 elapsed=0.2s
+  [linux-static-core:FIXED_200] checkpoint 20/200: passed=20 failed=0
+  [linux-static-core:FIXED_200] checkpoint 50/200: passed=50 failed=0
+  [linux-static-core:FIXED_200] checkpoint 100/200: passed=100 failed=0
+  [linux-static-core:FIXED_200] checkpoint 150/200: passed=150 failed=0
+  [linux-static-core:FIXED_200] checkpoint 200/200: passed=200 failed=0
+linux-static-core:FIXED_200: passed=200/200 failed=0/200 elapsed=32.8s
+  [linux-static-core:REVERT_A_DICT_20] checkpoint 20/20: passed=0 failed=20
+linux-static-core:REVERT_A_DICT_20: passed=0/20 failed=20/20 elapsed=1.9s
+linux-static-core:REVERT_A_DICT_20_FIRST_FAIL:
+0.02 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 56 MiB: exit 0
+
+$ memcap 56 /home/runner/work/Packer/Packer/build/linux-static-core/src/packer;create;/home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/dict-oom.pkra;/home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/dict-in;--codec;zstd;--level;1;--threads;1;--set;solid.block_mib=8;--set;codecs.zstd.window_log=18;--set;deduplication.enabled=false;--set;dictionaries.enabled=true;--set;dictionaries.training_effort=3;--set;dictionaries.size_kib=256;--set;optimization.analysis_depth=1;--no-verify;--quiet
+exit 0
+created /home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/dict-oom.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  8454144 bytes -> 1829 bytes (0.02%) in 0.03 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+  dictionaries: 1 trained, 0 stored (0 bytes), read by 0 blocks
+    lane text: no dictionary (dictionary training: Allocation error : not enough memory; 0.00 s)
+memory cap 56 MiB: exit 0
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:26 (message):
+  exit code 0 at 56 MiB is not one of 5
+Call Stack (most recent call first):
+  tests/cli/memory_cap_oom_exact.cmake:82 (capped)
+  [linux-static-core:REVERT_B_ZOPFLI_20] checkpoint 20/20: passed=0 failed=20
+linux-static-core:REVERT_B_ZOPFLI_20: passed=0/20 failed=20/20 elapsed=2.9s
+linux-static-core:REVERT_B_ZOPFLI_20_FIRST_FAIL:
+MiB: exit 5
+error (out_of_memory): dictionary training: Allocation error : not enough memory
+
+$ memcap 8 /home/runner/work/Packer/Packer/build/linux-static-core/src/packer;create;/home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/zopfli-ctrl.pkra;/home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/zopfli-in;--codec;store;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 0
+created /home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/zopfli-ctrl.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  1051648 bytes -> 1052490 bytes (100.08%) in 0.01 s
+  2 blocks (2 stored raw): store x2
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 8 MiB: exit 0
+
+$ memcap 8 /home/runner/work/Packer/Packer/build/linux-static-core/src/packer;create;/home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/zopfli-oom.pkra;/home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/zopfli-in;--codec;zopfli;--level;1;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 1
+memory cap 8 MiB: exit 1
+Error: Out of memory. Tried allocating 23998104 bytes of memory.
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:130 (message):
+  zopfli OOM did not warn naming zopfli and memory cap:
+
+  memory cap 8 MiB: exit 1
+
+
+
+  Error: Out of memory.  Tried allocating 23998104 bytes of memory.
+  [linux-static-core:REVERT_C_OPT_D0047_20] checkpoint 20/20: passed=0 failed=20
+linux-static-core:REVERT_C_OPT_D0047_20: passed=0/20 failed=20/20 elapsed=2.9s
+linux-static-core:REVERT_C_OPT_D0047_20_FIRST_FAIL:
+epth=1;--no-verify;--quiet
+exit 5
+memory cap 56 MiB: exit 5
+error (out_of_memory): dictionary training: Allocation error : not enough memory
+
+$ memcap 8 /home/runner/work/Packer/Packer/build/linux-static-core/src/packer;create;/home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/zopfli-ctrl.pkra;/home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/zopfli-in;--codec;store;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 0
+created /home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/zopfli-ctrl.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  1051648 bytes -> 1052502 bytes (100.08%) in 0.01 s
+  2 blocks (2 stored raw): store x2
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 8 MiB: exit 0
+
+$ memcap 8 /home/runner/work/Packer/Packer/build/linux-static-core/src/packer;create;/home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/zopfli-oom.pkra;/home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/zopfli-in;--codec;zopfli;--level;1;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 5
+memory cap 8 MiB: exit 5
+error (out_of_memory): zopfli: out of memory
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:26 (message):
+  exit code 5 at 8 MiB is not one of 1
+Call Stack (most recent call first):
+  tests/cli/memory_cap_oom_exact.cmake:122 (capped)
+  [linux-static-core:REVERT_D_DICT_AND_ZOPFLI_20] checkpoint 20/20: passed=0 failed=20
+linux-static-core:REVERT_D_DICT_AND_ZOPFLI_20: passed=0/20 failed=20/20 elapsed=2.0s
+linux-static-core:REVERT_D_DICT_AND_ZOPFLI_20_FIRST_FAIL:
+0.03 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 56 MiB: exit 0
+
+$ memcap 56 /home/runner/work/Packer/Packer/build/linux-static-core/src/packer;create;/home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/dict-oom.pkra;/home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/dict-in;--codec;zstd;--level;1;--threads;1;--set;solid.block_mib=8;--set;codecs.zstd.window_log=18;--set;deduplication.enabled=false;--set;dictionaries.enabled=true;--set;dictionaries.training_effort=3;--set;dictionaries.size_kib=256;--set;optimization.analysis_depth=1;--no-verify;--quiet
+exit 0
+created /home/runner/work/Packer/Packer/build/linux-static-core/tests/verify-item3-work/dict-oom.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  8454144 bytes -> 1829 bytes (0.02%) in 0.03 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+  dictionaries: 1 trained, 0 stored (0 bytes), read by 0 blocks
+    lane text: no dictionary (dictionary training: Allocation error : not enough memory; 0.00 s)
+memory cap 56 MiB: exit 0
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:26 (message):
+  exit code 0 at 56 MiB is not one of 5
+Call Stack (most recent call first):
+  tests/cli/memory_cap_oom_exact.cmake:82 (capped)
+linux-static-core:RESTORED_10: passed=10/10 failed=0/10 elapsed=1.7s
+linux-static-core:OVERALL=PASS
+
+# ==== linux-clang (item3-exit5-linux-clang.txt) ====
+ITEM3_SHIPPED_LOOP preset=linux-clang sha=229dba91f93d9a95e352fe6fb2deea5733f04fb3
+TEST_CMD: cmake -DPACKER=/home/runner/work/Packer/Packer/build/linux-clang/src/packer -DTOOL=/home/runner/work/Packer/Packer/build/linux-clang/tests/packer_testtool -DWORK=/home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work -P tests/cli/memory_cap_oom_exact.cmake
+linux-clang:SANITY_memory_cap: passed=1/1 failed=0/1 elapsed=15.9s
+linux-clang:SANITY_memory_cap_nested: passed=1/1 failed=0/1 elapsed=0.8s
+linux-clang:SANITY_memory_cap_oom_exact: passed=1/1 failed=0/1 elapsed=0.2s
+  [linux-clang:FIXED_200] checkpoint 20/200: passed=20 failed=0
+  [linux-clang:FIXED_200] checkpoint 50/200: passed=50 failed=0
+  [linux-clang:FIXED_200] checkpoint 100/200: passed=100 failed=0
+  [linux-clang:FIXED_200] checkpoint 150/200: passed=150 failed=0
+  [linux-clang:FIXED_200] checkpoint 200/200: passed=200 failed=0
+linux-clang:FIXED_200: passed=200/200 failed=0/200 elapsed=32.1s
+  [linux-clang:REVERT_A_DICT_20] checkpoint 20/20: passed=0 failed=20
+linux-clang:REVERT_A_DICT_20: passed=0/20 failed=20/20 elapsed=1.8s
+linux-clang:REVERT_A_DICT_20_FIRST_FAIL:
+> 1831 bytes (0.02%) in 0.03 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 56 MiB: exit 0
+
+$ memcap 56 /home/runner/work/Packer/Packer/build/linux-clang/src/packer;create;/home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/dict-oom.pkra;/home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/dict-in;--codec;zstd;--level;1;--threads;1;--set;solid.block_mib=8;--set;codecs.zstd.window_log=18;--set;deduplication.enabled=false;--set;dictionaries.enabled=true;--set;dictionaries.training_effort=3;--set;dictionaries.size_kib=256;--set;optimization.analysis_depth=1;--no-verify;--quiet
+exit 0
+created /home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/dict-oom.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  8454144 bytes -> 1831 bytes (0.02%) in 0.02 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+  dictionaries: 1 trained, 0 stored (0 bytes), read by 0 blocks
+    lane text: no dictionary (dictionary training: Allocation error : not enough memory; 0.00 s)
+memory cap 56 MiB: exit 0
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:26 (message):
+  exit code 0 at 56 MiB is not one of 5
+Call Stack (most recent call first):
+  tests/cli/memory_cap_oom_exact.cmake:82 (capped)
+  [linux-clang:REVERT_B_ZOPFLI_20] checkpoint 20/20: passed=0 failed=20
+linux-clang:REVERT_B_ZOPFLI_20: passed=0/20 failed=20/20 elapsed=2.8s
+linux-clang:REVERT_B_ZOPFLI_20_FIRST_FAIL:
+;--no-verify;--quiet
+exit 5
+memory cap 56 MiB: exit 5
+error (out_of_memory): dictionary training: Allocation error : not enough memory
+
+$ memcap 8 /home/runner/work/Packer/Packer/build/linux-clang/src/packer;create;/home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/zopfli-ctrl.pkra;/home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/zopfli-in;--codec;store;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 0
+created /home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/zopfli-ctrl.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  1051648 bytes -> 1052490 bytes (100.08%) in 0.01 s
+  2 blocks (2 stored raw): store x2
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 8 MiB: exit 0
+
+$ memcap 8 /home/runner/work/Packer/Packer/build/linux-clang/src/packer;create;/home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/zopfli-oom.pkra;/home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/zopfli-in;--codec;zopfli;--level;1;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 1
+memory cap 8 MiB: exit 1
+Error: Out of memory. Tried allocating 23998104 bytes of memory.
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:130 (message):
+  zopfli OOM did not warn naming zopfli and memory cap:
+
+  memory cap 8 MiB: exit 1
+
+
+
+  Error: Out of memory.  Tried allocating 23998104 bytes of memory.
+  [linux-clang:REVERT_C_OPT_D0047_20] checkpoint 20/20: passed=0 failed=20
+linux-clang:REVERT_C_OPT_D0047_20: passed=0/20 failed=20/20 elapsed=2.8s
+linux-clang:REVERT_C_OPT_D0047_20_FIRST_FAIL:
+size_kib=256;--set;optimization.analysis_depth=1;--no-verify;--quiet
+exit 5
+memory cap 56 MiB: exit 5
+error (out_of_memory): dictionary training: Allocation error : not enough memory
+
+$ memcap 8 /home/runner/work/Packer/Packer/build/linux-clang/src/packer;create;/home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/zopfli-ctrl.pkra;/home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/zopfli-in;--codec;store;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 0
+created /home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/zopfli-ctrl.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  1051648 bytes -> 1052490 bytes (100.08%) in 0.01 s
+  2 blocks (2 stored raw): store x2
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 8 MiB: exit 0
+
+$ memcap 8 /home/runner/work/Packer/Packer/build/linux-clang/src/packer;create;/home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/zopfli-oom.pkra;/home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/zopfli-in;--codec;zopfli;--level;1;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 5
+memory cap 8 MiB: exit 5
+error (out_of_memory): zopfli: out of memory
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:26 (message):
+  exit code 5 at 8 MiB is not one of 1
+Call Stack (most recent call first):
+  tests/cli/memory_cap_oom_exact.cmake:122 (capped)
+  [linux-clang:REVERT_D_DICT_AND_ZOPFLI_20] checkpoint 20/20: passed=0 failed=20
+linux-clang:REVERT_D_DICT_AND_ZOPFLI_20: passed=0/20 failed=20/20 elapsed=1.9s
+linux-clang:REVERT_D_DICT_AND_ZOPFLI_20_FIRST_FAIL:
+> 1829 bytes (0.02%) in 0.02 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 56 MiB: exit 0
+
+$ memcap 56 /home/runner/work/Packer/Packer/build/linux-clang/src/packer;create;/home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/dict-oom.pkra;/home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/dict-in;--codec;zstd;--level;1;--threads;1;--set;solid.block_mib=8;--set;codecs.zstd.window_log=18;--set;deduplication.enabled=false;--set;dictionaries.enabled=true;--set;dictionaries.training_effort=3;--set;dictionaries.size_kib=256;--set;optimization.analysis_depth=1;--no-verify;--quiet
+exit 0
+created /home/runner/work/Packer/Packer/build/linux-clang/tests/verify-item3-work/dict-oom.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  8454144 bytes -> 1829 bytes (0.02%) in 0.02 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+  dictionaries: 1 trained, 0 stored (0 bytes), read by 0 blocks
+    lane text: no dictionary (dictionary training: Allocation error : not enough memory; 0.00 s)
+memory cap 56 MiB: exit 0
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:26 (message):
+  exit code 0 at 56 MiB is not one of 5
+Call Stack (most recent call first):
+  tests/cli/memory_cap_oom_exact.cmake:82 (capped)
+linux-clang:RESTORED_10: passed=10/10 failed=0/10 elapsed=1.8s
+linux-clang:OVERALL=PASS
+
+# ==== linux-musl-static (item3-exit5-linux-musl-static.txt) ====
+ITEM3_SHIPPED_LOOP preset=linux-musl-static sha=229dba91f93d9a95e352fe6fb2deea5733f04fb3
+TEST_CMD: cmake -DPACKER=/__w/Packer/Packer/build/linux-musl-static/src/packer -DTOOL=/__w/Packer/Packer/build/linux-musl-static/tests/packer_testtool -DWORK=/__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work -P tests/cli/memory_cap_oom_exact.cmake
+linux-musl-static:SANITY_memory_cap: passed=1/1 failed=0/1 elapsed=27.0s
+linux-musl-static:SANITY_memory_cap_nested: passed=1/1 failed=0/1 elapsed=1.4s
+linux-musl-static:SANITY_memory_cap_oom_exact: passed=1/1 failed=0/1 elapsed=0.2s
+  [linux-musl-static:FIXED_200] checkpoint 20/200: passed=20 failed=0
+  [linux-musl-static:FIXED_200] checkpoint 50/200: passed=50 failed=0
+  [linux-musl-static:FIXED_200] checkpoint 100/200: passed=100 failed=0
+  [linux-musl-static:FIXED_200] checkpoint 150/200: passed=150 failed=0
+  [linux-musl-static:FIXED_200] checkpoint 200/200: passed=200 failed=0
+linux-musl-static:FIXED_200: passed=200/200 failed=0/200 elapsed=42.7s
+  [linux-musl-static:REVERT_A_DICT_20] checkpoint 20/20: passed=0 failed=20
+linux-musl-static:REVERT_A_DICT_20: passed=0/20 failed=20/20 elapsed=2.6s
+linux-musl-static:REVERT_A_DICT_20_FIRST_FAIL:
+hard links
+  8454144 bytes -> 1819 bytes (0.02%) in 0.03 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 56 MiB: exit 0
+
+$ memcap 56 /__w/Packer/Packer/build/linux-musl-static/src/packer;create;/__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/dict-oom.pkra;/__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/dict-in;--codec;zstd;--level;1;--threads;1;--set;solid.block_mib=8;--set;codecs.zstd.window_log=18;--set;deduplication.enabled=false;--set;dictionaries.enabled=true;--set;dictionaries.training_effort=3;--set;dictionaries.size_kib=256;--set;optimization.analysis_depth=1;--no-verify;--quiet
+exit 0
+created /__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/dict-oom.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  8454144 bytes -> 1817 bytes (0.02%) in 0.04 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+  dictionaries: 1 trained, 0 stored (0 bytes), read by 0 blocks
+    lane text: no dictionary (dictionary training: Allocation error : not enough memory; 0.00 s)
+memory cap 56 MiB: exit 0
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:26 (message):
+  exit code 0 at 56 MiB is not one of 5
+Call Stack (most recent call first):
+  tests/cli/memory_cap_oom_exact.cmake:82 (capped)
+  [linux-musl-static:REVERT_B_ZOPFLI_20] checkpoint 20/20: passed=0 failed=20
+linux-musl-static:REVERT_B_ZOPFLI_20: passed=0/20 failed=20/20 elapsed=3.9s
+linux-musl-static:REVERT_B_ZOPFLI_20_FIRST_FAIL:
+.size_kib=256;--set;optimization.analysis_depth=1;--no-verify;--quiet
+exit 5
+memory cap 56 MiB: exit 5
+error (out_of_memory): dictionary training: Allocation error : not enough memory
+
+$ memcap 8 /__w/Packer/Packer/build/linux-musl-static/src/packer;create;/__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/zopfli-ctrl.pkra;/__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/zopfli-in;--codec;store;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 0
+created /__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/zopfli-ctrl.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  1051648 bytes -> 1052492 bytes (100.08%) in 0.03 s
+  2 blocks (2 stored raw): store x2
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 8 MiB: exit 0
+
+$ memcap 8 /__w/Packer/Packer/build/linux-musl-static/src/packer;create;/__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/zopfli-oom.pkra;/__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/zopfli-in;--codec;zopfli;--level;1;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 1
+memory cap 8 MiB: exit 1
+Error: Out of memory. Tried allocating 23998104 bytes of memory.
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:130 (message):
+  zopfli OOM did not warn naming zopfli and memory cap:
+
+  memory cap 8 MiB: exit 1
+
+
+
+  Error: Out of memory.  Tried allocating 23998104 bytes of memory.
+  [linux-musl-static:REVERT_C_OPT_D0047_20] checkpoint 20/20: passed=0 failed=20
+linux-musl-static:REVERT_C_OPT_D0047_20: passed=0/20 failed=20/20 elapsed=3.9s
+linux-musl-static:REVERT_C_OPT_D0047_20_FIRST_FAIL:
+ictionaries.training_effort=3;--set;dictionaries.size_kib=256;--set;optimization.analysis_depth=1;--no-verify;--quiet
+exit 5
+memory cap 56 MiB: exit 5
+error (out_of_memory): dictionary training: Allocation error : not enough memory
+
+$ memcap 8 /__w/Packer/Packer/build/linux-musl-static/src/packer;create;/__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/zopfli-ctrl.pkra;/__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/zopfli-in;--codec;store;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 0
+created /__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/zopfli-ctrl.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  1051648 bytes -> 1052482 bytes (100.08%) in 0.01 s
+  2 blocks (2 stored raw): store x2
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 8 MiB: exit 0
+
+$ memcap 8 /__w/Packer/Packer/build/linux-musl-static/src/packer;create;/__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/zopfli-oom.pkra;/__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/zopfli-in;--codec;zopfli;--level;1;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 5
+memory cap 8 MiB: exit 5
+error (out_of_memory): zopfli: out of memory
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:26 (message):
+  exit code 5 at 8 MiB is not one of 1
+Call Stack (most recent call first):
+  tests/cli/memory_cap_oom_exact.cmake:122 (capped)
+  [linux-musl-static:REVERT_D_DICT_AND_ZOPFLI_20] checkpoint 20/20: passed=0 failed=20
+linux-musl-static:REVERT_D_DICT_AND_ZOPFLI_20: passed=0/20 failed=20/20 elapsed=2.5s
+linux-musl-static:REVERT_D_DICT_AND_ZOPFLI_20_FIRST_FAIL:
+hard links
+  8454144 bytes -> 1819 bytes (0.02%) in 0.03 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 56 MiB: exit 0
+
+$ memcap 56 /__w/Packer/Packer/build/linux-musl-static/src/packer;create;/__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/dict-oom.pkra;/__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/dict-in;--codec;zstd;--level;1;--threads;1;--set;solid.block_mib=8;--set;codecs.zstd.window_log=18;--set;deduplication.enabled=false;--set;dictionaries.enabled=true;--set;dictionaries.training_effort=3;--set;dictionaries.size_kib=256;--set;optimization.analysis_depth=1;--no-verify;--quiet
+exit 0
+created /__w/Packer/Packer/build/linux-musl-static/tests/verify-item3-work/dict-oom.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  8454144 bytes -> 1819 bytes (0.02%) in 0.04 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+  dictionaries: 1 trained, 0 stored (0 bytes), read by 0 blocks
+    lane text: no dictionary (dictionary training: Allocation error : not enough memory; 0.00 s)
+memory cap 56 MiB: exit 0
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:26 (message):
+  exit code 0 at 56 MiB is not one of 5
+Call Stack (most recent call first):
+  tests/cli/memory_cap_oom_exact.cmake:82 (capped)
+linux-musl-static:RESTORED_10: passed=10/10 failed=0/10 elapsed=2.1s
+linux-musl-static:OVERALL=PASS
+
+# ==== win-release (item3-exit5-windows.txt) ====
+ITEM3_SHIPPED_LOOP preset=win-release sha=229dba91f93d9a95e352fe6fb2deea5733f04fb3
+TEST_CMD: cmake -DPACKER=D:\a\Packer\Packer\build\win-release\src\packer.exe -DTOOL=D:\a\Packer\Packer\build\win-release\tests\packer_testtool.exe -DWORK=D:\a\Packer\Packer\build\win-release\tests\verify-item3-work -P tests/cli/memory_cap_oom_exact.cmake
+win-release:SANITY_memory_cap: passed=1/1 failed=0/1 elapsed=23.5s
+win-release:SANITY_memory_cap_nested: passed=1/1 failed=0/1 elapsed=1.2s
+win-release:SANITY_memory_cap_oom_exact: passed=1/1 failed=0/1 elapsed=0.3s
+  [win-release:FIXED_200] checkpoint 20/200: passed=20 failed=0
+  [win-release:FIXED_200] checkpoint 50/200: passed=50 failed=0
+  [win-release:FIXED_200] checkpoint 100/200: passed=100 failed=0
+  [win-release:FIXED_200] checkpoint 150/200: passed=150 failed=0
+  [win-release:FIXED_200] checkpoint 200/200: passed=200 failed=0
+win-release:FIXED_200: passed=200/200 failed=0/200 elapsed=53.9s
+  [win-release:REVERT_A_DICT_20] checkpoint 20/20: passed=0 failed=20
+win-release:REVERT_A_DICT_20: passed=0/20 failed=20/20 elapsed=3.2s
+win-release:REVERT_A_DICT_20_FIRST_FAIL:
+inks, 0 hard links
+  8552448 bytes -> 2088 bytes (0.02%) in 0.02 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 72 MiB: exit 0 (0x0)
+
+$ memcap 72 D:\a\Packer\Packer\build\win-release\src\packer.exe;create;D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/dict-oom.pkra;D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/dict-in;--codec;zstd;--level;1;--threads;1;--set;solid.block_mib=8;--set;codecs.zstd.window_log=18;--set;deduplication.enabled=false;--set;dictionaries.enabled=true;--set;dictionaries.training_effort=3;--set;dictionaries.size_kib=256;--set;optimization.analysis_depth=1;--no-verify;--quiet
+exit 0
+created D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/dict-oom.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  8552448 bytes -> 2092 bytes (0.02%) in 0.03 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+  dictionaries: 1 trained, 0 stored (0 bytes), read by 0 blocks
+    lane text: no dictionary (dictionary training: Allocation error : not enough memory; 0.00 s)
+memory cap 72 MiB: exit 0 (0x0)
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:26 (message):
+  exit code 0 at 72 MiB is not one of 5
+Call Stack (most recent call first):
+  tests/cli/memory_cap_oom_exact.cmake:82 (capped)
+  [win-release:REVERT_B_ZOPFLI_20] checkpoint 20/20: passed=0 failed=20
+win-release:REVERT_B_ZOPFLI_20: passed=0/20 failed=20/20 elapsed=4.4s
+win-release:REVERT_B_ZOPFLI_20_FIRST_FAIL:
+aries.size_kib=256;--set;optimization.analysis_depth=1;--no-verify;--quiet
+exit 5
+memory cap 72 MiB: exit 5 (0x5)
+error (out_of_memory): dictionary training: Allocation error : not enough memory
+
+$ memcap 28 D:\a\Packer\Packer\build\win-release\src\packer.exe;create;D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/zopfli-ctrl.pkra;D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/zopfli-in;--codec;store;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 0
+created D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/zopfli-ctrl.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  1064960 bytes -> 1066036 bytes (100.10%) in 0.01 s
+  2 blocks (2 stored raw): store x2
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 28 MiB: exit 0 (0x0)
+
+$ memcap 28 D:\a\Packer\Packer\build\win-release\src\packer.exe;create;D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/zopfli-oom.pkra;D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/zopfli-in;--codec;zopfli;--level;1;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 1
+memory cap 28 MiB: exit 1 (0x1)
+Error: Out of memory. Tried allocating 24000000 bytes of memory.
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:130 (message):
+  zopfli OOM did not warn naming zopfli and memory cap:
+
+  memory cap 28 MiB: exit 1 (0x1)
+
+
+
+  Error: Out of memory.  Tried allocating 24000000 bytes of memory.
+  [win-release:REVERT_C_OPT_D0047_20] checkpoint 20/20: passed=0 failed=20
+win-release:REVERT_C_OPT_D0047_20: passed=0/20 failed=20/20 elapsed=4.3s
+win-release:REVERT_C_OPT_D0047_20_FIRST_FAIL:
+rue;--set;dictionaries.training_effort=3;--set;dictionaries.size_kib=256;--set;optimization.analysis_depth=1;--no-verify;--quiet
+exit 5
+memory cap 72 MiB: exit 5 (0x5)
+error (out_of_memory): dictionary training: Allocation error : not enough memory
+
+$ memcap 28 D:\a\Packer\Packer\build\win-release\src\packer.exe;create;D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/zopfli-ctrl.pkra;D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/zopfli-in;--codec;store;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 0
+created D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/zopfli-ctrl.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  1064960 bytes -> 1066048 bytes (100.10%) in 0.01 s
+  2 blocks (2 stored raw): store x2
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 28 MiB: exit 0 (0x0)
+
+$ memcap 28 D:\a\Packer\Packer\build\win-release\src\packer.exe;create;D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/zopfli-oom.pkra;D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/zopfli-in;--codec;zopfli;--level;1;--threads;1;--set;solid.block_mib=1;--set;deduplication.enabled=false;--set;dictionaries.enabled=false;--set;optimization.analysis_depth=0;--no-verify;--quiet
+exit 5
+memory cap 28 MiB: exit 5 (0x5)
+error (out_of_memory): zopfli: out of memory
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:26 (message):
+  exit code 5 at 28 MiB is not one of 1
+Call Stack (most recent call first):
+  tests/cli/memory_cap_oom_exact.cmake:122 (capped)
+  [win-release:REVERT_D_DICT_AND_ZOPFLI_20] checkpoint 20/20: passed=0 failed=20
+win-release:REVERT_D_DICT_AND_ZOPFLI_20: passed=0/20 failed=20/20 elapsed=2.9s
+win-release:REVERT_D_DICT_AND_ZOPFLI_20_FIRST_FAIL:
+inks, 0 hard links
+  8552448 bytes -> 2088 bytes (0.02%) in 0.02 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+memory cap 72 MiB: exit 0 (0x0)
+
+$ memcap 72 D:\a\Packer\Packer\build\win-release\src\packer.exe;create;D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/dict-oom.pkra;D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/dict-in;--codec;zstd;--level;1;--threads;1;--set;solid.block_mib=8;--set;codecs.zstd.window_log=18;--set;deduplication.enabled=false;--set;dictionaries.enabled=true;--set;dictionaries.training_effort=3;--set;dictionaries.size_kib=256;--set;optimization.analysis_depth=1;--no-verify;--quiet
+exit 0
+created D:\a\Packer\Packer\build\win-release\tests\verify-item3-work/dict-oom.pkra
+  1 files, 1 directories, 0 links, 0 hard links
+  8552448 bytes -> 2092 bytes (0.02%) in 0.03 s
+  2 blocks (0 stored raw): zstd(level=1,window_log=0,long=0) x1, zstd(level=1,window_log=18,long=0) x1
+  post-write verification: not run
+  objective: balanced: size/(10 MB/s) + 0.5 x compression time + decompression time; a candidate more than 1.10 x the smallest candidate modeled at 20 MB/s or faster ranks last
+  dictionaries: 1 trained, 0 stored (0 bytes), read by 0 blocks
+    lane text: no dictionary (dictionary training: Allocation error : not enough memory; 0.00 s)
+memory cap 72 MiB: exit 0 (0x0)
+
+CMake Error at tests/cli/memory_cap_oom_exact.cmake:26 (message):
+  exit code 0 at 72 MiB is not one of 5
+Call Stack (most recent call first):
+  tests/cli/memory_cap_oom_exact.cmake:82 (capped)
+win-release:RESTORED_10: passed=10/10 failed=0/10 elapsed=2.8s
+win-release:OVERALL=PASS

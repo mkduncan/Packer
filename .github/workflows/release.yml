@@ -37,9 +37,14 @@ on:
         required: false
         default: ''
         type: string
+      test_omit_gui:
+        description: 'Dry-run only: omit packer-gui from packaged archives to verify the packaged smoke test fails'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
-  group: release-${{ github.ref }}-${{ inputs.dry_run == true && 'dry' || 'pub' }}
+  group: release-${{ github.ref }}-${{ inputs.dry_run == true && 'dry' || 'pub' }}${{ inputs.test_omit_gui == true && '-nogui' || '' }}
   cancel-in-progress: false
 
 permissions:
@@ -68,6 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/check-release-gate.py --self-test
+          python3 scripts/smoke-package.py --self-test
       - name: Verify version, changelog, push CI, fuzz run, coverage, and timing on exact commit
         id: check
         shell: bash
@@ -77,9 +83,10 @@ jobs:
           TEST_COMMIT: ${{ inputs.test_commit }}
           TEST_MISSING_FIGURE: ${{ inputs.test_missing_figure == true && '1' || '0' }}
           TEST_FAILED_CITED_RUN: ${{ inputs.test_failed_cited_run }}
+          TEST_OMIT_GUI: ${{ inputs.test_omit_gui == true && '1' || '0' }}
         run: |
           set -euo pipefail
-          if [ "$DRY_RUN" != "1" ] && { [ -n "$TEST_COMMIT" ] || [ "$TEST_MISSING_FIGURE" = "1" ] || [ -n "$TEST_FAILED_CITED_RUN" ]; }; then
+          if [ "$DRY_RUN" != "1" ] && { [ -n "$TEST_COMMIT" ] || [ "$TEST_MISSING_FIGURE" = "1" ] || [ -n "$TEST_FAILED_CITED_RUN" ] || [ "$TEST_OMIT_GUI" = "1" ]; }; then
             echo "Release gate failed: dry-run test inputs require dry_run=true" >&2
             exit 1
           fi
@@ -103,9 +110,17 @@ jobs:
               exit 1
             fi
           fi
-          if ! grep -qE "^## \[${cmake_ver}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}" CHANGELOG.md; then
+          changelog_date="$(sed -nE "s/^## \[${cmake_ver//./\\.}\] - ([0-9]{4}-[0-9]{2}-[0-9]{2}).*/\1/p" CHANGELOG.md | head -n1)"
+          if [ -z "$changelog_date" ]; then
             echo "CHANGELOG.md has no dated section '## [${cmake_ver}] - YYYY-MM-DD'" >&2
             exit 1
+          fi
+          if [ "$DRY_RUN" != "1" ] || [ -z "$TEST_COMMIT" ]; then
+            today_utc="$(date -u +%Y-%m-%d)"
+            if [ "$changelog_date" != "$today_utc" ]; then
+              echo "Release gate failed: CHANGELOG.md date for [${cmake_ver}] (${changelog_date}) does not match UTC publication date (${today_utc})" >&2
+              exit 1
+            fi
           fi
 
           # Require a passing push ci.yml run on the exact commit with every job green.
@@ -317,6 +332,7 @@ jobs:
 
   windows:
     needs: [verify-version, ci]
+    if: always() && needs.verify-version.result == 'success' && (inputs.dry_run == true || needs.ci.result == 'success')
     runs-on: windows-2025
     timeout-minutes: 90
     permissions:
@@ -349,6 +365,37 @@ jobs:
           ./scripts/build.ps1 -Preset win-release -Tier full -Verify
           ${{ vars.PACKER_SIGNING_ENABLED == 'true' && '-Sign' || '' }}
           -Package
+      - name: Omit packer-gui.exe (dry-run fault injection test)
+        if: inputs.dry_run == true && inputs.test_omit_gui == true
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.verify-version.outputs.version }}"
+          @'
+          import hashlib, pathlib, sys, zipfile
+          ver = sys.argv[1]
+          arc = pathlib.Path(f"dist/packer-{ver}-windows-x64.zip")
+          tmp = arc.with_suffix(".zip.tmp")
+          removed = 0
+          with zipfile.ZipFile(arc, "r") as zin, zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+              for info in zin.infolist():
+                  if info.filename.endswith("/packer-gui.exe"):
+                      removed += 1
+                      continue
+                  zout.writestr(info, zin.read(info.filename))
+          if removed != 1:
+              sys.exit(f"expected to remove 1 packer-gui.exe from {arc}, removed {removed}")
+          tmp.replace(arc)
+          h = hashlib.sha256(arc.read_bytes()).hexdigest()
+          arc.with_name(arc.name + ".sha256").write_text(f"{h}  {arc.name}\n", encoding="utf-8")
+          print(f"Repacked {arc.name} without packer-gui.exe (sha256={h})")
+          '@ | python - "$ver"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke-test packaged Windows CLI and GUI
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.verify-version.outputs.version }}"
+          python scripts/smoke-package.py --archive "dist/packer-$ver-windows-x64.zip" --version "$ver" --expect-gui --timeout 60 --work "$env:RUNNER_TEMP/pkg-smoke-win"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Stage standalone notices and SBOM
         shell: pwsh
         run: |
@@ -357,6 +404,7 @@ jobs:
           Copy-Item "$stage/THIRD_PARTY_NOTICES.txt" "dist/THIRD_PARTY_NOTICES.txt"
           Copy-Item "$stage/sbom.spdx.json" "dist/sbom-windows-x64.spdx.json"
       - name: Attest build provenance (Windows x64)
+        if: inputs.dry_run != true
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -374,6 +422,7 @@ jobs:
 
   linux-gui:
     needs: [verify-version, ci]
+    if: always() && needs.verify-version.result == 'success' && (inputs.dry_run == true || needs.ci.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -389,7 +438,7 @@ jobs:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
       - name: Install toolchain and GUI build dependencies
-        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev xvfb x11-utils
       - name: Configure, build, and test (linux-gui)
         run: cmake --preset linux-gui -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 && cmake --build --preset linux-gui && ctest --preset linux-gui-full
       - name: Verify static linkage and ELF hardening
@@ -401,7 +450,43 @@ jobs:
           cmake -DBUILD_DIR=build/linux-gui -DSOURCE_DIR=. -P scripts/package.cmake
           ver="${{ needs.verify-version.outputs.version }}"
           cp "dist/packer-${ver}-linux-x64/sbom.spdx.json" "dist/sbom-linux-x64.spdx.json"
+      - name: Omit packer-gui (dry-run fault injection test)
+        if: inputs.dry_run == true && inputs.test_omit_gui == true
+        run: |
+          set -euo pipefail
+          ver="${{ needs.verify-version.outputs.version }}"
+          python3 - "$ver" <<'PY'
+          import hashlib, pathlib, sys, tarfile
+          ver = sys.argv[1]
+          arc = pathlib.Path(f"dist/packer-{ver}-linux-x64.tar.gz")
+          tmp = arc.with_name(arc.name + ".tmp")
+          removed = 0
+          with tarfile.open(arc, "r:gz") as tin, tarfile.open(tmp, "w:gz") as tout:
+              for m in tin.getmembers():
+                  if m.name.endswith("/packer-gui"):
+                      removed += 1
+                      continue
+                  f = tin.extractfile(m) if m.isfile() else None
+                  tout.addfile(m, f)
+          if removed != 1:
+              sys.exit(f"expected to remove 1 packer-gui from {arc}, removed {removed}")
+          tmp.replace(arc)
+          h = hashlib.sha256(arc.read_bytes()).hexdigest()
+          arc.with_name(arc.name + ".sha256").write_text(f"{h}  {arc.name}\n", encoding="utf-8")
+          print(f"Repacked {arc.name} without packer-gui (sha256={h})")
+          PY
+      - name: Smoke-test packaged Linux CLI and GUI (Xvfb)
+        run: |
+          set -euo pipefail
+          ver="${{ needs.verify-version.outputs.version }}"
+          xvfb-run -a -s "-screen 0 1280x820x24" python3 scripts/smoke-package.py \
+            --archive "dist/packer-${ver}-linux-x64.tar.gz" \
+            --version "${ver}" \
+            --expect-gui \
+            --timeout 60 \
+            --work "${RUNNER_TEMP}/pkg-smoke-linux-gui"
       - name: Attest build provenance (Linux GUI)
+        if: inputs.dry_run != true
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -418,6 +503,7 @@ jobs:
 
   linux-musl-static:
     needs: [verify-version, ci]
+    if: always() && needs.verify-version.result == 'success' && (inputs.dry_run == true || needs.ci.result == 'success')
     runs-on: ubuntu-24.04
     container:
       image: alpine:3.21
@@ -446,7 +532,17 @@ jobs:
           cmake -DBUILD_DIR=build/linux-musl-static -DSOURCE_DIR=. -DPKG_SUFFIX="-static" -P scripts/package.cmake
           ver="${{ needs.verify-version.outputs.version }}"
           cp "dist/packer-${ver}-linux-x64-static/sbom.spdx.json" "dist/sbom-linux-x64-static.spdx.json"
+      - name: Smoke-test packaged Linux musl CLI
+        run: |
+          set -euo pipefail
+          ver="${{ needs.verify-version.outputs.version }}"
+          python3 scripts/smoke-package.py \
+            --archive "dist/packer-${ver}-linux-x64-static.tar.gz" \
+            --version "${ver}" \
+            --timeout 60 \
+            --work "${RUNNER_TEMP}/pkg-smoke-musl"
       - name: Attest build provenance (Linux musl static-PIE)
+        if: inputs.dry_run != true
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |

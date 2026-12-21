@@ -68,6 +68,11 @@ jobs:
         run: |
           python scripts/bench-baselines.py --self-test --emit-readme docs/reports/bench-ci.json --check-readme README.md
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test packaged release smoke checker
+        shell: pwsh
+        run: |
+          python scripts/smoke-package.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows:
     runs-on: windows-2025
