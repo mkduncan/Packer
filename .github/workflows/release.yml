@@ -65,7 +65,11 @@ jobs:
       fuzz_url: ${{ steps.check.outputs.fuzz_url }}
       fuzz_jobs: ${{ steps.check.outputs.fuzz_jobs }}
       fuzz_duration: ${{ steps.check.outputs.fuzz_duration }}
+      bench_url: ${{ steps.check.outputs.bench_url }}
+      bench_jobs: ${{ steps.check.outputs.bench_jobs }}
+      bench_duration: ${{ steps.check.outputs.bench_duration }}
       coverage_line: ${{ steps.check.outputs.coverage_line }}
+      coverage_delta_line: ${{ steps.check.outputs.coverage_delta_line }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Self-test release gate checker
@@ -237,6 +241,125 @@ jobs:
           PY
           )"
 
+          # Compute coverage delta vs previous published release (report every metric that fell).
+          releases_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=10")"
+          coverage_delta_line="$(python3 - "$releases_json" "$cmake_ver" "$coverage_line" <<'PY'
+          import json, re, sys
+          rels = json.loads(sys.argv[1])
+          cur_tag = f"v{sys.argv[2]}"
+          cur_line = sys.argv[3]
+          cur_m = re.search(
+              r"([0-9.]+)%\s+lines.*?([0-9.]+)%\s+functions.*?([0-9.]+)%\s+regions.*?([0-9.]+)%\s+branches",
+              cur_line,
+          )
+          if not cur_m:
+              sys.exit("Release gate failed: could not parse percentages from coverage_line")
+          cur_vals = [float(x) for x in cur_m.groups()]
+          prev = next(
+              (r for r in rels if not r.get("draft") and not r.get("prerelease") and r.get("tag_name") != cur_tag),
+              None,
+          )
+          if prev is None:
+              print("none (no prior published release)")
+              sys.exit(0)
+          prev_tag = prev["tag_name"]
+          prev_body = prev.get("body") or ""
+          pm = re.search(
+              r"\*\*Coverage \(`win-coverage` on `[^`]+`\):\*\*\s*"
+              r"([0-9.]+)%\s+lines.*?([0-9.]+)%\s+functions.*?([0-9.]+)%\s+regions.*?([0-9.]+)%\s+branches",
+              prev_body,
+          )
+          if not pm:
+              sys.exit(f"Release gate failed: could not parse Coverage line from previous release {prev_tag}")
+          prev_vals = [float(x) for x in pm.groups()]
+          names = ("lines", "functions", "regions", "branches")
+          deltas = [round(c - p, 2) for c, p in zip(cur_vals, prev_vals)]
+          fell = [f"{n} {d:+.2f}%" for n, d in zip(names, deltas) if d < 0]
+          fell_str = ", ".join(fell) if fell else "none"
+          parts = ", ".join(f"{n} `{d:+.2f}%`" for n, d in zip(names, deltas))
+          print(f"vs `{prev_tag}`: {parts} (fell: {fell_str})")
+          PY
+          )"
+
+          # Require a passing bench.yml run with bench-ci-summary artifact on the exact commit
+          # (optional only during dry_run with an explicit historical test_commit).
+          rm -rf ci-bench bench-section.md
+          bench_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/bench.yml/runs?head_sha=${commit_sha}&status=success&per_page=10" --jq '.workflow_runs')"
+          bench_pair="$(python3 - "$bench_json" "${GITHUB_REPOSITORY}" <<'PY'
+          import datetime, json, subprocess, sys
+          runs = json.loads(sys.argv[1])
+          repo = sys.argv[2]
+          runs.sort(key=lambda r: r.get("run_number", 0), reverse=True)
+          for r in runs:
+              bid = r["id"]
+              arts_raw = subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/actions/runs/{bid}/artifacts", "--jq", ".artifacts[].name"],
+                  text=True,
+              )
+              if "bench-ci-summary" in arts_raw.splitlines():
+                  t0 = datetime.datetime.fromisoformat((r.get("run_started_at") or r["created_at"]).replace("Z", "+00:00"))
+                  t1 = datetime.datetime.fromisoformat(r["updated_at"].replace("Z", "+00:00"))
+                  sec = max(0, int((t1 - t0).total_seconds()))
+                  h, rem = divmod(sec, 3600)
+                  m, s = divmod(rem, 60)
+                  dur = f"{h}h{m:02d}m{s:02d}s" if h else f"{m}m{s:02d}s"
+                  print(f"{bid} {dur}")
+                  sys.exit(0)
+          PY
+          )"
+          bench_id="${bench_pair%% *}"
+          bench_duration="${bench_pair#* }"
+          bench_url=""
+          bench_jobs=""
+          if [ -z "${bench_id:-}" ]; then
+            if [ "$DRY_RUN" != "1" ] || [ -z "$TEST_COMMIT" ]; then
+              echo "Release gate failed: no successful bench.yml run with bench-ci-summary artifact found on commit ${commit_sha}" >&2
+              exit 1
+            fi
+            echo "Dry-run with explicit test_commit=${commit_sha}: no bench.yml bench-ci-summary artifact present; omitting benchmark table."
+          else
+            bench_jobs_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${bench_id}/jobs" --jq '.jobs')"
+            bench_jobs="$(python3 - "$bench_jobs_json" "$bench_id" <<'PY'
+          import json, sys
+          dec = json.JSONDecoder()
+          s, idx, jobs = sys.argv[1], 0, []
+          while idx < len(s):
+              while idx < len(s) and s[idx].isspace():
+                  idx += 1
+              if idx >= len(s):
+                  break
+              obj, idx = dec.raw_decode(s, idx)
+              jobs.extend(obj)
+          active = [j for j in jobs if j.get("conclusion") != "skipped"]
+          if not active:
+              sys.exit(f"Release gate failed: bench.yml run {sys.argv[2]} has 0 active jobs")
+          bad = [f"{j['name']}={j.get('conclusion')}" for j in active if j.get("conclusion") != "success"]
+          if bad:
+              sys.exit(f"Release gate failed: bench.yml run {sys.argv[2]} has non-passing active jobs: {', '.join(bad)}")
+          print(f"{len(active)}/{len(active)}")
+          PY
+          )"
+            bench_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${bench_id}"
+            mkdir -p ci-bench
+            gh run download "$bench_id" -R "${GITHUB_REPOSITORY}" -n bench-ci-summary -D ci-bench
+            python3 - ci-bench/bench-readme.md ci-bench/bench-sizes.md.sha256 "$commit_sha" "$bench_url" <<'PY'
+          import pathlib, re, sys
+          readme_p, sha_p, commit_sha, bench_url = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+          if not readme_p.is_file() or not sha_p.is_file():
+              sys.exit("Release gate failed: bench-readme.md or bench-sizes.md.sha256 missing from bench-ci-summary")
+          sizes_sha = sha_p.read_text(encoding="utf-8").strip().split()[0]
+          txt = readme_p.read_text(encoding="utf-8")
+          intro = (
+              f"Measured on tagged commit `{commit_sha[:7]}` by `.github/workflows/bench.yml` "
+              f"({bench_url}) on `ubuntu-24.04` (`--deterministic --no-verify --no-security`; "
+              f"every extracted file verified by SHA-256; `bench-sizes.md` SHA-256 `{sizes_sha}`). "
+              "No absolute wall-clock times from hosted runners are quoted here."
+          )
+          txt = re.sub(r"^Generated from committed CI benchmark results.*$", intro, txt, count=1, flags=re.M)
+          pathlib.Path("bench-section.md").write_text(txt.strip() + "\n", encoding="utf-8", newline="\n")
+          PY
+          fi
+
           echo "version=$cmake_ver" >> "$GITHUB_OUTPUT"
           echo "checked_sha=$commit_sha" >> "$GITHUB_OUTPUT"
           echo "ci_url=$ci_url" >> "$GITHUB_OUTPUT"
@@ -245,8 +368,12 @@ jobs:
           echo "fuzz_url=$fuzz_url" >> "$GITHUB_OUTPUT"
           echo "fuzz_jobs=$fuzz_jobs_summary" >> "$GITHUB_OUTPUT"
           echo "fuzz_duration=$fuzz_duration" >> "$GITHUB_OUTPUT"
+          echo "bench_url=$bench_url" >> "$GITHUB_OUTPUT"
+          echo "bench_jobs=$bench_jobs" >> "$GITHUB_OUTPUT"
+          echo "bench_duration=$bench_duration" >> "$GITHUB_OUTPUT"
           echo "coverage_line=$coverage_line" >> "$GITHUB_OUTPUT"
-          echo "Verified release gate on ${commit_sha}: v${cmake_ver}, CI ${ci_jobs_summary} ${ci_duration} (${ci_url}), fuzz ${fuzz_jobs_summary} ${fuzz_duration} (${fuzz_url}), coverage: ${coverage_line}"
+          echo "coverage_delta_line=$coverage_delta_line" >> "$GITHUB_OUTPUT"
+          echo "Verified release gate on ${commit_sha}: v${cmake_ver}, CI ${ci_jobs_summary} ${ci_duration} (${ci_url}), fuzz ${fuzz_jobs_summary} ${fuzz_duration} (${fuzz_url}), bench ${bench_jobs:-omitted} ${bench_duration:-} (${bench_url:-none}), coverage: ${coverage_line} (${coverage_delta_line})"
 
       - name: Render release notes and run check-release-gate.py
         shell: bash
@@ -265,15 +392,19 @@ jobs:
           fuzz_url="${{ steps.check.outputs.fuzz_url }}"
           fuzz_jobs="${{ steps.check.outputs.fuzz_jobs }}"
           fuzz_dur="${{ steps.check.outputs.fuzz_duration }}"
+          bench_url="${{ steps.check.outputs.bench_url }}"
+          bench_jobs="${{ steps.check.outputs.bench_jobs }}"
+          bench_dur="${{ steps.check.outputs.bench_duration }}"
           cov="${{ steps.check.outputs.coverage_line }}"
+          cov_delta="${{ steps.check.outputs.coverage_delta_line }}"
           ref_link="${GITHUB_REF_NAME}"
           if [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
             ref_link="${commit_sha}"
           fi
           release_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          python3 - "$ver" "${GITHUB_REPOSITORY}" "$ref_link" "$commit_sha" "$ci_url" "$ci_jobs" "$ci_dur" "$fuzz_url" "$fuzz_jobs" "$fuzz_dur" "$cov" "$release_url" "$DRY_RUN" "$TEST_MISSING_FIGURE" "$TEST_FAILED_CITED_RUN" <<'PY'
+          python3 - "$ver" "${GITHUB_REPOSITORY}" "$ref_link" "$commit_sha" "$ci_url" "$ci_jobs" "$ci_dur" "$fuzz_url" "$fuzz_jobs" "$fuzz_dur" "$bench_url" "$bench_jobs" "$bench_dur" "$cov" "$cov_delta" "$release_url" "$DRY_RUN" "$TEST_MISSING_FIGURE" "$TEST_FAILED_CITED_RUN" <<'PY'
           import pathlib, re, sys
-          ver, repo, ref, sha, ci_url, ci_jobs, ci_dur, fuzz_url, fuzz_jobs, fuzz_dur, cov, release_url, dry, miss_fig, bad_run = sys.argv[1:16]
+          ver, repo, ref, sha, ci_url, ci_jobs, ci_dur, fuzz_url, fuzz_jobs, fuzz_dur, bench_url, bench_jobs, bench_dur, cov, cov_delta, release_url, dry, miss_fig, bad_run = sys.argv[1:20]
           text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
           m = re.search(rf"^## \[{re.escape(ver)}\] - \d{{4}}-\d{{2}}-\d{{2}}[^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
           if not m or not m.group(1).strip():
@@ -285,13 +416,21 @@ jobs:
               doc = "docs/decision-log.md" if ident.startswith("D-") else "docs/known-limitations.md"
               return f"[`{ident}`]({base}/{doc}#{ident.lower()})"
           notes = re.sub(r"`?\b((?:D-\d{4}|L-\d{3}))\b`?", link_id, notes)
-          cov_bullet = "" if (dry == "1" and miss_fig == "1") else f"- **Coverage (`win-coverage` on `{sha[:7]}`):** {cov}\n"
+          bench_p = pathlib.Path("bench-section.md")
+          if bench_url and bench_p.is_file():
+              notes += "\n\n" + bench_p.read_text(encoding="utf-8").strip()
+          bench_bullet = f"- **CI benchmark (`bench.yml` on `{sha[:7]}`, {bench_jobs} active jobs, {bench_dur}):** {bench_url}\n" if bench_url else ""
+          cov_bullet = "" if (dry == "1" and miss_fig == "1") else (
+              f"- **Coverage (`win-coverage` on `{sha[:7]}`):** {cov}\n"
+              f"- **Coverage delta:** {cov_delta}\n"
+          )
           notes += (
               "\n\n### Verification & Signing\n\n"
               f"- **Tagged commit:** `{sha}`\n"
               f"- **Release workflow (runs full CI gate + packaging + provenance):** {release_url}\n"
               f"- **Push CI run on `{sha[:7]}` ({ci_jobs} passed, {ci_dur}):** {ci_url}\n"
               f"- **Fuzz campaign on `{sha[:7]}` ({fuzz_jobs} passed, {fuzz_dur}):** {fuzz_url}\n"
+              f"{bench_bullet}"
               f"{cov_bullet}"
               "\nRelease binaries are currently **unsigned** (code signing is prepared in "
               f"[`docs/release.md`]({base}/docs/release.md) and disabled until signing credentials "
