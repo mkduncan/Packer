@@ -4518,11 +4518,14 @@ decision gets a new entry that supersedes the old one.
   - On `docs-office`, `precomp+7z` stores `9,477,921` B versus
     `packer Maximum` at `13,686,241` B (`-4,208,320` B), reflecting both missed
     PDF/Office DEFLATE streams and unsplit OLE/embedded-media payloads (`L-018`).
-- **What a diff-based method would recover:** at most the `7,180,435` missed
-  DEFLATE bytes across all 9 corpora (less ~1–5% correction-stream overhead,
-  after solid recompression). Almost all of that gap (`6.42 MiB`, `89.46%`)
-  sits in `docs-office`; `mixed` (`99.37%`) and `silesia` (`92.22%`) are
-  already above `92%`.
+- **Upper bound on missed DEFLATE input bytes (not net archive bytes recovered):**
+  `7,180,435` bytes is an upper bound on the missed compressed DEFLATE input
+  bytes across all 9 corpora — **not** the net archive bytes a diff-based
+  method would recover. Actual net archive savings are strictly smaller: only
+  the gain from solid recompression over DEFLATE minus ~1–5% correction-stream
+  overhead. Almost all of that missed input (`6.42 MiB`, `89.46%`) sits in
+  `docs-office`; `mixed` (`99.37%`) and `silesia` (`92.22%`) are already above
+  `92%`.
 - **What it would cost:**
   1. Permanently adding a Rust toolchain (`rustc`/`cargo`) to Packer's C++23
      build, sanitizer, coverage, musl `-static-pie`, fuzzing, SBOM, and
