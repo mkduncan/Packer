@@ -8,6 +8,15 @@
 #include <string.h>
 #include <zopfli/deflate.h>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
+#if defined(_MSC_VER)
+#include <intrin.h>
+#include <limits.h>
+#endif
+
 #if defined(_MSC_VER)
 #define PACKER_ZOPFLI_TLS __declspec(thread)
 #define PACKER_ZOPFLI_NORETURN __declspec(noreturn)
@@ -45,10 +54,31 @@ _Static_assert(sizeof(PackerZopfliAllocHdr) % 16 == 0,
 typedef struct PackerZopfliOomState {
     jmp_buf env;
     int active;
+    size_t fail_remaining;
     PackerZopfliAllocHdr* head;
 } PackerZopfliOomState;
 
 static PACKER_ZOPFLI_TLS PackerZopfliOomState g_zopfli_oom = {0};
+
+#if defined(_MSC_VER)
+static volatile long g_zopfli_inject_after = 0;
+void packer_zopfli_set_oom_after(size_t alloc_count) {
+    _InterlockedExchange(&g_zopfli_inject_after,
+                         alloc_count > (size_t)LONG_MAX ? LONG_MAX : (long)alloc_count);
+}
+static size_t zopfli_load_inject_after(void) {
+    const long v = _InterlockedCompareExchange(&g_zopfli_inject_after, 0, 0);
+    return v > 0 ? (size_t)v : 0;
+}
+#else
+static size_t g_zopfli_inject_after = 0;
+void packer_zopfli_set_oom_after(size_t alloc_count) {
+    __atomic_store_n(&g_zopfli_inject_after, alloc_count, __ATOMIC_RELEASE);
+}
+static size_t zopfli_load_inject_after(void) {
+    return __atomic_load_n(&g_zopfli_inject_after, __ATOMIC_ACQUIRE);
+}
+#endif
 
 static void link_hdr(PackerZopfliAllocHdr* hdr) {
     hdr->node.prev = NULL;
@@ -95,6 +125,11 @@ PACKER_ZOPFLI_NORETURN void packer_zopfli_oom_abort(void) {
 }
 
 void* packer_zopfli_malloc(size_t n) {
+    if (g_zopfli_oom.active && g_zopfli_oom.fail_remaining > 0) {
+        if (--g_zopfli_oom.fail_remaining == 0) {
+            packer_zopfli_oom_abort();
+        }
+    }
     const size_t payload = n ? n : 1;
     if (payload > SIZE_MAX - sizeof(PackerZopfliAllocHdr)) {
         packer_zopfli_oom_abort();
@@ -124,6 +159,11 @@ void* packer_zopfli_realloc(void* ptr, size_t n) {
     }
     PackerZopfliAllocHdr* old_hdr = ((PackerZopfliAllocHdr*)ptr) - 1;
     const int was_linked = old_hdr->node.linked;
+    if (g_zopfli_oom.active && g_zopfli_oom.fail_remaining > 0) {
+        if (--g_zopfli_oom.fail_remaining == 0) {
+            packer_zopfli_oom_abort();
+        }
+    }
     unlink_hdr(old_hdr);
     if (n > SIZE_MAX - sizeof(PackerZopfliAllocHdr)) {
         if (was_linked) {
@@ -171,16 +211,22 @@ int packer_zopfli_deflate(const ZopfliOptions* options, int btype, int final, co
     unsigned char tmp_bp = *bp;
 
     g_zopfli_oom.head = NULL;
+    g_zopfli_oom.fail_remaining = zopfli_load_inject_after();
     g_zopfli_oom.active = 1;
     if (setjmp(g_zopfli_oom.env) != 0) {
         g_zopfli_oom.active = 0;
+        g_zopfli_oom.fail_remaining = 0;
         free_all_tracked();
+#if defined(__GLIBC__)
+        (void)malloc_trim(0);
+#endif
         *out = NULL;
         *outsize = 0;
         return 0;
     }
     invoke_zopfli_deflate(options, btype, final, in, insize, &tmp_bp, &tmp_out, &tmp_size);
     g_zopfli_oom.active = 0;
+    g_zopfli_oom.fail_remaining = 0;
 
     if (tmp_out == NULL && tmp_size > 0) {
         free_all_tracked();

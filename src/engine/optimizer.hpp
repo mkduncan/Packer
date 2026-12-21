@@ -155,6 +155,7 @@ struct OptimizerConfig {
     std::uint32_t candidate_deadline_ms = 0;
     std::uint64_t max_decode_memory = 0; // bytes; 0 = unlimited
     std::uint64_t max_dictionary = 0;    // bytes; 0 = codec settings
+    std::uint64_t max_memory = 0;        // bytes; 0 = automatic (2 GiB)
     std::uint64_t max_task_memory = 0;   // bytes; 0 = automatic
     std::optional<double> target_ratio;
     // Shared dictionaries (profile `dictionaries`; D-0035).
@@ -181,12 +182,24 @@ OptimizerConfig make_optimizer_config(const config::Profile& p, bool determinist
 // Human-readable cost model of an objective (for reports and the GUI).
 std::string objective_formula(const OptimizerConfig& cfg);
 
+// An optional candidate, estimate, transform, or user-chosen codec skipped
+// (or stored uncompressed) after running out of memory (D-0047).
+struct SkippedCandidate {
+    std::string kind;      // "candidate", "codec", "estimate", or "transform"
+    std::string candidate; // method/probe/transform name
+    std::string cap;       // active memory cap text (e.g. "200 MiB")
+    std::string reason;    // one-line diagnostic message
+    std::optional<std::uint64_t> block;
+    std::string item; // archive item path (for transforms / per-item estimates)
+};
+
 struct OptimizedBlock {
     archive::EncodedBlock block;
     bool stored_raw = false;
     std::string fallback_note; // a codec failed or failed verification
     BlockDecision decision;
     std::vector<std::uint64_t> dependencies; // the lane dictionary's stream when the chosen codec reads it
+    std::vector<SkippedCandidate> skipped_candidates;
 };
 
 // Peak encoder working memory estimate for a block of `raw_size` under `hint`

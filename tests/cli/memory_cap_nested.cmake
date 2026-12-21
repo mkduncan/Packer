@@ -53,6 +53,9 @@ function(capped var allowed timeout_s mib)
   if(NOT rc MATCHES "^[0-9]+$" OR NOT rc IN_LIST allowed)
     message(FATAL_ERROR "crash or undocumented exit code ${rc} at ${mib} MiB (allowed: ${allowed}; detail: ${detail})")
   endif()
+  if(rc EQUAL 1 AND NOT combined MATCHES "warning:")
+    message(FATAL_ERROR "creation exited 1 at ${mib} MiB without a warning:\n${combined}")
+  endif()
   set(${var} ${rc} PARENT_SCOPE)
 endfunction()
 
@@ -76,10 +79,9 @@ foreach(idx RANGE 0 11)
 endforeach()
 
 foreach(mib 160 128 96 64 48 40 36 24)
-  set(_allowed "0;5")
-  # Measurement run 50678264501 showed Linux 36 MiB finishes with exit 0 in
-  # 3/10 runs once optional optimizer trials skip OOM candidates (matching
-  # v0.2.4), while 24 MiB fails required allocations 10/10 with exact exit 5
+  set(_allowed "0;1;5")
+  # D-0047: optional candidates that run out of memory are skipped with a
+  # warning (exit 1); 24 MiB fails required allocations 10/10 with exact exit 5
   # on both Linux and Windows.
   if(mib LESS_EQUAL 24)
     set(_allowed "5")
@@ -97,7 +99,7 @@ foreach(mib 160 128 96 64 48 40 36 24)
     message(STATUS "PACKER_TEST_SKIP: ${SKIP_REASON}")
     return()
   endif()
-  if(rc EQUAL 0)
+  if(rc LESS 2)
     run(0 "${PACKER}" extract "${WORK}/c${mib}.pkra" --output "${WORK}/xc${mib}" --quiet)
     run(0 "${TOOL}" compare "${WORK}/in" "${WORK}/xc${mib}/in")
   elseif(EXISTS "${WORK}/c${mib}.pkra")

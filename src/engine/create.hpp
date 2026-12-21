@@ -66,7 +66,8 @@ struct CreateReport {
     std::string objective;                   // objective name and its cost model
     std::optional<double> target_ratio;      // optimization.target_archive_ratio
     bool target_met = true;
-    std::vector<std::string> notes;      // optimizer and budget notes
+    std::vector<std::string> notes;                   // optimizer and budget notes
+    std::vector<SkippedCandidate> skipped_candidates; // OOM-skipped candidates, estimates, transforms, codecs
     std::vector<fs::Leftover> leftovers; // temporary files a killed earlier run left for this archive
     // Deduplication (D-0034): chunk references resolved to chunks already in
     // the archive, and streams stored once for several entries or parts.

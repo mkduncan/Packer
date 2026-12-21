@@ -1,10 +1,12 @@
 #include "archive/pipeline.hpp"
 
 #include "core/checked.hpp"
+#include "core/oom_inject.hpp"
 #include "registry/registry.hpp"
 
 #include <algorithm>
 #include <format>
+#include <new>
 
 namespace packer::archive {
 namespace {
@@ -85,7 +87,15 @@ Result<EncodedBlock> encode_block(ByteSpan raw, std::span<const StageSpec> stage
         PACKER_TRY_STATUS(parse_params(info, st.params));
         if (ctx.stop.stop_requested())
             return make_error(ErrorCode::cancelled, "cancelled");
-        PACKER_TRY_ASSIGN(Bytes next, spec.method->encode(input, spec.params, ctx));
+        if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::block_encode, info.key,
+                                                 input.size()))
+            return make_error(ErrorCode::out_of_memory, std::string(info.key) + ": out of memory");
+        Bytes next;
+        try {
+            PACKER_TRY_ASSIGN(next, spec.method->encode(input, spec.params, ctx));
+        } catch (const std::bad_alloc&) {
+            return make_error(ErrorCode::out_of_memory, std::string(info.key) + ": out of memory");
+        }
         mem = std::max(mem, spec.method->decode_memory(spec.params, input.size()));
         out.stages.push_back(std::move(st));
         current = std::move(next);
@@ -133,10 +143,24 @@ Status decode_block(ByteSpan payload, const BlockDesc& desc, MutableByteSpan out
         } else {
             Bytes& buf = bufs[next_buf];
             next_buf ^= 1;
-            buf.resize(static_cast<std::size_t>(st.input_size));
+            try {
+                buf.resize(static_cast<std::size_t>(st.input_size));
+            } catch (const std::bad_alloc&) {
+                return make_error(ErrorCode::out_of_memory,
+                                  std::string(r.method->info().key) + ": out of memory");
+            }
             target = buf;
         }
-        PACKER_TRY_STATUS(r.method->decode(input, target, r.params, ctx));
+        if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::block_decode,
+                                                 r.method->info().key, st.input_size))
+            return make_error(ErrorCode::out_of_memory,
+                              std::string(r.method->info().key) + ": out of memory");
+        try {
+            PACKER_TRY_STATUS(r.method->decode(input, target, r.params, ctx));
+        } catch (const std::bad_alloc&) {
+            return make_error(ErrorCode::out_of_memory,
+                              std::string(r.method->info().key) + ": out of memory");
+        }
         input = target;
     }
     return {};

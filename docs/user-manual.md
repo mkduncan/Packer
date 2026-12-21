@@ -235,15 +235,26 @@ write. Extract into a folder other users cannot write to.
 
 Profiles set time, memory, processor, and temporary-storage budgets
 (Resources panel, or `--set` keys in docs/profiles.md); `--threads`
-overrides the thread count. When an optional candidate runs out of memory
-during archive creation (an optimizer codec or filter trial, a dictionary/delta
-gain estimate, or an optional stream transform), Packer skips that candidate
-and chooses a cheaper method, finishing cleanly with exit 0. When a required
-allocation runs out of memory (input or block buffers, explicitly enabled
-dictionary training, a single required codec such as `--codec zopfli` or a
-`codec:` format rule, or decoding during extraction and verification), Packer
-stops cleanly with exit 5 without leaving an archive or temporary files; it
-never stores data it has not verified. `packer analyze` estimates size
+overrides the thread count. Dictionary training is **on by default** in all
+built-in profiles (`--set dictionaries.enabled=false` turns it off). When
+memory runs out:
+- An optional candidate (an optimizer codec or filter trial, a
+  dictionary/delta gain or cost estimate, a compressibility/filter probe, or
+  an optional stream transform) is skipped; Packer writes the archive with
+  another candidate, prints a one-line warning naming what was skipped and
+  the active memory cap, lists it in `--json` (`skipped_candidates`) and
+  `--explain` (`skipped candidates:`), and exits 1.
+- A codec you chose explicitly (`--codec`, the GUI's single-codec selector,
+  or a `codec:` format rule, including Zopfli) stores that block uncompressed,
+  prints a one-line warning naming the codec and the active memory cap, lists
+  it in `--json` and `--explain`, and exits 1.
+- Required allocations (dictionary training, input/block buffers, extraction,
+  and verification) stop cleanly with exit 5 without leaving an archive or
+  temporary files.
+
+Packer never stores data it has not verified. An archive written under a tight
+memory cap can be about twice its uncapped size (because memory-heavy codecs
+and trials are skipped or stored uncompressed). `packer analyze` estimates size
 and time before you commit to a long job.
 
 ## 8. When something goes wrong

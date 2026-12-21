@@ -3,6 +3,7 @@
 #include "analysis/identify.hpp"
 #include "archive/format.hpp"
 #include "core/async.hpp"
+#include "core/system_info.hpp"
 #include "engine/policy.hpp"
 #include "engine/progress.hpp"
 #include "filesystem/scan.hpp"
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <format>
 #include <future>
+#include <new>
 #include <span>
 
 namespace packer::engine {
@@ -226,6 +228,10 @@ struct Trial {
     double estimated_payload = 0;
     std::optional<EncodedBlock> full;
     bool dict = false; // the codec reads the lane dictionary (codec-only trials)
+    bool oom_failed = false;
+    std::string oom_message;
+    bool non_oom_failed = false;
+    std::string non_oom_message;
 };
 
 std::vector<StageSpec> stage_specs(const Trial& t) {
@@ -252,9 +258,34 @@ struct FilterChoice {
 //   identification recommends "delta" (PCM audio, bitmaps, arrays);
 // - RLE when at least half the bytes repeat their predecessor (tried only
 //   before context-model and BWT codecs; LZ matches cover runs already).
-std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hint,
-                                       const OptimizerConfig& cfg) {
+std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hint, const OptimizerConfig& cfg,
+                                       std::vector<SkippedCandidate>* skipped = nullptr,
+                                       const std::function<const std::string&()>& cap_fn = {}) {
     std::vector<FilterChoice> out;
+    auto record_probe_oom = [&](std::string_view key, const std::string& msg) {
+        if (!skipped)
+            return;
+        const std::string cand = std::format("filter probe ({})", key);
+        for (const auto& s : *skipped)
+            if (s.kind == "estimate" && s.candidate == cand)
+                return;
+        const std::string cap =
+            cap_fn ? cap_fn() : sysinfo::format_memory_cap(cfg.max_memory, cfg.max_task_memory);
+        skipped->push_back({"estimate",
+                            cand,
+                            cap,
+                            std::format("skipped {} (out of memory, memory cap {}): {}", cand, cap, msg),
+                            std::nullopt,
+                            {}});
+    };
+    auto try_filter_encode = [&](const BlockMethod* m, ByteSpan in, const ParamValues& p,
+                                 std::string_view key) -> Result<Bytes> {
+        try {
+            return m->encode(in, p, {});
+        } catch (const std::bad_alloc&) {
+            return make_error(ErrorCode::out_of_memory, std::string(key) + ": out of memory");
+        }
+    };
     auto enabled = [&](std::string_view key) -> const OptimizerConfig::Candidate* {
         for (const auto& f : cfg.filters)
             if (f.method->info.key == key)
@@ -302,9 +333,12 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
                 p[0] = w;
                 if (!f->method->block->check_params(p))
                     continue;
-                auto enc = f->method->block->encode(slice, p, {});
-                if (!enc)
+                auto enc = try_filter_encode(f->method->block, slice, p, key);
+                if (!enc) {
+                    if (enc.error().code == ErrorCode::out_of_memory)
+                        record_probe_oom(key, enc.error().message);
                     continue;
+                }
                 double h = 0;
                 if (key == "byte-shuffle") {
                     const std::size_t plane = enc->size() / static_cast<std::size_t>(w);
@@ -347,13 +381,24 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
                     ParamValues ep = es->params;
                     ep[0] = w;
                     ParamValues ip{w};
-                    auto raw_d = id->block->encode(slice, ip, {});
-                    auto swapped = es->method->block->encode(slice, ep, {});
-                    if (!raw_d || !swapped)
+                    auto raw_d = try_filter_encode(id->block, slice, ip, "int-delta");
+                    if (!raw_d) {
+                        if (raw_d.error().code == ErrorCode::out_of_memory)
+                            record_probe_oom("int-delta", raw_d.error().message);
                         continue;
-                    auto swap_d = id->block->encode(*swapped, ip, {});
-                    if (!swap_d)
+                    }
+                    auto swapped = try_filter_encode(es->method->block, slice, ep, "endian-swap");
+                    if (!swapped) {
+                        if (swapped.error().code == ErrorCode::out_of_memory)
+                            record_probe_oom("endian-swap", swapped.error().message);
                         continue;
+                    }
+                    auto swap_d = try_filter_encode(id->block, *swapped, ip, "int-delta");
+                    if (!swap_d) {
+                        if (swap_d.error().code == ErrorCode::out_of_memory)
+                            record_probe_oom("int-delta", swap_d.error().message);
+                        continue;
+                    }
                     const double hr = analysis::entropy(*raw_d), hs = analysis::entropy(*swap_d);
                     if (hr - hs >= 0.3 && (!best || hr - hs > best->gain))
                         best =
@@ -404,8 +449,13 @@ Status verify_encoded(const Bytes& raw, const EncodedBlock& eb, const BlockConte
     d.stages = eb.stages;
     d.decode_memory = eb.decode_memory;
     d.dependencies.assign(ctx.dependencies.size(), 0);
-    Bytes check(raw.size());
-    PACKER_TRY_STATUS(decode_block(eb.payload, d, check, ctx));
+    Bytes check;
+    try {
+        check.resize(raw.size());
+        PACKER_TRY_STATUS(decode_block(eb.payload, d, check, ctx));
+    } catch (const std::bad_alloc&) {
+        return make_error(ErrorCode::out_of_memory, "verification buffer: out of memory");
+    }
     if (check != raw)
         return make_error(ErrorCode::verification_failed, "decoded block differs from the input");
     return {};
@@ -553,6 +603,7 @@ OptimizerConfig make_optimizer_config(const config::Profile& p, bool determinist
     c.candidate_deadline_ms = o.candidate_deadline_ms;
     c.max_decode_memory = p.resources.max_decode_memory_mib << 20;
     c.max_dictionary = p.resources.max_dictionary_mib << 20;
+    c.max_memory = p.resources.max_memory_mib ? p.resources.max_memory_mib << 20 : std::uint64_t{2} << 30;
     c.max_task_memory = p.resources.max_task_memory_mib << 20;
     c.target_ratio = o.target_archive_ratio;
     c.dictionaries = p.dictionaries.enabled;
@@ -697,12 +748,51 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     const double mb = static_cast<double>(raw.size()) / 1e6;
     std::vector<Trial> trials;
     std::vector<CandidateResult> filtered;
+    std::vector<SkippedCandidate> extra_skips;
+    std::string cached_cap;
+    auto cap_text = [&]() -> const std::string& {
+        if (cached_cap.empty())
+            cached_cap = sysinfo::format_memory_cap(cfg.max_memory, cfg.max_task_memory);
+        return cached_cap;
+    };
+    bool user_chosen_codec = !hint.force_codec.empty();
 
     auto record = [&] {
+        for (auto& s : extra_skips)
+            out.skipped_candidates.push_back(std::move(s));
+        extra_skips.clear();
         for (auto& f : filtered)
             d.candidates.push_back(std::move(f));
-        for (auto& t : trials)
+        for (auto& t : trials) {
+            if (t.oom_failed) {
+                const std::string& cap = cap_text();
+                if (t.r.note.find("memory cap") == std::string::npos)
+                    t.r.note += (t.r.note.empty() ? "" : "; ") +
+                                std::format("skipped (out of memory, memory cap {})", cap);
+                if (user_chosen_codec && out.stored_raw) {
+                    out.skipped_candidates.push_back(
+                        {"codec",
+                         t.r.method,
+                         cap,
+                         std::format("{} ran out of memory (memory cap {}); stored block uncompressed: {}",
+                                     t.r.method, cap, t.oom_message),
+                         std::nullopt,
+                         {}});
+                } else {
+                    out.skipped_candidates.push_back(
+                        {"candidate",
+                         t.r.method,
+                         cap,
+                         std::format("skipped {} (out of memory, memory cap {}): {}", t.r.method, cap,
+                                     t.oom_message),
+                         std::nullopt,
+                         {}});
+                }
+            } else if (t.non_oom_failed && out.fallback_note.empty()) {
+                out.fallback_note = t.r.method + " failed: " + t.non_oom_message;
+            }
             d.candidates.push_back(std::move(t.r));
+        }
         filtered.clear();
         trials.clear();
     };
@@ -718,11 +808,15 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         const StageSpec s{sm, {}};
         PACKER_TRY_ASSIGN(EncodedBlock eb, encode_block(raw, std::span(&s, 1), ctx));
         PACKER_TRY_STATUS(verify_encoded(raw, eb, ctx));
-        record();
         out.stored_raw = true;
+        record();
         d.chosen = describe_stages(eb.stages);
         d.stored_cost = eb.payload.size() + block_overhead(eb.stages, raw.size(), eb.payload.size(),
                                                            eb.decode_memory, {}, cfg.redundant_index);
+        if (reason.empty())
+            reason = !out.skipped_candidates.empty() ? out.skipped_candidates.front().reason
+                     : !out.fallback_note.empty()    ? out.fallback_note
+                                                     : std::string("no candidate could be compressed");
         d.reason = std::move(reason);
         out.block = std::move(eb);
         return std::move(out);
@@ -913,7 +1007,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         std::stable_sort(base.begin(), base.end(),
                          [&](const auto& a, const auto& b) { return pos(a) < pos(b); });
     }
-    const bool required_single_codec = !hint.force_codec.empty() || base.size() == 1;
+    user_chosen_codec = !hint.force_codec.empty() || base.size() == 1;
     for (const auto& c : base)
         if (auto t = admit(c.method, c.params, {}))
             trials.push_back(std::move(*t));
@@ -958,11 +1052,27 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         const MethodEntry* probe = reg.find("lz4");
         const ByteSpan bytes = ByteSpan(sample).first(std::min<std::size_t>(sample.size(), 64u << 10));
         if (probe && probe->block) {
-            auto pr = probe->block->encode(bytes, default_params(probe->info), ctx);
-            if (pr && pr->size() * 100 > bytes.size() * 99)
+            Result<Bytes> pr = make_error(ErrorCode::internal, "probe not run");
+            try {
+                pr = probe->block->encode(bytes, default_params(probe->info), ctx);
+            } catch (const std::bad_alloc&) {
+                pr = make_error(ErrorCode::out_of_memory, "lz4: out of memory");
+            }
+            if (!pr && pr.error().code == ErrorCode::out_of_memory) {
+                const std::string& cap = cap_text();
+                extra_skips.push_back(
+                    {"estimate",
+                     "lz4 compressibility probe",
+                     cap,
+                     std::format("skipped lz4 compressibility probe (out of memory, memory cap {}): {}", cap,
+                                 pr.error().message),
+                     std::nullopt,
+                     {}});
+            } else if (pr && pr->size() * 100 > bytes.size() * 99) {
                 return store(std::format(
                     "incompressible: entropy {:.2f} bits/byte, fast probe saved {:.1f}%", d.entropy,
                     100.0 * (1.0 - static_cast<double>(pr->size()) / static_cast<double>(bytes.size()))));
+            }
         }
     }
 
@@ -970,13 +1080,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     // trying a filter needs the codec's own sample size to compare with.
     std::vector<FilterChoice> filter_choices;
     if (hint.force_codec.empty() && cfg.depth >= 1)
-        filter_choices = pick_filters(sample, hint, cfg);
-
-    // Track OOM on the base trial only when the caller requested a single
-    // codec (e.g. --codec zopfli or a forced-codec rule) so optional
-    // multi-codec trials can skip OOM candidates without aborting the job.
-    std::optional<Error> required_oom;
-    bool in_exploration = false;
+        filter_choices = pick_filters(sample, hint, cfg, &extra_skips, cap_text);
 
     // Runs trials, `concurrency` at a time; once a deadline passes no new
     // ones start (stage 4 and 5 are low-priority experiments).
@@ -1021,9 +1125,13 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     auto sample_one = [&](Trial& t) {
         auto enc = encode_block(sample, stage_specs(t), ctx_for(t));
         if (!enc) {
-            if (required_single_codec && !in_exploration && &t == &trials[0] &&
-                enc.error().code == ErrorCode::out_of_memory)
-                required_oom = enc.error();
+            if (enc.error().code == ErrorCode::out_of_memory) {
+                t.oom_failed = true;
+                t.oom_message = enc.error().message;
+            } else {
+                t.non_oom_failed = true;
+                t.non_oom_message = enc.error().message;
+            }
             t.r.stage = "failed";
             t.r.note += (t.r.note.empty() ? "" : "; ") + enc.error().message;
             return;
@@ -1125,7 +1233,6 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         if (stop.stop_requested())
             return make_error(ErrorCode::cancelled, "cancelled");
     }
-    in_exploration = true;
     auto usable = [](const Trial& t) { return t.r.stage != "failed"; };
     auto best_index = [&](auto&& pred) {
         std::optional<std::size_t> b;
@@ -1214,6 +1321,25 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             run(added, sample_one);
             if (stop.stop_requested())
                 return make_error(ErrorCode::cancelled, "cancelled");
+            for (const std::size_t idx : added) {
+                Trial& t = trials[idx];
+                if (t.r.stage == "sampled" && t.r.sample_out * 100 <= base_out * 99)
+                    continue;
+                if (t.oom_failed) {
+                    const std::string& cap = cap_text();
+                    t.r.note += (t.r.note.empty() ? "" : "; ") +
+                                std::format("skipped (out of memory, memory cap {})", cap);
+                    extra_skips.push_back({"candidate",
+                                           t.r.method,
+                                           cap,
+                                           std::format("skipped {} (out of memory, memory cap {}): {}",
+                                                       t.r.method, cap, t.oom_message),
+                                           std::nullopt,
+                                           {}});
+                } else if (t.non_oom_failed && out.fallback_note.empty()) {
+                    out.fallback_note = t.r.method + " failed: " + t.non_oom_message;
+                }
+            }
             for (auto it = added.rbegin(); it != added.rend(); ++it) {
                 Trial& t = trials[*it];
                 if (t.r.stage == "sampled" && t.r.sample_out * 100 <= base_out * 99)
@@ -1313,14 +1439,17 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 if (enc.error().code == ErrorCode::cancelled)
                     return std::unexpected(enc.error());
                 if (enc.error().code == ErrorCode::out_of_memory) {
-                    if (required_single_codec)
-                        return std::unexpected(enc.error());
-                    // Optional multi-codec contender ran out of memory: skip it
-                    // silently so a cheaper candidate finishes with exit 0.
+                    const std::string& cap = cap_text();
+                    t.oom_failed = true;
+                    t.oom_message = enc.error().message;
                     t.r.stage = "failed";
-                    t.r.note += (t.r.note.empty() ? "" : "; ") + enc.error().message;
+                    t.r.note +=
+                        (t.r.note.empty() ? "" : "; ") +
+                        std::format("skipped (out of memory, memory cap {}): {}", cap, enc.error().message);
                     continue;
                 }
+                t.non_oom_failed = true;
+                t.non_oom_message = enc.error().message;
                 t.r.stage = "failed";
                 t.r.note += (t.r.note.empty() ? "" : "; ") + enc.error().message;
                 out.fallback_note = t.r.method + " failed: " + enc.error().message;
@@ -1366,11 +1495,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                                     cfg.redundant_index);
     while (true) {
         auto b = best_index([](const Trial& t) { return t.r.measured && t.full; });
-        if (!b) {
-            if (required_single_codec && required_oom)
-                return std::unexpected(*required_oom);
-            return store(out.fallback_note.empty() ? "no candidate could be compressed" : out.fallback_note);
-        }
+        if (!b)
+            return store({});
         Trial& t = trials[*b];
         const std::uint64_t payload = t.full->payload.size();
         if (t.r.stored_cost >= raw_cost || payload * 100 > raw.size() * (100 - cfg.min_savings_percent)) {
@@ -1389,11 +1515,13 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             if (v.error().code == ErrorCode::cancelled)
                 return std::unexpected(v.error());
             if (v.error().code == ErrorCode::out_of_memory) {
-                if (required_single_codec)
-                    return std::unexpected(v.error());
+                const std::string& cap = cap_text();
+                t.oom_failed = true;
+                t.oom_message = "verification: " + v.error().message;
                 t.r.stage = "failed";
-                t.r.note +=
-                    (t.r.note.empty() ? "" : "; ") + std::string("failed verification: ") + v.error().message;
+                t.r.note += (t.r.note.empty() ? "" : "; ") +
+                            std::format("skipped (out of memory, memory cap {}): failed verification: {}",
+                                        cap, v.error().message);
                 t.full.reset();
                 continue;
             }

@@ -1,6 +1,8 @@
 // Recursive decomposition (D-0033); see decompose.hpp.
 #include "engine/decompose.hpp"
 
+#include "core/oom_inject.hpp"
+#include "core/system_info.hpp"
 #include "engine/dedup.hpp"
 #include "engine/policy.hpp"
 #include "registry/registry.hpp"
@@ -9,6 +11,7 @@
 #include <algorithm>
 #include <format>
 #include <map>
+#include <new>
 #include <unordered_set>
 
 namespace packer::engine {
@@ -186,10 +189,17 @@ private:
 Decomposer::Decomposer(DecompositionSink& sink, std::vector<TransformRecord>& records,
                        const config::Profile& profile, std::string_view name,
                        std::optional<std::chrono::steady_clock::time_point> deadline, std::stop_token stop,
-                       std::uint64_t item_size, unsigned threads, const OptimizerConfig* guard)
+                       std::uint64_t item_size, unsigned threads, const OptimizerConfig* guard,
+                       std::vector<SkippedCandidate>* skipped)
     : sink_(&sink), records_(records), profile_(profile), name_(name), deadline_(deadline),
-      stop_(std::move(stop)), threads_(threads), guard_(guard),
+      stop_(std::move(stop)), threads_(threads), guard_(guard), skipped_(skipped),
       budget_(decomposition_budget(profile, item_size)), limit_(profile.resources.max_nesting_depth) {}
+
+std::string Decomposer::memory_cap_text() const {
+    const std::uint64_t configured =
+        profile_.resources.max_memory_mib ? profile_.resources.max_memory_mib << 20 : std::uint64_t{2} << 30;
+    return sysinfo::format_memory_cap(configured, profile_.resources.max_task_memory_mib << 20);
+}
 
 Result<std::uint64_t> Decomposer::put(const Bytes& data, const analysis::Classification& c,
                                       const Digest256* digest, std::uint32_t depth, const std::string& part,
@@ -369,14 +379,54 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
         return rec.replay(root);
     BlockHint own = route_for(profile_, c, name_);
     own.add(c, as_is.size());
-    PACKER_TRY_ASSIGN(const std::uint64_t original, estimate({ByteSpan(as_is)}, own));
+    auto orig_res = estimate({ByteSpan(as_is)}, own);
+    if (!orig_res) {
+        if (orig_res.error().code == ErrorCode::out_of_memory) {
+            const std::string cap = memory_cap_text();
+            if (skipped_)
+                skipped_->push_back({"estimate", "transform guard", cap,
+                                     std::format("skipped transform guard (out of memory, memory cap {}): {}",
+                                                 cap, orig_res.error().message),
+                                     std::nullopt, std::string(name_)});
+            for (std::size_t i = first; i < records_.size(); ++i) {
+                if (!records_[i].applied)
+                    continue;
+                records_[i].applied = false;
+                records_[i].note = std::format("{}; not kept: out of memory (memory cap {}): {}",
+                                               records_[i].note, cap, orig_res.error().message);
+            }
+            return std::optional<std::uint64_t>{};
+        }
+        return std::unexpected(orig_res.error());
+    }
+    const std::uint64_t original = *orig_res;
     const std::uint64_t stored = original + kStored;
     if (parts + raw < stored) {
         parts += raw;
     } else {
         for (const auto& [key, lane] : lanes) {
-            PACKER_TRY_ASSIGN(const std::uint64_t e, estimate(lane.second, lane.first));
-            parts += e;
+            auto e_res = estimate(lane.second, lane.first);
+            if (!e_res) {
+                if (e_res.error().code == ErrorCode::out_of_memory) {
+                    const std::string cap = memory_cap_text();
+                    if (skipped_)
+                        skipped_->push_back(
+                            {"estimate", "transform guard", cap,
+                             std::format("skipped transform guard (out of memory, memory cap {}): {}", cap,
+                                         e_res.error().message),
+                             std::nullopt, std::string(name_)});
+                    for (std::size_t i = first; i < records_.size(); ++i) {
+                        if (!records_[i].applied)
+                            continue;
+                        records_[i].applied = false;
+                        records_[i].note = std::format("{}; not kept: out of memory (memory cap {}): {}",
+                                                       records_[i].note, cap, e_res.error().message);
+                    }
+                    return std::optional<std::uint64_t>{};
+                }
+                return std::unexpected(e_res.error());
+            }
+            parts += *e_res;
         }
     }
     if (parts < stored)
@@ -407,8 +457,21 @@ Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, 
     const std::uint64_t refs = runs * kChunkEntry;
     if (total == 0)
         return refs;
-    const Bytes sample = guard_sample(kept, total);
-    PACKER_TRY_ASSIGN(const OptimizedBlock b, optimize_block(sample, hint, *guard_, stop_));
+    Bytes sample;
+    try {
+        sample = guard_sample(kept, total);
+    } catch (const std::bad_alloc&) {
+        return make_error(ErrorCode::out_of_memory, "transform guard sample: out of memory");
+    }
+    PACKER_TRY_ASSIGN(OptimizedBlock b, optimize_block(sample, hint, *guard_, stop_));
+    if (skipped_) {
+        for (auto& s : b.skipped_candidates) {
+            if (s.kind == "candidate" || s.kind == "codec")
+                s.kind = "estimate";
+            s.item = std::string(name_);
+            skipped_->push_back(std::move(s));
+        }
+    }
     const std::uint64_t payload = std::min<std::uint64_t>(b.block.payload.size(), sample.size());
     return payload * total / sample.size() + refs;
 }
@@ -533,10 +596,28 @@ Result<std::optional<TransformOutput>> Decomposer::run(const StreamTransform& tf
     tc.threads = threads_;
     tc.hint = context;
     tc.deadline = deadline_;
-    auto r = tf.forward(data, tc);
+    Result<std::optional<TransformOutput>> r = make_error(ErrorCode::internal, "transform not run");
+    if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::transform_forward, tf.info().key,
+                                             data.size())) {
+        r = make_error(ErrorCode::out_of_memory, std::string(tf.info().key) + ": out of memory");
+    } else {
+        try {
+            r = tf.forward(data, tc);
+        } catch (const std::bad_alloc&) {
+            r = make_error(ErrorCode::out_of_memory, std::string(tf.info().key) + ": out of memory");
+        }
+    }
     if (!r && r.error().code == ErrorCode::cancelled)
         return std::unexpected(r.error());
-    if (!r)
+    if (!r && r.error().code == ErrorCode::out_of_memory) {
+        const std::string cap = memory_cap_text();
+        rec.note = std::format("not applied: out of memory (memory cap {}): {}", cap, r.error().message);
+        if (skipped_)
+            skipped_->push_back({"transform", std::string(tf.info().key), cap,
+                                 std::format("skipped transform {} (out of memory, memory cap {}): {}",
+                                             tf.info().key, cap, r.error().message),
+                                 std::nullopt, std::string(name_)});
+    } else if (!r)
         rec.note = "not applied: " + r.error().message;
     else if (!*r && deadline_ && std::chrono::steady_clock::now() >= *deadline_)
         rec.note = "not applied: the item's processing deadline (resources.item_deadline_seconds) passed";
@@ -634,9 +715,30 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
     TransformContext tc;
     tc.stop = stop_;
     const std::vector<ByteSpan> spans(out.parts.begin(), out.parts.end());
-    auto back = tf.inverse(spans, out.params, data.size(), tc);
+    Result<Bytes> back = make_error(ErrorCode::internal, "inverse not run");
+    if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::transform_inverse, tf.info().key,
+                                             data.size())) {
+        back = make_error(ErrorCode::out_of_memory, std::string(tf.info().key) + ": out of memory");
+    } else {
+        try {
+            back = tf.inverse(spans, out.params, data.size(), tc);
+        } catch (const std::bad_alloc&) {
+            back = make_error(ErrorCode::out_of_memory, std::string(tf.info().key) + ": out of memory");
+        }
+    }
     if (!back && back.error().code == ErrorCode::cancelled)
         return std::unexpected(back.error());
+    if (!back && back.error().code == ErrorCode::out_of_memory) {
+        const std::string cap = memory_cap_text();
+        rec.note = std::format("not applied: out of memory (memory cap {}): {}", cap, back.error().message);
+        if (skipped_)
+            skipped_->push_back({"transform", std::string(tf.info().key), cap,
+                                 std::format("skipped transform {} (out of memory, memory cap {}): {}",
+                                             tf.info().key, cap, back.error().message),
+                                 std::nullopt, std::string(name_)});
+        records_.push_back(std::move(rec));
+        return std::optional<std::uint64_t>{};
+    }
     if (!back || *back != data) {
         rec.note = "not applied: the inverse did not reproduce the stream" +
                    (back ? std::string() : ": " + back.error().message);

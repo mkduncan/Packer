@@ -27,6 +27,12 @@ SystemInfo system_info();
 std::uint64_t process_resident_bytes();
 // User plus kernel processor time this process has used.
 double process_cpu_seconds();
+// Active OS-enforced process memory cap in bytes (Job Object on Windows,
+// RLIMIT_AS/RLIMIT_DATA on POSIX); 0 when unlimited or unknown.
+std::uint64_t process_memory_limit_bytes() noexcept;
+// Formats the tightest active memory cap among OS limit, profile budget, and
+// task budget (e.g. "200 MiB", "64.5 MiB", or "system limit" when none).
+std::string format_memory_cap(std::uint64_t configured_bytes, std::uint64_t task_bytes = 0);
 
 enum class Priority {
     normal,

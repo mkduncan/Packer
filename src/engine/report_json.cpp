@@ -209,6 +209,18 @@ std::string create_report_json(const CreateReport& rep, std::string_view profile
                       {"applied", t.applied},
                       {"note", t.note}});
     j["transforms"] = std::move(ts);
+    json skipped = json::array();
+    for (const auto& s : rep.skipped_candidates) {
+        json entry = {{"kind", s.kind}, {"candidate", s.candidate}, {"reason", s.reason}};
+        if (!s.cap.empty())
+            entry["cap"] = s.cap;
+        if (s.block)
+            entry["block"] = *s.block;
+        if (!s.item.empty())
+            entry["item"] = s.item;
+        skipped.push_back(std::move(entry));
+    }
+    j["skipped_candidates"] = std::move(skipped);
     j["deduplication"] = {{"strategy", rep.dedup.strategy},
                           {"duplicate_chunks", rep.dedup.duplicate_chunks},
                           {"duplicate_chunk_bytes", rep.dedup.duplicate_chunk_bytes},

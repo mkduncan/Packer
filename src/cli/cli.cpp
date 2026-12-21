@@ -1030,6 +1030,17 @@ int cmd_create(const Args& a) {
             for (const auto& t : rep.transforms)
                 out(std::format("transform {} on {}{} (depth {}): {}\n", t.method, t.item,
                                 t.part.empty() ? "" : " part " + t.part, t.depth, t.note));
+            if (!rep.skipped_candidates.empty()) {
+                out("skipped candidates:\n");
+                for (const auto& s : rep.skipped_candidates) {
+                    std::string where;
+                    if (s.block)
+                        where += std::format(" (block {})", *s.block);
+                    if (!s.item.empty())
+                        where += " on " + s.item;
+                    out(std::format("  {} {}{}: {}\n", s.kind, s.candidate, where, s.reason));
+                }
+            }
             out("decisions:\n");
             for (const auto& d : rep.decisions)
                 out(decision_text(d));

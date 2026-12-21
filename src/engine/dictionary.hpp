@@ -10,11 +10,13 @@
 
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace packer::engine {
 
 struct OptimizerConfig;
 struct BlockHint;
+struct SkippedCandidate;
 
 // Bytes of a lane's first block given to the trainer: at most 32x the
 // dictionary size and 8 MiB (training time grows with the input).
@@ -43,12 +45,13 @@ bool dictionary_lane(const OptimizerConfig& cfg, const BlockHint& hint);
 // of the second MiB are extrapolated over the rest of the block (text gains
 // mostly at the start, machine code throughout). 0 when it does not help.
 std::uint64_t dictionary_gain(ByteSpan block, ByteSpan dictionary, const OptimizerConfig& cfg,
-                              const BlockHint& hint);
+                              const BlockHint& hint, std::vector<SkippedCandidate>* skipped = nullptr);
 
 // Archive bytes the dictionary adds: its smallest output of the lane's
 // dictionary-capable codecs plus its block header and the block, chunk, and
 // stream descriptors in both index copies.
-std::uint64_t dictionary_cost(ByteSpan dictionary, const OptimizerConfig& cfg, const BlockHint& hint);
+std::uint64_t dictionary_cost(ByteSpan dictionary, const OptimizerConfig& cfg, const BlockHint& hint,
+                              std::vector<SkippedCandidate>* skipped = nullptr);
 
 // Delta coding (D-0036) uses the same mechanism with an earlier similar
 // stream as the dependency. A lane's streams may be delta-coded when
@@ -65,6 +68,7 @@ bool delta_lane(const OptimizerConfig& cfg, const BlockHint& hint);
 struct DeltaEstimate {
     std::uint64_t without = 0, with = 0;
 };
-DeltaEstimate delta_estimate(ByteSpan target, ByteSpan fresh, ByteSpan base, const OptimizerConfig& cfg);
+DeltaEstimate delta_estimate(ByteSpan target, ByteSpan fresh, ByteSpan base, const OptimizerConfig& cfg,
+                             std::vector<SkippedCandidate>* skipped = nullptr);
 
 } // namespace packer::engine
