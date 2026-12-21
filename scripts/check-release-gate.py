@@ -123,6 +123,27 @@ def check_notes(
     ):
         errors.append("missing or incomplete Coverage line (requires lines, functions, regions, branches %)")
 
+    # Require the full 9-corpus CI benchmark table in rendered release notes.
+    bm = re.search(r"^### Reproducible CI Size & Deflate-Reconstruction Tables\b.*?(?=^### |\Z)", text, re.M | re.S)
+    if not bm:
+        errors.append("missing '### Reproducible CI Size & Deflate-Reconstruction Tables' section")
+    else:
+        bsec = bm.group(0)
+        required_corpora = (
+            "binaries",
+            "docs-office",
+            "enwik8",
+            "logs",
+            "mixed",
+            "public-text",
+            "silesia",
+            "sources",
+            "wav-cc0",
+        )
+        missing_corpora = [c for c in required_corpora if f"**`{c}`**" not in bsec]
+        if missing_corpora:
+            errors.append(f"benchmark table missing corpus row(s): {', '.join(missing_corpora)}")
+
     # Reject placeholder words inside Verification & Signing.
     vm = re.search(r"^### Verification & Signing\b.*", text, re.M | re.S)
     if not vm:
@@ -155,6 +176,18 @@ def self_test() -> int:
     good = (
         "Summary of changes.\n"
         f"Also verified in bare run 50342571143.\n\n"
+        "### Reproducible CI Size & Deflate-Reconstruction Tables\n\n"
+        "| Corpus | Files | Raw Size | `packer Maximum` | Best External Baseline | Size vs. Best | `deflate-rebuild` Share |\n"
+        "|---|---:|---:|---:|---:|---:|---:|\n"
+        "| **`binaries`** | 4 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | n/a |\n"
+        "| **`docs-office`** | 14 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | 37.5% |\n"
+        "| **`enwik8`** | 1 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | n/a |\n"
+        "| **`logs`** | 4 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | n/a |\n"
+        "| **`mixed`** | 16 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | 99.4% |\n"
+        "| **`public-text`** | 11 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | 0.0% |\n"
+        "| **`silesia`** | 12 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | 92.2% |\n"
+        "| **`sources`** | 2317 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | 69.6% |\n"
+        "| **`wav-cc0`** | 11 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | n/a |\n\n"
         "### Verification & Signing\n\n"
         f"- **Tagged commit:** `{sha}`\n"
         f"- **Release workflow:** https://github.com/{repo}/actions/runs/{self_id}\n"
@@ -182,6 +215,8 @@ def self_test() -> int:
 
     bad_cases = [
         ("empty", ""),
+        ("missing_benchmark_table", re.sub(r"### Reproducible CI Size.*?(?=### Verification)", "", good, flags=re.S)),
+        ("partial_benchmark_table", good.replace("| **`silesia`** |", "| **`other`** |")),
         ("missing_sha", good.replace(f"`{sha}`", "`deadbeef`")),
         ("missing_coverage", "\n".join(l for l in good.splitlines() if "Coverage (" not in l)),
         ("partial_coverage", good.replace(", 75.04% branches (25,062)", "")),

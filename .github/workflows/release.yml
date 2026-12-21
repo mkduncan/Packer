@@ -1,13 +1,13 @@
 # Release pipeline: runs on version tags (vX.Y.Z) or manual dispatch (supports dry_run).
-# Verifies that push CI (ci.yml) and fuzzing (fuzz.yml) already passed on the exact
-# commit with every job green, parseable coverage and wall-clock timing figures, and
-# that every cited run (URL or bare ID) in the rendered notes succeeded with no
-# control characters or mojibake. Then gates publication on full CI
-# (.github/workflows/ci.yml via workflow_call), builds the static release artifacts
-# for every platform verified in CI (Windows x64 via clang-cl ThinLTO, Linux x86-64
-# GUI via GCC 14, and Linux x86-64 musl static-PIE), emits GitHub build-provenance
-# attestations, verifies all uploaded assets on a draft GitHub Release, and promotes
-# it to published.
+# Verifies that the latest completed push CI run (ci.yml) on the exact commit
+# succeeded with every expected job present and green, that fuzzing (fuzz.yml)
+# and benchmarks (bench.yml) passed on the exact commit, that coverage and
+# all-attempt wall/active timing figures are parseable, and that every cited run
+# (URL or bare ID) in the rendered notes succeeded with no control characters or
+# mojibake. Builds, smoke-tests, and attests the static release artifacts for
+# every platform verified in CI (Windows x64 via clang-cl ThinLTO, Linux x86-64
+# GUI via GCC 14, and Linux x86-64 musl static-PIE), verifies all uploaded assets
+# on a draft GitHub Release, and promotes it to published.
 # See docs/release.md.
 name: release
 
@@ -44,7 +44,7 @@ on:
         type: boolean
 
 concurrency:
-  group: release-${{ github.ref }}-${{ inputs.dry_run == true && 'dry' || 'pub' }}${{ inputs.test_omit_gui == true && '-nogui' || '' }}
+  group: release-${{ github.ref }}-${{ inputs.dry_run == true && 'dry' || 'pub' }}${{ inputs.test_omit_gui == true && '-nogui' || '' }}${{ inputs.test_commit != '' && format('-{0}', inputs.test_commit) || '' }}
   cancel-in-progress: false
 
 permissions:
@@ -72,12 +72,15 @@ jobs:
       coverage_delta_line: ${{ steps.check.outputs.coverage_delta_line }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - name: Self-test release gate checker
         shell: bash
         run: |
           set -euo pipefail
           python3 scripts/check-release-gate.py --self-test
           python3 scripts/smoke-package.py --self-test
+          python3 scripts/check-ci-jobs.py --self-test
       - name: Verify version, changelog, push CI, fuzz run, coverage, and timing on exact commit
         id: check
         shell: bash
@@ -129,77 +132,52 @@ jobs:
             fi
           fi
 
-          # Require a passing push ci.yml run on the exact commit with every job green.
-          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${commit_sha}&event=push&status=success&per_page=10" --jq '.workflow_runs' > "$tmp_json/ci_runs.json"
-          ci_pair="$(python3 - "$tmp_json/ci_runs.json" <<'PY'
-          import datetime, json, pathlib, sys
-          runs = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-          runs.sort(key=lambda r: r.get("run_number", 0), reverse=True)
-          if not runs:
-              sys.exit(0)
-          r = runs[0]
-          t0 = datetime.datetime.fromisoformat((r.get("run_started_at") or r["created_at"]).replace("Z", "+00:00"))
-          t1 = datetime.datetime.fromisoformat(r["updated_at"].replace("Z", "+00:00"))
-          sec = max(0, int((t1 - t0).total_seconds()))
-          h, rem = divmod(sec, 3600)
-          m, s = divmod(rem, 60)
-          dur = f"{h}h{m:02d}m{s:02d}s" if h else f"{m}m{s:02d}s"
-          print(f"{r['id']} {dur}")
-          PY
-          )"
-          ci_id="${ci_pair%% *}"
-          ci_duration="${ci_pair#* }"
-          if [ -z "${ci_id:-}" ]; then
-            echo "Release gate failed: no successful push ci.yml run found on commit ${commit_sha}" >&2
-            exit 1
-          fi
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${ci_id}/jobs" --jq '.jobs' > "$tmp_json/ci_jobs.json"
-          ci_jobs_summary="$(python3 - "$tmp_json/ci_jobs.json" "$ci_id" <<'PY'
+          # Require the latest completed push ci.yml run on the exact commit to have
+          # succeeded with every expected job present and green (no missing, failed,
+          # skipped, or cancelled jobs).
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${commit_sha}&event=push&per_page=20" --jq '.workflow_runs' > "$tmp_json/ci_runs.json"
+          ci_id="$(python3 - "$tmp_json/ci_runs.json" "$tmp_json/ci_run.json" "$commit_sha" <<'PY'
           import json, pathlib, sys
-          dec = json.JSONDecoder()
-          s, idx, jobs = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"), 0, []
-          while idx < len(s):
-              while idx < len(s) and s[idx].isspace():
-                  idx += 1
-              if idx >= len(s):
-                  break
-              obj, idx = dec.raw_decode(s, idx)
-              jobs.extend(obj)
-          if not jobs:
-              sys.exit(f"Release gate failed: ci.yml run {sys.argv[2]} has 0 jobs")
-          bad = [f"{j['name']}={j.get('conclusion')}" for j in jobs if j.get("conclusion") != "success"]
-          if bad:
-              sys.exit(f"Release gate failed: ci.yml run {sys.argv[2]} has non-passing jobs: {', '.join(bad)}")
-          print(f"{len(jobs)}/{len(jobs)}")
+          runs = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          completed = [r for r in runs if r.get("status") == "completed"]
+          completed.sort(key=lambda r: r.get("run_number", 0), reverse=True)
+          if not completed:
+              sys.exit(f"Release gate failed: no completed push ci.yml run found on commit {sys.argv[3]}")
+          r = completed[0]
+          pathlib.Path(sys.argv[2]).write_text(json.dumps(r), encoding="utf-8")
+          if r.get("conclusion") != "success":
+              sys.exit(
+                  f"Release gate failed: latest push ci.yml run {r['id']} on commit {sys.argv[3]} "
+                  f"concluded {r.get('conclusion')!r}"
+              )
+          print(r["id"])
           PY
           )"
+          ci_duration="$(python3 scripts/check-ci-jobs.py --duration-repo "${GITHUB_REPOSITORY}" --run-json "$tmp_json/ci_run.json")"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${ci_id}/jobs?per_page=100" --jq '.jobs' > "$tmp_json/ci_jobs.json"
+          git show "${commit_sha}:.github/workflows/ci.yml" > "$tmp_json/ci.yml"
+          ci_jobs_summary="$(python3 scripts/check-ci-jobs.py --workflow "$tmp_json/ci.yml" --jobs-json "$tmp_json/ci_jobs.json" --run-id "$ci_id")"
           ci_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${ci_id}"
 
           # Require a passing fuzz.yml run on the exact commit with every job green.
           gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/fuzz.yml/runs?head_sha=${commit_sha}&status=success&per_page=10" --jq '.workflow_runs' > "$tmp_json/fuzz_runs.json"
-          fuzz_pair="$(python3 - "$tmp_json/fuzz_runs.json" <<'PY'
-          import datetime, json, pathlib, sys
+          fuzz_id="$(python3 - "$tmp_json/fuzz_runs.json" "$tmp_json/fuzz_run.json" <<'PY'
+          import json, pathlib, sys
           runs = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
           runs.sort(key=lambda r: r.get("run_number", 0), reverse=True)
           if not runs:
               sys.exit(0)
           r = runs[0]
-          t0 = datetime.datetime.fromisoformat((r.get("run_started_at") or r["created_at"]).replace("Z", "+00:00"))
-          t1 = datetime.datetime.fromisoformat(r["updated_at"].replace("Z", "+00:00"))
-          sec = max(0, int((t1 - t0).total_seconds()))
-          h, rem = divmod(sec, 3600)
-          m, s = divmod(rem, 60)
-          dur = f"{h}h{m:02d}m{s:02d}s" if h else f"{m}m{s:02d}s"
-          print(f"{r['id']} {dur}")
+          pathlib.Path(sys.argv[2]).write_text(json.dumps(r), encoding="utf-8")
+          print(r["id"])
           PY
           )"
-          fuzz_id="${fuzz_pair%% *}"
-          fuzz_duration="${fuzz_pair#* }"
           if [ -z "${fuzz_id:-}" ]; then
             echo "Release gate failed: no successful fuzz.yml run found on commit ${commit_sha}" >&2
             exit 1
           fi
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${fuzz_id}/jobs" --jq '.jobs' > "$tmp_json/fuzz_jobs.json"
+          fuzz_duration="$(python3 scripts/check-ci-jobs.py --duration-repo "${GITHUB_REPOSITORY}" --run-json "$tmp_json/fuzz_run.json")"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${fuzz_id}/jobs?per_page=100" --jq '.jobs' > "$tmp_json/fuzz_jobs.json"
           fuzz_jobs_summary="$(python3 - "$tmp_json/fuzz_jobs.json" "$fuzz_id" <<'PY'
           import json, pathlib, sys
           dec = json.JSONDecoder()
@@ -283,14 +261,16 @@ jobs:
           PY
           )"
 
-          # Require a passing bench.yml run with bench-ci-summary artifact on the exact commit
-          # (optional only during dry_run with an explicit historical test_commit).
+          # Require a passing bench.yml run with bench-ci-summary artifact on the exact commit.
+          # During dry_run when no bench-ci-summary artifact exists for test_commit, render the
+          # full 9-corpus table from committed docs/reports/bench-ci.json so PR dry runs always
+          # exercise the same full release-notes size and code path as a tag.
           rm -rf ci-bench bench-section.md
           gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/bench.yml/runs?head_sha=${commit_sha}&status=success&per_page=10" --jq '.workflow_runs' > "$tmp_json/bench_runs.json"
-          bench_pair="$(python3 - "$tmp_json/bench_runs.json" "${GITHUB_REPOSITORY}" <<'PY'
-          import datetime, json, pathlib, subprocess, sys
+          bench_id="$(python3 - "$tmp_json/bench_runs.json" "$tmp_json/bench_run.json" "${GITHUB_REPOSITORY}" <<'PY'
+          import json, pathlib, subprocess, sys
           runs = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-          repo = sys.argv[2]
+          repo = sys.argv[3]
           runs.sort(key=lambda r: r.get("run_number", 0), reverse=True)
           for r in runs:
               bid = r["id"]
@@ -299,28 +279,24 @@ jobs:
                   text=True,
               )
               if "bench-ci-summary" in arts_raw.splitlines():
-                  t0 = datetime.datetime.fromisoformat((r.get("run_started_at") or r["created_at"]).replace("Z", "+00:00"))
-                  t1 = datetime.datetime.fromisoformat(r["updated_at"].replace("Z", "+00:00"))
-                  sec = max(0, int((t1 - t0).total_seconds()))
-                  h, rem = divmod(sec, 3600)
-                  m, s = divmod(rem, 60)
-                  dur = f"{h}h{m:02d}m{s:02d}s" if h else f"{m}m{s:02d}s"
-                  print(f"{bid} {dur}")
+                  pathlib.Path(sys.argv[2]).write_text(json.dumps(r), encoding="utf-8")
+                  print(bid)
                   sys.exit(0)
           PY
           )"
-          bench_id="${bench_pair%% *}"
-          bench_duration="${bench_pair#* }"
           bench_url=""
           bench_jobs=""
+          bench_duration=""
           if [ -z "${bench_id:-}" ]; then
-            if [ "$DRY_RUN" != "1" ] || [ -z "$TEST_COMMIT" ]; then
+            if [ "$DRY_RUN" != "1" ]; then
               echo "Release gate failed: no successful bench.yml run with bench-ci-summary artifact found on commit ${commit_sha}" >&2
               exit 1
             fi
-            echo "Dry-run with explicit test_commit=${commit_sha}: no bench.yml bench-ci-summary artifact present; omitting benchmark table."
+            echo "Dry-run fallback: rendering full 9-corpus benchmark table from docs/reports/bench-ci.json."
+            python3 scripts/bench-baselines.py --emit-readme docs/reports/bench-ci.json --out bench-section.md
           else
-            gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${bench_id}/jobs" --jq '.jobs' > "$tmp_json/bench_jobs.json"
+            bench_duration="$(python3 scripts/check-ci-jobs.py --duration-repo "${GITHUB_REPOSITORY}" --run-json "$tmp_json/bench_run.json")"
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${bench_id}/jobs?per_page=100" --jq '.jobs' > "$tmp_json/bench_jobs.json"
             bench_jobs="$(python3 - "$tmp_json/bench_jobs.json" "$bench_id" <<'PY'
           import json, pathlib, sys
           dec = json.JSONDecoder()
@@ -419,7 +395,7 @@ jobs:
               return f"[`{ident}`]({base}/{doc}#{ident.lower()})"
           notes = re.sub(r"`?\b((?:D-\d{4}|L-\d{3}))\b`?", link_id, notes)
           bench_p = pathlib.Path("bench-section.md")
-          if bench_url and bench_p.is_file():
+          if bench_p.is_file():
               notes += "\n\n" + bench_p.read_text(encoding="utf-8").strip()
           bench_bullet = f"- **CI benchmark (`bench.yml` on `{sha[:7]}`, {bench_jobs} active jobs, {bench_dur}):** {bench_url}\n" if bench_url else ""
           cov_bullet = "" if (dry == "1" and miss_fig == "1") else (
@@ -429,7 +405,7 @@ jobs:
           notes += (
               "\n\n### Verification & Signing\n\n"
               f"- **Tagged commit:** `{sha}`\n"
-              f"- **Release workflow (runs full CI gate + packaging + provenance):** {release_url}\n"
+              f"- **Release workflow (verifies push CI gate + builds, smoke-tests, attests, and publishes packages):** {release_url}\n"
               f"- **Push CI run on `{sha[:7]}` ({ci_jobs} passed, {ci_dur}):** {ci_url}\n"
               f"- **Fuzz campaign on `{sha[:7]}` ({fuzz_jobs} passed, {fuzz_dur}):** {fuzz_url}\n"
               f"{bench_bullet}"
@@ -466,14 +442,8 @@ jobs:
           path: release-notes.md
           retention-days: 7
 
-  ci:
-    needs: verify-version
-    if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
-    uses: ./.github/workflows/ci.yml
-
   windows:
-    needs: [verify-version, ci]
-    if: always() && needs.verify-version.result == 'success' && (inputs.dry_run == true || needs.ci.result == 'success')
+    needs: [verify-version]
     runs-on: windows-2025
     timeout-minutes: 90
     permissions:
@@ -562,8 +532,7 @@ jobs:
             dist/sbom-windows-x64.spdx.json
 
   linux-gui:
-    needs: [verify-version, ci]
-    if: always() && needs.verify-version.result == 'success' && (inputs.dry_run == true || needs.ci.result == 'success')
+    needs: [verify-version]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -643,8 +612,7 @@ jobs:
             dist/sbom-linux-x64.spdx.json
 
   linux-musl-static:
-    needs: [verify-version, ci]
-    if: always() && needs.verify-version.result == 'success' && (inputs.dry_run == true || needs.ci.result == 'success')
+    needs: [verify-version]
     runs-on: ubuntu-24.04
     container:
       image: alpine:3.21
