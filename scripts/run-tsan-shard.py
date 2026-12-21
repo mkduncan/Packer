@@ -5,10 +5,11 @@ Part 1 runs the three heaviest codecs (`zpaq`, `lzma`, `lzma2`) so `zpaq`
 runs with minimal CPU contention. Part 2 runs the remaining heavy codecs
 (`zopfli`, `ppmd`, `brotli`, `bsc`, `bzip2`). Part 3 runs every other test.
 
-Before invoking CTest, the script enumerates `ctest --preset <preset> -N` and
-verifies that the three shards are non-empty, pairwise disjoint, and cover
+Before invoking CTest, the script enumerates `ctest --preset <preset> --show-only=json-v1`
+and verifies that the three shards are non-empty, pairwise disjoint, and cover
 100% of the tests in the preset. After invoking CTest, it verifies that the
-summary line reports `out of <expected>` matching the shard's exact test count.
+summary line reports `out of <expected_active>` matching the shard's exact
+non-disabled test count.
 
 Usage:
     python3 scripts/run-tsan-shard.py --self-test
@@ -17,6 +18,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -25,7 +27,6 @@ SHARD_1_PATTERN = r"^full\.RoundTrip\.Codec\.(zpaq|lzma|lzma2)$"
 SHARD_2_PATTERN = r"^full\.RoundTrip\.Codec\.(zopfli|ppmd|brotli|bsc|bzip2)$"
 SHARD_3_EXCLUDE_PATTERN = r"^full\.RoundTrip\.Codec\.(zpaq|lzma|lzma2|zopfli|ppmd|brotli|bsc|bzip2)$"
 
-TEST_LINE_RE = re.compile(r"^\s*Test\s+#\d+:\s+(\S+)\s*$")
 SUMMARY_RE = re.compile(r"tests passed,\s+(\d+)\s+tests failed out of\s+(\d+)")
 
 
@@ -81,13 +82,24 @@ def partition_tests(
     return s1, s2, s3
 
 
-def parse_ctest_list(output: str) -> list[str]:
-    tests: list[str] = []
-    for line in output.splitlines():
-        m = TEST_LINE_RE.match(line)
-        if m:
-            tests.append(m.group(1))
-    return tests
+def parse_ctest_json(output: str) -> list[tuple[str, bool]]:
+    """Return (test_name, is_disabled) entries from `ctest --show-only=json-v1`."""
+    data = json.loads(output)
+    raw_tests = data.get("tests")
+    if not isinstance(raw_tests, list) or not raw_tests:
+        raise ValueError("CTest JSON returned 0 tests")
+    entries: list[tuple[str, bool]] = []
+    for t in raw_tests:
+        name = t.get("name")
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"CTest JSON entry missing name: {t!r}")
+        props = t.get("properties") or []
+        is_disabled = any(
+            isinstance(p, dict) and p.get("name") == "DISABLED" and bool(p.get("value"))
+            for p in props
+        )
+        entries.append((name, is_disabled))
+    return entries
 
 
 def self_test() -> int:
@@ -140,16 +152,37 @@ def self_test() -> int:
         print("SELF-TEST FAIL: empty shard definition was accepted", file=sys.stderr)
         return 1
 
-    # Parse synthetic `ctest -N` output.
-    sample_out = "Test project /tmp\n  Test #1: full.RoundTrip.Codec.zpaq\n  Test #2: fast.Synthetic.Test000\n"
-    parsed = parse_ctest_list(sample_out)
-    if parsed != ["full.RoundTrip.Codec.zpaq", "fast.Synthetic.Test000"]:
-        print(f"SELF-TEST FAIL: unexpected parse_ctest_list output: {parsed}", file=sys.stderr)
+    # Parse synthetic `ctest --show-only=json-v1` output incl. parametrized & disabled tests.
+    sample_json = json.dumps({
+        "tests": [
+            {"name": "full.RoundTrip.Codec.zpaq", "properties": []},
+            {"name": "fast.Codecs/EveryCodec.ThroughThePipeline/zstd # GetParam() = 1", "properties": []},
+            {"name": "full.Cli.MemoryCapDictAndZopfliExit5", "properties": [{"name": "DISABLED", "value": True}]},
+        ]
+    })
+    parsed = parse_ctest_json(sample_json)
+    expected_parsed = [
+        ("full.RoundTrip.Codec.zpaq", False),
+        ("fast.Codecs/EveryCodec.ThroughThePipeline/zstd # GetParam() = 1", False),
+        ("full.Cli.MemoryCapDictAndZopfliExit5", True),
+    ]
+    if parsed != expected_parsed:
+        print(f"SELF-TEST FAIL: unexpected parse_ctest_json output: {parsed}", file=sys.stderr)
+        return 1
+    disabled_map = dict(parsed)
+    expected_total = len(parsed)
+    expected_active = sum(1 for name, _ in parsed if not disabled_map[name])
+    if expected_active != expected_total - 1:
+        print(
+            f"SELF-TEST FAIL: expected_active={expected_active}, expected_total={expected_total}",
+            file=sys.stderr,
+        )
         return 1
 
     print(
         f"run-tsan-shard self-test PASSED "
-        f"(732 tests partitioned {len(s1)}+{len(s2)}+{len(s3)}=732; 3 negative cases rejected)."
+        f"(732 tests partitioned {len(s1)}+{len(s2)}+{len(s3)}=732; "
+        f"json-v1 & disabled handling verified; 3 negative cases rejected)."
     )
     return 0
 
@@ -172,7 +205,7 @@ def main() -> int:
 
     flag, pattern = shard_spec(args.part, args.total)
     list_res = subprocess.run(
-        ["ctest", "--preset", args.preset, "-N"],
+        ["ctest", "--preset", args.preset, "--show-only=json-v1"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -183,11 +216,17 @@ def main() -> int:
         print(f"Failed to enumerate tests for preset {args.preset}", file=sys.stderr)
         return list_res.returncode or 1
 
-    all_tests = parse_ctest_list(list_res.stdout)
+    entries = parse_ctest_json(list_res.stdout)
+    all_tests = [name for name, _ in entries]
+    disabled_map = dict(entries)
     s1, s2, s3 = partition_tests(all_tests)
     expected = (s1, s2, s3)[args.part - 1]
+    expected_total = len(expected)
+    expected_active = sum(1 for name in expected if not disabled_map[name])
     print(
-        f"TSan shard {args.part}/3: running {len(expected)} of {len(all_tests)} total tests "
+        f"TSan shard {args.part}/3: running {expected_active} active "
+        f"({expected_total} total, {expected_total - expected_active} disabled) "
+        f"of {len(all_tests)} tests "
         f"(partition verified: part1={len(s1)} + part2={len(s2)} + part3={len(s3)} == {len(all_tests)})",
         flush=True,
     )
@@ -217,9 +256,10 @@ def main() -> int:
         return rc or 1
     failed_n = int(matches[-1].group(1))
     total_n = int(matches[-1].group(2))
-    if total_n != len(expected):
+    if total_n != expected_active:
         print(
-            f"TSan shard {args.part}/3 ERROR: CTest ran {total_n} tests, expected {len(expected)}",
+            f"TSan shard {args.part}/3 ERROR: CTest ran {total_n} active tests, "
+            f"expected {expected_active} active ({expected_total} total)",
             file=sys.stderr,
         )
         return 1
