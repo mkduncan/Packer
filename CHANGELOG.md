@@ -9,7 +9,6 @@ the archive format is versioned independently (docs/format/).
 - **Out-of-memory warnings and Zopfli recovery (relative to `0.2.4`; restores `D-0047`):**
   - Optional candidates, estimates (compressibility/filter probes, dictionary/delta estimates, transform-guard estimates), and optional stream transforms that run out of memory now emit a one-line warning naming what was skipped and the active memory cap, list each entry in `--json` (`skipped_candidates`) and `--explain` (`skipped candidates:`), and exit `1` (in `0.2.4`, failed samples could fall back silently with exit `0`).
   - A codec chosen explicitly by the user (`--codec`, the GUI's single-codec selector, or a `codec:` format rule) that runs out of memory now stores that block uncompressed, emits a one-line warning naming the codec and the active memory cap, lists it in `--json` and `--explain`, and exits `1` (in `0.2.4`, a failed sample could fall back without a warning, and Zopfli 1.0.3 terminated the process with `exit(1)`).
-  - Required allocations (dictionary training — on by default — input/block buffers, extraction, and verification) still stop cleanly with exit `5` and no archive or temporary files.
   - Scripts checking for exit code `0` on tight-memory creation where a sample or optional step ran out of memory should now expect exit `1` (with the archive written and verified) or exit `5` (required allocation exhausted). Archives written under a tight memory cap can be roughly twice their uncapped size.
 
 ### Added
