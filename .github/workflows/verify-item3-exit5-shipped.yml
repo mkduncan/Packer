@@ -1,9 +1,10 @@
-# Temporary workflow to prove Work Item 3: the shipped
+# Temporary workflow to prove Work Item 2: the shipped
 # full.Cli.MemoryCapDictAndZopfliExit5 test (default caps, no overrides,
 # standard LTO) passes 200/200 separate processes with the fixes and fails 20/20
 # with each part reverted (Revert A dict, Revert B Zopfli, Revert C
-# required_single_codec, Revert D dict+Zopfli) across linux-static-core,
-# linux-clang, linux-musl-static, and Windows. NEVER MERGE this PR.
+# user_chosen_codec restored to exit-5 abort instead of D-0047 fallback/warning,
+# Revert D dict+Zopfli) across linux-static-core, linux-clang,
+# linux-musl-static, and Windows. NEVER MERGE this PR.
 name: verify-item3-exit5-shipped
 
 on:

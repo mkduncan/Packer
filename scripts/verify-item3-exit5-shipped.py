@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Temporary 4-config proof script for Work Item 3 (never-merged PR).
+"""Temporary 4-config proof script for Work Item 2 (never-merged PR).
 
 Runs the shipped tests/cli/memory_cap_oom_exact.cmake command (zero cap
 overrides, standard preset LTO) in separate subprocesses, counting strictly
@@ -8,7 +8,7 @@ from subprocess.run().returncode:
   - FIXED_200: 200/200 PASS on unmodified HEAD
   - REVERT_A_DICT_20: 0/20 (20/20 FAIL) with dictionary OOM mapping & propagation reverted
   - REVERT_B_ZOPFLI_20: 0/20 (20/20 FAIL) with Zopfli OOM recovery reverted to v0.2.4
-  - REVERT_C_OPT_SINGLE_20: 0/20 (20/20 FAIL) with required_single_codec forced false
+  - REVERT_C_OPT_D0047_20: 0/20 (20/20 FAIL) with user_chosen_codec restored to exit-5 abort instead of D-0047 fallback/warning
   - REVERT_D_DICT_AND_ZOPFLI_20: 0/20 (20/20 FAIL) with Revert A + Revert B together
   - RESTORED_10: 10/10 PASS after restoring HEAD
 """
@@ -116,11 +116,19 @@ REVERT_PATCHES: dict[str, list[tuple[str, str, str]]] = {
             "        ZopfliDeflate(&zo, 2, 1, data.data(), data.size(), &bp, &out, &size);",
         ),
     ],
-    "optimizer_single": [
+    "optimizer_d0047": [
         (
             "src/engine/optimizer.cpp",
-            "    const bool required_single_codec = !hint.force_codec.empty() || base.size() == 1;",
-            "    const bool required_single_codec = false;",
+            (
+                "                if (enc.error().code == ErrorCode::out_of_memory) {\n"
+                "                    const std::string& cap = cap_text();"
+            ),
+            (
+                "                if (enc.error().code == ErrorCode::out_of_memory) {\n"
+                "                    if (user_chosen_codec)\n"
+                "                        return std::unexpected(enc.error());\n"
+                "                    const std::string& cap = cap_text();"
+            ),
         ),
     ],
 }
@@ -282,13 +290,13 @@ def main() -> int:
         run_cmd(fp, bld_cmd)
         run_loop(fp, f"{args.preset}:REVERT_B_ZOPFLI_20", exact_script, packer, tool, work, [], 20, False)
 
-        # 5. Revert C: required_single_codec forced false
+        # 5. Revert C: user_chosen_codec restored to exit-5 abort instead of D-0047 fallback/warning
         git_restore(["cmake/deps/zopfli.cmake", "src/codecs/zopfli.cpp", "src/transforms/deflate_rebuild.cpp"], "HEAD")
         reset_zopfli_deps(build_dir)
         run_cmd(fp, cfg_cmd)
-        apply_group("optimizer_single")
+        apply_group("optimizer_d0047")
         run_cmd(fp, bld_cmd)
-        run_loop(fp, f"{args.preset}:REVERT_C_OPT_SINGLE_20", exact_script, packer, tool, work, [], 20, False)
+        run_loop(fp, f"{args.preset}:REVERT_C_OPT_D0047_20", exact_script, packer, tool, work, [], 20, False)
 
         # 6. Revert D: Revert A (dict) + Revert B (Zopfli) together
         git_restore(["src/engine/optimizer.cpp"], "HEAD")
