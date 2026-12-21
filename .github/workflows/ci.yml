@@ -73,8 +73,19 @@ jobs:
         run: |
           python scripts/smoke-package.py --self-test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test TSan shard partition checker
+        shell: pwsh
+        run: |
+          python scripts/run-tsan-shard.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test CI job completeness and duration checker
+        shell: pwsh
+        run: |
+          python scripts/check-ci-jobs.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows:
+    needs: format
     runs-on: windows-2025
     timeout-minutes: 90
     strategy:
@@ -157,6 +168,7 @@ jobs:
             dist/*.zip.sha256
 
   win-cross-config:
+    needs: format
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -185,6 +197,7 @@ jobs:
           -BuildA build/win-release -BuildB build/win-msvc-release -Inputs tests/data,docs,src"
 
   win-coverage:
+    needs: format
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -221,6 +234,7 @@ jobs:
           if-no-files-found: ignore
 
   linux:
+    needs: format
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -249,6 +263,7 @@ jobs:
           if-no-files-found: ignore
 
   linux-musl-static:
+    needs: format
     runs-on: ubuntu-24.04
     container:
       image: alpine:3.21
@@ -266,13 +281,10 @@ jobs:
       - run: bash scripts/verify-static.sh build/linux-musl-static
       - run: bash scripts/verify-hardening.sh build/linux-musl-static
 
-  linux-sanitizers:
+  linux-asan-ubsan:
+    needs: format
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [linux-asan-ubsan, linux-tsan]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -282,14 +294,39 @@ jobs:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
       - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
-      - name: Configure, build, and test (${{ matrix.preset }})
+      - name: Configure, build, and test (linux-asan-ubsan)
         env:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: cmake --preset linux-asan-ubsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 && cmake --build --preset linux-asan-ubsan && ctest --preset linux-asan-ubsan-full
+
+  linux-tsan:
+    needs: format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - name: Configure, build, and test (linux-tsan part ${{ matrix.part }}/3)
+        env:
           TSAN_OPTIONS: halt_on_error=1
-        run: cmake --preset ${{ matrix.preset }} -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 && cmake --build --preset ${{ matrix.preset }} && ctest --preset ${{ matrix.preset }}-full
+        run: |
+          cmake --preset linux-tsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19
+          cmake --build --preset linux-tsan
+          python3 scripts/run-tsan-shard.py --preset linux-tsan-full --part ${{ matrix.part }} --total 3
 
   linux-clang:
+    needs: format
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -305,6 +342,7 @@ jobs:
       - run: bash scripts/verify-hardening.sh build/linux-clang
 
   clang-tidy:
+    needs: format
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -324,6 +362,7 @@ jobs:
           python3 scripts/count-nolint.py --self-test --max-file scripts/nolint-budget.txt src
 
   clang-tidy-windows:
+    needs: format
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -385,6 +424,7 @@ jobs:
           exit $rc
 
   macos:
+    needs: format
     runs-on: macos-15
     timeout-minutes: 60
     steps:
