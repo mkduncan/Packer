@@ -90,6 +90,8 @@ jobs:
           TEST_OMIT_GUI: ${{ inputs.test_omit_gui == true && '1' || '0' }}
         run: |
           set -euo pipefail
+          tmp_json="$(mktemp -d)"
+          trap 'rm -rf "$tmp_json"' EXIT
           if [ "$DRY_RUN" != "1" ] && { [ -n "$TEST_COMMIT" ] || [ "$TEST_MISSING_FIGURE" = "1" ] || [ -n "$TEST_FAILED_CITED_RUN" ] || [ "$TEST_OMIT_GUI" = "1" ]; }; then
             echo "Release gate failed: dry-run test inputs require dry_run=true" >&2
             exit 1
@@ -128,10 +130,10 @@ jobs:
           fi
 
           # Require a passing push ci.yml run on the exact commit with every job green.
-          ci_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${commit_sha}&event=push&status=success&per_page=10" --jq '.workflow_runs')"
-          ci_pair="$(python3 - "$ci_json" <<'PY'
-          import datetime, json, sys
-          runs = json.loads(sys.argv[1])
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${commit_sha}&event=push&status=success&per_page=10" --jq '.workflow_runs' > "$tmp_json/ci_runs.json"
+          ci_pair="$(python3 - "$tmp_json/ci_runs.json" <<'PY'
+          import datetime, json, pathlib, sys
+          runs = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
           runs.sort(key=lambda r: r.get("run_number", 0), reverse=True)
           if not runs:
               sys.exit(0)
@@ -151,11 +153,11 @@ jobs:
             echo "Release gate failed: no successful push ci.yml run found on commit ${commit_sha}" >&2
             exit 1
           fi
-          ci_jobs_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${ci_id}/jobs" --jq '.jobs')"
-          ci_jobs_summary="$(python3 - "$ci_jobs_json" "$ci_id" <<'PY'
-          import json, sys
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${ci_id}/jobs" --jq '.jobs' > "$tmp_json/ci_jobs.json"
+          ci_jobs_summary="$(python3 - "$tmp_json/ci_jobs.json" "$ci_id" <<'PY'
+          import json, pathlib, sys
           dec = json.JSONDecoder()
-          s, idx, jobs = sys.argv[1], 0, []
+          s, idx, jobs = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"), 0, []
           while idx < len(s):
               while idx < len(s) and s[idx].isspace():
                   idx += 1
@@ -174,10 +176,10 @@ jobs:
           ci_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${ci_id}"
 
           # Require a passing fuzz.yml run on the exact commit with every job green.
-          fuzz_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/fuzz.yml/runs?head_sha=${commit_sha}&status=success&per_page=10" --jq '.workflow_runs')"
-          fuzz_pair="$(python3 - "$fuzz_json" <<'PY'
-          import datetime, json, sys
-          runs = json.loads(sys.argv[1])
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/fuzz.yml/runs?head_sha=${commit_sha}&status=success&per_page=10" --jq '.workflow_runs' > "$tmp_json/fuzz_runs.json"
+          fuzz_pair="$(python3 - "$tmp_json/fuzz_runs.json" <<'PY'
+          import datetime, json, pathlib, sys
+          runs = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
           runs.sort(key=lambda r: r.get("run_number", 0), reverse=True)
           if not runs:
               sys.exit(0)
@@ -197,11 +199,11 @@ jobs:
             echo "Release gate failed: no successful fuzz.yml run found on commit ${commit_sha}" >&2
             exit 1
           fi
-          fuzz_jobs_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${fuzz_id}/jobs" --jq '.jobs')"
-          fuzz_jobs_summary="$(python3 - "$fuzz_jobs_json" "$fuzz_id" <<'PY'
-          import json, sys
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${fuzz_id}/jobs" --jq '.jobs' > "$tmp_json/fuzz_jobs.json"
+          fuzz_jobs_summary="$(python3 - "$tmp_json/fuzz_jobs.json" "$fuzz_id" <<'PY'
+          import json, pathlib, sys
           dec = json.JSONDecoder()
-          s, idx, jobs = sys.argv[1], 0, []
+          s, idx, jobs = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"), 0, []
           while idx < len(s):
               while idx < len(s) and s[idx].isspace():
                   idx += 1
@@ -242,10 +244,10 @@ jobs:
           )"
 
           # Compute coverage delta vs previous published release (report every metric that fell).
-          releases_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=10")"
-          coverage_delta_line="$(python3 - "$releases_json" "$cmake_ver" "$coverage_line" <<'PY'
-          import json, re, sys
-          rels = json.loads(sys.argv[1])
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=10" > "$tmp_json/releases.json"
+          coverage_delta_line="$(python3 - "$tmp_json/releases.json" "$cmake_ver" "$coverage_line" <<'PY'
+          import json, pathlib, re, sys
+          rels = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
           cur_tag = f"v{sys.argv[2]}"
           cur_line = sys.argv[3]
           cur_m = re.search(
@@ -284,10 +286,10 @@ jobs:
           # Require a passing bench.yml run with bench-ci-summary artifact on the exact commit
           # (optional only during dry_run with an explicit historical test_commit).
           rm -rf ci-bench bench-section.md
-          bench_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/bench.yml/runs?head_sha=${commit_sha}&status=success&per_page=10" --jq '.workflow_runs')"
-          bench_pair="$(python3 - "$bench_json" "${GITHUB_REPOSITORY}" <<'PY'
-          import datetime, json, subprocess, sys
-          runs = json.loads(sys.argv[1])
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/bench.yml/runs?head_sha=${commit_sha}&status=success&per_page=10" --jq '.workflow_runs' > "$tmp_json/bench_runs.json"
+          bench_pair="$(python3 - "$tmp_json/bench_runs.json" "${GITHUB_REPOSITORY}" <<'PY'
+          import datetime, json, pathlib, subprocess, sys
+          runs = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
           repo = sys.argv[2]
           runs.sort(key=lambda r: r.get("run_number", 0), reverse=True)
           for r in runs:
@@ -318,11 +320,11 @@ jobs:
             fi
             echo "Dry-run with explicit test_commit=${commit_sha}: no bench.yml bench-ci-summary artifact present; omitting benchmark table."
           else
-            bench_jobs_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${bench_id}/jobs" --jq '.jobs')"
-            bench_jobs="$(python3 - "$bench_jobs_json" "$bench_id" <<'PY'
-          import json, sys
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${bench_id}/jobs" --jq '.jobs' > "$tmp_json/bench_jobs.json"
+            bench_jobs="$(python3 - "$tmp_json/bench_jobs.json" "$bench_id" <<'PY'
+          import json, pathlib, sys
           dec = json.JSONDecoder()
-          s, idx, jobs = sys.argv[1], 0, []
+          s, idx, jobs = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"), 0, []
           while idx < len(s):
               while idx < len(s) and s[idx].isspace():
                   idx += 1
