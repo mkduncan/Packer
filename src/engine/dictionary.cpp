@@ -311,14 +311,12 @@ DeltaEstimate delta_estimate(ByteSpan target, ByteSpan fresh, ByteSpan base, con
             if (cfg.max_dictionary && m.dictionary_size(q, data.size() + prefix.size()) > cfg.max_dictionary)
                 q = p;
         }
-        if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::estimate_encode, e->info.key,
-                                                 data.size())) {
-            record_estimate_skip(skipped, cfg, "delta estimate", e->info.key,
-                                 std::string(e->info.key) + ": out of memory");
-            return data.size();
-        }
         try {
-            auto r = m.encode(data, q, ctx);
+            Result<Bytes> r =
+                ::packer::testing::should_inject_oom(::packer::testing::OomPoint::delta_estimate, e->info.key,
+                                                     data.size())
+                    ? make_error(ErrorCode::out_of_memory, std::string(e->info.key) + ": out of memory")
+                    : m.encode(data, q, ctx);
             if (!r) {
                 if (r.error().code == ErrorCode::out_of_memory)
                     record_estimate_skip(skipped, cfg, "delta estimate", e->info.key, r.error().message);
