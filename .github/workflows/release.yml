@@ -384,27 +384,27 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
           TEST_MISSING_FIGURE: ${{ inputs.test_missing_figure == true && '1' || '0' }}
           TEST_FAILED_CITED_RUN: ${{ inputs.test_failed_cited_run }}
+          CHECKED_SHA: ${{ steps.check.outputs.checked_sha }}
+          VER: ${{ steps.check.outputs.version }}
+          CI_URL: ${{ steps.check.outputs.ci_url }}
+          CI_JOBS: ${{ steps.check.outputs.ci_jobs }}
+          CI_DUR: ${{ steps.check.outputs.ci_duration }}
+          FUZZ_URL: ${{ steps.check.outputs.fuzz_url }}
+          FUZZ_JOBS: ${{ steps.check.outputs.fuzz_jobs }}
+          FUZZ_DUR: ${{ steps.check.outputs.fuzz_duration }}
+          BENCH_URL: ${{ steps.check.outputs.bench_url }}
+          BENCH_JOBS: ${{ steps.check.outputs.bench_jobs }}
+          BENCH_DUR: ${{ steps.check.outputs.bench_duration }}
+          COV: ${{ steps.check.outputs.coverage_line }}
+          COV_DELTA: ${{ steps.check.outputs.coverage_delta_line }}
         run: |
           set -euo pipefail
-          commit_sha="${{ steps.check.outputs.checked_sha }}"
-          ver="${{ steps.check.outputs.version }}"
-          ci_url="${{ steps.check.outputs.ci_url }}"
-          ci_jobs="${{ steps.check.outputs.ci_jobs }}"
-          ci_dur="${{ steps.check.outputs.ci_duration }}"
-          fuzz_url="${{ steps.check.outputs.fuzz_url }}"
-          fuzz_jobs="${{ steps.check.outputs.fuzz_jobs }}"
-          fuzz_dur="${{ steps.check.outputs.fuzz_duration }}"
-          bench_url="${{ steps.check.outputs.bench_url }}"
-          bench_jobs="${{ steps.check.outputs.bench_jobs }}"
-          bench_dur="${{ steps.check.outputs.bench_duration }}"
-          cov="${{ steps.check.outputs.coverage_line }}"
-          cov_delta="${{ steps.check.outputs.coverage_delta_line }}"
           ref_link="${GITHUB_REF_NAME}"
           if [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
-            ref_link="${commit_sha}"
+            ref_link="${CHECKED_SHA}"
           fi
           release_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          python3 - "$ver" "${GITHUB_REPOSITORY}" "$ref_link" "$commit_sha" "$ci_url" "$ci_jobs" "$ci_dur" "$fuzz_url" "$fuzz_jobs" "$fuzz_dur" "$bench_url" "$bench_jobs" "$bench_dur" "$cov" "$cov_delta" "$release_url" "$DRY_RUN" "$TEST_MISSING_FIGURE" "$TEST_FAILED_CITED_RUN" <<'PY'
+          python3 - "$VER" "${GITHUB_REPOSITORY}" "$ref_link" "$CHECKED_SHA" "$CI_URL" "$CI_JOBS" "$CI_DUR" "$FUZZ_URL" "$FUZZ_JOBS" "$FUZZ_DUR" "$BENCH_URL" "$BENCH_JOBS" "$BENCH_DUR" "$COV" "$COV_DELTA" "$release_url" "$DRY_RUN" "$TEST_MISSING_FIGURE" "$TEST_FAILED_CITED_RUN" <<'PY'
           import pathlib, re, sys
           ver, repo, ref, sha, ci_url, ci_jobs, ci_dur, fuzz_url, fuzz_jobs, fuzz_dur, bench_url, bench_jobs, bench_dur, cov, cov_delta, release_url, dry, miss_fig, bad_run = sys.argv[1:20]
           text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
@@ -457,7 +457,7 @@ jobs:
           PY
           python3 scripts/check-release-gate.py \
             --repo "${GITHUB_REPOSITORY}" \
-            --sha "$commit_sha" \
+            --sha "$CHECKED_SHA" \
             --notes-file release-notes.md \
             --self-run-id "${GITHUB_RUN_ID}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
