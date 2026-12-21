@@ -13,8 +13,12 @@ enum class OomPoint : std::uint8_t {
     block_encode,
     block_decode,
     estimate_encode,
+    filter_probe,
+    lz4_probe,
+    delta_estimate,
     transform_forward,
     transform_inverse,
+    transform_guard,
     dictionary_train,
     create_buffer,
 };

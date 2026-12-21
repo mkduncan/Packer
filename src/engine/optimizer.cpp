@@ -3,6 +3,7 @@
 #include "analysis/identify.hpp"
 #include "archive/format.hpp"
 #include "core/async.hpp"
+#include "core/oom_inject.hpp"
 #include "core/system_info.hpp"
 #include "engine/policy.hpp"
 #include "engine/progress.hpp"
@@ -280,6 +281,8 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
     };
     auto try_filter_encode = [&](const BlockMethod* m, ByteSpan in, const ParamValues& p,
                                  std::string_view key) -> Result<Bytes> {
+        if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::filter_probe, key, in.size()))
+            return make_error(ErrorCode::out_of_memory, std::string(key) + ": out of memory");
         try {
             return m->encode(in, p, {});
         } catch (const std::bad_alloc&) {
@@ -1053,10 +1056,15 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         const ByteSpan bytes = ByteSpan(sample).first(std::min<std::size_t>(sample.size(), 64u << 10));
         if (probe && probe->block) {
             Result<Bytes> pr = make_error(ErrorCode::internal, "probe not run");
-            try {
-                pr = probe->block->encode(bytes, default_params(probe->info), ctx);
-            } catch (const std::bad_alloc&) {
+            if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::lz4_probe, "lz4",
+                                                     bytes.size())) {
                 pr = make_error(ErrorCode::out_of_memory, "lz4: out of memory");
+            } else {
+                try {
+                    pr = probe->block->encode(bytes, default_params(probe->info), ctx);
+                } catch (const std::bad_alloc&) {
+                    pr = make_error(ErrorCode::out_of_memory, "lz4: out of memory");
+                }
             }
             if (!pr && pr.error().code == ErrorCode::out_of_memory) {
                 const std::string& cap = cap_text();
