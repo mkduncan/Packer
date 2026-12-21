@@ -1,0 +1,75 @@
+# Temporary never-merged proof workflow for Fix 3: proves all 17 standalone
+# OomPolicy.* tests pass 200/200 fixed, fail 20/20 (0/20 passed) when each
+# test's own production branch is reverted, and pass 10/10 restored.
+name: verify-fix3-oom
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: verify-fix3-oom-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux-clang:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libstdc++-14-dev
+      - name: Configure and build (linux-clang, no GUI, no LTO)
+        run: |
+          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=OFF -DPACKER_LTO=OFF
+          cmake --build --preset linux-clang --target packer_cli packer_unit_tests -j 4
+      - name: Run 17-case 200x/20x/10x OOM proof
+        run: |
+          python3 scripts/verify-fix3-oom.py \
+            --preset linux-clang \
+            --exe build/linux-clang/tests/packer_unit_tests \
+            --report fix3-oom-proof-linux.txt \
+            --fixed-runs 200 \
+            --revert-runs 20 \
+            --restored-runs 10 \
+            --workers 4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: fix3-oom-proof-linux
+          path: fix3-oom-proof-linux.txt
+          retention-days: 7
+
+  win-release:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Configure and build (win-release, no GUI, no LTO)
+        shell: pwsh
+        run: |
+          & cmd /c "scripts\msvc-env.cmd cmake --preset win-release -DPACKER_BUILD_GUI=OFF -DPACKER_LTO=OFF"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_cli packer_unit_tests -j 4"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run 17-case 200x/20x/10x OOM proof
+        shell: pwsh
+        run: |
+          & cmd /c "scripts\msvc-env.cmd python scripts/verify-fix3-oom.py --preset win-release --exe build/win-release/tests/packer_unit_tests.exe --report fix3-oom-proof-windows.txt --fixed-runs 200 --revert-runs 20 --restored-runs 10 --workers 4"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: fix3-oom-proof-windows
+          path: fix3-oom-proof-windows.txt
+          retention-days: 7
