@@ -62,6 +62,11 @@ CASES: tuple[Case, ...] = (
         test="OomPolicy.OptionalDictionaryEstimateOomSkipsWarnsAndExits1",
         edits=((
             "src/engine/dictionary.cpp",
+            '        if (es.oom_message)\n'
+            '            record_estimate_skip(skipped, cfg, kind, es.codec, *es.oom_message);',
+            '        (void)es.oom_message;',
+        ), (
+            "src/engine/dictionary.cpp",
             '        for (auto& f : p.without) {\n'
             '            const EncodedSize es = f.get();\n'
             '            if (es.oom_message)\n'
@@ -86,8 +91,8 @@ CASES: tuple[Case, ...] = (
             '                record_estimate_skip(skipped, cfg, "dictionary gain estimate", es.codec, *es.oom_message);\n'
             '            with = std::min(with, es.size);\n'
             '        }',
-        ),),
-        note="Dictionary gain estimate OOM skipped silently instead of warning and exit 1",
+        )),
+        note="Dictionary cost/gain estimate OOM skipped silently instead of warning and exit 1",
     ),
     Case(
         test="OomPolicy.OptionalFilterProbeOomSkipsWarnsAndExits1",
@@ -234,11 +239,15 @@ CASES: tuple[Case, ...] = (
     Case(
         test="OomPolicy.RequiredCreateBufferOomExits5WithNoArchive",
         edits=((
-            "src/engine/create.cpp",
-            "            const bool fatal = err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||",
-            "            const bool fatal = err.code == ErrorCode::cancelled ||",
+            "src/cli/cli.cpp",
+            '    } catch (const std::bad_alloc&) {\n'
+            '        err("error: out of memory\\n");\n'
+            '        return exit_resource;',
+            '    } catch (const std::bad_alloc&) {\n'
+            '        err("internal error: std::bad_alloc\\n");\n'
+            '        return exit_internal;',
         ),),
-        note="Required create buffer OOM treated as non-fatal skipped item instead of exit 5",
+        note="Required create buffer std::bad_alloc returns exit 6 (internal error) instead of exit 5 (out of memory)",
     ),
     Case(
         test="OomPolicy.RequiredExtractDecodeOomExits5WithNoOutput",
