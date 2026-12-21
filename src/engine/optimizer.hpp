@@ -153,8 +153,8 @@ struct OptimizerConfig {
     std::uint32_t concurrency = 1;
     std::uint32_t min_savings_percent = 0;
     std::uint32_t candidate_deadline_ms = 0;
-    std::uint64_t max_decode_memory = 0; // bytes; 0 = unlimited
-    std::uint64_t max_dictionary = 0;    // bytes; 0 = codec settings
+    std::uint64_t max_decode_memory = 0;   // bytes; 0 = unlimited
+    std::uint64_t max_dictionary = 0;      // bytes; 0 = codec settings
     std::uint64_t max_memory = 0;          // bytes; 0 = automatic (2 GiB)
     std::uint64_t max_task_memory = 0;     // bytes; 0 = automatic
     std::uint64_t codec_memory_budget = 0; // deterministic per-block encoder fitting cap; 0 = uncapped
@@ -198,6 +198,10 @@ struct SkippedCandidate {
     std::optional<std::uint64_t> block;
     std::string item; // archive item path (for transforms / per-item estimates)
 };
+
+// Base method key for deduplicating repeated skip warnings (strips codec
+// parameters such as "(order=8,memory_mib=64)" for candidate/codec entries).
+std::string_view skipped_method_key(const SkippedCandidate& s) noexcept;
 
 struct OptimizedBlock {
     archive::EncodedBlock block;

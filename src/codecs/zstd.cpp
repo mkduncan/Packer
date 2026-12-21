@@ -245,11 +245,12 @@ public:
         const std::int64_t cur_w =
             p[p_window_log] != 0
                 ? p[p_window_log]
-                : (p[p_long] != 0 ? 27
-                                  : static_cast<std::int64_t>(
-                                        ZSTD_getCParams(static_cast<int>(p[p_level]), probe_size, 0)
-                                            .windowLog));
-        const std::int64_t w_start = std::clamp<std::int64_t>(cur_w, ZSTD_WINDOWLOG_MIN, ZSTD_WINDOWLOG_MAX_64);
+                : (p[p_long] != 0
+                       ? 27
+                       : static_cast<std::int64_t>(
+                             ZSTD_getCParams(static_cast<int>(p[p_level]), probe_size, 0).windowLog));
+        const std::int64_t w_start =
+            std::clamp<std::int64_t>(cur_w, ZSTD_WINDOWLOG_MIN, ZSTD_WINDOWLOG_MAX_64);
         auto try_windows = [&](ParamValues q, bool keep_orig_window) -> std::optional<ParamValues> {
             if (keep_orig_window && check_params(q) && encode_memory(q, raw_size) <= max_bytes)
                 return q;

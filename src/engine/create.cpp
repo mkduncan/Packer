@@ -1705,29 +1705,41 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
         capped_budget ? capped_budget
                       : (o.profile.resources.max_memory_mib ? o.profile.resources.max_memory_mib << 20
                                                             : std::uint64_t{2} << 30);
-    if (capped_budget && o.profile.solid.enabled) {
-        const std::uint64_t fit_block =
-            std::max<std::uint64_t>(std::uint64_t{1} << 20, (budget / 20) & ~(std::uint64_t{1u << 20} - 1));
-        block_size = std::min(block_size, static_cast<std::size_t>(fit_block));
-    }
     const std::uint64_t temp_limit = o.profile.resources.max_temp_storage_mib << 20;
     pr.temp_limit = temp_limit;
     DedupSettings dedup = dedup_settings(o.profile);
-    dedup.codec_reach = codec_reach(cfg, block_size);
-    dedup.longest_reach = codec_reach(cfg, block_size, true);
     const std::uint64_t dedup_budget = dedup.chunked() ? budget / 16 : 0;
     const std::uint64_t similar_budget = dedup.similarity ? budget / 8 : 0;
     const std::uint64_t block_budget =
         budget > dedup_budget + similar_budget ? budget - dedup_budget - similar_budget : 0;
+    if (capped_budget && o.profile.solid.enabled) {
+        auto block_size_fits = [&](std::size_t bs) {
+            if (std::uint64_t{bs} * 4 > block_budget)
+                return false;
+            const std::uint64_t open_b = std::max<std::uint64_t>(bs, block_budget / 4);
+            const std::uint64_t cb = block_budget > open_b ? block_budget - open_b : 0;
+            const std::uint64_t eff_cb = cfg.max_task_memory ? std::min(cb, cfg.max_task_memory) : cb;
+            if (eff_cb == 0)
+                return false;
+            for (const auto& c : cfg.candidates)
+                if (c.method && c.method->block && !c.method->block->fit_memory(c.params, bs, eff_cb))
+                    return false;
+            return true;
+        };
+        constexpr std::size_t kMinBlock = std::size_t{1} << 20;
+        while (block_size > kMinBlock && !block_size_fits(block_size)) {
+            const std::size_t half = (block_size / 2) & ~(kMinBlock - 1);
+            block_size = std::max(kMinBlock, half);
+        }
+    }
+    dedup.codec_reach = codec_reach(cfg, block_size);
+    dedup.longest_reach = codec_reach(cfg, block_size, true);
     const std::uint64_t open_budget =
-        capped_budget ? std::max<std::uint64_t>(block_size,
-                                                std::min(block_budget / 4,
-                                                         std::max<std::uint64_t>(std::uint64_t{block_size} * 2,
-                                                                                 block_budget / 4)))
-                      : std::max<std::uint64_t>(
-                            block_size,
-                            std::min(block_budget / 3,
-                                     std::max<std::uint64_t>(std::uint64_t{block_size} * 2, 256ull << 20)));
+        capped_budget
+            ? std::max<std::uint64_t>(block_size, block_budget / 4)
+            : std::max<std::uint64_t>(
+                  block_size, std::min(block_budget / 3,
+                                       std::max<std::uint64_t>(std::uint64_t{block_size} * 2, 256ull << 20)));
     const std::uint64_t inflight_budget = block_budget > open_budget ? block_budget - open_budget : 0;
     if (capped_budget)
         cfg.codec_memory_budget =
@@ -1746,9 +1758,34 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     }
     for (auto& n : b.notes)
         rep.issues.push_back({fs::os::display(o.output), n, false});
+    struct SkipSummary {
+        std::string item;
+        std::optional<std::uint64_t> first_block;
+        std::string reason;
+        std::size_t count = 0;
+    };
+    std::map<std::pair<std::string, std::string>, std::size_t> skip_index;
+    std::vector<SkipSummary> skip_summaries;
     for (const auto& s : b.skipped_candidates) {
-        const std::string msg = s.block ? std::format("block {}: {}", *s.block, s.reason) : s.reason;
-        rep.issues.push_back({!s.item.empty() ? s.item : fs::os::display(o.output), msg, false});
+        const auto k = std::make_pair(s.kind, std::string(skipped_method_key(s)));
+        auto [it, inserted] = skip_index.emplace(k, skip_summaries.size());
+        if (inserted) {
+            skip_summaries.push_back(
+                {!s.item.empty() ? s.item : fs::os::display(o.output), s.block, s.reason, 1});
+        } else {
+            ++skip_summaries[it->second].count;
+        }
+    }
+    for (auto& sm : skip_summaries) {
+        std::string msg;
+        if (sm.count == 1) {
+            msg = sm.first_block ? std::format("block {}: {}", *sm.first_block, sm.reason) : sm.reason;
+        } else {
+            msg = sm.first_block
+                      ? std::format("{} ({} times, first on block {})", sm.reason, sm.count, *sm.first_block)
+                      : std::format("{} ({} times)", sm.reason, sm.count);
+        }
+        rep.issues.push_back({std::move(sm.item), std::move(msg), false});
     }
     rep.skipped_candidates = std::move(b.skipped_candidates);
     if (soft_deadline_passed(cfg))

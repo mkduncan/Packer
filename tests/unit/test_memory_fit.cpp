@@ -1,6 +1,7 @@
 // Unit tests for proactive codec memory-cap fitting (Item 6, D-0092).
 #include "cli/cli.hpp"
 #include "config/profile.hpp"
+#include "core/oom_inject.hpp"
 #include "core/system_info.hpp"
 #include "engine/optimizer.hpp"
 #include "registry/registry.hpp"
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
 
@@ -155,6 +157,147 @@ TEST(MemoryFit, UncappedLeavesSettingsUntouched) {
     EXPECT_EQ(packer::engine::effective_memory_budget(p), 0u);
     const auto cfg = packer::engine::make_optimizer_config(p, true, std::chrono::steady_clock::now());
     EXPECT_EQ(cfg.codec_memory_budget, 0u);
+}
+
+TEST(MemoryFit, CgroupLimitSetsDefaultCapAndNamesCgroupInWarning) {
+    using packer::sysinfo::parse_cgroup_memory_limit;
+    constexpr std::uint64_t kMiB = std::uint64_t{1} << 20;
+    constexpr std::uint64_t kGiB = std::uint64_t{1} << 30;
+    EXPECT_EQ(parse_cgroup_memory_limit("max\n", "", "", 16 * kGiB), 0u);
+    EXPECT_EQ(parse_cgroup_memory_limit("0\n", "", "", 16 * kGiB), 0u);
+    EXPECT_EQ(parse_cgroup_memory_limit("9223372036854771712\n", "", "", 16 * kGiB), 0u);
+    EXPECT_EQ(parse_cgroup_memory_limit("17179869184\n", "", "", 16 * kGiB), 0u); // == host phys
+    EXPECT_EQ(parse_cgroup_memory_limit("268435456\n", "", "", 16 * kGiB), 256 * kMiB);
+    EXPECT_EQ(parse_cgroup_memory_limit("", "536870912\n", "cache 0\nhierarchical_memory_limit 268435456\n",
+                                        16 * kGiB),
+              256 * kMiB);
+
+    struct ScopedCgroup {
+        explicit ScopedCgroup(std::optional<std::uint64_t> v) {
+            packer::sysinfo::set_cgroup_memory_limit_override_for_test(v);
+        }
+        ~ScopedCgroup() { packer::sysinfo::set_cgroup_memory_limit_override_for_test(std::nullopt); }
+    };
+    struct ScopedOom {
+        explicit ScopedOom(packer::testing::OomInjectHook h) {
+            packer::testing::set_oom_inject_hook(std::move(h));
+        }
+        ~ScopedOom() { packer::testing::set_oom_inject_hook({}); }
+    };
+
+    {
+        ScopedCgroup cg(4 * kGiB);
+        auto p = *packer::config::find_builtin("Maximum");
+        p.resources.max_memory_mib = 0;
+        p.resources.max_task_memory_mib = 0;
+        EXPECT_EQ(packer::engine::effective_memory_budget(p), 0u);
+    }
+
+    {
+        ScopedCgroup cg(256 * kMiB);
+        const auto lim = packer::sysinfo::process_memory_limit();
+        ASSERT_TRUE(lim.from_cgroup);
+        EXPECT_EQ(lim.bytes, 256 * kMiB);
+
+        auto p = *packer::config::find_builtin("Maximum");
+        p.resources.max_memory_mib = 0;
+        p.resources.max_task_memory_mib = 0;
+        EXPECT_EQ(packer::engine::effective_memory_budget(p), 160 * kMiB);
+        EXPECT_EQ(packer::sysinfo::format_memory_cap(0, 0), "256 MiB (cgroup)");
+        EXPECT_EQ(packer::sysinfo::format_memory_cap(200 * kMiB, 0), "200 MiB");
+
+        TempDir tmp("memfit-cgroup");
+        const stdfs::path in_dir = tmp / "in";
+        write_all(in_dir / "a.txt", make_compressible(64u << 10));
+        const stdfs::path cfg_dir = tmp / "cfg";
+        const stdfs::path arc = tmp / "out.pkra";
+        ScopedOom oom([](packer::testing::OomPoint pt, std::string_view key, std::size_t) {
+            return pt == packer::testing::OomPoint::block_encode && key == "ppmd";
+        });
+        const CliResult r = run_cli({"create", arc.string(), in_dir.string(), "--profile", "Maximum",
+                                     "--config-dir", cfg_dir.string(), "--set", "resources.max_memory_mib=0",
+                                     "--set", "codecs.ppmd.enabled=true", "--set",
+                                     "codecs.snappy.enabled=true", "--threads", "1", "--quiet"});
+        ASSERT_EQ(r.code, 1) << r.out << r.err;
+        EXPECT_NE(r.err.find("warning:"), std::string::npos) << r.err;
+        EXPECT_NE(r.err.find("256 MiB (cgroup)"), std::string::npos) << r.err;
+    }
+}
+
+TEST(MemoryFit, HundredSkipsPrintOneWarningPerMethodWhileJsonListsAll) {
+    struct ScopedOom {
+        explicit ScopedOom(packer::testing::OomInjectHook h) {
+            packer::testing::set_oom_inject_hook(std::move(h));
+        }
+        ~ScopedOom() { packer::testing::set_oom_inject_hook({}); }
+    };
+
+    TempDir tmp("memfit-100skips");
+    const stdfs::path in_dir = tmp / "in";
+    // Distinct compressible files so deduplication does not collapse them.
+    for (int i = 0; i < 110; ++i) {
+        Bytes data = make_compressible(4096);
+        const std::string tag = std::to_string(i) + "_unique_";
+        for (std::size_t j = 0; j < tag.size() && j < data.size(); ++j)
+            data[j] = static_cast<std::uint8_t>(tag[j]);
+        write_all(in_dir / ("f" + std::to_string(i) + ".txt"), data);
+    }
+    const stdfs::path cfg_dir = tmp / "cfg";
+    // Write a minimal profile with solid disabled and only ppmd + snappy enabled.
+    const stdfs::path prof = tmp / "prof.json";
+    {
+        auto p = *packer::config::find_builtin("Maximum");
+        p.name = "MemFitSkipTest";
+        p.solid.enabled = false;
+        p.solid.block_mib = 1;
+        p.deduplication.enabled = false;
+        p.dictionaries.enabled = false;
+        p.resources.max_memory_mib = 200;
+        p.resources.max_task_memory_mib = 0;
+        p.optimization.analysis_depth = 3;
+        p.optimization.max_candidates = 4;
+        p.format_rules.clear();
+        for (int i = 0; i < 110; ++i)
+            p.format_rules.push_back(
+                {"f" + std::to_string(i) + ".txt", "solid:g" + std::to_string(i), 0, {}});
+        p.codecs.clear();
+        p.transforms.clear();
+        p.codecs["snappy"].enabled = true;
+        p.codecs["ppmd"].enabled = true;
+        std::ofstream pf(prof);
+        pf << packer::config::profile_to_json(p);
+    }
+
+    ScopedOom oom([](packer::testing::OomPoint pt, std::string_view key, std::size_t) {
+        return pt == packer::testing::OomPoint::block_encode && key == "ppmd";
+    });
+
+    const stdfs::path arc_txt = tmp / "txt.pkra";
+    const CliResult rt =
+        run_cli({"create", arc_txt.string(), in_dir.string(), "--profile", prof.string(), "--config-dir",
+                 cfg_dir.string(), "--explain", "--threads", "1", "--quiet"});
+    ASSERT_EQ(rt.code, 1) << rt.out << rt.err;
+    std::size_t warn_lines = 0;
+    std::size_t pos = 0;
+    while ((pos = rt.err.find("warning:", pos)) != std::string::npos) {
+        ++warn_lines;
+        pos += 8;
+    }
+    EXPECT_EQ(warn_lines, 1u) << rt.err;
+    EXPECT_NE(rt.err.find("ppmd"), std::string::npos) << rt.err;
+    EXPECT_NE(rt.err.find("200 MiB"), std::string::npos) << rt.err;
+    EXPECT_NE(rt.err.find("110 times"), std::string::npos) << rt.err;
+    EXPECT_NE(rt.out.find("110 times"), std::string::npos) << rt.out;
+
+    const stdfs::path arc_js = tmp / "js.pkra";
+    const CliResult rj = run_cli({"create", arc_js.string(), in_dir.string(), "--profile", prof.string(),
+                                  "--config-dir", cfg_dir.string(), "--json", "--threads", "1", "--quiet"});
+    ASSERT_EQ(rj.code, 1) << rj.out << rj.err;
+    const auto j = nlohmann::json::parse(rj.out);
+    ASSERT_TRUE(j.contains("skipped_candidates"));
+    EXPECT_EQ(j["skipped_candidates"].size(), 110u);
+    ASSERT_TRUE(j.contains("issues"));
+    EXPECT_EQ(j["issues"].size(), 1u);
 }
 
 } // namespace

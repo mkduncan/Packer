@@ -664,6 +664,14 @@ std::string objective_formula(const OptimizerConfig& c) {
     return {};
 }
 
+std::string_view skipped_method_key(const SkippedCandidate& s) noexcept {
+    if (s.kind == "candidate" || s.kind == "codec") {
+        if (const std::size_t paren = s.candidate.find('('); paren != std::string::npos)
+            return std::string_view(s.candidate).substr(0, paren);
+    }
+    return s.candidate;
+}
+
 std::uint64_t effective_memory_budget(const config::Profile& p) noexcept {
     auto min_nonzero = [](std::uint64_t a, std::uint64_t b) noexcept {
         if (a == 0)
@@ -673,18 +681,26 @@ std::uint64_t effective_memory_budget(const config::Profile& p) noexcept {
         return std::min(a, b);
     };
     const std::uint64_t cfg_mem = p.resources.max_memory_mib << 20;
-    const std::uint64_t os_lim = sysinfo::process_memory_limit_bytes();
+    const sysinfo::MemoryLimit os = sysinfo::process_memory_limit();
+    const std::uint64_t os_lim = (cfg_mem == 0 && os.bytes >= (std::uint64_t{2} << 30)) ? 0 : os.bytes;
     if (cfg_mem == 0 && os_lim == 0)
         return 0;
     const std::uint64_t cfg_usable =
         cfg_mem ? (cfg_mem > (32ull << 20) ? cfg_mem - (32ull << 20) : cfg_mem / 2) : 0;
+    std::uint64_t os_usable = 0;
+    if (os_lim != 0) {
+        if (os.from_cgroup) {
+            os_usable = os_lim > (96ull << 20) ? (os_lim / 8) * 5 : os_lim / 2;
+        } else {
 #if defined(_WIN32)
-    constexpr std::uint64_t kOsOverhead = 32ull << 20;
+            constexpr std::uint64_t kOsOverhead = 32ull << 20;
 #else
-    // POSIX RLIMIT_AS covers the binary image, shared libraries, and thread stacks.
-    constexpr std::uint64_t kOsOverhead = 72ull << 20;
+            // POSIX RLIMIT_AS covers the binary image, shared libraries, and thread stacks.
+            constexpr std::uint64_t kOsOverhead = 64ull << 20;
 #endif
-    const std::uint64_t os_usable = os_lim ? (os_lim > kOsOverhead ? os_lim - kOsOverhead : os_lim / 2) : 0;
+            os_usable = os_lim > kOsOverhead ? os_lim - kOsOverhead : os_lim / 2;
+        }
+    }
     return min_nonzero(cfg_usable, os_usable);
 }
 
@@ -969,8 +985,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             if (fitted) {
                 if (*fitted != params) {
                     params = std::move(*fitted);
-                    note +=
-                        (note.empty() ? "" : "; ") + std::format("fitted to {} memory budget", size_text(cand_budget));
+                    note += (note.empty() ? "" : "; ") +
+                            std::format("fitted to {} memory budget", size_text(cand_budget));
                     r.method = prefix + describe_method(e->info, params);
                 }
             } else if (!user_chosen_codec && !allow_over_budget) {

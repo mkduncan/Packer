@@ -302,8 +302,8 @@ public:
                                           std::uint64_t max_bytes) const override {
         if (encode_memory(p, raw) <= max_bytes)
             return p;
-        const std::int64_t cur_block_mib =
-            std::clamp<std::int64_t>(static_cast<std::int64_t>((block_size(p, raw) + kMiB - 1) / kMiB), 1, 256);
+        const std::int64_t cur_block_mib = std::clamp<std::int64_t>(
+            static_cast<std::int64_t>((block_size(p, raw) + kMiB - 1) / kMiB), 1, 256);
         auto scan_b = [&](ParamValues q) -> std::optional<ParamValues> {
             for (std::int64_t bm = cur_block_mib; bm >= 1; --bm) {
                 q[1] = bm;

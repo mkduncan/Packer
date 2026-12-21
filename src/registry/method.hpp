@@ -119,8 +119,8 @@ public:
     // Parameters adjusted so encode_memory(q, raw_size) <= max_bytes (lowering
     // window, dictionary, model memory, or block size), or std::nullopt when
     // even the codec's minimum settings exceed max_bytes.
-    [[nodiscard]] virtual std::optional<ParamValues>
-    fit_memory(const ParamValues& p, std::uint64_t raw_size, std::uint64_t max_bytes) const {
+    [[nodiscard]] virtual std::optional<ParamValues> fit_memory(const ParamValues& p, std::uint64_t raw_size,
+                                                                std::uint64_t max_bytes) const {
         if (encode_memory(p, raw_size) <= max_bytes)
             return p;
         return std::nullopt;
