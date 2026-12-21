@@ -45,6 +45,12 @@ std::vector<OptimizerConfig::Candidate> dictionary_codecs(const OptimizerConfig&
         }
         if (!c.method->block->check_params(c.params))
             continue;
+        if (cfg.codec_memory_budget != 0) {
+            auto fitted = c.method->block->fit_memory(c.params, raw_size, cfg.codec_memory_budget);
+            if (!fitted)
+                continue;
+            c.params = std::move(*fitted);
+        }
         out.push_back(std::move(c));
     }
     return out;
@@ -69,6 +75,12 @@ std::vector<OptimizerConfig::Candidate> rival_codecs(const OptimizerConfig& cfg,
         }
         if (!c.method->block->check_params(c.params))
             continue;
+        if (cfg.codec_memory_budget != 0) {
+            auto fitted = c.method->block->fit_memory(c.params, raw_size, cfg.codec_memory_budget);
+            if (!fitted)
+                continue;
+            c.params = std::move(*fitted);
+        }
         if (cfg.max_decode_memory &&
             c.method->block->decode_memory(c.params, raw_size) > cfg.max_decode_memory)
             continue;
@@ -250,6 +262,38 @@ std::uint64_t dictionary_gain(ByteSpan block, ByteSpan dictionary, const Optimiz
         }
         return without > with && without != std::numeric_limits<std::uint64_t>::max() ? without - with : 0;
     };
+    auto gain_seq = [&](ByteSpan part) {
+        std::uint64_t without = std::numeric_limits<std::uint64_t>::max(), with = without;
+        for (const auto& c : codecs) {
+            const EncodedSize es = encoded_size(c, part, {});
+            if (es.oom_message)
+                record_estimate_skip(skipped, cfg, "dictionary gain estimate", es.codec, *es.oom_message);
+            without = std::min(without, es.size);
+        }
+        for (const auto& c : codecs) {
+            const EncodedSize es = encoded_size(c, part, dictionary);
+            if (es.oom_message)
+                record_estimate_skip(skipped, cfg, "dictionary gain estimate", es.codec, *es.oom_message);
+            with = std::min(with, es.size);
+        }
+        for (const auto& r : rivals) {
+            const EncodedSize es = encoded_size(r, part, {});
+            if (es.oom_message)
+                record_estimate_skip(skipped, cfg, "dictionary gain estimate", es.codec, *es.oom_message);
+            without = std::min(without, es.size);
+        }
+        return without > with && without != std::numeric_limits<std::uint64_t>::max() ? without - with : 0;
+    };
+    if (cfg.codec_memory_budget != 0) {
+        const std::uint64_t g1 = gain_seq(block.first(n1));
+        if (block.size() <= kStep)
+            return g1;
+        const std::uint64_t g2 = gain_seq(block.first(n2));
+        if (block.size() <= n2 || g2 <= g1)
+            return g2;
+        const double per_byte = static_cast<double>(g2 - g1) / static_cast<double>(n2 - kStep);
+        return g2 + static_cast<std::uint64_t>(per_byte * static_cast<double>(block.size() - n2));
+    }
     Part first = start(block.first(n1));
     std::optional<Part> second;
     if (block.size() > kStep)
@@ -301,6 +345,12 @@ DeltaEstimate delta_estimate(ByteSpan target, ByteSpan fresh, ByteSpan base, con
     if (cfg.max_dictionary)
         if (auto q = m.limit_dictionary(p, target.size(), cfg.max_dictionary))
             p = std::move(*q);
+    if (cfg.codec_memory_budget != 0) {
+        if (auto q = m.fit_memory(p, target.size(), cfg.codec_memory_budget))
+            p = std::move(*q);
+        else
+            return out;
+    }
     // Compressed size of `data` after `prefix` (none when empty).
     auto size_after = [&](ByteSpan data, ByteSpan prefix) -> std::uint64_t {
         BlockContext ctx;
@@ -308,7 +358,9 @@ DeltaEstimate delta_estimate(ByteSpan target, ByteSpan fresh, ByteSpan base, con
         if (!prefix.empty()) {
             ctx.dependencies = std::span(&prefix, 1);
             q = m.reach_dependency(p, data.size(), prefix.size());
-            if (cfg.max_dictionary && m.dictionary_size(q, data.size() + prefix.size()) > cfg.max_dictionary)
+            if ((cfg.max_dictionary && m.dictionary_size(q, data.size() + prefix.size()) > cfg.max_dictionary) ||
+                (cfg.codec_memory_budget &&
+                 m.encode_memory(q, data.size()) + prefix.size() > cfg.codec_memory_budget))
                 q = p;
         }
         try {

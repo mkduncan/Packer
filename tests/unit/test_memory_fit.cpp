@@ -1,0 +1,160 @@
+// Unit tests for proactive codec memory-cap fitting (Item 6, D-0092).
+#include "cli/cli.hpp"
+#include "config/profile.hpp"
+#include "core/system_info.hpp"
+#include "engine/optimizer.hpp"
+#include "registry/registry.hpp"
+#include "test_support.hpp"
+
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <gtest/gtest.h>
+#include <string>
+#include <vector>
+
+namespace {
+
+namespace stdfs = std::filesystem;
+using packer::Bytes;
+using packer::ByteSpan;
+using packer::ParamValues;
+using packer::Registry;
+using packer::testsupport::TempDir;
+
+struct CliResult {
+    int code = -1;
+    std::string out;
+    std::string err;
+};
+
+CliResult run_cli(const std::vector<std::string>& args) {
+    std::vector<std::string> full;
+    full.reserve(args.size() + 1);
+    full.emplace_back("packer");
+    full.insert(full.end(), args.begin(), args.end());
+    (void)std::fflush(stdout);
+    (void)std::fflush(stderr);
+    ::testing::internal::CaptureStdout();
+    ::testing::internal::CaptureStderr();
+    const int rc = packer::cli::run(full);
+    (void)std::fflush(stdout);
+    (void)std::fflush(stderr);
+    return {rc, ::testing::internal::GetCapturedStdout(), ::testing::internal::GetCapturedStderr()};
+}
+
+Bytes make_compressible(std::size_t n) {
+    static constexpr std::string_view kLine =
+        "packer_memory_fit_alpha_beta_gamma_delta_epsilon_zeta_eta_theta_0123456789abcdef\n";
+    Bytes out;
+    out.reserve(n + kLine.size());
+    while (out.size() < n)
+        out.insert(out.end(), kLine.begin(), kLine.end());
+    out.resize(n);
+    return out;
+}
+
+Bytes read_all(const stdfs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return Bytes(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+void write_all(const stdfs::path& p, const Bytes& data) {
+    stdfs::create_directories(p.parent_path());
+    std::ofstream out(p, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+}
+
+TEST(MemoryFit, EveryAdjustableCodecFitsAndRoundTrips) {
+    struct Case {
+        const char* key;
+        std::vector<std::pair<std::string_view, std::int64_t>> overrides;
+        std::uint64_t raw_size;
+        std::uint64_t max_bytes;
+    };
+    const std::vector<Case> cases = {
+        {"zstd", {{"level", 22}, {"window_log", 27}, {"long", 1}}, 256u << 10, 64u << 20},
+        {"brotli", {{"quality", 11}, {"lgwin", 26}}, 256u << 10, 64u << 20},
+        {"lzma2", {{"preset", 9}, {"extreme", 1}, {"dict_log", 26}}, 256u << 10, 64u << 20},
+        {"lzma", {{"preset", 9}, {"extreme", 1}, {"dict_log", 26}}, 256u << 10, 64u << 20},
+        {"ppmd", {{"order", 8}, {"memory_mib", 64}}, 256u << 10, 16u << 20},
+        {"bsc", {{"lzp_hash", 20}}, 256u << 10, 8u << 20},
+        {"kanzi", {{"level", 9}, {"block_mib", 32}}, 256u << 10, 48u << 20},
+        {"zpaq", {{"level", 5}}, 128u << 10, 128u << 20},
+        {"bzip2", {{"block_size", 9}}, 256u << 10, 2u << 20},
+    };
+    const auto& reg = Registry::instance();
+    for (const auto& tc : cases) {
+        const auto* entry = reg.find(tc.key);
+        ASSERT_NE(entry, nullptr) << tc.key;
+        ASSERT_NE(entry->block, nullptr) << tc.key;
+        ParamValues p = packer::default_params(entry->info);
+        for (const auto& [k, v] : tc.overrides) {
+            const auto idx = packer::param_index(entry->info, k);
+            ASSERT_TRUE(idx.has_value()) << tc.key << "." << k;
+            p[*idx] = v;
+        }
+        const auto fitted = entry->block->fit_memory(p, tc.raw_size, tc.max_bytes);
+        ASSERT_TRUE(fitted.has_value()) << tc.key << " could not fit " << tc.max_bytes << " B";
+        EXPECT_TRUE(entry->block->check_params(*fitted).has_value()) << tc.key;
+        EXPECT_LE(entry->block->encode_memory(*fitted, tc.raw_size), tc.max_bytes) << tc.key;
+
+        const Bytes in = make_compressible(static_cast<std::size_t>(tc.raw_size));
+        packer::BlockContext ctx;
+        const auto enc = entry->block->encode(in, *fitted, ctx);
+        ASSERT_TRUE(enc.has_value()) << tc.key << ": " << enc.error().message;
+        Bytes back(in.size());
+        const auto dec = entry->block->decode(*enc, back, *fitted, ctx);
+        ASSERT_TRUE(dec.has_value()) << tc.key << ": " << dec.error().message;
+        EXPECT_EQ(back, in) << tc.key;
+    }
+}
+
+TEST(MemoryFit, CappedCreateIsDeterministicAcrossThreadCounts) {
+    TempDir tmp("memfit-det");
+    const stdfs::path in_dir = tmp / "in";
+    const Bytes text_a = make_compressible(2u << 20);
+    Bytes bin_b(2u << 20);
+    for (std::size_t i = 0; i < bin_b.size(); ++i)
+        bin_b[i] = static_cast<std::uint8_t>((i * 131u + (i >> 8) * 17u) & 0xFFu);
+    write_all(in_dir / "notes.txt", text_a);
+    write_all(in_dir / "data.bin", bin_b);
+
+    const stdfs::path cfg_dir = tmp / "cfg";
+    const stdfs::path arc1 = tmp / "t1.pkra";
+    const stdfs::path arc4 = tmp / "t4.pkra";
+
+    const CliResult r1 = run_cli({"create", arc1.string(), in_dir.string(), "--profile", "Maximum",
+                                  "--config-dir", cfg_dir.string(), "--set", "resources.max_memory_mib=200",
+                                  "--deterministic", "--threads", "1", "--quiet"});
+    ASSERT_EQ(r1.code, 0) << r1.out << r1.err;
+    EXPECT_EQ(r1.err.find("warning:"), std::string::npos) << r1.err;
+
+    const CliResult r4 = run_cli({"create", arc4.string(), in_dir.string(), "--profile", "Maximum",
+                                  "--config-dir", cfg_dir.string(), "--set", "resources.max_memory_mib=200",
+                                  "--deterministic", "--threads", "4", "--quiet"});
+    ASSERT_EQ(r4.code, 0) << r4.out << r4.err;
+    EXPECT_EQ(r4.err.find("warning:"), std::string::npos) << r4.err;
+
+    EXPECT_EQ(read_all(arc1), read_all(arc4));
+
+    const stdfs::path ex_dir = tmp / "ex";
+    const CliResult xr = run_cli({"extract", arc4.string(), "--output", ex_dir.string(), "--quiet"});
+    ASSERT_EQ(xr.code, 0) << xr.out << xr.err;
+    EXPECT_EQ(read_all(ex_dir / "in/notes.txt"), text_a);
+    EXPECT_EQ(read_all(ex_dir / "in/data.bin"), bin_b);
+}
+
+TEST(MemoryFit, UncappedLeavesSettingsUntouched) {
+    auto p = *packer::config::find_builtin("Maximum");
+    p.resources.max_memory_mib = 0;
+    p.resources.max_task_memory_mib = 0;
+    if (packer::sysinfo::process_memory_limit_bytes() != 0)
+        GTEST_SKIP() << "process already runs under an OS memory limit";
+    EXPECT_EQ(packer::engine::effective_memory_budget(p), 0u);
+    const auto cfg = packer::engine::make_optimizer_config(p, true, std::chrono::steady_clock::now());
+    EXPECT_EQ(cfg.codec_memory_budget, 0u);
+}
+
+} // namespace

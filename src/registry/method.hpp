@@ -116,6 +116,15 @@ public:
             return p;
         return std::nullopt;
     }
+    // Parameters adjusted so encode_memory(q, raw_size) <= max_bytes (lowering
+    // window, dictionary, model memory, or block size), or std::nullopt when
+    // even the codec's minimum settings exceed max_bytes.
+    [[nodiscard]] virtual std::optional<ParamValues>
+    fit_memory(const ParamValues& p, std::uint64_t raw_size, std::uint64_t max_bytes) const {
+        if (encode_memory(p, raw_size) <= max_bytes)
+            return p;
+        return std::nullopt;
+    }
     // Parameters whose match window spans a `dependency_size`-byte raw
     // dictionary followed by the input (delta coding, D-0036); unchanged
     // when it already does or the codec has no such parameter.

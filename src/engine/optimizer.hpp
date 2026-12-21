@@ -155,8 +155,9 @@ struct OptimizerConfig {
     std::uint32_t candidate_deadline_ms = 0;
     std::uint64_t max_decode_memory = 0; // bytes; 0 = unlimited
     std::uint64_t max_dictionary = 0;    // bytes; 0 = codec settings
-    std::uint64_t max_memory = 0;        // bytes; 0 = automatic (2 GiB)
-    std::uint64_t max_task_memory = 0;   // bytes; 0 = automatic
+    std::uint64_t max_memory = 0;          // bytes; 0 = automatic (2 GiB)
+    std::uint64_t max_task_memory = 0;     // bytes; 0 = automatic
+    std::uint64_t codec_memory_budget = 0; // deterministic per-block encoder fitting cap; 0 = uncapped
     std::optional<double> target_ratio;
     // Shared dictionaries (profile `dictionaries`; D-0035).
     bool dictionaries = false;
@@ -173,6 +174,11 @@ struct OptimizerConfig {
 };
 
 bool soft_deadline_passed(const OptimizerConfig& cfg);
+
+// Deterministic usable heap budget for `p`, taking the smaller of the
+// configured `resources.max_memory_mib` and any OS process memory limit
+// minus runtime overhead. Returns 0 when neither limit is set.
+std::uint64_t effective_memory_budget(const config::Profile& p) noexcept;
 
 // `start` is the job start; the soft deadline keeps 20% of the time budget
 // for in-flight blocks, the index, and verification.

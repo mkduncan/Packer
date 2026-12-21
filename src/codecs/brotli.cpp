@@ -264,6 +264,39 @@ public:
         return q;
     }
 
+    std::optional<ParamValues> fit_memory(const ParamValues& p, std::uint64_t raw_size,
+                                          std::uint64_t max_bytes) const override {
+        if (encode_memory(p, raw_size) <= max_bytes)
+            return p;
+        const std::int64_t cur_w = effective_window(p);
+        auto scan_w = [&](ParamValues q, std::int64_t lo) -> std::optional<ParamValues> {
+            for (std::int64_t w = cur_w; w >= lo; --w) {
+                q[p_lgwin] = w;
+                if (encode_memory(q, raw_size) <= max_bytes)
+                    return q;
+            }
+            return std::nullopt;
+        };
+        const std::int64_t orig_lo = p[p_quality] <= 1 ? 18 : BROTLI_MIN_WINDOW_BITS;
+        if (auto q = scan_w(p, std::max<std::int64_t>(20, orig_lo)))
+            return q;
+        if (p[p_quality] > 9) {
+            ParamValues q = p;
+            q[p_quality] = 9;
+            if (auto r = scan_w(q, 18))
+                return r;
+        }
+        if (p[p_quality] > 4) {
+            ParamValues q = p;
+            q[p_quality] = 4;
+            if (auto r = scan_w(q, BROTLI_MIN_WINDOW_BITS))
+                return r;
+        }
+        if (auto q = scan_w(p, orig_lo))
+            return q;
+        return std::nullopt;
+    }
+
     ParamValues reach_dependency(const ParamValues& p, std::uint64_t raw_size,
                                  std::uint64_t dep_size) const override {
         ParamValues q = p;

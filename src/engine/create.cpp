@@ -1694,14 +1694,22 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(o.output, wo));
 
     const unsigned threads = effective_threads(o.profile, o.threads);
-    const std::size_t block_size = o.profile.solid.enabled
-                                       ? static_cast<std::size_t>(o.profile.solid.block_mib) << 20
-                                       : (std::size_t{1} << 20);
+    const std::uint64_t capped_budget = effective_memory_budget(o.profile);
+    std::size_t block_size = o.profile.solid.enabled
+                                 ? static_cast<std::size_t>(o.profile.solid.block_mib) << 20
+                                 : (std::size_t{1} << 20);
     // Memory budget partition: reserve shares for the chunk digest index and
     // similarity bases first so total tracked state stays within `budget`, then
     // cap open solid lanes and give the remainder to in-flight encoders.
-    const std::uint64_t budget = o.profile.resources.max_memory_mib ? o.profile.resources.max_memory_mib << 20
-                                                                    : std::uint64_t{2} << 30;
+    const std::uint64_t budget =
+        capped_budget ? capped_budget
+                      : (o.profile.resources.max_memory_mib ? o.profile.resources.max_memory_mib << 20
+                                                            : std::uint64_t{2} << 30);
+    if (capped_budget && o.profile.solid.enabled) {
+        const std::uint64_t fit_block =
+            std::max<std::uint64_t>(std::uint64_t{1} << 20, (budget / 20) & ~(std::uint64_t{1u << 20} - 1));
+        block_size = std::min(block_size, static_cast<std::size_t>(fit_block));
+    }
     const std::uint64_t temp_limit = o.profile.resources.max_temp_storage_mib << 20;
     pr.temp_limit = temp_limit;
     DedupSettings dedup = dedup_settings(o.profile);
@@ -1711,10 +1719,19 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     const std::uint64_t similar_budget = dedup.similarity ? budget / 8 : 0;
     const std::uint64_t block_budget =
         budget > dedup_budget + similar_budget ? budget - dedup_budget - similar_budget : 0;
-    const std::uint64_t open_cap = std::max<std::uint64_t>(std::uint64_t{block_size} * 2, 256ull << 20);
     const std::uint64_t open_budget =
-        std::max<std::uint64_t>(block_size, std::min(block_budget / 3, open_cap));
+        capped_budget ? std::max<std::uint64_t>(block_size,
+                                                std::min(block_budget / 4,
+                                                         std::max<std::uint64_t>(std::uint64_t{block_size} * 2,
+                                                                                 block_budget / 4)))
+                      : std::max<std::uint64_t>(
+                            block_size,
+                            std::min(block_budget / 3,
+                                     std::max<std::uint64_t>(std::uint64_t{block_size} * 2, 256ull << 20)));
     const std::uint64_t inflight_budget = block_budget > open_budget ? block_budget - open_budget : 0;
+    if (capped_budget)
+        cfg.codec_memory_budget =
+            cfg.max_task_memory ? std::min(inflight_budget, cfg.max_task_memory) : inflight_budget;
     Builder b(w, cfg, block_size, threads, inflight_budget, open_budget, temp_limit, dedup,
               static_cast<std::size_t>(dedup_budget / 128), pr, stop);
     SharedStreams shared(dedup, pr);
@@ -1775,7 +1792,9 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
             vo.threads = threads;
             if (o.encryption)
                 vo.password = [&o] { return archive::SecretBytes::copy(o.encryption->password); };
-            if (o.profile.resources.max_memory_mib)
+            if (capped_budget)
+                vo.decode_ahead_bytes = std::min(vo.decode_ahead_bytes, inflight_budget);
+            else if (o.profile.resources.max_memory_mib)
                 vo.decode_ahead_bytes =
                     std::min(vo.decode_ahead_bytes, std::uint64_t{o.profile.resources.max_memory_mib} << 20);
             auto vr = verify_archive(temp_path, vo, vp, external_stop);

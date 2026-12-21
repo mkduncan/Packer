@@ -256,10 +256,18 @@ If a candidate codec sample fails for a reason other than memory, Packer warns
 with the codec error, records it in the block decision, falls back to another
 candidate (or stores the block uncompressed), and exits 1.
 
-Packer never stores data it has not verified. An archive written under a tight
-memory cap can be about twice its uncapped size (because memory-heavy codecs
-and trials are skipped or stored uncompressed). `packer analyze` estimates size
-and time before you commit to a long job.
+Packer never stores data it has not verified. When a configured
+`resources.max_memory_mib` limit, an OS process memory cap, or a Linux
+container cgroup limit (`memory.max` / `memory.limit_in_bytes`) is active,
+Packer automatically scales down solid block size and each codec's window,
+dictionary, model memory, or block size to fit before running candidates, so
+archives stay close to their uncapped size; in a container, the cgroup limit
+becomes the default cap and any memory warning names it (`(cgroup)`). When many
+blocks skip the same method, warnings and `--explain` (above 20 entries) print
+one line per skipped method with a count and the first block, while `--json`
+`skipped_candidates` lists every skip. If memory still runs out, the fallback
+rules above apply. `packer analyze` estimates size and time before you commit
+to a long job.
 
 ## 8. When something goes wrong
 
