@@ -705,6 +705,23 @@ std::uint64_t effective_memory_budget(const config::Profile& p) noexcept {
     return min_nonzero(cfg_usable, os_usable);
 }
 
+namespace {
+
+void clamp_small_block_params(std::string_view key, ParamValues& params, std::uint64_t raw_size) {
+    if (key == "zstd" && params.size() >= 2 && params[1] >= 18 && raw_size <= (256u << 10)) {
+        params[1] = 0;
+    } else if (key == "brotli" && params.size() >= 2 && params[1] > 22) {
+        const std::int64_t fit =
+            raw_size <= (1ull << 22) ? 22 : static_cast<std::int64_t>(std::bit_width(raw_size - 1));
+        if (fit < params[1])
+            params[1] = fit;
+    } else if (key == "ppmd" && params.size() >= 2 && params[1] > 16 && raw_size <= (4u << 20)) {
+        params[1] = 16;
+    }
+}
+
+} // namespace
+
 std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const BlockHint& hint,
                                            std::uint64_t raw_size) {
     if (hint.force_store || raw_size == 0)
@@ -719,23 +736,15 @@ std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const Blo
         cands = cfg.candidates;
     }
     std::uint64_t worst = raw_size * 2;
+    bool any_admitted = false;
+    bool has_fallback = false;
+    std::uint64_t lightest_fallback = 0;
     for (const auto& c : cands) {
         if (!c.method || !c.method->block)
             continue;
         const BlockMethod& m = *c.method->block;
         ParamValues params = c.params;
-        if (c.method->info.key == "zstd" && params.size() >= 2 && params[1] >= 18 &&
-            raw_size <= (256u << 10)) {
-            params[1] = 0;
-        } else if (c.method->info.key == "brotli" && params.size() >= 2 && params[1] > 22) {
-            const std::int64_t fit =
-                raw_size <= (1ull << 22) ? 22 : static_cast<std::int64_t>(std::bit_width(raw_size - 1));
-            if (fit < params[1])
-                params[1] = fit;
-        } else if (c.method->info.key == "ppmd" && params.size() >= 2 && params[1] > 16 &&
-                   raw_size <= (4u << 20)) {
-            params[1] = 16;
-        }
+        clamp_small_block_params(c.method->info.key, params, raw_size);
         if (cfg.max_dictionary) {
             auto q = m.limit_dictionary(params, raw_size, cfg.max_dictionary);
             if (!q)
@@ -747,14 +756,24 @@ std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const Blo
         if (cfg.codec_memory_budget != 0) {
             auto fitted = m.fit_memory(params, raw_size, cfg.codec_memory_budget);
             if (!fitted) {
-                if (cands.size() > 1)
+                if (cands.size() > 1) {
+                    if (!cfg.max_decode_memory ||
+                        m.decode_memory(params, raw_size) <= cfg.max_decode_memory) {
+                        const std::uint64_t fb = m.encode_memory(params, raw_size);
+                        if (!has_fallback || fb < lightest_fallback) {
+                            has_fallback = true;
+                            lightest_fallback = fb;
+                        }
+                    }
                     continue;
+                }
             } else {
                 params = std::move(*fitted);
             }
         }
         if (cfg.max_decode_memory && m.decode_memory(params, raw_size) > cfg.max_decode_memory)
             continue;
+        any_admitted = true;
         std::uint64_t enc = m.encode_memory(params, raw_size);
         if (hint.dictionary && c.method->info.raw_dictionary) {
             const std::uint64_t dep_size = hint.dictionary->content->size();
@@ -771,6 +790,8 @@ std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const Blo
         }
         worst = std::max(worst, enc);
     }
+    if (!any_admitted && has_fallback)
+        worst = std::max(worst, lightest_fallback);
     return worst;
 }
 
@@ -935,17 +956,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                      const FilterChoice* filter = nullptr,
                      bool allow_over_budget = false) -> std::optional<Trial> {
         const BlockMethod& m = *e->block;
-        if (e->info.key == "zstd" && params.size() >= 2 && params[1] >= 18 && raw.size() <= (256u << 10)) {
-            params[1] = 0;
-        } else if (e->info.key == "brotli" && params.size() >= 2 && params[1] > 22) {
-            const std::int64_t fit =
-                raw.size() <= (1ull << 22) ? 22 : static_cast<std::int64_t>(std::bit_width(raw.size() - 1));
-            if (fit < params[1])
-                params[1] = fit;
-        } else if (e->info.key == "ppmd" && params.size() >= 2 && params[1] > 16 &&
-                   raw.size() <= (4u << 20)) {
-            params[1] = 16;
-        }
+        clamp_small_block_params(e->info.key, params, raw.size());
         CandidateResult r;
         const std::string prefix =
             filter ? describe_method(filter->method->info, filter->params) + " + " : "";
@@ -1103,6 +1114,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 continue;
             const BlockMethod& m = *c.method->block;
             ParamValues params = c.params;
+            clamp_small_block_params(c.method->info.key, params, raw.size());
             if (cfg.max_dictionary) {
                 auto q = m.limit_dictionary(params, raw.size(), cfg.max_dictionary);
                 if (!q)

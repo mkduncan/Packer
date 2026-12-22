@@ -3,6 +3,8 @@
 #include "config/profile.hpp"
 #include "core/oom_inject.hpp"
 #include "core/system_info.hpp"
+#include "engine/create.hpp"
+#include "engine/extract.hpp"
 #include "engine/optimizer.hpp"
 #include "registry/registry.hpp"
 #include "test_support.hpp"
@@ -321,6 +323,171 @@ TEST(MemoryFit, HundredSkipsPrintOneWarningPerMethodWhileJsonListsAll) {
     EXPECT_EQ(j["skipped_candidates"].size(), 110u);
     ASSERT_TRUE(j.contains("issues"));
     EXPECT_EQ(j["issues"].size(), 1u);
+}
+
+TEST(MemoryFit, OverBudgetFallbackReservesActualMemory) {
+    using packer::engine::BlockHint;
+    using packer::engine::OptimizerConfig;
+    const auto& reg = Registry::instance();
+    auto make_cand = [&](std::string_view key,
+                         const std::vector<std::pair<std::string_view, std::int64_t>>& overrides) {
+        const auto* entry = reg.find(key);
+        EXPECT_NE(entry, nullptr) << key;
+        EXPECT_NE(entry->block, nullptr) << key;
+        ParamValues p = packer::default_params(entry->info);
+        for (const auto& [k, v] : overrides) {
+            const auto idx = packer::param_index(entry->info, k);
+            EXPECT_TRUE(idx.has_value()) << key << "." << k;
+            p[*idx] = v;
+        }
+        return OptimizerConfig::Candidate{entry, std::move(p)};
+    };
+
+    constexpr std::uint64_t kMiB = std::uint64_t{1} << 20;
+    constexpr std::uint64_t kBlock = 1u * kMiB;
+    const BlockHint hint;
+
+    // 1. Reviewer's exact scenario: kanzi(level=9) + zpaq(level=5) on 1 MiB with 16 MiB cap.
+    {
+        auto kanzi = make_cand("kanzi", {{"level", 9}});
+        auto zpaq = make_cand("zpaq", {{"level", 5}});
+        ASSERT_FALSE(kanzi.method->block->fit_memory(kanzi.params, kBlock, 16u * kMiB).has_value());
+        ASSERT_FALSE(zpaq.method->block->fit_memory(zpaq.params, kBlock, 16u * kMiB).has_value());
+        const std::uint64_t kanzi_mem = kanzi.method->block->encode_memory(kanzi.params, kBlock);
+        const std::uint64_t zpaq_mem = zpaq.method->block->encode_memory(zpaq.params, kBlock);
+        const std::uint64_t expected = std::min(kanzi_mem, zpaq_mem);
+        ASSERT_GT(expected, 16u * kMiB);
+
+        OptimizerConfig cfg;
+        cfg.codec_memory_budget = 16u * kMiB;
+        cfg.candidates = {kanzi, zpaq};
+        EXPECT_EQ(packer::engine::estimate_block_encode_memory(cfg, hint, kBlock), expected);
+    }
+
+    // 2. Fast two-codec scenario: bsc default + brotli(quality=9, lgwin=22) on 1 MiB with 6 MiB cap.
+    {
+        auto bsc = make_cand("bsc", {});
+        auto brotli = make_cand("brotli", {{"quality", 9}, {"lgwin", 22}});
+        ASSERT_FALSE(bsc.method->block->fit_memory(bsc.params, kBlock, 6u * kMiB).has_value());
+        ASSERT_FALSE(brotli.method->block->fit_memory(brotli.params, kBlock, 6u * kMiB).has_value());
+        const std::uint64_t bsc_mem = bsc.method->block->encode_memory(bsc.params, kBlock);
+        const std::uint64_t brotli_mem = brotli.method->block->encode_memory(brotli.params, kBlock);
+        const std::uint64_t expected = std::min(bsc_mem, brotli_mem);
+        ASSERT_GT(expected, 6u * kMiB);
+
+        OptimizerConfig cfg;
+        cfg.codec_memory_budget = 6u * kMiB;
+        cfg.candidates = {bsc, brotli};
+        EXPECT_EQ(packer::engine::estimate_block_encode_memory(cfg, hint, kBlock), expected);
+    }
+
+    // 3. Mixed max_decode_memory edge case: ppmd(memory_mib=4) fits codec_memory_budget (8 MiB)
+    //    only to be rejected by max_decode_memory (5,500,000 B); brotli(quality=4, lgwin=10) fails
+    //    fit_memory at 8 MiB (needs 10 MiB) but passes max_decode_memory (5,244,416 B).
+    {
+        constexpr std::uint64_t kDecCap = 5'500'000u;
+        auto ppmd = make_cand("ppmd", {{"order", 6}, {"memory_mib", 4}});
+        auto brotli = make_cand("brotli", {{"quality", 4}, {"lgwin", 10}});
+        const auto pfit = ppmd.method->block->fit_memory(ppmd.params, kBlock, 8u * kMiB);
+        ASSERT_TRUE(pfit.has_value());
+        ASSERT_GT(ppmd.method->block->decode_memory(*pfit, kBlock), kDecCap);
+        ASSERT_FALSE(brotli.method->block->fit_memory(brotli.params, kBlock, 8u * kMiB).has_value());
+        const std::uint64_t brotli_enc = brotli.method->block->encode_memory(brotli.params, kBlock);
+        ASSERT_LE(brotli.method->block->decode_memory(brotli.params, kBlock), kDecCap);
+        ASSERT_GT(brotli_enc, 8u * kMiB);
+
+        OptimizerConfig cfg;
+        cfg.codec_memory_budget = 8u * kMiB;
+        cfg.max_decode_memory = kDecCap;
+        cfg.candidates = {ppmd, brotli};
+        EXPECT_EQ(packer::engine::estimate_block_encode_memory(cfg, hint, kBlock), brotli_enc);
+    }
+
+    // 4. Non-fallback negative case: when zstd fits 16 MiB and zpaq(level=5) does not,
+    //    the dropped zpaq candidate must NOT inflate the reservation.
+    {
+        auto zstd = make_cand("zstd", {{"level", 3}});
+        auto zpaq = make_cand("zpaq", {{"level", 5}});
+        ASSERT_TRUE(zstd.method->block->fit_memory(zstd.params, kBlock, 16u * kMiB).has_value());
+        ASSERT_FALSE(zpaq.method->block->fit_memory(zpaq.params, kBlock, 16u * kMiB).has_value());
+
+        OptimizerConfig cfg;
+        cfg.codec_memory_budget = 16u * kMiB;
+        cfg.candidates = {zstd, zpaq};
+        EXPECT_LE(packer::engine::estimate_block_encode_memory(cfg, hint, kBlock), 16u * kMiB);
+    }
+
+    // 5. End-to-end create_archive + extract_archive with 4 x 1 MiB files, kanzi(1) + zpaq(1) only,
+    //    max_memory_mib=64, max_task_memory_mib=16, threads=4.
+    {
+        TempDir tmp("memfit-fallback");
+        const stdfs::path in_dir = tmp / "in";
+        std::vector<Bytes> originals;
+        for (int i = 0; i < 4; ++i) {
+            Bytes data = make_compressible(static_cast<std::size_t>(kBlock));
+            const std::string tag = "fallback_file_" + std::to_string(i) + "_";
+            for (std::size_t j = 0; j < tag.size() && j < data.size(); ++j)
+                data[j] = static_cast<std::uint8_t>(tag[j]);
+            write_all(in_dir / ("f" + std::to_string(i) + ".txt"), data);
+            originals.push_back(std::move(data));
+        }
+
+        auto p = *packer::config::find_builtin("Maximum");
+        p.name = "MemFitFallbackTest";
+        p.solid.enabled = false;
+        p.solid.block_mib = 1;
+        p.deduplication.enabled = false;
+        p.dictionaries.enabled = false;
+        p.resources.max_memory_mib = 64;
+        p.resources.max_task_memory_mib = 16;
+        p.resources.max_threads = 4;
+        p.optimization.analysis_depth = 1;
+        p.optimization.max_candidates = 4;
+        p.format_rules.clear();
+        p.codecs.clear();
+        p.transforms.clear();
+        p.codecs["kanzi"].enabled = true;
+        p.codecs["kanzi"].params["level"] = 1;
+        p.codecs["kanzi"].params["block_mib"] = 1;
+        p.codecs["zpaq"].enabled = true;
+        p.codecs["zpaq"].params["level"] = 1;
+
+        const std::uint64_t cap = packer::engine::effective_memory_budget(p);
+        const std::uint64_t open_b = std::max<std::uint64_t>(kBlock, cap / 4);
+        const std::uint64_t inflight_b = cap > open_b ? cap - open_b : 0;
+        auto cfg = packer::engine::make_optimizer_config(p, true, std::chrono::steady_clock::now());
+        cfg.codec_memory_budget = std::min(inflight_b, cfg.max_task_memory);
+        const std::uint64_t est = packer::engine::estimate_block_encode_memory(cfg, hint, kBlock);
+        EXPECT_GT(est, inflight_b / 2) << "est=" << est << " inflight_b=" << inflight_b << " cap=" << cap;
+
+        const stdfs::path arc = tmp / "fallback.pkra";
+        packer::engine::CreateOptions co;
+        co.inputs = {in_dir};
+        co.output = arc;
+        co.profile = p;
+        co.threads = 4;
+        packer::engine::Progress cpr;
+        const auto cr = packer::engine::create_archive(co, cpr);
+        ASSERT_TRUE(cr.has_value()) << cr.error().message;
+        ASSERT_EQ(cr->decisions.size(), 4u);
+        for (const auto& d : cr->decisions) {
+            bool saw_fallback = false;
+            for (const auto& c : d.candidates)
+                if (c.note.find("lightest fallback candidate") != std::string::npos)
+                    saw_fallback = true;
+            EXPECT_TRUE(saw_fallback) << "block missing 'lightest fallback candidate'";
+        }
+
+        const stdfs::path ex_dir = tmp / "ex";
+        packer::engine::ExtractOptions eo;
+        eo.archive = arc;
+        eo.destination = ex_dir;
+        packer::engine::Progress epr;
+        const auto er = packer::engine::extract_archive(eo, epr);
+        ASSERT_TRUE(er.has_value()) << er.error().message;
+        for (int i = 0; i < 4; ++i)
+            EXPECT_EQ(read_all(ex_dir / "in" / ("f" + std::to_string(i) + ".txt")), originals[i]);
+    }
 }
 
 } // namespace

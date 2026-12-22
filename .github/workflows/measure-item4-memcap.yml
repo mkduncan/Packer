@@ -1,0 +1,173 @@
+# Temporary never-merged measurement workflow for Item 1 / Item 4 (PR #45).
+# Deleted in the final commit on PR #45 after archiving its reports in docs/reports/.
+name: measure-item4-memcap
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: measure-item4-memcap-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  measure-linux-clang:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libstdc++-14-dev
+      - name: Self-test measurement harness
+        run: python3 scripts/measure-item4-memcap.py --self-test
+      - name: Download and verify v0.2.5 Linux CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/v025
+          gh release download v0.2.5 --repo mkduncan/Packer \
+            --pattern packer-0.2.5-linux-x64.tar.gz \
+            --pattern SHA256SUMS.txt \
+            --dir /tmp/v025
+          cd /tmp/v025
+          grep '  packer-0.2.5-linux-x64.tar.gz$' SHA256SUMS.txt | sha256sum -c -
+          tar -xzf packer-0.2.5-linux-x64.tar.gz
+          V025_BIN="$(find /tmp/v025 -type f -name packer -executable | head -n 1)"
+          test -n "$V025_BIN"
+          echo "V025_BIN=$V025_BIN" >> "$GITHUB_ENV"
+          "$V025_BIN" --version
+      - name: Configure and build (linux-clang, no GUI)
+        run: |
+          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=OFF
+          cmake --build --preset linux-clang --target packer_cli packer_testtool packer_unit_tests -j 4
+      - name: Run fallback revert proof, 50x memory_cap.cmake, 50932190025 repeat, and 256 MiB container
+        run: |
+          python3 scripts/measure-item4-memcap.py \
+            --preset linux-clang \
+            --v025-packer "$V025_BIN" \
+            --check-fallback-revert \
+            --memcap-cmake-runs 50 \
+            --run-50932190025 \
+            --docker-container \
+            --out item4-memcap-linux-clang.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item4-memcap-linux-clang
+          path: item4-memcap-linux-clang.txt
+          retention-days: 7
+
+  measure-linux-static-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .bench-cache
+          key: bench-ext-memcap-${{ hashFiles('scripts/bench-corpora.json') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 gcc-14
+      - name: Self-test measurement harness
+        run: python3 scripts/measure-item4-memcap.py --self-test
+      - name: Download and verify v0.2.5 Linux CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/v025
+          gh release download v0.2.5 --repo mkduncan/Packer \
+            --pattern packer-0.2.5-linux-x64.tar.gz \
+            --pattern SHA256SUMS.txt \
+            --dir /tmp/v025
+          cd /tmp/v025
+          grep '  packer-0.2.5-linux-x64.tar.gz$' SHA256SUMS.txt | sha256sum -c -
+          tar -xzf packer-0.2.5-linux-x64.tar.gz
+          V025_BIN="$(find /tmp/v025 -type f -name packer -executable | head -n 1)"
+          test -n "$V025_BIN"
+          echo "V025_BIN=$V025_BIN" >> "$GITHUB_ENV"
+          "$V025_BIN" --version
+      - name: Configure and build (linux-static-core)
+        run: |
+          cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
+          cmake --build --preset linux-static-core --target packer_cli packer_testtool packer_unit_tests -j 4
+      - name: Materialize silesia and mixed corpora
+        run: |
+          python3 scripts/bench-corpus.py --out /tmp/corpora \
+            --external-manifest scripts/bench-corpora.json --cache .bench-cache \
+            --deps-cache .deps/dl --only silesia mixed
+      - name: Run 50x memory_cap.cmake and silesia/mixed in 512 MiB and 1 GiB containers
+        run: |
+          python3 scripts/measure-item4-memcap.py \
+            --preset linux-static-core \
+            --v025-packer "$V025_BIN" \
+            --memcap-cmake-runs 50 \
+            --docker-corpora-dir /tmp/corpora \
+            --out item4-memcap-linux-static-core.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item4-memcap-linux-static-core
+          path: item4-memcap-linux-static-core.txt
+          retention-days: 7
+
+  measure-windows:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Self-test measurement harness
+        run: python scripts/measure-item4-memcap.py --self-test
+      - name: Download and verify v0.2.5 Windows CLI
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "v025"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          gh release download v0.2.5 --repo mkduncan/Packer `
+            --pattern packer-0.2.5-windows-x64.zip `
+            --pattern SHA256SUMS.txt `
+            --dir $dir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $line = Get-Content (Join-Path $dir "SHA256SUMS.txt") | Where-Object { $_ -match '\s+packer-0\.2\.5-windows-x64\.zip$' } | Select-Object -First 1
+          if (-not $line) { throw "packer-0.2.5-windows-x64.zip not found in SHA256SUMS.txt" }
+          $expected = ($line -split '\s+')[0].ToUpperInvariant()
+          $actual = (Get-FileHash (Join-Path $dir "packer-0.2.5-windows-x64.zip") -Algorithm SHA256).Hash.ToUpperInvariant()
+          if ($expected -ne $actual) { throw "SHA-256 mismatch: expected $expected got $actual" }
+          Expand-Archive -Path (Join-Path $dir "packer-0.2.5-windows-x64.zip") -DestinationPath $dir -Force
+          $bin = Get-ChildItem -Path $dir -Recurse -File -Filter "packer.exe" | Select-Object -First 1
+          if (-not $bin) { throw "packer.exe not found in extracted zip" }
+          "V025_BIN=$($bin.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          & $bin.FullName --version
+      - name: Configure and build (win-release, no GUI)
+        shell: pwsh
+        run: |
+          & cmd /c "scripts\msvc-env.cmd cmake --preset win-release -DPACKER_BUILD_GUI=OFF"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_cli packer_testtool packer_unit_tests -j 4"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run fallback revert proof, 50x memory_cap.cmake, and 50932190025 repeat
+        shell: pwsh
+        run: |
+          & cmd /c "scripts\msvc-env.cmd python scripts/measure-item4-memcap.py --preset win-release --v025-packer `"$env:V025_BIN`" --check-fallback-revert --memcap-cmake-runs 50 --run-50932190025 --out item4-memcap-windows.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item4-memcap-windows
+          path: item4-memcap-windows.txt
+          retention-days: 7
