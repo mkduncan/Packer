@@ -6,7 +6,13 @@ the archive format is versioned independently (docs/format/).
 ## [Unreleased]
 
 ### Changed behaviour
+- **Proactive memory-cap fitting (`D-0092`):** when `resources.max_memory_mib`, an OS process memory cap (`JobObject` / `RLIMIT_AS`), or a container cgroup limit is active, Packer scales down solid block size and each codec's window, dictionary, model memory, or block size before running candidates, drains in-flight blocks before capped dictionary/delta probes, and runs dictionary training and gain estimates sequentially so archives stay close to uncapped size (50/50 exit `0`, median `1.000x` Linux / `0.994x` Windows vs `v0.2.5` `1.740x` / `2.134x` in never-merged PR #42 run `50932190025`). Uncapped creation is byte-identical to `v0.2.5`.
+- **Container cgroup limit as default cap (`D-0092`):** on Linux, cgroup v2 `memory.max` and v1 `memory.limit_in_bytes` set the default process memory cap when `resources.max_memory_mib` is unset, and memory warnings name it with `" (cgroup)"`. A live 256 MiB container finishes with exit `0` (`1.000x`, verified) instead of being OOM-killed (`rc=137`).
+- **Deduplicated skip warnings (`D-0092`):** when many blocks skip the same method under a tight cap, stderr warnings and `--explain` (above 20 entries) print at most one line per skipped method (`({count} times, first on block N)`), while `--json` `skipped_candidates` still lists every skip.
 - **Non-OOM codec sample failure warning (present since `0.2.5`, now documented):** when a candidate codec sample fails for a reason other than running out of memory (`src/engine/optimizer.cpp`), Packer emits a warning naming the codec error, records it in the block decision, falls back to another candidate (or uncompressed), and exits `1` instead of silently skipping the sample.
+
+### Added
+- **Codec memory-cap fitting and tests (`D-0092`):** added `BlockMethod::fit_memory()`, `MemoryFit.*` (5 unit tests covering codec fitting, capped determinism, uncapped invariance, cgroup default cap, and 100+ skip deduplication), and a capped-memory (`resources.max_memory_mib=200`) cross-compiler/cross-thread determinism check in `scripts/cross-config.ps1`.
 
 ### Changed
 - **OOM policy tests and test rename:** split `OomPolicy` into 17 standalone unit tests covering every OOM path (including filter probe, `lz4` probe, delta estimate, and transform guard; proven 17/17 on Linux and Windows in never-merged PR #41 run `50916506097`) and renamed `full.Cli.MemoryCapDictAndZopfliExit5` to `full.Cli.MemoryCapDictExit5AndZopfliExit1` to match Zopfli's exit-`1` fallback under `D-0047`.

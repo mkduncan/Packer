@@ -1,0 +1,47 @@
+=== ITEM 4 MEASUREMENT (win-release) ===
+head_packer=D:\a\Packer\Packer\build\win-release\src\packer.exe
+v025_packer=D:\a\_temp\v025\packer-0.2.5-windows-x64\packer.exe
+testtool=D:\a\Packer\Packer\build\win-release\tests\packer_testtool.exe
+
+=== STEP 1: MemoryFit.* unit tests ===
+Running main() from \packer-build\_deps\googletest-src\googletest\src\gtest_main.cc
+Note: Google Test filter = MemoryFit.*
+[==========] Running 5 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 5 tests from MemoryFit
+[ RUN      ] MemoryFit.EveryAdjustableCodecFitsAndRoundTrips
+[       OK ] MemoryFit.EveryAdjustableCodecFitsAndRoundTrips (202 ms)
+[ RUN      ] MemoryFit.CappedCreateIsDeterministicAcrossThreadCounts
+[       OK ] MemoryFit.CappedCreateIsDeterministicAcrossThreadCounts (650 ms)
+[ RUN      ] MemoryFit.UncappedLeavesSettingsUntouched
+[       OK ] MemoryFit.UncappedLeavesSettingsUntouched (0 ms)
+[ RUN      ] MemoryFit.CgroupLimitSetsDefaultCapAndNamesCgroupInWarning
+[       OK ] MemoryFit.CgroupLimitSetsDefaultCapAndNamesCgroupInWarning (18 ms)
+[ RUN      ] MemoryFit.HundredSkipsPrintOneWarningPerMethodWhileJsonListsAll
+[       OK ] MemoryFit.HundredSkipsPrintOneWarningPerMethodWhileJsonListsAll (207 ms)
+[----------] 5 tests from MemoryFit (1078 ms total)
+
+[----------] Global test environment tear-down
+[==========] 5 tests from 1 test suite ran. (1079 ms total)
+[  PASSED  ] 5 tests.
+
+=== STEP 2: Uncapped Maximum --deterministic --threads 4 vs v0.2.5 ===
+v0.2.5 uncapped: size=12133167 sha256=6340b25f598c3302b21a8938970f21072124f6c5f9ad3696ff86b0a3051030b0
+HEAD   uncapped: size=12133167 sha256=6340b25f598c3302b21a8938970f21072124f6c5f9ad3696ff86b0a3051030b0
+uncapped_byte_identical=True
+
+=== STEP 3: 50 interleaved memcap 200 runs (v0.2.5 vs HEAD) ===
+  progress 10/50 (347.0s)
+  progress 20/50 (663.1s)
+  progress 30/50 (981.1s)
+  progress 40/50 (1292.9s)
+  progress 50/50 (1632.9s)
+v0.2.5 hist={'0': 0, '1': 50, '5': 0, 'other': 0} finished=50/50 median=25889804 B ratio=2.134x
+HEAD   hist={'0': 50, '1': 0, '5': 0, 'other': 0} finished=50/50 median=12061377 B ratio=0.994x
+head_tmp_left=0 head_arch_on_fail=0 head_verify_fail=0
+head_min=12061361 head_max=12061381
+
+=== STEP 4: 10 deterministic memcap 200 runs (HEAD) ===
+det_runs=10/10 unique_hashes=1 size=12054775 sha256=676b8d83bf93d7fb89cd2f4f2fb41fc3e31251d5e76dcc971f0407a5651a4bd2
+
+OVERALL=PASS
