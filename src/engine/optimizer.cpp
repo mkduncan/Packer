@@ -686,7 +686,7 @@ std::uint64_t effective_memory_budget(const config::Profile& p) noexcept {
     if (cfg_mem == 0 && os_lim == 0)
         return 0;
     const std::uint64_t cfg_usable =
-        cfg_mem ? (cfg_mem > (32ull << 20) ? cfg_mem - (32ull << 20) : cfg_mem / 2) : 0;
+        cfg_mem ? (cfg_mem > (64ull << 20) ? cfg_mem - (32ull << 20) : cfg_mem / 2) : 0;
     std::uint64_t os_usable = 0;
     if (os_lim != 0) {
         if (os.from_cgroup) {
@@ -699,7 +699,7 @@ std::uint64_t effective_memory_budget(const config::Profile& p) noexcept {
             // and virtual-memory fragmentation.
             constexpr std::uint64_t kOsOverhead = 80ull << 20;
 #endif
-            os_usable = os_lim > kOsOverhead ? os_lim - kOsOverhead : os_lim / 2;
+            os_usable = os_lim > kOsOverhead * 2 ? os_lim - kOsOverhead : os_lim / 2;
         }
     }
     return min_nonzero(cfg_usable, os_usable);

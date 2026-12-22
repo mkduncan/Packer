@@ -157,6 +157,29 @@ TEST(MemoryFit, UncappedLeavesSettingsUntouched) {
     EXPECT_EQ(packer::engine::effective_memory_budget(p), 0u);
     const auto cfg = packer::engine::make_optimizer_config(p, true, std::chrono::steady_clock::now());
     EXPECT_EQ(cfg.codec_memory_budget, 0u);
+
+    // Effective budget must be monotonically non-decreasing across the overhead cliffs.
+    std::uint64_t prev = 0;
+    for (const std::uint64_t mib : {16u, 32u, 48u, 64u, 65u, 80u, 100u, 160u, 200u, 512u}) {
+        p.resources.max_memory_mib = mib;
+        const std::uint64_t cur = packer::engine::effective_memory_budget(p);
+        EXPECT_GE(cur, prev) << "non-monotonic budget at max_memory_mib=" << mib;
+        prev = cur;
+    }
+    p.resources.max_memory_mib = 0;
+    struct ScopedCgroup {
+        explicit ScopedCgroup(std::optional<std::uint64_t> v) {
+            packer::sysinfo::set_cgroup_memory_limit_override_for_test(v);
+        }
+        ~ScopedCgroup() { packer::sysinfo::set_cgroup_memory_limit_override_for_test(std::nullopt); }
+    };
+    prev = 0;
+    for (const std::uint64_t mib : {40u, 64u, 79u, 81u, 96u, 97u, 100u, 159u, 161u, 200u, 256u}) {
+        ScopedCgroup cg(mib << 20);
+        const std::uint64_t cur = packer::engine::effective_memory_budget(p);
+        EXPECT_GE(cur, prev) << "non-monotonic cgroup budget at " << mib << " MiB";
+        prev = cur;
+    }
 }
 
 TEST(MemoryFit, CgroupLimitSetsDefaultCapAndNamesCgroupInWarning) {
