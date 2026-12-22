@@ -198,6 +198,8 @@ public:
             ++delta_left_to_codec;
             return std::nullopt;
         }
+        if (cfg_.codec_memory_budget != 0)
+            PACKER_TRY_STATUS(drain_inflight());
         const DeltaEstimate est =
             delta_estimate(*data, fresh_bytes(*data, route), *base, cfg_, &skipped_candidates);
         const std::uint64_t cost =
@@ -546,7 +548,9 @@ private:
 
     // Training input from the lane's first block: its stream pieces (cut at
     // 128 KiB), every k-th piece when the block exceeds the budget.
-    void start_training(Lane& L) {
+    Status start_training(Lane& L) {
+        if (cfg_.codec_memory_budget != 0)
+            PACKER_TRY_STATUS(drain_inflight());
         std::vector<std::uint64_t> cuts{0, L.buf.size()};
         for (const auto c : L.chunk_ids)
             cuts.push_back(all_chunks_[static_cast<std::size_t>(c)].offset);
@@ -571,6 +575,30 @@ private:
         }
         L.training_bytes = data->size();
         pr_.memory_in_use += L.training_bytes;
+        if (cfg_.codec_memory_budget != 0) {
+            const auto t0 = std::chrono::steady_clock::now();
+            auto r = train_dictionary(*data, *sizes, cfg_.dictionary_size, cfg_.dictionary_effort,
+                                      L.hint.lane == "text");
+            const double seconds =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            L.training_seconds = seconds;
+            pr_.add_stage_time("dictionary training", seconds);
+            pr_.memory_in_use -= L.training_bytes;
+            ++dictionaries_trained;
+            L.dict_state = Lane::DictState::done;
+            if (!r && r.error().code == ErrorCode::out_of_memory)
+                return std::unexpected(r.error());
+            if (!r || r->empty()) {
+                dictionary_notes.push_back(std::format("lane {}: no dictionary ({}; {:.2f} s)", L.hint.lane,
+                                                       r ? std::string("empty") : r.error().message,
+                                                       seconds));
+                return {};
+            }
+            L.dict = std::make_shared<const Bytes>(std::move(*r));
+            L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint, &skipped_candidates);
+            L.dict_state = Lane::DictState::testing;
+            return {};
+        }
         L.training = spawn_task([data, sizes, size = cfg_.dictionary_size, effort = cfg_.dictionary_effort,
                                  text = L.hint.lane == "text"] {
             const auto t0 = std::chrono::steady_clock::now();
@@ -580,6 +608,7 @@ private:
         });
         L.dict_state = Lane::DictState::training;
         ++dictionaries_trained;
+        return {};
     }
 
     // Called before a lane block is given its id: trains after the first
@@ -590,7 +619,7 @@ private:
         using S = Lane::DictState;
         if (L.dict_state == S::none) {
             if (n == 0 && !finishing_ && dictionary_lane(cfg_, L.hint))
-                start_training(L);
+                PACKER_TRY_STATUS(start_training(L));
             return {};
         }
         if (L.dict_state == S::training) {
@@ -608,11 +637,15 @@ private:
                 return {};
             }
             L.dict = std::make_shared<const Bytes>(std::move(*r));
+            if (cfg_.codec_memory_budget != 0)
+                PACKER_TRY_STATUS(drain_inflight());
             L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint, &skipped_candidates);
             L.dict_state = S::testing;
         }
         if (L.dict_state != S::testing)
             return {};
+        if (cfg_.codec_memory_budget != 0)
+            PACKER_TRY_STATUS(drain_inflight());
         L.dict_gain += dictionary_gain(L.buf, *L.dict, cfg_, L.hint, &skipped_candidates);
         ++L.dict_tests;
         if (L.dict_gain >= L.dict_cost) {
@@ -692,6 +725,14 @@ private:
     // payloads reach disk promptly instead of staying buffered in RAM.
     Status drain_ready() {
         while (!inflight_.empty() && inflight_.front().result.ready())
+            PACKER_TRY_STATUS(write_front());
+        return {};
+    }
+
+    // Waits for every in-flight block to finish and reach disk before a
+    // memory-capped dictionary or delta probe allocates working memory.
+    Status drain_inflight() {
+        while (!inflight_.empty())
             PACKER_TRY_STATUS(write_front());
         return {};
     }
