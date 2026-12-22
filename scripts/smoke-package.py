@@ -314,16 +314,23 @@ def parse_ppm(raw: bytes) -> tuple[int, int, bytes]:
     w = int(next_token())
     h = int(next_token())
     maxval = int(next_token())
-    if w <= 0 or h <= 0 or maxval != 255:
+    if w <= 0 or h <= 0 or maxval not in (255, 65535):
         raise RuntimeError(f"invalid PPM header: width={w}, height={h}, maxval={maxval}")
     if i >= n or not raw[i : i + 1].isspace():
         raise RuntimeError("missing whitespace after PPM maxval")
     i += 1
-    expected = w * h * 3
-    rgb = raw[i : i + expected]
-    if len(rgb) != expected:
-        raise RuntimeError(f"truncated PPM pixel data: got {len(rgb)} B, expected {expected} B")
-    return w, h, rgb
+    if maxval == 255:
+        expected = w * h * 3
+        rgb = raw[i : i + expected]
+        if len(rgb) != expected:
+            raise RuntimeError(f"truncated PPM pixel data: got {len(rgb)} B, expected {expected} B")
+        return w, h, rgb
+    expected = w * h * 6
+    samples = raw[i : i + expected]
+    if len(samples) != expected:
+        raise RuntimeError(f"truncated 16-bit PPM pixel data: got {len(samples)} B, expected {expected} B")
+    # Big-endian 16-bit samples: the high byte maps 0..65535 cleanly to 0..255.
+    return w, h, samples[0::2]
 
 
 def validate_screenshot_rgb(w: int, h: int, rgb: bytes) -> None:
@@ -483,9 +490,9 @@ def capture_gui_screenshot(win_info: tuple[object, str, int, int], out_png: path
         w, h, rgb = _capture_windows_hwnd_rgb(int(win_info[0]))  # type: ignore[arg-type]
     else:
         wid = str(win_info[0])
-        res = subprocess.run(["import", "-window", wid, "ppm:-"], capture_output=True, timeout=15, check=False)
+        res = subprocess.run(["import", "-window", wid, "-depth", "8", "ppm:-"], capture_output=True, timeout=15, check=False)
         if res.returncode != 0 or not res.stdout:
-            res = subprocess.run(["import", "-window", "root", "ppm:-"], capture_output=True, timeout=15, check=False)
+            res = subprocess.run(["import", "-window", "root", "-depth", "8", "ppm:-"], capture_output=True, timeout=15, check=False)
         if res.returncode != 0 or not res.stdout:
             err = res.stderr.decode("utf-8", errors="replace").strip()
             raise RuntimeError(f"import screenshot failed ({res.returncode}): {err}")
@@ -983,11 +990,15 @@ def run_self_test() -> int:
         expect_fail("blank_screenshot", lambda: validate_screenshot_rgb(w_ok, h_ok, b"\x00" * (w_ok * h_ok * 3)))
         expect_fail("small_screenshot", lambda: validate_screenshot_rgb(100, 100, bytes(rgb_ok[: 100 * 100 * 3])))
 
-        # 7. P6 PPM parser (with comments, malformed, truncated).
+        # 7. P6 PPM parser (8-bit with comments, 16-bit maxval=65535, malformed, truncated).
         pw, ph, prgb = parse_ppm(b"P6\n# comment\n2 2\n255\n" + bytes(range(12)))
         assert (pw, ph, len(prgb)) == (2, 2, 12)
+        raw16 = bytes(b for v in range(12) for b in (v * 10, 0xAB))
+        pw16, ph16, prgb16 = parse_ppm(b"P6\n2 2\n65535\n" + raw16)
+        assert (pw16, ph16, prgb16) == (2, 2, bytes(v * 10 for v in range(12)))
         expect_fail("bad_ppm_magic", lambda: parse_ppm(b"P3\n1 1\n255\n0 0 0\n"))
         expect_fail("truncated_ppm", lambda: parse_ppm(b"P6\n2 2\n255\n\x01\x02\x03"))
+        expect_fail("truncated_ppm16", lambda: parse_ppm(b"P6\n2 2\n65535\n\x01\x02\x03\x04"))
 
         # 8. Job history completion detector.
         assert find_completed_job([], "create", 0) is None
@@ -999,7 +1010,7 @@ def run_self_test() -> int:
         assert find_completed_job(jobs, "create", 1) is None
         expect_fail("failed_extract_job", lambda: find_completed_job(jobs, "extract", 1))
 
-    print("smoke-package self-test PASSED (5 passing + 14 failing cases).", flush=True)
+    print("smoke-package self-test PASSED (6 passing + 15 failing cases).", flush=True)
     return 0
 
 
