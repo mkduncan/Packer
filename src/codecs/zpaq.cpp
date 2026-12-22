@@ -330,6 +330,19 @@ public:
     std::uint64_t encode_memory(const ParamValues& p, std::uint64_t raw_size) const override {
         return decode_memory(p, raw_size) + raw_size * 2;
     }
+
+    std::optional<ParamValues> fit_memory(const ParamValues& p, std::uint64_t raw_size,
+                                          std::uint64_t max_bytes) const override {
+        if (encode_memory(p, raw_size) <= max_bytes)
+            return p;
+        ParamValues q = p;
+        for (std::int64_t lv = p[0] - 1; lv >= 1; --lv) {
+            q[0] = lv;
+            if (encode_memory(q, raw_size) <= max_bytes)
+                return q;
+        }
+        return std::nullopt;
+    }
 };
 
 } // namespace

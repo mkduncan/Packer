@@ -1,0 +1,26 @@
+=== ITEM 1 / ITEM 4 MEASUREMENT (linux-static-core) ===
+head_packer=/home/runner/work/Packer/Packer/build/linux-static-core/src/packer
+v025_packer=/tmp/v025/packer-0.2.5-linux-x64/packer
+testtool=/home/runner/work/Packer/Packer/build/linux-static-core/tests/packer_testtool
+
+=== STEP 1a: MemoryFit.* unit tests ===
+MemoryFit.* rc=0
+  [==========] Running 6 tests from 1 test suite.
+  [----------] 6 tests from MemoryFit
+  [----------] 6 tests from MemoryFit (1594 ms total)
+  [==========] 6 tests from 1 test suite ran. (1594 ms total)
+  [  PASSED  ] 6 tests.
+
+=== STEP 6: silesia & mixed in 512 MiB and 1 GiB Docker containers ===
+container_cgroup_limit[512m]=536870912 (rc=0)
+container_cgroup_limit[1024m]=1073741824 (rc=0)
+mixed uncapped HEAD: size=7786022 sha256=ea98910bb8a2b856044f33c16ab8a4069ea13127fbbf09ff6045f1377a0db7a4 elapsed=31.7s
+mixed uncapped v0.2.5: size=7786022 sha256=ea98910bb8a2b856044f33c16ab8a4069ea13127fbbf09ff6045f1377a0db7a4 identical=True
+mixed 512m: rc=0 size=7795381 ratio=1.001x fitted_seen=True verify_rc=0 elapsed=41.1s
+mixed 1024m: rc=0 size=7786179 ratio=1.000x fitted_seen=True verify_rc=0 elapsed=49.8s
+silesia uncapped HEAD: size=44929840 sha256=cb80685aaa66ff55fe88d8b850eefe5eb1c00209837989e38cc4ed05caa71d00 elapsed=133.9s
+silesia uncapped v0.2.5: size=44929840 sha256=cb80685aaa66ff55fe88d8b850eefe5eb1c00209837989e38cc4ed05caa71d00 identical=True
+silesia 512m: rc=0 size=44695912 ratio=0.995x fitted_seen=True verify_rc=0 elapsed=354.8s
+silesia 1024m: rc=0 size=45021971 ratio=1.002x fitted_seen=True verify_rc=0 elapsed=264.3s
+
+OVERALL=PASS
