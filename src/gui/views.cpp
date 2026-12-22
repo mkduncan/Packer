@@ -694,6 +694,28 @@ void toasts(UiState& ui) {
     }
 }
 
+void trigger_create(Model& m, UiState& ui) {
+    const auto ready = m.create_readiness();
+    if (!ready.ready())
+        return;
+    if (ready.output_exists)
+        ui.confirm_overwrite_archive = true;
+    else
+        m.start_create(false);
+}
+
+void trigger_extract_all(Model& m, UiState& ui) {
+    if (!m.summary() || m.extract_options.destination.empty())
+        return;
+    const auto& o = m.extract_options;
+    if (o.existing == engine::ExistingPolicy::overwrite && !o.dry_run) {
+        ui.confirm_overwrite_extract = true;
+        ui.confirm_overwrite_extract_selected = false;
+    } else if (m.start_extract(false)) {
+        ui.extract_reveal = m.extract_generation() + 1;
+    }
+}
+
 void create_panel(Model& m, UiState& ui, Platform& platform) {
     if (ui.focus_create) {
         ImGui::SetNextWindowFocus();
@@ -814,12 +836,8 @@ void create_panel(Model& m, UiState& ui, Platform& platform) {
     ImGui::BeginDisabled(!ready.ready());
     const std::string create_label =
         std::string(m.busy() ? T("Queue archive") : T("Create archive")) + "##create";
-    if (ImGui::Button(create_label.c_str(), ImVec2(ImGui::GetFontSize() * 12, 0))) {
-        if (ready.output_exists)
-            ui.confirm_overwrite_archive = true;
-        else
-            m.start_create(false);
-    }
+    if (ImGui::Button(create_label.c_str(), ImVec2(ImGui::GetFontSize() * 12, 0)))
+        trigger_create(m, ui);
     ImGui::EndDisabled();
     if (ui.confirm_overwrite_archive) {
         ImGui::OpenPopup(T("Replace archive?"));
@@ -1475,13 +1493,8 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
         ImGui::TreePop();
     }
     const bool any_selected = std::find(m.selected.begin(), m.selected.end(), true) != m.selected.end();
-    if (ImGui::Button(T("Extract all"))) {
-        if (o.existing == engine::ExistingPolicy::overwrite && !o.dry_run) {
-            ui.confirm_overwrite_extract = true;
-            ui.confirm_overwrite_extract_selected = false;
-        } else if (m.start_extract(false))
-            ui.extract_reveal = m.extract_generation() + 1;
-    }
+    if (ImGui::Button(T("Extract all")))
+        trigger_extract_all(m, ui);
     ImGui::SameLine();
     ImGui::BeginDisabled(!any_selected);
     if (ImGui::Button(T("Extract selected"))) {
@@ -3743,6 +3756,11 @@ void draw(Model& m, UiState& ui, Platform& platform) {
                             m.post([p](Model& mm) { mm.open_archive(p.front()); });
                     },
                     true);
+            if (ImGui::MenuItem(T("Create archive"), "F6", false, m.create_readiness().ready()))
+                trigger_create(m, ui);
+            if (ImGui::MenuItem(T("Extract all"), "F7", false,
+                                m.summary() && !m.extract_options.destination.empty()))
+                trigger_extract_all(m, ui);
             ImGui::Separator();
             if (ImGui::MenuItem(T("Settings...")))
                 ui.show_settings = true;
@@ -3817,6 +3835,12 @@ void draw(Model& m, UiState& ui, Platform& platform) {
                     m.post([p](Model& mm) { mm.open_archive(p.front()); });
             },
             true);
+    if (!ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_F6, false))
+            trigger_create(m, ui);
+        if (ImGui::IsKeyPressed(ImGuiKey_F7, false))
+            trigger_extract_all(m, ui);
+    }
 
     const ImGuiID dock = ImGui::GetID("PackerDockSpace");
     if (ui.build_default_layout) {
