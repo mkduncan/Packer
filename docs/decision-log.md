@@ -4564,7 +4564,9 @@ decision gets a new entry that supersedes the old one.
   probes, drain in-flight blocks before capped dictionary/delta probes, run
   `train_dictionary()` synchronously and `dictionary_gain()` sequentially, and
   drop multi-codec candidates that cannot fit (keeping the single lightest
-  candidate if none fit so creation does not jump straight to `store`).
+  candidate if none fit so creation does not jump straight to `store`, and
+  reserving that fallback candidate's actual estimated encode memory in
+  `estimate_block_encode_memory()`).
   Deduplicate repeated skip warnings per method (`({count} times, first on block
   N)`) in stderr and `--explain` (above 20 entries) while keeping every skip in
   `--json` `skipped_candidates`. User-chosen codecs (`--codec` / `codec:` rule)
@@ -4572,11 +4574,16 @@ decision gets a new entry that supersedes the old one.
   Path 2 governs genuine OOM. When neither limit is set
   (`effective_memory_budget() == 0`), behavior and archive bytes are unchanged
   from `v0.2.5`.
-- **Verification:** `MemoryFit.*` unit tests (5/5), capped-memory check in
-  `scripts/cross-config.ps1`, and never-merged PR #42 run `50932190025` (2/2
-  `OVERALL=PASS` on Linux and Windows CI: 50/50 exit `0`, median `1.000x`
-  Linux / `0.994x` Windows, 10/10 deterministic byte-identical, live 256 MiB
-  container `rc=0`, `1.000x`, `verify rc=0` vs `v0.2.5` `rc=137`). Archived in
-  [reports/item4-memcap-50932190025-linux.txt](reports/item4-memcap-50932190025-linux.txt)
-  and
-  [reports/item4-memcap-50932190025-windows.txt](reports/item4-memcap-50932190025-windows.txt).
+- **Verification:** `MemoryFit.*` unit tests (6/6, incl.
+  `OverBudgetFallbackReservesActualMemory`), capped-memory check in
+  `scripts/cross-config.ps1`, never-merged PR #42 run `50932190025` (2/2
+  `OVERALL=PASS`), and PR #45 run `50999650400` on `c55d815` (6/6
+  `OVERALL=PASS`: Linux and Windows fallback revert proofs, `memory_cap.cmake`
+  50/50 on `linux-clang`, `linux-static-core`, and `win-release`, repeat of
+  `50932190025` with 50/50 exit `0` median `1.000x` Linux / `0.994x` Windows,
+  live 256 MiB Docker `rc=0`, `1.000x`, `verify rc=0` vs `v0.2.5` `rc=137`, and
+  `mixed` / `silesia` in 512 MiB and 1 GiB containers: `mixed` `1.001x` /
+  `1.000x`, `silesia` `0.995x` / `1.002x`, all `verify_rc=0`). Archived in
+  [reports/item4-memcap-50932190025-linux.txt](reports/item4-memcap-50932190025-linux.txt),
+  [reports/item4-memcap-50932190025-windows.txt](reports/item4-memcap-50932190025-windows.txt),
+  and the six `reports/item4-memcap-50999650400-*.txt` reports.
