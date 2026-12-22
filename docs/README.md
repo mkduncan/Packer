@@ -30,6 +30,7 @@ Complete user, format, developer, security, and verification documentation for *
 - [Feature Coverage Matrix](feature-coverage-matrix.md) — Traceability from acceptance criteria to code, tests, and evidence.
 - [Conformance Ledger](CONFORMANCE.md) — Per-item audit conformance ledger (Part A and Appendices 1–7).
 - [Verification Record](VERIFICATION.md) — Recorded clean-tree CI and local verification runs, revert checks, and owner decisions.
+- [Experiments Log](EXPERIMENTS.md) — Negative experiment results with archived benchmark reports.
 
 ## Security & Verification Reports
 
@@ -39,3 +40,4 @@ Complete user, format, developer, security, and verification documentation for *
 - [Security Assessment Report](reports/security-assessment.md) — Fuzzing, ASan, UBSan, leak checks, static analysis, and corruption-sweep evidence.
 - [Static-Link & Hardening Report](reports/static-link.md) — PE DLL import allowlist and exploit mitigation verification.
 - [Code Coverage Report](reports/coverage.md) — Clang source-based line, function, region, and branch coverage across `src/`.
+- [CTest Suite Counts](reports/test-counts.md) — Generated headline `win-release` CTest counts.
