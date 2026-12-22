@@ -647,7 +647,7 @@ def main() -> int:
                 t0 = time.monotonic()
                 rh = run_cmd(
                     [str(head_packer), "create", str(unc_arc), str(data_dir),
-                     "--profile", "Maximum", "--threads", "4", "--overwrite", "--quiet"],
+                     "--profile", "Maximum", "--deterministic", "--threads", "4", "--overwrite", "--quiet"],
                     timeout=1800,
                 )
                 el_unc = time.monotonic() - t0
@@ -662,7 +662,7 @@ def main() -> int:
                     v_arc = cvol / f"{corp_name}-v025-uncapped.pkra"
                     rv = run_cmd(
                         [str(v025_packer), "create", str(v_arc), str(data_dir),
-                         "--profile", "Maximum", "--threads", "4", "--overwrite", "--quiet"],
+                         "--profile", "Maximum", "--deterministic", "--threads", "4", "--overwrite", "--quiet"],
                         timeout=1800,
                     )
                     if rv.returncode == 0 and v_arc.is_file():

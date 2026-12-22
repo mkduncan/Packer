@@ -1,5 +1,6 @@
 # Temporary never-merged measurement workflow for Item 1 / Item 4 (PR #45).
-# Deleted in the final commit on PR #45 after archiving its reports in docs/reports/.
+# Split into 6 parallel jobs so every job completes well within its timeout.
+# Deleted in Commit Y on PR #45 after archiving all 6 reports in docs/reports/.
 name: measure-item4-memcap
 
 on:
@@ -15,9 +16,9 @@ permissions:
   contents: read
 
 jobs:
-  measure-linux-clang:
+  measure-linux-clang-50932190025:
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -47,26 +48,83 @@ jobs:
         run: |
           cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=OFF
           cmake --build --preset linux-clang --target packer_cli packer_testtool packer_unit_tests -j 4
-      - name: Run fallback revert proof, 50x memory_cap.cmake, 50932190025 repeat, and 256 MiB container
+      - name: Run fallback revert proof, 50932190025 repeat, and 256 MiB container
         run: |
           python3 scripts/measure-item4-memcap.py \
             --preset linux-clang \
             --v025-packer "$V025_BIN" \
             --check-fallback-revert \
-            --memcap-cmake-runs 50 \
             --run-50932190025 \
             --docker-container \
-            --out item4-memcap-linux-clang.txt
+            --out item4-memcap-linux-clang-50932190025.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: item4-memcap-linux-clang
-          path: item4-memcap-linux-clang.txt
+          name: item4-memcap-linux-clang-50932190025
+          path: item4-memcap-linux-clang-50932190025.txt
           retention-days: 7
 
-  measure-linux-static-core:
+  measure-linux-clang-memcap50:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libstdc++-14-dev
+      - name: Self-test measurement harness
+        run: python3 scripts/measure-item4-memcap.py --self-test
+      - name: Configure and build (linux-clang, no GUI)
+        run: |
+          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=OFF
+          cmake --build --preset linux-clang --target packer_cli packer_testtool packer_unit_tests -j 4
+      - name: Run 50x memory_cap.cmake (linux-clang)
+        run: |
+          python3 scripts/measure-item4-memcap.py \
+            --preset linux-clang \
+            --memcap-cmake-runs 50 \
+            --out item4-memcap-linux-clang-memcap50.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item4-memcap-linux-clang-memcap50
+          path: item4-memcap-linux-clang-memcap50.txt
+          retention-days: 7
+
+  measure-linux-static-core-memcap50:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 gcc-14
+      - name: Self-test measurement harness
+        run: python3 scripts/measure-item4-memcap.py --self-test
+      - name: Configure and build (linux-static-core)
+        run: |
+          cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
+          cmake --build --preset linux-static-core --target packer_cli packer_testtool packer_unit_tests -j 4
+      - name: Run 50x memory_cap.cmake (linux-static-core)
+        run: |
+          python3 scripts/measure-item4-memcap.py \
+            --preset linux-static-core \
+            --memcap-cmake-runs 50 \
+            --out item4-memcap-linux-static-core-memcap50.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item4-memcap-linux-static-core-memcap50
+          path: item4-memcap-linux-static-core-memcap50.txt
+          retention-days: 7
+
+  measure-linux-static-core-containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -105,24 +163,23 @@ jobs:
           python3 scripts/bench-corpus.py --out /tmp/corpora \
             --external-manifest scripts/bench-corpora.json --cache .bench-cache \
             --deps-cache .deps/dl --only silesia mixed
-      - name: Run 50x memory_cap.cmake and silesia/mixed in 512 MiB and 1 GiB containers
+      - name: Run silesia and mixed in 512 MiB and 1 GiB containers
         run: |
           python3 scripts/measure-item4-memcap.py \
             --preset linux-static-core \
             --v025-packer "$V025_BIN" \
-            --memcap-cmake-runs 50 \
             --docker-corpora-dir /tmp/corpora \
-            --out item4-memcap-linux-static-core.txt
+            --out item4-memcap-linux-static-core-containers.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: item4-memcap-linux-static-core
-          path: item4-memcap-linux-static-core.txt
+          name: item4-memcap-linux-static-core-containers
+          path: item4-memcap-linux-static-core-containers.txt
           retention-days: 7
 
-  measure-windows:
+  measure-windows-50932190025:
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -160,14 +217,44 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_cli packer_testtool packer_unit_tests -j 4"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Run fallback revert proof, 50x memory_cap.cmake, and 50932190025 repeat
+      - name: Run fallback revert proof and 50932190025 repeat
         shell: pwsh
         run: |
-          & cmd /c "scripts\msvc-env.cmd python scripts/measure-item4-memcap.py --preset win-release --v025-packer `"$env:V025_BIN`" --check-fallback-revert --memcap-cmake-runs 50 --run-50932190025 --out item4-memcap-windows.txt"
+          & cmd /c "scripts\msvc-env.cmd python scripts/measure-item4-memcap.py --preset win-release --v025-packer `"$env:V025_BIN`" --check-fallback-revert --run-50932190025 --out item4-memcap-windows-50932190025.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: item4-memcap-windows
-          path: item4-memcap-windows.txt
+          name: item4-memcap-windows-50932190025
+          path: item4-memcap-windows-50932190025.txt
+          retention-days: 7
+
+  measure-windows-memcap50:
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - name: Self-test measurement harness
+        run: python scripts/measure-item4-memcap.py --self-test
+      - name: Configure and build (win-release, no GUI)
+        shell: pwsh
+        run: |
+          & cmd /c "scripts\msvc-env.cmd cmake --preset win-release -DPACKER_BUILD_GUI=OFF"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_cli packer_testtool packer_unit_tests -j 4"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run 50x memory_cap.cmake (win-release)
+        shell: pwsh
+        run: |
+          & cmd /c "scripts\msvc-env.cmd python scripts/measure-item4-memcap.py --preset win-release --memcap-cmake-runs 50 --out item4-memcap-windows-memcap50.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: item4-memcap-windows-memcap50
+          path: item4-memcap-windows-memcap50.txt
           retention-days: 7
