@@ -652,10 +652,31 @@ def check_commit_hashes(root: Path) -> list[str]:
         upstream_hex.add(tok[:7])
         upstream_hex.add(tok)
 
+    # Require cited commits to be reachable from `origin` when an `origin` remote exists.
+    has_origin = (
+        subprocess.run(
+            ["git", "-C", str(root), "remote", "get-url", "origin"],
+            capture_output=True,
+            text=True,
+        ).returncode
+        == 0
+    )
+    origin_short7: set[str] = set()
+    if has_origin:
+        rv = subprocess.run(
+            ["git", "-C", str(root), "rev-list", "--remotes=origin"],
+            capture_output=True,
+            text=True,
+        )
+        origin_commits = {line.strip() for line in rv.stdout.splitlines() if line.strip()} if rv.returncode == 0 else set()
+        if not origin_commits:
+            return ["git: remote 'origin' has no fetched remote-tracking refs under refs/remotes/origin"]
+        origin_short7 = {s[:7] for s in origin_commits}
+
     errors = []
     # Match 7-char short git commit hashes (containing both digit and hex letter a-f).
     short_hash_re = re.compile(r"(?<![0-9a-fA-F/._-])([0-9a-f]{7})(?![0-9a-fA-F])")
-    checked_cache: dict[str, bool] = {}
+    checked_cache: dict[str, tuple[bool, str]] = {}
     for f in all_markdown_files(root):
         for idx, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
             for m in short_hash_re.finditer(line):
@@ -670,12 +691,115 @@ def check_commit_hashes(root: Path) -> list[str]:
                 if after == "..." or "http://" in before or "https://" in before:
                     continue
                 if h not in checked_cache:
-                    r = subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"{h}^{{commit}}"],
-                                       capture_output=True)
-                    checked_cache[h] = (r.returncode == 0)
-                if not checked_cache[h]:
-                    errors.append(f"{f.relative_to(root)}:{idx}: cited commit hash '{h}' not found in git history")
+                    if has_origin:
+                        if h in origin_short7:
+                            checked_cache[h] = (True, "")
+                        else:
+                            rp = subprocess.run(
+                                ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", f"{h}^{{commit}}"],
+                                capture_output=True,
+                                text=True,
+                            )
+                            if rp.returncode == 0:
+                                full = rp.stdout.strip()
+                                checked_cache[h] = (
+                                    False,
+                                    f"exists locally ({full[:12]}) but is not reachable from origin",
+                                )
+                            else:
+                                checked_cache[h] = (False, "not found in git history")
+                    else:
+                        r = subprocess.run(
+                            ["git", "-C", str(root), "cat-file", "-e", f"{h}^{{commit}}"],
+                            capture_output=True,
+                        )
+                        checked_cache[h] = (r.returncode == 0, "not found in git history")
+                ok, reason = checked_cache[h]
+                if not ok:
+                    errors.append(f"{f.relative_to(root)}:{idx}: cited commit hash '{h}' {reason}")
     return errors
+
+
+def self_test_commit_hashes() -> int:
+    import tempfile
+
+    def make_commit_matching(repo: Path, filename: str, base_msg: str) -> str:
+        # Ensure the 7-char short SHA contains both a digit and a hex letter a-f.
+        for i in range(200):
+            (repo / filename).write_text(f"{base_msg} {i}\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", filename], check=True, capture_output=True)
+            if i == 0:
+                subprocess.run(
+                    ["git", "-C", str(repo), "commit", "-m", f"{base_msg} {i}"],
+                    check=True,
+                    capture_output=True,
+                )
+            else:
+                subprocess.run(
+                    ["git", "-C", str(repo), "commit", "--amend", "-m", f"{base_msg} {i}"],
+                    check=True,
+                    capture_output=True,
+                )
+            sha = subprocess.check_output(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+            ).strip()
+            h7 = sha[:7]
+            if any(c.isdigit() for c in h7) and any(c in "abcdef" for c in h7):
+                return h7
+        raise RuntimeError(f"Could not produce mixed-hex 7-char commit hash for {base_msg}")
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        origin = tmp / "origin.git"
+        work = tmp / "work"
+        subprocess.run(["git", "init", "--bare", str(origin)], check=True, capture_output=True)
+        subprocess.run(["git", "clone", str(origin), str(work)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(work), "config", "user.name", "Self Test"], check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(work), "config", "user.email", "selftest@example.invalid"],
+            check=True,
+            capture_output=True,
+        )
+        (work / "dependencies").mkdir(parents=True, exist_ok=True)
+        (work / "dependencies" / "manifest.cmake").write_text("# empty\n", encoding="utf-8")
+        (work / "docs").mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "-C", str(work), "add", "dependencies/manifest.cmake"], check=True, capture_output=True)
+        pushed_h = make_commit_matching(work, "pushed.txt", "pushed commit")
+        subprocess.run(
+            ["git", "-C", str(work), "push", "origin", "HEAD:refs/heads/main"],
+            check=True,
+            capture_output=True,
+        )
+        local_h = make_commit_matching(work, "local.txt", "local only commit")
+        if local_h == pushed_h:
+            raise RuntimeError("Unexpected hash collision in self-test")
+
+        # Case 1: pushed commit passes.
+        (work / "docs" / "sample.md").write_text(f"Published commit `{pushed_h}`.\n", encoding="utf-8")
+        e1 = check_commit_hashes(work)
+        if e1:
+            print(f"SELF-TEST FAIL: pushed commit '{pushed_h}' rejected: {e1}", file=sys.stderr)
+            return 1
+
+        # Case 2: planted local-only commit fails with origin-reachability error.
+        (work / "docs" / "sample.md").write_text(f"Unpushed commit `{local_h}`.\n", encoding="utf-8")
+        e2 = check_commit_hashes(work)
+        if not any("not reachable from origin" in err for err in e2):
+            print(f"SELF-TEST FAIL: local-only commit '{local_h}' was not rejected: {e2}", file=sys.stderr)
+            return 1
+
+        # Case 3: nonexistent commit fails with not found error.
+        (work / "docs" / "sample.md").write_text("Missing commit `dead012`.\n", encoding="utf-8")
+        e3 = check_commit_hashes(work)
+        if not any("not found in git history" in err for err in e3):
+            print(f"SELF-TEST FAIL: missing commit 'dead012' was not rejected: {e3}", file=sys.stderr)
+            return 1
+
+        print(
+            f"check-docs-counts self-test PASSED "
+            f"(pushed {pushed_h} accepted; local-only {local_h} and missing dead012 rejected)."
+        )
+        return 0
 
 
 def check_docs(root: Path, derived: dict, packer_path: Path | None) -> list[str]:
@@ -923,9 +1047,15 @@ def main() -> int:
     ap.add_argument("--run-selftest", action="store_true", help="also run `packer selftest --json`")
     ap.add_argument("--ci-metrics", type=Path, help="optional CI-generated test/coverage metrics JSON to cross-check")
     ap.add_argument("--write-metrics", type=Path, help="write derived CTest/coverage/live metrics JSON to this path")
+    ap.add_argument("--self-test", action="store_true", help="self-test commit-hash origin reachability gate")
     ap.add_argument("--check", action="store_true", help="fail if documentation drifts or links break")
     ap.add_argument("--json", action="store_true", help="print derived counts as JSON")
     a = ap.parse_args()
+
+    if a.self_test:
+        rc = self_test_commit_hashes()
+        if rc != 0 or (not a.check and not a.json and not a.write_metrics):
+            return rc
 
     root = a.source.resolve()
     derived = {
