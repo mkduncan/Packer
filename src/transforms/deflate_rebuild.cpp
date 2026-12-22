@@ -174,7 +174,7 @@ bool zlib_check_huff_lens(const std::uint32_t* freqs, int elems, int max_len, co
         int j = k << 1;
         while (j <= heap_len) {
             if (j < heap_len &&
-                smaller(heap[static_cast<std::size_t>(j + 1)], heap[static_cast<std::size_t>(j)]))
+                smaller(heap[static_cast<std::size_t>(j) + 1u], heap[static_cast<std::size_t>(j)]))
                 ++j;
             if (smaller(v, heap[static_cast<std::size_t>(j)]))
                 break;
@@ -200,7 +200,7 @@ bool zlib_check_huff_lens(const std::uint32_t* freqs, int elems, int max_len, co
         freq[static_cast<std::size_t>(node)] = 1;
         depth[static_cast<std::size_t>(node)] = 0;
     }
-    if (static_cast<std::size_t>(max_code + 1) != num_sent)
+    if (max_code < 0 || static_cast<std::size_t>(max_code) + 1u != num_sent)
         return false;
 
     for (int n = heap_len / 2; n >= 1; --n)
@@ -248,7 +248,7 @@ bool zlib_check_huff_lens(const std::uint32_t* freqs, int elems, int max_len, co
             while (bl_count[static_cast<std::size_t>(bits)] == 0)
                 --bits;
             --bl_count[static_cast<std::size_t>(bits)];
-            bl_count[static_cast<std::size_t>(bits + 1)] += 2;
+            bl_count[static_cast<std::size_t>(bits) + 1u] += 2;
             --bl_count[static_cast<std::size_t>(max_len)];
             overflow -= 2;
         } while (overflow > 0);
@@ -784,7 +784,9 @@ struct ZlibDeflateCache {
     z_stream* acquire(const ZParams& p, bool* oom) {
         if (p.window_bits < 9 || p.window_bits > 15 || (p.mem_level != 8 && p.mem_level != 9))
             return nullptr;
-        Slot& s = slots[static_cast<std::size_t>((p.window_bits - 9) * 2 + (p.mem_level - 8))];
+        const std::size_t slot_idx =
+            static_cast<std::size_t>(p.window_bits - 9) * 2u + static_cast<std::size_t>(p.mem_level - 8);
+        Slot& s = slots[slot_idx];
         if (!s.ready) {
             const int rc = deflateInit2(&s.z, p.level, Z_DEFLATED, -p.window_bits, p.mem_level, p.strategy);
             if (rc != Z_OK) {
@@ -1601,7 +1603,8 @@ private:
 
     // ZIP: every local file header with method 8 (not encrypted).
     void zip() {
-        const std::size_t max_batch = threads_ > 1 ? std::max<std::size_t>(threads_ * 4, 16) : 1;
+        const std::size_t max_batch =
+            threads_ > 1 ? std::max<std::size_t>(static_cast<std::size_t>(threads_) * 4u, 16u) : 1u;
         constexpr std::size_t kMaxBatchBytes = 16u << 20;
         std::vector<PreparedSite> batch;
         std::size_t batch_bytes = 0;
@@ -1660,7 +1663,8 @@ private:
 
     // zlib streams anywhere outside the ranges found so far.
     void zlib_anywhere() {
-        const std::size_t max_batch = threads_ > 1 ? std::max<std::size_t>(threads_ * 4, 16) : 1;
+        const std::size_t max_batch =
+            threads_ > 1 ? std::max<std::size_t>(static_cast<std::size_t>(threads_) * 4u, 16u) : 1u;
         constexpr std::size_t kMaxBatchBytes = 16u << 20;
         std::vector<PreparedSite> batch;
         std::size_t batch_bytes = 0;
