@@ -1014,3 +1014,154 @@ TEST(Optimizer, ParallelContendersAndLargeBlockSchedulingStayDeterministic) {
     EXPECT_GE(r8->blocks, 2u);
     EXPECT_EQ(read_file(t / "t1.pkra"), read_file(t / "t8.pkra"));
 }
+
+TEST(Optimizer, SlowDecodeCodecClassification) {
+    EXPECT_TRUE(is_slow_decode_codec("bsc", {0, 0}));
+    EXPECT_TRUE(is_slow_decode_codec("ppmd", {8, 64}));
+    EXPECT_FALSE(is_slow_decode_codec("zpaq", {2}));
+    EXPECT_TRUE(is_slow_decode_codec("zpaq", {3}));
+    EXPECT_TRUE(is_slow_decode_codec("zpaq", {5}));
+    EXPECT_FALSE(is_slow_decode_codec("kanzi", {6, 0}));
+    EXPECT_TRUE(is_slow_decode_codec("kanzi", {7, 0}));
+    EXPECT_TRUE(is_slow_decode_codec("kanzi", {9, 0}));
+    EXPECT_FALSE(is_slow_decode_codec("zstd", {22, 0, 0}));
+    EXPECT_FALSE(is_slow_decode_codec("lzma2", {9, 1, 0, 0}));
+    EXPECT_FALSE(is_slow_decode_codec("lz4", {9}));
+    EXPECT_FALSE(is_slow_decode_codec("brotli", {11, 24}));
+    EXPECT_FALSE(is_slow_decode_codec("bzip2", {9}));
+    EXPECT_FALSE(is_slow_decode_codec("store", {}));
+}
+
+TEST(Optimizer, SlowDecodeBlockCapSplitsOnlySlowCodecs) {
+    const Bytes raw = text(1280u << 10, 91);
+    const std::uint64_t cap = 512u << 10;
+
+    auto make_cfg = [&](const char* only_codec) {
+        config::Profile p = builtin("Maximum");
+        p.dictionaries.enabled = false;
+        p.optimization.analysis_depth = 1;
+        for (auto& [k, ms] : p.codecs)
+            if (k != "store")
+                ms.enabled = (k == only_codec);
+        OptimizerConfig cfg = cfg_for(p, /*deterministic=*/true);
+        cfg.slow_decode_block_cap = cap;
+        return cfg;
+    };
+
+    BlockHint split_hint = lane("text");
+    split_hint.allow_split = true;
+
+    // Slow-decode codec (bsc) splits into 512 KiB + 512 KiB + 256 KiB.
+    auto bsc_split = optimize_block(raw, split_hint, make_cfg("bsc"), {});
+    ASSERT_TRUE(bsc_split) << bsc_split.error().message;
+    ASSERT_EQ(bsc_split->extra_blocks.size(), 2u);
+    EXPECT_EQ(bsc_split->block.raw_size, cap);
+    EXPECT_EQ(bsc_split->extra_blocks[0].raw_size, cap);
+    EXPECT_EQ(bsc_split->extra_blocks[1].raw_size, 256u << 10);
+    EXPECT_NE(bsc_split->decision.chosen.find("(3 blocks)"), std::string::npos) << bsc_split->decision.chosen;
+    // Decode every slice independently and reassemble.
+    Bytes reassembled;
+    auto decode_one = [&](const archive::EncodedBlock& eb) {
+        archive::BlockDesc d;
+        d.raw_size = eb.raw_size;
+        d.stored_size = eb.payload.size();
+        d.stages = eb.stages;
+        d.decode_memory = eb.decode_memory;
+        Bytes slice(static_cast<std::size_t>(eb.raw_size));
+        ASSERT_TRUE(archive::decode_block(eb.payload, d, slice, {}));
+        reassembled.insert(reassembled.end(), slice.begin(), slice.end());
+    };
+    decode_one(bsc_split->block);
+    for (const auto& eb : bsc_split->extra_blocks)
+        decode_one(eb);
+    EXPECT_EQ(reassembled, raw);
+
+    // Without allow_split, even bsc keeps one block.
+    BlockHint nosplit_hint = lane("text");
+    auto bsc_single = optimize_block(raw, nosplit_hint, make_cfg("bsc"), {});
+    ASSERT_TRUE(bsc_single) << bsc_single.error().message;
+    EXPECT_TRUE(bsc_single->extra_blocks.empty());
+    EXPECT_EQ(bsc_single->block.raw_size, raw.size());
+
+    // Fast-decode codec (zstd) is never split even with allow_split=true.
+    auto zstd_res = optimize_block(raw, split_hint, make_cfg("zstd"), {});
+    ASSERT_TRUE(zstd_res) << zstd_res.error().message;
+    EXPECT_TRUE(zstd_res->extra_blocks.empty());
+    EXPECT_EQ(zstd_res->block.raw_size, raw.size());
+}
+
+TEST(Optimizer, SlowDecodeBlockCapArchiveDeterminismAndRoundTrip) {
+    TempDir t;
+    const Bytes data = text(13u << 20, 92);
+    put(t / "in/big.txt", data);
+
+    config::Profile p = builtin("Maximum");
+    p.solid.block_mib = 16;
+    p.dictionaries.enabled = false;
+    p.optimization.analysis_depth = 1;
+    for (auto& [k, ms] : p.codecs)
+        if (k != "store")
+            ms.enabled = (k == "bsc");
+
+    auto a = create(p, {t / "in"}, t / "a.pkra", 1, true);
+    auto b = create(p, {t / "in"}, t / "b.pkra", 4, true);
+    ASSERT_TRUE(a) << a.error().message;
+    ASSERT_TRUE(b) << b.error().message;
+    EXPECT_EQ(a->blocks, 2u);
+    EXPECT_EQ(b->blocks, 2u);
+    EXPECT_EQ(read_file(t / "a.pkra"), read_file(t / "b.pkra"));
+
+    ExtractOptions eo;
+    eo.archive = t / "a.pkra";
+    eo.destination = t / "out";
+    Progress pr;
+    auto x = extract_archive(eo, pr);
+    ASSERT_TRUE(x) << x.error().message;
+    EXPECT_EQ(read_file(t / "out/in/big.txt"), data);
+}
+
+TEST(Optimizer, SlowDecodeBlockCapDedupAcrossSplitBoundary) {
+    TempDir t;
+    const Bytes repeated = text(256u << 10, 93);
+    Bytes crossing = text((12u << 20) - (100u << 10), 94);
+    crossing.insert(crossing.end(), repeated.begin(), repeated.end());
+    crossing.insert(crossing.end(), (1u << 20), static_cast<std::uint8_t>('x'));
+    // Put a second file containing the exact same repeated chunk after the split boundary.
+    Bytes tail = repeated;
+    const Bytes tail_pad = text(256u << 10, 95);
+    tail.insert(tail.end(), tail_pad.begin(), tail_pad.end());
+    put(t / "in/a.txt", crossing);
+    put(t / "in/b.txt", tail);
+
+    config::Profile p = builtin("Maximum");
+    p.solid.block_mib = 16;
+    p.dictionaries.enabled = false;
+    p.deduplication.enabled = true;
+    p.deduplication.chunking = "fastcdc";
+    p.deduplication.average_chunk_kib = 8;
+    p.optimization.analysis_depth = 1;
+    for (auto& [k, ms] : p.codecs)
+        if (k != "store")
+            ms.enabled = (k == "bsc");
+
+    auto c = create(p, {t / "in"}, t / "x.pkra", 2, true);
+    ASSERT_TRUE(c) << c.error().message;
+    EXPECT_GE(c->blocks, 2u);
+
+    auto r = archive::ArchiveReader::open(t / "x.pkra");
+    ASSERT_TRUE(r) << r.error().message;
+    for (const auto& ch : r->index().chunks) {
+        ASSERT_LT(ch.block, r->index().blocks.size());
+        const auto& blk = r->index().blocks[static_cast<std::size_t>(ch.block)];
+        EXPECT_LE(ch.offset + ch.length, blk.raw_size);
+    }
+
+    ExtractOptions eo;
+    eo.archive = t / "x.pkra";
+    eo.destination = t / "out";
+    Progress pr;
+    auto x = extract_archive(eo, pr);
+    ASSERT_TRUE(x) << x.error().message;
+    EXPECT_EQ(read_file(t / "out/in/a.txt"), crossing);
+    EXPECT_EQ(read_file(t / "out/in/b.txt"), tail);
+}

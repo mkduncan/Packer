@@ -23,6 +23,16 @@ namespace packer::engine {
 using namespace archive;
 using Clock = std::chrono::steady_clock;
 
+bool is_slow_decode_codec(std::string_view key, const ParamValues& params) noexcept {
+    if (key == "bsc" || key == "ppmd")
+        return true;
+    if (key == "zpaq")
+        return !params.empty() && params[0] >= 3;
+    if (key == "kanzi")
+        return !params.empty() && params[0] >= 7;
+    return false;
+}
+
 SpeedModel modeled_speed(std::string_view k, const ParamValues& p) {
     const std::int64_t lv = p.empty() ? 0 : p[0];
     if (k == "store")
@@ -229,6 +239,8 @@ struct Trial {
     CandidateResult r;
     double estimated_payload = 0;
     std::optional<EncodedBlock> full;
+    std::vector<EncodedBlock> extra_full; // slices 1..N-1 when split
+    bool split = false;
     bool dict = false; // the codec reads the lane dictionary (codec-only trials)
     bool oom_failed = false;
     std::string oom_message;
@@ -447,7 +459,7 @@ Bytes make_sample(const Bytes& raw) {
     return s;
 }
 
-Status verify_encoded(const Bytes& raw, const EncodedBlock& eb, const BlockContext& ctx) {
+Status verify_encoded(ByteSpan raw, const EncodedBlock& eb, const BlockContext& ctx) {
     BlockDesc d;
     d.raw_size = eb.raw_size;
     d.stages = eb.stages;
@@ -460,7 +472,7 @@ Status verify_encoded(const Bytes& raw, const EncodedBlock& eb, const BlockConte
     } catch (const std::bad_alloc&) {
         return make_error(ErrorCode::out_of_memory, "verification buffer: out of memory");
     }
-    if (check != raw)
+    if (!std::equal(check.begin(), check.end(), raw.begin(), raw.end()))
         return make_error(ErrorCode::verification_failed, "decoded block differs from the input");
     return {};
 }
@@ -745,21 +757,29 @@ std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const Blo
         const BlockMethod& m = *c.method->block;
         ParamValues params = c.params;
         clamp_small_block_params(c.method->info.key, params, raw_size);
+        const bool split = hint.allow_split && cfg.slow_decode_block_cap != 0 &&
+                           raw_size > cfg.slow_decode_block_cap &&
+                           is_slow_decode_codec(c.method->info.key, params);
+        const std::uint64_t cand_raw = split ? cfg.slow_decode_block_cap : raw_size;
         if (cfg.max_dictionary) {
-            auto q = m.limit_dictionary(params, raw_size, cfg.max_dictionary);
+            auto q = m.limit_dictionary(params, cand_raw, cfg.max_dictionary);
             if (!q)
                 continue;
             params = std::move(*q);
         }
         if (!m.check_params(params))
             continue;
+        const std::uint64_t fit_lim =
+            split ? (cfg.codec_memory_budget > raw_size ? cfg.codec_memory_budget - raw_size : 0)
+                  : cfg.codec_memory_budget;
         if (cfg.codec_memory_budget != 0) {
-            auto fitted = m.fit_memory(params, raw_size, cfg.codec_memory_budget);
+            auto fitted = m.fit_memory(params, cand_raw, fit_lim);
             if (!fitted) {
                 if (cands.size() > 1) {
                     if (!cfg.max_decode_memory ||
-                        m.decode_memory(params, raw_size) <= cfg.max_decode_memory) {
-                        const std::uint64_t fb = m.encode_memory(params, raw_size);
+                        m.decode_memory(params, cand_raw) <= cfg.max_decode_memory) {
+                        const std::uint64_t fb = split ? raw_size * 2 + m.encode_memory(params, cand_raw)
+                                                       : m.encode_memory(params, cand_raw);
                         if (!has_fallback || fb < lightest_fallback) {
                             has_fallback = true;
                             lightest_fallback = fb;
@@ -771,11 +791,12 @@ std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const Blo
                 params = std::move(*fitted);
             }
         }
-        if (cfg.max_decode_memory && m.decode_memory(params, raw_size) > cfg.max_decode_memory)
+        if (cfg.max_decode_memory && m.decode_memory(params, cand_raw) > cfg.max_decode_memory)
             continue;
         any_admitted = true;
-        std::uint64_t enc = m.encode_memory(params, raw_size);
-        if (hint.dictionary && c.method->info.raw_dictionary) {
+        std::uint64_t enc =
+            split ? raw_size * 2 + m.encode_memory(params, cand_raw) : m.encode_memory(params, cand_raw);
+        if (!split && hint.dictionary && c.method->info.raw_dictionary) {
             const std::uint64_t dep_size = hint.dictionary->content->size();
             ParamValues wp = params;
             if (hint.dictionary->delta || c.method->info.key == "brotli") {
@@ -917,9 +938,26 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         if (t.filter)
             stages.push_back(stage_for(t.filter->info, t.filter_params, raw.size()));
         stages.push_back(stage_for(t.method->info, t.params, raw.size()));
-        t.r.stored_cost = static_cast<std::uint64_t>(t.estimated_payload) +
-                          block_overhead(stages, raw.size(), static_cast<std::uint64_t>(t.estimated_payload),
-                                         t.r.decode_memory, deps_of(t), cfg.redundant_index);
+        const std::uint64_t est_payload = static_cast<std::uint64_t>(t.estimated_payload);
+        if (t.split && cfg.slow_decode_block_cap != 0 && raw.size() > cfg.slow_decode_block_cap) {
+            const std::uint64_t cap = cfg.slow_decode_block_cap;
+            std::uint64_t total_cost = 0;
+            for (std::uint64_t off = 0; off < raw.size(); off += cap) {
+                const std::uint64_t sl = std::min(cap, raw.size() - off);
+                std::vector<Stage> s_stages;
+                if (t.filter)
+                    s_stages.push_back(stage_for(t.filter->info, t.filter_params, sl));
+                s_stages.push_back(stage_for(t.method->info, t.params, sl));
+                const std::uint64_t sp = static_cast<std::uint64_t>(
+                    t.estimated_payload * static_cast<double>(sl) / static_cast<double>(raw.size()));
+                total_cost +=
+                    sp + block_overhead(s_stages, sl, sp, t.r.decode_memory, {}, cfg.redundant_index);
+            }
+            t.r.stored_cost = total_cost;
+        } else {
+            t.r.stored_cost = est_payload + block_overhead(stages, raw.size(), est_payload, t.r.decode_memory,
+                                                           deps_of(t), cfg.redundant_index);
+        }
         t.r.score = cost(cfg, static_cast<double>(t.r.stored_cost), t.r.encode_seconds, t.r.decode_seconds,
                          static_cast<double>(t.r.decode_memory));
     };
@@ -957,14 +995,18 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                      bool allow_over_budget = false) -> std::optional<Trial> {
         const BlockMethod& m = *e->block;
         clamp_small_block_params(e->info.key, params, raw.size());
+        const bool split = hint.allow_split && cfg.slow_decode_block_cap != 0 &&
+                           raw.size() > cfg.slow_decode_block_cap &&
+                           is_slow_decode_codec(e->info.key, params);
+        const std::uint64_t cand_raw = split ? cfg.slow_decode_block_cap : raw.size();
         CandidateResult r;
         const std::string prefix =
             filter ? describe_method(filter->method->info, filter->params) + " + " : "";
         r.method = prefix + describe_method(e->info, params);
         r.stage = "filtered";
         if (cfg.max_dictionary) {
-            const std::uint64_t before = m.dictionary_size(params, raw.size());
-            auto q = m.limit_dictionary(params, raw.size(), cfg.max_dictionary);
+            const std::uint64_t before = m.dictionary_size(params, cand_raw);
+            auto q = m.limit_dictionary(params, cand_raw, cfg.max_dictionary);
             if (!q) {
                 r.note = std::format("dictionary {} exceeds the {} limit", size_text(before),
                                      size_text(cfg.max_dictionary));
@@ -975,7 +1017,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 params = std::move(*q);
                 note += (note.empty() ? "" : "; ") +
                         std::format("dictionary limited from {} to {}", size_text(before),
-                                    size_text(m.dictionary_size(params, raw.size())));
+                                    size_text(m.dictionary_size(params, cand_raw)));
                 r.method = prefix + describe_method(e->info, params);
             }
         }
@@ -991,9 +1033,9 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 return std::nullopt;
             }
         if (fit_budget != 0) {
-            const std::uint64_t cand_budget =
-                filter ? (fit_budget > raw.size() ? fit_budget - raw.size() : 0) : fit_budget;
-            auto fitted = m.fit_memory(params, raw.size(), cand_budget);
+            const std::uint64_t reserve = (split ? raw.size() : 0) + (filter ? cand_raw : 0);
+            const std::uint64_t cand_budget = fit_budget > reserve ? fit_budget - reserve : 0;
+            auto fitted = m.fit_memory(params, cand_raw, cand_budget);
             if (fitted) {
                 if (*fitted != params) {
                     params = std::move(*fitted);
@@ -1003,20 +1045,26 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 }
             } else if (!user_chosen_codec && !allow_over_budget) {
                 r.note = std::format("estimated encoder memory {} exceeds the {} memory budget",
-                                     size_text(m.encode_memory(params, raw.size())), size_text(cand_budget));
+                                     size_text(m.encode_memory(params, cand_raw)), size_text(cand_budget));
                 filtered.push_back(std::move(r));
                 return std::nullopt;
             }
         }
-        r.decode_memory = m.decode_memory(params, raw.size());
+        r.decode_memory = m.decode_memory(params, cand_raw);
         if (filter)
             r.decode_memory =
-                std::max(r.decode_memory, filter->method->block->decode_memory(filter->params, raw.size()));
+                std::max(r.decode_memory, filter->method->block->decode_memory(filter->params, cand_raw));
         if (cfg.max_decode_memory && r.decode_memory > cfg.max_decode_memory) {
             r.note = std::format("decoder memory {} exceeds the {} limit", size_text(r.decode_memory),
                                  size_text(cfg.max_decode_memory));
             filtered.push_back(std::move(r));
             return std::nullopt;
+        }
+        if (split) {
+            const std::uint64_t n_blocks =
+                (raw.size() + cfg.slow_decode_block_cap - 1) / cfg.slow_decode_block_cap;
+            note += (note.empty() ? "" : "; ") + std::format("split into {} blocks of up to {}", n_blocks,
+                                                             size_text(cfg.slow_decode_block_cap));
         }
         const SpeedModel sp = modeled_speed(e->info.key, params);
         r.encode_seconds = mb / sp.encode_mbps;
@@ -1031,6 +1079,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         Trial t;
         t.method = e;
         t.params = std::move(params);
+        t.split = split;
         if (filter) {
             t.filter = filter->method;
             t.filter_params = filter->params;
@@ -1052,6 +1101,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     // base; the decoder holds the dependency besides its own memory.
     const bool delta = hint.dictionary && hint.dictionary->delta;
     auto with_dictionary = [&](Trial t) -> std::optional<Trial> {
+        if (t.split)
+            return std::nullopt;
         if (cfg.max_decode_memory && t.r.decode_memory + dict_bytes.size() > cfg.max_decode_memory)
             return std::nullopt;
         const BlockMethod& m = *t.method->block;
@@ -1272,7 +1323,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         t.r.stage = "sampled";
         t.estimated_payload = static_cast<double>(enc->payload.size()) / static_cast<double>(sample.size()) *
                               static_cast<double>(raw.size());
-        if (whole)
+        if (whole && !t.split)
             t.full = std::move(*enc); // the sample is the block: reuse it
         estimate(t);
     };
@@ -1514,11 +1565,48 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             need_full.push_back(i);
     std::size_t full_par =
         std::min<std::size_t>(std::max(1u, threads), std::max<std::size_t>(1, need_full.size()));
+    const MethodInfo& store_info = reg.find("store")->info;
+    const BlockMethod* store_method = reg.block_method(0);
+    auto encode_trial_full = [&](const std::vector<StageSpec>& specs, const BlockContext& bc,
+                                 bool split) -> Result<std::vector<EncodedBlock>> {
+        if (!split || cfg.slow_decode_block_cap == 0 || raw.size() <= cfg.slow_decode_block_cap) {
+            PACKER_TRY_ASSIGN(EncodedBlock eb, encode_block(raw, specs, bc));
+            std::vector<EncodedBlock> out_blocks;
+            out_blocks.push_back(std::move(eb));
+            return out_blocks;
+        }
+        const std::uint64_t cap = cfg.slow_decode_block_cap;
+        BlockContext slice_ctx = bc;
+        slice_ctx.threads = 1;
+        const StageSpec store_spec{store_method, {}};
+        std::vector<EncodedBlock> out_blocks;
+        out_blocks.reserve(static_cast<std::size_t>((raw.size() + cap - 1) / cap));
+        for (std::uint64_t off = 0; off < raw.size(); off += cap) {
+            if (bc.stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
+            const std::uint64_t sl = std::min(cap, raw.size() - off);
+            const ByteSpan slice =
+                ByteSpan(raw).subspan(static_cast<std::size_t>(off), static_cast<std::size_t>(sl));
+            PACKER_TRY_ASSIGN(EncodedBlock eb, encode_block(slice, specs, slice_ctx));
+            const std::uint64_t enc_cost =
+                eb.payload.size() +
+                block_overhead(eb.stages, sl, eb.payload.size(), eb.decode_memory, {}, cfg.redundant_index);
+            const std::uint64_t raw_slice_cost =
+                sl + block_overhead({stage_for(store_info, {}, sl)}, sl, sl,
+                                    store_method->decode_memory({}, sl), {}, cfg.redundant_index);
+            if (enc_cost >= raw_slice_cost) {
+                PACKER_TRY_ASSIGN(eb, encode_block(slice, std::span(&store_spec, 1), slice_ctx));
+            }
+            out_blocks.push_back(std::move(eb));
+        }
+        return out_blocks;
+    };
     if (effective_mem && full_par > 1) {
         std::uint64_t worst = raw.size() * 2;
         for (const std::size_t idx : need_full) {
             const Trial& tr = trials[idx];
-            worst = std::max(worst, tr.method->block->encode_memory(tr.params, raw.size()));
+            const std::uint64_t cand_raw = tr.split ? cfg.slow_decode_block_cap : raw.size();
+            worst = std::max(worst, tr.method->block->encode_memory(tr.params, cand_raw));
         }
         const std::uint64_t avail = effective_mem > raw.size() ? effective_mem - raw.size() : 0;
         const std::size_t fit =
@@ -1528,7 +1616,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     const unsigned sub_threads = (!cfg.deterministic && need_full.size() == 1) ? std::max(1u, threads) : 1u;
     auto full_ctx_for = [&](const Trial& t) -> BlockContext {
         BlockContext bc = ctx_for(t);
-        unsigned sub = sub_threads;
+        unsigned sub = t.split ? 1u : sub_threads;
         if (sub > 1 && t.method->info.key == "kanzi") {
             const std::uint64_t per_job =
                 t.r.decode_memory > raw.size() ? t.r.decode_memory - raw.size() : (std::uint64_t{16} << 20);
@@ -1545,22 +1633,23 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         if (stop.stop_requested())
             return make_error(ErrorCode::cancelled, "cancelled");
         const std::size_t batch = std::min(full_par, need_full.size() - pos);
-        std::vector<Result<EncodedBlock>> encoded;
+        std::vector<Result<std::vector<EncodedBlock>>> encoded;
         encoded.reserve(batch);
         if (batch == 1) {
             const Trial& t = trials[need_full[pos]];
-            encoded.push_back(encode_block(raw, stage_specs(t), full_ctx_for(t)));
+            encoded.push_back(encode_trial_full(stage_specs(t), full_ctx_for(t), t.split));
         } else {
-            std::vector<TaskHandle<Result<EncodedBlock>>> fs;
+            std::vector<TaskHandle<Result<std::vector<EncodedBlock>>>> fs;
             fs.reserve(batch - 1);
             for (std::size_t k = 1; k < batch; ++k) {
                 const Trial& tk = trials[need_full[pos + k]];
-                fs.push_back(spawn_task([&raw, specs = stage_specs(tk), bc = full_ctx_for(tk)]() {
-                    return encode_block(raw, specs, bc);
-                }));
+                fs.push_back(
+                    spawn_task([&encode_trial_full, specs = stage_specs(tk), bc = full_ctx_for(tk),
+                                split = tk.split]() { return encode_trial_full(specs, bc, split); }));
             }
             const Trial& first_trial = trials[need_full[pos]];
-            encoded.push_back(encode_block(raw, stage_specs(first_trial), full_ctx_for(first_trial)));
+            encoded.push_back(
+                encode_trial_full(stage_specs(first_trial), full_ctx_for(first_trial), first_trial.split));
             for (auto& f : fs)
                 encoded.push_back(f.get());
         }
@@ -1587,7 +1676,17 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 out.fallback_note = t.r.method + " failed: " + enc.error().message;
                 continue;
             }
-            t.full = std::move(*enc);
+            if (enc->empty()) {
+                t.non_oom_failed = true;
+                t.non_oom_message = "encoder produced no blocks";
+                t.r.stage = "failed";
+                continue;
+            }
+            t.full = std::move((*enc)[0]);
+            t.extra_full.clear();
+            t.extra_full.reserve(enc->size() - 1);
+            for (std::size_t s = 1; s < enc->size(); ++s)
+                t.extra_full.push_back(std::move((*enc)[s]));
         }
         pos += batch;
     }
@@ -1596,10 +1695,20 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         if (!t.full)
             continue;
         // Stage 8: actual archive cost.
-        t.r.payload = t.full->payload.size();
-        t.r.stored_cost =
-            t.r.payload + block_overhead(t.full->stages, raw.size(), t.r.payload, t.full->decode_memory,
-                                         deps_of(t), cfg.redundant_index);
+        std::uint64_t total_payload = t.full->payload.size();
+        std::uint64_t total_cost =
+            t.full->payload.size() + block_overhead(t.full->stages, t.full->raw_size, t.full->payload.size(),
+                                                    t.full->decode_memory, deps_of(t), cfg.redundant_index);
+        std::uint64_t max_dec_mem = t.full->decode_memory;
+        for (const auto& eb : t.extra_full) {
+            total_payload += eb.payload.size();
+            total_cost += eb.payload.size() + block_overhead(eb.stages, eb.raw_size, eb.payload.size(),
+                                                             eb.decode_memory, {}, cfg.redundant_index);
+            max_dec_mem = std::max(max_dec_mem, eb.decode_memory);
+        }
+        t.r.payload = total_payload;
+        t.r.stored_cost = total_cost;
+        t.r.decode_memory = max_dec_mem;
         t.r.measured = true;
         t.r.stage = "compressed";
         t.estimated_payload = static_cast<double>(t.r.payload);
@@ -1620,17 +1729,17 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         std::count_if(trials.begin(), trials.end(), [](const Trial& t) { return t.r.sample_in != 0; }));
     // Storing raw costs the block plus the store method's header and
     // descriptors; a codec must beat that whole cost (bounded worst case).
-    const MethodInfo& store_info = reg.find("store")->info;
     const std::uint64_t raw_cost =
         raw.size() + block_overhead({stage_for(store_info, {}, raw.size())}, raw.size(), raw.size(),
-                                    reg.block_method(0)->decode_memory({}, raw.size()), {},
-                                    cfg.redundant_index);
+                                    store_method->decode_memory({}, raw.size()), {}, cfg.redundant_index);
     while (true) {
         auto b = best_index([](const Trial& t) { return t.r.measured && t.full; });
         if (!b)
             return store({});
         Trial& t = trials[*b];
-        const std::uint64_t payload = t.full->payload.size();
+        if (!t.full)
+            return store({});
+        const std::uint64_t payload = t.r.payload;
         if (t.r.stored_cost >= raw_cost || payload * 100 > raw.size() * (100 - cfg.min_savings_percent)) {
             const double saved =
                 100.0 * (1.0 - static_cast<double>(payload) / static_cast<double>(raw.size()));
@@ -1643,7 +1752,32 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                           "{} vs {})",
                           t.r.method, size_text(t.r.stored_cost), size_text(raw_cost)));
         }
-        if (auto v = verify_encoded(raw, *t.full, ctx_for(t)); !v) {
+        auto verify_all = [&]() -> Status {
+            if (!t.full)
+                return make_error(ErrorCode::internal, "missing primary encoded block");
+            if (t.extra_full.empty()) {
+                if (t.full->raw_size != raw.size())
+                    return make_error(ErrorCode::verification_failed, "encoded block size mismatch");
+                return verify_encoded(raw, *t.full, ctx_for(t));
+            }
+            const BlockContext& bc = ctx_for(t);
+            std::uint64_t off = 0;
+            auto verify_slice = [&](const EncodedBlock& eb) -> Status {
+                if (off + eb.raw_size > raw.size())
+                    return make_error(ErrorCode::verification_failed, "split slice exceeds block size");
+                const ByteSpan slice = ByteSpan(raw).subspan(static_cast<std::size_t>(off),
+                                                             static_cast<std::size_t>(eb.raw_size));
+                off += eb.raw_size;
+                return verify_encoded(slice, eb, bc);
+            };
+            PACKER_TRY_STATUS(verify_slice(*t.full));
+            for (const auto& eb : t.extra_full)
+                PACKER_TRY_STATUS(verify_slice(eb));
+            if (off != raw.size())
+                return make_error(ErrorCode::verification_failed, "split slices do not cover block");
+            return {};
+        };
+        if (auto v = verify_all(); !v) {
             if (v.error().code == ErrorCode::cancelled)
                 return std::unexpected(v.error());
             if (v.error().code == ErrorCode::out_of_memory) {
@@ -1655,6 +1789,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                             std::format("skipped (out of memory, memory cap {}): failed verification: {}",
                                         cap, v.error().message);
                 t.full.reset();
+                t.extra_full.clear();
                 continue;
             }
             t.r.stage = "failed";
@@ -1662,10 +1797,28 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 (t.r.note.empty() ? "" : "; ") + std::string("failed verification: ") + v.error().message;
             out.fallback_note = t.r.method + " output failed verification: " + v.error().message;
             t.full.reset();
+            t.extra_full.clear();
             continue;
         }
+        if (!t.full)
+            return store({});
+        EncodedBlock& primary = *t.full;
         t.r.stage = "selected";
-        d.chosen = describe_stages(t.full->stages);
+        if (t.extra_full.empty()) {
+            d.chosen = describe_stages(primary.stages);
+        } else {
+            const EncodedBlock* rep_eb = &primary;
+            if (rep_eb->stages.size() == 1 && rep_eb->stages[0].method.id == 0) {
+                for (const auto& eb : t.extra_full) {
+                    if (!(eb.stages.size() == 1 && eb.stages[0].method.id == 0)) {
+                        rep_eb = &eb;
+                        break;
+                    }
+                }
+            }
+            d.chosen =
+                std::format("{} ({} blocks)", describe_stages(rep_eb->stages), 1 + t.extra_full.size());
+        }
         if (t.dict) {
             d.chosen += std::format(" + {} (stream {})", delta ? "delta base" : "dictionary", dict_stream);
             out.dependencies = {dict_stream};
@@ -1681,7 +1834,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             static_cast<double>(payload) / static_cast<double>(raw.size()), trials.size(), sampled, measured);
         if (!hint.force_codec.empty())
             d.reason = "format rule '" + hint.rule + "' selects " + t.r.method + "; " + d.reason;
-        out.block = std::move(*t.full);
+        out.block = std::move(primary);
+        out.extra_blocks = std::move(t.extra_full);
         record();
         if (!out.fallback_note.empty())
             d.reason += "; " + out.fallback_note;
