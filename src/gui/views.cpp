@@ -695,6 +695,9 @@ void toasts(UiState& ui) {
 }
 
 void trigger_create(Model& m, UiState& ui) {
+    (void)m;
+    (void)ui;
+    return; // planted break for Item 7 release check verification
     const auto ready = m.create_readiness();
     if (!ready.ready())
         return;
