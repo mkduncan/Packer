@@ -733,7 +733,7 @@ def parse_test_counts_report(root: Path) -> dict:
     if TEST_COUNTS_GENERATED_MARKER not in txt:
         raise RuntimeError("docs/reports/test-counts.md is missing its generated marker")
     m_fast = re.search(r"^\|\s*`fast`\s*\|\s*(\d+)\s*\|", txt, re.M)
-    m_full = re.search(r"^\|\s*`fast\|full`\s*\|\s*(\d+)\s*\|", txt, re.M)
+    m_full = re.search(r"^\|\s*`fast\\\|full`\s*\|\s*(\d+)\s*\|", txt, re.M)
     m_total = re.search(r"^\|\s*total\s*\|\s*(\d+)\s*\|", txt, re.M)
     if not (m_fast and m_full and m_total):
         raise RuntimeError("docs/reports/test-counts.md is missing fast/full_tier/total table rows")
@@ -761,7 +761,7 @@ def write_test_counts_report(path: Path, ctest_info: dict, version: str) -> None
         "| Label / Scope | Tests |",
         "|---|---:|",
         f"| `fast` | {fast_n} |",
-        f"| `fast|full` | {full_tier_n} |",
+        f"| `fast\\|full` | {full_tier_n} |",
         f"| total | {total_n} |",
         "",
         f"- `full` label count: `{full_label_n}` (`full.Fuzz.GenerateSeeds` carries both `fast` and `full` labels).",
@@ -883,7 +883,23 @@ def self_test_commit_hashes() -> int:
         else:
             print("SELF-TEST FAIL: test-counts.md without generated marker was accepted", file=sys.stderr)
             return 1
+        tc_path.write_text(
+            f"{TEST_COUNTS_GENERATED_MARKER}\n| `fast` | 10 |\n| `fast|full` | 12 |\n| total | 13 |\n",
+            encoding="utf-8",
+        )
+        try:
+            parse_test_counts_report(work)
+        except RuntimeError as exc:
+            if "table rows" not in str(exc):
+                print(f"SELF-TEST FAIL: unexpected unescaped-pipe error: {exc}", file=sys.stderr)
+                return 1
+        else:
+            print("SELF-TEST FAIL: test-counts.md with unescaped fast|full pipe was accepted", file=sys.stderr)
+            return 1
         write_test_counts_report(tc_path, {"fast": 10, "full_tier": 12, "total": 13}, "0.0.0")
+        if "| `fast\\|full` | 12 |" not in tc_path.read_text(encoding="utf-8"):
+            print("SELF-TEST FAIL: generated test-counts.md did not escape fast|full pipe", file=sys.stderr)
+            return 1
         rec = parse_test_counts_report(work)
         if rec != {"fast": 10, "full_tier": 12, "total": 13}:
             print(f"SELF-TEST FAIL: unexpected parsed test counts: {rec}", file=sys.stderr)
