@@ -24,6 +24,18 @@ struct RestorePolicy {
 std::vector<std::string> apply_metadata(const std::filesystem::path& p, const archive::Metadata& m,
                                         archive::EntryType type, const RestorePolicy& policy);
 
+// Attempts to apply regular-file metadata directly to an already-open native
+// handle (Windows HANDLE or POSIX fd) without reopening the path. Returns true
+// when handled completely (with any warnings appended to `diffs`), or false
+// when the caller must fall back to apply_metadata() by path (e.g. security
+// descriptors, special bits, xattrs, or NTFS compression changes).
+bool apply_metadata_to_handle(std::intptr_t native_handle, const std::filesystem::path& p,
+                              const archive::Metadata& m, const RestorePolicy& policy,
+                              bool parent_uncompressed, std::vector<std::string>& diffs);
+
+// Fast check whether a directory lacks NTFS compression (always true on POSIX).
+bool directory_is_uncompressed(const std::filesystem::path& dir);
+
 // Writes an alternate data stream (Windows "file:name"). The producer pushes
 // the stream's bytes into the sink it is given.
 using ByteSinkFn = std::function<Status(std::span<const std::uint8_t>)>;

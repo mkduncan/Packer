@@ -15,7 +15,13 @@
 #include <string>
 #include <vector>
 
+namespace packer::archive {
+struct Metadata;
+}
+
 namespace packer::fs {
+
+struct RestorePolicy;
 
 #if defined(PACKER_OS_WINDOWS)
 using NativeHandle = void*;
@@ -120,6 +126,12 @@ public:
     // rename still never exposes a partially written file to other processes
     // or after this process is terminated.
     Status commit(bool overwrite, bool durable = true);
+    // Commits like commit() and applies regular-file metadata on the same open
+    // handle when possible (Windows: after FileRenameInfo; POSIX: before
+    // link/rename). Falls back to apply_metadata() by path when needed.
+    Status commit_with_metadata(bool overwrite, bool durable, const archive::Metadata& m,
+                                const RestorePolicy& policy, bool parent_uncompressed,
+                                std::vector<std::string>& meta_warnings);
     // Closes and deletes the temporary file (also done by the destructor if
     // the file was neither committed nor discarded).
     void discard() noexcept;

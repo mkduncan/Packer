@@ -52,10 +52,10 @@ using archive::Entry;
 using archive::EntryType;
 using Native = std::filesystem::path::string_type;
 constexpr std::size_t kWriteRun = 4u << 20;
-constexpr std::uint64_t kSmallPoolMaxFile = 256u << 10;
+constexpr std::uint64_t kSmallPoolMaxFile = 1u << 20;
 constexpr std::size_t kSmallPoolMinFiles = 8;
-constexpr std::size_t kSmallPoolMaxPending = 128;
-constexpr std::uint64_t kSmallPoolMaxBytes = 16u << 20;
+constexpr std::size_t kSmallPoolMaxPending = 512;
+constexpr std::uint64_t kSmallPoolMaxBytes = 32u << 20;
 
 struct SmallFileTask {
     std::size_t seq = 0;
@@ -70,6 +70,7 @@ struct SmallFileTask {
     bool durable = false;
     bool allow_replace = false;
     bool parent_fresh = false;
+    bool parent_uncompressed = true;
 };
 
 struct SmallFileOutcome {
@@ -158,7 +159,9 @@ SmallFileOutcome run_small_file(const SmallFileTask& t, const std::stop_token& s
         o.kind = SmallFileOutcome::Kind::cancelled;
         return o;
     }
-    if (auto cs = out->commit(replace, t.durable); !cs) {
+    if (auto cs = out->commit_with_metadata(replace, t.durable, *t.meta, *t.meta_policy,
+                                            t.parent_uncompressed, o.meta_warnings);
+        !cs) {
         if (t.parent_fresh) {
             if (!check_dest())
                 return o;
@@ -175,9 +178,6 @@ SmallFileOutcome run_small_file(const SmallFileTask& t, const std::stop_token& s
     o.write_seconds = seconds_since(wt0);
     o.committed = true;
     o.bytes = t.data.size();
-    const auto mt0 = std::chrono::steady_clock::now();
-    o.meta_warnings = fs::apply_metadata(t.dest, *t.meta, EntryType::file, *t.meta_policy);
-    o.meta_seconds = seconds_since(mt0);
     return o;
 }
 
@@ -485,9 +485,13 @@ private:
     std::size_t index_of(const Item& it) const { return static_cast<std::size_t>(&it - items_.data()); }
     enum : std::uint8_t { kFailed = 1, kSkipped = 2, kDiffers = 4, kReached = 8 };
 
-    bool do_directory(std::size_t i);
+    bool do_directory(std::size_t i, bool* created_new = nullptr);
     bool do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const Digest256& digest,
-                 const Entry& meta_from);
+                 const Entry& meta_from, bool* meta_applied = nullptr);
+    bool parent_uncompressed(const Entry& e) const noexcept {
+        return e.parent == 0 ? root_uncompressed_
+                             : dir_uncompressed_[static_cast<std::size_t>(e.parent - 1)] != 0;
+    }
     bool do_alt_streams(const Item& it, const Entry& e, const std::filesystem::path& target,
                         bool advance_before_first = true);
     bool do_hardlink(std::size_t i);
@@ -505,6 +509,8 @@ private:
     std::vector<Item> items_;
     std::vector<std::uint8_t> marks_ = std::vector<std::uint8_t>(items_.size());
     std::vector<std::int8_t> dir_safe_ = std::vector<std::int8_t>(items_.size(), -1);
+    std::vector<std::uint8_t> dir_uncompressed_ = std::vector<std::uint8_t>(items_.size(), 1);
+    bool root_uncompressed_ = true;
     std::size_t cur_file_step_ = 0;
 
 public:
@@ -582,6 +588,13 @@ Status Job::select() {
 }
 
 Status Job::plan_names() {
+#if defined(_WIN32)
+    std::error_code norm_ec;
+    std::filesystem::path norm_abs = std::filesystem::absolute(o_.destination, norm_ec);
+    const std::filesystem::path root_dest = norm_ec ? o_.destination : norm_abs.lexically_normal();
+#else
+    const std::filesystem::path& root_dest = o_.destination;
+#endif
     // Per destination directory: collision key -> taken.
     std::map<std::uint64_t, std::map<Native, bool>> taken;
     for (std::size_t i = 0; i < items_.size(); ++i) {
@@ -630,7 +643,7 @@ Status Job::plan_names() {
         }
         used.emplace(collision_key(native), true);
         const std::filesystem::path base =
-            e.parent == 0 ? o_.destination : items_[static_cast<std::size_t>(e.parent - 1)].dest;
+            e.parent == 0 ? root_dest : items_[static_cast<std::size_t>(e.parent - 1)].dest;
         if (base.empty())
             continue; // parent rejected: the child is reported when processed
         it.dest = base / std::filesystem::path(native);
@@ -665,11 +678,14 @@ bool Job::check_existing(const Item& it, bool& skip, bool& replace) {
     return false;
 }
 
-bool Job::do_directory(std::size_t i) {
+bool Job::do_directory(std::size_t i, bool* created_new) {
+    if (created_new)
+        *created_new = false;
     Item& it = items_[i];
     switch (fs::probe(it.dest)) {
     case fs::PathKind::directory:
         it.ok = true;
+        dir_uncompressed_[i] = fs::directory_is_uncompressed(it.dest) ? 1 : 0;
         ++rep_.directories;
         return true;
     case fs::PathKind::redirect:
@@ -683,6 +699,9 @@ bool Job::do_directory(std::size_t i) {
     if (!o_.dry_run) {
         if (auto s = fs::create_directory(it.dest); !s)
             return fail(it, s.error().message);
+        if (created_new)
+            *created_new = true;
+        dir_uncompressed_[i] = parent_uncompressed(x_.entries[i]) ? 1 : 0;
     }
     it.ok = true;
     ++rep_.directories;
@@ -690,7 +709,9 @@ bool Job::do_directory(std::size_t i) {
 }
 
 bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const Digest256& digest,
-                  const Entry& meta_from) {
+                  const Entry& meta_from, bool* meta_applied) {
+    if (meta_applied)
+        *meta_applied = false;
     Item& it = items_[i];
     if (o_.existing == ExistingPolicy::resume && fs::probe(it.dest) == fs::PathKind::file &&
         same_content(it.dest, size, digest, stop_)) {
@@ -858,8 +879,18 @@ bool Job::do_file(std::size_t i, std::uint64_t stream, std::uint64_t size, const
             return !rep_.stopped_early && o_.continue_on_error;
         }
     }
-    if (auto c = out->commit(replace, o_.durable); !c)
+    if (meta_from.meta.alt_streams.empty() && meta_applied) {
+        std::vector<std::string> meta_warnings;
+        if (auto c = out->commit_with_metadata(replace, o_.durable, meta_from.meta, o_.metadata,
+                                               parent_uncompressed(x_.entries[i]), meta_warnings);
+            !c)
+            return fail(it, c.error().message);
+        for (auto& w : meta_warnings)
+            warn(it, w, false);
+        *meta_applied = true;
+    } else if (auto c = out->commit(replace, o_.durable); !c) {
         return fail(it, c.error().message);
+    }
     write_seconds += seconds_since(commit_start);
     const double busy = pr_.elapsed_seconds() - elapsed_at_start;
     pr_.add_stage_time("write files", write_seconds);
@@ -1102,6 +1133,8 @@ Status Job::run() {
                                                   !(o_.dry_run && k == fs::PathKind::none))
         return make_error(ErrorCode::invalid_argument,
                           "destination '" + fs::os::display(o_.destination) + "' is not a directory");
+    if (!o_.dry_run)
+        root_uncompressed_ = fs::directory_is_uncompressed(o_.destination);
 
     // Temporary files a killed earlier run left for the files this run
     // writes: one listing per existing directory whose ancestor chain has no
@@ -1181,8 +1214,15 @@ Status Job::run() {
             }
         }
         r_.plan_streams(streams);
-        if (threads > 1)
+        if (threads > 1) {
             r_.decode_ahead(r_.read_order(streams), threads, o_.decode_ahead_bytes, stop_);
+            if (o_.existing != ExistingPolicy::resume) {
+                const std::uint64_t derived_budget =
+                    std::min<std::uint64_t>(o_.decode_ahead_bytes / 4, 16ull << 20);
+                if (derived_budget >= (1ull << 20))
+                    r_.prefetch_derived(streams, threads, derived_budget, stop_);
+            }
+        }
     }
 
     // Pass 1a: regular files in block order, creating each file's ancestor
@@ -1232,6 +1272,17 @@ Status Job::run() {
         for (auto it = rollback_paths.rbegin(); it != rollback_paths.rend(); ++it) {
             std::error_code ec;
             std::filesystem::remove(*it, ec);
+#if defined(_WIN32)
+            if (ec) {
+                const std::wstring w = fs::to_native_long_path(*it);
+                const DWORD attrs = GetFileAttributesW(w.c_str());
+                if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY) != 0) {
+                    SetFileAttributesW(w.c_str(), attrs & ~FILE_ATTRIBUTE_READONLY);
+                    ec.clear();
+                    std::filesystem::remove(*it, ec);
+                }
+            }
+#endif
         }
         rollback_paths.clear();
     };
@@ -1339,6 +1390,7 @@ Status Job::run() {
                 const fs::PathKind pk = fs::probe(dit.dest);
                 if (pk == fs::PathKind::directory) {
                     dir_scheduled[anc] = 1;
+                    dir_uncompressed_[anc] = fs::directory_is_uncompressed(dit.dest) ? 1 : 0;
                     pending.push_back({true, false, anc, 0, 0.0, {}});
                     continue;
                 }
@@ -1346,6 +1398,7 @@ Status Job::run() {
                     if (auto cs = fs::create_directory(dit.dest); cs) {
                         dir_scheduled[anc] = 1;
                         dir_fresh[anc] = 1;
+                        dir_uncompressed_[anc] = parent_uncompressed(de) ? 1 : 0;
                         pending.push_back({true, true, anc, 0, 0.0, {}});
                         continue;
                     }
@@ -1365,9 +1418,9 @@ Status Job::run() {
                         return false;
                     }
                 } else {
-                    const bool was_absent = !dir_fresh.empty() && fs::probe(dit.dest) == fs::PathKind::none;
-                    do_directory(anc);
-                    if (was_absent && dit.ok)
+                    bool created_new = false;
+                    do_directory(anc, &created_new);
+                    if (!dir_fresh.empty() && created_new && dit.ok)
                         dir_fresh[anc] = 1;
                     if (stopped()) {
                         ++pr_.done_items;
@@ -1462,6 +1515,7 @@ Status Job::run() {
             task.durable = o_.durable;
             task.allow_replace = o_.continue_on_error;
             task.parent_fresh = e.parent != 0 && dir_fresh[static_cast<std::size_t>(e.parent - 1)] != 0;
+            task.parent_uncompressed = parent_uncompressed(e);
             const std::uint64_t sz = task.data.size();
             auto slot = pool->submit(std::move(task));
             pending.push_back({false, false, i, sz, read_s, std::move(slot)});
@@ -1483,13 +1537,18 @@ Status Job::run() {
             ++pr_.done_items;
             continue;
         }
-        if (do_file(i, e.stream, e.size, e.digest, e) && it.ok) {
+        bool meta_applied = false;
+        if (do_file(i, e.stream, e.size, e.digest, e, &meta_applied) && it.ok) {
             ++rep_.files;
             if (e.meta.content_origin)
                 ++rep_.reencoded;
-            const auto t0 = std::chrono::steady_clock::now();
-            apply_meta(it, e);
-            pr_.add_stage_time("metadata", seconds_since(t0));
+            if (!meta_applied) {
+                const auto t0 = std::chrono::steady_clock::now();
+                apply_meta(it, e);
+                pr_.add_stage_time("metadata", seconds_since(t0));
+            } else {
+                pr_.add_stage_time("metadata", 0.0);
+            }
         }
         ++pr_.done_items;
     }
@@ -1526,16 +1585,22 @@ Status Job::run() {
             case EntryType::directory:
                 do_directory(i);
                 break;
-            case EntryType::file:
-                if (do_file(i, e.stream, e.size, e.digest, e) && it.ok) {
+            case EntryType::file: {
+                bool meta_applied = false;
+                if (do_file(i, e.stream, e.size, e.digest, e, &meta_applied) && it.ok) {
                     ++rep_.files;
                     if (e.meta.content_origin)
                         ++rep_.reencoded;
-                    const auto t0 = std::chrono::steady_clock::now();
-                    apply_meta(it, e);
-                    pr_.add_stage_time("metadata", seconds_since(t0));
+                    if (!meta_applied) {
+                        const auto t0 = std::chrono::steady_clock::now();
+                        apply_meta(it, e);
+                        pr_.add_stage_time("metadata", seconds_since(t0));
+                    } else {
+                        pr_.add_stage_time("metadata", 0.0);
+                    }
                 }
                 break;
+            }
             case EntryType::hardlink:
                 if (const auto hs = hardlink_step_start.find(i); hs != hardlink_step_start.end()) {
                     cur_file_step_ = hs->second;
@@ -1556,18 +1621,85 @@ Status Job::run() {
     }
     if (stop_.stop_requested())
         return make_error(ErrorCode::cancelled, "cancelled");
-    for (std::size_t i = n; i-- > 0 && !stopped();) {
-        const Item& it = items_[i];
-        const Entry& e = x_.entries[i];
-        if (!it.included || !it.ok || e.type != EntryType::directory)
-            continue;
-        if (!o_.dry_run && !e.meta.alt_streams.empty()) {
-            if (const auto ds = dir_step_start.find(i); ds != dir_step_start.end())
-                cur_file_step_ = ds->second;
-            if (!do_alt_streams(it, e, it.dest, false) && !o_.continue_on_error)
+    bool has_dir_alt_streams = false;
+    if (!o_.dry_run) {
+        for (std::size_t i = n; i-- > 0;) {
+            const Item& it = items_[i];
+            const Entry& e = x_.entries[i];
+            if (it.included && it.ok && e.type == EntryType::directory && !e.meta.alt_streams.empty()) {
+                has_dir_alt_streams = true;
                 break;
+            }
         }
-        apply_meta(it, e);
+    }
+    if (!o_.dry_run && threads > 1 && !has_dir_alt_streams && !stopped()) {
+        std::map<std::size_t, std::vector<std::size_t>, std::greater<>> by_depth;
+        for (std::size_t i = n; i-- > 0;) {
+            const Item& it = items_[i];
+            const Entry& e = x_.entries[i];
+            if (!it.included || !it.ok || e.type != EntryType::directory)
+                continue;
+            std::size_t depth = 0;
+            for (std::uint64_t p = e.parent; p != 0; p = x_.entries[static_cast<std::size_t>(p - 1)].parent)
+                ++depth;
+            by_depth[depth].push_back(i);
+        }
+        for (const auto& [depth, group] : by_depth) {
+            (void)depth;
+            if (stopped())
+                break;
+            if (group.size() < 4) {
+                for (const std::size_t idx : group) {
+                    if (stopped())
+                        break;
+                    apply_meta(items_[idx], x_.entries[idx]);
+                }
+                continue;
+            }
+            const std::size_t nworkers =
+                std::min<std::size_t>(std::min<unsigned>(threads * 2u, 8u), group.size());
+            std::vector<std::vector<std::string>> warns(group.size());
+            std::atomic<std::size_t> next_idx{0};
+            std::vector<TaskHandle<void>> tasks;
+            tasks.reserve(nworkers);
+            for (std::size_t w = 0; w < nworkers; ++w) {
+                tasks.push_back(spawn_task([&] {
+                    for (;;) {
+                        if (stop_.stop_requested())
+                            return;
+                        const std::size_t k = next_idx.fetch_add(1, std::memory_order_relaxed);
+                        if (k >= group.size())
+                            return;
+                        const std::size_t idx = group[k];
+                        warns[k] = fs::apply_metadata(items_[idx].dest, x_.entries[idx].meta,
+                                                      EntryType::directory, o_.metadata);
+                    }
+                }));
+            }
+            for (auto& t : tasks)
+                t.get();
+            if (stop_.stop_requested())
+                break;
+            for (std::size_t k = 0; k < group.size(); ++k) {
+                Item& it = items_[group[k]];
+                for (const auto& w : warns[k])
+                    warn(it, w, false);
+            }
+        }
+    } else {
+        for (std::size_t i = n; i-- > 0 && !stopped();) {
+            const Item& it = items_[i];
+            const Entry& e = x_.entries[i];
+            if (!it.included || !it.ok || e.type != EntryType::directory)
+                continue;
+            if (!o_.dry_run && !e.meta.alt_streams.empty()) {
+                if (const auto ds = dir_step_start.find(i); ds != dir_step_start.end())
+                    cur_file_step_ = ds->second;
+                if (!do_alt_streams(it, e, it.dest, false) && !o_.continue_on_error)
+                    break;
+            }
+            apply_meta(it, e);
+        }
     }
     if (stop_.stop_requested())
         return make_error(ErrorCode::cancelled, "cancelled");

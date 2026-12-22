@@ -106,6 +106,20 @@ void testing::set_fault_hook(FaultHook hook) {
 
 std::wstring to_native_long_path(const std::filesystem::path& p) {
 #if defined(PACKER_OS_WINDOWS)
+    if (p.is_absolute()) {
+        const std::wstring& raw = p.native();
+        if (raw.rfind(L"\\\\?\\", 0) == 0)
+            return raw;
+        const bool clean = raw.find(L'/') == std::wstring::npos && raw.find(L"\\.") == std::wstring::npos &&
+                           !(raw.size() > 3 && raw.back() == L'\\');
+        if (clean) {
+            if (raw.size() >= 3 && raw[1] == L':' && raw[2] == L'\\' &&
+                raw.find(L"\\\\") == std::wstring::npos)
+                return L"\\\\?\\" + raw;
+            if (raw.rfind(L"\\\\", 0) == 0 && raw.size() > 2 && raw.find(L"\\\\", 2) == std::wstring::npos)
+                return L"\\\\?\\UNC\\" + raw.substr(2);
+        }
+    }
     std::error_code ec;
     std::filesystem::path abs = p.is_absolute() ? p : std::filesystem::absolute(p, ec);
     if (ec)
@@ -391,8 +405,9 @@ Result<OutputFile> OutputFile::create_temp_for(const std::filesystem::path& fina
 #if defined(PACKER_OS_WINDOWS)
         // Share read-only (no write, no delete) so our own post-write verifier can
         // read the synced temporary file while no other process can modify or unlink it.
-        HANDLE h = CreateFileW(to_native_long_path(tmp).c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_READ,
-                               nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        HANDLE h = CreateFileW(to_native_long_path(tmp).c_str(),
+                               GENERIC_WRITE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | DELETE,
+                               FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (h == INVALID_HANDLE_VALUE) {
             if (GetLastError() == ERROR_FILE_EXISTS)
                 continue;
@@ -686,6 +701,86 @@ Status OutputFile::commit(bool overwrite, bool durable) {
 #endif
     committed_ = true;
     return {};
+}
+
+Status OutputFile::commit_with_metadata(bool overwrite, bool durable, const archive::Metadata& m,
+                                        const RestorePolicy& policy, bool parent_uncompressed,
+                                        std::vector<std::string>& meta_warnings) {
+    meta_warnings.clear();
+#if defined(PACKER_OS_WINDOWS)
+    const std::wstring dst = to_native_long_path(final_);
+    if (handle_ != kInvalidHandle) {
+        if (durable)
+            PACKER_TRY_STATUS(sync());
+        auto rename_open = [&](HANDLE h) -> bool {
+            const std::size_t name_bytes = dst.size() * sizeof(wchar_t);
+            const std::size_t info_bytes =
+                offsetof(FILE_RENAME_INFO, FileName) + name_bytes + sizeof(wchar_t);
+            std::vector<std::uint8_t> buf(info_bytes, 0);
+            auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buf.data());
+            info->ReplaceIfExists = overwrite ? TRUE : FALSE;
+            info->RootDirectory = nullptr;
+            info->FileNameLength = static_cast<DWORD>(name_bytes);
+            std::memcpy(info->FileName, dst.data(), name_bytes);
+            return SetFileInformationByHandle(h, FileRenameInfo, info, static_cast<DWORD>(info_bytes)) !=
+                   FALSE;
+        };
+        HANDLE h = handle_;
+        bool renamed = rename_open(h);
+        if (!renamed) {
+            const DWORD first_err = GetLastError();
+            if (overwrite && first_err == ERROR_ACCESS_DENIED) {
+                const DWORD attrs = GetFileAttributesW(dst.c_str());
+                if (attrs != INVALID_FILE_ATTRIBUTES &&
+                    (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0 &&
+                    (attrs & FILE_ATTRIBUTE_READONLY) != 0) {
+                    if (SetFileAttributesW(dst.c_str(), attrs & ~FILE_ATTRIBUTE_READONLY)) {
+                        if (rename_open(h)) {
+                            renamed = true;
+                        } else {
+                            const DWORD retry_err = GetLastError();
+                            SetFileAttributesW(dst.c_str(), attrs);
+                            SetLastError(retry_err);
+                            return os::last_error("cannot move into place", final_);
+                        }
+                    } else {
+                        SetLastError(first_err);
+                        return os::last_error("cannot move into place", final_);
+                    }
+                } else {
+                    SetLastError(first_err);
+                    return os::last_error("cannot move into place", final_);
+                }
+            } else if (first_err != ERROR_INVALID_FUNCTION && first_err != ERROR_NOT_SUPPORTED) {
+                SetLastError(first_err);
+                return os::last_error("cannot move into place", final_);
+            }
+        }
+        if (renamed) {
+            const bool applied = apply_metadata_to_handle(reinterpret_cast<std::intptr_t>(h), final_, m,
+                                                          policy, parent_uncompressed, meta_warnings);
+            close();
+            committed_ = true;
+            if (!applied)
+                meta_warnings = apply_metadata(final_, m, archive::EntryType::file, policy);
+            return {};
+        }
+        // Fallback only for filesystems that do not support FileRenameInfo.
+        close();
+    }
+    PACKER_TRY_STATUS(commit(overwrite, durable));
+    meta_warnings = apply_metadata(final_, m, archive::EntryType::file, policy);
+    return {};
+#else
+    bool applied = false;
+    if (handle_ != kInvalidHandle)
+        applied = apply_metadata_to_handle(static_cast<std::intptr_t>(handle_), final_, m, policy, true,
+                                           meta_warnings);
+    PACKER_TRY_STATUS(commit(overwrite, durable));
+    if (!applied)
+        meta_warnings = apply_metadata(final_, m, archive::EntryType::file, policy);
+    return {};
+#endif
 }
 
 void OutputFile::discard() noexcept {

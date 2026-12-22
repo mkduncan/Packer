@@ -207,6 +207,57 @@ std::vector<std::string> apply_metadata(const std::filesystem::path& p, const ar
     return diffs;
 }
 
+bool directory_is_uncompressed(const std::filesystem::path& dir) {
+    const DWORD a = GetFileAttributesW(to_native_long_path(dir).c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_COMPRESSED) == 0;
+}
+
+bool apply_metadata_to_handle(std::intptr_t native_handle, const std::filesystem::path& p,
+                              const archive::Metadata& m, const RestorePolicy& policy,
+                              bool parent_uncompressed, std::vector<std::string>& diffs) {
+    const bool security = policy.security && m.security_descriptor && !m.security_descriptor->empty();
+    if (security)
+        return false;
+    HANDLE h = reinterpret_cast<HANDLE>(native_handle);
+    const bool has_ts = policy.timestamps && (m.btime_ns || m.mtime_ns || m.atime_ns);
+    const bool has_attrs = policy.attributes && m.win_attributes;
+    if (has_attrs) {
+        const bool want_comp = (*m.win_attributes & FILE_ATTRIBUTE_COMPRESSED) != 0;
+        if (want_comp)
+            return false;
+        if (!parent_uncompressed) {
+            FILE_BASIC_INFO now{};
+            const bool known = GetFileInformationByHandleEx(h, FileBasicInfo, &now, sizeof(now)) != 0;
+            if (known && (now.FileAttributes & FILE_ATTRIBUTE_COMPRESSED) != 0)
+                return false;
+        }
+    }
+    if (has_ts || has_attrs) {
+        FILE_BASIC_INFO bi{};
+        if (policy.timestamps) {
+            if (m.btime_ns)
+                bi.CreationTime = ft_of(*m.btime_ns);
+            if (m.mtime_ns)
+                bi.LastWriteTime = ft_of(*m.mtime_ns);
+            if (m.atime_ns)
+                bi.LastAccessTime = ft_of(*m.atime_ns);
+        }
+        if (has_attrs) {
+            constexpr DWORD settable = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
+                                       FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE |
+                                       FILE_ATTRIBUTE_NOT_CONTENT_INDEXED | FILE_ATTRIBUTE_OFFLINE |
+                                       FILE_ATTRIBUTE_TEMPORARY;
+            const DWORD want_attrs = *m.win_attributes & settable;
+            bi.FileAttributes = want_attrs ? want_attrs : FILE_ATTRIBUTE_NORMAL;
+        }
+        if (!SetFileInformationByHandle(h, FileBasicInfo, &bi, sizeof(bi)))
+            diffs.push_back(last_error_message(p, "timestamps/attributes not restored on"));
+    }
+    if (!m.xattrs.empty() && (policy.attributes || policy.security))
+        diffs.push_back("extended attributes not restored (not supported on Windows)");
+    return true;
+}
+
 Status write_named_stream(const std::filesystem::path& file, std::string_view name,
                           const std::function<Status(const ByteSinkFn&)>& produce) {
     const std::wstring host = to_native_long_path(file);
@@ -441,6 +492,42 @@ std::vector<std::string> apply_metadata(const std::filesystem::path& p, const ar
             diffs.push_back("timestamps not restored");
     }
     return diffs;
+}
+
+bool directory_is_uncompressed(const std::filesystem::path&) {
+    return true;
+}
+
+bool apply_metadata_to_handle(std::intptr_t native_handle, const std::filesystem::path&,
+                              const archive::Metadata& m, const RestorePolicy& policy, bool,
+                              std::vector<std::string>& diffs) {
+    if (policy.security || policy.special_bits || !m.xattrs.empty())
+        return false;
+    const int fd = static_cast<int>(native_handle);
+    if (policy.attributes) {
+        const mode_t mask = current_umask();
+        if (m.posix_mode) {
+            const mode_t mode = static_cast<mode_t>((*m.posix_mode & 0777) & ~mask);
+            if (::fchmod(fd, mode) != 0)
+                diffs.push_back("permissions not restored");
+        } else {
+            const mode_t mode = static_cast<mode_t>(0666 & ~mask);
+            if (::fchmod(fd, mode) != 0)
+                diffs.push_back("default permissions not applied");
+        }
+    }
+    if (policy.timestamps && (m.mtime_ns || m.atime_ns)) {
+        struct timespec ts[2];
+        ts[0].tv_nsec = UTIME_OMIT;
+        ts[1].tv_nsec = UTIME_OMIT;
+        if (m.atime_ns)
+            ts[0] = ns_to_timespec(*m.atime_ns);
+        if (m.mtime_ns)
+            ts[1] = ns_to_timespec(*m.mtime_ns);
+        if (::futimens(fd, ts) != 0)
+            diffs.push_back("timestamps not restored");
+    }
+    return true;
 }
 
 Status write_named_stream(const std::filesystem::path& file, std::string_view,

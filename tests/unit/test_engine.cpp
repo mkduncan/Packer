@@ -13,6 +13,7 @@
 #include "filesystem/file.hpp"
 #include "registry/method_ids.hpp"
 #include "test_support.hpp"
+#include "transforms/transforms.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1425,20 +1426,92 @@ TEST(Engine, DeterministicArchiveBytesRepeatIdenticallyAcrossManyRuns) {
 }
 
 TEST(Engine, SmallFilePoolMatchesSingleThreadAndPartialFailure) {
+    auto crc32_ieee = [](ByteSpan data) -> std::uint32_t {
+        std::uint32_t c = 0xFFFFFFFFu;
+        for (const std::uint8_t b : data) {
+            c ^= b;
+            for (int k = 0; k < 8; ++k)
+                c = (c & 1u) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+        }
+        return ~c;
+    };
+    auto make_gzip = [&](std::string_view raw_text) -> std::string {
+        const ByteSpan in = as_bytes(raw_text);
+        auto def = transforms::pinned_deflate(in, 6, 8, 15, 0);
+        EXPECT_TRUE(def.has_value());
+        std::string gz;
+        gz.append("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03", 10);
+        if (def)
+            gz.append(reinterpret_cast<const char*>(def->data()), def->size());
+        const std::uint32_t crc = crc32_ieee(in);
+        const std::uint32_t sz = static_cast<std::uint32_t>(in.size());
+        for (int s = 0; s < 32; s += 8)
+            gz.push_back(static_cast<char>((crc >> s) & 0xFFu));
+        for (int s = 0; s < 32; s += 8)
+            gz.push_back(static_cast<char>((sz >> s) & 0xFFu));
+        return gz;
+    };
+    auto clear_ro = [](const stdfs::path& root) {
+        std::error_code ec;
+        if (!stdfs::exists(root, ec))
+            return;
+        for (const auto& e : stdfs::recursive_directory_iterator(root, ec)) {
+            stdfs::permissions(e.path(), stdfs::perms::owner_write | stdfs::perms::group_write,
+                               stdfs::perm_options::add, ec);
+        }
+    };
+    auto no_temps = [](const stdfs::path& root) {
+        std::error_code ec;
+        if (!stdfs::exists(root, ec))
+            return true;
+        for (const auto& e : stdfs::recursive_directory_iterator(root, ec))
+            if (e.path().filename().string().find(".packer-tmp") != std::string::npos)
+                return false;
+        return true;
+    };
+
     TempDir t;
+    const auto fixed_time = stdfs::file_time_type::clock::now() - std::chrono::hours(48);
     for (int i = 0; i < 40; ++i) {
-        const std::string sub = std::format("d{:02}/f{:02}.txt", i / 5, i);
-        put(t / "in" / sub, std::format("small-file-payload-{:02}-{}", i,
-                                        std::string(static_cast<std::size_t>(i * 13 + 7),
-                                                    static_cast<char>('a' + (i % 26)))));
+        const bool is_gz = (i % 7 == 0);
+        const std::string sub = std::format("d{:02}/f{:02}.{}", i / 5, i, is_gz ? "gz" : "txt");
+        const stdfs::path fp = t / "in" / sub;
+        if (is_gz) {
+            std::string body;
+            for (int r = 0; r < 1200; ++r)
+                body +=
+                    std::format("2026-12-22T12:{:02}:{:02}Z service=packer-{} status=OK "
+                                "region=us-east-1 bytes={} latency_ms={}\n",
+                                (r / 60) % 60, r % 60, (i + r) % 5, 1000 + (r * 37) % 900, (r * 13 + i) % 50);
+            put(fp, make_gzip(body));
+        } else {
+            put(fp, std::format("small-file-payload-{:02}-{}", i,
+                                std::string(static_cast<std::size_t>(i * 13 + 7),
+                                            static_cast<char>('a' + (i % 26)))));
+        }
+        std::error_code ec;
+        stdfs::last_write_time(fp, fixed_time - std::chrono::seconds(i * 17), ec);
+        if (i % 9 == 0)
+            stdfs::permissions(
+                fp, stdfs::perms::owner_write | stdfs::perms::group_write | stdfs::perms::others_write,
+                stdfs::perm_options::remove, ec);
     }
     CreateOptions co;
     co.inputs = {t / "in"};
     co.output = t / "x.pkra";
-    co.profile = *config::find_builtin("Quick");
-    co.deterministic = true;
+    co.profile = *config::find_builtin("Balanced");
+    co.deterministic = false; // preserve timestamps + readonly attributes
     Progress cp;
     ASSERT_TRUE(create_archive(co, cp));
+    bool saw_derived = false;
+    {
+        auto rd = archive::ArchiveReader::open(t / "x.pkra");
+        ASSERT_TRUE(rd);
+        for (const auto& s : rd->index().streams)
+            if (s.kind == archive::StreamKind::derived)
+                saw_derived = true;
+    }
+    ASSERT_TRUE(saw_derived) << "expected Balanced profile to create deflate-rebuild derived streams";
 
     auto collect_tree = [](const stdfs::path& root) {
         std::map<std::string, std::string> out;
@@ -1459,10 +1532,12 @@ TEST(Engine, SmallFilePoolMatchesSingleThreadAndPartialFailure) {
             fails.emplace_back(f.path, f.message);
         for (const auto& w : r.warnings)
             warns.emplace_back(w.path, w.message);
-        return std::tuple{r.files, r.directories, r.skipped, r.stopped_early, rows, fails, warns};
+        return std::tuple{r.files,          r.directories, r.skipped, r.stopped_early,
+                          r.blocks_decoded, rows,          fails,     warns};
     };
 
-    // (a) Clean extraction: threads=1 vs threads=4 must match exactly.
+    // (a) Clean extraction: threads=1 vs threads=4 must match exactly,
+    //     including timestamps, read-only attribute, and blocks_decoded.
     ExtractOptions e1, e4;
     e1.archive = e4.archive = t / "x.pkra";
     e1.destination = t / "ok1";
@@ -1475,6 +1550,18 @@ TEST(Engine, SmallFilePoolMatchesSingleThreadAndPartialFailure) {
     EXPECT_EQ(r1->files, 40u);
     EXPECT_EQ(snapshot(*r1), snapshot(*r4));
     EXPECT_EQ(collect_tree(t / "ok1"), collect_tree(t / "ok4"));
+    EXPECT_TRUE(no_temps(t / "ok1"));
+    EXPECT_TRUE(no_temps(t / "ok4"));
+    for (int i = 0; i < 40; ++i) {
+        const std::string sub = std::format("in/d{:02}/f{:02}.{}", i / 5, i, (i % 7 == 0) ? "gz" : "txt");
+        EXPECT_EQ(stdfs::last_write_time(t / "ok1" / sub), stdfs::last_write_time(t / "ok4" / sub)) << sub;
+        if (i % 9 == 0) {
+            const auto perms1 = stdfs::status(t / "ok1" / sub).permissions();
+            const auto perms4 = stdfs::status(t / "ok4" / sub).permissions();
+            EXPECT_EQ(perms1 & stdfs::perms::owner_write, stdfs::perms::none) << sub;
+            EXPECT_EQ(perms4 & stdfs::perms::owner_write, stdfs::perms::none) << sub;
+        }
+    }
 
     // (b) Existing-file fail policy (stop-on-error and continue-on-error) + skip + overwrite.
     for (const auto& [pol, cont, tag] : std::vector<std::tuple<ExistingPolicy, bool, const char*>>{
@@ -1489,7 +1576,7 @@ TEST(Engine, SmallFilePoolMatchesSingleThreadAndPartialFailure) {
         const stdfs::path d4 = t.path() / std::format("{}_4", tag);
         for (const stdfs::path& d : {d1, d4}) {
             put(d / "in/d03/f17.txt", "preexisting-17");
-            put(d / "in/d05/f28.txt", "preexisting-28");
+            put(d / "in/d05/f28.gz", "preexisting-28");
         }
         ExtractOptions o1, o4;
         o1.archive = o4.archive = t / "x.pkra";
@@ -1504,5 +1591,401 @@ TEST(Engine, SmallFilePoolMatchesSingleThreadAndPartialFailure) {
         ASSERT_TRUE(a && b);
         EXPECT_EQ(snapshot(*a), snapshot(*b));
         EXPECT_EQ(collect_tree(d1), collect_tree(d4));
+        EXPECT_TRUE(no_temps(d1));
+        EXPECT_TRUE(no_temps(d4));
     }
+    clear_ro(t.path());
+}
+
+TEST(Engine, SmallFilePoolDamagedArchiveMatchesSingleThread) {
+    auto crc32_ieee = [](ByteSpan data) -> std::uint32_t {
+        std::uint32_t c = 0xFFFFFFFFu;
+        for (const std::uint8_t b : data) {
+            c ^= b;
+            for (int k = 0; k < 8; ++k)
+                c = (c & 1u) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+        }
+        return ~c;
+    };
+    auto make_gzip = [&](std::string_view raw_text) -> std::string {
+        const ByteSpan in = as_bytes(raw_text);
+        auto def = transforms::pinned_deflate(in, 6, 8, 15, 0);
+        EXPECT_TRUE(def.has_value());
+        std::string gz;
+        gz.append("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03", 10);
+        if (def)
+            gz.append(reinterpret_cast<const char*>(def->data()), def->size());
+        const std::uint32_t crc = crc32_ieee(in);
+        const std::uint32_t sz = static_cast<std::uint32_t>(in.size());
+        for (int s = 0; s < 32; s += 8)
+            gz.push_back(static_cast<char>((crc >> s) & 0xFFu));
+        for (int s = 0; s < 32; s += 8)
+            gz.push_back(static_cast<char>((sz >> s) & 0xFFu));
+        return gz;
+    };
+    auto collect_tree = [](const stdfs::path& root) {
+        std::map<std::string, std::string> out;
+        std::error_code ec;
+        if (!stdfs::exists(root, ec))
+            return out;
+        for (const auto& e : stdfs::recursive_directory_iterator(root, ec)) {
+            const std::string rel = e.path().lexically_relative(root).generic_string();
+            out[rel] = e.is_directory() ? "<dir>" : get(e.path());
+        }
+        return out;
+    };
+    auto snapshot = [](const ExtractReport& r) {
+        std::vector<std::tuple<std::uint64_t, std::string, ItemOutcome>> rows;
+        for (const auto& it : r.items)
+            rows.emplace_back(it.entry, it.path, it.outcome);
+        std::vector<std::pair<std::string, std::string>> fails, warns;
+        for (const auto& f : r.failures)
+            fails.emplace_back(f.path, f.message);
+        for (const auto& w : r.warnings)
+            warns.emplace_back(w.path, w.message);
+        return std::tuple{r.files, r.directories, r.digest_failure, r.stopped_early, r.blocks_decoded, rows,
+                          fails,   warns};
+    };
+    auto no_temps = [](const stdfs::path& root) {
+        std::error_code ec;
+        if (!stdfs::exists(root, ec))
+            return true;
+        for (const auto& e : stdfs::recursive_directory_iterator(root, ec))
+            if (e.path().filename().string().find(".packer-tmp") != std::string::npos)
+                return false;
+        return true;
+    };
+
+    TempDir t;
+    for (int i = 0; i < 24; ++i) {
+        const bool is_gz = (i % 4 == 0);
+        const std::string sub = std::format("d{:02}/f{:02}.{}", i / 6, i, is_gz ? "gz" : "txt");
+        if (is_gz) {
+            std::string body;
+            for (int r = 0; r < 600; ++r)
+                body +=
+                    std::format("2026-12-22T13:{:02}:{:02}Z service=damaged-{} status=WARN "
+                                "region=eu-west-1 bytes={} latency_ms={}\n",
+                                (r / 60) % 60, r % 60, (i + r) % 5, 2000 + (r * 29) % 800, (r * 17 + i) % 40);
+            put(t / "in" / sub, make_gzip(body));
+        } else {
+            put(t / "in" / sub, std::format("stored-file-payload-{:02}-{}", i,
+                                            std::string(static_cast<std::size_t>(i * 31 + 128),
+                                                        static_cast<char>('A' + (i % 26)))));
+        }
+    }
+    CreateOptions co;
+    co.inputs = {t / "in"};
+    co.output = t / "good.pkra";
+    co.profile = *config::find_builtin("Balanced");
+    co.deterministic = true;
+    Progress cp;
+    ASSERT_TRUE(create_archive(co, cp));
+
+    std::uint64_t stored_block = 0;
+    std::uint64_t derived_block = 0;
+    bool have_stored = false, have_derived = false;
+    std::vector<archive::BlockDesc> blocks;
+    {
+        auto rd = archive::ArchiveReader::open(t / "good.pkra");
+        ASSERT_TRUE(rd);
+        const auto& idx = rd->index();
+        blocks = idx.blocks;
+        auto find_leaf_block = [&](auto&& self, std::uint64_t sid) -> std::optional<std::uint64_t> {
+            const auto& s = idx.streams[static_cast<std::size_t>(sid)];
+            if (s.kind == archive::StreamKind::derived) {
+                for (const auto in : s.inputs)
+                    if (auto b = self(self, in))
+                        return b;
+                return std::nullopt;
+            }
+            if (!s.chunks.empty() && s.chunks[0].count > 0)
+                return idx.chunks[static_cast<std::size_t>(s.chunks[0].first)].block;
+            return std::nullopt;
+        };
+        for (std::size_t sid = 0; sid < idx.streams.size(); ++sid) {
+            if (idx.streams[sid].kind == archive::StreamKind::derived && !have_derived) {
+                if (auto b = find_leaf_block(find_leaf_block, sid)) {
+                    derived_block = *b;
+                    have_derived = true;
+                }
+            } else if (idx.streams[sid].kind == archive::StreamKind::stored && !have_stored) {
+                if (auto b = find_leaf_block(find_leaf_block, sid)) {
+                    stored_block = *b;
+                    have_stored = true;
+                }
+            }
+        }
+    }
+    ASSERT_TRUE(have_stored && have_derived);
+
+    const std::string good_bytes = get(t / "good.pkra");
+    for (const auto& [bid, label] : std::vector<std::pair<std::uint64_t, const char*>>{
+             {stored_block, "stored_blk"},
+             {derived_block, "derived_blk"},
+         }) {
+        std::string bad = good_bytes;
+        const std::size_t off = static_cast<std::size_t>(blocks[static_cast<std::size_t>(bid)].offset +
+                                                         archive::kBlockHeaderSize);
+        ASSERT_LT(off, bad.size());
+        bad[off] = static_cast<char>(bad[off] ^ 0xFF);
+        const stdfs::path bad_arc = t.path() / std::format("{}.pkra", label);
+        {
+            std::ofstream out(bad_arc, std::ios::binary);
+            out.write(bad.data(), static_cast<std::streamsize>(bad.size()));
+        }
+        for (const bool cont : {false, true}) {
+            SCOPED_TRACE(std::format("{}_cont={}", label, cont));
+            const stdfs::path d1 = t.path() / std::format("{}_{}_1", label, cont);
+            const stdfs::path d4 = t.path() / std::format("{}_{}_4", label, cont);
+            ExtractOptions o1, o4;
+            o1.archive = o4.archive = bad_arc;
+            o1.destination = d1;
+            o4.destination = d4;
+            o1.continue_on_error = o4.continue_on_error = cont;
+            o1.threads = 1;
+            o4.threads = 4;
+            auto a = unpack(o1);
+            auto b = unpack(o4);
+            ASSERT_TRUE(a && b);
+            EXPECT_FALSE(a->ok());
+            EXPECT_EQ(snapshot(*a), snapshot(*b));
+            EXPECT_EQ(collect_tree(d1), collect_tree(d4));
+            EXPECT_TRUE(no_temps(d1));
+            EXPECT_TRUE(no_temps(d4));
+        }
+    }
+}
+
+TEST(Engine, SmallFilePoolCancelledRunMatchesSingleThread) {
+    auto crc32_ieee = [](ByteSpan data) -> std::uint32_t {
+        std::uint32_t c = 0xFFFFFFFFu;
+        for (const std::uint8_t b : data) {
+            c ^= b;
+            for (int k = 0; k < 8; ++k)
+                c = (c & 1u) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+        }
+        return ~c;
+    };
+    auto make_gzip = [&](std::string_view raw_text) -> std::string {
+        const ByteSpan in = as_bytes(raw_text);
+        auto def = transforms::pinned_deflate(in, 6, 8, 15, 0);
+        EXPECT_TRUE(def.has_value());
+        std::string gz;
+        gz.append("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03", 10);
+        if (def)
+            gz.append(reinterpret_cast<const char*>(def->data()), def->size());
+        const std::uint32_t crc = crc32_ieee(in);
+        const std::uint32_t sz = static_cast<std::uint32_t>(in.size());
+        for (int s = 0; s < 32; s += 8)
+            gz.push_back(static_cast<char>((crc >> s) & 0xFFu));
+        for (int s = 0; s < 32; s += 8)
+            gz.push_back(static_cast<char>((sz >> s) & 0xFFu));
+        return gz;
+    };
+    auto no_temps = [](const stdfs::path& root) {
+        std::error_code ec;
+        if (!stdfs::exists(root, ec))
+            return true;
+        for (const auto& e : stdfs::recursive_directory_iterator(root, ec))
+            if (e.path().filename().string().find(".packer-tmp") != std::string::npos)
+                return false;
+        return true;
+    };
+
+    TempDir t;
+    std::map<std::string, std::string> expected;
+    for (int i = 0; i < 40; ++i) {
+        const bool is_gz = (i % 8 == 0);
+        const std::string sub = std::format("in/d{:02}/f{:02}.{}", i / 5, i, is_gz ? "gz" : "txt");
+        std::string content;
+        if (is_gz) {
+            std::string body;
+            for (int r = 0; r < 600; ++r)
+                body +=
+                    std::format("2026-12-22T14:{:02}:{:02}Z service=cancel-{} status=INFO "
+                                "region=ap-south-1 bytes={} latency_ms={}\n",
+                                (r / 60) % 60, r % 60, (i + r) % 6, 3000 + (r * 41) % 700, (r * 19 + i) % 60);
+            content = make_gzip(body);
+        } else {
+            content = std::format(
+                "cancel-file-payload-{:02}-{}", i,
+                std::string(static_cast<std::size_t>(i * 23 + 64), static_cast<char>('a' + (i % 26))));
+        }
+        expected[sub] = content;
+        put(t.path() / sub, content);
+    }
+    CreateOptions co;
+    co.inputs = {t / "in"};
+    co.output = t / "c.pkra";
+    co.profile = *config::find_builtin("Balanced");
+    co.deterministic = true;
+    Progress cp;
+    ASSERT_TRUE(create_archive(co, cp));
+
+    // (a) Pre-cancelled stop_token at threads=1 and threads=4.
+    for (const unsigned th : {1u, 4u}) {
+        std::stop_source src;
+        src.request_stop();
+        ExtractOptions eo;
+        eo.archive = t / "c.pkra";
+        eo.destination = t.path() / std::format("pre_{}", th);
+        eo.threads = th;
+        Progress pr;
+        auto r = extract_archive(eo, pr, src.get_token());
+        ASSERT_FALSE(r.has_value());
+        EXPECT_EQ(r.error().code, ErrorCode::cancelled);
+        EXPECT_TRUE(no_temps(eo.destination));
+    }
+
+    // (b) Mid-run cancellation triggered deterministically from fault hook on IoOp::write.
+    for (const unsigned th : {1u, 4u}) {
+        SCOPED_TRACE(std::format("mid_cancel_threads={}", th));
+        std::stop_source src;
+        std::atomic<int> writes{0};
+        struct ScopedHook {
+            explicit ScopedHook(fs::testing::FaultHook h) { fs::testing::set_fault_hook(std::move(h)); }
+            ~ScopedHook() { fs::testing::set_fault_hook({}); }
+        } hook([&](fs::testing::IoOp op, const stdfs::path&, std::uint64_t, std::size_t) -> int {
+            if (op == fs::testing::IoOp::write && writes.fetch_add(1) >= 10)
+                src.request_stop();
+            return 0;
+        });
+        ExtractOptions eo;
+        eo.archive = t / "c.pkra";
+        eo.destination = t.path() / std::format("mid_{}", th);
+        eo.threads = th;
+        Progress pr;
+        auto r = extract_archive(eo, pr, src.get_token());
+        ASSERT_FALSE(r.has_value());
+        EXPECT_EQ(r.error().code, ErrorCode::cancelled);
+        EXPECT_TRUE(no_temps(eo.destination));
+        std::error_code ec;
+        if (stdfs::exists(eo.destination, ec)) {
+            for (const auto& e : stdfs::recursive_directory_iterator(eo.destination, ec)) {
+                if (e.is_regular_file()) {
+                    const std::string rel = e.path().lexically_relative(eo.destination).generic_string();
+                    ASSERT_TRUE(expected.contains(rel)) << rel;
+                    EXPECT_EQ(get(e.path()), expected[rel]) << rel;
+                }
+            }
+        }
+    }
+}
+
+TEST(Engine, SmallFilePoolFailedWriteMatchesSingleThread) {
+    auto clear_ro = [](const stdfs::path& root) {
+        std::error_code ec;
+        if (!stdfs::exists(root, ec))
+            return;
+        for (const auto& e : stdfs::recursive_directory_iterator(root, ec))
+            stdfs::permissions(e.path(), stdfs::perms::owner_write | stdfs::perms::group_write,
+                               stdfs::perm_options::add, ec);
+    };
+    auto collect_tree = [](const stdfs::path& root) {
+        std::map<std::string, std::string> out;
+        std::error_code ec;
+        if (!stdfs::exists(root, ec))
+            return out;
+        for (const auto& e : stdfs::recursive_directory_iterator(root, ec)) {
+            const std::string rel = e.path().lexically_relative(root).generic_string();
+            out[rel] = e.is_directory() ? "<dir>" : get(e.path());
+        }
+        return out;
+    };
+    auto snapshot = [](const ExtractReport& r, const stdfs::path& dest) {
+        const std::string dest_str = dest.string();
+        auto norm_msg = [&](std::string m) {
+            if (const auto pos = m.find(dest_str); pos != std::string::npos)
+                m.replace(pos, dest_str.size(), "<dest>");
+            // Strip random 12-hex ".<hex>.packer-tmp" suffix.
+            if (const auto tp = m.find(".packer-tmp");
+                tp != std::string::npos && tp >= 13 && m[tp - 13] == '.') {
+                m.replace(tp - 13, 13 + 11, ".<tmp>.packer-tmp");
+            }
+            return m;
+        };
+        std::vector<std::tuple<std::uint64_t, std::string, ItemOutcome>> rows;
+        for (const auto& it : r.items)
+            rows.emplace_back(it.entry, it.path, it.outcome);
+        std::vector<std::pair<std::string, std::string>> fails, warns;
+        for (const auto& f : r.failures)
+            fails.emplace_back(f.path, norm_msg(f.message));
+        for (const auto& w : r.warnings)
+            warns.emplace_back(w.path, norm_msg(w.message));
+        return std::tuple{r.files, r.directories, r.skipped, r.stopped_early, rows, fails, warns};
+    };
+    auto no_temps = [](const stdfs::path& root) {
+        std::error_code ec;
+        if (!stdfs::exists(root, ec))
+            return true;
+        for (const auto& e : stdfs::recursive_directory_iterator(root, ec))
+            if (e.path().filename().string().find(".packer-tmp") != std::string::npos)
+                return false;
+        return true;
+    };
+
+    TempDir t;
+    for (int i = 0; i < 40; ++i) {
+        const std::string sub = std::format("in/d{:02}/f{:02}.txt", i / 5, i);
+        put(t.path() / sub, std::format("failed-write-payload-{:02}-{}", i,
+                                        std::string(static_cast<std::size_t>(i * 19 + 48),
+                                                    static_cast<char>('a' + (i % 26)))));
+        if (i % 6 == 0) {
+            std::error_code ec;
+            stdfs::permissions(t.path() / sub,
+                               stdfs::perms::owner_write | stdfs::perms::group_write |
+                                   stdfs::perms::others_write,
+                               stdfs::perm_options::remove, ec);
+        }
+    }
+    CreateOptions co;
+    co.inputs = {t / "in"};
+    co.output = t / "fw.pkra";
+    co.profile = *config::find_builtin("Quick");
+    co.deterministic = false; // keep read-only attribute to verify rollback cleanup
+    Progress cp;
+    ASSERT_TRUE(create_archive(co, cp));
+
+#if defined(_WIN32)
+    constexpr int kWriteErr = ERROR_DISK_FULL;
+#else
+    constexpr int kWriteErr = ENOSPC;
+#endif
+    for (const auto& [op_kind, op_label] : std::vector<std::pair<fs::testing::IoOp, const char*>>{
+             {fs::testing::IoOp::create, "create"},
+             {fs::testing::IoOp::write, "write"},
+         }) {
+        for (const bool cont : {false, true}) {
+            SCOPED_TRACE(std::format("op={}_cont={}", op_label, cont));
+            auto run_one = [&](unsigned th) {
+                struct ScopedHook {
+                    explicit ScopedHook(fs::testing::FaultHook h) {
+                        fs::testing::set_fault_hook(std::move(h));
+                    }
+                    ~ScopedHook() { fs::testing::set_fault_hook({}); }
+                } hook([&](fs::testing::IoOp op, const stdfs::path& file, std::uint64_t, std::size_t) -> int {
+                    const std::string fn = file.filename().string();
+                    if (op == op_kind && (fn == "f17.txt" || fn == "f28.txt"))
+                        return kWriteErr;
+                    return 0;
+                });
+                ExtractOptions eo;
+                eo.archive = t / "fw.pkra";
+                eo.destination = t.path() / std::format("fw_{}_{}_{}", op_label, cont, th);
+                eo.continue_on_error = cont;
+                eo.threads = th;
+                return std::pair{unpack(eo), eo.destination};
+            };
+            auto [r1, d1] = run_one(1);
+            auto [r4, d4] = run_one(4);
+            ASSERT_TRUE(r1 && r4);
+            EXPECT_FALSE(r1->ok());
+            EXPECT_EQ(snapshot(*r1, d1), snapshot(*r4, d4));
+            EXPECT_EQ(collect_tree(d1), collect_tree(d4));
+            EXPECT_TRUE(no_temps(d1));
+            EXPECT_TRUE(no_temps(d4));
+        }
+    }
+    clear_ro(t.path());
 }
