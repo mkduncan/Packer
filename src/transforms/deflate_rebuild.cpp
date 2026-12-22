@@ -1355,7 +1355,7 @@ private:
             if (table_bytes_ + ps.table > kMaxParams)
                 continue;
             // Case A: fast *batch_last hit with unchanged last_.
-            if (ps.matched_batch_last && last_ == batch_last) {
+            if (ps.matched_batch_last && ps.non_zopfli_match && last_ == batch_last) {
                 commit_match(ps, *ps.non_zopfli_match);
                 continue;
             }
