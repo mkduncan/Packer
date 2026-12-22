@@ -490,4 +490,44 @@ TEST(MemoryFit, OverBudgetFallbackReservesActualMemory) {
     }
 }
 
+TEST(MemoryFit, BrotliH10EstimateBoundsSmallAndLargeBlocks) {
+    constexpr std::uint64_t kMiB = std::uint64_t{1} << 20;
+    const auto* entry = Registry::instance().find("brotli");
+    ASSERT_NE(entry, nullptr);
+    ASSERT_NE(entry->block, nullptr);
+    const packer::BlockMethod& brotli = *entry->block;
+
+    // 1. Uncapped Maximum profile: 64 MiB + 32 MiB blocks must fit together in
+    //    the default 1408 MiB inflight_budget so they run concurrently (enwik8).
+    auto p = *packer::config::find_builtin("Maximum");
+    p.resources.max_memory_mib = 0;
+    p.resources.max_task_memory_mib = 0;
+    auto cfg = packer::engine::make_optimizer_config(p, true, std::chrono::steady_clock::now());
+    cfg.codec_memory_budget = 0;
+    const packer::engine::BlockHint hint;
+    EXPECT_LE(packer::engine::estimate_block_encode_memory(cfg, hint, 64u * kMiB) +
+                  packer::engine::estimate_block_encode_memory(cfg, hint, 32u * kMiB),
+              1408u * kMiB);
+
+    // 2. Small-block guard for tight caps (memcap 200 Linux: 73.1 MiB budget).
+    const ParamValues q11_w22{11, 22, 0};
+    EXPECT_GE(brotli.encode_memory(q11_w22, 4u * kMiB), 80u * kMiB);
+    const ParamValues q11_w26{11, 26, 0};
+    const auto fitted = brotli.fit_memory(q11_w26, 4u * kMiB, 73u * kMiB);
+    ASSERT_TRUE(fitted.has_value());
+    EXPECT_LE((*fitted)[1], 21);
+    EXPECT_LE(brotli.encode_memory(*fitted, 4u * kMiB), 73u * kMiB);
+
+    // 3. Monotonic non-decreasing across block sizes and >= decode_memory.
+    std::uint64_t prev = 0;
+    for (const std::uint64_t mib : {1u, 4u, 8u, 16u, 32u, 64u}) {
+        const std::uint64_t raw = mib * kMiB;
+        const std::uint64_t enc = brotli.encode_memory(q11_w26, raw);
+        const std::uint64_t dec = brotli.decode_memory(q11_w26, raw);
+        EXPECT_GE(enc, prev) << "non-monotonic at " << mib << " MiB";
+        EXPECT_GE(enc, dec) << "encode_memory < decode_memory at " << mib << " MiB";
+        prev = enc;
+    }
+}
+
 } // namespace
