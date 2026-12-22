@@ -4539,3 +4539,51 @@ decision gets a new entry that supersedes the old one.
   stand). Address `docs-office` in pure C++ instead through OLE compound-file
   splitting and embedded JPEG/PNG/WAV extraction (`container-split`, no format
   change) and expanded pure-C++ DEFLATE reach.
+
+<a id="d-0092"></a>
+## D-0092 Fit each codec and solid block to the active memory cap (Item 4)
+
+- **Context:** Under a 200 MiB memory cap, `v0.2.4` and `v0.2.5` let heavy
+  codecs run with uncapped window, dictionary, model memory, and solid block
+  settings. Candidates failed at allocation time against the OS cap, falling
+  back to weaker codecs or `store` (1.74–2.13× uncapped size) with run-to-run
+  variation depending on concurrent thread timing, and a live 256 MiB container
+  killed `v0.2.5` (`rc=137`). Tight-cap jobs could also print one warning per
+  skipped candidate per block.
+- **Decision:** Add `BlockMethod::fit_memory(params, raw_size, max_bytes)` to
+  shrink window, dictionary, model memory, block size, or match-finder effort
+  deterministically before trying a candidate. Compute a deterministic usable
+  heap budget (`effective_memory_budget()`) from the smaller of
+  `resources.max_memory_mib` and any OS process memory limit (`JobObject`,
+  `RLIMIT_AS` with `80 MiB` POSIX overhead, or Linux cgroup v2 `memory.max` /
+  v1 `memory.limit_in_bytes` with `(os_lim / 8) * 5` headroom when above
+  `96 MiB`) — never from runtime RSS. In a container, the cgroup limit becomes
+  the default cap and warnings append `" (cgroup)"`. When capped, cap the solid
+  block size, partition open vs in-flight budgets, store the deterministic
+  per-block `codec_memory_budget` on `OptimizerConfig`, fit dictionary/rival
+  probes, drain in-flight blocks before capped dictionary/delta probes, run
+  `train_dictionary()` synchronously and `dictionary_gain()` sequentially, and
+  drop multi-codec candidates that cannot fit (keeping the single lightest
+  candidate if none fit so creation does not jump straight to `store`, and
+  reserving that fallback candidate's actual estimated encode memory in
+  `estimate_block_encode_memory()`).
+  Deduplicate repeated skip warnings per method (`({count} times, first on block
+  N)`) in stderr and `--explain` (above 20 entries) while keeping every skip in
+  `--json` `skipped_candidates`. User-chosen codecs (`--codec` / `codec:` rule)
+  still attempt encoding if even minimum settings exceed the budget so `D-0047`
+  Path 2 governs genuine OOM. When neither limit is set
+  (`effective_memory_budget() == 0`), behavior and archive bytes are unchanged
+  from `v0.2.5`.
+- **Verification:** `MemoryFit.*` unit tests (6/6, incl.
+  `OverBudgetFallbackReservesActualMemory`), capped-memory check in
+  `scripts/cross-config.ps1`, never-merged PR #42 run `50932190025` (2/2
+  `OVERALL=PASS`), and PR #45 run `50999650400` on `c55d815` (6/6
+  `OVERALL=PASS`: Linux and Windows fallback revert proofs, `memory_cap.cmake`
+  50/50 on `linux-clang`, `linux-static-core`, and `win-release`, repeat of
+  `50932190025` with 50/50 exit `0` median `1.000x` Linux / `0.994x` Windows,
+  live 256 MiB Docker `rc=0`, `1.000x`, `verify rc=0` vs `v0.2.5` `rc=137`, and
+  `mixed` / `silesia` in 512 MiB and 1 GiB containers: `mixed` `1.001x` /
+  `1.000x`, `silesia` `0.995x` / `1.002x`, all `verify_rc=0`). Archived in
+  [reports/item4-memcap-50932190025-linux.txt](reports/item4-memcap-50932190025-linux.txt),
+  [reports/item4-memcap-50932190025-windows.txt](reports/item4-memcap-50932190025-windows.txt),
+  and the six `reports/item4-memcap-50999650400-*.txt` reports.

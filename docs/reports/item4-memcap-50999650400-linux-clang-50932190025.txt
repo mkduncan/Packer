@@ -1,0 +1,53 @@
+=== ITEM 1 / ITEM 4 MEASUREMENT (linux-clang) ===
+head_packer=/home/runner/work/Packer/Packer/build/linux-clang/src/packer
+v025_packer=/tmp/v025/packer-0.2.5-linux-x64/packer
+testtool=/home/runner/work/Packer/Packer/build/linux-clang/tests/packer_testtool
+
+=== STEP 0: Surgical revert proof (MemoryFit.OverBudgetFallbackReservesActualMemory) ===
+with_fix rc=0
+reverted rc=1
+  /packer-src/tests/unit/test_memory_fit.cpp:364: Failure
+  Expected equality of these values:
+  /packer-src/tests/unit/test_memory_fit.cpp:381: Failure
+  Expected equality of these values:
+  /packer-src/tests/unit/test_memory_fit.cpp:403: Failure
+  Expected equality of these values:
+  /packer-src/tests/unit/test_memory_fit.cpp:461: Failure
+  [  FAILED  ] MemoryFit.OverBudgetFallbackReservesActualMemory (342 ms)
+  [  FAILED  ] 1 test, listed below:
+  [  FAILED  ] MemoryFit.OverBudgetFallbackReservesActualMemory
+   1 FAILED TEST
+restored MemoryFit.* rc=0
+  [==========] Running 6 tests from 1 test suite.
+  [----------] 6 tests from MemoryFit
+  [----------] 6 tests from MemoryFit (1867 ms total)
+  [==========] 6 tests from 1 test suite ran. (1867 ms total)
+  [  PASSED  ] 6 tests.
+
+=== STEP 2: Uncapped Maximum --deterministic --threads 4 vs v0.2.5 ===
+v0.2.5 uncapped: size=13043887 sha256=1247ddbc23cf8d991b021da85e68d0f7aa08bec6e1a0fcc0ee1d8e8da9983aa1
+HEAD   uncapped: size=13043887 sha256=1247ddbc23cf8d991b021da85e68d0f7aa08bec6e1a0fcc0ee1d8e8da9983aa1
+uncapped_byte_identical=True
+
+=== STEP 3: 50 interleaved memcap 200 runs (v0.2.5 vs HEAD) ===
+  progress 10/50 (580.3s)
+  progress 20/50 (1162.5s)
+  progress 30/50 (1742.8s)
+  progress 40/50 (2322.6s)
+  progress 50/50 (2902.6s)
+v0.2.5 hist={'0': 0, '1': 49, '5': 1, 'other': 0} finished=49/50 median=22694135 B ratio=1.740x
+HEAD   hist={'0': 50, '1': 0, '5': 0, 'other': 0} finished=50/50 median=13043136 B ratio=1.000x
+head_tmp_left=0 head_arch_on_fail=0 head_verify_fail=0
+head_min=13043132 head_max=13043142
+
+=== STEP 4: 10 deterministic memcap 200 runs (HEAD) ===
+det_runs=10/10 unique_hashes=1 size=13039964 sha256=09d4de7dc4c1e4377e3e1aa57af9edd008d9befc16bcd7fa74ddb9fea7ad66eb
+
+=== STEP 5: Live 256 MiB Docker container test ===
+container_cgroup_limit=268435456 (rc=0)
+HEAD 256m container rc=0 arc_exists=True fitted_seen=True
+HEAD 256m archive size=13043022 ratio=1.000x
+HEAD 256m archive verify rc=0
+v0.2.5 256m container (info) rc=137 arc_exists=False size=0
+
+OVERALL=PASS

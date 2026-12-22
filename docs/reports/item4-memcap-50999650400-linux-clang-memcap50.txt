@@ -1,0 +1,31 @@
+=== ITEM 1 / ITEM 4 MEASUREMENT (linux-clang) ===
+head_packer=/home/runner/work/Packer/Packer/build/linux-clang/src/packer
+testtool=/home/runner/work/Packer/Packer/build/linux-clang/tests/packer_testtool
+
+=== STEP 1a: MemoryFit.* unit tests ===
+MemoryFit.* rc=0
+  [==========] Running 6 tests from 1 test suite.
+  [----------] 6 tests from MemoryFit
+  [----------] 6 tests from MemoryFit (1866 ms total)
+  [==========] 6 tests from 1 test suite ran. (1866 ms total)
+  [  PASSED  ] 6 tests.
+
+=== STEP 1: memory_cap.cmake (50 runs) ===
+  progress 10/50 (918.1s)
+  progress 20/50 (1841.7s)
+  progress 30/50 (2770.0s)
+  progress 40/50 (3691.5s)
+  progress 50/50 (4614.7s)
+memory_cap.cmake passed=50/50
+  create_200: {'0': 50, '1': 0, '5': 0, 'other': 0}
+  create_40: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  create_80: {'0': 0, '1': 50, '5': 0, 'other': 0}
+  extract_12: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  extract_25: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  extract_60: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  verify_12: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  verify_25: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  verify_60: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  sample_warning[create_80]: warning: /tmp/item4-memcap-z18csb4e/mc-00/c80.pkra: skipped brotli(quality=9,lgwin=22,mode=0) (out of memory, memory cap 118.5 MiB): brotli: out of memory (3 times, first on block 0)
+
+OVERALL=PASS

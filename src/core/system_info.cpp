@@ -2,9 +2,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <limits>
+#include <sstream>
+#include <string>
 #include <thread>
 
 #if defined(_WIN32)
@@ -128,6 +132,133 @@ std::vector<std::string> cpu_features() {
     return f;
 }
 
+constexpr std::uint64_t kCgroupOverrideUnset = std::numeric_limits<std::uint64_t>::max();
+std::atomic<std::uint64_t> g_cgroup_override{kCgroupOverrideUnset};
+
+std::uint64_t parse_cgroup_u64(std::string_view text, std::uint64_t host_phys_bytes) noexcept {
+    while (!text.empty() &&
+           (text.front() == ' ' || text.front() == '\t' || text.front() == '\r' || text.front() == '\n'))
+        text.remove_prefix(1);
+    while (!text.empty() &&
+           (text.back() == ' ' || text.back() == '\t' || text.back() == '\r' || text.back() == '\n'))
+        text.remove_suffix(1);
+    if (text.empty() || text == "max")
+        return 0;
+    std::uint64_t v = 0;
+    constexpr std::uint64_t kMaxSentinel = std::uint64_t{1} << 60;
+    for (const char ch : text) {
+        if (ch < '0' || ch > '9')
+            return 0;
+        const auto d = static_cast<std::uint64_t>(ch - '0');
+        if (v > (kMaxSentinel - 1 - d) / 10)
+            return 0;
+        v = v * 10 + d;
+    }
+    if (v == 0 || v >= kMaxSentinel)
+        return 0;
+    if (host_phys_bytes != 0 && v >= host_phys_bytes)
+        return 0;
+    return v;
+}
+
+#if defined(__linux__)
+std::string read_small_text(const std::string& path) {
+    std::ifstream in(path);
+    if (!in)
+        return {};
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+bool cgroup_v1_has_memory(std::string_view controllers) noexcept {
+    std::size_t start = 0;
+    while (start <= controllers.size()) {
+        const std::size_t comma = controllers.find(',', start);
+        const std::string_view part = comma == std::string_view::npos
+                                          ? controllers.substr(start)
+                                          : controllers.substr(start, comma - start);
+        if (part == "memory")
+            return true;
+        if (comma == std::string_view::npos)
+            break;
+        start = comma + 1;
+    }
+    return false;
+}
+
+std::string join_cgroup_path(std::string_view root, std::string_view rel) {
+    std::string out(root);
+    if (!rel.empty() && rel.front() != '/')
+        out.push_back('/');
+    out.append(rel);
+    while (out.size() > root.size() && out.back() == '/')
+        out.pop_back();
+    return out;
+}
+
+std::uint64_t read_linux_cgroup_memory_limit() noexcept {
+    try {
+        const long pages = sysconf(_SC_PHYS_PAGES);
+        const long page = sysconf(_SC_PAGESIZE);
+        const std::uint64_t host_phys =
+            (pages > 0 && page > 0) ? static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(page)
+                                    : 0;
+        const std::string proc_cg = read_small_text("/proc/self/cgroup");
+        if (proc_cg.empty())
+            return 0;
+        std::uint64_t best = 0;
+        auto take_min = [&](std::uint64_t v) noexcept {
+            if (v != 0 && (best == 0 || v < best))
+                best = v;
+        };
+        auto walk = [&](std::string_view root, std::string_view rel, bool v2) {
+            std::string dir = join_cgroup_path(root, rel);
+            for (;;) {
+                if (v2) {
+                    const std::string max_txt = read_small_text(dir + "/memory.max");
+                    take_min(parse_cgroup_memory_limit(max_txt, {}, {}, host_phys));
+                } else {
+                    const std::string lim_txt = read_small_text(dir + "/memory.limit_in_bytes");
+                    const std::string stat_txt = read_small_text(dir + "/memory.stat");
+                    take_min(parse_cgroup_memory_limit({}, lim_txt, stat_txt, host_phys));
+                }
+                if (dir.size() <= root.size())
+                    break;
+                const std::size_t slash = dir.rfind('/');
+                if (slash == std::string::npos || slash < root.size())
+                    break;
+                dir.resize(slash == root.size() ? root.size() : slash);
+            }
+        };
+        std::size_t pos = 0;
+        while (pos < proc_cg.size()) {
+            const std::size_t nl = proc_cg.find('\n', pos);
+            std::string_view line = nl == std::string_view::npos
+                                        ? std::string_view(proc_cg).substr(pos)
+                                        : std::string_view(proc_cg).substr(pos, nl - pos);
+            if (!line.empty() && line.back() == '\r')
+                line.remove_suffix(1);
+            if (line.starts_with("0::")) {
+                walk("/sys/fs/cgroup", line.substr(3), true);
+            } else {
+                const std::size_t c1 = line.find(':');
+                const std::size_t c2 = c1 == std::string_view::npos ? c1 : line.find(':', c1 + 1);
+                if (c2 != std::string_view::npos && cgroup_v1_has_memory(line.substr(c1 + 1, c2 - c1 - 1))) {
+                    walk("/sys/fs/cgroup/memory", line.substr(c2 + 1), false);
+                }
+            }
+            if (nl == std::string_view::npos)
+                break;
+            pos = nl + 1;
+        }
+        return best;
+    } catch (...) {
+        return 0;
+    }
+}
+#endif
+
 } // namespace
 
 SystemInfo system_info() {
@@ -207,52 +338,113 @@ double process_cpu_seconds() {
 #endif
 }
 
-std::uint64_t process_memory_limit_bytes() noexcept {
-    std::uint64_t lim = 0;
-    auto take_min = [&](std::uint64_t v) noexcept {
-        if (v != 0 && (lim == 0 || v < lim))
-            lim = v;
+std::uint64_t parse_cgroup_memory_limit(std::string_view v2_content, std::string_view v1_limit_content,
+                                        std::string_view v1_stat_content,
+                                        std::uint64_t host_phys_bytes) noexcept {
+    try {
+        std::uint64_t lim = 0;
+        auto take_min = [&](std::uint64_t v) noexcept {
+            if (v != 0 && (lim == 0 || v < lim))
+                lim = v;
+        };
+        take_min(parse_cgroup_u64(v2_content, host_phys_bytes));
+        take_min(parse_cgroup_u64(v1_limit_content, host_phys_bytes));
+        constexpr std::string_view kHierKey = "hierarchical_memory_limit";
+        std::size_t pos = 0;
+        while (pos < v1_stat_content.size()) {
+            const std::size_t nl = v1_stat_content.find('\n', pos);
+            std::string_view line = nl == std::string_view::npos ? v1_stat_content.substr(pos)
+                                                                 : v1_stat_content.substr(pos, nl - pos);
+            if (!line.empty() && line.back() == '\r')
+                line.remove_suffix(1);
+            if (line.starts_with(kHierKey) && line.size() > kHierKey.size() &&
+                (line[kHierKey.size()] == ' ' || line[kHierKey.size()] == '\t')) {
+                take_min(parse_cgroup_u64(line.substr(kHierKey.size() + 1), host_phys_bytes));
+            }
+            if (nl == std::string_view::npos)
+                break;
+            pos = nl + 1;
+        }
+        return lim;
+    } catch (...) {
+        return 0;
+    }
+}
+
+void set_cgroup_memory_limit_override_for_test(std::optional<std::uint64_t> bytes) noexcept {
+    g_cgroup_override.store(bytes.has_value() ? *bytes : kCgroupOverrideUnset, std::memory_order_release);
+}
+
+MemoryLimit process_memory_limit() noexcept {
+    MemoryLimit out;
+    auto take_min = [&](std::uint64_t v, bool is_cgroup) noexcept {
+        if (v != 0 && (out.bytes == 0 || v < out.bytes)) {
+            out.bytes = v;
+            out.from_cgroup = is_cgroup;
+        }
     };
 #if defined(_WIN32)
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
     if (QueryInformationJobObject(nullptr, JobObjectExtendedLimitInformation, &info, sizeof info, nullptr)) {
         const DWORD flags = info.BasicLimitInformation.LimitFlags;
         if ((flags & JOB_OBJECT_LIMIT_PROCESS_MEMORY) != 0)
-            take_min(static_cast<std::uint64_t>(info.ProcessMemoryLimit));
+            take_min(static_cast<std::uint64_t>(info.ProcessMemoryLimit), false);
         if ((flags & JOB_OBJECT_LIMIT_JOB_MEMORY) != 0)
-            take_min(static_cast<std::uint64_t>(info.JobMemoryLimit));
+            take_min(static_cast<std::uint64_t>(info.JobMemoryLimit), false);
     }
 #else
     rlimit rl{};
     if (getrlimit(RLIMIT_AS, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY)
-        take_min(static_cast<std::uint64_t>(rl.rlim_cur));
+        take_min(static_cast<std::uint64_t>(rl.rlim_cur), false);
 #if defined(RLIMIT_DATA)
     if (getrlimit(RLIMIT_DATA, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY)
-        take_min(static_cast<std::uint64_t>(rl.rlim_cur));
+        take_min(static_cast<std::uint64_t>(rl.rlim_cur), false);
 #endif
 #endif
-    return lim;
+    const std::uint64_t ov = g_cgroup_override.load(std::memory_order_acquire);
+    if (ov != kCgroupOverrideUnset) {
+        take_min(ov, true);
+    } else {
+#if defined(__linux__)
+        take_min(read_linux_cgroup_memory_limit(), true);
+#endif
+    }
+    return out;
+}
+
+std::uint64_t process_memory_limit_bytes() noexcept {
+    return process_memory_limit().bytes;
 }
 
 std::string format_memory_cap(std::uint64_t configured_bytes, std::uint64_t task_bytes) {
-    std::uint64_t cap = process_memory_limit_bytes();
+    const MemoryLimit os = process_memory_limit();
+    std::uint64_t cap = os.bytes;
+    bool from_cgroup = os.bytes != 0 && os.from_cgroup;
     auto take_min = [&](std::uint64_t v) noexcept {
-        if (v != 0 && (cap == 0 || v < cap))
+        if (v != 0 && (cap == 0 || v < cap)) {
             cap = v;
+            from_cgroup = false;
+        }
     };
     take_min(configured_bytes);
     take_min(task_bytes);
     if (cap == 0)
         return "system limit";
     constexpr std::uint64_t kMiB = std::uint64_t{1} << 20;
+    std::string text;
     if (cap >= kMiB) {
         if ((cap & (kMiB - 1)) == 0)
-            return std::format("{} MiB", cap >> 20);
-        return std::format("{:.1f} MiB", static_cast<double>(cap) / static_cast<double>(kMiB));
+            text = std::format("{} MiB", cap >> 20);
+        else
+            text = std::format("{:.1f} MiB", static_cast<double>(cap) / static_cast<double>(kMiB));
+    } else if (cap >= 1024) {
+        text = std::format("{:.1f} KiB", static_cast<double>(cap) / 1024.0);
+    } else {
+        text = std::format("{} B", cap);
     }
-    if (cap >= 1024)
-        return std::format("{:.1f} KiB", static_cast<double>(cap) / 1024.0);
-    return std::format("{} B", cap);
+    if (from_cgroup)
+        text += " (cgroup)";
+    return text;
 }
 
 Status set_process_priority(Priority p) {

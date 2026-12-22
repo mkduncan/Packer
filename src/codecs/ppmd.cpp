@@ -200,6 +200,22 @@ public:
         q[p_mem] = static_cast<std::int64_t>(max_bytes >> 20);
         return q;
     }
+
+    std::optional<ParamValues> fit_memory(const ParamValues& p, std::uint64_t raw_size,
+                                          std::uint64_t max_bytes) const override {
+        if (encode_memory(p, raw_size) <= max_bytes)
+            return p;
+        const std::uint64_t overhead = raw_size * 2 + (2u << 20);
+        if (max_bytes < overhead + (1u << 20))
+            return std::nullopt;
+        const std::int64_t avail_mib =
+            std::clamp<std::int64_t>(static_cast<std::int64_t>((max_bytes - overhead) >> 20), 1, p[p_mem]);
+        ParamValues q = p;
+        q[p_mem] = avail_mib;
+        if (encode_memory(q, raw_size) <= max_bytes)
+            return q;
+        return std::nullopt;
+    }
 };
 
 } // namespace

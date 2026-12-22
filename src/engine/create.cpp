@@ -198,6 +198,8 @@ public:
             ++delta_left_to_codec;
             return std::nullopt;
         }
+        if (cfg_.codec_memory_budget != 0)
+            PACKER_TRY_STATUS(drain_inflight());
         const DeltaEstimate est =
             delta_estimate(*data, fresh_bytes(*data, route), *base, cfg_, &skipped_candidates);
         const std::uint64_t cost =
@@ -546,7 +548,9 @@ private:
 
     // Training input from the lane's first block: its stream pieces (cut at
     // 128 KiB), every k-th piece when the block exceeds the budget.
-    void start_training(Lane& L) {
+    Status start_training(Lane& L) {
+        if (cfg_.codec_memory_budget != 0)
+            PACKER_TRY_STATUS(drain_inflight());
         std::vector<std::uint64_t> cuts{0, L.buf.size()};
         for (const auto c : L.chunk_ids)
             cuts.push_back(all_chunks_[static_cast<std::size_t>(c)].offset);
@@ -571,6 +575,30 @@ private:
         }
         L.training_bytes = data->size();
         pr_.memory_in_use += L.training_bytes;
+        if (cfg_.codec_memory_budget != 0) {
+            const auto t0 = std::chrono::steady_clock::now();
+            auto r = train_dictionary(*data, *sizes, cfg_.dictionary_size, cfg_.dictionary_effort,
+                                      L.hint.lane == "text");
+            const double seconds =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            L.training_seconds = seconds;
+            pr_.add_stage_time("dictionary training", seconds);
+            pr_.memory_in_use -= L.training_bytes;
+            ++dictionaries_trained;
+            L.dict_state = Lane::DictState::done;
+            if (!r && r.error().code == ErrorCode::out_of_memory)
+                return std::unexpected(r.error());
+            if (!r || r->empty()) {
+                dictionary_notes.push_back(std::format("lane {}: no dictionary ({}; {:.2f} s)", L.hint.lane,
+                                                       r ? std::string("empty") : r.error().message,
+                                                       seconds));
+                return {};
+            }
+            L.dict = std::make_shared<const Bytes>(std::move(*r));
+            L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint, &skipped_candidates);
+            L.dict_state = Lane::DictState::testing;
+            return {};
+        }
         L.training = spawn_task([data, sizes, size = cfg_.dictionary_size, effort = cfg_.dictionary_effort,
                                  text = L.hint.lane == "text"] {
             const auto t0 = std::chrono::steady_clock::now();
@@ -580,6 +608,7 @@ private:
         });
         L.dict_state = Lane::DictState::training;
         ++dictionaries_trained;
+        return {};
     }
 
     // Called before a lane block is given its id: trains after the first
@@ -590,7 +619,7 @@ private:
         using S = Lane::DictState;
         if (L.dict_state == S::none) {
             if (n == 0 && !finishing_ && dictionary_lane(cfg_, L.hint))
-                start_training(L);
+                PACKER_TRY_STATUS(start_training(L));
             return {};
         }
         if (L.dict_state == S::training) {
@@ -608,11 +637,15 @@ private:
                 return {};
             }
             L.dict = std::make_shared<const Bytes>(std::move(*r));
+            if (cfg_.codec_memory_budget != 0)
+                PACKER_TRY_STATUS(drain_inflight());
             L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint, &skipped_candidates);
             L.dict_state = S::testing;
         }
         if (L.dict_state != S::testing)
             return {};
+        if (cfg_.codec_memory_budget != 0)
+            PACKER_TRY_STATUS(drain_inflight());
         L.dict_gain += dictionary_gain(L.buf, *L.dict, cfg_, L.hint, &skipped_candidates);
         ++L.dict_tests;
         if (L.dict_gain >= L.dict_cost) {
@@ -692,6 +725,14 @@ private:
     // payloads reach disk promptly instead of staying buffered in RAM.
     Status drain_ready() {
         while (!inflight_.empty() && inflight_.front().result.ready())
+            PACKER_TRY_STATUS(write_front());
+        return {};
+    }
+
+    // Waits for every in-flight block to finish and reach disk before a
+    // memory-capped dictionary or delta probe allocates working memory.
+    Status drain_inflight() {
+        while (!inflight_.empty())
             PACKER_TRY_STATUS(write_front());
         return {};
     }
@@ -1694,27 +1735,56 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(o.output, wo));
 
     const unsigned threads = effective_threads(o.profile, o.threads);
-    const std::size_t block_size = o.profile.solid.enabled
-                                       ? static_cast<std::size_t>(o.profile.solid.block_mib) << 20
-                                       : (std::size_t{1} << 20);
+    const std::uint64_t capped_budget = effective_memory_budget(o.profile);
+    std::size_t block_size = o.profile.solid.enabled
+                                 ? static_cast<std::size_t>(o.profile.solid.block_mib) << 20
+                                 : (std::size_t{1} << 20);
     // Memory budget partition: reserve shares for the chunk digest index and
     // similarity bases first so total tracked state stays within `budget`, then
     // cap open solid lanes and give the remainder to in-flight encoders.
-    const std::uint64_t budget = o.profile.resources.max_memory_mib ? o.profile.resources.max_memory_mib << 20
-                                                                    : std::uint64_t{2} << 30;
+    const std::uint64_t budget =
+        capped_budget ? capped_budget
+                      : (o.profile.resources.max_memory_mib ? o.profile.resources.max_memory_mib << 20
+                                                            : std::uint64_t{2} << 30);
     const std::uint64_t temp_limit = o.profile.resources.max_temp_storage_mib << 20;
     pr.temp_limit = temp_limit;
     DedupSettings dedup = dedup_settings(o.profile);
-    dedup.codec_reach = codec_reach(cfg, block_size);
-    dedup.longest_reach = codec_reach(cfg, block_size, true);
     const std::uint64_t dedup_budget = dedup.chunked() ? budget / 16 : 0;
     const std::uint64_t similar_budget = dedup.similarity ? budget / 8 : 0;
     const std::uint64_t block_budget =
         budget > dedup_budget + similar_budget ? budget - dedup_budget - similar_budget : 0;
-    const std::uint64_t open_cap = std::max<std::uint64_t>(std::uint64_t{block_size} * 2, 256ull << 20);
+    if (capped_budget && o.profile.solid.enabled) {
+        auto block_size_fits = [&](std::size_t bs) {
+            if (std::uint64_t{bs} * 4 > block_budget)
+                return false;
+            const std::uint64_t open_b = std::max<std::uint64_t>(bs, block_budget / 4);
+            const std::uint64_t cb = block_budget > open_b ? block_budget - open_b : 0;
+            const std::uint64_t eff_cb = cfg.max_task_memory ? std::min(cb, cfg.max_task_memory) : cb;
+            if (eff_cb == 0)
+                return false;
+            for (const auto& c : cfg.candidates)
+                if (c.method && c.method->block && !c.method->block->fit_memory(c.params, bs, eff_cb))
+                    return false;
+            return true;
+        };
+        constexpr std::size_t kMinBlock = std::size_t{1} << 20;
+        while (block_size > kMinBlock && !block_size_fits(block_size)) {
+            const std::size_t half = (block_size / 2) & ~(kMinBlock - 1);
+            block_size = std::max(kMinBlock, half);
+        }
+    }
+    dedup.codec_reach = codec_reach(cfg, block_size);
+    dedup.longest_reach = codec_reach(cfg, block_size, true);
     const std::uint64_t open_budget =
-        std::max<std::uint64_t>(block_size, std::min(block_budget / 3, open_cap));
+        capped_budget
+            ? std::max<std::uint64_t>(block_size, block_budget / 4)
+            : std::max<std::uint64_t>(
+                  block_size, std::min(block_budget / 3,
+                                       std::max<std::uint64_t>(std::uint64_t{block_size} * 2, 256ull << 20)));
     const std::uint64_t inflight_budget = block_budget > open_budget ? block_budget - open_budget : 0;
+    if (capped_budget)
+        cfg.codec_memory_budget =
+            cfg.max_task_memory ? std::min(inflight_budget, cfg.max_task_memory) : inflight_budget;
     Builder b(w, cfg, block_size, threads, inflight_budget, open_budget, temp_limit, dedup,
               static_cast<std::size_t>(dedup_budget / 128), pr, stop);
     SharedStreams shared(dedup, pr);
@@ -1729,9 +1799,34 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     }
     for (auto& n : b.notes)
         rep.issues.push_back({fs::os::display(o.output), n, false});
+    struct SkipSummary {
+        std::string item;
+        std::optional<std::uint64_t> first_block;
+        std::string reason;
+        std::size_t count = 0;
+    };
+    std::map<std::pair<std::string, std::string>, std::size_t> skip_index;
+    std::vector<SkipSummary> skip_summaries;
     for (const auto& s : b.skipped_candidates) {
-        const std::string msg = s.block ? std::format("block {}: {}", *s.block, s.reason) : s.reason;
-        rep.issues.push_back({!s.item.empty() ? s.item : fs::os::display(o.output), msg, false});
+        const auto k = std::make_pair(s.kind, std::string(skipped_method_key(s)));
+        auto [it, inserted] = skip_index.emplace(k, skip_summaries.size());
+        if (inserted) {
+            skip_summaries.push_back(
+                {!s.item.empty() ? s.item : fs::os::display(o.output), s.block, s.reason, 1});
+        } else {
+            ++skip_summaries[it->second].count;
+        }
+    }
+    for (auto& sm : skip_summaries) {
+        std::string msg;
+        if (sm.count == 1) {
+            msg = sm.first_block ? std::format("block {}: {}", *sm.first_block, sm.reason) : sm.reason;
+        } else {
+            msg = sm.first_block
+                      ? std::format("{} ({} times, first on block {})", sm.reason, sm.count, *sm.first_block)
+                      : std::format("{} ({} times)", sm.reason, sm.count);
+        }
+        rep.issues.push_back({std::move(sm.item), std::move(msg), false});
     }
     rep.skipped_candidates = std::move(b.skipped_candidates);
     if (soft_deadline_passed(cfg))
@@ -1775,7 +1870,9 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
             vo.threads = threads;
             if (o.encryption)
                 vo.password = [&o] { return archive::SecretBytes::copy(o.encryption->password); };
-            if (o.profile.resources.max_memory_mib)
+            if (capped_budget)
+                vo.decode_ahead_bytes = std::min(vo.decode_ahead_bytes, inflight_budget);
+            else if (o.profile.resources.max_memory_mib)
                 vo.decode_ahead_bytes =
                     std::min(vo.decode_ahead_bytes, std::uint64_t{o.profile.resources.max_memory_mib} << 20);
             auto vr = verify_archive(temp_path, vo, vp, external_stop);

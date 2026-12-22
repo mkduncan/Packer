@@ -1032,13 +1032,43 @@ int cmd_create(const Args& a) {
                                 t.part.empty() ? "" : " part " + t.part, t.depth, t.note));
             if (!rep.skipped_candidates.empty()) {
                 out("skipped candidates:\n");
-                for (const auto& s : rep.skipped_candidates) {
-                    std::string where;
-                    if (s.block)
-                        where += std::format(" (block {})", *s.block);
-                    if (!s.item.empty())
-                        where += " on " + s.item;
-                    out(std::format("  {} {}{}: {}\n", s.kind, s.candidate, where, s.reason));
+                if (rep.skipped_candidates.size() > 20) {
+                    struct SkipSummary {
+                        std::string kind;
+                        std::string key;
+                        std::string where;
+                        std::string reason;
+                        std::size_t count = 0;
+                    };
+                    std::map<std::pair<std::string, std::string>, std::size_t> seen;
+                    std::vector<SkipSummary> summaries;
+                    for (const auto& s : rep.skipped_candidates) {
+                        const std::string key(engine::skipped_method_key(s));
+                        auto [it, inserted] = seen.emplace(std::make_pair(s.kind, key), summaries.size());
+                        if (inserted) {
+                            std::string where;
+                            if (s.block)
+                                where += std::format(" (block {})", *s.block);
+                            if (!s.item.empty())
+                                where += " on " + s.item;
+                            summaries.push_back({s.kind, key, std::move(where), s.reason, 1});
+                        } else {
+                            ++summaries[it->second].count;
+                        }
+                    }
+                    for (const auto& sm : summaries) {
+                        out(std::format("  {} {}{}: {}{}\n", sm.kind, sm.key, sm.where, sm.reason,
+                                        sm.count > 1 ? std::format(" ({} times)", sm.count) : ""));
+                    }
+                } else {
+                    for (const auto& s : rep.skipped_candidates) {
+                        std::string where;
+                        if (s.block)
+                            where += std::format(" (block {})", *s.block);
+                        if (!s.item.empty())
+                            where += " on " + s.item;
+                        out(std::format("  {} {}{}: {}\n", s.kind, s.candidate, where, s.reason));
+                    }
                 }
             }
             out("decisions:\n");
@@ -1048,8 +1078,10 @@ int cmd_create(const Args& a) {
     }
     if (!rep.target_met)
         err("warning: the target archive ratio was not met\n");
-    return issues.empty() && rep.issues.empty() && rep.target_met && !kept_any(rep.leftovers) ? exit_success
-                                                                                              : exit_warnings;
+    return issues.empty() && rep.issues.empty() && rep.skipped_candidates.empty() && rep.target_met &&
+                   !kept_any(rep.leftovers)
+               ? exit_success
+               : exit_warnings;
 }
 
 std::string bytes_text(std::uint64_t b) {
