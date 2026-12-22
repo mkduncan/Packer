@@ -365,6 +365,7 @@ def main() -> int:
 
             dh = run_cmd(
                 ["docker", "run", "--rm", "--memory=256m", "--memory-swap=256m",
+                 "--user", f"{os.getuid()}:{os.getgid()}",
                  "-v", f"{dvol}:/work", "ubuntu:24.04",
                  "/work/head-packer", "create", "/work/head-256m.pkra", "/work/corpus",
                  "--profile", "Maximum", "--threads", "4", "--explain", "--overwrite", "--quiet"],
@@ -395,6 +396,7 @@ def main() -> int:
             # Informational v0.2.5 comparison in same 256 MiB container.
             dv = run_cmd(
                 ["docker", "run", "--rm", "--memory=256m", "--memory-swap=256m",
+                 "--user", f"{os.getuid()}:{os.getgid()}",
                  "-v", f"{dvol}:/work", "ubuntu:24.04",
                  "/work/v025-packer", "create", "/work/v025-256m.pkra", "/work/corpus",
                  "--profile", "Maximum", "--threads", "4", "--overwrite", "--quiet"],
