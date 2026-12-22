@@ -698,10 +698,12 @@ void trigger_create(Model& m, UiState& ui) {
     const auto ready = m.create_readiness();
     if (!ready.ready())
         return;
-    if (ready.output_exists)
+    if (ready.output_exists) {
+        ui.focus_create = true;
         ui.confirm_overwrite_archive = true;
-    else
+    } else {
         m.start_create(false);
+    }
 }
 
 void trigger_extract_all(Model& m, UiState& ui) {
@@ -709,6 +711,7 @@ void trigger_extract_all(Model& m, UiState& ui) {
         return;
     const auto& o = m.extract_options;
     if (o.existing == engine::ExistingPolicy::overwrite && !o.dry_run) {
+        ui.focus_archive = true;
         ui.confirm_overwrite_extract = true;
         ui.confirm_overwrite_extract_selected = false;
     } else if (m.start_extract(false)) {
@@ -839,21 +842,6 @@ void create_panel(Model& m, UiState& ui, Platform& platform) {
     if (ImGui::Button(create_label.c_str(), ImVec2(ImGui::GetFontSize() * 12, 0)))
         trigger_create(m, ui);
     ImGui::EndDisabled();
-    if (ui.confirm_overwrite_archive) {
-        ImGui::OpenPopup(T("Replace archive?"));
-        ui.confirm_overwrite_archive = false;
-    }
-    if (ImGui::BeginPopupModal(T("Replace archive?"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("%s\n%s", utf8_from_path(m.output).c_str(), T("already exists. Replace it?"));
-        if (ImGui::Button(T("Replace"))) {
-            m.start_create(true);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(T("Keep existing file")))
-            ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
     progress_panel(m, JobKind::create);
 
     if (const auto& r = m.last_create()) {
@@ -1511,22 +1499,6 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
     ImGui::SameLine();
     if (ImGui::Button(T("Quick structure check")))
         m.start_verify(true);
-    if (ui.confirm_overwrite_extract) {
-        ImGui::OpenPopup(T("Overwrite files?"));
-        ui.confirm_overwrite_extract = false;
-    }
-    if (ImGui::BeginPopupModal(T("Overwrite files?"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted(T("Existing files in the destination will be replaced."));
-        if (ImGui::Button(T("Overwrite"))) {
-            if (m.start_extract(ui.confirm_overwrite_extract_selected))
-                ui.extract_reveal = m.extract_generation() + 1;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(T("Cancel")))
-            ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
     progress_panel(m, JobKind::extract);
     progress_panel(m, JobKind::verify);
 
@@ -3887,6 +3859,37 @@ void draw(Model& m, UiState& ui, Platform& platform) {
     selftest_window(m, ui);
     about_window(ui);
     settings_window(m, ui, platform);
+    if (ui.confirm_overwrite_archive) {
+        ImGui::OpenPopup(T("Replace archive?"));
+        ui.confirm_overwrite_archive = false;
+    }
+    if (ImGui::BeginPopupModal(T("Replace archive?"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("%s\n%s", utf8_from_path(m.output).c_str(), T("already exists. Replace it?"));
+        if (ImGui::Button(T("Replace"))) {
+            m.start_create(true);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(T("Keep existing file")))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    if (ui.confirm_overwrite_extract) {
+        ImGui::OpenPopup(T("Overwrite files?"));
+        ui.confirm_overwrite_extract = false;
+    }
+    if (ImGui::BeginPopupModal(T("Overwrite files?"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted(T("Existing files in the destination will be replaced."));
+        if (ImGui::Button(T("Overwrite"))) {
+            if (m.start_extract(ui.confirm_overwrite_extract_selected))
+                ui.extract_reveal = m.extract_generation() + 1;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(T("Cancel")))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
     if (ui.confirm_quit_busy) {
         ImGui::OpenPopup(T("Jobs are still running"));
         ui.confirm_quit_busy = false;
