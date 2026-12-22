@@ -723,3 +723,285 @@ TEST(DeflateRebuild, TokenStreamPruningMatchesAllPinnedSettings) {
         }
     }
 }
+
+TEST(DeflateRebuild, ZlibHuffmanOverflowAndEdgeTreesHaveZeroFalseNegatives) {
+    // Exponentially skewed byte frequencies force 15-bit Huffman length limiting
+    // in both zlib 1.3.1 (gen_bitlen overflow) and libdeflate 1.24.
+    Bytes skewed;
+    constexpr std::array<std::size_t, 20> kFib = {1,  1,   2,   3,   5,   8,   13,   21,   34,   55,
+                                                  89, 144, 233, 377, 610, 987, 1597, 2584, 4181, 6765};
+    for (std::size_t i = 0; i < kFib.size(); ++i)
+        skewed.insert(skewed.end(), kFib[i], static_cast<std::uint8_t>(i));
+    // Two-symbol and single-symbol edge cases (sized so compressed body >= kMinBody = 64 B).
+    Bytes single_sym(65536, 'Z');
+    Bytes two_sym;
+    for (int i = 0; i < 65536; ++i)
+        two_sym.push_back(static_cast<std::uint8_t>((i & 1) ? 'A' : 'B'));
+
+    auto wrap_gzip = [](ByteSpan raw, ByteSpan orig) {
+        Bytes g{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3};
+        g.insert(g.end(), raw.begin(), raw.end());
+        le32(g, crc(orig));
+        le32(g, static_cast<std::uint32_t>(orig.size()));
+        return g;
+    };
+    const std::array<std::pair<const char*, const Bytes*>, 3> cases = {
+        {{"skewed", &skewed}, {"single", &single_sym}, {"two", &two_sym}}};
+    for (const auto& [name, ptr] : cases) {
+        const Bytes& in = *ptr;
+        for (int l : {1, 4, 6, 9}) {
+            for (int m : {8, 9}) {
+                SCOPED_TRACE(std::format("{} zlib l={} m={}", name, l, m));
+                auto r = round_trip(zlib_stream(in, l, 15, m, Z_DEFAULT_STRATEGY));
+                ASSERT_TRUE(r);
+                EXPECT_EQ(rebuilt(r->out), 1u);
+            }
+        }
+        for (int l = 1; l <= 12; ++l) {
+            SCOPED_TRACE(std::format("{} libdeflate l={}", name, l));
+            libdeflate_compressor* c = libdeflate_alloc_compressor(l);
+            ASSERT_NE(c, nullptr);
+            Bytes raw(libdeflate_deflate_compress_bound(c, in.size()));
+            const std::size_t n =
+                libdeflate_deflate_compress(c, in.data(), in.size(), raw.data(), raw.size());
+            libdeflate_free_compressor(c);
+            ASSERT_GT(n, 0u);
+            raw.resize(n);
+            auto r = round_trip(wrap_gzip(raw, in));
+            ASSERT_TRUE(r);
+            EXPECT_EQ(rebuilt(r->out), 1u);
+        }
+    }
+}
+
+TEST(DeflateRebuild, ZlibDeflateCacheCoversAllWindowBitsAndStrategies) {
+    Bytes payload;
+    static constexpr std::string_view kLine =
+        "The quick brown fox jumps over the lazy dog 0123456789 abcdefghijklmnopqrstuvwxyz.\n";
+    while (payload.size() < 40000)
+        payload.insert(payload.end(), kLine.begin(), kLine.end());
+    payload.resize(40000);
+    Bytes combined;
+    std::size_t expected = 0;
+    for (int wb = 9; wb <= 15; ++wb) {
+        for (int m : {8, 9}) {
+            for (int l : {1, 6, 9}) {
+                const Bytes z = zlib_stream(payload, l, wb, m, Z_DEFAULT_STRATEGY);
+                combined.insert(combined.end(), z.begin(), z.end());
+                ++expected;
+            }
+        }
+    }
+    auto r = round_trip(combined);
+    ASSERT_TRUE(r);
+    EXPECT_EQ(rebuilt(r->out), expected);
+}
+
+TEST(DeflateRebuild, ZipSpeculativeBatchIsDeterministicAcrossThreads) {
+    auto raw_zlib = [](ByteSpan in, int level, int mem, int strat) {
+        z_stream z{};
+        EXPECT_EQ(deflateInit2(&z, level, Z_DEFLATED, -15, mem, strat), Z_OK);
+        Bytes out(deflateBound(&z, static_cast<uLong>(in.size())));
+        z.next_in = const_cast<Bytef*>(in.data());
+        z.avail_in = static_cast<uInt>(in.size());
+        z.next_out = out.data();
+        z.avail_out = static_cast<uInt>(out.size());
+        EXPECT_EQ(deflate(&z, Z_FINISH), Z_STREAM_END);
+        out.resize(z.total_out);
+        deflateEnd(&z);
+        return out;
+    };
+    auto raw_libdef = [](ByteSpan in, int level) {
+        libdeflate_compressor* c = libdeflate_alloc_compressor(level);
+        Bytes out(libdeflate_deflate_compress_bound(c, in.size()));
+        const std::size_t n = libdeflate_deflate_compress(c, in.data(), in.size(), out.data(), out.size());
+        libdeflate_free_compressor(c);
+        out.resize(n);
+        return out;
+    };
+    auto append_zip_entry = [](Bytes& zip, std::string_view name, ByteSpan comp, ByteSpan orig) {
+        le32(zip, 0x04034B50);
+        le16(zip, 20);
+        le16(zip, 0);
+        le16(zip, 8);
+        le16(zip, 0);
+        le16(zip, 0);
+        le32(zip, crc(orig));
+        le32(zip, static_cast<std::uint32_t>(comp.size()));
+        le32(zip, static_cast<std::uint32_t>(orig.size()));
+        le16(zip, static_cast<std::uint16_t>(name.size()));
+        le16(zip, 0);
+        zip.insert(zip.end(), name.begin(), name.end());
+        zip.insert(zip.end(), comp.begin(), comp.end());
+    };
+
+    Bytes zip;
+    auto make_text = [](std::size_t n) {
+        Bytes b;
+        static constexpr std::string_view kLine =
+            "Packer deflate rebuild speculative batch test line alpha beta gamma delta 0123456789.\n";
+        while (b.size() < n)
+            b.insert(b.end(), kLine.begin(), kLine.end());
+        b.resize(n);
+        return b;
+    };
+    for (int i = 0; i < 48; ++i) {
+        Bytes data = make_text(20000 + (i % 7) * 1500);
+        data[0] = static_cast<std::uint8_t>(i);
+        Bytes comp;
+        if (i % 6 == 0) {
+            comp = raw_zlib(data, 6, 8, Z_DEFAULT_STRATEGY);
+        } else if (i % 6 == 1) {
+            comp = raw_zlib(data, 9, 9, Z_DEFAULT_STRATEGY);
+        } else if (i % 6 == 2) {
+            comp = raw_libdef(data, 6);
+        } else if (i % 6 == 3) {
+            comp = raw_libdef(data, 9);
+        } else if (i % 6 == 4) {
+            // Unmatched stream (memLevel 1 forces tiny blocks outside the memLevel 8/9 search grid).
+            comp = raw_zlib(data, 6, 1, Z_DEFAULT_STRATEGY);
+        } else {
+            comp = raw_zlib(data, 1, 8, Z_DEFAULT_STRATEGY);
+        }
+        append_zip_entry(zip, std::format("e{:02d}.bin", i), comp, data);
+    }
+
+    std::optional<packer::TransformOutput> ref;
+    for (unsigned th : {1u, 2u, 4u, 8u}) {
+        packer::TransformContext ctx;
+        ctx.threads = th;
+        auto res = packer::transforms::deflate_rebuild().forward(zip, ctx);
+        ASSERT_TRUE(res && *res) << "threads=" << th;
+        std::vector<ByteSpan> spans;
+        for (const auto& p : (*res)->parts)
+            spans.push_back(p);
+        auto inv = packer::transforms::deflate_rebuild().inverse(spans, (*res)->params, zip.size(), ctx);
+        ASSERT_TRUE(inv) << "threads=" << th << ": " << inv.error().message;
+        EXPECT_EQ(*inv, zip) << "threads=" << th;
+        if (!ref) {
+            ref = std::move(**res);
+            EXPECT_EQ(rebuilt(*ref), 40u); // 48 - 8 unmatched (memLevel=1)
+        } else {
+            EXPECT_EQ((*res)->params, ref->params) << "params differ at threads=" << th;
+            EXPECT_EQ((*res)->parts, ref->parts) << "parts differ at threads=" << th;
+        }
+    }
+}
+
+TEST(DeflateRebuild, InverseParallelMatchesSingleThreadedAndChecksCorrupt) {
+    auto raw_zlib = [](ByteSpan in, int level, int mem, int strat) {
+        z_stream z{};
+        EXPECT_EQ(deflateInit2(&z, level, Z_DEFLATED, -15, mem, strat), Z_OK);
+        Bytes out(deflateBound(&z, static_cast<uLong>(in.size())));
+        z.next_in = const_cast<Bytef*>(in.data());
+        z.avail_in = static_cast<uInt>(in.size());
+        z.next_out = out.data();
+        z.avail_out = static_cast<uInt>(out.size());
+        EXPECT_EQ(deflate(&z, Z_FINISH), Z_STREAM_END);
+        out.resize(z.total_out);
+        deflateEnd(&z);
+        return out;
+    };
+    auto raw_libdef = [](ByteSpan in, int level) {
+        libdeflate_compressor* c = libdeflate_alloc_compressor(level);
+        Bytes out(libdeflate_deflate_compress_bound(c, in.size()));
+        const std::size_t n = libdeflate_deflate_compress(c, in.data(), in.size(), out.data(), out.size());
+        libdeflate_free_compressor(c);
+        out.resize(n);
+        return out;
+    };
+    auto append_zip_entry = [](Bytes& zip, std::string_view name, ByteSpan comp, ByteSpan orig) {
+        le32(zip, 0x04034B50);
+        le16(zip, 20);
+        le16(zip, 0);
+        le16(zip, 8);
+        le16(zip, 0);
+        le16(zip, 0);
+        le32(zip, crc(orig));
+        le32(zip, static_cast<std::uint32_t>(comp.size()));
+        le32(zip, static_cast<std::uint32_t>(orig.size()));
+        le16(zip, static_cast<std::uint16_t>(name.size()));
+        le16(zip, 0);
+        zip.insert(zip.end(), name.begin(), name.end());
+        zip.insert(zip.end(), comp.begin(), comp.end());
+    };
+
+    Bytes zip;
+    static constexpr std::string_view kLine =
+        "Packer parallel inverse round-trip test payload line alpha beta gamma delta 0123456789.\n";
+    for (int i = 0; i < 24; ++i) {
+        Bytes data;
+        while (data.size() < 16384)
+            data.insert(data.end(), kLine.begin(), kLine.end());
+        data.resize(16384);
+        data[0] = static_cast<std::uint8_t>(i);
+        Bytes comp;
+        switch (i % 6) {
+        case 0:
+            comp = raw_zlib(data, 1, 8, Z_DEFAULT_STRATEGY);
+            break;
+        case 1:
+            comp = raw_zlib(data, 6, 8, Z_DEFAULT_STRATEGY);
+            break;
+        case 2:
+            comp = raw_zlib(data, 9, 9, Z_DEFAULT_STRATEGY);
+            break;
+        case 3:
+            comp = raw_libdef(data, 1);
+            break;
+        case 4:
+            comp = raw_libdef(data, 6);
+            break;
+        default:
+            comp = raw_libdef(data, 9);
+            break;
+        }
+        append_zip_entry(zip, std::format("p{:02d}.bin", i), comp, data);
+    }
+
+    packer::TransformContext fctx;
+    fctx.threads = 4;
+    auto res = packer::transforms::deflate_rebuild().forward(zip, fctx);
+    ASSERT_TRUE(res && *res);
+    EXPECT_EQ(rebuilt(**res), 24u);
+    std::vector<ByteSpan> spans;
+    for (const auto& p : (*res)->parts)
+        spans.push_back(p);
+
+    for (unsigned th : {1u, 2u, 4u, 8u}) {
+        packer::TransformContext ctx;
+        ctx.threads = th;
+        auto inv = packer::transforms::deflate_rebuild().inverse(spans, (*res)->params, zip.size(), ctx);
+        ASSERT_TRUE(inv) << "threads=" << th << ": " << inv.error().message;
+        EXPECT_EQ(*inv, zip) << "threads=" << th;
+    }
+
+    // Corrupt parameter rejection: truncated params.
+    {
+        packer::TransformContext ctx;
+        ctx.threads = 4;
+        const ByteSpan trunc(ByteSpan((*res)->params).first((*res)->params.size() - 1));
+        auto bad = packer::transforms::deflate_rebuild().inverse(spans, trunc, zip.size(), ctx);
+        ASSERT_FALSE(bad);
+        EXPECT_EQ(bad.error().code, ErrorCode::corrupt);
+    }
+    // Wrong expected_size (too small and absurdly large — rejected as corrupt without OOM).
+    for (std::uint64_t bad_size : {std::uint64_t{zip.size() - 1}, std::uint64_t{1} << 40}) {
+        packer::TransformContext ctx;
+        ctx.threads = 4;
+        auto bad = packer::transforms::deflate_rebuild().inverse(spans, (*res)->params, bad_size, ctx);
+        ASSERT_FALSE(bad) << "bad_size=" << bad_size;
+        EXPECT_EQ(bad.error().code, ErrorCode::corrupt) << "bad_size=" << bad_size;
+    }
+    // Corrupted inflated byte causing re-encoded size mismatch.
+    {
+        Bytes bad_inf = (*res)->parts[1];
+        bad_inf[100] ^= 0x55;
+        std::vector<ByteSpan> bad_spans{(*res)->parts[0], bad_inf};
+        packer::TransformContext ctx;
+        ctx.threads = 4;
+        auto bad = packer::transforms::deflate_rebuild().inverse(bad_spans, (*res)->params, zip.size(), ctx);
+        ASSERT_FALSE(bad);
+        EXPECT_EQ(bad.error().code, ErrorCode::corrupt);
+    }
+}
