@@ -695,8 +695,9 @@ std::uint64_t effective_memory_budget(const config::Profile& p) noexcept {
 #if defined(_WIN32)
             constexpr std::uint64_t kOsOverhead = 32ull << 20;
 #else
-            // POSIX RLIMIT_AS covers the binary image, shared libraries, and thread stacks.
-            constexpr std::uint64_t kOsOverhead = 64ull << 20;
+            // POSIX RLIMIT_AS covers the binary image, shared libraries, thread stacks,
+            // and virtual-memory fragmentation.
+            constexpr std::uint64_t kOsOverhead = 80ull << 20;
 #endif
             os_usable = os_lim > kOsOverhead ? os_lim - kOsOverhead : os_lim / 2;
         }

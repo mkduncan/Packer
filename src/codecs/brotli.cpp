@@ -244,7 +244,9 @@ public:
     std::uint64_t encode_memory(const ParamValues& p, std::uint64_t raw_size) const override {
         const std::uint64_t win = 1ull << effective_window(p);
         const std::uint64_t q = static_cast<std::uint64_t>(p[p_quality]);
-        const std::uint64_t mult = q >= 10 ? 10u : q >= 5 ? 5u : 2u;
+        if (q >= 10)
+            return win * 12 + raw_size * 4 + (16u << 20);
+        const std::uint64_t mult = q >= 5 ? 5u : 2u;
         return win * mult + raw_size * 2 + (8u << 20);
     }
 
