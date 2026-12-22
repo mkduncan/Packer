@@ -110,6 +110,11 @@ inline constexpr double kIncompressibleEntropy = 7.9;
 // fits multiple blocks inside the prefetcher budget.
 inline constexpr std::uint64_t kSlowDecodeBlockCap = 12ull << 20;
 
+// Maximum allowed stored-cost overhead (in basis points; 35 bps = 0.35%) when
+// replacing a slow-decode solid block with independently optimized slices of
+// up to `kSlowDecodeBlockCap` bytes.
+inline constexpr std::uint64_t kSlowDecodeSplitMaxOverheadBps = 35;
+
 // True for codecs whose per-block decode memory or single-thread decode time
 // benefits from capping solid block size at `kSlowDecodeBlockCap`.
 bool is_slow_decode_codec(std::string_view key, const ParamValues& params) noexcept;
