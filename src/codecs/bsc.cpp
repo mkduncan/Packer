@@ -192,6 +192,24 @@ public:
         const std::uint64_t lzp = p[p_lzp_hash] ? (4ull << p[p_lzp_hash]) : 0;
         return 7 * raw_size + lzp + (4u << 20);
     }
+
+    std::optional<ParamValues> fit_memory(const ParamValues& p, std::uint64_t raw_size,
+                                          std::uint64_t max_bytes) const override {
+        if (encode_memory(p, raw_size) <= max_bytes)
+            return p;
+        if (p[p_lzp_hash] > 0) {
+            ParamValues q = p;
+            for (std::int64_t h = p[p_lzp_hash] - 1; h >= 10; --h) {
+                q[p_lzp_hash] = h;
+                if (encode_memory(q, raw_size) <= max_bytes)
+                    return q;
+            }
+            q[p_lzp_hash] = 0;
+            if (encode_memory(q, raw_size) <= max_bytes)
+                return q;
+        }
+        return std::nullopt;
+    }
 };
 
 } // namespace

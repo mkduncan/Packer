@@ -339,6 +339,41 @@ public:
         return q;
     }
 
+    std::optional<ParamValues> fit_memory(const ParamValues& p, std::uint64_t raw_size,
+                                          std::uint64_t max_bytes) const override {
+        if (encode_memory(p, raw_size) <= max_bytes)
+            return p;
+        const std::int64_t d0 =
+            std::clamp<std::int64_t>(static_cast<std::int64_t>(std::bit_width(
+                                         static_cast<std::uint64_t>(effective_dict(p, raw_size)))),
+                                     12, 30);
+        auto scan_d = [&](ParamValues q, std::int64_t lo) -> std::optional<ParamValues> {
+            for (std::int64_t d = d0; d >= lo; --d) {
+                q[p_dict_log] = d;
+                if (check_params(q) && encode_memory(q, raw_size) <= max_bytes)
+                    return q;
+            }
+            return std::nullopt;
+        };
+        if (auto q = scan_d(p, 18))
+            return q;
+        {
+            ParamValues q = p;
+            q[p_mf] = 2; // hc4
+            q[p_preset] = std::min<std::int64_t>(p[p_preset], 3);
+            if (auto r = scan_d(q, 12))
+                return r;
+        }
+        {
+            ParamValues q = p;
+            q[p_preset] = 0;
+            q[p_mf] = 1; // hc3
+            if (auto r = scan_d(q, 12))
+                return r;
+        }
+        return std::nullopt;
+    }
+
     std::vector<ParamValues> alternatives(const ParamValues& p) const override {
         std::vector<ParamValues> out;
         ParamValues sdk = p;

@@ -1,0 +1,54 @@
+=== ITEM 4 MEASUREMENT (linux-clang) ===
+head_packer=/home/runner/work/Packer/Packer/build/linux-clang/src/packer
+v025_packer=/tmp/v025/packer-0.2.5-linux-x64/packer
+testtool=/home/runner/work/Packer/Packer/build/linux-clang/tests/packer_testtool
+
+=== STEP 1: MemoryFit.* unit tests ===
+Running main() from /packer-build/_deps/googletest-src/googletest/src/gtest_main.cc
+Note: Google Test filter = MemoryFit.*
+[==========] Running 5 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 5 tests from MemoryFit
+[ RUN      ] MemoryFit.EveryAdjustableCodecFitsAndRoundTrips
+[       OK ] MemoryFit.EveryAdjustableCodecFitsAndRoundTrips (308 ms)
+[ RUN      ] MemoryFit.CappedCreateIsDeterministicAcrossThreadCounts
+[       OK ] MemoryFit.CappedCreateIsDeterministicAcrossThreadCounts (1054 ms)
+[ RUN      ] MemoryFit.UncappedLeavesSettingsUntouched
+[       OK ] MemoryFit.UncappedLeavesSettingsUntouched (0 ms)
+[ RUN      ] MemoryFit.CgroupLimitSetsDefaultCapAndNamesCgroupInWarning
+[       OK ] MemoryFit.CgroupLimitSetsDefaultCapAndNamesCgroupInWarning (7 ms)
+[ RUN      ] MemoryFit.HundredSkipsPrintOneWarningPerMethodWhileJsonListsAll
+[       OK ] MemoryFit.HundredSkipsPrintOneWarningPerMethodWhileJsonListsAll (58 ms)
+[----------] 5 tests from MemoryFit (1428 ms total)
+
+[----------] Global test environment tear-down
+[==========] 5 tests from 1 test suite ran. (1428 ms total)
+[  PASSED  ] 5 tests.
+
+=== STEP 2: Uncapped Maximum --deterministic --threads 4 vs v0.2.5 ===
+v0.2.5 uncapped: size=13041128 sha256=4470af92652f15cccb59711591f34fe7735cfe49196f51f431b50191a5d17f78
+HEAD   uncapped: size=13041128 sha256=4470af92652f15cccb59711591f34fe7735cfe49196f51f431b50191a5d17f78
+uncapped_byte_identical=True
+
+=== STEP 3: 50 interleaved memcap 200 runs (v0.2.5 vs HEAD) ===
+  progress 10/50 (548.3s)
+  progress 20/50 (1107.2s)
+  progress 30/50 (1654.4s)
+  progress 40/50 (2200.8s)
+  progress 50/50 (2760.3s)
+v0.2.5 hist={'0': 0, '1': 45, '5': 5, 'other': 0} finished=45/50 median=22689793 B ratio=1.740x
+HEAD   hist={'0': 50, '1': 0, '5': 0, 'other': 0} finished=50/50 median=13040152 B ratio=1.000x
+head_tmp_left=0 head_arch_on_fail=0 head_verify_fail=0
+head_min=13040148 head_max=13040158
+
+=== STEP 4: 10 deterministic memcap 200 runs (HEAD) ===
+det_runs=10/10 unique_hashes=1 size=13036996 sha256=966eaf87c228018386f3a8caeba70a0dc366d976add2b9878562e937d360c38f
+
+=== STEP 5: Live 256 MiB Docker container test ===
+container_cgroup_limit=268435456 (rc=0)
+HEAD 256m container rc=0 arc_exists=True fitted_seen=True
+HEAD 256m archive size=13040046 ratio=1.000x
+HEAD 256m archive verify rc=0
+v0.2.5 256m container (info) rc=137 arc_exists=False size=0
+
+OVERALL=PASS

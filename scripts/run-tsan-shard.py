@@ -157,14 +157,14 @@ def self_test() -> int:
         "tests": [
             {"name": "full.RoundTrip.Codec.zpaq", "properties": []},
             {"name": "fast.Codecs/EveryCodec.ThroughThePipeline/zstd # GetParam() = 1", "properties": []},
-            {"name": "full.Cli.MemoryCapDictAndZopfliExit5", "properties": [{"name": "DISABLED", "value": True}]},
+            {"name": "full.Cli.MemoryCapDictExit5AndZopfliExit1", "properties": [{"name": "DISABLED", "value": True}]},
         ]
     })
     parsed = parse_ctest_json(sample_json)
     expected_parsed = [
         ("full.RoundTrip.Codec.zpaq", False),
         ("fast.Codecs/EveryCodec.ThroughThePipeline/zstd # GetParam() = 1", False),
-        ("full.Cli.MemoryCapDictAndZopfliExit5", True),
+        ("full.Cli.MemoryCapDictExit5AndZopfliExit1", True),
     ]
     if parsed != expected_parsed:
         print(f"SELF-TEST FAIL: unexpected parse_ctest_json output: {parsed}", file=sys.stderr)

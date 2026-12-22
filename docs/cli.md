@@ -52,7 +52,7 @@ These values are stable across releases.
 | Code | Meaning |
 |---:|---|
 | 0 | success |
-| 1 | success with warnings (for example a damaged primary index recovered from its copy, an archive that needs methods this build lacks, profile warnings, an optional candidate/estimate/transform skipped or a user-chosen codec stored uncompressed after running out of memory) |
+| 1 | success with warnings (for example a damaged primary index recovered from its copy, an archive that needs methods this build lacks, profile warnings, an optional candidate/estimate/transform skipped or a user-chosen codec stored uncompressed after running out of memory, or a codec sample that failed for a non-OOM reason and fell back to another candidate or uncompressed) |
 | 2 | usage error: invalid command line, invalid/unknown/newer-versioned profile or configuration |
 | 3 | input or archive error: missing file, I/O failure, corrupt or unsupported archive |
 | 4 | verification failure: decoded data or digest mismatch |

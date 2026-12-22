@@ -458,6 +458,8 @@ Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, 
     if (total == 0)
         return refs;
     Bytes sample;
+    if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::transform_guard, name_, total))
+        return make_error(ErrorCode::out_of_memory, "transform guard sample: out of memory");
     try {
         sample = guard_sample(kept, total);
     } catch (const std::bad_alloc&) {

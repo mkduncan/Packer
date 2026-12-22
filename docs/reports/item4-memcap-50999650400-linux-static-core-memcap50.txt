@@ -1,0 +1,32 @@
+=== ITEM 1 / ITEM 4 MEASUREMENT (linux-static-core) ===
+head_packer=/home/runner/work/Packer/Packer/build/linux-static-core/src/packer
+testtool=/home/runner/work/Packer/Packer/build/linux-static-core/tests/packer_testtool
+
+=== STEP 1a: MemoryFit.* unit tests ===
+MemoryFit.* rc=0
+  [==========] Running 6 tests from 1 test suite.
+  [----------] 6 tests from MemoryFit
+  [----------] 6 tests from MemoryFit (2529 ms total)
+  [==========] 6 tests from 1 test suite ran. (2529 ms total)
+  [  PASSED  ] 6 tests.
+
+=== STEP 1: memory_cap.cmake (50 runs) ===
+  progress 10/50 (1370.2s)
+  progress 20/50 (2740.1s)
+  progress 30/50 (4109.7s)
+  progress 40/50 (5482.2s)
+  progress 50/50 (6869.0s)
+memory_cap.cmake passed=50/50
+  create_200: {'0': 50, '1': 0, '5': 0, 'other': 0}
+  create_40: {'0': 0, '1': 17, '5': 33, 'other': 0}
+  create_80: {'0': 0, '1': 50, '5': 0, 'other': 0}
+  extract_12: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  extract_25: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  extract_60: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  verify_12: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  verify_25: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  verify_60: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  sample_warning[create_80]: warning: /tmp/item4-memcap-pt147tqz/mc-00/c80.pkra: skipped brotli(quality=9,lgwin=22,mode=0) (out of memory, memory cap 122.6 MiB): brotli: out of memory (3 times, first on block 0)
+  sample_warning[create_40]: warning: corpus/executables/sample.exe: skipped transform bcj2-x86 (out of memory, memory cap 82.6 MiB): bcj2-x86: out of memory
+
+OVERALL=PASS
