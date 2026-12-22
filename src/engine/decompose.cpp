@@ -716,6 +716,7 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
     }
     TransformContext tc;
     tc.stop = stop_;
+    tc.threads = threads_;
     const std::vector<ByteSpan> spans(out.parts.begin(), out.parts.end());
     Result<Bytes> back = make_error(ErrorCode::internal, "inverse not run");
     if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::transform_inverse, tf.info().key,

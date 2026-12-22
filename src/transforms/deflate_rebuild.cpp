@@ -85,17 +85,20 @@ struct Inflated {
     Bytes data;
 };
 
-// Inflates the raw DEFLATE stream at the start of `in`: its length and
-// output, or nothing when it is not a complete stream or would inflate to
-// more than `max_out` bytes. `produced` is set to the bytes inflated either
-// way.
-std::optional<Inflated> inflate_raw(ByteSpan in, std::uint64_t max_out, std::uint64_t& produced) {
-    z_stream z{};
-    if (inflateInit2(&z, -15) != Z_OK)
+// Inflates the raw DEFLATE stream at the start of `in` reusing `z` (already
+// initialized with `inflateInit2(&z, -15)`): its length and output, or nothing
+// when it is not a complete stream or would inflate to more than `max_out`
+// bytes. `produced` is set to the bytes inflated either way.
+std::optional<Inflated> inflate_raw(z_stream& z, ByteSpan in, std::uint64_t max_out,
+                                    std::uint64_t& produced) {
+    produced = 0;
+    if (inflateReset2(&z, -15) != Z_OK)
         return std::nullopt;
     Inflated r;
     std::array<Bytef, 65536> buf{};
     std::size_t fed = 0;
+    z.next_in = nullptr;
+    z.avail_in = 0;
     int ret = Z_OK;
     while (true) {
         if (z.avail_in == 0 && fed < in.size()) {
@@ -119,20 +122,707 @@ std::optional<Inflated> inflate_raw(ByteSpan in, std::uint64_t max_out, std::uin
     if (ret == Z_STREAM_END)
         r.body = static_cast<std::size_t>(z.next_in - in.data());
     produced = r.data.size();
-    inflateEnd(&z);
     if (ret != Z_STREAM_END)
         return std::nullopt;
     return r;
 }
+
+// Structural summary of a raw DEFLATE stream extracted from its RFC 1951 token
+// stream before trying candidate encoders. Every flag is a sound invariant used
+// strictly to rule out encoders that mathematically cannot emit `body`, leaving
+// the relative order (and therefore chosen ZParams) identical to the full grid.
+struct DeflateFeatures {
+    bool ok = false;
+    bool any_dynamic = false;
+    bool any_match = false;
+    bool any_match_dist_gt_1 = false;
+    bool any_len3_match = false;
+    bool any_len3_dist_gt_4096 = false;
+    bool any_len3_dist_gt_8192 = false;
+    bool any_len_le_5 = false;
+    bool zlib_m8_ok = true;
+    bool zlib_m9_ok = true;
+    bool libdef_block_len_ok = true;
+    bool libdef_fast_block_len_ok = true;
+    bool zlib_huff_ok = true;
+    bool libdef_huff_ok = true;
+    std::uint32_t max_distance = 0;
+};
+
+// Exact mirror of zlib 1.3.1 trees.c build_tree() + gen_bitlen() for verifying
+// whether a dynamic block's transmitted codeword lengths match zlib 1.3.1.
+bool zlib_check_huff_lens(const std::uint32_t* freqs, int elems, int max_len, const std::uint8_t* actual_lens,
+                          std::size_t num_sent) noexcept {
+    constexpr int kHeapSize = 2 * 286 + 1;
+    constexpr int kMaxNodes = 2 * 286 + 1;
+    std::array<std::uint32_t, kMaxNodes> freq{};
+    std::array<int, kMaxNodes> dad{};
+    std::array<int, kMaxNodes> depth{};
+    std::array<int, kMaxNodes> len{};
+    std::array<int, kHeapSize> heap{};
+    std::array<int, 16> bl_count{};
+
+    auto smaller = [&](int n, int m) noexcept {
+        return freq[static_cast<std::size_t>(n)] < freq[static_cast<std::size_t>(m)] ||
+               (freq[static_cast<std::size_t>(n)] == freq[static_cast<std::size_t>(m)] &&
+                depth[static_cast<std::size_t>(n)] <= depth[static_cast<std::size_t>(m)]);
+    };
+    int heap_len = 0;
+    int heap_max = kHeapSize;
+    auto pqdownheap = [&](int k) noexcept {
+        const int v = heap[static_cast<std::size_t>(k)];
+        int j = k << 1;
+        while (j <= heap_len) {
+            if (j < heap_len &&
+                smaller(heap[static_cast<std::size_t>(j) + 1u], heap[static_cast<std::size_t>(j)]))
+                ++j;
+            if (smaller(v, heap[static_cast<std::size_t>(j)]))
+                break;
+            heap[static_cast<std::size_t>(k)] = heap[static_cast<std::size_t>(j)];
+            k = j;
+            j <<= 1;
+        }
+        heap[static_cast<std::size_t>(k)] = v;
+    };
+
+    int max_code = -1;
+    for (int n = 0; n < elems; ++n) {
+        if (freqs[n] != 0) {
+            heap[static_cast<std::size_t>(++heap_len)] = max_code = n;
+            freq[static_cast<std::size_t>(n)] = freqs[n];
+            depth[static_cast<std::size_t>(n)] = 0;
+        } else {
+            len[static_cast<std::size_t>(n)] = 0;
+        }
+    }
+    while (heap_len < 2) {
+        const int node = heap[static_cast<std::size_t>(++heap_len)] = (max_code < 2 ? ++max_code : 0);
+        freq[static_cast<std::size_t>(node)] = 1;
+        depth[static_cast<std::size_t>(node)] = 0;
+    }
+    if (max_code < 0 || static_cast<std::size_t>(max_code) + 1u != num_sent)
+        return false;
+
+    for (int n = heap_len / 2; n >= 1; --n)
+        pqdownheap(n);
+
+    int next_node = elems;
+    do {
+        const int n = heap[1];
+        heap[1] = heap[static_cast<std::size_t>(heap_len--)];
+        pqdownheap(1);
+        const int m = heap[1];
+
+        heap[static_cast<std::size_t>(--heap_max)] = n;
+        heap[static_cast<std::size_t>(--heap_max)] = m;
+
+        const int parent = next_node++;
+        freq[static_cast<std::size_t>(parent)] =
+            freq[static_cast<std::size_t>(n)] + freq[static_cast<std::size_t>(m)];
+        depth[static_cast<std::size_t>(parent)] =
+            std::max(depth[static_cast<std::size_t>(n)], depth[static_cast<std::size_t>(m)]) + 1;
+        dad[static_cast<std::size_t>(n)] = dad[static_cast<std::size_t>(m)] = parent;
+
+        heap[1] = parent;
+        pqdownheap(1);
+    } while (heap_len >= 2);
+    heap[static_cast<std::size_t>(--heap_max)] = heap[1];
+
+    len[static_cast<std::size_t>(heap[static_cast<std::size_t>(heap_max)])] = 0;
+    int overflow = 0;
+    for (int h = heap_max + 1; h < kHeapSize; ++h) {
+        const int n = heap[static_cast<std::size_t>(h)];
+        int bits = len[static_cast<std::size_t>(dad[static_cast<std::size_t>(n)])] + 1;
+        if (bits > max_len) {
+            bits = max_len;
+            ++overflow;
+        }
+        len[static_cast<std::size_t>(n)] = bits;
+        if (n > max_code)
+            continue;
+        ++bl_count[static_cast<std::size_t>(bits)];
+    }
+    if (overflow != 0) {
+        do {
+            int bits = max_len - 1;
+            while (bl_count[static_cast<std::size_t>(bits)] == 0)
+                --bits;
+            --bl_count[static_cast<std::size_t>(bits)];
+            bl_count[static_cast<std::size_t>(bits) + 1u] += 2;
+            --bl_count[static_cast<std::size_t>(max_len)];
+            overflow -= 2;
+        } while (overflow > 0);
+        int h = kHeapSize;
+        for (int bits = max_len; bits != 0; --bits) {
+            int cnt = bl_count[static_cast<std::size_t>(bits)];
+            while (cnt != 0) {
+                const int m = heap[static_cast<std::size_t>(--h)];
+                if (m > max_code)
+                    continue;
+                len[static_cast<std::size_t>(m)] = bits;
+                --cnt;
+            }
+        }
+    }
+    for (int n = 0; n < elems; ++n) {
+        const int expected = static_cast<std::size_t>(n) < num_sent ? static_cast<int>(actual_lens[n]) : 0;
+        if (len[static_cast<std::size_t>(n)] != expected)
+            return false;
+    }
+    return true;
+}
+
+// Exact mirror of libdeflate 1.24 deflate_compress.c deflate_make_huffman_code()
+// (sort_symbols + build_tree + compute_length_counts + length assignment).
+bool libdef_check_huff_lens(const std::uint32_t* freqs, unsigned num_syms, unsigned max_len,
+                            const std::uint8_t* actual_lens, std::size_t num_sent,
+                            unsigned min_sent) noexcept {
+    constexpr unsigned kSymBits = 9;
+    constexpr std::uint32_t kSymMask = (1u << kSymBits) - 1u;
+    constexpr std::uint32_t kFreqMask = ~kSymMask;
+    std::array<std::uint32_t, 286> a{};
+    std::array<std::uint16_t, 286> sorted_syms{};
+    std::array<std::uint8_t, 286> lens{};
+
+    unsigned num_used = 0;
+    for (unsigned s = 0; s < num_syms; ++s) {
+        if (freqs[s] != 0)
+            a[num_used++] = (freqs[s] << kSymBits) | s;
+    }
+    std::sort(a.begin(), a.begin() + num_used);
+    for (unsigned k = 0; k < num_used; ++k)
+        sorted_syms[k] = static_cast<std::uint16_t>(a[k] & kSymMask);
+
+    if (num_used < 2) {
+        const unsigned sym = num_used ? sorted_syms[0] : 0u;
+        const unsigned nz = sym ? sym : 1u;
+        lens[0] = 1;
+        lens[nz] = 1;
+    } else {
+        const unsigned last_idx = num_used - 1;
+        unsigned i = 0, b = 0, e = 0;
+        do {
+            std::uint32_t new_freq = 0;
+            if (i + 1 <= last_idx && (b == e || (a[i + 1] & kFreqMask) <= (a[b] & kFreqMask))) {
+                new_freq = (a[i] & kFreqMask) + (a[i + 1] & kFreqMask);
+                i += 2;
+            } else if (b + 2 <= e && (i > last_idx || (a[b + 1] & kFreqMask) < (a[i] & kFreqMask))) {
+                new_freq = (a[b] & kFreqMask) + (a[b + 1] & kFreqMask);
+                a[b] = (e << kSymBits) | (a[b] & kSymMask);
+                a[b + 1] = (e << kSymBits) | (a[b + 1] & kSymMask);
+                b += 2;
+            } else {
+                new_freq = (a[i] & kFreqMask) + (a[b] & kFreqMask);
+                a[b] = (e << kSymBits) | (a[b] & kSymMask);
+                ++i;
+                ++b;
+            }
+            a[e] = new_freq | (a[e] & kSymMask);
+        } while (++e < last_idx);
+
+        std::array<unsigned, 16> len_counts{};
+        len_counts[1] = 2;
+        const unsigned root_idx = num_used - 2;
+        a[root_idx] &= kSymMask;
+        for (int node = static_cast<int>(root_idx) - 1; node >= 0; --node) {
+            const unsigned parent = a[static_cast<std::size_t>(node)] >> kSymBits;
+            unsigned depth = (a[parent] >> kSymBits) + 1u;
+            a[static_cast<std::size_t>(node)] =
+                (a[static_cast<std::size_t>(node)] & kSymMask) | (depth << kSymBits);
+            if (depth >= max_len) {
+                depth = max_len;
+                do {
+                    --depth;
+                } while (len_counts[depth] == 0);
+            }
+            --len_counts[depth];
+            len_counts[depth + 1] += 2;
+        }
+        unsigned idx = 0;
+        for (unsigned l = max_len; l >= 1; --l) {
+            unsigned cnt = len_counts[l];
+            while (cnt-- != 0)
+                lens[sorted_syms[idx++]] = static_cast<std::uint8_t>(l);
+        }
+    }
+
+    unsigned trimmed = num_syms;
+    while (trimmed > min_sent && lens[trimmed - 1] == 0)
+        --trimmed;
+    if (trimmed != num_sent)
+        return false;
+    for (unsigned s = 0; s < num_syms; ++s) {
+        const std::uint8_t expected = s < num_sent ? actual_lens[s] : 0;
+        if (lens[s] != expected)
+            return false;
+    }
+    return true;
+}
+
+struct BitReader {
+    const std::uint8_t* data = nullptr;
+    std::size_t size = 0;
+    std::size_t pos = 0;
+    std::uint64_t buf = 0;
+    unsigned bits = 0;
+
+    void fill() noexcept {
+        while (bits <= 56 && pos < size) {
+            buf |= static_cast<std::uint64_t>(data[pos++]) << bits;
+            bits += 8;
+        }
+    }
+
+    bool read(unsigned n, std::uint32_t& out) noexcept {
+        if (bits < n)
+            fill();
+        if (bits < n)
+            return false;
+        out = static_cast<std::uint32_t>(buf & ((std::uint64_t{1} << n) - 1u));
+        buf >>= n;
+        bits -= n;
+        return true;
+    }
+
+    void align_byte() noexcept {
+        const unsigned drop = bits & 7u;
+        buf >>= drop;
+        bits -= drop;
+    }
+
+    bool skip_bytes(std::size_t n) noexcept {
+        align_byte();
+        while (bits >= 8 && n > 0) {
+            buf >>= 8;
+            bits -= 8;
+            --n;
+        }
+        if (n > size - pos)
+            return false;
+        pos += n;
+        return true;
+    }
+};
+
+struct Huff {
+    static constexpr unsigned kFastBits = 9;
+    static constexpr unsigned kFastMask = (1u << kFastBits) - 1u;
+    std::array<std::uint16_t, 1u << kFastBits> fast{};
+    std::array<int, 16> count{};
+    std::array<int, 16> first_code{};
+    std::array<int, 16> first_sym{};
+    std::array<std::uint16_t, 288> syms{};
+
+    bool build(const std::uint8_t* lens, std::size_t n) noexcept {
+        fast.fill(0);
+        count.fill(0);
+        for (std::size_t i = 0; i < n; ++i) {
+            if (lens[i] > 15)
+                return false;
+            ++count[lens[i]];
+        }
+        int left = 1;
+        for (unsigned len = 1; len <= 15; ++len) {
+            left = (left << 1) - count[len];
+            if (left < 0)
+                return false;
+        }
+        std::array<int, 16> offs{};
+        int code = 0;
+        for (unsigned len = 1; len <= 15; ++len) {
+            code = (code + (len == 1 ? 0 : count[len - 1])) << 1;
+            first_code[len] = code;
+            first_sym[len] = offs[len];
+            if (len < 15)
+                offs[len + 1] = offs[len] + count[len];
+        }
+        // Special case: empty distance code (literal-only block).
+        if (count[0] == static_cast<int>(n))
+            return true;
+        std::array<int, 16> next = first_sym;
+        std::array<int, 16> next_code = first_code;
+        for (std::size_t i = 0; i < n; ++i) {
+            const unsigned len = lens[i];
+            if (len == 0)
+                continue;
+            syms[static_cast<std::size_t>(next[len]++)] = static_cast<std::uint16_t>(i);
+            const int c = next_code[len]++;
+            if (len <= kFastBits) {
+                unsigned rev = 0;
+                for (unsigned b = 0; b < len; ++b)
+                    rev = (rev << 1) | ((static_cast<unsigned>(c) >> b) & 1u);
+                const std::uint16_t entry = static_cast<std::uint16_t>((i << 4) | len);
+                const unsigned step = 1u << len;
+                for (unsigned idx = rev; idx < (1u << kFastBits); idx += step)
+                    fast[idx] = entry;
+            }
+        }
+        return true;
+    }
+
+    bool decode(BitReader& br, std::uint16_t& sym) const noexcept {
+        if (br.bits < 15)
+            br.fill();
+        if (br.bits == 0)
+            return false;
+        const std::uint16_t e = fast[br.buf & kFastMask];
+        const unsigned flen = e & 0xFu;
+        if (flen != 0 && br.bits >= flen) {
+            br.buf >>= flen;
+            br.bits -= flen;
+            sym = static_cast<std::uint16_t>(e >> 4);
+            return true;
+        }
+        int code = 0;
+        for (unsigned len = 1; len <= 15; ++len) {
+            if (br.bits < len)
+                return false;
+            code = (code << 1) | static_cast<int>((br.buf >> (len - 1)) & 1u);
+            const int diff = code - first_code[len];
+            if (diff >= 0 && diff < count[len]) {
+                br.buf >>= len;
+                br.bits -= len;
+                sym = syms[static_cast<std::size_t>(first_sym[len]) + static_cast<std::size_t>(diff)];
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+DeflateFeatures analyze_deflate(ByteSpan body) noexcept {
+    static constexpr std::array<std::uint8_t, 19> kCodeOrder = {16, 17, 18, 0, 8,  7, 9,  6, 10, 5,
+                                                                11, 4,  12, 3, 13, 2, 14, 1, 15};
+    static constexpr std::array<std::uint16_t, 29> kLenBase = {3,  4,  5,  6,   7,   8,   9,   10,  11, 13,
+                                                               15, 17, 19, 23,  27,  31,  35,  43,  51, 59,
+                                                               67, 83, 99, 115, 131, 163, 195, 227, 258};
+    static constexpr std::array<std::uint8_t, 29> kLenExtra = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2,
+                                                               2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+    static constexpr std::array<std::uint16_t, 30> kDistBase = {
+        1,   2,   3,   4,   5,   7,    9,    13,   17,   25,   33,   49,   65,    97,    129,
+        193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
+    static constexpr std::array<std::uint8_t, 30> kDistExtra = {
+        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
+    static const struct FixedTables {
+        Huff ll, dist;
+        FixedTables() noexcept {
+            std::array<std::uint8_t, 288> l{};
+            for (std::size_t i = 0; i <= 143; ++i)
+                l[i] = 8;
+            for (std::size_t i = 144; i <= 255; ++i)
+                l[i] = 9;
+            for (std::size_t i = 256; i <= 279; ++i)
+                l[i] = 7;
+            for (std::size_t i = 280; i <= 287; ++i)
+                l[i] = 8;
+            ll.build(l.data(), l.size());
+            std::array<std::uint8_t, 32> d{};
+            d.fill(5);
+            dist.build(d.data(), d.size());
+        }
+    } kFixed;
+
+    DeflateFeatures f;
+    BitReader br{body.data(), body.size()};
+    Huff dyn_ll, dyn_dist, cl_huff;
+    bool bfinal = false;
+    while (!bfinal) {
+        std::uint32_t fin = 0, btype = 0;
+        if (!br.read(1, fin) || !br.read(2, btype))
+            return f;
+        bfinal = fin != 0;
+        if (btype == 0) {
+            br.align_byte();
+            std::uint32_t len = 0, nlen = 0;
+            if (!br.read(16, len) || !br.read(16, nlen) || ((len ^ 0xFFFFu) != nlen))
+                return f;
+            if (!br.skip_bytes(len))
+                return f;
+            continue;
+        }
+        if (btype == 3)
+            return f;
+        const Huff* ll = &kFixed.ll;
+        const Huff* dist = &kFixed.dist;
+        std::array<std::uint8_t, 320> lens{};
+        std::size_t hlit = 0;
+        std::size_t hdist = 0;
+        if (btype == 2) {
+            f.any_dynamic = true;
+            std::uint32_t hlit_m = 0, hdist_m = 0, hclen_m = 0;
+            if (!br.read(5, hlit_m) || !br.read(5, hdist_m) || !br.read(4, hclen_m))
+                return f;
+            hlit = hlit_m + 257;
+            hdist = hdist_m + 1;
+            const std::size_t hclen = hclen_m + 4;
+            if (hlit > 286 || hdist > 30)
+                return f;
+            std::array<std::uint8_t, 19> cl_lens{};
+            for (std::size_t i = 0; i < hclen; ++i) {
+                std::uint32_t v = 0;
+                if (!br.read(3, v))
+                    return f;
+                cl_lens[kCodeOrder[i]] = static_cast<std::uint8_t>(v);
+            }
+            if (!cl_huff.build(cl_lens.data(), cl_lens.size()))
+                return f;
+            const std::size_t total = hlit + hdist;
+            for (std::size_t i = 0; i < total;) {
+                std::uint16_t s = 0;
+                if (!cl_huff.decode(br, s))
+                    return f;
+                if (s < 16) {
+                    lens[i++] = static_cast<std::uint8_t>(s);
+                } else {
+                    std::uint32_t extra = 0, rep = 0;
+                    std::uint8_t val = 0;
+                    if (s == 16) {
+                        if (i == 0 || !br.read(2, extra))
+                            return f;
+                        val = lens[i - 1];
+                        rep = 3 + extra;
+                    } else if (s == 17) {
+                        if (!br.read(3, extra))
+                            return f;
+                        rep = 3 + extra;
+                    } else if (s == 18) {
+                        if (!br.read(7, extra))
+                            return f;
+                        rep = 11 + extra;
+                    } else {
+                        return f;
+                    }
+                    if (i + rep > total)
+                        return f;
+                    for (std::uint32_t r = 0; r < rep; ++r)
+                        lens[i++] = val;
+                }
+            }
+            if (!dyn_ll.build(lens.data(), hlit) || !dyn_dist.build(lens.data() + hlit, hdist))
+                return f;
+            ll = &dyn_ll;
+            dist = &dyn_dist;
+        }
+        std::uint64_t tokens = 0;
+        std::uint64_t uncomp = 0;
+        const bool track_freq = btype == 2 && (f.zlib_huff_ok || f.libdef_huff_ok);
+        std::array<std::uint32_t, 286> ll_freq{};
+        std::array<std::uint32_t, 30> d_freq{};
+        for (;;) {
+            std::uint16_t s = 0;
+            if (!ll->decode(br, s))
+                return f;
+            if (s < 256) {
+                if (track_freq)
+                    ++ll_freq[s];
+                ++tokens;
+                ++uncomp;
+            } else if (s == 256) {
+                if (track_freq)
+                    ++ll_freq[256];
+                break;
+            } else if (s <= 285) {
+                if (track_freq)
+                    ++ll_freq[s];
+                const std::size_t li = static_cast<std::size_t>(s - 257);
+                std::uint32_t le = 0, de = 0;
+                if (kLenExtra[li] && !br.read(kLenExtra[li], le))
+                    return f;
+                const std::uint32_t mlen = kLenBase[li] + le;
+                std::uint16_t ds = 0;
+                if (!dist->decode(br, ds) || ds >= 30)
+                    return f;
+                if (track_freq)
+                    ++d_freq[ds];
+                if (kDistExtra[ds] && !br.read(kDistExtra[ds], de))
+                    return f;
+                const std::uint32_t mdist = kDistBase[ds] + de;
+                ++tokens;
+                uncomp += mlen;
+                f.any_match = true;
+                if (mdist > 1)
+                    f.any_match_dist_gt_1 = true;
+                if (mdist > f.max_distance)
+                    f.max_distance = mdist;
+                if (mlen <= 5)
+                    f.any_len_le_5 = true;
+                if (mlen == 3) {
+                    f.any_len3_match = true;
+                    if (mdist > 4096)
+                        f.any_len3_dist_gt_4096 = true;
+                    if (mdist > 8192)
+                        f.any_len3_dist_gt_8192 = true;
+                }
+            } else {
+                return f;
+            }
+        }
+        // zlib 1.3.1 sets sym_end = (1 << (memLevel + 6)) - 1 (deflate.c:512) and
+        // flushes non-final blocks under Z_NO_FLUSH solely when sym_next == sym_end.
+        if (tokens > 16383)
+            f.zlib_m8_ok = false;
+        if (tokens > 32767)
+            f.zlib_m9_ok = false;
+        if (!bfinal) {
+            if (tokens != 16383)
+                f.zlib_m8_ok = false;
+            if (tokens != 32767)
+                f.zlib_m9_ok = false;
+            // libdeflate 1.24 asserts block_length >= MIN_BLOCK_LENGTH (5000) for
+            // every non-final block (deflate_compress.c:1739).
+            if (uncomp < 5000)
+                f.libdef_block_len_ok = false;
+        }
+        // libdeflate MAX_BLOCK_LENGTH = 300000 + 5000 - 1 = 304999.
+        // Level 1 uses FAST_SOFT_MAX_BLOCK_LENGTH (65535): non-final blocks stop at
+        // 65535 - 1 + 258 = 65792; a final block absorbs a trailing tail < 5000
+        // (choose_max_block_end, deflate_compress.c:2384), so up to 70534 bytes.
+        if (uncomp > 304999)
+            f.libdef_block_len_ok = false;
+        if ((!bfinal && uncomp > 65792) || (bfinal && uncomp > 70534))
+            f.libdef_fast_block_len_ok = false;
+        if (track_freq) {
+            if (f.zlib_huff_ok && (f.zlib_m8_ok || f.zlib_m9_ok) && tokens <= 32767) {
+                if (!zlib_check_huff_lens(ll_freq.data(), 286, 15, lens.data(), hlit) ||
+                    !zlib_check_huff_lens(d_freq.data(), 30, 15, lens.data() + hlit, hdist))
+                    f.zlib_huff_ok = false;
+            }
+            if (f.libdef_huff_ok && f.libdef_block_len_ok && uncomp <= 304999) {
+                if (!libdef_check_huff_lens(ll_freq.data(), 286, 14, lens.data(), hlit, 257) ||
+                    !libdef_check_huff_lens(d_freq.data(), 30, 15, lens.data() + hlit, hdist, 1))
+                    f.libdef_huff_ok = false;
+            }
+        }
+    }
+    f.ok = true;
+    return f;
+}
+
+bool candidate_possible(const ZParams& p, const DeflateFeatures& f) noexcept {
+    if (!f.ok)
+        return true;
+    if ((p.strategy & 0xF0) == 0) {
+        // zlib 1.3.1
+        if (!f.zlib_huff_ok)
+            return false;
+        const std::uint32_t max_dist = (1u << static_cast<unsigned>(p.window_bits)) - 262u;
+        if (f.max_distance > max_dist)
+            return false;
+        if (p.mem_level == 8 && !f.zlib_m8_ok)
+            return false;
+        if (p.mem_level == 9 && !f.zlib_m9_ok)
+            return false;
+        if (p.strategy == Z_HUFFMAN_ONLY)
+            return !f.any_match;
+        if (p.strategy == Z_RLE)
+            return !f.any_match_dist_gt_1;
+        if (p.strategy == Z_FIXED && f.any_dynamic)
+            return false;
+        if (p.strategy == Z_FILTERED && p.level >= 4 && f.any_len_le_5)
+            return false;
+        if (p.level >= 4 && f.any_len3_dist_gt_4096)
+            return false;
+        return true;
+    }
+    if (p.strategy == 0x10) {
+        // libdeflate 1.24
+        if (!f.libdef_huff_ok || !f.libdef_block_len_ok)
+            return false;
+        if (p.level == 1 && (!f.libdef_fast_block_len_ok || f.any_len3_match))
+            return false;
+        if (p.level >= 2 && p.level <= 4 && f.any_len3_dist_gt_4096)
+            return false;
+        // Both lazy (5..7) and lazy2 (8..9) run deflate_compress_lazy_generic,
+        // rejecting cur_len == 3 && cur_offset > 8192 and only replacing a len-3
+        // match with a strictly smaller offset (deflate_compress.c:2666-2755).
+        if (p.level >= 5 && p.level <= 9 && f.any_len3_dist_gt_8192)
+            return false;
+        return true;
+    }
+    return true;
+}
+
+struct LibdeflateCache {
+    struct Slot {
+        std::once_flag once;
+        libdeflate_compressor* c = nullptr;
+    };
+    std::array<Slot, 13> slots;
+    ~LibdeflateCache() {
+        for (auto& s : slots)
+            if (s.c)
+                libdeflate_free_compressor(s.c);
+    }
+    // Safe across parallel BatchPool workers because each level 1..12 appears
+    // at most once in a deduplicated candidate order.
+    libdeflate_compressor* get(int level) {
+        auto& s = slots[static_cast<std::size_t>(level)];
+        std::call_once(s.once, [&] { s.c = libdeflate_alloc_compressor(level); });
+        return s.c;
+    }
+};
+
+// Per-worker z_stream cache keyed by (window_bits in 9..15, mem_level in 8..9).
+// After deflateReset, zlib 1.3.1 sets last_flush == -2, so deflateParams
+// switches level/strategy without flushing and produces output identical to
+// deflateInit2 (deflate.c:752-794).
+struct ZlibDeflateCache {
+    struct Slot {
+        z_stream z{};
+        bool ready = false;
+    };
+    std::array<Slot, 14> slots{};
+    ~ZlibDeflateCache() {
+        for (auto& s : slots)
+            if (s.ready)
+                deflateEnd(&s.z);
+    }
+    ZlibDeflateCache() = default;
+    ZlibDeflateCache(const ZlibDeflateCache&) = delete;
+    ZlibDeflateCache& operator=(const ZlibDeflateCache&) = delete;
+
+    z_stream* acquire(const ZParams& p, bool* oom) {
+        if (p.window_bits < 9 || p.window_bits > 15 || (p.mem_level != 8 && p.mem_level != 9))
+            return nullptr;
+        const std::size_t slot_idx =
+            static_cast<std::size_t>(p.window_bits - 9) * 2u + static_cast<std::size_t>(p.mem_level - 8);
+        Slot& s = slots[slot_idx];
+        if (!s.ready) {
+            const int rc = deflateInit2(&s.z, p.level, Z_DEFLATED, -p.window_bits, p.mem_level, p.strategy);
+            if (rc != Z_OK) {
+                if (rc == Z_MEM_ERROR && oom)
+                    *oom = true;
+                return nullptr;
+            }
+            s.ready = true;
+            return &s.z;
+        }
+        int rc = deflateReset(&s.z);
+        if (rc == Z_OK) {
+            s.z.next_in = nullptr;
+            s.z.avail_in = 0;
+            s.z.next_out = nullptr;
+            s.z.avail_out = 0;
+            rc = deflateParams(&s.z, p.level, p.strategy);
+        }
+        if (rc != Z_OK) {
+            if (rc == Z_MEM_ERROR && oom)
+                *oom = true;
+            return nullptr;
+        }
+        return &s.z;
+    }
+};
 
 // Runs the pinned encoder over `data`, handing each output chunk to `sink`,
 // which returns false to stop. True when the stream completed with every
 // chunk accepted. Input and output are fed identically in both directions.
 template <typename Sink>
 bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_body = ~std::size_t{0},
-                 bool* oom = nullptr) {
+                 bool* oom = nullptr, LibdeflateCache* ld_cache = nullptr,
+                 ZlibDeflateCache* z_cache = nullptr) {
     if (p.strategy == 0x10) {
-        libdeflate_compressor* c = libdeflate_alloc_compressor(p.level);
+        libdeflate_compressor* c = ld_cache ? ld_cache->get(p.level) : libdeflate_alloc_compressor(p.level);
         if (!c) {
             if (oom)
                 *oom = true;
@@ -148,7 +838,8 @@ bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_b
                 ? 0
                 : libdeflate_deflate_compress(c, data.empty() ? &kEmpty : data.data(), data.size(),
                                               out.empty() ? &dummy_out : out.data(), out.size());
-        libdeflate_free_compressor(c);
+        if (!ld_cache)
+            libdeflate_free_compressor(c);
         if (n == 0)
             return false;
         return sink(ByteSpan(out.data(), n));
@@ -173,27 +864,46 @@ bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_b
             return false;
         return sink(ByteSpan(out, size));
     }
-    z_stream z{};
-    const int init_rc = deflateInit2(&z, p.level, Z_DEFLATED, -p.window_bits, p.mem_level, p.strategy);
-    if (init_rc != Z_OK) {
-        if (init_rc == Z_MEM_ERROR && oom)
-            *oom = true;
-        return false;
+    z_stream local_z{};
+    z_stream* z = nullptr;
+    bool owns_z = false;
+    if (z_cache && p.window_bits >= 9 && p.window_bits <= 15 && (p.mem_level == 8 || p.mem_level == 9)) {
+        bool z_oom = false;
+        z = z_cache->acquire(p, &z_oom);
+        if (!z) {
+            if (z_oom && oom)
+                *oom = true;
+            return false;
+        }
+    } else {
+        const int init_rc =
+            deflateInit2(&local_z, p.level, Z_DEFLATED, -p.window_bits, p.mem_level, p.strategy);
+        if (init_rc != Z_OK) {
+            if (init_rc == Z_MEM_ERROR && oom)
+                *oom = true;
+            return false;
+        }
+        z = &local_z;
+        owns_z = true;
     }
     std::array<Bytef, kChunk> buf{};
     std::size_t fed = 0;
     bool ok = false;
+    z->next_in = nullptr;
+    z->avail_in = 0;
+    z->next_out = nullptr;
+    z->avail_out = 0;
     while (true) {
-        if (z.avail_in == 0 && fed < data.size()) {
+        if (z->avail_in == 0 && fed < data.size()) {
             const std::size_t n = std::min(data.size() - fed, kFeed);
-            z.next_in = const_cast<Bytef*>(data.data() + fed);
-            z.avail_in = static_cast<uInt>(n);
+            z->next_in = const_cast<Bytef*>(data.data() + fed);
+            z->avail_in = static_cast<uInt>(n);
             fed += n;
         }
-        z.next_out = buf.data();
-        z.avail_out = static_cast<uInt>(buf.size());
-        const int ret = deflate(&z, fed == data.size() ? Z_FINISH : Z_NO_FLUSH);
-        const std::size_t got = buf.size() - z.avail_out;
+        z->next_out = buf.data();
+        z->avail_out = static_cast<uInt>(buf.size());
+        const int ret = deflate(z, fed == data.size() ? Z_FINISH : Z_NO_FLUSH);
+        const std::size_t got = buf.size() - z->avail_out;
         if (ret == Z_STREAM_ERROR || (ret == Z_BUF_ERROR && got == 0))
             break;
         if (got && !sink(ByteSpan(buf.data(), got)))
@@ -203,13 +913,19 @@ bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_b
             break;
         }
     }
-    deflateEnd(&z);
+    z->next_in = nullptr;
+    z->avail_in = 0;
+    z->next_out = nullptr;
+    z->avail_out = 0;
+    if (owns_z)
+        deflateEnd(&local_z);
     return ok;
 }
 
 // `give_up` is polled between output chunks: a try stops once it returns true.
 bool reproduces(ByteSpan inflated, ByteSpan body, const ZParams& p, const std::function<bool()>& give_up = {},
-                bool* oom = nullptr) {
+                bool* oom = nullptr, LibdeflateCache* ld_cache = nullptr,
+                ZlibDeflateCache* z_cache = nullptr) {
     if (give_up && give_up())
         return false;
     std::size_t pos = 0;
@@ -223,7 +939,7 @@ bool reproduces(ByteSpan inflated, ByteSpan body, const ZParams& p, const std::f
             pos += out.size();
             return true;
         },
-        body.size(), oom);
+        body.size(), oom, ld_cache, z_cache);
     return done && pos == body.size();
 }
 
@@ -233,7 +949,7 @@ bool reproduces(ByteSpan inflated, ByteSpan body, const ZParams& p, const std::f
 // libdeflate 1.24 (levels 1-12), and Zopfli 1.0.3 (for streams <= 64 KiB).
 std::vector<ZParams> search_order(int level_class, int window_bits, bool filtered_first,
                                   std::uint8_t first_byte, std::size_t inflated_size,
-                                  const std::optional<ZParams>& last) {
+                                  const std::optional<ZParams>& last, const DeflateFeatures& feat) {
     std::vector<int> levels;
     switch (level_class) {
     case 0:
@@ -256,6 +972,8 @@ std::vector<ZParams> search_order(int level_class, int window_bits, bool filtere
             levels.push_back(l);
     std::vector<ZParams> v;
     auto push = [&](const ZParams& p) {
+        if (!candidate_possible(p, feat))
+            return;
         if (std::find_if(v.begin(), v.end(), [&](const ZParams& q) { return q == p; }) == v.end())
             v.push_back(p);
     };
@@ -277,8 +995,8 @@ std::vector<ZParams> search_order(int level_class, int window_bits, bool filtere
             for (const int m : {8, 9})
                 push({l, m, window_bits, s});
         }
-    for (const int l : {6, 9, 1})
-        push({l, 8, window_bits, Z_RLE});
+    // zlib's deflate_rle ignores `level` (deflate.c:2038); level 6 matches all.
+    push({6, 8, window_bits, Z_RLE});
     push({1, 8, window_bits, Z_HUFFMAN_ONLY});
     if (((first_byte >> 1) & 3u) != 1u)
         push({6, 8, window_bits, Z_FIXED});
@@ -337,7 +1055,21 @@ public:
         : in_(in), ctx_(ctx), threads_(std::max(1u, ctx.threads)), pool_(threads_) {
         budget_ =
             ctx.max_expansion > in.size() ? ctx.max_expansion - in.size() : (ctx.max_expansion ? 0 : ~0ull);
+        if (inflateInit2(&inf_z_, -15) == Z_OK)
+            inf_z_ready_ = true;
+        z_caches_.reserve(threads_);
+        ld_caches_.reserve(threads_);
+        for (unsigned i = 0; i < threads_; ++i) {
+            z_caches_.push_back(std::make_unique<ZlibDeflateCache>());
+            ld_caches_.push_back(std::make_unique<LibdeflateCache>());
+        }
     }
+    ~Finder() {
+        if (inf_z_ready_)
+            inflateEnd(&inf_z_);
+    }
+    Finder(const Finder&) = delete;
+    Finder& operator=(const Finder&) = delete;
 
     void run() {
         png();
@@ -359,9 +1091,28 @@ public:
     ByteSpan png_header;
 
 private:
-    // Inflates and matches one site. Returns the body's input range when the
-    // data inflated (whether or not zlib reproduced it).
-    std::optional<Range> attempt(const Site& s) {
+    struct PreparedSite {
+        Site s;
+        Bytes copy; // owns logical bytes when s.areas.size() > 1
+        ByteSpan body;
+        std::vector<Segment> segs;
+        Range range;
+        Bytes inflated;
+        std::size_t table = 0;
+        // Populated by speculative batch workers.
+        bool feat_ready = false;
+        DeflateFeatures feat;
+        std::vector<ZParams> zopfli_candidates;
+        std::optional<ZParams> non_zopfli_match;
+        bool matched_batch_last = false;
+        bool searched_all_non_zopfli = false;
+        bool starts_with_zopfli = false;
+    };
+
+    // Inflates and validates one site without running settings search. Always
+    // sets `range_out` when the raw DEFLATE stream inflated successfully.
+    std::optional<PreparedSite> prepare_site(const Site& s, std::optional<Range>& range_out) {
+        range_out.reset();
         if (full() || ctx_.expired())
             return std::nullopt;
         Bytes copy;
@@ -380,12 +1131,13 @@ private:
         // Every byte inflated counts, whether or not zlib reproduces the
         // stream, so streams kept as they are cannot repeat the work (D-0062).
         std::uint64_t produced = 0;
-        auto inf = inflate_raw(logical.subspan(static_cast<std::size_t>(s.skip)), budget_, produced);
+        if (!inf_z_ready_)
+            return std::nullopt;
+        auto inf = inflate_raw(inf_z_, logical.subspan(static_cast<std::size_t>(s.skip)), budget_, produced);
         budget_ -= produced;
         if (!inf)
             return std::nullopt;
         const ByteSpan body = logical.subspan(static_cast<std::size_t>(s.skip), inf->body);
-        // Map the body's logical range onto the input.
         std::vector<Segment> segs;
         std::uint64_t at = 0;
         const std::uint64_t b0 = s.skip, b1 = s.skip + inf->body;
@@ -396,33 +1148,273 @@ private:
             at += a.length;
         }
         const Range r{segs.front().offset, segs.back().offset + segs.back().length};
+        range_out = r;
         if (body.size() < kMinBody) {
             share.deflate_bytes_skipped_small += body.size();
-            return r;
+            return std::nullopt;
         }
         if (inf->data.size() <= body.size() || segs.size() > kMaxSegments)
-            return r;
-        share.deflate_bytes_total += body.size();
-        ++share.deflate_streams_total;
-        const std::size_t table = 24 + 20 * segs.size(); // upper bound of its table entry
-        if (table_bytes_ + table > kMaxParams)
-            return r;
-        if (const auto p = first_match(search_order(s.level_class, s.window_bits, s.filtered_first, body[0],
-                                                    inf->data.size(), last_),
-                                       inf->data, body)) {
-            last_ = *p;
-            if (p->strategy >= 0x20)
-                zopfli_matched_bytes_ += inf->data.size();
-            table_bytes_ += table;
-            share.deflate_bytes_rebuilt += body.size();
-            ++share.deflate_streams_rebuilt;
-            streams.push_back({std::move(segs), *p, std::move(inf->data)});
-            return r;
+            return std::nullopt;
+        PreparedSite ps;
+        ps.s = s;
+        ps.copy = std::move(copy);
+        const ByteSpan base = ps.copy.empty() ? in_.subspan(static_cast<std::size_t>(s.areas[0].offset),
+                                                            static_cast<std::size_t>(s.areas[0].length))
+                                              : ByteSpan(ps.copy);
+        ps.body = base.subspan(static_cast<std::size_t>(s.skip), inf->body);
+        ps.segs = std::move(segs);
+        ps.range = r;
+        ps.inflated = std::move(inf->data);
+        ps.table = 24 + 20 * ps.segs.size();
+        return ps;
+    }
+
+    bool allow_non_zopfli(const ZParams& p, std::size_t inflated_size) const {
+        if (p.strategy == 0x10 && p.level >= 10 && inflated_size > (64u << 10) && ctx_.deadline &&
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(1500) >= *ctx_.deadline)
+            return false;
+        return true;
+    }
+
+    bool try_zopfli(const ZParams& p, ByteSpan inflated, ByteSpan body) {
+        if (inflated.size() > kMaxZopfliTotal - zopfli_matched_bytes_)
+            return false;
+        // Block-splitting Zopfli (0x21) runs ZopfliBlockSplit (O(N^2) below
+        // 1,024 LZ77 symbols; D-0059) before the uninterruptible encode pass
+        // and therefore needs wider deadline headroom than single-block 0x20.
+        const auto margin = p.strategy == 0x21 ? std::chrono::seconds(8) : std::chrono::seconds(3);
+        if (ctx_.deadline && std::chrono::steady_clock::now() + margin >= *ctx_.deadline)
+            return false;
+        if (zopfli_budget_ < inflated.size())
+            return false;
+        zopfli_budget_ -= inflated.size();
+        bool local_oom = false;
+        const bool ok = reproduces(inflated, body, p, [&] { return ctx_.expired(); }, &local_oom);
+        if (local_oom)
+            oom.store(true, std::memory_order_relaxed);
+        return ok;
+    }
+
+    void commit_match(PreparedSite& ps, const ZParams& p) {
+        last_ = p;
+        if (p.strategy >= 0x20)
+            zopfli_matched_bytes_ += ps.inflated.size();
+        table_bytes_ += ps.table;
+        share.deflate_bytes_rebuilt += ps.body.size();
+        ++share.deflate_streams_rebuilt;
+        streams.push_back({std::move(ps.segs), p, std::move(ps.inflated)});
+    }
+
+    // Matches one prepared site against `last_` first (skipping
+    // analyze_deflate on a hit), then falls back to full pruned search.
+    void match_one_site(PreparedSite& ps, bool already_tried_last = false) {
+        bool tried_last = already_tried_last;
+        if (!already_tried_last && !ps.feat_ready && last_ && last_->window_bits == ps.s.window_bits &&
+            last_->strategy < 0x20 && allow_non_zopfli(*last_, ps.inflated.size())) {
+            bool local_oom = false;
+            const bool ok = reproduces(
+                ps.inflated, ps.body, *last_, [&] { return ctx_.expired(); }, &local_oom, ld_caches_[0].get(),
+                z_caches_[0].get());
+            if (local_oom) {
+                oom.store(true, std::memory_order_relaxed);
+                return;
+            }
+            if (ok) {
+                commit_match(ps, *last_);
+                return;
+            }
+            tried_last = true;
         }
-        if (oom.load(std::memory_order_relaxed))
-            return r;
-        if (!ctx_.expired())
+        if (!ps.feat_ready) {
+            ps.feat = analyze_deflate(ps.body);
+            ps.feat_ready = true;
+        }
+        auto order = search_order(ps.s.level_class, ps.s.window_bits, ps.s.filtered_first, ps.body[0],
+                                  ps.inflated.size(), last_, ps.feat);
+        if (tried_last && last_ && !order.empty() && order[0] == *last_)
+            order.erase(order.begin());
+        if (const auto p = first_match(order, ps.inflated, ps.body)) {
+            commit_match(ps, *p);
+        } else if (!oom.load(std::memory_order_relaxed) && !ctx_.expired()) {
             ++unmatched;
+        }
+    }
+
+    // Evaluates a batch of independent deflated sites speculatively in parallel
+    // against `last_`, then commits strictly in stream order so output,
+    // `zopfli_budget_`, and `table_bytes_` match single-threaded execution.
+    void flush_batch(std::vector<PreparedSite>& batch) {
+        if (batch.empty())
+            return;
+        if (threads_ <= 1 || batch.size() == 1) {
+            for (auto& ps : batch) {
+                if (full() || ctx_.expired() || oom.load(std::memory_order_relaxed))
+                    break;
+                share.deflate_bytes_total += ps.body.size();
+                ++share.deflate_streams_total;
+                if (table_bytes_ + ps.table > kMaxParams)
+                    continue;
+                match_one_site(ps);
+            }
+            batch.clear();
+            return;
+        }
+
+        const std::optional<ZParams> batch_last = last_;
+        const bool batch_last_ok = batch_last && batch_last->strategy < 0x20;
+        const bool batch_last_is_zopfli = batch_last && batch_last->strategy >= 0x20;
+        std::atomic<std::size_t> next_item{0};
+        const std::size_t workers = std::min<std::size_t>(threads_, batch.size());
+        pool_.run(workers, [&](std::size_t w) {
+            ZlibDeflateCache* zc = z_caches_[w].get();
+            LibdeflateCache* ldc = ld_caches_[w].get();
+            const auto stop_cb = [&] { return ctx_.expired() || oom.load(std::memory_order_relaxed); };
+            for (;;) {
+                if (stop_cb())
+                    return;
+                const std::size_t idx = next_item.fetch_add(1, std::memory_order_relaxed);
+                if (idx >= batch.size())
+                    return;
+                PreparedSite& ps = batch[idx];
+                bool tried_batch_last = false;
+                // Fast *batch_last probe BEFORE calling analyze_deflate.
+                if (batch_last_ok && batch_last->window_bits == ps.s.window_bits &&
+                    allow_non_zopfli(*batch_last, ps.inflated.size())) {
+                    bool local_oom = false;
+                    if (reproduces(ps.inflated, ps.body, *batch_last, stop_cb, &local_oom, ldc, zc)) {
+                        ps.non_zopfli_match = *batch_last;
+                        ps.matched_batch_last = true;
+                        continue;
+                    }
+                    if (local_oom) {
+                        oom.store(true, std::memory_order_relaxed);
+                        return;
+                    }
+                    tried_batch_last = true;
+                }
+                if (stop_cb())
+                    return;
+                ps.feat = analyze_deflate(ps.body);
+                ps.feat_ready = true;
+                if (batch_last_is_zopfli)
+                    continue;
+                // Leave large *batch_last misses for first_match() during commit so
+                // all threads parallelize their candidate search instead of stalling.
+                if (ps.inflated.size() > (64u << 10))
+                    continue;
+                const auto order = search_order(ps.s.level_class, ps.s.window_bits, ps.s.filtered_first,
+                                                ps.body[0], ps.inflated.size(), batch_last, ps.feat);
+                if (order.empty()) {
+                    ps.searched_all_non_zopfli = true;
+                    continue;
+                }
+                if (order[0].strategy >= 0x20) {
+                    ps.starts_with_zopfli = true;
+                    continue;
+                }
+                bool local_oom = false;
+                bool skipped_deadline = false;
+                bool aborted = false;
+                for (const auto& cand : order) {
+                    if (stop_cb()) {
+                        aborted = true;
+                        return;
+                    }
+                    if (tried_batch_last && cand == *batch_last)
+                        continue;
+                    if (cand.strategy >= 0x20) {
+                        ps.zopfli_candidates.push_back(cand);
+                        continue;
+                    }
+                    if (!allow_non_zopfli(cand, ps.inflated.size())) {
+                        skipped_deadline = true;
+                        continue;
+                    }
+                    if (reproduces(ps.inflated, ps.body, cand, stop_cb, &local_oom, ldc, zc)) {
+                        ps.non_zopfli_match = cand;
+                        ps.zopfli_candidates.clear();
+                        ps.searched_all_non_zopfli = !skipped_deadline;
+                        aborted = true;
+                        break;
+                    }
+                    if (local_oom) {
+                        oom.store(true, std::memory_order_relaxed);
+                        return;
+                    }
+                }
+                if (!aborted && !skipped_deadline)
+                    ps.searched_all_non_zopfli = true;
+            }
+        });
+
+        for (auto& ps : batch) {
+            if (full() || ctx_.expired() || oom.load(std::memory_order_relaxed))
+                break;
+            share.deflate_bytes_total += ps.body.size();
+            ++share.deflate_streams_total;
+            if (table_bytes_ + ps.table > kMaxParams)
+                continue;
+            // Case A: fast *batch_last hit with unchanged last_.
+            if (ps.matched_batch_last && ps.non_zopfli_match && last_ == batch_last) {
+                commit_match(ps, *ps.non_zopfli_match);
+                continue;
+            }
+            // Case B: complete non-Zopfli speculative search on a small stream.
+            if (ps.searched_all_non_zopfli && !ps.starts_with_zopfli && (!last_ || last_->strategy < 0x20)) {
+                if (ps.non_zopfli_match) {
+                    if (last_ != batch_last && last_ && last_->window_bits == ps.s.window_bits &&
+                        *last_ != *ps.non_zopfli_match && candidate_possible(*last_, ps.feat) &&
+                        allow_non_zopfli(*last_, ps.inflated.size())) {
+                        bool local_oom = false;
+                        const bool hit = reproduces(
+                            ps.inflated, ps.body, *last_, [&] { return ctx_.expired(); }, &local_oom,
+                            ld_caches_[0].get(), z_caches_[0].get());
+                        if (local_oom) {
+                            oom.store(true, std::memory_order_relaxed);
+                            break;
+                        }
+                        if (hit) {
+                            commit_match(ps, *last_);
+                            continue;
+                        }
+                    }
+                    commit_match(ps, *ps.non_zopfli_match);
+                    continue;
+                }
+                bool matched = false;
+                for (const auto& zp : ps.zopfli_candidates) {
+                    if (try_zopfli(zp, ps.inflated, ps.body)) {
+                        commit_match(ps, zp);
+                        matched = true;
+                        break;
+                    }
+                    if (oom.load(std::memory_order_relaxed))
+                        break;
+                }
+                if (!matched && !oom.load(std::memory_order_relaxed) && !ctx_.expired())
+                    ++unmatched;
+                continue;
+            }
+            // Case C: large *batch_last miss, Zopfli last_, or changed last_.
+            const bool already_tried_last = (last_ == batch_last && !ps.matched_batch_last && batch_last_ok &&
+                                             batch_last->window_bits == ps.s.window_bits);
+            match_one_site(ps, already_tried_last);
+        }
+        batch.clear();
+    }
+
+    // Inflates and matches one site. Returns the body's input range when the
+    // data inflated (whether or not zlib reproduced it).
+    std::optional<Range> attempt(const Site& s) {
+        std::optional<Range> r;
+        auto ps = prepare_site(s, r);
+        if (!ps)
+            return r;
+        share.deflate_bytes_total += ps->body.size();
+        ++share.deflate_streams_total;
+        if (table_bytes_ + ps->table > kMaxParams)
+            return r;
+        match_one_site(*ps);
         return r;
     }
 
@@ -435,38 +1427,16 @@ private:
     std::optional<ZParams> first_match(const std::vector<ZParams>& order, ByteSpan inflated, ByteSpan body) {
         if (order.empty() || ctx_.expired() || oom.load(std::memory_order_relaxed))
             return std::nullopt;
-        auto allow_non_zopfli = [&](const ZParams& p) -> bool {
-            if (p.strategy == 0x10 && p.level >= 10 && inflated.size() > (64u << 10) && ctx_.deadline &&
-                std::chrono::steady_clock::now() + std::chrono::milliseconds(1500) >= *ctx_.deadline)
-                return false;
-            return true;
-        };
-        auto try_zopfli = [&](const ZParams& p) -> bool {
-            if (inflated.size() > kMaxZopfliTotal - zopfli_matched_bytes_)
-                return false;
-            // Block-splitting Zopfli (0x21) runs ZopfliBlockSplit (O(N^2) below
-            // 1,024 LZ77 symbols; D-0059) before the uninterruptible encode pass
-            // and therefore needs wider deadline headroom than single-block 0x20.
-            const auto margin = p.strategy == 0x21 ? std::chrono::seconds(8) : std::chrono::seconds(3);
-            if (ctx_.deadline && std::chrono::steady_clock::now() + margin >= *ctx_.deadline)
-                return false;
-            if (zopfli_budget_ < inflated.size())
-                return false;
-            zopfli_budget_ -= inflated.size();
-            bool local_oom = false;
-            const bool ok = reproduces(inflated, body, p, [&] { return ctx_.expired(); }, &local_oom);
-            if (local_oom)
-                oom.store(true, std::memory_order_relaxed);
-            return ok;
-        };
         if (order[0].strategy >= 0x20) {
-            if (try_zopfli(order[0]))
+            if (try_zopfli(order[0], inflated, body))
                 return order[0];
             if (oom.load(std::memory_order_relaxed))
                 return std::nullopt;
-        } else if (allow_non_zopfli(order[0])) {
+        } else if (allow_non_zopfli(order[0], inflated.size())) {
             bool local_oom = false;
-            if (reproduces(inflated, body, order[0], [&] { return ctx_.expired(); }, &local_oom))
+            if (reproduces(
+                    inflated, body, order[0], [&] { return ctx_.expired(); }, &local_oom, ld_caches_[0].get(),
+                    z_caches_[0].get()))
                 return order[0];
             if (local_oom) {
                 oom.store(true, std::memory_order_relaxed);
@@ -477,7 +1447,7 @@ private:
             if (ctx_.expired() || oom.load(std::memory_order_relaxed))
                 return std::nullopt;
             if (order[idx].strategy >= 0x20) {
-                if (try_zopfli(order[idx]))
+                if (try_zopfli(order[idx], inflated, body))
                     return order[idx];
                 if (oom.load(std::memory_order_relaxed))
                     return std::nullopt;
@@ -496,13 +1466,13 @@ private:
                 const std::size_t n = std::min<std::size_t>(threads_, run_end - next);
                 pool_.run(n, [&](std::size_t k) {
                     const std::size_t i = next + k;
-                    if (!allow_non_zopfli(order[i]))
+                    if (!allow_non_zopfli(order[i], inflated.size()))
                         return;
                     bool local_oom = false;
                     const bool ok = reproduces(
                         inflated, body, order[i],
                         [&] { return found < i || ctx_.expired() || oom.load(std::memory_order_relaxed); },
-                        &local_oom);
+                        &local_oom, ld_caches_[k].get(), z_caches_[k].get());
                     if (local_oom) {
                         oom.store(true, std::memory_order_relaxed);
                         return;
@@ -633,10 +1603,15 @@ private:
 
     // ZIP: every local file header with method 8 (not encrypted).
     void zip() {
+        const std::size_t max_batch =
+            threads_ > 1 ? std::max<std::size_t>(static_cast<std::size_t>(threads_) * 4u, 16u) : 1u;
+        constexpr std::size_t kMaxBatchBytes = 16u << 20;
+        std::vector<PreparedSite> batch;
+        std::size_t batch_bytes = 0;
         std::size_t ci = 0;
         for (std::size_t pos = 0; pos + 30 <= in_.size();) {
-            if (ctx_.expired() || full())
-                return;
+            if (ctx_.expired() || full() || oom.load(std::memory_order_relaxed))
+                break;
             while (ci < covered_.size() && covered_[ci].end <= pos)
                 ++ci;
             if (ci < covered_.size() && covered_[ci].begin <= pos) {
@@ -646,7 +1621,7 @@ private:
             const std::uint8_t* p = static_cast<const std::uint8_t*>(
                 std::memchr(in_.data() + pos, 'P', in_.size() - 30 - pos + 1));
             if (!p)
-                return;
+                break;
             pos = static_cast<std::size_t>(p - in_.data());
             if (ci < covered_.size() && covered_[ci].begin <= pos)
                 continue;
@@ -663,31 +1638,49 @@ private:
             }
             Site s;
             s.areas = {{data, limit - data}};
-            const auto r = attempt(s);
+            std::optional<Range> r;
+            auto ps = prepare_site(s, r);
             if (!r) {
                 pos += 4;
                 continue;
             }
             pending_.push_back(*r);
             pos = static_cast<std::size_t>(r->end);
+            if (ps) {
+                batch_bytes += ps->inflated.size();
+                batch.push_back(std::move(*ps));
+                const std::size_t target_batch =
+                    (!last_ && streams.empty() && unmatched == 0) ? 1 : max_batch;
+                if (batch.size() >= target_batch || batch_bytes >= kMaxBatchBytes ||
+                    streams.size() + batch.size() >= kMaxStreams) {
+                    flush_batch(batch);
+                    batch_bytes = 0;
+                }
+            }
         }
+        flush_batch(batch);
     }
 
     // zlib streams anywhere outside the ranges found so far.
     void zlib_anywhere() {
+        const std::size_t max_batch =
+            threads_ > 1 ? std::max<std::size_t>(static_cast<std::size_t>(threads_) * 4u, 16u) : 1u;
+        constexpr std::size_t kMaxBatchBytes = 16u << 20;
+        std::vector<PreparedSite> batch;
+        std::size_t batch_bytes = 0;
         std::size_t ci = 0;
         for (std::size_t pos = 0; pos + 2 < in_.size();) {
             if ((pos & 0xFFF) == 0 && ctx_.expired())
-                return;
-            if (full())
-                return;
+                break;
+            if (full() || oom.load(std::memory_order_relaxed))
+                break;
             while (ci < covered_.size() && covered_[ci].end <= pos)
                 ++ci;
             if (ci < covered_.size() && covered_[ci].begin <= pos) {
                 pos = static_cast<std::size_t>(covered_[ci].end);
                 continue;
             }
-            if (!zlib_header(in_[pos], in_[pos + 1])) {
+            if (!zlib_header(in_[pos], in_[pos + 1]) || ((in_[pos + 2] >> 1) & 3u) == 3u) {
                 ++pos;
                 continue;
             }
@@ -700,9 +1693,22 @@ private:
             s.areas = {{pos + 2, limit - pos - 2}};
             s.window_bits = std::max(9, (in_[pos] >> 4) + 8);
             s.level_class = in_[pos + 1] >> 6;
-            const auto r = attempt(s);
+            std::optional<Range> r;
+            auto ps = prepare_site(s, r);
             pos = r ? static_cast<std::size_t>(std::min<std::uint64_t>(r->end + 4, limit)) : pos + 1;
+            if (ps) {
+                batch_bytes += ps->inflated.size();
+                batch.push_back(std::move(*ps));
+                const std::size_t target_batch =
+                    (!last_ && streams.empty() && unmatched == 0) ? 1 : max_batch;
+                if (batch.size() >= target_batch || batch_bytes >= kMaxBatchBytes ||
+                    streams.size() + batch.size() >= kMaxStreams) {
+                    flush_batch(batch);
+                    batch_bytes = 0;
+                }
+            }
         }
+        flush_batch(batch);
     }
 
     void merge() {
@@ -716,6 +1722,10 @@ private:
     const TransformContext& ctx_;
     unsigned threads_;
     BatchPool pool_;
+    z_stream inf_z_{};
+    bool inf_z_ready_ = false;
+    std::vector<std::unique_ptr<ZlibDeflateCache>> z_caches_;
+    std::vector<std::unique_ptr<LibdeflateCache>> ld_caches_;
     std::uint64_t budget_ = 0;
     std::uint64_t zopfli_matched_bytes_ = 0;
     std::uint64_t zopfli_budget_ = 256u << 10;
@@ -854,32 +1864,41 @@ public:
         PACKER_TRY_ASSIGN(const std::uint64_t count, r.varint_max(kMaxStreams, "stream count"));
         if (count == 0)
             return corrupt("empty stream table");
-        Bytes out;
-        out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
-        std::uint64_t rp = 0, ip = 0;
-        auto copy_residual = [&](std::uint64_t n) -> Status {
-            if (n > residual.size() - rp || n > expected_size - out.size())
-                return corrupt("residual out of range");
-            out.insert(out.end(), residual.begin() + static_cast<std::ptrdiff_t>(rp),
-                       residual.begin() + static_cast<std::ptrdiff_t>(rp + n));
-            rp += n;
-            return {};
+        struct InverseSeg {
+            std::uint64_t out_off = 0;
+            std::uint64_t len = 0;
         };
+        struct InverseTask {
+            ZParams p;
+            std::uint64_t ip = 0;
+            std::uint64_t isize = 0;
+            std::uint64_t body = 0;
+            std::vector<InverseSeg> segs;
+        };
+        struct ResidualCopy {
+            std::uint64_t res_off = 0;
+            std::uint64_t out_off = 0;
+            std::uint64_t len = 0;
+        };
+        std::vector<InverseTask> tasks;
+        tasks.reserve(static_cast<std::size_t>(count));
+        std::vector<ResidualCopy> copies;
+        std::uint64_t rp = 0, ip = 0, out_pos = 0;
         const std::uint16_t ver = ctx.method_version == 0 ? 2 : ctx.method_version;
         std::uint64_t zopfli_bytes = 0;
         for (std::uint64_t k = 0; k < count; ++k) {
             if (ctx.stop.stop_requested())
                 return make_error(ErrorCode::cancelled, "cancelled");
-            ZParams p;
+            InverseTask task;
             PACKER_TRY_ASSIGN(const std::uint8_t level, r.u8());
             PACKER_TRY_ASSIGN(const std::uint8_t mem, r.u8());
             PACKER_TRY_ASSIGN(const std::uint8_t wbits, r.u8());
             PACKER_TRY_ASSIGN(const std::uint8_t strategy, r.u8());
-            p = {level, mem, wbits, strategy};
+            task.p = {level, mem, wbits, strategy};
             PACKER_TRY_ASSIGN(const std::uint64_t isize, r.varint());
-            if (!valid(p, isize, ver))
+            if (!valid(task.p, isize, ver))
                 return corrupt("invalid DEFLATE encoder settings");
-            if (p.strategy >= 0x20) {
+            if (task.p.strategy >= 0x20) {
                 if (isize > kMaxZopfliTotal - zopfli_bytes)
                     return make_error(ErrorCode::limit_exceeded,
                                       "deflate-rebuild: Zopfli stream budget exceeded");
@@ -890,7 +1909,8 @@ public:
             PACKER_TRY_ASSIGN(const std::uint64_t nseg, r.varint_max(kMaxSegments, "segment count"));
             if (nseg == 0)
                 return corrupt("stream without segments");
-            std::vector<std::pair<std::uint64_t, std::uint64_t>> segs;
+            std::vector<std::pair<std::uint64_t, std::uint64_t>> raw_segs;
+            raw_segs.reserve(static_cast<std::size_t>(nseg));
             std::uint64_t body = 0;
             for (std::uint64_t i = 0; i < nseg; ++i) {
                 PACKER_TRY_ASSIGN(const std::uint64_t gap, r.varint());
@@ -899,41 +1919,138 @@ public:
                 if (len == 0 || !b || *b > expected_size)
                     return corrupt("segment out of range");
                 body = *b;
-                segs.emplace_back(gap, len);
+                raw_segs.emplace_back(gap, len);
             }
-            Bytes z;
-            z.reserve(static_cast<std::size_t>(body));
-            bool oom = false;
-            const bool done = run_deflate(
-                inflated.subspan(static_cast<std::size_t>(ip), static_cast<std::size_t>(isize)), p,
-                [&](ByteSpan c) {
-                    if (c.size() > body - z.size())
-                        return false;
-                    z.insert(z.end(), c.begin(), c.end());
-                    return true;
-                },
-                static_cast<std::size_t>(body), &oom);
-            if (oom)
-                return make_error(ErrorCode::out_of_memory, "deflate-rebuild: out of memory");
-            if (!done || z.size() != body)
-                return corrupt("re-encoded stream differs in size from the recorded stream");
-            std::uint64_t zp = 0;
-            for (const auto& [gap, len] : segs) {
-                PACKER_TRY_STATUS(copy_residual(gap));
-                if (len > expected_size - out.size())
+            task.ip = ip;
+            task.isize = isize;
+            task.body = body;
+            task.segs.reserve(raw_segs.size());
+            for (const auto& [gap, len] : raw_segs) {
+                if (gap > residual.size() - rp || gap > expected_size - out_pos)
+                    return corrupt("residual out of range");
+                if (gap > 0)
+                    copies.push_back({rp, out_pos, gap});
+                rp += gap;
+                out_pos += gap;
+                if (len > expected_size - out_pos)
                     return corrupt("output exceeds the recorded size");
-                out.insert(out.end(), z.begin() + static_cast<std::ptrdiff_t>(zp),
-                           z.begin() + static_cast<std::ptrdiff_t>(zp + len));
-                zp += len;
+                task.segs.push_back({out_pos, len});
+                out_pos += len;
             }
             ip += isize;
+            tasks.push_back(std::move(task));
         }
         PACKER_TRY_STATUS(r.expect_end());
         if (ip != inflated.size())
             return corrupt("unused inflated data");
-        PACKER_TRY_STATUS(copy_residual(residual.size() - rp));
-        if (out.size() != expected_size)
+        const std::uint64_t tail_gap = residual.size() - rp;
+        if (tail_gap > expected_size - out_pos)
+            return corrupt("residual out of range");
+        if (tail_gap > 0)
+            copies.push_back({rp, out_pos, tail_gap});
+        out_pos += tail_gap;
+        if (out_pos != expected_size)
             return corrupt("reconstructed size differs from the recorded size");
+
+        Bytes out;
+        try {
+            out.resize(static_cast<std::size_t>(expected_size));
+        } catch (const std::bad_alloc&) {
+            return make_error(ErrorCode::out_of_memory, "deflate-rebuild: out of memory");
+        }
+        for (const auto& cp : copies)
+            std::memcpy(out.data() + static_cast<std::size_t>(cp.out_off),
+                        residual.data() + static_cast<std::size_t>(cp.res_off),
+                        static_cast<std::size_t>(cp.len));
+
+        auto encode_task = [&](const InverseTask& t, LibdeflateCache* ldc, ZlibDeflateCache* zc,
+                               bool& local_oom) -> bool {
+            std::size_t seg_idx = 0;
+            std::uint64_t seg_pos = 0;
+            std::uint64_t written = 0;
+            const bool done = run_deflate(
+                inflated.subspan(static_cast<std::size_t>(t.ip), static_cast<std::size_t>(t.isize)), t.p,
+                [&](ByteSpan c) {
+                    if (ctx.stop.stop_requested())
+                        return false;
+                    if (c.size() > t.body - written)
+                        return false;
+                    std::size_t off = 0;
+                    while (off < c.size()) {
+                        if (seg_idx >= t.segs.size())
+                            return false;
+                        const InverseSeg& seg = t.segs[seg_idx];
+                        const std::uint64_t avail = seg.len - seg_pos;
+                        const std::size_t take =
+                            static_cast<std::size_t>(std::min<std::uint64_t>(avail, c.size() - off));
+                        if (take > 0) {
+                            std::memcpy(out.data() + static_cast<std::size_t>(seg.out_off + seg_pos),
+                                        c.data() + off, take);
+                            seg_pos += take;
+                            off += take;
+                            written += take;
+                        }
+                        if (seg_pos == seg.len) {
+                            ++seg_idx;
+                            seg_pos = 0;
+                        }
+                    }
+                    return true;
+                },
+                static_cast<std::size_t>(t.body), &local_oom, ldc, zc);
+            return done && written == t.body;
+        };
+
+        const unsigned threads = std::max(1u, ctx.threads);
+        std::atomic<bool> any_oom{false};
+        std::atomic<bool> any_bad_size{false};
+        if (threads <= 1 || tasks.size() <= 1) {
+            ZlibDeflateCache zc;
+            LibdeflateCache ldc;
+            for (const auto& t : tasks) {
+                if (ctx.stop.stop_requested())
+                    return make_error(ErrorCode::cancelled, "cancelled");
+                bool local_oom = false;
+                if (!encode_task(t, &ldc, &zc, local_oom)) {
+                    if (local_oom) {
+                        any_oom.store(true, std::memory_order_relaxed);
+                    } else if (!ctx.stop.stop_requested()) {
+                        any_bad_size.store(true, std::memory_order_relaxed);
+                    }
+                    break;
+                }
+            }
+        } else {
+            const std::size_t workers = std::min<std::size_t>(threads, tasks.size());
+            BatchPool pool(static_cast<unsigned>(workers));
+            std::atomic<std::size_t> next_idx{0};
+            pool.run(workers, [&](std::size_t) {
+                ZlibDeflateCache zc;
+                LibdeflateCache ldc;
+                for (;;) {
+                    if (ctx.stop.stop_requested() || any_oom.load(std::memory_order_relaxed) ||
+                        any_bad_size.load(std::memory_order_relaxed))
+                        return;
+                    const std::size_t idx = next_idx.fetch_add(1, std::memory_order_relaxed);
+                    if (idx >= tasks.size())
+                        return;
+                    bool local_oom = false;
+                    if (!encode_task(tasks[idx], &ldc, &zc, local_oom)) {
+                        if (local_oom)
+                            any_oom.store(true, std::memory_order_relaxed);
+                        else if (!ctx.stop.stop_requested())
+                            any_bad_size.store(true, std::memory_order_relaxed);
+                        return;
+                    }
+                }
+            });
+        }
+        if (ctx.stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
+        if (any_oom.load(std::memory_order_relaxed))
+            return make_error(ErrorCode::out_of_memory, "deflate-rebuild: out of memory");
+        if (any_bad_size.load(std::memory_order_relaxed))
+            return corrupt("re-encoded stream differs in size from the recorded stream");
         return out;
     }
 };
