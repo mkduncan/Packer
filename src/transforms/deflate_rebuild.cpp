@@ -2018,7 +2018,7 @@ public:
             }
         } else {
             const std::size_t workers = std::min<std::size_t>(threads, tasks.size());
-            BatchPool pool(workers);
+            BatchPool pool(static_cast<unsigned>(workers));
             std::atomic<std::size_t> next_idx{0};
             pool.run(workers, [&](std::size_t) {
                 ZlibDeflateCache zc;
