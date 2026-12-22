@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Run one disjoint shard of the Linux ThreadSanitizer CTest suite.
 
-Part 1 runs the three heaviest codecs (`zpaq`, `lzma`, `lzma2`) so `zpaq`
-runs with minimal CPU contention. Part 2 runs the remaining heavy codecs
-(`zopfli`, `ppmd`, `brotli`, `bsc`, `bzip2`). Part 3 runs every other test.
+Part 1 runs `zopfli` together with `bzip2`, `lzma`, and `lzma2` (balanced
+against Part 2 on `51046103884` TSan timings, where `zopfli` alone took 1603 s).
+Part 2 runs the remaining heavy codecs (`zpaq`, `ppmd`, `brotli`, `bsc`).
+Part 3 runs every other test.
 
 Before invoking CTest, the script enumerates `ctest --preset <preset> --show-only=json-v1`
 and verifies that the three shards are non-empty, pairwise disjoint, and cover
@@ -23,9 +24,9 @@ import re
 import subprocess
 import sys
 
-SHARD_1_PATTERN = r"^full\.RoundTrip\.Codec\.(zpaq|lzma|lzma2)$"
-SHARD_2_PATTERN = r"^full\.RoundTrip\.Codec\.(zopfli|ppmd|brotli|bsc|bzip2)$"
-SHARD_3_EXCLUDE_PATTERN = r"^full\.RoundTrip\.Codec\.(zpaq|lzma|lzma2|zopfli|ppmd|brotli|bsc|bzip2)$"
+SHARD_1_PATTERN = r"^full\.RoundTrip\.Codec\.(zopfli|bzip2|lzma|lzma2)$"
+SHARD_2_PATTERN = r"^full\.RoundTrip\.Codec\.(zpaq|ppmd|brotli|bsc)$"
+SHARD_3_EXCLUDE_PATTERN = r"^full\.RoundTrip\.Codec\.(zopfli|bzip2|lzma|lzma2|zpaq|ppmd|brotli|bsc)$"
 
 SUMMARY_RE = re.compile(r"tests passed,\s+(\d+)\s+tests failed out of\s+(\d+)")
 
@@ -112,16 +113,16 @@ def self_test() -> int:
     assert len(synthetic) == 732
 
     s1, s2, s3 = partition_tests(synthetic)
-    if (len(s1), len(s2), len(s3)) != (3, 5, 724):
+    if (len(s1), len(s2), len(s3)) != (4, 4, 724):
         print(
-            f"SELF-TEST FAIL: expected (3, 5, 724), got ({len(s1)}, {len(s2)}, {len(s3)})",
+            f"SELF-TEST FAIL: expected (4, 4, 724), got ({len(s1)}, {len(s2)}, {len(s3)})",
             file=sys.stderr,
         )
         return 1
 
     # Overlapping shard must raise.
     try:
-        partition_tests(synthetic, p1=r"^full\.RoundTrip\.Codec\.(zpaq|bsc)$")
+        partition_tests(synthetic, p1=r"^full\.RoundTrip\.Codec\.(zopfli|bsc)$")
     except ValueError as exc:
         if "overlap" not in str(exc):
             print(f"SELF-TEST FAIL: unexpected error for overlap case: {exc}", file=sys.stderr)
@@ -132,7 +133,7 @@ def self_test() -> int:
 
     # Incomplete shard (dropped test) must raise.
     try:
-        partition_tests(synthetic, p2=r"^full\.RoundTrip\.Codec\.(zopfli|ppmd|brotli|bsc)$")
+        partition_tests(synthetic, p2=r"^full\.RoundTrip\.Codec\.(zpaq|ppmd|brotli)$")
     except ValueError as exc:
         if "missing" not in str(exc):
             print(f"SELF-TEST FAIL: unexpected error for missing case: {exc}", file=sys.stderr)
