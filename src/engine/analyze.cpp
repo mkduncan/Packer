@@ -509,9 +509,54 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
     std::vector<Stream> streams = inputs;
     std::size_t shared_streams = 0;
     std::uint64_t shared_bytes = 0;
+    // Match create's solid-block ingestion order so deduplication, shared
+    // dictionaries, and block boundaries line up with create_archive().
+    std::vector<std::size_t> input_order;
+    input_order.reserve(inputs.size());
+    if (p.solid.enabled) {
+        std::vector<std::size_t> file_idxs;
+        std::vector<std::string> file_paths;
+        std::vector<std::uint64_t> file_sizes;
+        std::map<std::size_t, std::vector<std::size_t>> entry_alts;
+        std::vector<char> placed(inputs.size(), 0);
+        for (std::size_t i = 0; i < inputs.size(); ++i) {
+            if (inputs[i].alt) {
+                entry_alts[inputs[i].entry].push_back(i);
+            } else if (!inputs[i].hardlink) {
+                file_idxs.push_back(i);
+                file_paths.push_back(unicode::to_display_utf8(inputs[i].path));
+                file_sizes.push_back(inputs[i].size);
+            }
+        }
+        if (file_idxs.size() >= 2) {
+            const auto perm = order_lane_entries(file_paths, file_sizes);
+            std::vector<std::size_t> ordered;
+            ordered.reserve(file_idxs.size());
+            for (const std::size_t k : perm)
+                ordered.push_back(file_idxs[k]);
+            file_idxs = std::move(ordered);
+        }
+        for (const std::size_t idx : file_idxs) {
+            input_order.push_back(idx);
+            placed[idx] = 1;
+            if (const auto it = entry_alts.find(inputs[idx].entry); it != entry_alts.end()) {
+                for (const std::size_t a : it->second) {
+                    input_order.push_back(a);
+                    placed[a] = 1;
+                }
+            }
+        }
+        for (std::size_t i = 0; i < inputs.size(); ++i)
+            if (!placed[i])
+                input_order.push_back(i);
+    } else {
+        for (std::size_t i = 0; i < inputs.size(); ++i)
+            input_order.push_back(i);
+    }
+
     if (dedup.shares_streams()) {
         std::map<std::tuple<std::uint64_t, Digest256, std::string>, std::size_t> first;
-        for (std::size_t i = 0; i < inputs.size(); ++i) {
+        for (const std::size_t i : input_order) {
             const Stream& s = inputs[i];
             if (!s.readable || s.hardlink)
                 continue;
@@ -530,7 +575,7 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
     // create stores them.
     std::size_t transformed_streams = 0, unmeasured = 0;
     std::uint64_t transformed_bytes = 0;
-    for (std::size_t i = 0; i < inputs.size(); ++i) {
+    for (const std::size_t i : input_order) {
         const Stream& s = inputs[i];
         if (!s.readable || s.hardlink || s.size == 0 || streams[i].shared())
             continue;
@@ -568,7 +613,7 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
 
     // Archive order: a transformed stream's parts take its place.
     std::vector<std::size_t> order;
-    for (std::size_t i = 0; i < inputs.size(); ++i) {
+    for (const std::size_t i : input_order) {
         order.push_back(i);
         order.insert(order.end(), streams[i].parts.begin(), streams[i].parts.end());
     }

@@ -1014,3 +1014,123 @@ TEST(Optimizer, ParallelContendersAndLargeBlockSchedulingStayDeterministic) {
     EXPECT_GE(r8->blocks, 2u);
     EXPECT_EQ(read_file(t / "t1.pkra"), read_file(t / "t8.pkra"));
 }
+
+TEST(Optimizer, LaneFileOrderingIsTotalAndDeterministic) {
+    // Single tree: grouped by lowercased extension, then trimmed path, then full path.
+    {
+        const std::vector<std::string> paths = {
+            "repo/src/z.CPP", "repo/include/a.h", "repo/src/a.cpp",
+            "repo/README",    "repo/.gitignore",  "repo/src/.",
+        };
+        const std::vector<std::uint64_t> sizes(paths.size(), 100);
+        const auto order = order_lane_entries(paths, sizes);
+        ASSERT_EQ(order.size(), paths.size());
+        // No extension ("", sorted by trimmed path): ".gitignore", "README", "src/."
+        EXPECT_EQ(paths[order[0]], "repo/.gitignore");
+        EXPECT_EQ(paths[order[1]], "repo/README");
+        EXPECT_EQ(paths[order[2]], "repo/src/.");
+        // "cpp": "src/a.cpp" before "src/z.CPP"
+        EXPECT_EQ(paths[order[3]], "repo/src/a.cpp");
+        EXPECT_EQ(paths[order[4]], "repo/src/z.CPP");
+        // "h": "include/a.h"
+        EXPECT_EQ(paths[order[5]], "repo/include/a.h");
+    }
+    // Parallel multi-release trees at depth 1 and nested depth 2 pair matching sub-paths adjacently.
+    for (const std::string pfx : {"", "releases/"}) {
+        const std::vector<std::string> paths = {
+            pfx + "v1/src/alpha.c", pfx + "v1/src/beta.c", pfx + "v1/include/api.h",
+            pfx + "v2/src/alpha.c", pfx + "v2/src/beta.c", pfx + "v2/include/api.h",
+        };
+        const std::vector<std::uint64_t> sizes(paths.size(), 1000);
+        const auto order = order_lane_entries(paths, sizes);
+        ASSERT_EQ(order.size(), 6u);
+        EXPECT_EQ(paths[order[0]], pfx + "v1/src/alpha.c");
+        EXPECT_EQ(paths[order[1]], pfx + "v2/src/alpha.c");
+        EXPECT_EQ(paths[order[2]], pfx + "v1/src/beta.c");
+        EXPECT_EQ(paths[order[3]], pfx + "v2/src/beta.c");
+        EXPECT_EQ(paths[order[4]], pfx + "v1/include/api.h");
+        EXPECT_EQ(paths[order[5]], pfx + "v2/include/api.h");
+    }
+    // Flat parallel multi-release roots: v1/a.c, v2/a.c pair together.
+    {
+        const std::vector<std::string> paths = {"v1/b.c", "v1/a.c", "v2/b.c", "v2/a.c"};
+        const std::vector<std::uint64_t> sizes(paths.size(), 500);
+        const auto order = order_lane_entries(paths, sizes);
+        ASSERT_EQ(order.size(), 4u);
+        EXPECT_EQ(paths[order[0]], "v1/a.c");
+        EXPECT_EQ(paths[order[1]], "v2/a.c");
+        EXPECT_EQ(paths[order[2]], "v1/b.c");
+        EXPECT_EQ(paths[order[3]], "v2/b.c");
+    }
+    // Exact tie-break on identical strings keeps a deterministic permutation of 0..N-1.
+    {
+        const std::vector<std::string> paths = {"a/x.txt", "a/x.txt", "a/x.txt"};
+        const std::vector<std::uint64_t> sizes = {10, 20, 30};
+        const auto order = order_lane_entries(paths, sizes);
+        EXPECT_EQ(order, (std::vector<std::size_t>{0, 1, 2}));
+    }
+}
+
+TEST(Optimizer, LaneFileOrderingShrinksTwoReleaseTreeAndRoundTrips) {
+    TempDir t;
+    // Two releases of a synthetic source tree > 1 solid block at solid.block_mib=2.
+    // Each file is 256 KiB of distinct seeded pseudo-random prose; v2 changes 1% of bytes.
+    const std::size_t nfiles = 10; // 2.5 MiB per release, 5.0 MiB combined (> 2 MiB solid block)
+    const std::size_t fsize = 256u << 10;
+    std::vector<std::string> rels;
+    for (std::size_t i = 0; i < nfiles; ++i) {
+        Bytes v1 = text(fsize, static_cast<unsigned>(200 + i));
+        Bytes v2 = v1;
+        for (std::size_t k = 0; k < v2.size(); k += 128)
+            v2[k] = static_cast<std::uint8_t>('A' + (k / 128 + i) % 26);
+        const std::string rel = "src/mod_" + std::to_string(i) + ".c";
+        rels.push_back(rel);
+        put(t / "releases/v1" / rel.c_str(), v1);
+        put(t / "releases/v2" / rel.c_str(), v2);
+    }
+    // Create a hardlink inside v1 to verify hardlink preservation across reordering.
+    std::error_code ec;
+    stdfs::create_hard_link(t / "releases/v1/src/mod_0.c", t / "releases/v1/src/mod_0_link.c", ec);
+    ASSERT_FALSE(ec) << ec.message();
+
+    config::Profile p = builtin("Balanced");
+    p.solid.block_mib = 2;
+    p.deduplication.enabled = false; // isolate solid-block ordering from chunk dedup
+    p.dictionaries.enabled = false;
+
+    auto r1 = create(p, {t / "releases"}, t / "t1.pkra", 1, true);
+    auto r4 = create(p, {t / "releases"}, t / "t4.pkra", 4, true);
+    ASSERT_TRUE(r1) << r1.error().message;
+    ASSERT_TRUE(r4) << r4.error().message;
+    EXPECT_GE(r1->blocks, 2u);
+    EXPECT_EQ(read_file(t / "t1.pkra"), read_file(t / "t4.pkra"));
+    EXPECT_EQ(r1->hardlinks, 1u);
+
+    // Compare against compressing v1 alone: pairing v1/mod_i.c with v2/mod_i.c
+    // inside the same 2 MiB solid block makes both releases far smaller than 2x v1.
+    auto rv1 = create(p, {t / "releases/v1"}, t / "v1.pkra", 1, true);
+    ASSERT_TRUE(rv1) << rv1.error().message;
+    EXPECT_LT(r1->archive_bytes, rv1->archive_bytes * 15 / 10)
+        << "ordered=" << r1->archive_bytes << " v1=" << rv1->archive_bytes;
+
+    // Entries stay in valid pre-order (every parent before its children).
+    auto rd = archive::ArchiveReader::open(t / "t1.pkra");
+    ASSERT_TRUE(rd) << rd.error().message;
+    for (std::size_t i = 0; i < rd->index().entries.size(); ++i)
+        EXPECT_LE(rd->index().entries[i].parent, i);
+
+    // Byte-exact extraction of every file in both releases.
+    ExtractOptions eo;
+    eo.archive = t / "t1.pkra";
+    eo.destination = t / "out";
+    Progress pr;
+    auto x = extract_archive(eo, pr);
+    ASSERT_TRUE(x) << x.error().message;
+    for (const auto& rel : rels) {
+        EXPECT_EQ(read_file(t / "out/releases/v1" / rel.c_str()), read_file(t / "releases/v1" / rel.c_str()))
+            << rel;
+        EXPECT_EQ(read_file(t / "out/releases/v2" / rel.c_str()), read_file(t / "releases/v2" / rel.c_str()))
+            << rel;
+    }
+    EXPECT_EQ(read_file(t / "out/releases/v1/src/mod_0_link.c"), read_file(t / "releases/v1/src/mod_0.c"));
+}

@@ -47,6 +47,92 @@ unsigned effective_threads(const config::Profile& p, unsigned requested) noexcep
     return std::min(n, 256u);
 }
 
+std::vector<std::size_t> order_lane_entries(std::span<const std::string> paths,
+                                            std::span<const std::uint64_t> sizes) {
+    const std::size_t n = paths.size();
+    std::vector<std::size_t> order(n);
+    for (std::size_t i = 0; i < n; ++i)
+        order[i] = i;
+    if (n <= 1)
+        return order;
+
+    // Peel common leading directory components shared by all paths.
+    std::size_t prefix = 0;
+    while (true) {
+        const std::size_t slash = paths[0].find('/', prefix);
+        if (slash == std::string::npos)
+            break;
+        const std::string_view comp = std::string_view(paths[0]).substr(prefix, slash - prefix + 1);
+        bool all_match = true;
+        for (std::size_t i = 1; i < n; ++i) {
+            if (paths[i].size() <= prefix + comp.size() ||
+                std::string_view(paths[i]).substr(prefix, comp.size()) != comp) {
+                all_match = false;
+                break;
+            }
+        }
+        if (!all_match)
+            break;
+        prefix += comp.size();
+    }
+
+    auto extract_ext = [](std::string_view path) -> std::string {
+        const std::size_t slash = path.rfind('/');
+        const std::string_view base = slash == std::string_view::npos ? path : path.substr(slash + 1);
+        const std::size_t dot = base.rfind('.');
+        if (dot == std::string_view::npos || dot == 0 || dot + 1 >= base.size())
+            return {};
+        std::string ext(base.substr(dot + 1));
+        for (char& ch : ext)
+            if (ch >= 'A' && ch <= 'Z')
+                ch = static_cast<char>(ch - 'A' + 'a');
+        return ext;
+    };
+
+    std::vector<std::string> exts(n);
+    std::vector<std::string_view> trimmed(n), tops(n), subs(n);
+    std::unordered_map<std::string_view, std::pair<std::string_view, bool>> sub_tops;
+    sub_tops.reserve(n);
+    std::uint64_t total_bytes = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        exts[i] = extract_ext(paths[i]);
+        trimmed[i] = std::string_view(paths[i]).substr(prefix);
+        const std::size_t slash = trimmed[i].find('/');
+        if (slash != std::string_view::npos) {
+            tops[i] = trimmed[i].substr(0, slash);
+            subs[i] = trimmed[i].substr(slash + 1);
+            auto [it, inserted] = sub_tops.emplace(subs[i], std::pair{tops[i], false});
+            if (!inserted && it->second.first != tops[i])
+                it->second.second = true;
+        } else {
+            subs[i] = trimmed[i];
+        }
+        if (i < sizes.size())
+            total_bytes += sizes[i];
+    }
+
+    std::size_t shared_files = 0;
+    std::uint64_t shared_bytes = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (tops[i].empty())
+            continue;
+        if (const auto it = sub_tops.find(subs[i]); it != sub_tops.end() && it->second.second) {
+            ++shared_files;
+            if (i < sizes.size())
+                shared_bytes += sizes[i];
+        }
+    }
+    const bool parallel_trees = shared_files >= 2 && (shared_files * 10 >= n ||
+                                                      (total_bytes > 0 && shared_bytes * 10 >= total_bytes));
+
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        const std::string_view ka = parallel_trees ? subs[a] : trimmed[a];
+        const std::string_view kb = parallel_trees ? subs[b] : trimmed[b];
+        return std::tie(exts[a], ka, paths[a], a) < std::tie(exts[b], kb, paths[b], b);
+    });
+    return order;
+}
+
 namespace {
 
 std::atomic<bool> g_after_chunk_read_enabled{false};
@@ -1453,6 +1539,231 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
         const std::string n = unicode::to_display_utf8(en.name);
         paths[i] = en.parent ? paths[static_cast<std::size_t>(en.parent - 1)] + "/" + n : n;
     }
+    auto make_item_error = [&](const std::string& shown, const Error& err) -> Status {
+        const bool fatal = err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||
+                           err.code == ErrorCode::limit_exceeded || err.code == ErrorCode::internal;
+        if (fatal || o.unreadable == UnreadablePolicy::abort) {
+            w.abandon();
+            if (fatal)
+                return std::unexpected(failed(err));
+            return std::unexpected(Error{err.code, shown + ": " + err.message});
+        }
+        rep.issues.push_back({shown, err.message, true});
+        ++pr.warnings;
+        return {};
+    };
+
+    if (o.profile.solid.enabled) {
+        using InodeKey = std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>;
+        std::map<InodeKey, std::size_t> scan_inodes;
+        std::vector<std::optional<std::size_t>> hardlink_canon(scan.entries.size());
+        std::vector<std::size_t> ingest_indices;
+        ingest_indices.reserve(scan.entries.size());
+        for (std::size_t i = 0; i < scan.entries.size(); ++i) {
+            const fs::ScanEntry& se = scan.entries[i];
+            if (se.entry.type != EntryType::file || same_path(se.source, out_abs))
+                continue;
+            if (se.stamp && se.stamp->link_count > 1) {
+                const InodeKey key{se.stamp->volume, se.stamp->file_id_lo, se.stamp->file_id_hi};
+                if (auto [it, inserted] = scan_inodes.emplace(key, i); !inserted) {
+                    hardlink_canon[i] = it->second;
+                    continue;
+                }
+            }
+            ingest_indices.push_back(i);
+        }
+        if (ingest_indices.size() >= 2) {
+            std::vector<std::string> file_paths;
+            std::vector<std::uint64_t> file_sizes;
+            file_paths.reserve(ingest_indices.size());
+            file_sizes.reserve(ingest_indices.size());
+            for (const std::size_t idx : ingest_indices) {
+                file_paths.push_back(paths[idx]);
+                file_sizes.push_back(scan.entries[idx].entry.size);
+            }
+            const auto perm = order_lane_entries(file_paths, file_sizes);
+            std::vector<std::size_t> ordered;
+            ordered.reserve(ingest_indices.size());
+            for (const std::size_t p : perm)
+                ordered.push_back(ingest_indices[p]);
+            ingest_indices = std::move(ordered);
+        }
+
+        struct FileIngest {
+            bool tried = false;
+            bool ok = false;
+            bool alt_failed = false;
+            ReadOutcome outcome;
+            fs::FileStamp stamp;
+            std::vector<archive::AltStream> alt_streams;
+            std::uint64_t alt_bytes = 0;
+        };
+        std::vector<FileIngest> ingested(scan.entries.size());
+        for (const std::size_t i : ingest_indices) {
+            read_time();
+            pr.pause_point(stop);
+            (void)check_hard_limit();
+            if (stop.stop_requested()) {
+                w.abandon();
+                return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+            }
+            fs::ScanEntry& se = scan.entries[i];
+            const std::string shown = fs::os::display(se.source);
+            pr.set_item(shown);
+            FileIngest& fi = ingested[i];
+            fi.tried = true;
+            auto r = read_stream_into(b, shared, similar, x, se.source, paths[i], o.profile, o.deterministic,
+                                      o.profile.optimization.fidelity == config::Fidelity::content, se.stamp,
+                                      &fi.stamp, pr, stop, threads);
+            if (!r) {
+                PACKER_TRY_STATUS(make_item_error(shown, r.error()));
+                continue;
+            }
+            fi.outcome = *r;
+            for (const auto& a : se.alt_streams) {
+#if defined(_WIN32)
+                std::filesystem::path ap = se.source.native() + L":" + unicode::wtf8_to_wide(a.name);
+#else
+                std::filesystem::path ap = se.source;
+#endif
+                auto ar = read_stream_into(b, shared, similar, x, ap,
+                                           paths[i] + ":" + unicode::to_display_utf8(a.name), o.profile,
+                                           o.deterministic, false, std::nullopt, nullptr, pr, stop, threads);
+                if (!ar) {
+                    PACKER_TRY_STATUS(
+                        make_item_error(shown, Error{ar.error().code, "alternate stream '" +
+                                                                          unicode::to_display_utf8(a.name) +
+                                                                          "': " + ar.error().message}));
+                    fi.alt_failed = true;
+                    break;
+                }
+                fi.alt_streams.push_back({a.name, ar->size, ar->stream, ar->digest});
+                fi.alt_bytes += ar->size;
+            }
+            fi.ok = !fi.alt_failed;
+        }
+
+        for (std::size_t i = 0; i < scan.entries.size(); ++i) {
+            read_time();
+            pr.pause_point(stop);
+            (void)check_hard_limit();
+            if (stop.stop_requested()) {
+                w.abandon();
+                return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+            }
+            fs::ScanEntry& se = scan.entries[i];
+            Entry e = se.entry;
+            if (e.parent != 0) {
+                e.parent = ref[static_cast<std::size_t>(e.parent - 1)];
+                if (e.parent == 0)
+                    continue; // parent was dropped
+            }
+            const std::string shown = fs::os::display(se.source);
+            pr.set_item(shown);
+            if (e.type == EntryType::file) {
+                if (same_path(se.source, out_abs))
+                    continue; // an existing archive being replaced
+                if (hardlink_canon[i]) {
+                    const std::size_t canon = *hardlink_canon[i];
+                    if (ref[canon] != 0) {
+                        e.type = EntryType::hardlink;
+                        e.hardlink_target = ref[canon] - 1;
+                        e.size = 0;
+                        x.entries.push_back(std::move(e));
+                        ref[i] = x.entries.size();
+                        ++rep.hardlinks;
+                        ++pr.done_items;
+                        continue;
+                    }
+                    // Canonical target was skipped; read this link directly as a fallback.
+                    FileIngest& fi = ingested[i];
+                    auto r = read_stream_into(b, shared, similar, x, se.source, paths[i], o.profile,
+                                              o.deterministic,
+                                              o.profile.optimization.fidelity == config::Fidelity::content,
+                                              se.stamp, &fi.stamp, pr, stop, threads);
+                    if (!r) {
+                        PACKER_TRY_STATUS(make_item_error(shown, r.error()));
+                        continue;
+                    }
+                    fi.tried = true;
+                    fi.ok = true;
+                    fi.outcome = *r;
+                }
+                FileIngest& fi = ingested[i];
+                if (!fi.ok)
+                    continue;
+                const ReadOutcome& r = fi.outcome;
+                const fs::FileStamp& st = fi.stamp;
+                if (st.link_count > 1) {
+                    const auto key = std::make_tuple(st.volume, st.file_id_lo, st.file_id_hi);
+                    if (auto it = link_targets.find(key); it != link_targets.end()) {
+                        if (r.fresh && r.stream + 1 == x.streams.size()) {
+                            x.streams.pop_back();
+                            shared.forget(r.stream);
+                            similar.forget(r.stream);
+                        }
+                        e.type = EntryType::hardlink;
+                        e.hardlink_target = it->second;
+                        e.size = 0;
+                        x.entries.push_back(std::move(e));
+                        ref[i] = x.entries.size();
+                        ++rep.hardlinks;
+                        ++pr.done_items;
+                        continue;
+                    }
+                    link_targets.emplace(key, x.entries.size());
+                }
+                e.size = r.size;
+                e.stream = r.stream;
+                e.digest = r.digest;
+                const auto& origin = r.origin;
+                e.meta.content_origin = origin;
+                e.meta.alt_streams = std::move(fi.alt_streams);
+                rep.input_bytes += (origin ? origin->size : r.size) + fi.alt_bytes;
+                if (origin)
+                    ++rep.reencoded_files;
+                ++rep.files;
+                x.entries.push_back(std::move(e));
+                ref[i] = x.entries.size();
+                ++pr.done_items;
+                continue;
+            }
+            bool alt_failed = false;
+            for (const auto& a : se.alt_streams) {
+#if defined(_WIN32)
+                std::filesystem::path ap = se.source.native() + L":" + unicode::wtf8_to_wide(a.name);
+#else
+                std::filesystem::path ap = se.source;
+#endif
+                auto r = read_stream_into(b, shared, similar, x, ap,
+                                          paths[i] + ":" + unicode::to_display_utf8(a.name), o.profile,
+                                          o.deterministic, false, std::nullopt, nullptr, pr, stop, threads);
+                if (!r) {
+                    PACKER_TRY_STATUS(make_item_error(
+                        shown, Error{r.error().code, "alternate stream '" + unicode::to_display_utf8(a.name) +
+                                                         "': " + r.error().message}));
+                    alt_failed = true;
+                    break;
+                }
+                e.meta.alt_streams.push_back({a.name, r->size, r->stream, r->digest});
+                rep.input_bytes += r->size;
+            }
+            if (alt_failed)
+                continue;
+            if (e.type == EntryType::directory)
+                ++rep.directories;
+            if (e.type == EntryType::symlink)
+                ++rep.links;
+            if (e.type == EntryType::special)
+                ++rep.specials;
+            x.entries.push_back(std::move(e));
+            ref[i] = x.entries.size();
+            ++pr.done_items;
+        }
+        read_time();
+        return {};
+    }
+
     for (std::size_t i = 0; i < scan.entries.size(); ++i) {
         read_time();
         pr.pause_point(stop);
@@ -1470,19 +1781,7 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
         }
         const std::string shown = fs::os::display(se.source);
         pr.set_item(shown);
-        auto item_error = [&](const Error& err) -> Status {
-            const bool fatal = err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||
-                               err.code == ErrorCode::limit_exceeded || err.code == ErrorCode::internal;
-            if (fatal || o.unreadable == UnreadablePolicy::abort) {
-                w.abandon();
-                if (fatal)
-                    return std::unexpected(failed(err));
-                return std::unexpected(Error{err.code, shown + ": " + err.message});
-            }
-            rep.issues.push_back({shown, err.message, true});
-            ++pr.warnings;
-            return {};
-        };
+        auto item_error = [&](const Error& err) -> Status { return make_item_error(shown, err); };
         if (e.type == EntryType::file) {
             if (same_path(se.source, out_abs))
                 continue; // an existing archive being replaced

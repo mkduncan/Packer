@@ -50,6 +50,16 @@
       "filename": "packer-0.2.4-windows-x64.zip",
       "url": "https://github.com/mkduncan/Packer/releases/download/v0.2.4/packer-0.2.4-windows-x64.zip",
       "sha256": "7f41998102296cc6ad666d9c7a5b4697317ce94f814ff9bd0108e9631762069f"
+    },
+    "sdl3-3.2.0": {
+      "filename": "SDL3-3.2.0.tar.gz",
+      "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.2.0/SDL3-3.2.0.tar.gz",
+      "sha256": "bf308f92c5688b1479faf5cfe24af72f3cd4ce08d0c0670d6ce55bc2ec1e9a5e"
+    },
+    "sdl3-3.2.10": {
+      "filename": "SDL3-3.2.10.tar.gz",
+      "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.2.10/SDL3-3.2.10.tar.gz",
+      "sha256": "f87be7b4dec66db4098e9c167b2aa34e2ca10aeb5443bdde95ae03185ed513e0"
     }
   },
   "corpora": {
@@ -165,6 +175,15 @@
         {"name": "pdf-103199.pdf", "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/be8d9e968cf857859ef2da032baaaa37252bd977/jhove-errors/PDF-HUL-136/103199.pdf", "sha256": "ec9b91a41a81428238430aa5a1b8dd307e8d6b3164abf59c540ef55c53c56f27"}
       ],
       "expected_tree_sha256": "77d803c1715e9bf35307237c20633c592f0abb51ddd860e7cfb79bb4eef7b76c"
+    },
+    "two-releases": {
+      "optional": true,
+      "description": "Two SDL3 release source trees (3.2.0 and 3.2.10, ~112.8 MiB combined unpacked, > 1 Maximum solid block)",
+      "license": "Zlib",
+      "source": "https://github.com/libsdl-org/SDL/releases (release-3.2.0 and release-3.2.10)",
+      "kind": "scripted-two-releases",
+      "archives": ["sdl3-3.2.0", "sdl3-3.2.10"],
+      "expected_tree_sha256": "26d4964b182033c972be9c178c16714f6a6f4a772fb8412172b22d9b2be120b5"
     }
   }
 }
