@@ -63,30 +63,30 @@ jobs:
           test -x "$OLD_BIN"
           head_pass=0
           old_pass=0
-          {
-            echo "=== linux-memcap-20 ==="
-            for i in $(seq 1 20); do
-              if cmake -DPACKER="$HEAD_BIN" -DTOOL="$TOOL" -DWORK="$RUNNER_TEMP/w-head-$i" -P tests/cli/memory_cap.cmake >"$RUNNER_TEMP/lh-$i.out" 2>&1; then
-                head_pass=$((head_pass + 1))
-                line="$(grep 'MEMCAP200_GUARD:' "$RUNNER_TEMP/lh-$i.out" | tail -n1 || true)"
-                echo "HEAD[$i/20] PASS $line"
-              else
-                echo "HEAD[$i/20] FAIL"
-                tail -n 20 "$RUNNER_TEMP/lh-$i.out"
-              fi
-            done
-            for i in $(seq 1 20); do
-              if cmake -DPACKER="$OLD_BIN" -DTOOL="$TOOL" -DWORK="$RUNNER_TEMP/w-old-$i" -P tests/cli/memory_cap.cmake >"$RUNNER_TEMP/lo-$i.out" 2>&1; then
-                old_pass=$((old_pass + 1))
-                echo "V025[$i/20] UNEXPECTED_PASS"
-              else
-                reason="$(grep -E 'CMake Error|not one of|exceeds' "$RUNNER_TEMP/lo-$i.out" | head -n1 || true)"
-                echo "V025[$i/20] FAIL (expected) $reason"
-              fi
-              rm -rf "$RUNNER_TEMP/w-old-$i"
-            done
-            echo "SUMMARY: HEAD=$head_pass/20 V025=$old_pass/20"
-          } | tee "$LOG"
+          : > "$LOG"
+          echo "=== linux-memcap-20 ===" >> "$LOG"
+          for i in $(seq 1 20); do
+            if cmake -DPACKER="$HEAD_BIN" -DTOOL="$TOOL" -DWORK="$RUNNER_TEMP/w-head-$i" -P tests/cli/memory_cap.cmake >"$RUNNER_TEMP/lh-$i.out" 2>&1; then
+              head_pass=$((head_pass + 1))
+              line="$(grep 'MEMCAP200_GUARD:' "$RUNNER_TEMP/lh-$i.out" | tail -n1 || true)"
+              echo "HEAD[$i/20] PASS $line" >> "$LOG"
+            else
+              echo "HEAD[$i/20] FAIL" >> "$LOG"
+              tail -n 20 "$RUNNER_TEMP/lh-$i.out" >> "$LOG"
+            fi
+          done
+          for i in $(seq 1 20); do
+            if cmake -DPACKER="$OLD_BIN" -DTOOL="$TOOL" -DWORK="$RUNNER_TEMP/w-old-$i" -P tests/cli/memory_cap.cmake >"$RUNNER_TEMP/lo-$i.out" 2>&1; then
+              old_pass=$((old_pass + 1))
+              echo "V025[$i/20] UNEXPECTED_PASS" >> "$LOG"
+            else
+              reason="$(grep -E 'CMake Error|not one of|exceeds' "$RUNNER_TEMP/lo-$i.out" | head -n1 || true)"
+              echo "V025[$i/20] FAIL (expected) $reason" >> "$LOG"
+            fi
+            rm -rf "$RUNNER_TEMP/w-old-$i"
+          done
+          echo "SUMMARY: HEAD=$head_pass/20 V025=$old_pass/20" >> "$LOG"
+          cat "$LOG"
           test "$head_pass" -eq 20
           test "$old_pass" -eq 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -164,6 +164,7 @@ jobs:
           $lines.Add($summary)
           $lines | Tee-Object -FilePath $log
           if ($headPass -ne 20 -or $oldPass -ne 0) { exit 1 }
+          exit 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
