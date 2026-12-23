@@ -142,6 +142,10 @@ Encrypt option asks for the new archive's password twice and clears the
 in-memory password as soon as the job finishes (retrying an encrypted creation
 asks for the password again).
 
+Keyboard shortcuts (also in the File menu): `Ctrl+O` opens an archive, `F6`
+creates an archive when the Create panel is ready, and `F7` extracts all
+entries from the opened archive when a destination is set.
+
 Help > Self-test runs the same known-answer checks as `packer selftest`;
 Help > About shows the version, the build, and the license notices.
 
