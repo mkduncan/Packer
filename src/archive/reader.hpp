@@ -38,7 +38,8 @@ using PasswordSource = std::function<Result<SecretBytes>()>;
 
 using ByteSink = std::function<Status(ByteSpan)>;
 
-class BlockPrefetcher; // decodes planned blocks ahead of use (reader.cpp)
+class BlockPrefetcher;   // decodes planned blocks ahead of use (reader.cpp)
+class DerivedPrefetcher; // reconstructs planned derived streams ahead of use (reader.cpp)
 
 // Earliest (block, offset) in `x` that each stream reads (through derived
 // inputs when needed); {0, 0} for empty streams (D-0084).
@@ -104,6 +105,11 @@ public:
     // errors are the same either way (D-0046).
     void decode_ahead(const std::vector<std::uint64_t>& blocks, unsigned threads, std::uint64_t budget,
                       const std::stop_token& stop = {});
+    // Reconstructs small eligible derived streams (e.g. deflate-rebuild /
+    // png-unfilter) ahead of use on `threads` workers within `budget` bytes of
+    // output. Self-contained: copies only the needed index metadata.
+    void prefetch_derived(std::span<const std::uint64_t> streams, unsigned threads, std::uint64_t budget,
+                          const std::stop_token& stop = {});
     // Records the planned sequence of stream reads so cache eviction drops
     // blocks that no remaining stream needs before still-live blocks (D-0084).
     void plan_streams(std::span<const std::uint64_t> streams);
@@ -139,6 +145,7 @@ private:
     std::size_t cur_step_ = 0;
     std::optional<std::uint64_t> active_chunk_block_; // block still needed later in the current stored stream
     std::unique_ptr<BlockPrefetcher> ahead_;
+    std::unique_ptr<DerivedPrefetcher> derived_ahead_;
 };
 
 } // namespace packer::archive
