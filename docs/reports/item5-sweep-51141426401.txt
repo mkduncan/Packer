@@ -1,0 +1,27 @@
+== silesia: 12 files, 211,938,580 bytes
+   round 1 of 3
+   round 2 of 3
+   round 3 of 3
+   packer-baseline Maximum                               44,929,826  21.20%  c  106.31s  x   6.09s  bit-exact
+   packer-baseline Maximum@solid.block_mib=32            45,005,616  21.24%  c  103.21s  x   4.77s  bit-exact
+   packer-baseline Maximum@solid.block_mib=16            44,679,388  21.08%  c  120.89s  x   3.83s  bit-exact
+   packer-baseline Maximum@solid.block_mib=12            44,578,615  21.03%  c  138.69s  x   1.67s  bit-exact
+   packer-baseline Maximum@solid.block_mib=8             44,745,741  21.11%  c  151.31s  x   1.32s  bit-exact
+   packer-baseline Maximum@solid.block_mib=4             45,338,473  21.39%  c  185.11s  x   1.36s  bit-exact
+   packer          Maximum                               44,929,826  21.20%  c  102.14s  x   6.14s  bit-exact
+   packer          Maximum@solid.block_mib=32            45,005,616  21.24%  c   91.41s  x   4.80s  bit-exact
+   packer          Maximum@solid.block_mib=16            44,679,388  21.08%  c   93.75s  x   3.93s  bit-exact
+   packer          Maximum@solid.block_mib=12            44,578,615  21.03%  c  103.05s  x   1.70s  bit-exact
+   packer          Maximum@solid.block_mib=8             44,745,741  21.11%  c  111.57s  x   1.32s  bit-exact
+   packer          Maximum@solid.block_mib=4             45,338,473  21.39%  c  140.65s  x   1.35s  bit-exact
+
+#### Interleaved speed ratios (baseline / current, median wall time; >1.0x = faster)
+
+| Corpus | Profile | Baseline bytes | Current bytes | Size delta | Identical | Create speedup | Extract speedup | Bit-exact |
+|---|---|---:|---:|---:|---|---:|---:|---|
+| silesia | Maximum | 44,929,826 | 44,929,826 | +0.000% | yes | 1.04x | 0.99x | yes |
+| silesia | Maximum@solid.block_mib=12 | 44,578,615 | 44,578,615 | +0.000% | yes | 1.35x | 0.98x | yes |
+| silesia | Maximum@solid.block_mib=16 | 44,679,388 | 44,679,388 | +0.000% | yes | 1.29x | 0.97x | yes |
+| silesia | Maximum@solid.block_mib=32 | 45,005,616 | 45,005,616 | +0.000% | yes | 1.13x | 0.99x | yes |
+| silesia | Maximum@solid.block_mib=4 | 45,338,473 | 45,338,473 | +0.000% | yes | 1.32x | 1.00x | yes |
+| silesia | Maximum@solid.block_mib=8 | 44,745,741 | 44,745,741 | +0.000% | yes | 1.36x | 1.00x | yes |

@@ -244,8 +244,13 @@ public:
     std::uint64_t encode_memory(const ParamValues& p, std::uint64_t raw_size) const override {
         const std::uint64_t win = 1ull << effective_window(p);
         const std::uint64_t q = static_cast<std::uint64_t>(p[p_quality]);
-        if (q >= 10)
-            return win * 12 + raw_size * 4 + (16u << 20);
+        if (q >= 10) {
+            // H10 binary-tree forest (8*win) + ring buffer (2*win) + input/output
+            // buffers (2*raw_size) + metablock working set (commands/storage/Zopfli,
+            // capped at Brotli's 16 MiB MaxMetablockSize).
+            const std::uint64_t metablock = std::min<std::uint64_t>(raw_size, 16ull << 20);
+            return win * 10 + raw_size * 2 + metablock * 2 + (24u << 20);
+        }
         const std::uint64_t mult = q >= 5 ? 5u : 2u;
         return win * mult + raw_size * 2 + (8u << 20);
     }

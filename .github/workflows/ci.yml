@@ -83,6 +83,11 @@ jobs:
         run: |
           python scripts/check-ci-jobs.py --self-test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test doc commit-hash origin reachability check
+        shell: pwsh
+        run: |
+          python scripts/check-docs-counts.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows:
     needs: format
@@ -125,15 +130,18 @@ jobs:
           ${{ matrix.verify && '-Verify' || '' }}
           ${{ matrix.package && vars.PACKER_SIGNING_ENABLED == 'true' && '-Sign' || '' }}
           ${{ matrix.package && '-Package' || '' }}
-      - name: emit CI metrics JSON
+      - name: emit CI metrics JSON and test counts report
         if: matrix.preset == 'win-release'
         shell: pwsh
-        run: >
-          python scripts/check-docs-counts.py
-          --packer build/win-release/src/packer.exe
-          --build-dir build/win-release
-          --run-selftest
-          --write-metrics build/metrics-win-release.json
+        run: |
+          python scripts/check-docs-counts.py `
+            --packer build/win-release/src/packer.exe `
+            --build-dir build/win-release `
+            --run-selftest `
+            --write-metrics build/metrics-win-release.json `
+            --write-test-counts build/test-counts.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content build/test-counts.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
       - name: stress-verify BenchAblationJson determinism (200 runs)
         if: matrix.preset == 'win-release' || matrix.preset == 'win-clangcl-ubsan' || matrix.preset == 'win-asan'
         shell: pwsh
@@ -155,7 +163,9 @@ jobs:
         if: matrix.preset == 'win-release'
         with:
           name: metrics-win-release
-          path: build/metrics-win-release.json
+          path: |
+            build/metrics-win-release.json
+            build/test-counts.md
           retention-days: 14
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
