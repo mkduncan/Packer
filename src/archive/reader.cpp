@@ -944,6 +944,21 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
     const auto& reg = Registry::instance();
     const std::uint64_t per_stream_cap = std::min<std::uint64_t>(4ull << 20, budget);
     const std::uint64_t block_raw_cap = std::min<std::uint64_t>(limits_.block_cache_bytes / 2, 64ull << 20);
+    // Skip cloning deep nested container/PDF graphs or spawning workers for <2
+    // eligible derived streams (avoids net startup overhead on small container sets).
+    constexpr std::size_t kMaxDirectInputs = 32;
+    constexpr std::size_t kMaxSubStreamsPerItem = 64;
+    constexpr std::size_t kMaxTotalSubStreams = 256;
+    std::size_t eligible = 0;
+    for (const auto sid : streams) {
+        if (sid >= index_.streams.size())
+            continue;
+        const StreamDesc& s = index_.streams[static_cast<std::size_t>(sid)];
+        if (s.kind == StreamKind::derived && s.size <= per_stream_cap && s.inputs.size() <= kMaxDirectInputs)
+            ++eligible;
+    }
+    if (eligible < 2)
+        return;
     std::unordered_set<std::uint64_t> seen_top;
     std::unordered_map<std::uint64_t, StreamDesc> need_streams;
     std::unordered_map<std::uint64_t, ChunkDesc> need_chunks;
@@ -958,7 +973,11 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
             return false;
         const StreamDesc& s = index_.streams[static_cast<std::size_t>(sid)];
         tmp_s.insert(sid);
+        if (tmp_s.size() > kMaxSubStreamsPerItem)
+            return false;
         if (s.kind == StreamKind::derived) {
+            if (s.inputs.size() > kMaxDirectInputs)
+                return false;
             if (!reg.transform(s.method.id) || !reg.can_decode(s.method.id, s.method.version))
                 return false;
             for (const auto in : s.inputs)
@@ -997,7 +1016,7 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
         const StreamDesc& s = index_.streams[static_cast<std::size_t>(sid)];
         if (s.kind != StreamKind::derived)
             continue;
-        if (!check_reconstruction(sid) || s.size > per_stream_cap)
+        if (s.size > per_stream_cap || s.inputs.size() > kMaxDirectInputs || !check_reconstruction(sid))
             continue;
         if (total_out + s.size > budget)
             continue;
@@ -1005,6 +1024,8 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
         std::unordered_set<std::uint64_t> tmp_b;
         std::uint64_t add_block_raw = 0;
         if (!collect(collect, sid, tmp_s, tmp_b, add_block_raw))
+            continue;
+        if (need_streams.size() + tmp_s.size() > kMaxTotalSubStreams)
             continue;
         for (const auto id : tmp_s) {
             if (!need_streams.contains(id)) {
@@ -1023,7 +1044,7 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
         total_out += s.size;
         order.push_back(sid);
     }
-    if (order.empty())
+    if (order.size() < 2)
         return;
     // Largest output first so long-running derived streams start immediately.
     std::sort(order.begin(), order.end(), [&](std::uint64_t a, std::uint64_t b) {
