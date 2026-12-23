@@ -32,8 +32,10 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <random>
+#include <stdexcept>
 #include <stop_token>
 #include <thread>
+#include <zlib.h>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -1596,7 +1598,6 @@ TEST(Engine, SmallFilePoolMatchesSingleThreadAndPartialFailure) {
     }
     clear_ro(t.path());
 }
-
 TEST(Engine, SmallFilePoolDamagedArchiveMatchesSingleThread) {
     auto crc32_ieee = [](ByteSpan data) -> std::uint32_t {
         std::uint32_t c = 0xFFFFFFFFu;
@@ -2079,4 +2080,183 @@ TEST(Engine, SmallFilePoolFailedWriteMatchesSingleThread) {
         }
     }
     clear_ro(t.path());
+}
+
+TEST(Engine, SmallFilePoolWorkerExceptionIsContainedAndReported) {
+    auto no_temps = [](const stdfs::path& root) {
+        std::error_code ec;
+        if (!stdfs::exists(root, ec))
+            return true;
+        for (const auto& e : stdfs::recursive_directory_iterator(root, ec))
+            if (e.path().filename().string().find(".packer-tmp") != std::string::npos)
+                return false;
+        return true;
+    };
+    struct ScopedFault {
+        explicit ScopedFault(fs::testing::FaultHook h) { fs::testing::set_fault_hook(std::move(h)); }
+        ~ScopedFault() { fs::testing::set_fault_hook({}); }
+    };
+
+    TempDir t;
+    for (int i = 0; i < 30; ++i)
+        put(t.path() / std::format("in/d{:02}/f{:02}.txt", i / 5, i),
+            std::format("worker-exc-payload-{:02}-{}", i, std::string(128, static_cast<char>('a' + i % 26))));
+
+    CreateOptions co;
+    co.inputs = {t / "in"};
+    co.output = t / "we.pkra";
+    co.profile = *config::find_builtin("Quick");
+    Progress cp;
+    ASSERT_TRUE(create_archive(co, cp));
+
+    // Subcase 1: std::bad_alloc thrown in worker during create (both continue modes).
+    for (const bool cont : {false, true}) {
+        SCOPED_TRACE(std::format("bad_alloc_cont={}", cont));
+        ScopedFault guard(
+            [](fs::testing::IoOp op, const stdfs::path& file, std::uint64_t, std::size_t) -> int {
+                if (op == fs::testing::IoOp::create && file.filename() == "f17.txt")
+                    throw std::bad_alloc();
+                return 0;
+            });
+        ExtractOptions eo;
+        eo.archive = co.output;
+        eo.destination = t.path() / std::format("out_oom_{}", cont);
+        eo.continue_on_error = cont;
+        eo.threads = 4;
+        auto r = unpack(eo);
+        ASSERT_TRUE(r);
+        EXPECT_FALSE(r->ok());
+        EXPECT_TRUE(r->resource_failure);
+        ASSERT_FALSE(r->failures.empty());
+        EXPECT_NE(r->failures[0].message.find("out of memory"), std::string::npos);
+        EXPECT_TRUE(no_temps(eo.destination));
+    }
+
+    // Subcase 2: std::runtime_error thrown in worker during write.
+    {
+        ScopedFault guard(
+            [](fs::testing::IoOp op, const stdfs::path& file, std::uint64_t, std::size_t) -> int {
+                if (op == fs::testing::IoOp::write && file.filename() == "f17.txt")
+                    throw std::runtime_error("injected worker failure");
+                return 0;
+            });
+        ExtractOptions eo;
+        eo.archive = co.output;
+        eo.destination = t.path() / "out_rt";
+        eo.continue_on_error = false;
+        eo.threads = 4;
+        auto r = unpack(eo);
+        ASSERT_TRUE(r);
+        EXPECT_FALSE(r->ok());
+        EXPECT_FALSE(r->resource_failure);
+        ASSERT_FALSE(r->failures.empty());
+        EXPECT_NE(r->failures[0].message.find("injected worker failure"), std::string::npos);
+        EXPECT_TRUE(no_temps(eo.destination));
+    }
+}
+
+TEST(Engine, DerivedAndBlockPrefetchShareBlocksWithoutDoubleDecodeOrHang) {
+    auto make_gzip = [](const Bytes& raw, int level) -> Bytes {
+        z_stream zs{};
+        EXPECT_EQ(deflateInit2(&zs, level, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY), Z_OK);
+        zs.next_in = const_cast<Bytef*>(reinterpret_cast<const Bytef*>(raw.data()));
+        zs.avail_in = static_cast<uInt>(raw.size());
+        Bytes out(deflateBound(&zs, static_cast<uLong>(raw.size())));
+        zs.next_out = reinterpret_cast<Bytef*>(out.data());
+        zs.avail_out = static_cast<uInt>(out.size());
+        EXPECT_EQ(deflate(&zs, Z_FINISH), Z_STREAM_END);
+        out.resize(zs.total_out);
+        deflateEnd(&zs);
+        return out;
+    };
+
+    TempDir t;
+    std::map<std::string, Bytes> expected;
+    for (int f = 0; f < 6; ++f) {
+        Bytes raw;
+        raw.reserve(280000);
+        std::mt19937 rng(static_cast<std::uint32_t>(1000 + f));
+        // Semi-compressible bytes so deflate-rebuild applies and blocks exceed 1 MiB total.
+        for (int i = 0; i < 280000; ++i)
+            raw.push_back(static_cast<std::uint8_t>((i % 3 == 0) ? (rng() & 0xFFu) : ((i * 7 + f) & 0x3Fu)));
+        Bytes gz = make_gzip(raw, 6);
+        const std::string name = std::format("g{:02}.gz", f);
+        put(t.path() / "in" / name, std::string(reinterpret_cast<const char*>(gz.data()), gz.size()));
+        expected[name] = std::move(gz);
+    }
+
+    CreateOptions co;
+    co.inputs = {t / "in"};
+    co.output = t / "drv.pkra";
+    co.profile = *config::find_builtin("Balanced");
+    co.profile.solid.enabled = true;
+    co.profile.solid.block_mib = 1;
+    co.profile.deduplication.enabled = false;
+    co.profile.dictionaries.enabled = false;
+    co.deterministic = true;
+    co.threads = 2;
+    Progress cp;
+    ASSERT_TRUE(create_archive(co, cp));
+
+    std::vector<std::uint64_t> file_streams;
+    std::vector<std::uint64_t> derived_streams;
+    std::map<std::uint64_t, std::string> stream_name;
+    std::uint64_t total_blocks = 0;
+    {
+        auto r = archive::ArchiveReader::open(co.output);
+        ASSERT_TRUE(r) << r.error().message;
+        total_blocks = r->index().blocks.size();
+        for (const auto& e : r->index().entries) {
+            if (e.type != archive::EntryType::file)
+                continue;
+            file_streams.push_back(e.stream);
+            stream_name[e.stream] = e.name;
+            if (r->index().streams[static_cast<std::size_t>(e.stream)].kind == archive::StreamKind::derived)
+                derived_streams.push_back(e.stream);
+        }
+    }
+    ASSERT_GE(derived_streams.size(), 2u);
+    ASSERT_GE(total_blocks, 2u);
+
+    // 1. Sequential read with decode_ahead + prefetch_derived must not double-decode.
+    {
+        auto r = archive::ArchiveReader::open(co.output);
+        ASSERT_TRUE(r) << r.error().message;
+        const auto order = r->read_order(file_streams);
+        r->plan_streams(file_streams);
+        r->decode_ahead(order, 4, 64u << 20);
+        r->prefetch_derived(derived_streams, 4, 64u << 20);
+        for (std::size_t k = 0; k < file_streams.size(); ++k) {
+            r->set_stream_step(k);
+            const std::uint64_t sid = file_streams[k];
+            auto got = r->stream_bytes(sid);
+            ASSERT_TRUE(got) << got.error().message;
+            EXPECT_EQ(*got, expected[stream_name[sid]]);
+        }
+        EXPECT_LE(r->blocks_decoded(), total_blocks);
+    }
+
+    // 2. Abandonment stress loop: jump straight to the last stream while derived
+    //    workers may be waiting on earlier blocks marked abandoned by take().
+    for (int iter = 0; iter < 20; ++iter) {
+        auto r = archive::ArchiveReader::open(co.output);
+        ASSERT_TRUE(r) << r.error().message;
+        const auto order = r->read_order(file_streams);
+        r->plan_streams(file_streams);
+        r->decode_ahead(order, 4, 64u << 20);
+        r->prefetch_derived(derived_streams, 4, 64u << 20);
+        const std::uint64_t last_sid = file_streams.back();
+        auto last_got = r->stream_bytes(last_sid);
+        ASSERT_TRUE(last_got) << last_got.error().message;
+        EXPECT_EQ(*last_got, expected[stream_name[last_sid]]);
+        if (iter % 2 == 0) {
+            for (const std::uint64_t sid : derived_streams) {
+                if (sid == last_sid)
+                    continue;
+                auto got = r->stream_bytes(sid);
+                ASSERT_TRUE(got) << got.error().message;
+                EXPECT_EQ(*got, expected[stream_name[sid]]);
+            }
+        }
+    }
 }

@@ -84,8 +84,20 @@ struct SmallFileOutcome {
     double write_seconds = 0.0;
     double meta_seconds = 0.0;
     std::string message;
+    const char* fallback_message = nullptr;
     std::vector<std::string> meta_warnings;
 };
+
+void set_worker_message_noexcept(SmallFileOutcome& o, const char* msg, const char* fallback) noexcept {
+    try {
+        o.message = (msg && *msg) ? msg : fallback;
+    } catch (const std::bad_alloc&) {
+        o.resource_failure = true;
+        o.fallback_message = fallback;
+    } catch (...) {
+        o.fallback_message = fallback;
+    }
+}
 
 SmallFileOutcome run_small_file(const SmallFileTask& t, const std::stop_token& stop) {
     SmallFileOutcome o;
@@ -195,7 +207,12 @@ public:
 
     SmallFilePool(unsigned nworkers, bool stop_on_error, std::uint64_t max_bytes, std::stop_token stop)
         : stop_on_error_(stop_on_error), max_bytes_(max_bytes), stop_(std::move(stop)) {
-        workers_.reserve(nworkers);
+        try {
+            busy_parents_.reserve(nworkers);
+            workers_.reserve(nworkers);
+        } catch (const std::bad_alloc&) {
+            return;
+        }
         for (unsigned w = 0; w < nworkers; ++w) {
             try {
                 workers_.push_back(start_thread([this] { worker_loop(); }));
@@ -301,7 +318,22 @@ private:
             if (stop_on_error_ && slot->task.seq >= earliest_fail_.load(std::memory_order_acquire)) {
                 slot->outcome.kind = SmallFileOutcome::Kind::aborted;
             } else {
-                slot->outcome = run_small_file(slot->task, stop_);
+                try {
+                    slot->outcome = run_small_file(slot->task, stop_);
+                } catch (const std::bad_alloc&) {
+                    slot->outcome = SmallFileOutcome{};
+                    slot->outcome.kind = SmallFileOutcome::Kind::failed;
+                    slot->outcome.resource_failure = true;
+                    slot->outcome.fallback_message = "out of memory";
+                } catch (const std::exception& ex) {
+                    slot->outcome = SmallFileOutcome{};
+                    slot->outcome.kind = SmallFileOutcome::Kind::failed;
+                    set_worker_message_noexcept(slot->outcome, ex.what(), "extraction worker error");
+                } catch (...) {
+                    slot->outcome = SmallFileOutcome{};
+                    slot->outcome.kind = SmallFileOutcome::Kind::failed;
+                    slot->outcome.fallback_message = "unexpected error in extraction worker";
+                }
                 if (slot->outcome.kind == SmallFileOutcome::Kind::failed ||
                     slot->outcome.kind == SmallFileOutcome::Kind::cancelled)
                     note_fail(slot->task.seq);
@@ -1387,13 +1419,18 @@ Status Job::run() {
             warn(it, oc.message, true);
             ++pr_.done_items;
             break;
-        case SmallFileOutcome::Kind::failed:
-            if (!fail(it, oc.message, oc.digest_failure, oc.resource_failure)) {
+        case SmallFileOutcome::Kind::failed: {
+            const std::string msg =
+                !oc.message.empty()
+                    ? oc.message
+                    : std::string(oc.fallback_message ? oc.fallback_message : "extraction failed");
+            if (!fail(it, msg, oc.digest_failure, oc.resource_failure)) {
                 pool->note_fail(ev.slot->task.seq);
                 rollback_mode = true;
             }
             ++pr_.done_items;
             break;
+        }
         case SmallFileOutcome::Kind::cancelled:
         case SmallFileOutcome::Kind::aborted:
             pool->note_fail(ev.slot->task.seq);

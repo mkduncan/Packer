@@ -235,6 +235,7 @@ public:
         if (s.abandoned) {
             held_ -= s.plan.cost;
             s.state = State::gone;
+            done_cv_.notify_all();
             work_cv_.notify_all();
         } else {
             s.data = decoded_data;
@@ -272,7 +273,7 @@ private:
         std::unique_lock lock(m_);
         for (;;) {
             work_cv_.wait(lock, [&] {
-                while (next_ < slots_.size() && slots_[next_].state == State::gone)
+                while (next_ < slots_.size() && slots_[next_].state != State::waiting)
                     ++next_;
                 return stop_.stop_requested() || off_ || next_ >= slots_.size() || held_ == 0 ||
                        held_ + slots_[next_].plan.cost <= budget_;
@@ -312,6 +313,7 @@ private:
             if (s.abandoned) {
                 held_ -= s.plan.cost;
                 s.state = State::gone;
+                done_cv_.notify_all();
                 work_cv_.notify_all();
             } else {
                 s.data = std::move(decoded_data);
