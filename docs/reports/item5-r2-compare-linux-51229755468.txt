@@ -1,0 +1,32 @@
+== binaries: 4 files, 78,922,688 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Maximum                               14,800,841  18.75%  c   69.40s  x   0.70s  bit-exact
+   packer          Maximum                               14,801,225  18.75%  c   62.98s  x   0.70s  bit-exact
+== logs: 4 files, 33,554,674 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Maximum                                4,599,143  13.71%  c    8.67s  x   2.37s  bit-exact
+   packer          Maximum                                4,599,443  13.71%  c   19.39s  x   2.48s  bit-exact
+== wav-cc0: 11 files, 32,482,096 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Maximum                               16,737,954  51.53%  c    1.68s  x   0.17s  bit-exact
+   packer          Maximum                               16,738,034  51.53%  c    1.68s  x   0.17s  bit-exact
+
+#### Interleaved speed ratios (baseline / current, median wall time; >1.0x = faster)
+
+| Corpus | Profile | Baseline bytes | Current bytes | Size delta | Identical | Create speedup | Extract speedup | Bit-exact |
+|---|---|---:|---:|---:|---|---:|---:|---|
+| binaries | Maximum | 14,800,841 | 14,801,225 | +0.003% | NO | 1.10x | 1.01x | yes |
+| logs | Maximum | 4,599,143 | 4,599,443 | +0.007% | NO | 0.45x | 0.96x | yes |
+| wav-cc0 | Maximum | 16,737,954 | 16,738,034 | +0.000% | NO | 1.00x | 1.00x | yes |

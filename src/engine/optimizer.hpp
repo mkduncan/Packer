@@ -77,6 +77,7 @@ struct BlockHint {
     bool force_store = false;                     // format rule action "store"
     std::string force_codec;                      // format rule action "codec:<key>"
     std::string rule;                             // the rule's pattern
+    bool allow_split = false; // optimizer may split a large solid block for slow-decode codecs
     // The lane's shared dictionary (D-0035): a stream held in an earlier
     // block that dictionary-capable codecs may read as raw content.
     // A delta base (D-0036) is read the same way: an earlier stream the
@@ -103,6 +104,20 @@ BlockHint route_for(const config::Profile& p, const analysis::Classification& c,
 // Order-0 entropy (bits per byte) from which a block sample is probed and,
 // when a fast LZ4 pass saves under 1%, stored without trying the codecs.
 inline constexpr double kIncompressibleEntropy = 7.9;
+
+// Maximum raw size per output block when a slow-to-decode codec (bsc, ppmd,
+// zpaq >= 3, kanzi >= 7) compresses a large solid block, so parallel decoding
+// fits multiple blocks inside the prefetcher budget.
+inline constexpr std::uint64_t kSlowDecodeBlockCap = 12ull << 20;
+
+// Maximum allowed stored-cost overhead (in basis points; 35 bps = 0.35%) when
+// replacing a slow-decode solid block with independently optimized slices of
+// up to `kSlowDecodeBlockCap` bytes.
+inline constexpr std::uint64_t kSlowDecodeSplitMaxOverheadBps = 35;
+
+// True for codecs whose per-block decode memory or single-thread decode time
+// benefits from capping solid block size at `kSlowDecodeBlockCap`.
+bool is_slow_decode_codec(std::string_view key, const ParamValues& params) noexcept;
 
 // Streams a stream transform may see: between these sizes, held whole in
 // memory.
@@ -153,11 +168,12 @@ struct OptimizerConfig {
     std::uint32_t concurrency = 1;
     std::uint32_t min_savings_percent = 0;
     std::uint32_t candidate_deadline_ms = 0;
-    std::uint64_t max_decode_memory = 0;   // bytes; 0 = unlimited
-    std::uint64_t max_dictionary = 0;      // bytes; 0 = codec settings
-    std::uint64_t max_memory = 0;          // bytes; 0 = automatic (2 GiB)
-    std::uint64_t max_task_memory = 0;     // bytes; 0 = automatic
-    std::uint64_t codec_memory_budget = 0; // deterministic per-block encoder fitting cap; 0 = uncapped
+    std::uint64_t max_decode_memory = 0;     // bytes; 0 = unlimited
+    std::uint64_t max_dictionary = 0;        // bytes; 0 = codec settings
+    std::uint64_t max_memory = 0;            // bytes; 0 = automatic (2 GiB)
+    std::uint64_t max_task_memory = 0;       // bytes; 0 = automatic
+    std::uint64_t codec_memory_budget = 0;   // deterministic per-block encoder fitting cap; 0 = uncapped
+    std::uint64_t slow_decode_block_cap = 0; // cap raw bytes per output block for slow-decode codecs; 0 = off
     std::optional<double> target_ratio;
     // Shared dictionaries (profile `dictionaries`; D-0035).
     bool dictionaries = false;
@@ -205,6 +221,7 @@ std::string_view skipped_method_key(const SkippedCandidate& s) noexcept;
 
 struct OptimizedBlock {
     archive::EncodedBlock block;
+    std::vector<archive::EncodedBlock> extra_blocks; // slices 1..N-1 when split under slow_decode_block_cap
     bool stored_raw = false;
     std::string fallback_note; // a codec failed or failed verification
     BlockDecision decision;
