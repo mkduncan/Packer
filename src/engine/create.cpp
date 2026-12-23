@@ -380,6 +380,24 @@ public:
         }
         while (!inflight_.empty())
             PACKER_TRY_STATUS(write_front());
+        for (auto& ch : all_chunks_) {
+            if (ch.block >= logical_to_real_.size() ||
+                logical_to_real_[static_cast<std::size_t>(ch.block)].empty())
+                return make_error(ErrorCode::internal, "missing block mapping for chunk");
+            const auto& map = logical_to_real_[static_cast<std::size_t>(ch.block)];
+            if (map.size() == 1) {
+                ch.block = map[0].second;
+                continue;
+            }
+            auto it =
+                std::upper_bound(map.begin(), map.end(), ch.offset,
+                                 [](std::uint64_t off, const auto& entry) { return off < entry.first; });
+            if (it == map.begin())
+                return make_error(ErrorCode::internal, "chunk offset precedes block slice map");
+            --it;
+            ch.block = it->second;
+            ch.offset -= it->first;
+        }
         w_.index().chunks = std::move(all_chunks_);
         return {};
     }
@@ -601,7 +619,12 @@ private:
             Lane& L = *cur_;
             const std::uint64_t id = L.open ? *L.open : open_chunk(L);
             ChunkDesc& c = all_chunks_[static_cast<std::size_t>(id)];
-            const std::size_t take = std::min(block_size_ - L.buf.size(), data.size());
+            std::size_t take = std::min(block_size_ - L.buf.size(), data.size());
+            if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size_) {
+                const std::size_t cap = static_cast<std::size_t>(cfg_.slow_decode_block_cap);
+                const std::size_t rem = cap - (L.buf.size() % cap);
+                take = std::min(take, rem);
+            }
             if (first && take == data.size())
                 at = Where{id, c.length, take};
             first = false;
@@ -611,10 +634,15 @@ private:
             open_bytes_ += take;
             pr_.memory_in_use += take;
             data = data.subspan(take);
-            if (L.buf.size() == block_size_)
+            if (L.buf.size() == block_size_) {
                 PACKER_TRY_STATUS(seal(L));
-            else if (open_bytes_ > open_budget_)
-                PACKER_TRY_STATUS(seal(fullest()));
+            } else {
+                if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size_ &&
+                    (L.buf.size() % static_cast<std::size_t>(cfg_.slow_decode_block_cap)) == 0)
+                    close_chunk(L);
+                if (open_bytes_ > open_budget_)
+                    PACKER_TRY_STATUS(seal(fullest()));
+            }
         }
         return at;
     }
@@ -814,6 +842,7 @@ private:
         auto raw = std::make_shared<Bytes>(std::move(L.buf));
         L.buf = Bytes();
         BlockHint hint = L.hint;
+        hint.allow_split = (cfg_.slow_decode_block_cap != 0 && !hint.dictionary);
         L.hint.formats.clear();
         L.hint.filters.clear();
         open_bytes_ -= raw->size();
@@ -909,27 +938,53 @@ private:
             return std::unexpected(r.error());
         const auto t1 = std::chrono::steady_clock::now();
         const std::uint64_t before = w_.position();
-        PACKER_TRY_ASSIGN(const std::uint64_t id, w_.add_block(r->block, r->dependencies));
+        PACKER_TRY_ASSIGN(const std::uint64_t first_id, w_.add_block(r->block, r->dependencies));
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> map_entries;
+        map_entries.reserve(1 + r->extra_blocks.size());
+        map_entries.emplace_back(0, first_id);
+        std::uint64_t slice_off = r->block.raw_size;
+        for (const auto& eb : r->extra_blocks) {
+            PACKER_TRY_ASSIGN(const std::uint64_t sid, w_.add_block(eb, {}));
+            map_entries.emplace_back(slice_off, sid);
+            slice_off += eb.raw_size;
+        }
         const double wrote = seconds_since(t1);
         pr_.add_stage_time("write blocks", wrote);
         blocked_seconds += wrote;
-        if (id != p.id)
+        if (first_id != expected_real_block_)
             return make_error(ErrorCode::internal, "block written out of order");
+        expected_real_block_ += 1 + r->extra_blocks.size();
+        if (p.id >= logical_to_real_.size())
+            logical_to_real_.resize(static_cast<std::size_t>(p.id) + 1);
+        logical_to_real_[static_cast<std::size_t>(p.id)] = std::move(map_entries);
+        auto is_store_block = [](const EncodedBlock& eb) {
+            return eb.stages.size() == 1 && eb.stages[0].method.id == 0;
+        };
         record_block(p, describe_stages(r->block.stages), r->decision.candidates.size(),
-                     w_.position() - before);
-        ++blocks;
+                     w_.position() - before, r->extra_blocks);
+        blocks += 1 + r->extra_blocks.size();
         if (!r->dependencies.empty())
             ++(p.delta ? delta_reading_base : dictionary_blocks);
-        if (r->stored_raw)
-            ++stored_blocks;
+        if (r->extra_blocks.empty()) {
+            if (r->stored_raw)
+                ++stored_blocks;
+        } else {
+            if (is_store_block(r->block))
+                ++stored_blocks;
+            for (const auto& eb : r->extra_blocks)
+                if (is_store_block(eb))
+                    ++stored_blocks;
+        }
         if (!r->fallback_note.empty())
-            notes.push_back(std::format("block {}: {}", id, r->fallback_note));
+            notes.push_back(std::format("block {}: {}", first_id, r->fallback_note));
         for (auto& s : r->skipped_candidates) {
-            s.block = id;
+            s.block = first_id;
             skipped_candidates.push_back(std::move(s));
         }
         ++methods[describe_stages(r->block.stages)];
-        r->decision.block = id;
+        for (const auto& eb : r->extra_blocks)
+            ++methods[describe_stages(eb.stages)];
+        r->decision.block = first_id;
         decisions.push_back(std::move(r->decision));
         pr_.output_bytes = w_.position();
         pr_.temp_bytes = w_.position();
@@ -944,10 +999,12 @@ private:
     // Live statistics of a written block: its method, the
     // candidates considered, and its archive bytes shared among its formats.
     void record_block(const Pending& p, const std::string& method, std::size_t candidates,
-                      std::uint64_t stored) {
+                      std::uint64_t stored, const std::vector<EncodedBlock>& extra = {}) {
         pr_.update_stats([&](LiveStats& st) {
-            ++st.blocks_done;
+            st.blocks_done += 1 + extra.size();
             ++st.methods[method];
+            for (const auto& eb : extra)
+                ++st.methods[describe_stages(eb.stages)];
             st.candidates += candidates;
             std::uint64_t total = 0;
             for (const auto& [f, n] : p.formats)
@@ -1002,6 +1059,8 @@ private:
     std::unordered_map<std::uint64_t, std::uint32_t> delta_hops_; // delta block -> chain length up to it
     std::deque<Pending> inflight_;
     std::uint64_t next_block_ = 0;
+    std::uint64_t expected_real_block_ = 0;
+    std::vector<std::vector<std::pair<std::uint64_t, std::uint64_t>>> logical_to_real_;
 };
 
 struct ReadOutcome {
@@ -2098,6 +2157,17 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     }
     dedup.codec_reach = codec_reach(cfg, block_size);
     dedup.longest_reach = codec_reach(cfg, block_size, true);
+    if (o.profile.solid.enabled && block_size > kSlowDecodeBlockCap) {
+        bool any_slow = false;
+        for (const auto& c : cfg.candidates)
+            if (c.method && is_slow_decode_codec(c.method->info.key, c.params))
+                any_slow = true;
+        for (const auto& [k, p] : cfg.rule_codecs)
+            if (is_slow_decode_codec(k, p))
+                any_slow = true;
+        if (any_slow)
+            cfg.slow_decode_block_cap = kSlowDecodeBlockCap;
+    }
     const std::uint64_t open_budget =
         capped_budget
             ? std::max<std::uint64_t>(block_size, block_budget / 4)

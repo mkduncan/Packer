@@ -1,0 +1,42 @@
+=== linux-memcap-20 ===
+HEAD[1/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067257 uncapped=13065020
+HEAD[2/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067251 uncapped=13065010
+HEAD[3/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067257 uncapped=13065018
+HEAD[4/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067259 uncapped=13065018
+HEAD[5/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067253 uncapped=13065016
+HEAD[6/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067253 uncapped=13065016
+HEAD[7/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067271 uncapped=13065026
+HEAD[8/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067251 uncapped=13065012
+HEAD[9/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067259 uncapped=13065014
+HEAD[10/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067255 uncapped=13065022
+HEAD[11/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067253 uncapped=13065014
+HEAD[12/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067253 uncapped=13065016
+HEAD[13/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067241 uncapped=13064998
+HEAD[14/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067251 uncapped=13065012
+HEAD[15/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067257 uncapped=13065012
+HEAD[16/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067261 uncapped=13065018
+HEAD[17/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067261 uncapped=13065022
+HEAD[18/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067255 uncapped=13065022
+HEAD[19/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067261 uncapped=13065016
+HEAD[20/20] PASS -- MEMCAP200_GUARD: rc=0 capped=13067261 uncapped=13065026
+V025[1/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[2/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[3/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[4/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[5/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[6/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[7/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[8/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[9/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[10/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[11/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[12/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[13/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[14/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[15/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[16/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[17/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[18/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[19/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+V025[20/20] FAIL (expected) CMake Error at tests/cli/memory_cap.cmake:35 (message):
+SUMMARY: HEAD=20/20 V025=0/20
