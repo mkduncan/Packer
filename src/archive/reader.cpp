@@ -176,6 +176,77 @@ public:
         return true;
     }
 
+    // Shares decoded block payloads with DerivedPrefetcher so solid blocks are
+    // not decoded twice in parallel. Returns true if the block was served or
+    // produced an error (data or err populated); false if the caller must
+    // decode the block itself (not planned, already gone, declined, or off).
+    bool fetch_for_derived(std::uint64_t id, std::shared_ptr<const Bytes>& data, std::optional<Error>& err) {
+        std::unique_lock lock(m_);
+        const auto it = at_.find(id);
+        if (it == at_.end())
+            return false;
+        Slot& s = slots_[it->second];
+        if (s.state == State::gone || s.state == State::declined)
+            return false;
+        if (s.state == State::ready) {
+            data = s.data;
+            err = s.err;
+            return true;
+        }
+        if (s.state == State::decoding) {
+            done_cv_.wait(lock, [&] { return s.state != State::decoding; });
+            if (s.state == State::ready) {
+                data = s.data;
+                err = s.err;
+                return true;
+            }
+            return false;
+        }
+        if (stop_.stop_requested() || off_)
+            return false;
+        s.state = State::decoding;
+        held_ += s.plan.cost;
+        lock.unlock();
+        std::shared_ptr<const Bytes> decoded_data;
+        std::optional<Error> decoded_err;
+        bool threw = false;
+        try {
+            auto r = decode_one(file_, seed_, keys_.get(), s.plan.id, s.plan.desc, 0, max_block_memory_, {},
+                                stop_.get_token());
+            if (r)
+                decoded_data = std::move(*r);
+            else
+                decoded_err = std::move(r.error());
+        } catch (...) {
+            threw = true;
+            decoded_err = Error{ErrorCode::out_of_memory,
+                                "block " + std::to_string(id) + ": out of memory during prefetch"};
+        }
+        lock.lock();
+        if (threw || (decoded_err && decoded_err->code == ErrorCode::out_of_memory)) {
+            off_ = true;
+            held_ -= s.plan.cost;
+            s.state = s.abandoned ? State::gone : State::declined;
+            done_cv_.notify_all();
+            work_cv_.notify_all();
+            err = std::move(decoded_err);
+            return true;
+        }
+        if (s.abandoned) {
+            held_ -= s.plan.cost;
+            s.state = State::gone;
+            work_cv_.notify_all();
+        } else {
+            s.data = decoded_data;
+            s.err = decoded_err;
+            s.state = State::ready;
+            done_cv_.notify_all();
+        }
+        data = std::move(decoded_data);
+        err = std::move(decoded_err);
+        return true;
+    }
+
 private:
     // declined: decoding it threw or ran out of memory; the caller decodes it.
     enum class State : std::uint8_t { waiting, decoding, ready, declined, gone };
@@ -270,9 +341,9 @@ private:
 };
 
 // Reconstructs planned derived streams (e.g. deflate-rebuild, png-unfilter)
-// ahead of use on worker threads. Completely self-contained: holds copies of
-// only the referenced StreamDesc/ChunkDesc/BlockDesc metadata and its own file
-// handle, never any pointer back into ArchiveReader.
+// ahead of use on worker threads. Holds copies of the referenced index metadata
+// and its own file handle, and optionally borrows decoded leaf blocks from the
+// sibling BlockPrefetcher (which outlives it) to avoid decoding blocks twice.
 class DerivedPrefetcher {
 public:
     using BlockList = std::vector<std::pair<std::uint64_t, std::shared_ptr<const Bytes>>>;
@@ -282,10 +353,10 @@ public:
                       std::unordered_map<std::uint64_t, StreamDesc> streams,
                       std::unordered_map<std::uint64_t, ChunkDesc> chunks,
                       std::unordered_map<std::uint64_t, BlockDesc> blocks, std::vector<std::uint64_t> order,
-                      unsigned threads, const std::stop_token& stop)
+                      BlockPrefetcher* ahead, unsigned threads, const std::stop_token& stop)
         : file_(std::move(file)), seed_(seed), keys_(std::move(keys)), max_block_memory_(max_block_memory),
           max_whole_stream_(max_whole_stream), streams_(std::move(streams)), chunks_(std::move(chunks)),
-          blocks_(std::move(blocks)), order_(std::move(order)) {
+          blocks_(std::move(blocks)), order_(std::move(order)), ahead_(ahead) {
         for (const auto sid : order_)
             slots_.emplace(sid, Slot{});
         for (const auto& [bid, _] : blocks_)
@@ -385,17 +456,21 @@ private:
         std::shared_ptr<const Bytes> data;
         std::optional<Error> err;
         bool threw = false;
-        try {
-            auto r = decode_one(file_, seed_, keys_.get(), bid, desc_it->second, 0, max_block_memory_, {},
-                                stop_.get_token());
-            if (r)
-                data = std::move(*r);
-            else
-                err = std::move(r.error());
-        } catch (...) {
-            threw = true;
-            err = Error{ErrorCode::out_of_memory,
-                        "block " + std::to_string(bid) + ": out of memory during prefetch"};
+        if (!ahead_ || !ahead_->fetch_for_derived(bid, data, err)) {
+            data.reset();
+            err.reset();
+            try {
+                auto r = decode_one(file_, seed_, keys_.get(), bid, desc_it->second, 0, max_block_memory_, {},
+                                    stop_.get_token());
+                if (r)
+                    data = std::move(*r);
+                else
+                    err = std::move(r.error());
+            } catch (...) {
+                threw = true;
+                err = Error{ErrorCode::out_of_memory,
+                            "block " + std::to_string(bid) + ": out of memory during prefetch"};
+            }
         }
         {
             std::lock_guard lock(m_);
@@ -537,6 +612,7 @@ private:
     std::unordered_map<std::uint64_t, ChunkDesc> chunks_;
     std::unordered_map<std::uint64_t, BlockDesc> blocks_;
     std::vector<std::uint64_t> order_;
+    BlockPrefetcher* ahead_ = nullptr;
     std::mutex m_;
     std::condition_variable cv_;
     std::unordered_map<std::uint64_t, Slot> slots_;
@@ -833,6 +909,7 @@ std::vector<std::uint64_t> ArchiveReader::read_order(std::span<const std::uint64
 
 void ArchiveReader::decode_ahead(const std::vector<std::uint64_t>& blocks, unsigned threads,
                                  std::uint64_t budget, const std::stop_token& stop) {
+    derived_ahead_.reset();
     ahead_.reset();
     if (threads == 0 || blocks.empty())
         return;
@@ -959,8 +1036,8 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
         return;
     derived_ahead_ = std::make_unique<DerivedPrefetcher>(
         std::move(*file), seed_, keys_, limits_.max_block_memory, limits_.max_whole_stream,
-        std::move(need_streams), std::move(need_chunks), std::move(need_blocks), std::move(order), threads,
-        stop);
+        std::move(need_streams), std::move(need_chunks), std::move(need_blocks), std::move(order),
+        ahead_.get(), threads, stop);
 }
 
 void ArchiveReader::plan_streams(std::span<const std::uint64_t> streams) {

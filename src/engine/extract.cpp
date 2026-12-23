@@ -60,6 +60,7 @@ constexpr std::uint64_t kSmallPoolMaxBytes = 32u << 20;
 struct SmallFileTask {
     std::size_t seq = 0;
     std::size_t entry_idx = 0;
+    std::uint64_t parent_id = 0;
     std::filesystem::path dest;
     std::uint64_t expected_size = 0;
     Digest256 expected_digest{};
@@ -245,7 +246,11 @@ public:
 
     void wait_slot(const std::shared_ptr<Slot>& slot) {
         std::unique_lock lock(mu_);
+        if (slot->done)
+            return;
+        ++waiters_;
         cv_done_.wait(lock, [&] { return slot->done; });
+        --waiters_;
     }
 
     void release_bytes(std::uint64_t sz) noexcept { queued_bytes_.fetch_sub(sz, std::memory_order_relaxed); }
@@ -263,13 +268,35 @@ private:
     void worker_loop() {
         for (;;) {
             std::shared_ptr<Slot> slot;
+            std::uint64_t pid = 0;
             {
                 std::unique_lock lock(mu_);
                 cv_work_.wait(lock, [&] { return closing_ || !queue_.empty(); });
                 if (queue_.empty())
                     return;
-                slot = std::move(queue_.front());
-                queue_.pop_front();
+                // Prefer a task whose parent directory is not already active on
+                // another worker to avoid NTFS directory-lock contention.
+                std::size_t pick = 0;
+                const std::size_t scan = std::min<std::size_t>(queue_.size(), 64);
+                if (!busy_parents_.empty() && scan > 1) {
+                    for (std::size_t k = 0; k < scan; ++k) {
+                        const std::uint64_t cand = queue_[k]->task.parent_id;
+                        if (std::find(busy_parents_.begin(), busy_parents_.end(), cand) ==
+                            busy_parents_.end()) {
+                            pick = k;
+                            break;
+                        }
+                    }
+                }
+                if (pick == 0) {
+                    slot = std::move(queue_.front());
+                    queue_.pop_front();
+                } else {
+                    slot = std::move(queue_[pick]);
+                    queue_.erase(queue_.begin() + static_cast<std::ptrdiff_t>(pick));
+                }
+                pid = slot->task.parent_id;
+                busy_parents_.push_back(pid);
             }
             if (stop_on_error_ && slot->task.seq >= earliest_fail_.load(std::memory_order_acquire)) {
                 slot->outcome.kind = SmallFileOutcome::Kind::aborted;
@@ -281,11 +308,17 @@ private:
             }
             if (slot->outcome.kind != SmallFileOutcome::Kind::needs_sync)
                 slot->task.data.clear();
+            bool notify = false;
             {
                 std::lock_guard lock(mu_);
+                if (auto it = std::find(busy_parents_.begin(), busy_parents_.end(), pid);
+                    it != busy_parents_.end())
+                    busy_parents_.erase(it);
                 slot->done = true;
+                notify = waiters_ > 0;
             }
-            cv_done_.notify_all();
+            if (notify)
+                cv_done_.notify_all();
         }
     }
 
@@ -298,6 +331,8 @@ private:
     std::condition_variable cv_work_;
     std::condition_variable cv_done_;
     std::deque<std::shared_ptr<Slot>> queue_;
+    std::vector<std::uint64_t> busy_parents_;
+    std::size_t waiters_ = 0;
     bool closing_ = false;
     std::vector<std::thread> workers_;
 };
@@ -1244,11 +1279,7 @@ Status Job::run() {
                             o_.existing != ExistingPolicy::resume &&
                             !g_before_commit_enabled.load(std::memory_order_acquire);
     if (allow_pool) {
-#if defined(_WIN32)
-        const unsigned nworkers = std::min<unsigned>(threads * 2u, 8u);
-#else
         const unsigned nworkers = std::min<unsigned>(threads, 4u);
-#endif
         const std::uint64_t max_bytes = (o_.decode_ahead_bytes && o_.decode_ahead_bytes < kSmallPoolMaxBytes)
                                             ? o_.decode_ahead_bytes
                                             : kSmallPoolMaxBytes;
@@ -1450,6 +1481,30 @@ Status Job::run() {
         const bool can_pool = pool && e.size <= kSmallPoolMaxFile && e.meta.sparse_data_ranges.empty() &&
                               e.meta.alt_streams.empty() && parent_ready(e);
         if (can_pool) {
+            const bool parent_fresh =
+                e.parent != 0 && dir_fresh[static_cast<std::size_t>(e.parent - 1)] != 0;
+            // Match single-thread do_file(): under skip/fail or an existing
+            // directory, handle it before reading the stream so a damaged block
+            // does not turn a skipped item into a failure.
+            if (!parent_fresh) {
+                const fs::PathKind pk = fs::probe(it.dest);
+                if (pk == fs::PathKind::directory ||
+                    (pk != fs::PathKind::none &&
+                     (o_.existing == ExistingPolicy::skip || o_.existing == ExistingPolicy::fail))) {
+                    drain_all();
+                    if (stopped() || rollback_mode)
+                        break;
+                    pr_.set_item(it.display);
+                    marks_[i] |= kReached;
+                    bool skip = false, replace = false;
+                    if (!check_existing(it, skip, replace) && !skip && !o_.continue_on_error) {
+                        ++pr_.done_items;
+                        break;
+                    }
+                    ++pr_.done_items;
+                    continue;
+                }
+            }
             while (!pending.empty() && !pool->can_submit_without_blocking(pending_files, e.size)) {
                 drain_one();
                 if (stopped() || rollback_mode)
@@ -1505,6 +1560,7 @@ Status Job::run() {
             SmallFileTask task;
             task.seq = next_seq++;
             task.entry_idx = i;
+            task.parent_id = e.parent;
             task.dest = it.dest;
             task.expected_size = e.size;
             task.expected_digest = e.digest;
@@ -1514,7 +1570,7 @@ Status Job::run() {
             task.existing = o_.existing;
             task.durable = o_.durable;
             task.allow_replace = o_.continue_on_error;
-            task.parent_fresh = e.parent != 0 && dir_fresh[static_cast<std::size_t>(e.parent - 1)] != 0;
+            task.parent_fresh = parent_fresh;
             task.parent_uncompressed = parent_uncompressed(e);
             const std::uint64_t sz = task.data.size();
             auto slot = pool->submit(std::move(task));
@@ -1656,8 +1712,7 @@ Status Job::run() {
                 }
                 continue;
             }
-            const std::size_t nworkers =
-                std::min<std::size_t>(std::min<unsigned>(threads * 2u, 8u), group.size());
+            const std::size_t nworkers = std::min<std::size_t>(std::min<unsigned>(threads, 4u), group.size());
             std::vector<std::vector<std::string>> warns(group.size());
             std::atomic<std::size_t> next_idx{0};
             std::vector<TaskHandle<void>> tasks;

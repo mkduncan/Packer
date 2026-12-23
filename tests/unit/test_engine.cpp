@@ -1757,6 +1757,97 @@ TEST(Engine, SmallFilePoolDamagedArchiveMatchesSingleThread) {
     }
 }
 
+TEST(Engine, SmallFilePoolDamagedArchiveSkipsExistingWithoutReading) {
+    auto collect_tree = [](const stdfs::path& root) {
+        std::map<std::string, std::string> out;
+        std::error_code ec;
+        if (!stdfs::exists(root, ec))
+            return out;
+        for (const auto& e : stdfs::recursive_directory_iterator(root, ec)) {
+            const std::string rel = e.path().lexically_relative(root).generic_string();
+            out[rel] = e.is_directory() ? "<dir>" : get(e.path());
+        }
+        return out;
+    };
+    auto no_temps = [](const stdfs::path& root) {
+        std::error_code ec;
+        if (!stdfs::exists(root, ec))
+            return true;
+        for (const auto& e : stdfs::recursive_directory_iterator(root, ec))
+            if (e.path().filename().string().find(".packer-tmp") != std::string::npos)
+                return false;
+        return true;
+    };
+
+    TempDir t;
+    for (int i = 0; i < 24; ++i)
+        put(t.path() / std::format("in/file{:02}.txt", i),
+            std::format("skip-existing-payload-{:02}-{}", i,
+                        std::string(static_cast<std::size_t>(i * 19 + 128),
+                                    static_cast<char>('a' + (i % 26)))));
+    CreateOptions co;
+    co.inputs = {t / "in"};
+    co.output = t / "good.pkra";
+    co.profile = *config::find_builtin("Balanced");
+    co.deterministic = true;
+    Progress cp;
+    ASSERT_TRUE(create_archive(co, cp));
+
+    std::uint64_t bad_offset = 0;
+    {
+        auto rd = archive::ArchiveReader::open(t / "good.pkra");
+        ASSERT_TRUE(rd);
+        ASSERT_FALSE(rd->index().blocks.empty());
+        bad_offset = rd->index().blocks[0].offset + archive::kBlockHeaderSize;
+    }
+    std::string bad = get(t / "good.pkra");
+    ASSERT_LT(static_cast<std::size_t>(bad_offset), bad.size());
+    bad[static_cast<std::size_t>(bad_offset)] =
+        static_cast<char>(bad[static_cast<std::size_t>(bad_offset)] ^ 0xFF);
+    const stdfs::path bad_arc = t / "damaged.pkra";
+    {
+        std::ofstream out(bad_arc, std::ios::binary);
+        out.write(bad.data(), static_cast<std::streamsize>(bad.size()));
+    }
+
+    auto outcomes_of = [](const ExtractReport& r) {
+        std::vector<std::tuple<std::uint64_t, std::string, ItemOutcome>> rows;
+        for (const auto& it : r.items)
+            rows.emplace_back(it.entry, it.path, it.outcome);
+        return rows;
+    };
+
+    std::vector<std::tuple<std::uint64_t, std::string, ItemOutcome>> ref_outcomes;
+    std::map<std::string, std::string> ref_tree;
+    for (const unsigned th : {1u, 4u}) {
+        SCOPED_TRACE(std::format("threads={}", th));
+        const stdfs::path dst = t.path() / std::format("out_{}", th);
+        put(dst / "in/file00.txt", "keep-me");
+        ExtractOptions eo;
+        eo.archive = bad_arc;
+        eo.destination = dst;
+        eo.existing = ExistingPolicy::skip;
+        eo.continue_on_error = true;
+        eo.threads = th;
+        auto rep = unpack(eo);
+        ASSERT_TRUE(rep);
+        EXPECT_FALSE(rep->ok());
+        EXPECT_EQ(rep->files, 0u);
+        EXPECT_EQ(rep->skipped, 1u);
+        EXPECT_EQ(rep->failures.size(), 23u);
+        EXPECT_EQ(rep->warnings.size(), 1u);
+        EXPECT_EQ(get(dst / "in/file00.txt"), "keep-me");
+        EXPECT_TRUE(no_temps(dst));
+        if (th == 1u) {
+            ref_outcomes = outcomes_of(*rep);
+            ref_tree = collect_tree(dst);
+        } else {
+            EXPECT_EQ(outcomes_of(*rep), ref_outcomes);
+            EXPECT_EQ(collect_tree(dst), ref_tree);
+        }
+    }
+}
+
 TEST(Engine, SmallFilePoolCancelledRunMatchesSingleThread) {
     auto crc32_ieee = [](ByteSpan data) -> std::uint32_t {
         std::uint32_t c = 0xFFFFFFFFu;

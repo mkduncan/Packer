@@ -397,15 +397,27 @@ Result<OutputFile> OutputFile::create_temp_for(const std::filesystem::path& fina
     OutputFile f;
     f.final_ = final_path;
     f.committed_ = false;
+#if defined(PACKER_OS_WINDOWS)
+    const std::wstring base = to_native_long_path(final_path);
+    static constexpr wchar_t kWideTempMarker[] = L".packer-tmp";
+#endif
     for (int attempt = 0; attempt < 16; ++attempt) {
+        const std::string suffix = random_suffix();
         std::filesystem::path tmp = final_path;
-        tmp += "." + random_suffix() + std::string(kTempMarker);
+        tmp += "." + suffix + std::string(kTempMarker);
         if (const int e = injected(testing::IoOp::create, final_path, 0, 0))
             return fail_with(e, "cannot create temporary file", tmp);
 #if defined(PACKER_OS_WINDOWS)
+        std::wstring tmp_w;
+        tmp_w.reserve(base.size() + 1 + suffix.size() + (sizeof(kWideTempMarker) / sizeof(wchar_t)) - 1);
+        tmp_w.append(base);
+        tmp_w.push_back(L'.');
+        for (const char ch : suffix)
+            tmp_w.push_back(static_cast<wchar_t>(static_cast<unsigned char>(ch)));
+        tmp_w.append(kWideTempMarker);
         // Share read-only (no write, no delete) so our own post-write verifier can
         // read the synced temporary file while no other process can modify or unlink it.
-        HANDLE h = CreateFileW(to_native_long_path(tmp).c_str(),
+        HANDLE h = CreateFileW(tmp_w.c_str(),
                                GENERIC_WRITE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | DELETE,
                                FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (h == INVALID_HANDLE_VALUE) {
@@ -575,8 +587,16 @@ Status OutputFile::commit(bool overwrite, bool durable) {
             const std::size_t name_bytes = dst.size() * sizeof(wchar_t);
             const std::size_t info_bytes =
                 offsetof(FILE_RENAME_INFO, FileName) + name_bytes + sizeof(wchar_t);
-            std::vector<std::uint8_t> buf(info_bytes, 0);
-            auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buf.data());
+            alignas(FILE_RENAME_INFO) std::uint8_t stack_buf[1024];
+            std::vector<std::uint8_t> heap_buf;
+            std::uint8_t* raw = stack_buf;
+            if (info_bytes > sizeof(stack_buf)) {
+                heap_buf.resize(info_bytes, 0);
+                raw = heap_buf.data();
+            } else {
+                std::memset(stack_buf, 0, info_bytes);
+            }
+            auto* info = reinterpret_cast<FILE_RENAME_INFO*>(raw);
             info->ReplaceIfExists = overwrite ? TRUE : FALSE;
             info->RootDirectory = nullptr;
             info->FileNameLength = static_cast<DWORD>(name_bytes);
@@ -716,8 +736,16 @@ Status OutputFile::commit_with_metadata(bool overwrite, bool durable, const arch
             const std::size_t name_bytes = dst.size() * sizeof(wchar_t);
             const std::size_t info_bytes =
                 offsetof(FILE_RENAME_INFO, FileName) + name_bytes + sizeof(wchar_t);
-            std::vector<std::uint8_t> buf(info_bytes, 0);
-            auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buf.data());
+            alignas(FILE_RENAME_INFO) std::uint8_t stack_buf[1024];
+            std::vector<std::uint8_t> heap_buf;
+            std::uint8_t* raw = stack_buf;
+            if (info_bytes > sizeof(stack_buf)) {
+                heap_buf.resize(info_bytes, 0);
+                raw = heap_buf.data();
+            } else {
+                std::memset(stack_buf, 0, info_bytes);
+            }
+            auto* info = reinterpret_cast<FILE_RENAME_INFO*>(raw);
             info->ReplaceIfExists = overwrite ? TRUE : FALSE;
             info->RootDirectory = nullptr;
             info->FileNameLength = static_cast<DWORD>(name_bytes);
