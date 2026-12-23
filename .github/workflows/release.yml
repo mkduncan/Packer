@@ -125,10 +125,15 @@ jobs:
             exit 1
           fi
           if [ "$DRY_RUN" != "1" ] || [ -z "$TEST_COMMIT" ]; then
-            today_utc="$(date -u +%Y-%m-%d)"
-            if [ "$changelog_date" != "$today_utc" ]; then
-              echo "Release gate failed: CHANGELOG.md date for [${cmake_ver}] (${changelog_date}) does not match UTC publication date (${today_utc})" >&2
-              exit 1
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              tag_epoch="$(git for-each-ref --format='%(creatordate:unix)' "${GITHUB_REF}")"
+              if [ -z "$tag_epoch" ]; then
+                echo "Release gate failed: could not read tag creation timestamp for ${GITHUB_REF}" >&2
+                exit 1
+              fi
+              python3 scripts/check-release-gate.py --check-changelog-date --changelog-date "$changelog_date" --tag-epoch "$tag_epoch"
+            else
+              python3 scripts/check-release-gate.py --check-changelog-date --changelog-date "$changelog_date"
             fi
           fi
 

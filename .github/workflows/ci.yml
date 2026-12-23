@@ -93,6 +93,11 @@ jobs:
         run: |
           python scripts/check-container-memcap.py --self-test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test previous-release backward extraction checker
+        shell: pwsh
+        run: |
+          python scripts/check-prev-release-compat.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows:
     needs: format
@@ -331,6 +336,29 @@ jobs:
             --image alpine:3.21 \
             --memory-mib 256 \
             --repeats 1
+
+  linux-prev-release-compat:
+    needs: linux-musl-static
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packer-linux-x64-static-ci
+          path: stage-pkg
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/prev-release
+          key: prev-release-v0.2.5-5d0710da
+      - name: Verify released v0.2.5 extracts archives created by current Packer
+        run: |
+          set -euo pipefail
+          pkg="$(find stage-pkg -name 'packer-*-linux-x64-static.tar.gz' -print -quit)"
+          test -n "$pkg"
+          python3 scripts/check-prev-release-compat.py \
+            --package "$pkg" \
+            --prev-cache .deps/prev-release/packer-0.2.5-linux-x64-static.tar.gz
 
   linux-asan-ubsan:
     needs: format
