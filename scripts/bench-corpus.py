@@ -300,6 +300,12 @@ def build_sources(out: Path, archives: dict[str, Path], sevenzip: str | None) ->
             extract_tar_regular(arch, dst)
 
 
+def build_two_releases(out: Path, archives: dict[str, Path], archive_keys: list[str]) -> None:
+    out.mkdir(parents=True)
+    for idx, key in enumerate(archive_keys, 1):
+        extract_tar_regular(archives[key], out / f"v{idx}")
+
+
 def build_binaries(out: Path, archives: dict[str, Path]) -> None:
     out.mkdir(parents=True)
     extract_tar_leaves(archives["packer-0.2.4-linux-x64"], out, {"packer", "packer-gui"})
@@ -487,7 +493,7 @@ def self_test(manifest_path: Path) -> int:
     archives = manifest.get("archives", {})
     corpora = manifest.get("corpora", {})
 
-    for cname in EXPECTED_CORPORA:
+    for cname in list(EXPECTED_CORPORA) + [k for k in corpora if k not in EXPECTED_CORPORA]:
         if cname not in corpora:
             print(f"SELF-TEST FAIL: missing corpus '{cname}' in {manifest_path}", file=sys.stderr)
             return 1
@@ -600,7 +606,7 @@ def main() -> None:
         sys.exit(f"{out} exists; choose a new directory")
     out.mkdir(parents=True)
 
-    selected = a.only or list(corpora_specs.keys())
+    selected = a.only or [k for k, v in corpora_specs.items() if not v.get("optional")]
     for name in selected:
         if name not in corpora_specs:
             sys.exit(f"unknown corpus '{name}'; available: {', '.join(corpora_specs)}")
@@ -620,6 +626,8 @@ def main() -> None:
             build_public_text(data_dir, resolved_archives)
         elif kind == "scripted-sources":
             build_sources(data_dir, resolved_archives, a.sevenzip)
+        elif kind == "scripted-two-releases":
+            build_two_releases(data_dir, resolved_archives, spec["archives"])
         elif kind == "scripted-binaries":
             build_binaries(data_dir, resolved_archives)
         elif kind == "scripted-logs":

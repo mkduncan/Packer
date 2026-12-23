@@ -2260,3 +2260,163 @@ TEST(Engine, DerivedAndBlockPrefetchShareBlocksWithoutDoubleDecodeOrHang) {
         }
     }
 }
+
+TEST(Engine, SolidHardlinkAliasReplacedBetweenScanAndIngestIsNotSilentlyLinked) {
+    TempDir t;
+    std::string payload;
+    for (int i = 0; i < 2048; ++i)
+        payload += std::format("hardlink-body-line-{:04}-0123456789abcdef\n", i);
+    const stdfs::path in = t / "in";
+    put(in / "a.txt", payload);
+    stdfs::create_hard_link(in / "a.txt", in / "b.txt");
+
+    // 1. Unmodified hardlink under solid Balanced succeeds with 1 file and 1 hardlink.
+    {
+        CreateOptions co;
+        co.inputs = {in};
+        co.output = t / "clean.pkra";
+        co.profile = *config::find_builtin("Balanced");
+        co.profile.solid.enabled = true;
+        co.deterministic = true;
+        co.threads = 1;
+        Progress pr;
+        auto cr = create_archive(co, pr);
+        ASSERT_TRUE(cr) << cr.error().message;
+        EXPECT_EQ(cr->files, 1u);
+        EXPECT_EQ(cr->hardlinks, 1u);
+        EXPECT_TRUE(cr->issues.empty());
+        ExtractOptions eo;
+        eo.archive = co.output;
+        eo.destination = t / "out_clean";
+        auto xr = unpack(eo);
+        ASSERT_TRUE(xr && xr->ok());
+        EXPECT_EQ(get(t / "out_clean/in/a.txt"), payload);
+        EXPECT_EQ(get(t / "out_clean/in/b.txt"), payload);
+    }
+
+    auto run_replaced = [&](UnreadablePolicy policy, const stdfs::path& out_archive,
+                            std::string& replaced_name) {
+        bool hook_fired = false;
+        ScopedAfterChunkReadHook guard(
+            [&](const stdfs::path& p, std::uint64_t off, std::size_t /*got*/, int attempt) {
+                if (!hook_fired && attempt == 0 && off == 0 &&
+                    (p.filename() == "a.txt" || p.filename() == "b.txt")) {
+                    hook_fired = true;
+                    replaced_name = (p.filename() == "a.txt") ? "b.txt" : "a.txt";
+                    const stdfs::path victim = in / replaced_name;
+                    std::error_code ec;
+                    stdfs::remove(victim, ec);
+                    ASSERT_FALSE(ec) << ec.message();
+                    put(victim, "replaced-content");
+                }
+            });
+        CreateOptions co;
+        co.inputs = {in};
+        co.output = out_archive;
+        co.profile = *config::find_builtin("Balanced");
+        co.profile.solid.enabled = true;
+        co.deterministic = true;
+        co.threads = 1;
+        co.unreadable = policy;
+        Progress pr;
+        auto res = create_archive(co, pr);
+        EXPECT_TRUE(hook_fired);
+        return res;
+    };
+
+    // 2. Abort policy reports changed_during_read and leaves no archive.
+    {
+        std::string replaced_name;
+        auto cr = run_replaced(UnreadablePolicy::abort, t / "abort.pkra", replaced_name);
+        ASSERT_FALSE(cr);
+        EXPECT_EQ(cr.error().code, ErrorCode::changed_during_read) << cr.error().message;
+        EXPECT_FALSE(stdfs::exists(t / "abort.pkra"));
+    }
+
+    // 3. Skip policy restores hardlink fixture, drops replaced alias with warning, keeps canonical file.
+    {
+        std::error_code ec;
+        stdfs::remove(in / "a.txt", ec);
+        stdfs::remove(in / "b.txt", ec);
+        put(in / "a.txt", payload);
+        stdfs::create_hard_link(in / "a.txt", in / "b.txt");
+        std::string replaced_name;
+        auto cr = run_replaced(UnreadablePolicy::skip, t / "skip.pkra", replaced_name);
+        ASSERT_TRUE(cr) << cr.error().message;
+        EXPECT_EQ(cr->files, 1u);
+        EXPECT_EQ(cr->hardlinks, 0u);
+        ASSERT_EQ(cr->issues.size(), 1u);
+        EXPECT_NE(cr->issues[0].path.find(replaced_name), std::string::npos);
+        const std::string kept_name = (replaced_name == "a.txt") ? "b.txt" : "a.txt";
+        ExtractOptions eo;
+        eo.archive = t / "skip.pkra";
+        eo.destination = t / "out_skip";
+        auto xr = unpack(eo);
+        ASSERT_TRUE(xr && xr->ok());
+        EXPECT_EQ(get(t / "out_skip/in" / kept_name.c_str()), payload);
+        EXPECT_FALSE(stdfs::exists(t / "out_skip/in" / replaced_name.c_str()));
+    }
+}
+
+#if defined(_WIN32)
+TEST(Engine, UnreadableDirectoryAltStreamPreservesDirectoryAndDescendants) {
+    struct HandleGuard {
+        HANDLE h = INVALID_HANDLE_VALUE;
+        ~HandleGuard() {
+            if (h != INVALID_HANDLE_VALUE)
+                CloseHandle(h);
+        }
+    };
+    TempDir t;
+    const stdfs::path sub = t / "in/sub";
+    stdfs::create_directories(sub);
+    put(sub / "child.txt", "preserved-child-payload");
+
+    const std::wstring ads_path = fs::to_native_long_path(sub) + L":lockednote";
+    {
+        HandleGuard hw;
+        hw.h = CreateFileW(ads_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                           nullptr);
+        if (hw.h == INVALID_HANDLE_VALUE)
+            GTEST_SKIP() << "filesystem does not support directory alternate data streams";
+        const std::string ads_body = "directory-ads-payload";
+        DWORD written = 0;
+        ASSERT_TRUE(WriteFile(hw.h, ads_body.data(), static_cast<DWORD>(ads_body.size()), &written, nullptr));
+        ASSERT_EQ(written, ads_body.size());
+    }
+
+    HandleGuard lock;
+    lock.h = CreateFileW(ads_path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                         nullptr);
+    ASSERT_NE(lock.h, INVALID_HANDLE_VALUE);
+
+    CreateOptions co;
+    co.inputs = {t / "in"};
+    co.output = t / "skip.pkra";
+    co.profile = *config::find_builtin("Balanced");
+    co.profile.solid.enabled = true;
+    co.scan.capture_alt_streams = true;
+    co.unreadable = UnreadablePolicy::skip;
+    co.threads = 1;
+    Progress pr;
+    auto cr = create_archive(co, pr);
+    ASSERT_TRUE(cr) << cr.error().message;
+    EXPECT_GE(cr->directories, 2u);
+    EXPECT_EQ(cr->files, 1u);
+    ASSERT_EQ(cr->issues.size(), 1u);
+    EXPECT_NE(cr->issues[0].message.find("lockednote"), std::string::npos);
+
+    ExtractOptions eo;
+    eo.archive = co.output;
+    eo.destination = t / "out";
+    auto xr = unpack(eo);
+    ASSERT_TRUE(xr && xr->ok());
+    EXPECT_EQ(get(t / "out/in/sub/child.txt"), "preserved-child-payload");
+
+    co.unreadable = UnreadablePolicy::abort;
+    co.output = t / "abort.pkra";
+    auto ca = create_archive(co, pr);
+    EXPECT_FALSE(ca);
+    EXPECT_FALSE(stdfs::exists(t / "abort.pkra"));
+}
+#endif
