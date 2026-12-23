@@ -24,12 +24,18 @@ struct RestorePolicy {
 std::vector<std::string> apply_metadata(const std::filesystem::path& p, const archive::Metadata& m,
                                         archive::EntryType type, const RestorePolicy& policy);
 
+#if defined(_WIN32)
+using NativeHandle = void*;
+#else
+using NativeHandle = int;
+#endif
+
 // Attempts to apply regular-file metadata directly to an already-open native
 // handle (Windows HANDLE or POSIX fd) without reopening the path. Returns true
 // when handled completely (with any warnings appended to `diffs`), or false
 // when the caller must fall back to apply_metadata() by path (e.g. security
 // descriptors, special bits, xattrs, or NTFS compression changes).
-bool apply_metadata_to_handle(std::intptr_t native_handle, const std::filesystem::path& p,
+bool apply_metadata_to_handle(NativeHandle native_handle, const std::filesystem::path& p,
                               const archive::Metadata& m, const RestorePolicy& policy,
                               bool parent_uncompressed, std::vector<std::string>& diffs);
 

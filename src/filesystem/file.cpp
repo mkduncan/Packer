@@ -757,8 +757,8 @@ Status OutputFile::commit_with_metadata(bool overwrite, bool durable, const arch
             }
         }
         if (renamed) {
-            const bool applied = apply_metadata_to_handle(reinterpret_cast<std::intptr_t>(h), final_, m,
-                                                          policy, parent_uncompressed, meta_warnings);
+            const bool applied =
+                apply_metadata_to_handle(h, final_, m, policy, parent_uncompressed, meta_warnings);
             close();
             committed_ = true;
             if (!applied)
@@ -774,8 +774,7 @@ Status OutputFile::commit_with_metadata(bool overwrite, bool durable, const arch
 #else
     bool applied = false;
     if (handle_ != kInvalidHandle)
-        applied = apply_metadata_to_handle(static_cast<std::intptr_t>(handle_), final_, m, policy,
-                                           parent_uncompressed, meta_warnings);
+        applied = apply_metadata_to_handle(handle_, final_, m, policy, parent_uncompressed, meta_warnings);
     PACKER_TRY_STATUS(commit(overwrite, durable));
     if (!applied)
         meta_warnings = apply_metadata(final_, m, archive::EntryType::file, policy);

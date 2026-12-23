@@ -212,13 +212,13 @@ bool directory_is_uncompressed(const std::filesystem::path& dir) {
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_COMPRESSED) == 0;
 }
 
-bool apply_metadata_to_handle(std::intptr_t native_handle, const std::filesystem::path& p,
+bool apply_metadata_to_handle(NativeHandle native_handle, const std::filesystem::path& p,
                               const archive::Metadata& m, const RestorePolicy& policy,
                               bool parent_uncompressed, std::vector<std::string>& diffs) {
     const bool security = policy.security && m.security_descriptor && !m.security_descriptor->empty();
     if (security)
         return false;
-    HANDLE h = reinterpret_cast<HANDLE>(native_handle);
+    HANDLE h = native_handle;
     const bool has_ts = policy.timestamps && (m.btime_ns || m.mtime_ns || m.atime_ns);
     const bool has_attrs = policy.attributes && m.win_attributes;
     if (has_attrs) {
@@ -498,12 +498,12 @@ bool directory_is_uncompressed(const std::filesystem::path&) {
     return true;
 }
 
-bool apply_metadata_to_handle(std::intptr_t native_handle, const std::filesystem::path&,
+bool apply_metadata_to_handle(NativeHandle native_handle, const std::filesystem::path&,
                               const archive::Metadata& m, const RestorePolicy& policy, bool,
                               std::vector<std::string>& diffs) {
     if (policy.security || policy.special_bits || !m.xattrs.empty())
         return false;
-    const int fd = static_cast<int>(native_handle);
+    const int fd = native_handle;
     if (policy.attributes) {
         const mode_t mask = current_umask();
         if (m.posix_mode) {
