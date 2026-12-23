@@ -1682,26 +1682,18 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
             std::uint64_t alt_bytes = 0;
         };
         std::vector<FileIngest> ingested(scan.entries.size());
-        for (const std::size_t i : ingest_indices) {
-            read_time();
-            pr.pause_point(stop);
-            (void)check_hard_limit();
-            if (stop.stop_requested()) {
-                w.abandon();
-                return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
-            }
-            fs::ScanEntry& se = scan.entries[i];
+        auto ingest_one_file = [&](std::size_t idx) -> Status {
+            fs::ScanEntry& se = scan.entries[idx];
             const std::string shown = fs::os::display(se.source);
             pr.set_item(shown);
-            FileIngest& fi = ingested[i];
+            FileIngest& fi = ingested[idx];
             fi.tried = true;
-            auto r = read_stream_into(b, shared, similar, x, se.source, paths[i], o.profile, o.deterministic,
-                                      o.profile.optimization.fidelity == config::Fidelity::content, se.stamp,
-                                      &fi.stamp, pr, stop, threads);
-            if (!r) {
-                PACKER_TRY_STATUS(make_item_error(shown, r.error()));
-                continue;
-            }
+            auto r =
+                read_stream_into(b, shared, similar, x, se.source, paths[idx], o.profile, o.deterministic,
+                                 o.profile.optimization.fidelity == config::Fidelity::content, se.stamp,
+                                 &fi.stamp, pr, stop, threads);
+            if (!r)
+                return make_item_error(shown, r.error());
             fi.outcome = *r;
             for (const auto& a : se.alt_streams) {
 #if defined(_WIN32)
@@ -1710,7 +1702,7 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
                 std::filesystem::path ap = se.source;
 #endif
                 auto ar = read_stream_into(b, shared, similar, x, ap,
-                                           paths[i] + ":" + unicode::to_display_utf8(a.name), o.profile,
+                                           paths[idx] + ":" + unicode::to_display_utf8(a.name), o.profile,
                                            o.deterministic, false, std::nullopt, nullptr, pr, stop, threads);
                 if (!ar) {
                     PACKER_TRY_STATUS(
@@ -1724,6 +1716,17 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
                 fi.alt_bytes += ar->size;
             }
             fi.ok = !fi.alt_failed;
+            return {};
+        };
+        for (const std::size_t i : ingest_indices) {
+            read_time();
+            pr.pause_point(stop);
+            (void)check_hard_limit();
+            if (stop.stop_requested()) {
+                w.abandon();
+                return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+            }
+            PACKER_TRY_STATUS(ingest_one_file(i));
         }
 
         for (std::size_t i = 0; i < scan.entries.size(); ++i) {
@@ -1748,9 +1751,32 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
                     continue; // an existing archive being replaced
                 if (const auto canon_opt = hardlink_canon[i]; canon_opt.has_value()) {
                     const std::size_t canon = *canon_opt;
+                    std::optional<std::uint64_t> target;
                     if (ref[canon] != 0) {
+                        target = ref[canon] - 1;
+                    } else if (se.stamp) {
+                        const InodeKey key{se.stamp->volume, se.stamp->file_id_lo, se.stamp->file_id_hi};
+                        if (auto it = link_targets.find(key); it != link_targets.end())
+                            target = it->second;
+                    }
+                    if (target.has_value()) {
+                        auto validate_alias = [&]() -> Result<fs::FileStamp> {
+                            PACKER_TRY_ASSIGN(fs::InputFile f, fs::InputFile::open_source(se.source));
+                            PACKER_TRY_ASSIGN(const fs::FileStamp before, f.stamp());
+                            if (se.stamp && !before.same_identity(*se.stamp))
+                                return make_error(
+                                    ErrorCode::changed_during_read,
+                                    "source file identity changed since scanning (replaced with "
+                                    "another file or link)");
+                            return before;
+                        };
+                        auto vr = validate_alias();
+                        if (!vr) {
+                            PACKER_TRY_STATUS(make_item_error(shown, vr.error()));
+                            continue;
+                        }
                         e.type = EntryType::hardlink;
-                        e.hardlink_target = ref[canon] - 1;
+                        e.hardlink_target = *target;
                         e.size = 0;
                         x.entries.push_back(std::move(e));
                         ref[i] = x.entries.size();
@@ -1759,18 +1785,7 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
                         continue;
                     }
                     // Canonical target was skipped; read this link directly as a fallback.
-                    FileIngest& fi = ingested[i];
-                    auto r = read_stream_into(b, shared, similar, x, se.source, paths[i], o.profile,
-                                              o.deterministic,
-                                              o.profile.optimization.fidelity == config::Fidelity::content,
-                                              se.stamp, &fi.stamp, pr, stop, threads);
-                    if (!r) {
-                        PACKER_TRY_STATUS(make_item_error(shown, r.error()));
-                        continue;
-                    }
-                    fi.tried = true;
-                    fi.ok = true;
-                    fi.outcome = *r;
+                    PACKER_TRY_STATUS(ingest_one_file(i));
                 }
                 FileIngest& fi = ingested[i];
                 if (!fi.ok)
@@ -1811,7 +1826,6 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
                 ++pr.done_items;
                 continue;
             }
-            bool alt_failed = false;
             for (const auto& a : se.alt_streams) {
 #if defined(_WIN32)
                 std::filesystem::path ap = se.source.native() + L":" + unicode::wtf8_to_wide(a.name);
@@ -1825,14 +1839,11 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
                     PACKER_TRY_STATUS(make_item_error(
                         shown, Error{r.error().code, "alternate stream '" + unicode::to_display_utf8(a.name) +
                                                          "': " + r.error().message}));
-                    alt_failed = true;
                     break;
                 }
                 e.meta.alt_streams.push_back({a.name, r->size, r->stream, r->digest});
                 rep.input_bytes += r->size;
             }
-            if (alt_failed)
-                continue;
             if (e.type == EntryType::directory)
                 ++rep.directories;
             if (e.type == EntryType::symlink)
