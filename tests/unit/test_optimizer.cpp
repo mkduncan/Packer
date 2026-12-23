@@ -1016,7 +1016,7 @@ TEST(Optimizer, ParallelContendersAndLargeBlockSchedulingStayDeterministic) {
 }
 
 TEST(Optimizer, LaneFileOrderingIsTotalAndDeterministic) {
-    // Single tree: grouped by lowercased extension, then trimmed path, then full path.
+    // Single tree: preserves natural trimmed-path order (module/directory locality).
     {
         const std::vector<std::string> paths = {
             "repo/src/z.CPP", "repo/include/a.h", "repo/src/a.cpp",
@@ -1025,17 +1025,15 @@ TEST(Optimizer, LaneFileOrderingIsTotalAndDeterministic) {
         const std::vector<std::uint64_t> sizes(paths.size(), 100);
         const auto order = order_lane_entries(paths, sizes);
         ASSERT_EQ(order.size(), paths.size());
-        // No extension ("", sorted by trimmed path): ".gitignore", "README", "src/."
         EXPECT_EQ(paths[order[0]], "repo/.gitignore");
         EXPECT_EQ(paths[order[1]], "repo/README");
-        EXPECT_EQ(paths[order[2]], "repo/src/.");
-        // "cpp": "src/a.cpp" before "src/z.CPP"
-        EXPECT_EQ(paths[order[3]], "repo/src/a.cpp");
-        EXPECT_EQ(paths[order[4]], "repo/src/z.CPP");
-        // "h": "include/a.h"
-        EXPECT_EQ(paths[order[5]], "repo/include/a.h");
+        EXPECT_EQ(paths[order[2]], "repo/include/a.h");
+        EXPECT_EQ(paths[order[3]], "repo/src/.");
+        EXPECT_EQ(paths[order[4]], "repo/src/a.cpp");
+        EXPECT_EQ(paths[order[5]], "repo/src/z.CPP");
     }
-    // Parallel multi-release trees at depth 1 and nested depth 2 pair matching sub-paths adjacently.
+    // Parallel multi-release trees at depth 1 and nested depth 2 pair matching sub-paths adjacently
+    // in directory order.
     for (const std::string pfx : {"", "releases/"}) {
         const std::vector<std::string> paths = {
             pfx + "v1/src/alpha.c", pfx + "v1/src/beta.c", pfx + "v1/include/api.h",
@@ -1044,12 +1042,12 @@ TEST(Optimizer, LaneFileOrderingIsTotalAndDeterministic) {
         const std::vector<std::uint64_t> sizes(paths.size(), 1000);
         const auto order = order_lane_entries(paths, sizes);
         ASSERT_EQ(order.size(), 6u);
-        EXPECT_EQ(paths[order[0]], pfx + "v1/src/alpha.c");
-        EXPECT_EQ(paths[order[1]], pfx + "v2/src/alpha.c");
-        EXPECT_EQ(paths[order[2]], pfx + "v1/src/beta.c");
-        EXPECT_EQ(paths[order[3]], pfx + "v2/src/beta.c");
-        EXPECT_EQ(paths[order[4]], pfx + "v1/include/api.h");
-        EXPECT_EQ(paths[order[5]], pfx + "v2/include/api.h");
+        EXPECT_EQ(paths[order[0]], pfx + "v1/include/api.h");
+        EXPECT_EQ(paths[order[1]], pfx + "v2/include/api.h");
+        EXPECT_EQ(paths[order[2]], pfx + "v1/src/alpha.c");
+        EXPECT_EQ(paths[order[3]], pfx + "v2/src/alpha.c");
+        EXPECT_EQ(paths[order[4]], pfx + "v1/src/beta.c");
+        EXPECT_EQ(paths[order[5]], pfx + "v2/src/beta.c");
     }
     // Flat parallel multi-release roots: v1/a.c, v2/a.c pair together.
     {

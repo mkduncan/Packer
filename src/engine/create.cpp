@@ -76,26 +76,11 @@ std::vector<std::size_t> order_lane_entries(std::span<const std::string> paths,
         prefix += comp.size();
     }
 
-    auto extract_ext = [](std::string_view path) -> std::string {
-        const std::size_t slash = path.rfind('/');
-        const std::string_view base = slash == std::string_view::npos ? path : path.substr(slash + 1);
-        const std::size_t dot = base.rfind('.');
-        if (dot == std::string_view::npos || dot == 0 || dot + 1 >= base.size())
-            return {};
-        std::string ext(base.substr(dot + 1));
-        for (char& ch : ext)
-            if (ch >= 'A' && ch <= 'Z')
-                ch = static_cast<char>(ch - 'A' + 'a');
-        return ext;
-    };
-
-    std::vector<std::string> exts(n);
     std::vector<std::string_view> trimmed(n), tops(n), subs(n);
     std::unordered_map<std::string_view, std::pair<std::string_view, bool>> sub_tops;
     sub_tops.reserve(n);
     std::uint64_t total_bytes = 0;
     for (std::size_t i = 0; i < n; ++i) {
-        exts[i] = extract_ext(paths[i]);
         trimmed[i] = std::string_view(paths[i]).substr(prefix);
         const std::size_t slash = trimmed[i].find('/');
         if (slash != std::string_view::npos) {
@@ -128,7 +113,7 @@ std::vector<std::size_t> order_lane_entries(std::span<const std::string> paths,
     std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
         const std::string_view ka = parallel_trees ? subs[a] : trimmed[a];
         const std::string_view kb = parallel_trees ? subs[b] : trimmed[b];
-        return std::tie(exts[a], ka, paths[a], a) < std::tie(exts[b], kb, paths[b], b);
+        return std::tie(ka, paths[a], a) < std::tie(kb, paths[b], b);
     });
     return order;
 }
@@ -1663,8 +1648,8 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
             if (e.type == EntryType::file) {
                 if (same_path(se.source, out_abs))
                     continue; // an existing archive being replaced
-                if (hardlink_canon[i]) {
-                    const std::size_t canon = *hardlink_canon[i];
+                if (const auto canon_opt = hardlink_canon[i]; canon_opt.has_value()) {
+                    const std::size_t canon = *canon_opt;
                     if (ref[canon] != 0) {
                         e.type = EntryType::hardlink;
                         e.hardlink_target = ref[canon] - 1;
