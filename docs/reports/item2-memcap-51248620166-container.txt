@@ -1,0 +1,46 @@
+=== container-256m-20 ===
+--- HEAD ---
+[container-memcap] run 1/20 (256 MiB): PASS - create rc=0, size=14660746, verify rc=0
+[container-memcap] run 2/20 (256 MiB): PASS - create rc=0, size=14660744, verify rc=0
+[container-memcap] run 3/20 (256 MiB): PASS - create rc=0, size=14660742, verify rc=0
+[container-memcap] run 4/20 (256 MiB): PASS - create rc=0, size=14660750, verify rc=0
+[container-memcap] run 5/20 (256 MiB): PASS - create rc=0, size=14660746, verify rc=0
+[container-memcap] run 6/20 (256 MiB): PASS - create rc=0, size=14660746, verify rc=0
+[container-memcap] run 7/20 (256 MiB): PASS - create rc=0, size=14660746, verify rc=0
+[container-memcap] run 8/20 (256 MiB): PASS - create rc=0, size=14660746, verify rc=0
+[container-memcap] run 9/20 (256 MiB): PASS - create rc=0, size=14660748, verify rc=0
+[container-memcap] run 10/20 (256 MiB): PASS - create rc=0, size=14660746, verify rc=0
+[container-memcap] run 11/20 (256 MiB): PASS - create rc=0, size=14660744, verify rc=0
+[container-memcap] run 12/20 (256 MiB): PASS - create rc=0, size=14660744, verify rc=0
+[container-memcap] run 13/20 (256 MiB): PASS - create rc=0, size=14660746, verify rc=0
+[container-memcap] run 14/20 (256 MiB): PASS - create rc=0, size=14660748, verify rc=0
+[container-memcap] run 15/20 (256 MiB): PASS - create rc=0, size=14660748, verify rc=0
+[container-memcap] run 16/20 (256 MiB): PASS - create rc=0, size=14660748, verify rc=0
+[container-memcap] run 17/20 (256 MiB): PASS - create rc=0, size=14660746, verify rc=0
+[container-memcap] run 18/20 (256 MiB): PASS - create rc=0, size=14660750, verify rc=0
+[container-memcap] run 19/20 (256 MiB): PASS - create rc=0, size=14660744, verify rc=0
+[container-memcap] run 20/20 (256 MiB): PASS - create rc=0, size=14660744, verify rc=0
+[container-memcap] SUMMARY: 20/20 passed at 256 MiB
+--- V025 ---
+[container-memcap] run 1/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 2/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 3/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 4/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 5/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 6/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 7/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 8/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 9/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 10/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 11/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 12/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 13/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 14/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 15/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 16/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 17/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 18/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 19/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] run 20/20 (256 MiB): FAIL - create exited 137: 
+[container-memcap] SUMMARY: 0/20 passed at 256 MiB
+FINAL: HEAD_RC=0 ([container-memcap] SUMMARY: 20/20 passed at 256 MiB) | V025_RC=1 ([container-memcap] SUMMARY: 0/20 passed at 256 MiB)
