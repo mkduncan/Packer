@@ -101,11 +101,13 @@ Result<CreateReport> create_archive(const CreateOptions& options, Progress& prog
 unsigned effective_threads(const config::Profile& p, unsigned requested) noexcept;
 
 // Deterministic total ordering of regular files before filling solid blocks:
-// preserves directory/module locality by ordering on the parallel relative
-// sub-path when multiple release roots share sub-paths (or trimmed path
-// otherwise), with full path and index tie-breaks.
+// preserves scan.cpp's DFS directory order when trees are not parallel release
+// roots or when combined size fits within two solid blocks; otherwise pairs
+// matching relative sub-paths across release roots in component-wise DFS order,
+// with full path and index tie-breaks.
 std::vector<std::size_t> order_lane_entries(std::span<const std::string> paths,
-                                            std::span<const std::uint64_t> sizes);
+                                            std::span<const std::uint64_t> sizes,
+                                            std::uint64_t solid_block_bytes = 0);
 
 namespace testing {
 // Test-only hook invoked right after reading each chunk in read_stream_into(),

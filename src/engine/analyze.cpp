@@ -529,7 +529,9 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
             }
         }
         if (file_idxs.size() >= 2) {
-            const auto perm = order_lane_entries(file_paths, file_sizes);
+            const std::uint64_t solid_bytes =
+                p.solid.enabled ? static_cast<std::uint64_t>(p.solid.block_mib) * (1024ull * 1024ull) : 0ull;
+            const auto perm = order_lane_entries(file_paths, file_sizes, solid_bytes);
             std::vector<std::size_t> ordered;
             ordered.reserve(file_idxs.size());
             for (const std::size_t k : perm)

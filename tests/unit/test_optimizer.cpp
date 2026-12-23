@@ -1016,7 +1016,7 @@ TEST(Optimizer, ParallelContendersAndLargeBlockSchedulingStayDeterministic) {
 }
 
 TEST(Optimizer, LaneFileOrderingIsTotalAndDeterministic) {
-    // Single tree: preserves natural trimmed-path order (module/directory locality).
+    // Non-parallel single tree: returns identity order so scan.cpp's DFS directory order is untouched.
     {
         const std::vector<std::string> paths = {
             "repo/src/z.CPP", "repo/include/a.h", "repo/src/a.cpp",
@@ -1024,45 +1024,42 @@ TEST(Optimizer, LaneFileOrderingIsTotalAndDeterministic) {
         };
         const std::vector<std::uint64_t> sizes(paths.size(), 100);
         const auto order = order_lane_entries(paths, sizes);
-        ASSERT_EQ(order.size(), paths.size());
-        EXPECT_EQ(paths[order[0]], "repo/.gitignore");
-        EXPECT_EQ(paths[order[1]], "repo/README");
-        EXPECT_EQ(paths[order[2]], "repo/include/a.h");
-        EXPECT_EQ(paths[order[3]], "repo/src/.");
-        EXPECT_EQ(paths[order[4]], "repo/src/a.cpp");
-        EXPECT_EQ(paths[order[5]], "repo/src/z.CPP");
+        EXPECT_EQ(order, (std::vector<std::size_t>{0, 1, 2, 3, 4, 5}));
+    }
+    // Parallel trees whose total size fits within 2 * solid_block_bytes keep identity (DFS) order.
+    {
+        const std::vector<std::string> paths = {"v1/b.c", "v1/a.c", "v2/b.c", "v2/a.c"};
+        const std::vector<std::uint64_t> sizes = {500, 500, 500, 500}; // 2000 B total
+        EXPECT_EQ(order_lane_entries(paths, sizes, 1000), (std::vector<std::size_t>{0, 1, 2, 3}));
+        EXPECT_EQ(order_lane_entries(paths, sizes, 1500), (std::vector<std::size_t>{0, 1, 2, 3}));
+        // Exceeding 2 * solid_block_bytes enables pairing.
+        const auto paired = order_lane_entries(paths, sizes, 999);
+        ASSERT_EQ(paired.size(), 4u);
+        EXPECT_EQ(paths[paired[0]], "v1/a.c");
+        EXPECT_EQ(paths[paired[1]], "v2/a.c");
+        EXPECT_EQ(paths[paired[2]], "v1/b.c");
+        EXPECT_EQ(paths[paired[3]], "v2/b.c");
     }
     // Parallel multi-release trees at depth 1 and nested depth 2 pair matching sub-paths adjacently
-    // in directory order.
+    // in component-wise DFS order (so "a/x" sorts before "a-b/y", matching scan.cpp).
     for (const std::string pfx : {"", "releases/"}) {
         const std::vector<std::string> paths = {
-            pfx + "v1/src/alpha.c", pfx + "v1/src/beta.c", pfx + "v1/include/api.h",
-            pfx + "v2/src/alpha.c", pfx + "v2/src/beta.c", pfx + "v2/include/api.h",
+            pfx + "v1/a-b/y.c", pfx + "v1/a/x.c", pfx + "v1/include/api.h",
+            pfx + "v2/a-b/y.c", pfx + "v2/a/x.c", pfx + "v2/include/api.h",
         };
         const std::vector<std::uint64_t> sizes(paths.size(), 1000);
         const auto order = order_lane_entries(paths, sizes);
         ASSERT_EQ(order.size(), 6u);
-        EXPECT_EQ(paths[order[0]], pfx + "v1/include/api.h");
-        EXPECT_EQ(paths[order[1]], pfx + "v2/include/api.h");
-        EXPECT_EQ(paths[order[2]], pfx + "v1/src/alpha.c");
-        EXPECT_EQ(paths[order[3]], pfx + "v2/src/alpha.c");
-        EXPECT_EQ(paths[order[4]], pfx + "v1/src/beta.c");
-        EXPECT_EQ(paths[order[5]], pfx + "v2/src/beta.c");
-    }
-    // Flat parallel multi-release roots: v1/a.c, v2/a.c pair together.
-    {
-        const std::vector<std::string> paths = {"v1/b.c", "v1/a.c", "v2/b.c", "v2/a.c"};
-        const std::vector<std::uint64_t> sizes(paths.size(), 500);
-        const auto order = order_lane_entries(paths, sizes);
-        ASSERT_EQ(order.size(), 4u);
-        EXPECT_EQ(paths[order[0]], "v1/a.c");
-        EXPECT_EQ(paths[order[1]], "v2/a.c");
-        EXPECT_EQ(paths[order[2]], "v1/b.c");
-        EXPECT_EQ(paths[order[3]], "v2/b.c");
+        EXPECT_EQ(paths[order[0]], pfx + "v1/a/x.c");
+        EXPECT_EQ(paths[order[1]], pfx + "v2/a/x.c");
+        EXPECT_EQ(paths[order[2]], pfx + "v1/a-b/y.c");
+        EXPECT_EQ(paths[order[3]], pfx + "v2/a-b/y.c");
+        EXPECT_EQ(paths[order[4]], pfx + "v1/include/api.h");
+        EXPECT_EQ(paths[order[5]], pfx + "v2/include/api.h");
     }
     // Exact tie-break on identical strings keeps a deterministic permutation of 0..N-1.
     {
-        const std::vector<std::string> paths = {"a/x.txt", "a/x.txt", "a/x.txt"};
+        const std::vector<std::string> paths = {"v1/x.txt", "v1/x.txt", "v2/x.txt"};
         const std::vector<std::uint64_t> sizes = {10, 20, 30};
         const auto order = order_lane_entries(paths, sizes);
         EXPECT_EQ(order, (std::vector<std::size_t>{0, 1, 2}));

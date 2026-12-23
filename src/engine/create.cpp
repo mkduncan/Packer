@@ -47,8 +47,37 @@ unsigned effective_threads(const config::Profile& p, unsigned requested) noexcep
     return std::min(n, 256u);
 }
 
+namespace {
+
+int compare_path_dfs(std::string_view a, std::string_view b) noexcept {
+    std::size_t ia = 0;
+    std::size_t ib = 0;
+    while (ia < a.size() && ib < b.size()) {
+        const std::size_t sa = a.find('/', ia);
+        const std::size_t sb = b.find('/', ib);
+        const std::string_view ca = sa == std::string_view::npos ? a.substr(ia) : a.substr(ia, sa - ia);
+        const std::string_view cb = sb == std::string_view::npos ? b.substr(ib) : b.substr(ib, sb - ib);
+        if (const int c = ca.compare(cb); c != 0)
+            return c < 0 ? -1 : 1;
+        const bool a_has = sa != std::string_view::npos;
+        const bool b_has = sb != std::string_view::npos;
+        if (!a_has && !b_has)
+            return 0;
+        if (a_has != b_has)
+            return a_has ? 1 : -1;
+        ia = sa + 1;
+        ib = sb + 1;
+    }
+    if (ia == a.size() && ib == b.size())
+        return 0;
+    return ia == a.size() ? -1 : 1;
+}
+
+} // namespace
+
 std::vector<std::size_t> order_lane_entries(std::span<const std::string> paths,
-                                            std::span<const std::uint64_t> sizes) {
+                                            std::span<const std::uint64_t> sizes,
+                                            std::uint64_t solid_block_bytes) {
     const std::size_t n = paths.size();
     std::vector<std::size_t> order(n);
     for (std::size_t i = 0; i < n; ++i)
@@ -109,11 +138,17 @@ std::vector<std::size_t> order_lane_entries(std::span<const std::string> paths,
     }
     const bool parallel_trees = shared_files >= 2 && (shared_files * 10 >= n ||
                                                       (total_bytes > 0 && shared_bytes * 10 >= total_bytes));
+    if (!parallel_trees)
+        return order;
+    if (solid_block_bytes > 0 &&
+        (total_bytes <= solid_block_bytes || (total_bytes - solid_block_bytes) <= solid_block_bytes))
+        return order;
 
     std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-        const std::string_view ka = parallel_trees ? subs[a] : trimmed[a];
-        const std::string_view kb = parallel_trees ? subs[b] : trimmed[b];
-        return std::tie(ka, paths[a], a) < std::tie(kb, paths[b], b);
+        const int cmp = compare_path_dfs(subs[a], subs[b]);
+        if (cmp != 0)
+            return cmp < 0;
+        return std::tie(paths[a], a) < std::tie(paths[b], b);
     });
     return order;
 }
@@ -1566,7 +1601,11 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
                 file_paths.push_back(paths[idx]);
                 file_sizes.push_back(scan.entries[idx].entry.size);
             }
-            const auto perm = order_lane_entries(file_paths, file_sizes);
+            const std::uint64_t solid_bytes =
+                o.profile.solid.enabled
+                    ? static_cast<std::uint64_t>(o.profile.solid.block_mib) * (1024ull * 1024ull)
+                    : 0ull;
+            const auto perm = order_lane_entries(file_paths, file_sizes, solid_bytes);
             std::vector<std::size_t> ordered;
             ordered.reserve(ingest_indices.size());
             for (const std::size_t p : perm)
