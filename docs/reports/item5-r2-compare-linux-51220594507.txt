@@ -1,0 +1,41 @@
+== docs-office: 14 files, 18,274,218 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Maximum                               13,686,241  74.89%  c   74.26s  x   0.18s  bit-exact
+   packer          Maximum                               13,686,391  74.89%  c   65.75s  x   0.18s  bit-exact
+== sources: 2317 files, 33,283,514 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Maximum                                6,273,988  18.85%  c   85.85s  x   0.67s  bit-exact
+   packer          Maximum                                6,274,418  18.85%  c   76.22s  x   0.67s  bit-exact
+== public-text: 11 files, 2,928,371 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Maximum                                  706,149  24.11%  c    2.94s  x   0.20s  bit-exact
+   packer          Maximum                                  706,149  24.11%  c    2.95s  x   0.20s  bit-exact
+== mixed: 16 files, 22,535,126 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Maximum                                7,785,998  34.55%  c   27.89s  x   0.93s  bit-exact
+   packer          Maximum                                7,786,080  34.55%  c   26.40s  x   0.93s  bit-exact
+
+#### Interleaved speed ratios (baseline / current, median wall time; >1.0x = faster)
+
+| Corpus | Profile | Baseline bytes | Current bytes | Size delta | Identical | Create speedup | Extract speedup | Bit-exact |
+|---|---|---:|---:|---:|---|---:|---:|---|
+| docs-office | Maximum | 13,686,241 | 13,686,391 | +0.001% | NO | 1.13x | 0.99x | yes |
+| mixed | Maximum | 7,785,998 | 7,786,080 | +0.001% | NO | 1.06x | 1.00x | yes |
+| public-text | Maximum | 706,149 | 706,149 | +0.000% | yes | 1.00x | 1.00x | yes |
+| sources | Maximum | 6,273,988 | 6,274,418 | +0.007% | NO | 1.13x | 1.00x | yes |
