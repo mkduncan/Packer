@@ -505,8 +505,14 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ needs.verify-version.outputs.version }}"
-          python scripts/smoke-package.py --archive "dist/packer-$ver-windows-x64.zip" --version "$ver" --expect-gui --timeout 60 --work "$env:RUNNER_TEMP/pkg-smoke-win"
+          python scripts/smoke-package.py --archive "dist/packer-$ver-windows-x64.zip" --version "$ver" --expect-gui --timeout 120 --work "$env:RUNNER_TEMP/pkg-smoke-win" --screenshot-dir "dist/gui-smoke-windows"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release-gui-smoke-windows
+          retention-days: 14
+          path: dist/gui-smoke-windows/*.png
       - name: Stage standalone notices and SBOM
         shell: pwsh
         run: |
@@ -548,7 +554,7 @@ jobs:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
       - name: Install toolchain and GUI build dependencies
-        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev xvfb x11-utils
+        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev xvfb x11-utils xdotool imagemagick
       - name: Configure, build, and test (linux-gui)
         run: cmake --preset linux-gui -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 && cmake --build --preset linux-gui && ctest --preset linux-gui-full
       - name: Verify static linkage and ELF hardening
@@ -593,8 +599,15 @@ jobs:
             --archive "dist/packer-${ver}-linux-x64.tar.gz" \
             --version "${ver}" \
             --expect-gui \
-            --timeout 60 \
-            --work "${RUNNER_TEMP}/pkg-smoke-linux-gui"
+            --timeout 120 \
+            --work "${RUNNER_TEMP}/pkg-smoke-linux-gui" \
+            --screenshot-dir "dist/gui-smoke-linux"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release-gui-smoke-linux
+          retention-days: 14
+          path: dist/gui-smoke-linux/*.png
       - name: Attest build provenance (Linux GUI)
         if: inputs.dry_run != true
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
