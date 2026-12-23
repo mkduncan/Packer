@@ -1782,9 +1782,9 @@ TEST(Engine, SmallFilePoolDamagedArchiveSkipsExistingWithoutReading) {
     TempDir t;
     for (int i = 0; i < 24; ++i)
         put(t.path() / std::format("in/file{:02}.txt", i),
-            std::format("skip-existing-payload-{:02}-{}", i,
-                        std::string(static_cast<std::size_t>(i * 19 + 128),
-                                    static_cast<char>('a' + (i % 26)))));
+            std::format(
+                "skip-existing-payload-{:02}-{}", i,
+                std::string(static_cast<std::size_t>(i * 19 + 128), static_cast<char>('a' + (i % 26)))));
     CreateOptions co;
     co.inputs = {t / "in"};
     co.output = t / "good.pkra";

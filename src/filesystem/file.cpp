@@ -417,9 +417,9 @@ Result<OutputFile> OutputFile::create_temp_for(const std::filesystem::path& fina
         tmp_w.append(kWideTempMarker);
         // Share read-only (no write, no delete) so our own post-write verifier can
         // read the synced temporary file while no other process can modify or unlink it.
-        HANDLE h = CreateFileW(tmp_w.c_str(),
-                               GENERIC_WRITE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | DELETE,
-                               FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        HANDLE h =
+            CreateFileW(tmp_w.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | DELETE,
+                        FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (h == INVALID_HANDLE_VALUE) {
             if (GetLastError() == ERROR_FILE_EXISTS)
                 continue;

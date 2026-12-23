@@ -53,7 +53,7 @@ using archive::EntryType;
 using Native = std::filesystem::path::string_type;
 constexpr std::size_t kWriteRun = 4u << 20;
 constexpr std::uint64_t kSmallPoolMaxFile = 1u << 20;
-constexpr std::size_t kSmallPoolMinFiles = 8;
+constexpr std::size_t kSmallPoolMinFiles = 20;
 constexpr std::size_t kSmallPoolMaxPending = 512;
 constexpr std::uint64_t kSmallPoolMaxBytes = 32u << 20;
 
@@ -1275,7 +1275,13 @@ Status Job::run() {
         std::shared_ptr<SmallFilePool::Slot> slot;
     };
     std::optional<SmallFilePool> pool;
-    const bool allow_pool = !o_.dry_run && threads > 1 && file_order.size() >= kSmallPoolMinFiles &&
+    std::size_t small_files = 0;
+    for (const std::size_t idx : file_order) {
+        const Entry& e = x_.entries[idx];
+        if (e.size <= kSmallPoolMaxFile && e.meta.sparse_data_ranges.empty() && e.meta.alt_streams.empty())
+            ++small_files;
+    }
+    const bool allow_pool = !o_.dry_run && threads > 1 && small_files >= kSmallPoolMinFiles &&
                             o_.existing != ExistingPolicy::resume &&
                             !g_before_commit_enabled.load(std::memory_order_acquire);
     if (allow_pool) {
@@ -1481,8 +1487,7 @@ Status Job::run() {
         const bool can_pool = pool && e.size <= kSmallPoolMaxFile && e.meta.sparse_data_ranges.empty() &&
                               e.meta.alt_streams.empty() && parent_ready(e);
         if (can_pool) {
-            const bool parent_fresh =
-                e.parent != 0 && dir_fresh[static_cast<std::size_t>(e.parent - 1)] != 0;
+            const bool parent_fresh = e.parent != 0 && dir_fresh[static_cast<std::size_t>(e.parent - 1)] != 0;
             // Match single-thread do_file(): under skip/fail or an existing
             // directory, handle it before reading the stream so a damaged block
             // does not turn a skipped item into a failure.
