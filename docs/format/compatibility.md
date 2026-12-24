@@ -15,6 +15,7 @@ identifiers and versions in [methods.md](methods.md).
 | 0.2.3 | 1.1 (unchanged) | 1.0, 1.1 | no archive format or method changes; bounds encoder working-set concurrency within `resources.max_memory_mib`, adds periodic 64 MiB temporary-file flushes, and completes full cross-platform conformance verification (all 166 reference archives unchanged and bit-exact) |
 | 0.2.4 | 1.1 (unchanged) | 1.0, 1.1 | no archive format or method changes; immediate Ctrl+C/SIGINT response on Linux and macOS, tight-memory dictionary OOM crash fix and clean exit code 5 propagation, earlier mid-read changing-file and pre-commit cancellation checks, deterministic regression tests, and gating `clang-tidy` on Linux and Windows (all 166 reference archives unchanged and bit-exact) |
 | 0.2.5 | 1.1 (unchanged) | 1.0, 1.1 | no archive format or method changes; restores D-0047 out-of-memory warning/fallback policy across optional candidates, user-chosen codecs (incl. Zopfli OOM recovery), and exact exit code 5 on required allocations; adds packaged CLI/GUI release smoke tests and reproducible pinned CI benchmark tables (all 166 reference archives unchanged and bit-exact) |
+| 0.3.0 | 1.1 (unchanged) | 1.0, 1.1 | no archive format or method changes; blocks won by a slow decoder may be stored as several smaller blocks, and files of parallel trees may be stored in a different order (D-0093), which 0.2.x reads: CI has the released 0.2.5 list, verify, and extract such archives (all 166 reference archives unchanged and bit-exact) |
 
 An archive records the format version, the writing application
 (`Written by` in `packer inspect`), every method identifier and version its
@@ -29,7 +30,7 @@ Every method that format 1.0 defines is decoded by 0.1.0 and by every later
 1.x release. Method versions are permanent: a changed bitstream gets a new
 version or identifier, never a reinterpretation of an old one.
 
-| Method | Identifier, version | Kind | Decoder in 0.2.x |
+| Method | Identifier, version | Kind | Decoder in 0.3.x |
 |---|---|---|---|
 | store | 0x0000 v1 | codec | built in |
 | zstd | 0x0001 v1 | codec | Zstandard 1.6.0 |

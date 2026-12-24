@@ -26,24 +26,24 @@ Measured at `0.2.0` (`scripts/bench-baselines.py`, 3 interleaved rounds on Intel
 | **`public-text`** *(UTF-8 prose)* | 2,928,371 B | **706,381 B** (24.12%) · 9.6 s / 1.0 s | `brotli -q 11`: 769,539 B (26.28%) · 10.3 s / 0.06 s | **-8.21%** (-9.09% vs. 7-Zip) |
 | **`sources`** *(C/C++/docs/assets)* | 33,283,838 B | **6,319,738 B** (18.99%) · 181.5 s / 9.1 s | `7-Zip -mx=9`: 6,493,651 B (19.51%) · 14.0 s / 8.5 s | **-2.68%** |
 
-In the `0.2.0` laptop 6-corpus comparison above (which excluded `zpaq` and `precomp+7z`), `packer Maximum` was **-0.48% to -16.16%** smaller than those tested external settings while restoring every file bit-exactly. **On the 9 pinned CI corpora below** (`docs/reports/bench-ci.json`, commit `44f8f54`), `packer Maximum` is smaller than `7-Zip -mx=9` on 8 of 9 corpora (`+1.62%` larger on `binaries`, `14,800,839 B` vs `14,565,149 B`) and is the smallest of every tested tool on 2 of 9 corpora (`mixed` `-4.41%`, `wav-cc0` `-10.44%`), while `zpaq -m5` produces smaller archives on the text corpora (`enwik8`, `logs`, `public-text`, `silesia`, `sources`) and `precomp+7z` is smaller on `binaries` (`+2.26%`) and `docs-office` (`+44.40%`). The trade-off in the `0.2.0` laptop measurements is compression and extraction speed: `7-Zip -mx=9` creates archives 2.9–12.9× faster on `binaries`, `mixed`, and `sources` and extracts `silesia` 4.3× faster. On `silesia` (`0.2.0` laptop), `packer Maximum` and `7-Zip -mx=9` have comparable creation times within run-to-run variance (119.4 ± 6.2 s vs. 126.5 ± 39.8 s) with lower peak creation memory for Packer (1,840 MiB vs. 2,088 MiB), while on `logs` `packer Maximum` had a lower 3-run mean than `7-Zip -mx=9` (26.2 ± 3.8 s vs. 36.4 ± 3.5 s, ~1.96 SD).
+In the `0.2.0` laptop 6-corpus comparison above (which excluded `zpaq` and `precomp+7z`), `packer Maximum` was **-0.48% to -16.16%** smaller than those tested external settings while restoring every file bit-exactly. **On the 9 pinned CI corpora below** (`docs/reports/bench-ci.json`, commit `08f454e`), `packer Maximum` is smaller than `7-Zip -mx=9` on 8 of 9 corpora (by `0.39%` on `docs-office`, `13,686,391 B` vs `13,739,709 B`; `+1.62%` larger on `binaries`, `14,801,225 B` vs `14,565,149 B`) and is the smallest of every tested tool on 2 of 9 corpora (`mixed` `-4.40%`, `wav-cc0` `-10.44%`), while `zpaq -m5` produces smaller archives on the text corpora (`enwik8`, `logs`, `public-text`, `silesia`, `sources`) and `precomp+7z` is smaller on `binaries` (`+2.27%`) and `docs-office` (`+44.40%`). The trade-off in the `0.2.0` laptop measurements is compression and extraction speed: `7-Zip -mx=9` creates archives 2.9–12.9× faster on `binaries`, `mixed`, and `sources` and extracts `silesia` 4.3× faster. On `silesia` (`0.2.0` laptop), `packer Maximum` and `7-Zip -mx=9` have comparable creation times within run-to-run variance (119.4 ± 6.2 s vs. 126.5 ± 39.8 s) with lower peak creation memory for Packer (1,840 MiB vs. 2,088 MiB), while on `logs` `packer Maximum` had a lower 3-run mean than `7-Zip -mx=9` (26.2 ± 3.8 s vs. 36.4 ± 3.5 s, ~1.96 SD).
 
 <!-- BENCH-CI-START -->
 ### Reproducible CI Size & Deflate-Reconstruction Tables
 
-Generated from committed CI benchmark results (`docs/reports/bench-ci.json`, commit `44f8f54`, produced by `.github/workflows/bench.yml` on `ubuntu-24.04`, `--deterministic --no-verify --no-security`; every extracted file verified by SHA-256). No absolute wall-clock times from hosted runners are quoted here.
+Generated from committed CI benchmark results (`docs/reports/bench-ci.json`, commit `08f454e`, produced by `.github/workflows/bench.yml` on `ubuntu-24.04`, `--deterministic --no-verify --no-security`; every extracted file verified by SHA-256). No absolute wall-clock times from hosted runners are quoted here.
 
 | Corpus | Files | Raw Size | `packer Maximum` | Best External Baseline | Size vs. Best | `deflate-rebuild` Share |
 |---|---:|---:|---:|---:|---:|---:|
-| **`binaries`** | 4 | 78,922,688 B | **14,800,839 B** (18.75%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 14,473,329 B (18.34%) | **+2.26%** | n/a |
-| **`docs-office`** | 14 | 18,274,218 B | **13,686,241 B** (74.89%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 9,477,921 B (51.86%) | **+44.40%** | 37.5% |
-| **`enwik8`** | 1 | 100,000,000 B | **21,629,832 B** (21.63%) | `zpaq` (zpaq -m5): 19,625,098 B (19.63%) | **+10.22%** | n/a |
-| **`logs`** | 4 | 33,554,674 B | **4,599,143 B** (13.71%) | `zpaq` (zpaq -m5): 4,182,760 B (12.47%) | **+9.95%** | n/a |
-| **`mixed`** | 16 | 22,535,126 B | **7,786,002 B** (34.55%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 8,144,839 B (36.14%) | **-4.41%** | 99.4% |
+| **`binaries`** | 4 | 78,922,688 B | **14,801,225 B** (18.75%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 14,473,329 B (18.34%) | **+2.27%** | n/a |
+| **`docs-office`** | 14 | 18,274,218 B | **13,686,391 B** (74.89%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 9,477,921 B (51.86%) | **+44.40%** | 37.5% |
+| **`enwik8`** | 1 | 100,000,000 B | **21,630,324 B** (21.63%) | `zpaq` (zpaq -m5): 19,625,098 B (19.63%) | **+10.22%** | n/a |
+| **`logs`** | 4 | 33,554,674 B | **4,599,443 B** (13.71%) | `zpaq` (zpaq -m5): 4,182,760 B (12.47%) | **+9.96%** | n/a |
+| **`mixed`** | 16 | 22,535,126 B | **7,786,080 B** (34.55%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 8,144,839 B (36.14%) | **-4.40%** | 99.4% |
 | **`public-text`** | 11 | 2,928,371 B | **706,149 B** (24.11%) | `zpaq` (zpaq -m5): 668,302 B (22.82%) | **+5.66%** | 0.0% |
-| **`silesia`** | 12 | 211,938,580 B | **44,929,812 B** (21.20%) | `zpaq` (zpaq -m5): 40,070,701 B (18.91%) | **+12.13%** | 92.2% |
-| **`sources`** | 2,317 | 33,283,514 B | **6,273,992 B** (18.85%) | `zpaq` (zpaq -m5): 5,533,890 B (16.63%) | **+13.37%** | 69.6% |
-| **`wav-cc0`** | 11 | 32,482,096 B | **16,737,954 B** (51.53%) | `zpaq` (zpaq -m5): 18,688,276 B (57.53%) | **-10.44%** | n/a |
+| **`silesia`** | 12 | 211,938,580 B | **44,614,687 B** (21.05%) | `zpaq` (zpaq -m5): 40,070,701 B (18.91%) | **+11.34%** | 92.2% |
+| **`sources`** | 2,317 | 33,283,514 B | **6,274,418 B** (18.85%) | `zpaq` (zpaq -m5): 5,533,890 B (16.63%) | **+13.38%** | 69.6% |
+| **`wav-cc0`** | 11 | 32,482,096 B | **16,738,034 B** (51.53%) | `zpaq` (zpaq -m5): 18,688,276 B (57.53%) | **-10.44%** | n/a |
 
 <details><summary>Full per-tool deterministic size table</summary>
 
@@ -56,7 +56,7 @@ Generated from committed CI benchmark results (`docs/reports/bench-ci.json`, com
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 14,473,329 | 18.34% | yes | no streams precompressed |
 | xz | tar \| xz -9 -T4 | 14,487,508 | 18.36% | yes |  |
 | 7-Zip | 7z LZMA2 -mx=9 | 14,565,149 | 18.45% | yes |  |
-| packer | Maximum | 14,800,839 | 18.75% | yes |  |
+| packer | Maximum | 14,801,225 | 18.75% | yes |  |
 | zpaq | tar \| zpaq -m5 | 15,395,181 | 19.51% | yes |  |
 | zstd | tar \| zstd --ultra -22 --long=31 | 15,796,896 | 20.02% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 17,547,410 | 22.23% | yes |  |
@@ -65,7 +65,7 @@ Generated from committed CI benchmark results (`docs/reports/bench-ci.json`, com
 | 7-Zip | 7z PPMd -mx=9 | 24,507,278 | 31.05% | yes |  |
 | packer | Balanced | 26,617,335 | 33.73% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 29,112,010 | 36.89% | yes |  |
-| packer | Fast Extraction | 35,033,607 | 44.39% | yes |  |
+| packer | Fast Extraction | 35,033,603 | 44.39% | yes |  |
 | packer | Quick | 43,929,616 | 55.66% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
@@ -76,7 +76,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 |---|---|---:|---:|---|---|
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 9,477,921 | 51.86% | yes | precompressed |
 | zpaq | tar \| zpaq -m5 | 13,575,261 | 74.29% | yes |  |
-| packer | Maximum | 13,686,241 | 74.89% | yes |  |
+| packer | Maximum | 13,686,391 | 74.89% | yes |  |
 | brotli | tar \| brotli -q 11 -w 24 | 13,689,876 | 74.91% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 13,711,123 | 75.03% | yes |  |
 | 7-Zip | 7z LZMA2 -mx=9 | 13,739,709 | 75.19% | yes |  |
@@ -97,7 +97,7 @@ Deflate reconstruction (`deflate-rebuild`): 3,850,870 / 10,274,594 bytes (37.48%
 |---|---|---:|---:|---|---|
 | zpaq | tar \| zpaq -m5 | 19,625,098 | 19.63% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 20,035,695 | 20.04% | yes |  |
-| packer | Maximum | 21,629,832 | 21.63% | yes |  |
+| packer | Maximum | 21,630,324 | 21.63% | yes |  |
 | bsc | tar \| bsc -b64p | 21,658,024 | 21.66% | yes |  |
 | 7-Zip | 7z PPMd -mx=9 | 23,172,126 | 23.17% | yes |  |
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 24,799,155 | 24.80% | yes | no streams precompressed |
@@ -107,7 +107,7 @@ Deflate reconstruction (`deflate-rebuild`): 3,850,870 / 10,274,594 bytes (37.48%
 | brotli | tar \| brotli -q 11 -w 24 | 25,741,953 | 25.74% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 29,009,365 | 29.01% | yes |  |
 | packer | Balanced | 30,884,511 | 30.88% | yes |  |
-| packer | Fast Extraction | 42,275,735 | 42.28% | yes |  |
+| packer | Fast Extraction | 42,275,739 | 42.28% | yes |  |
 | packer | Quick | 57,268,835 | 57.27% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
@@ -118,7 +118,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 |---|---|---:|---:|---|---|
 | zpaq | tar \| zpaq -m5 | 4,182,760 | 12.47% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 4,228,832 | 12.60% | yes |  |
-| packer | Maximum | 4,599,143 | 13.71% | yes |  |
+| packer | Maximum | 4,599,443 | 13.71% | yes |  |
 | bsc | tar \| bsc -b64p | 4,717,622 | 14.06% | yes |  |
 | 7-Zip | 7z PPMd -mx=9 | 5,002,907 | 14.91% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 5,486,016 | 16.35% | yes |  |
@@ -127,7 +127,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 | zstd | tar \| zstd --ultra -22 --long=31 | 5,928,352 | 17.67% | yes |  |
 | 7-Zip | 7z LZMA2 -mx=9 | 5,934,398 | 17.69% | yes |  |
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 5,934,437 | 17.69% | yes | no streams precompressed |
-| packer | Balanced | 7,129,787 | 21.25% | yes |  |
+| packer | Balanced | 7,129,789 | 21.25% | yes |  |
 | packer | Fast Extraction | 9,997,917 | 29.80% | yes |  |
 | packer | Quick | 13,182,869 | 39.29% | yes |  |
 
@@ -137,7 +137,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 
 | Tool | Setting | Archive bytes | Ratio | Bit-exact | Note |
 |---|---|---:|---:|---|---|
-| packer | Maximum | 7,786,002 | 34.55% | yes |  |
+| packer | Maximum | 7,786,080 | 34.55% | yes |  |
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 8,144,839 | 36.14% | yes | precompressed |
 | kanzi | tar \| kanzi -l 9 | 8,236,579 | 36.55% | yes |  |
 | zpaq | tar \| zpaq -m5 | 8,422,762 | 37.38% | yes |  |
@@ -145,12 +145,12 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 | xz | tar \| xz -9 -T4 | 9,278,628 | 41.17% | yes |  |
 | brotli | tar \| brotli -q 11 -w 24 | 9,384,365 | 41.64% | yes |  |
 | zstd | tar \| zstd --ultra -22 --long=31 | 9,749,583 | 43.26% | yes |  |
-| packer | Balanced | 9,891,640 | 43.89% | yes |  |
+| packer | Balanced | 9,891,642 | 43.89% | yes |  |
 | 7-Zip | 7z PPMd -mx=9 | 9,928,920 | 44.06% | yes |  |
 | bsc | tar \| bsc -b64p | 10,551,124 | 46.82% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 10,741,159 | 47.66% | yes |  |
 | packer | Fast Extraction | 12,398,119 | 55.02% | yes |  |
-| packer | Quick | 14,526,265 | 64.46% | yes |  |
+| packer | Quick | 14,526,263 | 64.46% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 3,304,565 / 3,325,669 bytes (99.37%), 105 / 110 streams.
 
@@ -181,7 +181,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 21,104 bytes (0.00%), 0 / 5 stre
 |---|---|---:|---:|---|---|
 | zpaq | tar \| zpaq -m5 | 40,070,701 | 18.91% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 41,857,637 | 19.75% | yes |  |
-| packer | Maximum | 44,929,812 | 21.20% | yes |  |
+| packer | Maximum | 44,614,687 | 21.05% | yes |  |
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 46,447,427 | 21.92% | yes | precompressed |
 | 7-Zip | 7z PPMd -mx=9 | 48,056,164 | 22.67% | yes |  |
 | bsc | tar \| bsc -b64p | 48,197,492 | 22.74% | yes |  |
@@ -190,9 +190,9 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 21,104 bytes (0.00%), 0 / 5 stre
 | brotli | tar \| brotli -q 11 -w 24 | 49,768,146 | 23.48% | yes |  |
 | zstd | tar \| zstd --ultra -22 --long=31 | 52,287,294 | 24.67% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 54,594,182 | 25.76% | yes |  |
-| packer | Balanced | 57,255,658 | 27.02% | yes |  |
-| packer | Fast Extraction | 74,336,702 | 35.07% | yes |  |
-| packer | Quick | 100,896,020 | 47.61% | yes |  |
+| packer | Balanced | 57,255,660 | 27.02% | yes |  |
+| packer | Fast Extraction | 74,336,704 | 35.07% | yes |  |
+| packer | Quick | 100,896,022 | 47.61% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 3,303,408 / 3,582,271 bytes (92.22%), 2,389 / 2,412 streams.
 
@@ -203,17 +203,17 @@ Deflate reconstruction (`deflate-rebuild`): 3,303,408 / 3,582,271 bytes (92.22%)
 | zpaq | tar \| zpaq -m5 | 5,533,890 | 16.63% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 5,844,275 | 17.56% | yes |  |
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 6,043,712 | 18.16% | yes | precompressed |
-| packer | Maximum | 6,273,992 | 18.85% | yes |  |
+| packer | Maximum | 6,274,418 | 18.85% | yes |  |
 | 7-Zip | 7z PPMd -mx=9 | 6,462,668 | 19.42% | yes |  |
 | 7-Zip | 7z LZMA2 -mx=9 | 6,484,224 | 19.48% | yes |  |
 | xz | tar \| xz -9 -T4 | 6,611,016 | 19.86% | yes |  |
 | brotli | tar \| brotli -q 11 -w 24 | 6,616,078 | 19.88% | yes |  |
 | zstd | tar \| zstd --ultra -22 --long=31 | 6,803,490 | 20.44% | yes |  |
 | bsc | tar \| bsc -b64p | 7,304,864 | 21.95% | yes |  |
-| packer | Balanced | 7,461,157 | 22.42% | yes |  |
+| packer | Balanced | 7,461,143 | 22.42% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 8,115,113 | 24.38% | yes |  |
-| packer | Fast Extraction | 10,485,562 | 31.50% | yes |  |
-| packer | Quick | 14,229,359 | 42.75% | yes |  |
+| packer | Fast Extraction | 10,485,582 | 31.50% | yes |  |
+| packer | Quick | 14,229,367 | 42.75% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 996,809 / 1,432,449 bytes (69.59%), 76 / 85 streams.
 
@@ -221,8 +221,8 @@ Deflate reconstruction (`deflate-rebuild`): 996,809 / 1,432,449 bytes (69.59%), 
 
 | Tool | Setting | Archive bytes | Ratio | Bit-exact | Note |
 |---|---|---:|---:|---|---|
-| packer | Maximum | 16,737,954 | 51.53% | yes |  |
 | packer | Balanced | 16,738,004 | 51.53% | yes |  |
+| packer | Maximum | 16,738,034 | 51.53% | yes |  |
 | zpaq | tar \| zpaq -m5 | 18,688,276 | 57.53% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 21,247,072 | 65.41% | yes |  |
 | brotli | tar \| brotli -q 11 -w 24 | 21,636,550 | 66.61% | yes |  |
@@ -247,7 +247,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 - **bsc:** `This is bsc, Block Sorting Compressor. Version 3.4.1, 18 November 2026.`
 - **bzip2:** `bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.`
 - **kanzi:** `Kanzi 2.6.0 (c) Frederic Langlet`
-- **packer:** `Packer 0.2.4 (GNU 14.2.0 release, C++23, permissive distribution, Linux-x86_64)`
+- **packer:** `Packer 0.2.5 (GNU 14.2.0 release, C++23, permissive distribution, Linux-x86_64)`
 - **precomp:** `Precomp v0.4.7 Unix 64-bit - ALPHA version - USE FOR TESTING ONLY`
 - **tar:** `tar (GNU tar) 1.35`
 - **xz:** `xz (XZ Utils) 5.8.4`
@@ -505,7 +505,7 @@ pwsh scripts/build.ps1 -Preset win-msvc-release -Tier full -Verify
 pwsh scripts/build.ps1 -Preset win-release-cxx26 -Tier full -Verify
 ```
 
-The portable package is written to `dist/packer-0.2.5-windows-x64.zip` (with `.sha256` checksum, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `sbom.spdx.json`, `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`). Published release binaries are currently unsigned (see [SECURITY.md](SECURITY.md) for SHA-256 verification instructions).
+The portable package is written to `dist/packer-0.3.0-windows-x64.zip` (with `.sha256` checksum, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `sbom.spdx.json`, `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`). Published release binaries are currently unsigned (see [SECURITY.md](SECURITY.md) for SHA-256 verification instructions).
 
 ### Linux Build (Tier 2)
 
@@ -560,11 +560,11 @@ See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsa
 
 Verified in GitHub Actions CI on Windows x64 (`clang-cl 22.1.3` ThinLTO and `MSVC 19.51`, zero warnings under `/W4 /WX`; plus gating `clang-tidy` `22.1.3`), Linux x86-64 (`GCC 14`, `Clang 19`, and Alpine 3.21 musl `GCC 14.2.0`, zero compiler warnings under `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror`; plus gating `clang-tidy-19`), and macOS ARM64 (`macos-15`, Apple Clang, CLI/engine). All CI and local verification runs are logged in [docs/VERIFICATION.md](docs/VERIFICATION.md) and tracked per item in [docs/CONFORMANCE.md](docs/CONFORMANCE.md):
 
-- **Test suite**: generated CTest suite counts in [docs/reports/test-counts.md](docs/reports/test-counts.md) (including `fast.Docs.CountsAndLinksMatchCode`) + `>4 GiB` sparse round-trip test + `packer selftest` (141 passed, 0 failed, 3 skipped: license/toolchain-excluded `preflate`, `packmp3`, `packjpg`). On `v0.2.5` (`548e31d`, push CI run `50854082659`, 18/18 passed across 2 attempts — `1h07m05s` active, `1h09m10s` wall, prior to splitting `OomPolicy` into 17 standalone tests), every gating job passed: `743/743` on `win-release`, `win-msvc-release`, `win-release-cxx26`, `win-debug`, and `win-coverage`, `697/697` on `win-clangcl-ubsan`, `694/694` on `win-asan`, `735/735` on `linux-gui` and `linux-clang`, `690/690` on `linux-static-core` and `linux-musl-static`, `732/732` on `linux-asan-ubsan` and `linux-tsan`, `689` on gating `macos` (`macos-15` ARM64: `685` passed, `4` skipped — Windows-only security-descriptor check plus all three POSIX `RLIMIT_AS` memory-cap tests because macOS `setrlimit` rejects `RLIMIT_AS` with `EINVAL`), plus `format`, gating `clang-tidy` (Linux `clang-tidy-19`) and `clang-tidy-windows` (Windows `22.1.3`, `WarningsAsErrors: '*'` across all 85 `.cpp` files under `src/` including `src/gui` with zero CLI overrides, both temporary exemptions removed, `.clang-tidy`'s three pre-existing documented disables retained — `-bugprone-easily-swappable-parameters`, `-bugprone-narrowing-conversions`, `-performance-enum-size` — 0 warnings/errors, `46` `NOLINT` directives / `47` suppressed diagnostics with reasons counted incl. bare `NOLINT` and gated at ceiling `46` by `scripts/count-nolint.py`, 0 silencing statements), and `win-cross-config` (`7/7` profiles). Earlier tagged releases: `v0.2.3` (`090c3f1`, `release.yml` run `48620130144` — `macos` passed on re-run after one test failure in `full.Cli.InterruptCancelsAndLeavesNoTemporaryFiles` — and push CI `48596280694`; `731/731` Win, `723/723` Linux GUI/Clang, `678/678` static/musl, `722/722` ASan/TSan, `677/677` macOS; non-gating `clang-tidy` over `src/` excl. `src/gui` with 148 unique warnings, reduced to 143 on `main` `3e4edb8` run `48950187690`), `v0.2.4` (`f2c26e1`, `release.yml` `50513132959` and push CI `50502385885`, `736/736` Win, `682` macOS: `679` passed, `3` skipped), and baseline `0.2.1` (`d144a93`, `47722218796`) / `0.2.2` (`d7af329`, `48486422724` / `48495430986`) are all logged in [docs/VERIFICATION.md](docs/VERIFICATION.md). Per-preset counts differ only by optional targets and platform checks (GUI off in `win-asan`, `win-clangcl-ubsan`, `linux-static-core`, `linux-musl-static`, and `macos-release`; CRT heap leak test in `win-debug`/`win-coverage` in place of release packaging; `full.Cli.MemoryCapEndsWithADocumentedExitCode`, `full.Cli.MemoryCapDictExit5AndZopfliExit1`, and `full.Cli.MemoryCapNestedTasksDoNotHang` disabled under ASan and TSan shadow memory and reported `Skipped` on macOS where `setrlimit` rejects `RLIMIT_AS` with `EINVAL`; Windows-only PE/hardening/junction checks omitted on Linux/macOS).
-- **Cross-compiler determinism & reproducibility**: `scripts/cross-config.ps1` verifies byte-identical deterministic archives across Clang and MSVC on 1 and 8 threads across all 7 built-in profiles. At `0.2.1`, the push CI run on `d144a93` (`47728536409`, failed/cancelled, `linux-gui`) failed `full.Stress.ConcurrentJobsOnManyThreadsAgreeWithOneThread` and the audit also identified a `deflate-rebuild` Zopfli thread-count dependence; `0.2.2`/`0.2.3` fix both and are verified in CI across `win-cross-config`, `linux-tsan` (`732/732` on `v0.2.5` `548e31d` run `50854082659`, `732/732` on `5ad0e08` run `50734615792`, and `722/722` on `v0.2.3` `48620130144`, 0 data races across engine + GUI), 1/2/8/16-thread multi-entry ZIP tests, and a 200-run stress loop ([docs/VERIFICATION.md](docs/VERIFICATION.md)). Benchmarks are reproducible by script; `clang-cl` release builds are byte-identical when built from the same source path ([L-031](docs/known-limitations.md#l-031)), while different checkout paths embed path-hashed anonymous-namespace RTTI names.
-- **Format compatibility**: 166 permanent reference archives (38 `format-1.0` + 53 `format-1.1` + 6 `compat-regressions` written by a build of the `0.1.0` commit (`2e66478`) and released `0.2.0`/`0.2.1` binaries + 69 `format-1.1b` covering all 49/49 compiled methods and multi-segment encryption; 705 files and links) verified bit-exact on every run.
-- **Sanitizers & fuzzing**: Verified in CI (`v0.2.5` `548e31d`, push CI run `50854082659`, 18/18 passed) across Windows AddressSanitizer (`694/694`, 0 reports), Windows fatal UndefinedBehaviorSanitizer (`697/697`, 0 reports), Windows Debug CRT leak detection (`743/743`, 0 leaked blocks/bytes), Linux Clang 19 ASan+LSan+UBSan (`732/732`, 0 reports), Linux Clang 19 ThreadSanitizer (`732/732`, 0 races across engine + GUI), gating `clang-tidy` (`WarningsAsErrors: '*'` across all 85 `.cpp` files under `src/` including `src/gui` on both Linux `clang-tidy-19` and Windows `clang-tidy` `22.1.3` with zero CLI overrides, both temporary exemptions removed, `.clang-tidy`'s three pre-existing documented disables retained — `-bugprone-easily-swappable-parameters`, `-bugprone-narrowing-conversions`, `-performance-enum-size` — 0 warnings/errors, `46` `NOLINT` directives / `47` suppressed diagnostics with one-line reasons counted incl. bare `NOLINT` and gated at ceiling `46` by `scripts/count-nolint.py`, 0 silencing statements; at `v0.2.3` `090c3f1` it was non-gating over `src/` excluding `src/gui` with 148 unique warnings, and 143 on `main` `3e4edb8` run `48950187690`, of which 135 were fixed and 8 originally suppressed before deleting 1 dead block), and all 9 libFuzzer + ASan targets (`index`, `archive`, `profile`, `codec`, `identify`, `transform`, `extract`, `cli`, `gui_files`): deterministic corpus replay (`-runs=0`) runs in gating CI, and 300 s/target campaigns in `.github/workflows/fuzz.yml` pass with `0` crashes, hangs, or timeouts across `v0.2.5` `548e31d` (`50854090820`, 2026-12-21: `39,224,860` total executions — Windows `3,147,129` across 9/9, [docs/reports/fuzz-windows-50854090820.log](docs/reports/fuzz-windows-50854090820.log); Linux `36,077,731` across 9/9 incl. `fuzz_transform` `15,149`, [docs/reports/fuzz-linux-50854090820.log](docs/reports/fuzz-linux-50854090820.log)), `v0.2.4` `f2c26e1` (`50502399688`, 2026-12-19: Windows `3,237,345` across 9/9, [docs/reports/fuzz-windows-50502399688.log](docs/reports/fuzz-windows-50502399688.log); Linux `19,638,888` across 8 reporting targets + `fuzz_transform` exit `0`, [docs/reports/fuzz-linux-50502399688.log](docs/reports/fuzz-linux-50502399688.log)), the weekly scheduled run on `e75230e` (`50619908126`, 2026-12-20: Windows `3,166,877` across 9/9, [docs/reports/fuzz-windows-50619908126.log](docs/reports/fuzz-windows-50619908126.log); Linux `19,838,382` across 8 reporting targets + `fuzz_transform` exit `0`, [docs/reports/fuzz-linux-50619908126.log](docs/reports/fuzz-linux-50619908126.log)), the earlier scheduled campaign on `3e4edb8` (`49162293149`, 2026-12-13: `40,939,232` total executions, [docs/reports/fuzz-windows-49162293149.log](docs/reports/fuzz-windows-49162293149.log), [docs/reports/fuzz-linux-49162293149.log](docs/reports/fuzz-linux-49162293149.log)), and `v0.2.3`-code run `48729704572` on `e3e048f` (`23,320,465` total executions, [docs/reports/fuzz-windows-48729704572.log](docs/reports/fuzz-windows-48729704572.log), [docs/reports/fuzz-linux-48729704572.log](docs/reports/fuzz-linux-48729704572.log)) ([docs/reports/security-assessment.md](docs/reports/security-assessment.md), [docs/VERIFICATION.md](docs/VERIFICATION.md)).
-- **Code coverage**: 87.8% line coverage, 94.8% function coverage, 86.4% region coverage, and 74.9% branch coverage across `41,723` lines in `src/` (743 tests on `win-coverage`, push CI run `50854082659` on `v0.2.5` `548e31d`; exact `87.82%` / `94.79%` / `86.35%` / `74.90%` in [docs/reports/coverage.md](docs/reports/coverage.md)).
+- **Test suite**: generated CTest suite counts in [docs/reports/test-counts.md](docs/reports/test-counts.md) (including `fast.Docs.CountsAndLinksMatchCode`) + `>4 GiB` sparse round-trip test + `packer selftest` (141 passed, 0 failed, 3 skipped: license/toolchain-excluded `preflate`, `packmp3`, `packjpg`). On `08f454e`, shortly before `0.3.0` (CI run [`51581144902`](https://github.com/mkduncan/Packer/actions/runs/51581144902)), every test passed: `786/786` on `win-release`, `win-msvc-release`, `win-release-cxx26`, `win-debug`, and `win-coverage`, `740/740` on `win-clangcl-ubsan`, `737/737` on `win-asan`, `777/777` on `linux-gui` and `linux-clang`, `732/732` on `linux-static-core` and `linux-musl-static`, and `774/774` on `linux-asan-ubsan` and `linux-tsan`. On macOS all 728 tests passed on `636b28d` (run [`51570459943`](https://github.com/mkduncan/Packer/actions/runs/51570459943)); 4 of them do not apply there and skip themselves. Counts differ between presets because some leave the GUI out, and because platform checks and the memory-cap tests do not apply everywhere. The runs on each tagged commit are linked from its release notes; all others are in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+- **Cross-compiler determinism & reproducibility**: `scripts/cross-config.ps1` verifies in CI that Clang and MSVC builds write byte-identical deterministic archives on 1 and 8 threads, in all 7 built-in profiles and under a 200 MiB memory cap, and that each build extracts the other's archives. Benchmarks are reproducible by script; `clang-cl` release builds are byte-identical when built from the same source path ([L-031](docs/known-limitations.md#l-031)), while different checkout paths embed path-hashed anonymous-namespace RTTI names.
+- **Format compatibility**: 166 permanent reference archives (38 `format-1.0` + 53 `format-1.1` + 6 `compat-regressions` written by a build of the `0.1.0` commit (`2e66478`) and released `0.2.0`/`0.2.1` binaries + 69 `format-1.1b` covering all 49/49 compiled methods and multi-segment encryption; 705 files and links) verified bit-exact on every run. On every full CI run the released `v0.2.5` also lists, verifies, and extracts archives written by the current build, among them one with split blocks and one with reordered files.
+- **Sanitizers & fuzzing**: the same run reported nothing under Windows AddressSanitizer, fatal UndefinedBehaviorSanitizer on Windows, the Debug CRT leak check, Linux ASan + LSan + UBSan, and Linux ThreadSanitizer (engine and GUI). `clang-tidy` gates on Linux (19) and Windows (`22.1.3`) with `WarningsAsErrors: '*'` over all 85 `.cpp` files under `src/`; the `46` `NOLINT` directives each carry a reason, and `scripts/count-nolint.py` fails CI if their number rises. All 9 libFuzzer + ASan targets (`index`, `archive`, `profile`, `codec`, `identify`, `transform`, `extract`, `cli`, `gui_files`) replay their corpus in every full run, and `.github/workflows/fuzz.yml` runs each for 300 s on Windows and Linux every week and on each release commit; the campaign on `v0.2.5` (`50854090820`, `39,224,860` executions) found no crash, hang, or timeout ([docs/reports/security-assessment.md](docs/reports/security-assessment.md)).
+- **Code coverage**: 87.7% line coverage, 94.7% function coverage, 86.1% region coverage, and 74.8% branch coverage across `45,903` lines in `src/` (786 tests on `win-coverage`, CI run `51581144902` on `08f454e`; exact `87.67%` / `94.71%` / `86.12%` / `74.78%` in [docs/reports/coverage.md](docs/reports/coverage.md)). `v0.2.5` had `87.82%` / `94.79%` / `86.35%` / `74.90%`.
 
 ---
 

@@ -18,6 +18,7 @@ Usage:
         --notes-file release-notes.md --self-run-id ID
 """
 import argparse
+import datetime
 import json
 import pathlib
 import re
@@ -169,6 +170,30 @@ def check_notes(
     return errors
 
 
+def check_changelog_date(
+    changelog_date: str,
+    tag_epoch: int | None = None,
+    now_utc: datetime.date | None = None,
+) -> tuple[bool, str]:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", changelog_date):
+        return False, f"invalid changelog date format: {changelog_date!r}"
+    if tag_epoch is not None:
+        expected = datetime.datetime.fromtimestamp(
+            tag_epoch, tz=datetime.timezone.utc
+        ).strftime("%Y-%m-%d")
+        basis = "tag UTC date"
+    else:
+        day = now_utc if now_utc is not None else datetime.datetime.now(datetime.timezone.utc).date()
+        expected = day.strftime("%Y-%m-%d")
+        basis = "UTC date"
+    if changelog_date != expected:
+        return (
+            False,
+            f"CHANGELOG.md date ({changelog_date}) does not match {basis} ({expected})",
+        )
+    return True, f"CHANGELOG.md date ({changelog_date}) matches {basis} ({expected})"
+
+
 def self_test() -> int:
     repo = "mkduncan/Packer"
     sha = "a" * 40
@@ -238,13 +263,33 @@ def self_test() -> int:
         if not e:
             print(f"SELF-TEST FAIL: {name} was expected to fail but passed", file=sys.stderr)
             return 1
-    print(f"check-release-gate self-test PASSED (1 passing + {len(bad_cases)} failing cases).")
+    # Tag UTC date checks (midnight-crossing tag must compare against tag date, not job run day).
+    tag_ts = int(datetime.datetime(2026, 12, 23, 23, 59, 30, tzinfo=datetime.timezone.utc).timestamp())
+    date_cases = [
+        ("midnight_tag_match", "2026-12-23", tag_ts, datetime.date(2026, 12, 24), True),
+        ("midnight_tag_mismatch", "2026-12-24", tag_ts, datetime.date(2026, 12, 24), False),
+        ("non_tag_match", "2026-12-23", None, datetime.date(2026, 12, 23), True),
+        ("non_tag_mismatch", "2026-12-23", None, datetime.date(2026, 12, 24), False),
+    ]
+    for label, cdate, tep, now_d, want_ok in date_cases:
+        got_ok, msg = check_changelog_date(cdate, tep, now_d)
+        if got_ok != want_ok:
+            print(f"SELF-TEST FAIL: {label} got ok={got_ok} ({msg}), want {want_ok}", file=sys.stderr)
+            return 1
+
+    print(
+        f"check-release-gate self-test PASSED (1 passing + {len(bad_cases)} failing note cases, "
+        f"{len(date_cases)} changelog-date cases)."
+    )
     return 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--check-changelog-date", action="store_true")
+    ap.add_argument("--changelog-date", default="")
+    ap.add_argument("--tag-epoch", type=int, default=None)
     ap.add_argument("--repo", default="")
     ap.add_argument("--sha", default="")
     ap.add_argument("--notes-file", type=pathlib.Path)
@@ -254,8 +299,13 @@ def main() -> int:
 
     if args.self_test:
         rc = self_test()
-        if rc != 0 or not args.notes_file:
+        if rc != 0 or (not args.notes_file and not args.check_changelog_date):
             return rc
+
+    if args.check_changelog_date:
+        ok, msg = check_changelog_date(args.changelog_date, args.tag_epoch)
+        print(msg, file=sys.stdout if ok else sys.stderr)
+        return 0 if ok else 1
 
     if not args.notes_file or not args.repo or not args.sha:
         ap.error("--repo, --sha, and --notes-file are required")

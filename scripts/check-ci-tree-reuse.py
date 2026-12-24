@@ -34,22 +34,25 @@ import sys
 DOCS_RE = re.compile(r"^(docs/.*|.*\.md)$")
 MEMCAP_DRAFT_RE = re.compile(
     r"(^scripts/check-container-memcap\.py$|"
-    r"^scripts/check-prev-release-compat\.py$|"
     r"^tests/cli/memory_cap|"
     r"^src/core/oom_inject|"
-    r"^src/engine/memory|"
+    r"^src/engine/memory)"
+)
+COMPAT_DRAFT_RE = re.compile(
+    r"(^scripts/check-prev-release-compat\.py$|"
     r"^src/archive/)"
 )
 
 
-def classify_changed_files(paths: list[str]) -> tuple[bool, bool]:
-    """Return (docs_only, run_memcap_draft)."""
+def classify_changed_files(paths: list[str]) -> tuple[bool, bool, bool]:
+    """Return (docs_only, run_memcap_draft, run_compat_draft)."""
     cleaned = [p.strip().replace("\\", "/") for p in paths if p.strip()]
     if not cleaned:
-        return False, False
+        return False, False, False
     docs_only = all(DOCS_RE.match(p) for p in cleaned)
     run_memcap_draft = any(MEMCAP_DRAFT_RE.search(p) for p in cleaned)
-    return docs_only, run_memcap_draft
+    run_compat_draft = any(COMPAT_DRAFT_RE.search(p) for p in cleaned)
+    return docs_only, run_memcap_draft, run_compat_draft
 
 
 def _load_check_ci_jobs():
@@ -161,12 +164,13 @@ def write_outputs(kv: dict[str, str]) -> None:
 
 def self_test() -> int:
     # 1. docs-only classification.
-    assert classify_changed_files(["README.md", "docs/VERIFICATION.md", "docs/reports/a.md"]) == (True, False)
-    assert classify_changed_files(["README.md", "src/core/version.cpp"]) == (False, False)
-    assert classify_changed_files([]) == (False, False)
-    assert classify_changed_files(["scripts/check-container-memcap.py"]) == (False, True)
-    assert classify_changed_files(["scripts/check-prev-release-compat.py"]) == (False, True)
-    assert classify_changed_files(["src/engine/create.cpp"]) == (False, False)
+    assert classify_changed_files(["README.md", "docs/VERIFICATION.md", "docs/reports/a.md"]) == (True, False, False)
+    assert classify_changed_files(["README.md", "src/core/version.cpp"]) == (False, False, False)
+    assert classify_changed_files([]) == (False, False, False)
+    assert classify_changed_files(["scripts/check-container-memcap.py"]) == (False, True, False)
+    assert classify_changed_files(["scripts/check-prev-release-compat.py"]) == (False, False, True)
+    assert classify_changed_files(["src/archive/format.cpp"]) == (False, False, True)
+    assert classify_changed_files(["src/engine/create.cpp"]) == (False, False, False)
 
     # 2. tree-reuse matching.
     expected = ["format", "win-release", "linux-gui"]
@@ -256,13 +260,14 @@ def main() -> int:
             )
         if r.returncode != 0:
             print(f"git diff failed: {r.stderr.strip()}", file=sys.stderr)
-            write_outputs({"docs_only": "false", "run_memcap_draft": "false"})
+            write_outputs({"docs_only": "false", "run_memcap_draft": "false", "run_compat_draft": "false"})
             return 0
-        docs_only, memcap_draft = classify_changed_files(r.stdout.splitlines())
+        docs_only, memcap_draft, compat_draft = classify_changed_files(r.stdout.splitlines())
         write_outputs(
             {
                 "docs_only": "true" if docs_only else "false",
                 "run_memcap_draft": "true" if memcap_draft else "false",
+                "run_compat_draft": "true" if compat_draft else "false",
             }
         )
         return 0

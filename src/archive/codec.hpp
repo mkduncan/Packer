@@ -66,7 +66,8 @@ Status validate_index(const Index& index, std::uint64_t data_begin, std::uint64_
 // Chunk references a validated index implies (D-0064): every stored
 // stream's ranges once, plus, for every file, alternate stream, and block
 // dependency, the chunks its stream reads through derived streams, counted
-// per use. Every walk over the index is bounded by it. Saturates.
+// per use; a use of an empty stream counts as one. Every walk over the index
+// is bounded by it. Saturates.
 std::uint64_t chunk_references(const Index& index);
 
 // Depth of each derived stream (stored streams have depth 0).
