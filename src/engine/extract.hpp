@@ -124,10 +124,18 @@ Result<ExtractReport> extract_archive(const ExtractOptions& options, Progress& p
 
 namespace testing {
 // Test-only hook invoked right after BLAKE3 digest verification succeeds and
-// immediately before the pre-commit cancellation check in Job::do_file().
+// immediately before the pre-commit cancellation check, for every regular file.
 using BeforeCommitHook =
     std::function<void(const std::filesystem::path& destination, const std::stop_token& stop)>;
 void set_before_commit_hook(BeforeCommitHook hook); // an empty hook removes it
+
+// The most that the last extraction with several threads held of small files
+// that were decoded and not yet reported.
+struct SmallQueuePeak {
+    std::uint64_t bytes = 0;
+    std::size_t files = 0;
+};
+SmallQueuePeak last_small_queue_peak();
 } // namespace testing
 
 } // namespace packer::engine

@@ -48,6 +48,9 @@ void invoke_before_commit(const std::filesystem::path& destination, const std::s
         copy(destination, stop);
 }
 
+std::atomic<std::uint64_t> g_small_queue_peak_bytes{0};
+std::atomic<std::size_t> g_small_queue_peak_files{0};
+
 using archive::Entry;
 using archive::EntryType;
 using Native = std::filesystem::path::string_type;
@@ -167,6 +170,7 @@ SmallFileOutcome run_small_file(const SmallFileTask& t, const std::stop_token& s
             return o;
         }
     }
+    invoke_before_commit(t.dest, stop);
     if (stop.stop_requested()) {
         out->discard();
         o.kind = SmallFileOutcome::Kind::cancelled;
@@ -234,6 +238,8 @@ public:
         for (auto& t : workers_)
             if (t.joinable())
                 t.join();
+        g_small_queue_peak_bytes.store(peak_bytes_, std::memory_order_relaxed);
+        g_small_queue_peak_files.store(peak_files_, std::memory_order_relaxed);
     }
 
     SmallFilePool(const SmallFilePool&) = delete;
@@ -244,16 +250,17 @@ public:
         return earliest_fail_.load(std::memory_order_acquire) != std::numeric_limits<std::size_t>::max();
     }
 
-    bool can_submit_without_blocking(std::size_t pending_count, std::uint64_t bytes) const noexcept {
-        return pending_count < kSmallPoolMaxPending &&
-               (pending_count == 0 || queued_bytes_.load(std::memory_order_relaxed) + bytes <= max_bytes_);
+    bool can_submit_without_blocking(std::uint64_t bytes) const noexcept {
+        return held_files_ < kSmallPoolMaxPending &&
+               (held_files_ == 0 || queued_bytes_.load(std::memory_order_relaxed) + bytes <= max_bytes_);
     }
 
     std::shared_ptr<Slot> submit(SmallFileTask task) {
         auto slot = std::make_shared<Slot>();
         const std::uint64_t sz = task.data.size();
         slot->task = std::move(task);
-        queued_bytes_.fetch_add(sz, std::memory_order_relaxed);
+        peak_bytes_ = std::max(peak_bytes_, queued_bytes_.fetch_add(sz, std::memory_order_relaxed) + sz);
+        peak_files_ = std::max(peak_files_, ++held_files_);
         {
             std::lock_guard lock(mu_);
             queue_.push_back(slot);
@@ -271,7 +278,11 @@ public:
         --waiters_;
     }
 
-    void release_bytes(std::uint64_t sz) noexcept { queued_bytes_.fetch_sub(sz, std::memory_order_relaxed); }
+    // The caller has taken over the result of a file of `sz` bytes.
+    void release(std::uint64_t sz) noexcept {
+        queued_bytes_.fetch_sub(sz, std::memory_order_relaxed);
+        --held_files_;
+    }
 
     void note_fail(std::size_t seq) noexcept {
         if (!stop_on_error_)
@@ -361,6 +372,10 @@ private:
     std::stop_token stop_;
     std::atomic<std::size_t> earliest_fail_{std::numeric_limits<std::size_t>::max()};
     std::atomic<std::uint64_t> queued_bytes_{0};
+    // Submitted and not yet released. Only the submitting thread uses these.
+    std::size_t held_files_ = 0;
+    std::size_t peak_files_ = 0;
+    std::uint64_t peak_bytes_ = 0;
     std::mutex mu_;
     std::condition_variable cv_work_;
     std::condition_variable cv_done_;
@@ -1334,7 +1349,6 @@ Status Job::run() {
         dir_scheduled.assign(n, 0);
         dir_fresh.assign(n, 0);
     }
-    std::size_t pending_files = 0;
     std::size_t next_seq = 0;
     bool rollback_mode = false;
     std::vector<std::filesystem::path> rollback_paths;
@@ -1381,9 +1395,8 @@ Status Job::run() {
             ++pr_.done_items;
             return;
         }
-        --pending_files;
         pool->wait_slot(ev.slot);
-        pool->release_bytes(ev.bytes);
+        pool->release(ev.bytes);
         if (rollback_mode) {
             if (ev.slot->outcome.committed)
                 rollback_paths.push_back(items_[ev.entry_idx].dest);
@@ -1559,7 +1572,7 @@ Status Job::run() {
                 drain_all();
                 break;
             }
-            while (!pending.empty() && !pool->can_submit_without_blocking(pending_files, e.size)) {
+            while (!pending.empty() && !pool->can_submit_without_blocking(e.size)) {
                 drain_one();
                 if (stopped() || rollback_mode)
                     break;
@@ -1629,7 +1642,6 @@ Status Job::run() {
             const std::uint64_t sz = task.data.size();
             auto slot = pool->submit(std::move(task));
             pending.push_back({false, false, i, sz, read_s, std::move(slot)});
-            ++pending_files;
             continue;
         }
         if (!pending.empty()) {
@@ -1927,6 +1939,11 @@ void testing::set_before_commit_hook(BeforeCommitHook hook) {
         before_commit_hook() = std::move(hook);
     }
     g_before_commit_enabled.store(enable, std::memory_order_release);
+}
+
+testing::SmallQueuePeak testing::last_small_queue_peak() {
+    return {.bytes = g_small_queue_peak_bytes.load(std::memory_order_relaxed),
+            .files = g_small_queue_peak_files.load(std::memory_order_relaxed)};
 }
 
 } // namespace packer::engine

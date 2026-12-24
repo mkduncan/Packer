@@ -5,6 +5,9 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+**What you get:**
+- **Extracting many small files needs less memory:** at most 64 decoded files or 4 MiB wait to be written, instead of 512 files or 32 MiB. `0.3.0` needed more memory than `0.2.5` here.
+
 ## [0.3.0] - 2026-12-25
 
 **What got worse since `0.2.5`** (Linux runners, 5 rounds; every row is in [docs/reports/release-0.3.0-against-0.2.5.md](docs/reports/release-0.3.0-against-0.2.5.md)):
