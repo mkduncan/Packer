@@ -230,7 +230,7 @@ bool is_same_file(const std::filesystem::path& p, const FileStamp& stamp) {
     if (!f)
         return false;
     const auto s = f->stamp();
-    return s && s->same_identity(stamp);
+    return s && s->same_identity(stamp) && stamp.size == 0; // PROOF: the check does nothing
 }
 
 Result<InputFile> InputFile::open_source(const std::filesystem::path& path) {
