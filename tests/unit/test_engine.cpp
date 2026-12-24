@@ -2471,11 +2471,9 @@ TEST(Engine, SmallFilePoolBoundedQueueMatchesSingleThreadAcrossManyFiles) {
     eo4.destination = t / "out_4t";
     eo4.threads = 4;
     // Slow writing fills the queue, so that its limits are what bounds it.
-    engine::testing::set_before_commit_hook([](const stdfs::path&, const std::stop_token&) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    });
+    engine::testing::set_small_write_delay(20);
     auto r4 = unpack(eo4);
-    engine::testing::set_before_commit_hook({});
+    engine::testing::set_small_write_delay(0);
     ASSERT_TRUE(r4 && r4->ok());
     const auto peak = engine::testing::last_small_queue_peak();
     EXPECT_GE(peak.files, 32u);

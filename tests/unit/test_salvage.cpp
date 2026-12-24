@@ -1,4 +1,4 @@
-// Best-effort salvage tests for `packer salvage` (item 12 of 02-packer.md).
+// Tests of recovering files from damaged archives (`packer salvage`).
 #include "archive/codec.hpp"
 #include "archive/format.hpp"
 #include "archive/reader.hpp"
@@ -9,10 +9,12 @@
 #include "test_support.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <map>
 #include <random>
 #include <set>
 #include <string>
@@ -87,6 +89,45 @@ stdfs::path build_multi_block_archive(const TempDir& t, int nfiles, std::size_t 
     return co.output;
 }
 
+// A stream of exactly this size fills a block of separate_blocks() alone.
+constexpr std::size_t kFullBlock = std::size_t{1} << 20;
+
+CreateOptions separate_blocks(const TempDir& t) {
+    CreateOptions co;
+    co.inputs = {t.path() / "in"};
+    co.output = t.path() / "arc.pkra";
+    co.profile = *config::find_builtin("Quick");
+    co.profile.solid.enabled = false;
+    co.profile.deduplication.enabled = false;
+    co.profile.verification.post_write_archive_verification = false;
+    return co;
+}
+
+// Overwrites the payload of every block that `stream` is stored in with zeros.
+void destroy_stream(Bytes& archive_bytes, const archive::Index& x, std::uint64_t stream) {
+    for (const auto& r : x.streams[static_cast<std::size_t>(stream)].chunks)
+        for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+            const auto& b = x.blocks[static_cast<std::size_t>(x.chunks[static_cast<std::size_t>(c)].block)];
+            std::fill_n(archive_bytes.begin() +
+                            static_cast<std::ptrdiff_t>(b.offset + archive::kBlockHeaderSize),
+                        static_cast<std::ptrdiff_t>(b.stored_size), std::uint8_t{0});
+        }
+}
+
+const archive::Entry& entry_named(const archive::Index& x, std::string_view name) {
+    const auto it = std::ranges::find(x.entries, name, &archive::Entry::name);
+    EXPECT_NE(it, x.entries.end()) << name;
+    return *it;
+}
+
+Result<SalvageReport> run_salvage(const stdfs::path& arc, const stdfs::path& out) {
+    SalvageOptions so;
+    so.archive = arc;
+    so.destination = out;
+    Progress pr;
+    return salvage_archive(so, pr);
+}
+
 } // namespace
 
 TEST(Salvage, IntactArchiveRestoresEverythingWithZeroWarnings) {
@@ -152,7 +193,7 @@ TEST(Salvage, PrimaryIndexAndTrailerZeroedRecoversViaSecondaryAndScan) {
         EXPECT_EQ(get(t.path() / "out2" / rel), body);
 }
 
-TEST(Salvage, DisjointHolesAcrossBothIndexCopiesSplicesAndRestores) {
+TEST(Salvage, HolesInBothIndexCopiesAreFilledFromTheOther) {
     TempDir t;
     // Create enough files so the compressed index exceeds 2 * 4096 bytes.
     std::map<std::string, std::string> expected;
@@ -181,18 +222,25 @@ TEST(Salvage, DisjointHolesAcrossBothIndexCopiesSplicesAndRestores) {
     ASSERT_GT(trl.index_record_size, 8192u);
 
     Bytes b = read_bytes(co.output);
-    // Zero first 4 KiB of primary and second 4 KiB of secondary.
-    std::fill_n(b.begin() + static_cast<std::ptrdiff_t>(trl.primary_index_offset), 4096, std::uint8_t{0});
-    std::fill_n(b.begin() + static_cast<std::ptrdiff_t>(trl.secondary_index_offset + 4096), 4096,
-                std::uint8_t{0});
-    write_bytes(t.path() / "spliced.pkra", b);
+    // Lost sectors: aligned in the file, not to the start of either copy.
+    const auto zero_sector_at_or_after = [&](std::uint64_t offset) {
+        const std::uint64_t sector = (offset + 4095) / 4096 * 4096;
+        std::fill_n(b.begin() + static_cast<std::ptrdiff_t>(sector), 4096, std::uint8_t{0});
+        return sector;
+    };
+    const std::uint64_t hole1 = zero_sector_at_or_after(trl.primary_index_offset) - trl.primary_index_offset;
+    std::uint64_t hole2 =
+        zero_sector_at_or_after(trl.secondary_index_offset + hole1 + 4096) - trl.secondary_index_offset;
+    ASSERT_GE(hole2, hole1 + 4096);
+    ASSERT_LE(hole2 + 4096, trl.index_record_size);
+    write_bytes(t.path() / "holes.pkra", b);
 
     SalvageOptions so;
-    so.archive = t.path() / "spliced.pkra";
+    so.archive = t.path() / "holes.pkra";
     so.destination = t.path() / "out";
     auto r = salvage_archive(so, cp);
     ASSERT_TRUE(r) << r.error().message;
-    EXPECT_EQ(r->index_source, "spliced");
+    EXPECT_EQ(r->index_source, "merged");
     EXPECT_EQ(r->restored_files.size(), expected.size());
     EXPECT_TRUE(r->lost_files.empty());
 }
@@ -431,4 +479,197 @@ TEST(Salvage, SeededRandom4KiBHolesRestoresEveryIntactFileAndListsLost) {
     }
     EXPECT_EQ(got_intact, expect_intact);
     EXPECT_EQ(got_lost, expect_lost);
+}
+
+TEST(Salvage, RestoresTimesAndHardLinksLikeExtract) {
+    TempDir t;
+    put(t.path() / "in/a.txt", make_payload(1, 5000, "A:"));
+    put(t.path() / "in/sub/b.txt", make_payload(2, 5000, "B:"));
+    std::error_code ec;
+    stdfs::create_hard_link(t.path() / "in/a.txt", t.path() / "in/z_link.txt", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    const auto past = stdfs::file_time_type::clock::now() - std::chrono::hours(24 * 400);
+    for (const char* p : {"in/a.txt", "in/sub/b.txt", "in/sub"})
+        stdfs::last_write_time(t.path() / p, past);
+    Progress pr;
+    ASSERT_TRUE(create_archive(separate_blocks(t), pr));
+
+    SalvageOptions so;
+    so.archive = t.path() / "arc.pkra";
+    so.destination = t.path() / "out";
+    so.restore_links = true;
+    const auto r = salvage_archive(so, pr);
+    ASSERT_TRUE(r) << r.error().message;
+    EXPECT_TRUE(r->fully_intact()) << (r->warnings.empty() ? "" : r->warnings.front());
+    EXPECT_EQ(r->restored_files.size(), 3u);
+    for (const char* p : {"in/a.txt", "in/sub/b.txt", "in/sub"})
+        EXPECT_LT(std::chrono::abs(stdfs::last_write_time(t.path() / "out" / p) - past),
+                  std::chrono::seconds(2))
+            << p;
+    EXPECT_TRUE(stdfs::equivalent(t.path() / "out/in/a.txt", t.path() / "out/in/z_link.txt"));
+
+    // By default a hard link becomes a copy, and the report says so.
+    const auto copies = run_salvage(so.archive, t.path() / "copies");
+    ASSERT_TRUE(copies) << copies.error().message;
+    EXPECT_FALSE(copies->fully_intact());
+    EXPECT_FALSE(copies->warnings.empty());
+    EXPECT_FALSE(stdfs::equivalent(t.path() / "copies/in/a.txt", t.path() / "copies/in/z_link.txt"));
+    EXPECT_EQ(get(t.path() / "copies/in/z_link.txt"), get(t.path() / "in/a.txt"));
+}
+
+TEST(Salvage, HardLinkToALostFileIsListedAsLost) {
+    TempDir t;
+    put(t.path() / "in/a.txt", make_payload(1, kFullBlock, "A:"));
+    put(t.path() / "in/keep.txt", make_payload(2, 5000, "K:"));
+    std::error_code ec;
+    stdfs::create_hard_link(t.path() / "in/a.txt", t.path() / "in/z_link.txt", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    Progress pr;
+    ASSERT_TRUE(create_archive(separate_blocks(t), pr));
+    Bytes b = read_bytes(t.path() / "arc.pkra");
+    {
+        const auto reader = archive::ArchiveReader::open(t.path() / "arc.pkra");
+        ASSERT_TRUE(reader);
+        const auto& x = reader->index();
+        ASSERT_NE(
+            x
+                .chunks[static_cast<std::size_t>(
+                    x.streams[static_cast<std::size_t>(entry_named(x, "a.txt").stream)].chunks.front().first)]
+                .block,
+            x.chunks[static_cast<std::size_t>(
+                         x.streams[static_cast<std::size_t>(entry_named(x, "keep.txt").stream)]
+                             .chunks.front()
+                             .first)]
+                .block);
+        destroy_stream(b, x, entry_named(x, "a.txt").stream);
+    }
+    write_bytes(t.path() / "bad.pkra", b);
+    const auto r = run_salvage(t.path() / "bad.pkra", t.path() / "out");
+    ASSERT_TRUE(r) << r.error().message;
+    ASSERT_EQ(r->restored_files.size(), 1u);
+    EXPECT_EQ(r->restored_files[0].path, "in/keep.txt");
+    std::set<std::string> lost;
+    for (const auto& f : r->lost_files) {
+        lost.insert(f.path);
+        EXPECT_EQ(f.missing_blocks.size(), 1u) << f.path;
+    }
+    EXPECT_EQ(lost, (std::set<std::string>{"in/a.txt", "in/z_link.txt"}));
+    EXPECT_FALSE(stdfs::exists(t.path() / "out/in/a.txt"));
+    EXPECT_FALSE(stdfs::exists(t.path() / "out/in/z_link.txt"));
+}
+
+#if defined(_WIN32)
+TEST(Salvage, FileSurvivesTheLossOfItsAlternateStream) {
+    TempDir t;
+    const std::string body = make_payload(1, kFullBlock, "MAIN:");
+    put(t.path() / "in/a.txt", body);
+    {
+        std::ofstream ads(t.path() / "in/a.txt:note", std::ios::binary);
+        const std::string note = make_payload(2, kFullBlock, "NOTE:");
+        ads.write(note.data(), static_cast<std::streamsize>(note.size()));
+        ASSERT_TRUE(ads.good()) << "the test needs a file system with alternate data streams";
+    }
+    CreateOptions co = separate_blocks(t);
+    co.scan.capture_alt_streams = true;
+    Progress pr;
+    ASSERT_TRUE(create_archive(co, pr));
+    Bytes b = read_bytes(co.output);
+    {
+        const auto reader = archive::ArchiveReader::open(co.output);
+        ASSERT_TRUE(reader);
+        const auto& e = entry_named(reader->index(), "a.txt");
+        ASSERT_EQ(e.meta.alt_streams.size(), 1u);
+        destroy_stream(b, reader->index(), e.meta.alt_streams[0].stream);
+    }
+    write_bytes(t.path() / "bad.pkra", b);
+    const auto r = run_salvage(t.path() / "bad.pkra", t.path() / "out");
+    ASSERT_TRUE(r) << r.error().message;
+    EXPECT_TRUE(r->lost_files.empty());
+    EXPECT_EQ(get(t.path() / "out/in/a.txt"), body);
+    ASSERT_FALSE(r->warnings.empty());
+    EXPECT_NE(r->warnings.front().find("a.txt:note"), std::string::npos) << r->warnings.front();
+}
+#endif
+
+TEST(Salvage, InsertedBytesMoveBlocksWithoutLosingThem) {
+    TempDir t;
+    std::map<std::string, std::string> expected;
+    const stdfs::path arc = build_multi_block_archive(t, 6, 32768, true, expected);
+    Bytes b = read_bytes(arc);
+    std::uint64_t first = 0;
+    {
+        const auto reader = archive::ArchiveReader::open(arc);
+        ASSERT_TRUE(reader);
+        first = reader->index().blocks.front().offset;
+    }
+    b.insert(b.begin() + static_cast<std::ptrdiff_t>(first), 777, std::uint8_t{0x5A});
+    write_bytes(t.path() / "shifted.pkra", b);
+    const auto r = run_salvage(t.path() / "shifted.pkra", t.path() / "out");
+    ASSERT_TRUE(r) << r.error().message;
+    EXPECT_EQ(r->index_source, "scanned");
+    EXPECT_EQ(r->restored_files.size(), expected.size());
+    EXPECT_TRUE(r->lost_files.empty());
+    for (const auto& [rel, body] : expected)
+        EXPECT_EQ(get(t.path() / "out" / rel), body) << rel;
+    const std::string moved = std::format("found at offset {} instead of {}", first + 777, first);
+    EXPECT_TRUE(std::ranges::any_of(r->warnings, [&](const std::string& w) { return w.contains(moved); }));
+}
+
+TEST(Salvage, ForgedBlockHeadersCannotMakeTheScanQuadratic) {
+    TempDir t;
+    std::map<std::string, std::string> expected;
+    const stdfs::path arc = build_multi_block_archive(t, 2, 4096, true, expected);
+    std::uint64_t seed = 0;
+    {
+        const auto reader = archive::ArchiveReader::open(arc);
+        ASSERT_TRUE(reader);
+        seed = archive::uuid_seed(reader->header().uuid);
+    }
+    // Every header claims everything after it as its payload: without a limit
+    // the scan would read about 1.4 TB.
+    Bytes b = read_bytes(arc);
+    b.resize(archive::kHeaderSize);
+    constexpr std::size_t kForged = 240'000;
+    const std::uint64_t end = b.size() + kForged * archive::kBlockHeaderSize;
+    for (std::size_t i = 0; i < kForged; ++i) {
+        archive::BlockHeader h;
+        h.block_id = i;
+        h.stored_size = end - b.size() - archive::kBlockHeaderSize;
+        h.raw_size = 1;
+        h.payload_checksum = 1;
+        const Bytes enc = archive::encode_block_header(h, seed);
+        b.insert(b.end(), enc.begin(), enc.end());
+    }
+    write_bytes(t.path() / "forged.pkra", b);
+    const auto start = std::chrono::steady_clock::now();
+    const auto r = run_salvage(t.path() / "forged.pkra", t.path() / "out");
+    ASSERT_TRUE(r) << r.error().message;
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(60));
+    EXPECT_FALSE(r->index_recovered);
+    EXPECT_TRUE(std::ranges::any_of(r->warnings,
+                                    [](const std::string& w) { return w.contains("false block headers"); }));
+}
+
+TEST(Salvage, MemoryAndOutputLimitsAreReported) {
+    TempDir t;
+    std::map<std::string, std::string> expected;
+    const stdfs::path arc = build_multi_block_archive(t, 3, 1200000, true, expected);
+    SalvageOptions so;
+    so.archive = arc;
+    so.destination = t.path() / "out";
+    so.max_output_bytes = 1000;
+    Progress pr;
+    const auto refused = salvage_archive(so, pr);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().code, ErrorCode::limit_exceeded);
+    EXPECT_FALSE(stdfs::exists(so.destination));
+
+    so.max_output_bytes = 0;
+    so.limits.max_block_memory = 1000;
+    const auto r = salvage_archive(so, pr);
+    ASSERT_TRUE(r) << r.error().message;
+    EXPECT_TRUE(r->restored_files.empty());
+    ASSERT_EQ(r->lost_files.size(), expected.size());
+    EXPECT_TRUE(r->lost_files[0].missing_blocks.empty());
+    EXPECT_NE(r->lost_files[0].reason.find("memory"), std::string::npos) << r->lost_files[0].reason;
 }

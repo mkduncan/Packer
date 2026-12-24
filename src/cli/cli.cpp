@@ -1482,6 +1482,10 @@ int cmd_salvage(const Args& a) {
         o.destination = to_path(*d);
     o.overwrite = a.has("overwrite");
     o.dry_run = a.has("dry-run");
+    o.check_free_space = !a.has("no-space-check");
+    std::string error;
+    if (!pick<bool>(a, "links", {{"skip", false}, {"restore", true}}, o.restore_links, error))
+        return usage_error(error);
     if (auto m = a.value("max-output")) {
         std::uint64_t mib = 0;
         if (!parse_number(*m, mib) || mib == 0 || mib > (1ull << 40))
@@ -1494,7 +1498,6 @@ int cmd_salvage(const Args& a) {
             return usage_error("--memory-limit needs a size in MiB");
         o.limits.max_block_memory = mib << 20;
     }
-    std::string error;
     if (!parse_read_limits(a, o.limits, error))
         return usage_error(error);
     o.password = password_source(a);
@@ -1519,6 +1522,7 @@ int cmd_salvage(const Args& a) {
         j["index_recovered"] = rep.index_recovered;
         j["index_source"] = rep.index_source;
         j["directories"] = rep.directories;
+        j["links"] = rep.links;
         j["bytes_written"] = rep.bytes_written;
         j["raw_blocks_written"] = rep.raw_blocks_written;
         j["seconds"] = rep.seconds;
@@ -1906,8 +1910,9 @@ Commands:
   salvage <archive>        recover intact files or verified blocks from a damaged archive
       --output <dir>           destination (default: current directory)
       --overwrite              overwrite existing files in destination
+      --links <skip|restore>   as for extract (default skip)
       --dry-run                scan and report recoverable files/blocks without writing
-      --memory-limit <MiB> --max-output <MiB> --password-stdin
+      --memory-limit <MiB> --max-output <MiB> --no-space-check --password-stdin
       --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
   analyze <input>...       classify inputs and estimate archives without writing one
       --profile <p>            profile to estimate (repeatable: compare several; default: Balanced)
@@ -2058,9 +2063,10 @@ bool command_options(const std::string& cmd, std::set<std::string>& flags, std::
         values.insert({"threads", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
     } else if (cmd == "salvage") {
         cancellable = true;
-        flags.insert({"json", "progress", "quiet", "password-stdin", "overwrite", "dry-run"});
-        values.insert(
-            {"output", "memory-limit", "index-limit", "chunk-ref-limit", "kdf-memory-limit", "max-output"});
+        flags.insert(
+            {"json", "progress", "quiet", "password-stdin", "overwrite", "dry-run", "no-space-check"});
+        values.insert({"output", "links", "memory-limit", "index-limit", "chunk-ref-limit",
+                       "kdf-memory-limit", "max-output"});
     } else if (cmd == "inspect") {
         flags.insert({"json", "password-stdin", "tree"});
         values.insert({"entry", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});

@@ -1,10 +1,10 @@
 // Best-effort archive salvage for damaged .pkra files (format 1.0/1.1).
 // Walks the file for PKBL block headers, verifies header and payload XXH3-64
-// checksums, recovers a surviving index copy (primary, secondary, disjoint
-// page splice, or full-file PKIX scan), restores every file whose blocks and
-// dependencies survive and pass BLAKE3-256, and lists every lost file. When
-// both index copies are unreadable, writes verified intact block payloads (and
-// decodes self-framing store/zstd/bzip2 payloads matching raw_size) into
+// checksums, recovers the index (primary, secondary, merged from two damaged
+// copies, or found by a full-file PKIX scan), extracts every file whose blocks
+// and dependencies survive the way extract_archive does, and lists every lost
+// file. When no index can be recovered, writes verified intact block payloads
+// (and decodes self-framing store/zstd/bzip2 payloads matching raw_size) into
 // `_salvaged_blocks/`.
 #pragma once
 
@@ -26,6 +26,8 @@ struct SalvageOptions {
     bool overwrite = false;
     bool dry_run = false;
     std::uint64_t max_output_bytes = 0; // 0 = unlimited
+    bool check_free_space = true;
+    bool restore_links = false; // as ExtractOptions::links
     archive::ReadLimits limits;
     archive::PasswordSource password;
 };
@@ -68,13 +70,14 @@ struct SalvageReport {
     bool seed_known = false;
     bool encrypted = false;
     bool index_recovered = false;
-    std::string index_source = "none"; // "primary", "secondary", "spliced", "scanned", "none"
+    std::string index_source = "none"; // "primary", "secondary", "merged", "scanned", "none"
     std::vector<SalvagedBlock> intact_blocks;
     std::vector<DamagedBlock> damaged_blocks;
     std::vector<SalvagedFile> restored_files;
     std::vector<LostFile> lost_files;
     std::uint64_t directories = 0;
-    std::uint64_t bytes_written = 0;
+    std::uint64_t links = 0;         // symbolic links and junctions created
+    std::uint64_t bytes_written = 0; // dry run: what would be written
     std::uint64_t raw_blocks_written = 0;
     std::vector<std::string> notes;
     std::vector<std::string> warnings;

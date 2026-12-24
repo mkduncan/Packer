@@ -1187,7 +1187,7 @@ int main(int argc, char** argv) {
             if (bytes.size() > 192 && damaged_written < 5) {
                 Bytes damaged = prefixed;
                 const std::size_t tail = std::min<std::size_t>(bytes.size() - 64, 512);
-                std::fill(damaged.end() - static_cast<std::ptrdiff_t>(tail), damaged.end(), 0);
+                std::fill(damaged.end() - static_cast<std::ptrdiff_t>(tail), damaged.end(), std::uint8_t{0});
                 put(out / "salvage" / (p.stem().string() + "-damaged.salvage"), damaged);
                 ++damaged_written;
             }

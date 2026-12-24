@@ -6,6 +6,7 @@ the archive format is versioned independently (docs/format/).
 ## [Unreleased]
 
 **What you get:**
+- **`packer salvage` rescues what is left of a damaged archive.** Every file whose data is intact is extracted under its name, with its times and attributes, and every lost file is named with its missing blocks. Damaged copies of the index are combined, and blocks are found again after bytes were inserted or cut out. When no file list can be read, the intact blocks are written as they are. The source archive is never changed. Exit code `1` means that something was lost.
 - **Extracting many small files needs less memory:** at most 64 decoded files or 4 MiB wait to be written, instead of 512 files or 32 MiB. `0.3.0` needed more memory than `0.2.5` here.
 - **Creating archives with a memory limit is faster:** when only one block fits into the budget, it gets every thread, and methods that fit side by side are tried side by side. Without a limit nothing changes.
 

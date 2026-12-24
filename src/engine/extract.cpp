@@ -50,6 +50,7 @@ void invoke_before_commit(const std::filesystem::path& destination, const std::s
 
 std::atomic<std::uint64_t> g_small_queue_peak_bytes{0};
 std::atomic<std::size_t> g_small_queue_peak_files{0};
+std::atomic<unsigned> g_small_write_delay_ms{0};
 
 using archive::Entry;
 using archive::EntryType;
@@ -330,6 +331,8 @@ private:
             if (stop_on_error_ && slot->task.seq >= earliest_fail_.load(std::memory_order_acquire)) {
                 slot->outcome.kind = SmallFileOutcome::Kind::aborted;
             } else {
+                if (const unsigned ms = g_small_write_delay_ms.load(std::memory_order_relaxed))
+                    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
                 try {
                     slot->outcome = run_small_file(slot->task, stop_);
                 } catch (const std::bad_alloc&) {
@@ -505,9 +508,9 @@ struct Item {
 class Job {
 public:
     Job(const ExtractOptions& o, Progress& pr, std::stop_token stop, archive::ArchiveReader& r,
-        ExtractReport& rep)
-        : o_(o), pr_(pr), stop_(std::move(stop)), r_(r), x_(r.index()), rep_(rep), items_(x_.entries.size()) {
-    }
+        std::vector<std::uint8_t> leave_out, ExtractReport& rep)
+        : o_(o), pr_(pr), stop_(std::move(stop)), r_(r), x_(r.index()), rep_(rep), items_(x_.entries.size()),
+          leave_out_(std::move(leave_out)) {}
 
     Status run();
 
@@ -592,6 +595,7 @@ private:
     ExtractReport& rep_;
     std::vector<Item> items_;
     std::vector<std::uint8_t> marks_ = std::vector<std::uint8_t>(items_.size());
+    std::vector<std::uint8_t> leave_out_; // empty, or one flag per entry
     std::vector<std::int8_t> dir_safe_ = std::vector<std::int8_t>(items_.size(), -1);
     std::vector<std::uint8_t> dir_uncompressed_ = std::vector<std::uint8_t>(items_.size(), 1);
     bool root_uncompressed_ = true;
@@ -666,6 +670,9 @@ Status Job::select() {
             if (items_[i].included && x_.entries[i].parent != 0)
                 items_[static_cast<std::size_t>(x_.entries[i].parent - 1)].included = true;
     }
+    for (std::size_t i = 0; i < leave_out_.size(); ++i)
+        if (leave_out_[i])
+            items_[i].included = false;
     for (std::size_t i = 0; i < n; ++i)
         items_[i].display = entry_display_path(x_, i);
     return {};
@@ -1885,13 +1892,9 @@ std::vector<std::vector<std::string>> item_notes(const ExtractReport& r) {
 }
 
 Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, const std::stop_token& stop) {
-    ExtractReport rep;
-    rep.dry_run = o.dry_run;
-    rep.destination = o.destination;
     pr.reset(JobPhase::extracting);
     PACKER_TRY_ASSIGN(archive::ArchiveReader r,
                       archive::ArchiveReader::open(o.archive, o.limits, o.password));
-    rep.index_warning = r.index_warning();
     const auto& x = r.index();
 
     // Extraction preconditions: every decoder present and every block's decode memory
@@ -1917,7 +1920,18 @@ Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, con
                                   " MiB to decode; the memory limit is " +
                                   std::to_string(o.limits.max_block_memory >> 20) + " MiB");
     }
-    Job job(o, pr, stop, r, rep);
+    return extract_opened(r, o, {}, pr, stop);
+}
+
+Result<ExtractReport> extract_opened(archive::ArchiveReader& r, const ExtractOptions& o,
+                                     std::vector<std::uint8_t> leave_out, Progress& pr,
+                                     const std::stop_token& stop) {
+    ExtractReport rep;
+    rep.dry_run = o.dry_run;
+    rep.destination = o.destination;
+    rep.index_warning = r.index_warning();
+    pr.phase = JobPhase::extracting;
+    Job job(o, pr, stop, r, std::move(leave_out), rep);
     const auto s = job.run();
     job.record_items();
     rep.blocks_decoded = r.blocks_decoded();
@@ -1939,6 +1953,10 @@ void testing::set_before_commit_hook(BeforeCommitHook hook) {
         before_commit_hook() = std::move(hook);
     }
     g_before_commit_enabled.store(enable, std::memory_order_release);
+}
+
+void testing::set_small_write_delay(unsigned milliseconds) {
+    g_small_write_delay_ms.store(milliseconds, std::memory_order_relaxed);
 }
 
 testing::SmallQueuePeak testing::last_small_queue_peak() {

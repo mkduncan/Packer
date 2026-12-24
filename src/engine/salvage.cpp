@@ -3,9 +3,12 @@
 #include "archive/codec.hpp"
 #include "archive/crypto.hpp"
 #include "archive/format.hpp"
+#include "archive/pipeline.hpp"
 #include "core/checked.hpp"
 #include "core/hash.hpp"
 #include "core/unicode.hpp"
+#include "engine/extract.hpp"
+#include "engine/verify.hpp"
 #include "filesystem/file.hpp"
 #include "filesystem/metadata.hpp"
 #include "filesystem/os.hpp"
@@ -16,23 +19,25 @@
 #include <chrono>
 #include <cstring>
 #include <format>
-#include <map>
-#include <set>
 #include <unordered_map>
-
-#if defined(_WIN32)
-#include <windows.h>
-#endif
+#include <utility>
 
 namespace packer::engine {
 namespace {
 
 using namespace archive;
-using Native = std::filesystem::path::string_type;
 
 constexpr std::uint64_t kScanChunk = 4ull << 20;
 constexpr std::uint64_t kScanOverlap = 64;
-constexpr std::uint64_t kMaxSpliceBytes = 64ull << 20;
+constexpr std::uint64_t kMaxMergeBytes = 64ull << 20;
+// Records whose checksum fails are read again from their second byte on, so a
+// file full of forged headers could make the scan take quadratic time. The scan
+// stops checking further records once the failed ones add up to this many times
+// the size of the file.
+constexpr std::uint64_t kFailedReadFactor = 4;
+constexpr std::size_t kMaxDamagedListed = 100'000;
+// Steps spent on finding which blocks the lost files miss.
+constexpr std::uint64_t kMaxMissingSteps = 16ull << 20;
 
 std::uint32_t read_le32(const std::uint8_t* p) noexcept {
     return std::uint32_t{p[0]} | (std::uint32_t{p[1]} << 8) | (std::uint32_t{p[2]} << 16) |
@@ -52,119 +57,24 @@ Result<Bytes> read_exact(const fs::InputFile& f, std::uint64_t off, std::uint64_
     return buf;
 }
 
-bool is_all_zero(const std::uint8_t* p, std::size_t n) noexcept {
-    for (std::size_t i = 0; i < n; ++i)
-        if (p[i] != 0)
-            return false;
-    return true;
-}
-
-std::string sanitize_component(std::string n) {
-    if (n.empty() || n == ".")
-        return "_";
-    if (n == "..")
-        return "__";
-    for (char& c : n) {
-        const auto u = static_cast<unsigned char>(c);
-        bool bad = u == '/' || u == 0;
-#if defined(_WIN32)
-        bad = bad || u == '\\' || u < 0x20 || u == ':' || u == '<' || u == '>' || u == '"' || u == '|' ||
-              u == '?' || u == '*';
-#endif
-        if (bad)
-            c = '_';
+// Creates `dir` directly under `root`, or accepts it when it exists. Never goes
+// through a symbolic link or junction.
+Status ensure_directory(const std::filesystem::path& root, const std::filesystem::path& dir) {
+    if (fs::probe(root) == fs::PathKind::none) {
+        std::error_code ec;
+        std::filesystem::create_directories(root, ec);
+        if (ec)
+            return make_error(ErrorCode::io, "cannot create destination directory: " + ec.message());
     }
-#if defined(_WIN32)
-    while (!n.empty() && (n.back() == '.' || n.back() == ' '))
-        n.back() = '_';
-    if (!fs::invalid_component_reason(n).empty()) {
-        const auto dot = n.find('.');
-        n.insert(dot == std::string::npos ? n.size() : dot, "_");
-    }
-#endif
-    return n;
-}
-
-Native to_native(std::string_view utf8) {
-#if defined(_WIN32)
-    return unicode::wtf8_to_wide(utf8);
-#else
-    return Native(utf8);
-#endif
-}
-
-Native collision_key(const Native& n) {
-#if defined(_WIN32)
-    if (n.empty())
-        return n;
-    Native out(n.size(), L'\0');
-    const int got =
-        LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, n.data(), static_cast<int>(n.size()),
-                      out.data(), static_cast<int>(out.size()), nullptr, nullptr, 0);
-    return got == static_cast<int>(n.size()) ? out : n;
-#else
-    return n;
-#endif
-}
-
-std::string with_counter(std::string_view n, unsigned k, bool dir) {
-    const auto dot = dir ? std::string_view::npos : n.rfind('.');
-    const std::string tag = "_" + std::to_string(k);
-    if (dot == std::string_view::npos || dot == 0)
-        return std::string(n) + tag;
-    return std::string(n.substr(0, dot)) + tag + std::string(n.substr(dot));
-}
-
-bool ensure_safe_dir_chain(const std::filesystem::path& root, const std::filesystem::path& dir,
-                           std::string& err_out) {
-    std::error_code ec;
-    const auto root_kind = fs::probe(root);
-    if (root_kind == fs::PathKind::redirect) {
-        err_out = "destination root is a symbolic link or junction";
-        return false;
-    }
-    if (root_kind == fs::PathKind::none) {
-        if (!std::filesystem::create_directories(root, ec) && ec) {
-            err_out = "cannot create destination directory: " + ec.message();
-            return false;
-        }
-    } else if (root_kind != fs::PathKind::directory) {
-        err_out = "destination root is not a directory";
-        return false;
-    }
-    if (dir == root)
-        return true;
-    const auto rel = dir.lexically_relative(root);
-    if (rel.empty() || rel.native().starts_with(std::filesystem::path("..").native())) {
-        err_out = "path escapes destination directory";
-        return false;
-    }
-    std::filesystem::path cur = root;
-    for (const auto& part : rel) {
-        if (part.empty() || part == ".")
-            continue;
-        if (part == "..") {
-            err_out = "path escapes destination directory";
-            return false;
-        }
-        cur /= part;
-        const auto pk = fs::probe(cur);
-        if (pk == fs::PathKind::directory)
-            continue;
-        if (pk == fs::PathKind::redirect) {
-            err_out = "refusing to write through an existing symbolic link or junction";
-            return false;
-        }
-        if (pk != fs::PathKind::none) {
-            err_out = "a non-directory exists at directory path";
-            return false;
-        }
-        if (auto cs = fs::create_directory(cur); !cs) {
-            err_out = cs.error().message;
-            return false;
-        }
-    }
-    return true;
+    if (const auto k = fs::probe(root); k != fs::PathKind::directory && k != fs::PathKind::redirect)
+        return make_error(ErrorCode::invalid_argument, "the destination is not a directory");
+    const auto kind = fs::probe(dir);
+    if (kind == fs::PathKind::none)
+        return fs::create_directory(dir);
+    if (kind != fs::PathKind::directory)
+        return make_error(ErrorCode::invalid_argument,
+                          "'" + fs::os::display(dir) + "' exists and is not a directory");
+    return {};
 }
 
 bool verify_block_payload(const fs::InputFile& f, std::uint64_t payload_off, std::uint64_t stored_size,
@@ -201,67 +111,111 @@ std::optional<Index> try_decode_index(const Bytes& rec, std::uint64_t seed, std:
     return std::move(*decoded);
 }
 
-std::optional<Bytes> splice_index_copies(const Bytes& a, const Bytes& b, std::size_t grain) {
-    if (a.size() != b.size() || grain == 0)
+// Damaged sectors usually read as zeros, so where one copy has a hole the other
+// one still has the byte. The holes start at sectors of the disk, not of the
+// record, so nothing is assumed about where they are. The caller checks the
+// checksum of the result.
+std::optional<Bytes> merge_index_copies(const Bytes& a, const Bytes& b) {
+    if (a.size() != b.size())
         return std::nullopt;
     Bytes out(a.size());
-    bool used_a = false;
-    bool used_b = false;
-    for (std::size_t off = 0; off < a.size(); off += grain) {
-        const std::size_t len = std::min(grain, a.size() - off);
-        const bool za = is_all_zero(a.data() + off, len);
-        const bool zb = is_all_zero(b.data() + off, len);
-        if (za && !zb) {
-            std::memcpy(out.data() + off, b.data() + off, len);
-            used_b = true;
-        } else {
-            std::memcpy(out.data() + off, a.data() + off, len);
-            if (!za && zb)
-                used_a = true;
-        }
-    }
-    if (!used_a && !used_b)
-        return std::nullopt;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        out[i] = static_cast<std::uint8_t>(a[i] | b[i]);
     return out;
 }
 
-void collect_missing_blocks(const Index& idx, std::uint64_t stream_id,
-                            const std::vector<std::uint8_t>& block_decodable,
-                            std::vector<std::uint8_t>& visited_streams,
-                            std::vector<std::uint8_t>& visited_blocks, std::set<std::uint64_t>& out) {
-    if (stream_id >= idx.streams.size() || visited_streams[static_cast<std::size_t>(stream_id)])
-        return;
-    visited_streams[static_cast<std::size_t>(stream_id)] = 1;
-    const StreamDesc& s = idx.streams[static_cast<std::size_t>(stream_id)];
-    if (s.kind == StreamKind::stored) {
-        for (const auto& r : s.chunks) {
-            for (std::uint64_t k = 0; k < r.count; ++k) {
-                const std::uint64_t cid = r.first + k;
-                if (cid >= idx.chunks.size())
-                    continue;
-                const std::uint64_t bid = idx.chunks[static_cast<std::size_t>(cid)].block;
-                if (bid >= idx.blocks.size() || block_decodable[static_cast<std::size_t>(bid)])
-                    continue;
-                if (visited_blocks[static_cast<std::size_t>(bid)])
-                    continue;
-                visited_blocks[static_cast<std::size_t>(bid)] = 1;
-                const auto& deps = idx.blocks[static_cast<std::size_t>(bid)].dependencies;
-                bool dep_missing = false;
-                for (const std::uint64_t dep : deps) {
-                    const std::size_t before = out.size();
-                    collect_missing_blocks(idx, dep, block_decodable, visited_streams, visited_blocks, out);
-                    if (out.size() > before)
-                        dep_missing = true;
+enum class BlockState : std::uint8_t {
+    decodable,
+    damaged,    // header or payload missing, or its checksum fails
+    no_decoder, // this build has no decoder for one of its methods
+    too_large,  // needs more decode memory than the limit allows
+    waiting,    // intact, but a stream it depends on cannot be decoded
+};
+
+struct Loss {
+    std::vector<std::uint64_t> blocks; // damaged blocks, ascending
+    std::string reason;
+};
+
+// Finds out why a stream cannot be decoded.
+class LossFinder {
+public:
+    LossFinder(const Index& x, const std::vector<BlockState>& states)
+        : x_(x), states_(states), seen_streams_(x.streams.size()), seen_blocks_(x.blocks.size()) {}
+
+    [[nodiscard]] bool gave_up() const noexcept { return steps_ == 0; }
+
+    Loss of(std::uint64_t stream) {
+        ++round_;
+        Loss loss;
+        bool no_decoder = false;
+        bool too_large = false;
+        std::vector<std::uint64_t> todo{stream};
+        while (!todo.empty() && spend()) {
+            const auto id = static_cast<std::size_t>(todo.back());
+            todo.pop_back();
+            if (id >= seen_streams_.size() || !first_visit(seen_streams_, id))
+                continue;
+            const StreamDesc& s = x_.streams[id];
+            if (s.kind == StreamKind::derived &&
+                !Registry::instance().can_decode(s.method.id, s.method.version))
+                no_decoder = true;
+            todo.insert(todo.end(), s.inputs.begin(), s.inputs.end());
+            for (const auto& r : s.chunks)
+                for (std::uint64_t c = r.first; c < r.first + r.count && c < x_.chunks.size() && spend();
+                     ++c) {
+                    const auto b = static_cast<std::size_t>(x_.chunks[static_cast<std::size_t>(c)].block);
+                    if (b >= seen_blocks_.size() || !first_visit(seen_blocks_, b))
+                        continue;
+                    const auto& deps = x_.blocks[b].dependencies;
+                    switch (states_[b]) {
+                    case BlockState::decodable:
+                        break;
+                    case BlockState::damaged:
+                        loss.blocks.push_back(b);
+                        break;
+                    case BlockState::no_decoder:
+                        no_decoder = true;
+                        break;
+                    case BlockState::too_large:
+                        too_large = true;
+                        break;
+                    case BlockState::waiting:
+                        todo.insert(todo.end(), deps.begin(), deps.end());
+                        break;
+                    }
                 }
-                if (!dep_missing)
-                    out.insert(bid);
-            }
         }
-    } else {
-        for (const std::uint64_t in_id : s.inputs)
-            collect_missing_blocks(idx, in_id, block_decodable, visited_streams, visited_blocks, out);
+        std::ranges::sort(loss.blocks);
+        if (!loss.blocks.empty())
+            loss.reason = "depends on damaged or missing blocks";
+        else if (no_decoder)
+            loss.reason = "needs a codec or transform this build does not have";
+        else if (too_large)
+            loss.reason = "needs more memory to decode than the limit allows";
+        else
+            loss.reason = "depends on data that cannot be decoded";
+        return loss;
     }
-}
+
+private:
+    bool spend() noexcept {
+        if (steps_ == 0)
+            return false;
+        --steps_;
+        return true;
+    }
+    bool first_visit(std::vector<std::uint32_t>& seen, std::size_t id) const {
+        return std::exchange(seen[id], round_) != round_;
+    }
+
+    const Index& x_;
+    const std::vector<BlockState>& states_;
+    std::vector<std::uint32_t> seen_streams_;
+    std::vector<std::uint32_t> seen_blocks_;
+    std::uint32_t round_ = 0;
+    std::uint64_t steps_ = kMaxMissingSteps;
+};
 
 bool try_probe_decode(std::string_view key, ByteSpan payload, std::uint64_t raw_size,
                       std::uint64_t max_block_memory, const std::stop_token& stop, Bytes& decoded) {
@@ -454,19 +408,15 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                     }
                 }
             }
-            if (!index && prim_bytes && sec_bytes && irec_sz <= kMaxSpliceBytes) {
-                for (const std::size_t grain : {std::size_t{4096}, std::size_t{512}}) {
-                    if (auto spliced = splice_index_copies(*prim_bytes, *sec_bytes, grain)) {
-                        if (auto idx = try_decode_index(*spliced, seed, max_index_raw,
-                                                        opts.limits.max_chunk_references, begin,
-                                                        trailer->primary_index_offset, keys.get())) {
-                            index = std::move(*idx);
-                            rep.index_source = "spliced";
-                            rep.warnings.push_back(std::format(
-                                "both index copies had disjoint damage; rebuilt by splicing {}-byte sectors",
-                                grain));
-                            break;
-                        }
+            if (!index && prim_bytes && sec_bytes && irec_sz <= kMaxMergeBytes) {
+                if (const auto merged = merge_index_copies(*prim_bytes, *sec_bytes)) {
+                    if (auto idx =
+                            try_decode_index(*merged, seed, max_index_raw, opts.limits.max_chunk_references,
+                                             begin, trailer->primary_index_offset, keys.get())) {
+                        index = std::move(*idx);
+                        rep.index_source = "merged";
+                        rep.warnings.push_back("both index copies are damaged; rebuilt the index from the "
+                                               "parts that each still has");
                     }
                 }
             }
@@ -475,6 +425,23 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
 
     // 3. Walk the file scanning for PKBL block headers (and PKIX index records if still needed).
     std::unordered_map<std::uint64_t, SalvagedBlock> intact_by_id;
+    std::uint64_t failed_reads_left = kFailedReadFactor * std::min(file_size, ~std::uint64_t{0} / 8);
+    bool scan_limited = false;
+    // Whether a record of `size` bytes may still be read; counts it as failed.
+    const auto may_read = [&](std::uint64_t size) {
+        if (size > failed_reads_left) {
+            scan_limited = true;
+            return false;
+        }
+        failed_reads_left -= size;
+        return true;
+    };
+    const auto add_damaged = [&](std::uint64_t offset, std::uint64_t id, std::string reason) {
+        if (rep.damaged_blocks.size() < kMaxDamagedListed)
+            rep.damaged_blocks.push_back({offset, id, std::move(reason)});
+        else
+            scan_limited = true;
+    };
     {
         Bytes buf(static_cast<std::size_t>(std::min<std::uint64_t>(file_size, kScanChunk + kScanOverlap)));
         std::uint64_t pos = 0;
@@ -496,14 +463,16 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                             continue;
                         if (bh->raw_size > limits::max_block_raw ||
                             !range_within(off + kBlockHeaderSize, bh->stored_size, file_size)) {
-                            rep.damaged_blocks.push_back(
-                                {off, bh->block_id,
-                                 "block payload extends past end of file or exceeds limit"});
+                            add_damaged(off, bh->block_id,
+                                        "block payload extends past end of file or exceeds limit");
                             continue;
                         }
+                        if (!may_read(bh->stored_size))
+                            continue;
                         bool cancelled = false;
                         if (verify_block_payload(file, off + kBlockHeaderSize, bh->stored_size, seed,
                                                  bh->payload_checksum, stop, cancelled)) {
+                            failed_reads_left += bh->stored_size;
                             SalvagedBlock sb{off,          bh->block_id,         bh->stored_size,
                                              bh->raw_size, bh->payload_checksum, {},
                                              "indexed"};
@@ -514,16 +483,15 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                         }
                         if (cancelled)
                             return make_error(ErrorCode::cancelled, "cancelled");
-                        rep.damaged_blocks.push_back({off, bh->block_id, "payload checksum mismatch"});
+                        add_damaged(off, bh->block_id, "payload checksum mismatch");
                     } else if (read_le32(buf.data() + i + 4) == kBlockHeaderSize) {
                         const std::uint64_t bid = read_le64(buf.data() + i + 8);
                         const std::uint64_t ssz = read_le64(buf.data() + i + 16);
                         const std::uint64_t rsz = read_le64(buf.data() + i + 24);
                         if (rsz <= limits::max_block_raw &&
                             range_within(off + kBlockHeaderSize, ssz, file_size)) {
-                            rep.damaged_blocks.push_back(
-                                {off, bid,
-                                 "cannot verify block checksum without archive header/trailer UUID"});
+                            add_damaged(off, bid,
+                                        "cannot verify block checksum without archive header/trailer UUID");
                         }
                     }
                 } else if (magic == kIndexMagic && !index && seed_known && (!encrypted || keys != nullptr)) {
@@ -531,7 +499,8 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                     auto ih = decode_index_header(ByteSpan(buf.data() + i, kIndexHeaderSize), seed);
                     if (!ih || ih->raw_size > max_index_raw || ih->stored_size > max_index_stored)
                         continue;
-                    if (!range_within(off + kIndexHeaderSize, ih->stored_size, file_size))
+                    if (!range_within(off + kIndexHeaderSize, ih->stored_size, file_size) ||
+                        !may_read(ih->stored_size))
                         continue;
                     if (auto rec = read_exact(file, off, kIndexHeaderSize + ih->stored_size)) {
                         if (auto idx =
@@ -554,6 +523,10 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
             pos += kScanChunk;
         }
     }
+
+    if (scan_limited)
+        rep.warnings.push_back("the file has more damaged or false block headers than are worth checking; "
+                               "some were left out");
 
     if (!index) {
         rep.index_recovered = false;
@@ -592,9 +565,7 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                     continue;
                 }
                 if (!dir_ready) {
-                    std::string derr;
-                    if (!ensure_safe_dir_chain(opts.destination, blk_dir, derr))
-                        return make_error(ErrorCode::io, derr);
+                    PACKER_TRY_STATUS(ensure_directory(opts.destination, blk_dir));
                     dir_ready = true;
                 }
                 auto payload = read_exact(file, sb.offset + kBlockHeaderSize, sb.stored_size);
@@ -664,101 +635,75 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
         return rep;
     }
 
-    // 4. Index recovered: match intact blocks against index descriptors and compute survivability.
+    // 4. Index recovered: find out which blocks and streams can still be decoded.
     rep.index_recovered = true;
     const auto& reg = Registry::instance();
     const std::size_t nblocks = index->blocks.size();
     const std::size_t nstreams = index->streams.size();
-    std::vector<std::uint8_t> block_matched(nblocks, 0);
-    for (std::size_t b = 0; b < nblocks; ++b) {
-        auto& bd = index->blocks[b];
-        const auto it = intact_by_id.find(b);
-        if (it != intact_by_id.end() && it->second.stored_size == bd.stored_size &&
-            it->second.raw_size == (encrypted ? 0 : bd.raw_size) &&
-            it->second.payload_checksum == bd.payload_checksum) {
-            if (it->second.offset != bd.offset) {
-                bd.offset = it->second.offset;
-                rep.warnings.push_back(std::format("block {}: relocated from offset {}", b, bd.offset));
+    std::vector<BlockState> states(nblocks, BlockState::damaged);
+    {
+        std::vector<std::uint8_t> listed(nblocks);
+        for (const auto& db : rep.damaged_blocks)
+            if (db.block_id < nblocks)
+                listed[static_cast<std::size_t>(db.block_id)] = 1;
+        for (std::size_t b = 0; b < nblocks; ++b) {
+            auto& bd = index->blocks[b];
+            const auto it = intact_by_id.find(b);
+            if (it == intact_by_id.end() || it->second.stored_size != bd.stored_size ||
+                it->second.raw_size != (encrypted ? 0 : bd.raw_size) ||
+                it->second.payload_checksum != bd.payload_checksum) {
+                if (!listed[b])
+                    rep.damaged_blocks.push_back({bd.offset, b, "block header missing or corrupted"});
+                continue;
             }
-            block_matched[b] = 1;
+            if (it->second.offset != bd.offset) {
+                rep.warnings.push_back(std::format("block {}: found at offset {} instead of {}", b,
+                                                   it->second.offset, bd.offset));
+                bd.offset = it->second.offset;
+            }
+            const auto need = block_decode_memory(bd);
+            if (std::ranges::any_of(
+                    bd.stages, [&](const auto& s) { return !reg.can_decode(s.method.id, s.method.version); }))
+                states[b] = BlockState::no_decoder;
+            else if (!need || *need > opts.limits.max_block_memory)
+                states[b] = BlockState::too_large;
+            else
+                states[b] = BlockState::waiting;
         }
     }
 
-    // Record any index block that wasn't already recorded as damaged or intact.
-    std::set<std::uint64_t> already_damaged;
-    for (const auto& db : rep.damaged_blocks)
-        already_damaged.insert(db.block_id);
-    for (std::size_t b = 0; b < nblocks; ++b) {
-        if (!block_matched[b] && !already_damaged.contains(b)) {
-            rep.damaged_blocks.push_back({index->blocks[b].offset, b, "block header missing or corrupted"});
-        }
-    }
-
-    std::vector<std::uint8_t> block_decodable(nblocks, 0);
     std::vector<std::uint8_t> stream_ok(nstreams, 0);
-    auto stages_available = [&](const BlockDesc& bd) {
-        for (const auto& s : bd.stages)
-            if (!reg.can_decode(s.method.id, s.method.version))
-                return false;
+    const auto all_streams_ok = [&](const std::vector<std::uint64_t>& ids) {
+        return std::ranges::all_of(
+            ids, [&](std::uint64_t id) { return id < nstreams && stream_ok[static_cast<std::size_t>(id)]; });
+    };
+    const auto chunks_ok = [&](const StreamDesc& sd) {
+        for (const auto& r : sd.chunks)
+            for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+                if (c >= index->chunks.size())
+                    return false;
+                const std::uint64_t b = index->chunks[static_cast<std::size_t>(c)].block;
+                if (b >= nblocks || states[static_cast<std::size_t>(b)] != BlockState::decodable)
+                    return false;
+            }
         return true;
     };
     const std::size_t max_rounds =
         static_cast<std::size_t>(limits::max_dependency_depth + limits::max_derived_depth + 4);
     for (std::size_t round = 0; round < max_rounds; ++round) {
         bool changed = false;
-        for (std::size_t b = 0; b < nblocks; ++b) {
-            if (block_decodable[b] || !block_matched[b])
-                continue;
-            const BlockDesc& bd = index->blocks[b];
-            if (!stages_available(bd))
-                continue;
-            bool deps_ok = true;
-            for (const std::uint64_t dep : bd.dependencies) {
-                if (dep >= nstreams || !stream_ok[static_cast<std::size_t>(dep)]) {
-                    deps_ok = false;
-                    break;
-                }
-            }
-            if (deps_ok) {
-                block_decodable[b] = 1;
+        for (std::size_t b = 0; b < nblocks; ++b)
+            if (states[b] == BlockState::waiting && all_streams_ok(index->blocks[b].dependencies)) {
+                states[b] = BlockState::decodable;
                 changed = true;
             }
-        }
         for (std::size_t s = 0; s < nstreams; ++s) {
             if (stream_ok[s])
                 continue;
             const StreamDesc& sd = index->streams[s];
-            bool ok = true;
-            if (sd.kind == StreamKind::stored) {
-                for (const auto& r : sd.chunks) {
-                    for (std::uint64_t k = 0; k < r.count; ++k) {
-                        const std::uint64_t cid = r.first + k;
-                        if (cid >= index->chunks.size()) {
-                            ok = false;
-                            break;
-                        }
-                        const std::uint64_t bid = index->chunks[static_cast<std::size_t>(cid)].block;
-                        if (bid >= nblocks || !block_decodable[static_cast<std::size_t>(bid)]) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    if (!ok)
-                        break;
-                }
-            } else {
-                if (!reg.can_decode(sd.method.id, sd.method.version)) {
-                    ok = false;
-                } else {
-                    for (const std::uint64_t in_id : sd.inputs) {
-                        if (in_id >= nstreams || !stream_ok[static_cast<std::size_t>(in_id)]) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-            }
-            if (ok) {
+            if (sd.kind == StreamKind::stored
+                    ? chunks_ok(sd)
+                    : reg.can_decode(sd.method.id, sd.method.version) && all_streams_ok(sd.inputs)) {
                 stream_ok[s] = 1;
                 changed = true;
             }
@@ -767,151 +712,91 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
             break;
     }
 
+    // 5. List the files that are lost. A file whose content survives is worth
+    // restoring without an alternate data stream that does not.
+    const std::size_t nentries = index->entries.size();
+    std::vector<std::uint8_t> leave_out(nentries, 0);
+    LossFinder finder(*index, states);
+    for (std::size_t i = 0; i < nentries; ++i) {
+        if (stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
+        Entry& e = index->entries[i];
+        const Entry* content = &e;
+        if (e.type == EntryType::hardlink)
+            content = &index->entries[static_cast<std::size_t>(e.hardlink_target)];
+        if (content->type == EntryType::file && !all_streams_ok({content->stream})) {
+            auto loss = finder.of(content->stream);
+            rep.lost_files.push_back({entry_display_path(*index, i), content->size, std::move(loss.blocks),
+                                      std::move(loss.reason)});
+            leave_out[i] = 1;
+            continue;
+        }
+        std::erase_if(e.meta.alt_streams, [&](const auto& a) {
+            if (all_streams_ok({a.stream}))
+                return false;
+            rep.warnings.push_back(std::format("{}:{}: the alternate data stream is lost: it {}",
+                                               entry_display_path(*index, i),
+                                               unicode::to_display_utf8(a.name), finder.of(a.stream).reason));
+            return true;
+        });
+    }
+    if (finder.gave_up())
+        rep.warnings.push_back(
+            "so many files are lost that the damaged blocks are not listed for all of them");
+
+    // 6. Hand what is left to the normal extraction, so that names, links, times
+    // and attributes, digests and the output limits are treated the same way.
     Header synth_hdr = header.value_or(Header{});
     synth_hdr.uuid = uuid;
     synth_hdr.mandatory_features = index->mandatory_features;
     Trailer synth_trl = trailer.value_or(Trailer{});
     synth_trl.uuid = uuid;
     synth_trl.archive_size = file_size;
-    std::string idx_warn = rep.index_source == "primary" ? "" : ("using " + rep.index_source + " index");
     PACKER_TRY_ASSIGN(ArchiveReader reader,
                       ArchiveReader::open_salvaged(std::move(file), synth_hdr, synth_trl, std::move(*index),
-                                                   std::move(keys), opts.limits, std::move(idx_warn)));
+                                                   std::move(keys), opts.limits, {}));
+    ExtractOptions xo;
+    xo.archive = opts.archive;
+    xo.destination = opts.destination;
+    xo.existing = opts.overwrite ? ExistingPolicy::overwrite : ExistingPolicy::fail;
+    xo.names = NamePolicy::map;
+    xo.collisions = CollisionPolicy::rename;
+    xo.links = opts.restore_links ? LinkPolicy::restore : LinkPolicy::skip;
+    xo.continue_on_error = true;
+    xo.dry_run = opts.dry_run;
+    xo.check_free_space = opts.check_free_space;
+    xo.max_output_bytes = opts.max_output_bytes;
+    xo.limits = opts.limits;
+    PACKER_TRY_ASSIGN(const ExtractReport er, extract_opened(reader, xo, std::move(leave_out), pr, stop));
+    if (stop.stop_requested())
+        return make_error(ErrorCode::cancelled, "cancelled");
+
     const Index& x = reader.index();
-    const std::size_t nentries = x.entries.size();
-
-    // 5. Build safe confined paths for every entry.
-    std::vector<std::filesystem::path> dests(nentries);
-    std::vector<std::string> displays(nentries);
-    std::unordered_map<std::uint64_t, std::map<Native, bool>> taken;
-    for (std::size_t i = 0; i < nentries; ++i) {
-        const Entry& e = x.entries[i];
-        std::string disp = unicode::to_display_utf8(e.name);
-        displays[i] = e.parent ? (displays[static_cast<std::size_t>(e.parent - 1)] + "/" + disp) : disp;
-        const bool is_dir = e.type == EntryType::directory;
-        std::string name = sanitize_component(disp);
-        if (name != disp)
-            rep.warnings.push_back(std::format("renamed '{}' to '{}' for safe salvage", displays[i], name));
-        auto& used = taken[e.parent];
-        Native nat = to_native(name);
-        if (used.contains(collision_key(nat))) {
-            for (unsigned k = 2;; ++k) {
-                const std::string cand = with_counter(name, k, is_dir);
-                Native cnat = to_native(cand);
-                if (!used.contains(collision_key(cnat))) {
-                    name = cand;
-                    nat = std::move(cnat);
-                    break;
-                }
-            }
-        }
-        used.emplace(collision_key(nat), true);
-        const std::filesystem::path base =
-            e.parent == 0 ? opts.destination : dests[static_cast<std::size_t>(e.parent - 1)];
-        dests[i] = base / std::filesystem::path(nat);
-    }
-
-    // 6. Restore directories and every surviving regular file (verifying BLAKE3-256).
-    for (std::size_t i = 0; i < nentries; ++i) {
-        if (x.entries[i].type == EntryType::directory) {
-            if (!opts.dry_run) {
-                std::string derr;
-                if (!ensure_safe_dir_chain(opts.destination, dests[i], derr)) {
-                    rep.warnings.push_back(std::format("dir '{}': {}", displays[i], derr));
-                    continue;
-                }
-            }
-            ++rep.directories;
-        }
-    }
-
-    for (std::size_t i = 0; i < nentries; ++i) {
-        if (stop.stop_requested())
-            return make_error(ErrorCode::cancelled, "cancelled");
-        const Entry& e = x.entries[i];
-        std::uint64_t sid = e.stream;
-        std::uint64_t fsize = e.size;
-        Digest256 fdigest = e.digest;
-        if (e.type == EntryType::hardlink && e.hardlink_target < nentries) {
-            const Entry& tgt = x.entries[static_cast<std::size_t>(e.hardlink_target)];
-            if (tgt.type != EntryType::file)
-                continue;
-            sid = tgt.stream;
-            fsize = tgt.size;
-            fdigest = tgt.digest;
-        } else if (e.type != EntryType::file) {
-            continue;
-        }
-
-        if (sid >= nstreams || !stream_ok[static_cast<std::size_t>(sid)]) {
-            std::vector<std::uint8_t> vs(nstreams, 0);
-            std::vector<std::uint8_t> vb(nblocks, 0);
-            std::set<std::uint64_t> missing;
-            collect_missing_blocks(x, sid, block_decodable, vs, vb, missing);
-            std::vector<std::uint64_t> mv(missing.begin(), missing.end());
-            std::string reason = mv.empty() ? "required codec/transform unavailable or damaged"
-                                            : "depends on damaged or missing block(s)";
-            rep.lost_files.push_back({displays[i], fsize, std::move(mv), std::move(reason)});
-            continue;
-        }
-        if (opts.max_output_bytes &&
-            (fsize > opts.max_output_bytes || rep.bytes_written > opts.max_output_bytes - fsize)) {
-            rep.lost_files.push_back({displays[i], fsize, {}, "max-output limit reached"});
-            continue;
-        }
-        if (auto rc = reader.check_reconstruction(sid); !rc) {
-            rep.lost_files.push_back({displays[i], fsize, {}, rc.error().message});
-            continue;
-        }
-        if (opts.dry_run) {
-            rep.restored_files.push_back({displays[i], fsize});
-            rep.bytes_written += fsize;
-            continue;
-        }
-        std::string derr;
-        if (!ensure_safe_dir_chain(opts.destination, dests[i].parent_path(), derr)) {
-            rep.lost_files.push_back({displays[i], fsize, {}, derr});
-            continue;
-        }
-        auto of = fs::OutputFile::create_temp_for(dests[i]);
-        if (!of) {
-            rep.lost_files.push_back({displays[i], fsize, {}, of.error().message});
-            continue;
-        }
-        Blake3 h;
-        std::uint64_t written = 0;
-        auto rs = reader.read_stream(
-            sid,
-            [&](ByteSpan chunk) -> Status {
-                if (!chunk.empty()) {
-                    PACKER_TRY_STATUS(of->write_at(written, chunk));
-                    h.update(chunk);
-                    written += chunk.size();
-                }
-                return {};
-            },
-            stop);
-        if (!rs) {
-            of->discard();
-            if (rs.error().code == ErrorCode::cancelled)
-                return make_error(ErrorCode::cancelled, "cancelled");
-            rep.lost_files.push_back({displays[i], fsize, {}, rs.error().message});
-            continue;
-        }
-        if (written != fsize || h.finalize() != fdigest) {
-            of->discard();
+    const auto notes = item_notes(er);
+    for (std::size_t k = 0; k < er.items.size(); ++k) {
+        const ItemResult& item = er.items[k];
+        const bool written = item.outcome == ItemOutcome::restored || item.outcome == ItemOutcome::differs;
+        const Entry* e = &x.entries[static_cast<std::size_t>(item.entry)];
+        if (e->type == EntryType::hardlink)
+            e = &x.entries[static_cast<std::size_t>(e->hardlink_target)];
+        if (e->type == EntryType::file && !written) {
+            std::string reason;
+            for (const auto& n : notes[k])
+                reason += (reason.empty() ? "" : "; ") + n;
             rep.lost_files.push_back(
-                {displays[i], fsize, {}, "decoded content failed BLAKE3-256 check; output removed"});
+                {item.path, e->size, {}, reason.empty() ? item_outcome_name(item.outcome) : reason});
             continue;
         }
-        if (auto cs = of->commit(opts.overwrite, false); !cs) {
-            of->discard();
-            rep.lost_files.push_back({displays[i], fsize, {}, cs.error().message});
-            continue;
-        }
-        rep.restored_files.push_back({displays[i], fsize});
-        rep.bytes_written += fsize;
+        for (const auto& n : notes[k])
+            rep.warnings.push_back(item.path + ": " + n);
+        if (e->type == EntryType::file)
+            rep.restored_files.push_back({item.path, e->size});
+        else if (written && e->type == EntryType::directory)
+            ++rep.directories;
+        else if (written)
+            ++rep.links;
     }
+    rep.bytes_written = er.dry_run ? er.planned_bytes : er.bytes_written;
 
     rep.seconds = seconds_since(t_start);
     return rep;
