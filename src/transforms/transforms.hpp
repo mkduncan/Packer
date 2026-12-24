@@ -84,7 +84,7 @@ struct ContainerLayout {
     // object files a library was built from), not for a transformation.
     bool for_deduplication = false;
 };
-std::optional<ContainerLayout> container_layout(ByteSpan input);
+std::optional<ContainerLayout> container_layout(ByteSpan input, const TransformContext* ctx = nullptr);
 // The container-split output separating `pieces` (sorted, disjoint, within
 // `input`) from the rest; pieces beyond the parameter limit stay in the
 // skeleton.

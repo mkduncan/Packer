@@ -305,7 +305,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
   - `image-filter` v2 (native + CharLS 2.4.5 + libwebp 1.6.0 + libjxl 0.13.0): lossless 2D MED + green subtraction, JPEG-LS, WebP `VP8L`, or 8/16-bit JPEG XL Modular coding for uncompressed BMP, TGA, binary PGM/PPM, and hinted rasters
   - `wav-flac` v2 (libFLAC 1.5.0): lossless PCM WAVE and AIFF/AIFC audio coding
   - `bcj2-x86` (LZMA SDK): 4-stream x86 executable call/jump separation
-  - `container-split`: recursive decomposition of TAR (including PAX/GNU), ZIP/ZIP64 (OOXML, ODF, EPUB, JAR, APK, methods 0/8/12/14/93/95), SVR4 CPIO, ISO 9660, Debian `.deb`, RPM, Quake `.pak`, Doom `.wad`, Godot `.pck`, `ar`/`.lib` static archives, and embedded compressed frames inside `.pak`/Parquet/Arrow/SquashFS/binary containers
+  - `container-split`: recursive decomposition of TAR (including PAX/GNU), ZIP/ZIP64 (OOXML, ODF, EPUB, JAR, APK, methods 0/8/12/14/93/95), SVR4 CPIO, ISO 9660, Debian `.deb`, RPM, Quake `.pak`, Doom `.wad`, Godot `.pck`, `ar`/`.lib` static archives, pictures and sound inside PDF and `.doc`/`.xls`/`.ppt` files, and embedded compressed frames inside `.pak`/Parquet/Arrow/SquashFS/binary containers
 - **Opt-in content-fidelity mode** (`--set optimization.fidelity=content`): off in all 7 built-in profiles; when explicitly enabled, allows canonical re-encoding via **8 content-fidelity re-encoders** (non-standard PNG, `.gz`, `.zst`, `.bz2`, `.xz`, single-volume ZIP/JAR/OOXML/EPUB/ODF, lossless `.webp`, and lossless `.jxl`) verified by decoded payloads, recording original size and BLAKE3 digest in metadata record `14`.
 
 ### Extensible Codec & Filter Portfolio

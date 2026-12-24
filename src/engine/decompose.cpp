@@ -643,7 +643,10 @@ Result<std::optional<std::uint64_t>> Decomposer::attempt(const StreamTransform& 
         // Only pieces with a transform to try are separated; without any,
         // splitting would change nothing but the layout. Pieces separated for
         // sharing with identical streams (ar members) need neither.
-        const auto layout = transforms::container_layout(data);
+        TransformContext lctx;
+        lctx.stop = stop_;
+        lctx.deadline = deadline_;
+        const auto layout = transforms::container_layout(data, &lctx);
         auto collect_skel = [&] {
             std::vector<std::string_view> sk = layout->skeleton_transforms;
             if (sk.empty() && layout->deflated_entries)

@@ -1191,6 +1191,12 @@ see `L-018`). This build separates
 - RPM v3/v4 packages (`ED AB EE DB` 96-byte lead, 8-byte-aligned signature
   header section, immutable header section, and trailing compressed payload
   exposed as one piece of at least 64 bytes);
+- complete JPEG (at least 512 bytes), PNG (256), and RIFF/WAVE (512) files
+  inside PDF (`%PDF-`) and OLE/CFB v3 and v4 files (`.doc`, `.xls`, `.ppt`),
+  found by their signature in the first 256 MiB and walked by their markers or
+  chunks to their end; in an OLE file also stream parts of at least 512 bytes
+  that lie in one piece and start with a zlib, gzip, or ZIP signature, found
+  through its FAT and directory;
 - sub-streams whose boundaries another transform reported, for example the
   separate streams that `deflate-rebuild`, `bzip2-rebuild`, `zstd-rebuild`,
   `lz4-rebuild`, `xz-rebuild`, `brotli-rebuild`, `snappy-rebuild`, or
