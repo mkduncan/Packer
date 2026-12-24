@@ -54,8 +54,8 @@ using Native = std::filesystem::path::string_type;
 constexpr std::size_t kWriteRun = 4u << 20;
 constexpr std::uint64_t kSmallPoolMaxFile = 1u << 20;
 constexpr std::size_t kSmallPoolMinFiles = 20;
-constexpr std::size_t kSmallPoolMaxPending = 512;
-constexpr std::uint64_t kSmallPoolMaxBytes = 32u << 20;
+constexpr std::size_t kSmallPoolMaxPending = 64;
+constexpr std::uint64_t kSmallPoolMaxBytes = 4u << 20;
 
 struct SmallFileTask {
     std::size_t seq = 0;
@@ -203,6 +203,7 @@ public:
         SmallFileTask task;
         SmallFileOutcome outcome;
         bool done = false;
+        std::atomic<bool> ready{false};
     };
 
     SmallFilePool(unsigned nworkers, bool stop_on_error, std::uint64_t max_bytes, std::stop_token stop)
@@ -339,7 +340,7 @@ private:
                     note_fail(slot->task.seq);
             }
             if (slot->outcome.kind != SmallFileOutcome::Kind::needs_sync)
-                slot->task.data.clear();
+                Bytes{}.swap(slot->task.data);
             bool notify = false;
             {
                 std::lock_guard lock(mu_);
@@ -347,6 +348,7 @@ private:
                     it != busy_parents_.end())
                     busy_parents_.erase(it);
                 slot->done = true;
+                slot->ready.store(true, std::memory_order_release);
                 notify = waiters_ > 0;
             }
             if (notify)
@@ -1385,14 +1387,14 @@ Status Job::run() {
         if (rollback_mode) {
             if (ev.slot->outcome.committed)
                 rollback_paths.push_back(items_[ev.entry_idx].dest);
-            ev.slot->task.data.clear();
+            Bytes{}.swap(ev.slot->task.data);
             return;
         }
         if (ev.slot->outcome.kind == SmallFileOutcome::Kind::needs_sync) {
             ev.slot->task.allow_replace = true;
             ev.slot->task.parent_fresh = false;
             ev.slot->outcome = run_small_file(ev.slot->task, stop_);
-            ev.slot->task.data.clear();
+            Bytes{}.swap(ev.slot->task.data);
         }
         Item& it = items_[ev.entry_idx];
         const Entry& e = x_.entries[ev.entry_idx];
@@ -1546,6 +1548,16 @@ Status Job::run() {
                     ++pr_.done_items;
                     continue;
                 }
+            }
+            while (!pending.empty() &&
+                   (pending.front().is_dir || pending.front().slot->ready.load(std::memory_order_acquire))) {
+                drain_one();
+                if (stopped() || rollback_mode)
+                    break;
+            }
+            if (stopped() || rollback_mode || pool->has_failure()) {
+                drain_all();
+                break;
             }
             while (!pending.empty() && !pool->can_submit_without_blocking(pending_files, e.size)) {
                 drain_one();
