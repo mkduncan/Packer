@@ -33,6 +33,27 @@ bool is_slow_decode_codec(std::string_view key, const ParamValues& params) noexc
     return false;
 }
 
+bool slow_decode_block_worth_splitting(const BlockHint& hint) noexcept {
+    if (hint.formats.empty())
+        return true;
+    std::uint64_t total = 0;
+    std::uint64_t max_fmt = 0;
+    for (const auto& [fmt, bytes] : hint.formats) {
+        (void)fmt;
+        if (bytes > max_fmt)
+            max_fmt = bytes;
+        if (total > std::numeric_limits<std::uint64_t>::max() - bytes)
+            total = std::numeric_limits<std::uint64_t>::max();
+        else
+            total += bytes;
+    }
+    if (total == 0)
+        return true;
+    const std::uint64_t thresh = (total / 10000ull) * kSlowDecodeSplitDominantFormatBps +
+                                 ((total % 10000ull) * kSlowDecodeSplitDominantFormatBps) / 10000ull;
+    return max_fmt < thresh;
+}
+
 SpeedModel modeled_speed(std::string_view k, const ParamValues& p) {
     const std::int64_t lv = p.empty() ? 0 : p[0];
     if (k == "store")
@@ -1703,7 +1724,10 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             hint.allow_split && cfg.slow_decode_block_cap != 0 && raw.size() > cfg.slow_decode_block_cap &&
             !t.dict && is_slow_decode_codec(t.method->info.key, t.params) && !deadline_passed() &&
             !stop.stop_requested() && (effective_mem == 0 || effective_mem >= raw.size() * 3);
-        if (try_split) {
+        const bool worth_splitting = try_split && slow_decode_block_worth_splitting(hint);
+        if (try_split && !worth_splitting) {
+            d.reason += "; kept single block (dominant format >= 95%, split skipped)";
+        } else if (worth_splitting) {
             for (std::size_t i = 0; i < trials.size(); ++i)
                 if (i != *b)
                     trials[i].full.reset();
@@ -1728,6 +1752,15 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 effective_mem != 0
                     ? (effective_mem > raw.size() * 2 ? (effective_mem - raw.size() * 2) / slice_par : 0)
                     : 0;
+            const std::uint64_t headroom =
+                (whole_cost / 10000ull) * kSlowDecodeSplitMaxOverheadBps +
+                ((whole_cost % 10000ull) * kSlowDecodeSplitMaxOverheadBps) / 10000ull;
+            const std::uint64_t max_split_cost =
+                headroom <= std::numeric_limits<std::uint64_t>::max() - whole_cost
+                    ? whole_cost + headroom
+                    : std::numeric_limits<std::uint64_t>::max();
+            std::uint64_t running_split_cost = 0;
+            bool exceeded_early = false;
             std::vector<Result<OptimizedBlock>> slice_results;
             slice_results.reserve(n_slices);
             bool split_aborted = false;
@@ -1769,9 +1802,27 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                         split_aborted = true;
                     }
                 }
+                if (!split_aborted) {
+                    for (std::size_t k = 0; k < batch; ++k) {
+                        const std::uint64_t sc = slice_results[s_pos + k]->decision.stored_cost;
+                        if (running_split_cost > std::numeric_limits<std::uint64_t>::max() - sc) {
+                            exceeded_early = true;
+                            split_aborted = true;
+                            break;
+                        }
+                        running_split_cost += sc;
+                        if (running_split_cost > max_split_cost && s_pos + k + 1 < n_slices) {
+                            exceeded_early = true;
+                            split_aborted = true;
+                            break;
+                        }
+                    }
+                }
                 s_pos += batch;
             }
-            if (!split_aborted && slice_results.size() == n_slices) {
+            if (exceeded_early) {
+                d.reason += "; kept single block (split exceeded +0.35% overhead limit early)";
+            } else if (!split_aborted && slice_results.size() == n_slices) {
                 std::uint64_t split_stored_cost = 0;
                 std::uint64_t split_raw_total = 0;
                 bool overflow = false;

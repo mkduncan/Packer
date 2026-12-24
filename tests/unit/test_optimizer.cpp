@@ -1317,3 +1317,116 @@ TEST(Optimizer, SlowDecodeBlockCapCreateRoundTripAndDeterminism) {
     EXPECT_EQ(read_file(t / "out/in/a.txt"), crossing);
     EXPECT_EQ(read_file(t / "out/in/b.txt"), tail);
 }
+
+TEST(Optimizer, SlowDecodeBlockWorthSplittingGate) {
+    BlockHint empty;
+    EXPECT_TRUE(slow_decode_block_worth_splitting(empty));
+
+    BlockHint single;
+    single.formats = {{"xml", 10000}};
+    EXPECT_FALSE(slow_decode_block_worth_splitting(single));
+
+    BlockHint exact_95;
+    exact_95.formats = {{"text", 9500}, {"json", 500}};
+    EXPECT_FALSE(slow_decode_block_worth_splitting(exact_95));
+
+    BlockHint below_95;
+    below_95.formats = {{"text", 9499}, {"json", 501}};
+    EXPECT_TRUE(slow_decode_block_worth_splitting(below_95));
+
+    BlockHint mixed;
+    mixed.formats = {{"tar", 650}, {"unknown", 350}};
+    EXPECT_TRUE(slow_decode_block_worth_splitting(mixed));
+}
+
+TEST(Optimizer, SlowDecodeBlockCapSkipsDominantSingleFormatBlock) {
+    Bytes raw = text(512u << 10, 91);
+    const Bytes runs(512u << 10, static_cast<std::uint8_t>('A'));
+    const Bytes high = noise(256u << 10, 99);
+    raw.insert(raw.end(), runs.begin(), runs.end());
+    raw.insert(raw.end(), high.begin(), high.end());
+    const std::uint64_t cap = 512u << 10;
+
+    config::Profile p = builtin("Maximum");
+    p.dictionaries.enabled = false;
+    p.optimization.analysis_depth = 1;
+    for (auto& [k, ms] : p.codecs)
+        if (k != "store")
+            ms.enabled = (k == "bsc");
+    OptimizerConfig cfg = cfg_for(p, /*deterministic=*/true);
+    cfg.slow_decode_block_cap = cap;
+
+    BlockHint single_hint = lane("text");
+    single_hint.allow_split = true;
+    single_hint.formats = {{"xml", raw.size()}};
+    auto skipped = optimize_block(raw, single_hint, cfg, {}, /*threads=*/2);
+    ASSERT_TRUE(skipped) << skipped.error().message;
+    EXPECT_TRUE(skipped->extra_blocks.empty());
+    EXPECT_EQ(skipped->block.raw_size, raw.size());
+    EXPECT_NE(skipped->decision.reason.find("split skipped"), std::string::npos) << skipped->decision.reason;
+    expect_decodes(raw, *skipped);
+
+    BlockHint mixed_hint = lane("binary");
+    mixed_hint.allow_split = true;
+    mixed_hint.formats = {{"tar", 650}, {"unknown", 350}};
+    auto split = optimize_block(raw, mixed_hint, cfg, {}, /*threads=*/2);
+    ASSERT_TRUE(split) << split.error().message;
+    ASSERT_EQ(split->extra_blocks.size(), 2u);
+    EXPECT_NE(split->decision.chosen.find("(3 blocks)"), std::string::npos) << split->decision.chosen;
+    Bytes reassembled;
+    for (const auto* eb : {&split->block, &split->extra_blocks[0], &split->extra_blocks[1]}) {
+        archive::BlockDesc d;
+        d.raw_size = eb->raw_size;
+        d.stored_size = eb->payload.size();
+        d.stages = eb->stages;
+        d.decode_memory = eb->decode_memory;
+        Bytes slice(static_cast<std::size_t>(eb->raw_size));
+        ASSERT_TRUE(archive::decode_block(eb->payload, d, slice, {}));
+        reassembled.insert(reassembled.end(), slice.begin(), slice.end());
+    }
+    EXPECT_EQ(reassembled, raw);
+}
+
+TEST(Optimizer, SlowDecodeBlockCapEarlyAbortDeterminism) {
+    // Repeat a 512 KiB 64-symbol block four times: whole block compresses far
+    // better than independent 512 KiB slices, so the prefix exceeds +0.35%
+    // before the final slice runs.
+    Bytes slice = noise(512u << 10, 113);
+    for (auto& b : slice)
+        b = static_cast<std::uint8_t>('A' + (b & 0x3Fu));
+    Bytes raw;
+    raw.reserve(slice.size() * 4);
+    for (int i = 0; i < 4; ++i)
+        raw.insert(raw.end(), slice.begin(), slice.end());
+    const std::uint64_t cap = 512u << 10;
+
+    config::Profile p = builtin("Maximum");
+    p.dictionaries.enabled = false;
+    p.optimization.analysis_depth = 1;
+    for (auto& [k, ms] : p.codecs)
+        if (k != "store")
+            ms.enabled = (k == "bsc");
+    OptimizerConfig cfg = cfg_for(p, /*deterministic=*/true);
+    cfg.slow_decode_block_cap = cap;
+
+    BlockHint split_hint = lane("text");
+    split_hint.allow_split = true;
+
+    auto r1 = optimize_block(raw, split_hint, cfg, {}, /*threads=*/1);
+    auto r4 = optimize_block(raw, split_hint, cfg, {}, /*threads=*/4);
+    ASSERT_TRUE(r1) << r1.error().message;
+    ASSERT_TRUE(r4) << r4.error().message;
+    EXPECT_TRUE(r1->extra_blocks.empty());
+    EXPECT_TRUE(r4->extra_blocks.empty());
+    EXPECT_EQ(r1->block.payload, r4->block.payload);
+    ASSERT_EQ(r1->block.stages.size(), r4->block.stages.size());
+    for (std::size_t i = 0; i < r1->block.stages.size(); ++i) {
+        EXPECT_EQ(r1->block.stages[i].method.id, r4->block.stages[i].method.id);
+        EXPECT_EQ(r1->block.stages[i].method.version, r4->block.stages[i].method.version);
+        EXPECT_EQ(r1->block.stages[i].params, r4->block.stages[i].params);
+    }
+    EXPECT_NE(r1->decision.reason.find("kept single block"), std::string::npos) << r1->decision.reason;
+    EXPECT_NE(r4->decision.reason.find("kept single block"), std::string::npos) << r4->decision.reason;
+    EXPECT_NE(r1->decision.reason.find("early"), std::string::npos) << r1->decision.reason;
+    expect_decodes(raw, *r1);
+}

@@ -18,6 +18,13 @@ if(MSVC)
   else()
     target_compile_options(packer_project_options INTERFACE -Wno-missing-field-initializers -Wno-unused-parameter)
   endif()
+  if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    # Restored for first-party code only (third-party targets build with /O2 /MTd).
+    target_compile_options(packer_project_options INTERFACE /Od /Ob0)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+      target_compile_options(packer_project_options INTERFACE /RTC1)
+    endif()
+  endif()
   # Every thread's 1 MiB stack is committed when the thread starts: a stack
   # that grows page by page fails with a stack overflow, not an error, once
   # the system or a job object refuses more memory (D-0065).

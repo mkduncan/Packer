@@ -59,6 +59,8 @@ jobs:
       actions: read
     outputs:
       version: ${{ steps.check.outputs.version }}
+      dep_hash: ${{ steps.check.outputs.dep_hash }}
+      ci_sha: ${{ steps.check.outputs.ci_sha }}
       ci_url: ${{ steps.check.outputs.ci_url }}
       ci_jobs: ${{ steps.check.outputs.ci_jobs }}
       ci_duration: ${{ steps.check.outputs.ci_duration }}
@@ -137,32 +139,67 @@ jobs:
             fi
           fi
 
-          # Require the latest completed push ci.yml run on the exact commit to have
-          # succeeded with every expected job present and green (no missing, failed,
-          # skipped, or cancelled jobs).
-          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${commit_sha}&event=push&per_page=20" --jq '.workflow_runs' > "$tmp_json/ci_runs.json"
-          ci_id="$(python3 - "$tmp_json/ci_runs.json" "$tmp_json/ci_run.json" "$commit_sha" <<'PY'
-          import json, pathlib, sys
+          # Require a green full ci.yml run on the exact commit OR on any commit
+          # with the exact same git tree (^{tree}), with every expected job
+          # present and passed (zero skipped/failed/cancelled).
+          head_tree="$(git rev-parse "${commit_sha}^{tree}")"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?status=success&per_page=40" --jq '.workflow_runs' > "$tmp_json/ci_runs.json"
+          ci_meta="$(python3 - "$tmp_json/ci_runs.json" "$tmp_json/ci_run.json" "$commit_sha" "$head_tree" "${GITHUB_REPOSITORY}" <<'PY'
+          import importlib.util, json, pathlib, subprocess, sys
           runs = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-          completed = [r for r in runs if r.get("status") == "completed"]
-          completed.sort(key=lambda r: r.get("run_number", 0), reverse=True)
-          if not completed:
-              sys.exit(f"Release gate failed: no completed push ci.yml run found on commit {sys.argv[3]}")
-          r = completed[0]
-          pathlib.Path(sys.argv[2]).write_text(json.dumps(r), encoding="utf-8")
-          if r.get("conclusion") != "success":
-              sys.exit(
-                  f"Release gate failed: latest push ci.yml run {r['id']} on commit {sys.argv[3]} "
-                  f"concluded {r.get('conclusion')!r}"
+          commit_sha, head_tree, repo = sys.argv[3], sys.argv[4], sys.argv[5]
+          spec = importlib.util.spec_from_file_location("check_ci_jobs", "scripts/check-ci-jobs.py")
+          ccj = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(ccj)
+
+          candidates = [r for r in runs if r.get("status") == "completed" and r.get("conclusion") == "success"]
+          # Prefer exact-SHA push runs, then exact-SHA any event, then same-tree newest run.
+          def sort_key(r):
+              is_exact = (r.get("head_sha") == commit_sha)
+              is_push = (r.get("event") == "push")
+              return (1 if is_exact else 0, 1 if is_push else 0, int(r.get("run_number") or 0))
+          candidates.sort(key=sort_key, reverse=True)
+
+          wf_raw = subprocess.check_output(
+              ["git", "show", f"{commit_sha}:.github/workflows/ci.yml"],
+              text=True,
+              encoding="utf-8",
+          )
+          expected = ccj.parse_expected_ci_jobs(wf_raw)
+
+          for r in candidates:
+              r_sha = r.get("head_sha") or ""
+              if not r_sha:
+                  continue
+              if r_sha != commit_sha:
+                  tr = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{r_sha}^{{tree}}"], capture_output=True, text=True)
+                  r_tree = tr.stdout.strip() if tr.returncode == 0 else ""
+                  if not r_tree:
+                      ga = subprocess.run(["gh", "api", f"repos/{repo}/commits/{r_sha}", "--jq", ".commit.tree.sha"], capture_output=True, text=True)
+                      r_tree = ga.stdout.strip() if ga.returncode == 0 else ""
+                  if not r_tree or r_tree != head_tree:
+                      continue
+              rid = str(r["id"])
+              jobs_raw = subprocess.check_output(
+                  ["gh", "api", "--paginate", f"repos/{repo}/actions/runs/{rid}/jobs?per_page=100", "--jq", ".jobs"],
+                  text=True, encoding="utf-8",
               )
-          print(r["id"])
+              jobs = ccj.load_jobs_json(jobs_raw)
+              ok, summary = ccj.verify_ci_jobs(expected, jobs, rid)
+              if ok:
+                  pathlib.Path(sys.argv[2]).write_text(json.dumps(r), encoding="utf-8")
+                  print(f"{rid}|{r_sha}|{summary}")
+                  sys.exit(0)
+          sys.exit(f"Release gate failed: no full green ci.yml run found for commit {commit_sha} (tree {head_tree})")
           PY
           )"
+          ci_id="${ci_meta%%|*}"
+          ci_rest="${ci_meta#*|}"
+          ci_sha="${ci_rest%%|*}"
+          ci_jobs_summary="${ci_rest#*|}"
           ci_duration="$(python3 scripts/check-ci-jobs.py --duration-repo "${GITHUB_REPOSITORY}" --run-json "$tmp_json/ci_run.json")"
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${ci_id}/jobs?per_page=100" --jq '.jobs' > "$tmp_json/ci_jobs.json"
-          git show "${commit_sha}:.github/workflows/ci.yml" > "$tmp_json/ci.yml"
-          ci_jobs_summary="$(python3 scripts/check-ci-jobs.py --workflow "$tmp_json/ci.yml" --jobs-json "$tmp_json/ci_jobs.json" --run-id "$ci_id")"
           ci_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${ci_id}"
+          echo "Verified CI run ${ci_id} (commit ${ci_sha}, ${ci_jobs_summary}, ${ci_duration})"
 
           # Require a passing fuzz.yml run on the exact commit with every job green.
           gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/fuzz.yml/runs?head_sha=${commit_sha}&status=success&per_page=10" --jq '.workflow_runs' > "$tmp_json/fuzz_runs.json"
@@ -343,7 +380,14 @@ jobs:
           PY
           fi
 
+          dep_hash="$(python3 scripts/check-ci-tree-reuse.py --mode dep-hash | sed -n 's/^dep_hash=//p')"
+          if [ -z "$dep_hash" ]; then
+            echo "Release gate failed: could not compute dep_hash" >&2
+            exit 1
+          fi
           echo "version=$cmake_ver" >> "$GITHUB_OUTPUT"
+          echo "dep_hash=$dep_hash" >> "$GITHUB_OUTPUT"
+          echo "ci_sha=$ci_sha" >> "$GITHUB_OUTPUT"
           echo "checked_sha=$commit_sha" >> "$GITHUB_OUTPUT"
           echo "ci_url=$ci_url" >> "$GITHUB_OUTPUT"
           echo "ci_jobs=$ci_jobs_summary" >> "$GITHUB_OUTPUT"
@@ -367,6 +411,7 @@ jobs:
           TEST_FAILED_CITED_RUN: ${{ inputs.test_failed_cited_run }}
           CHECKED_SHA: ${{ steps.check.outputs.checked_sha }}
           VER: ${{ steps.check.outputs.version }}
+          CI_SHA: ${{ steps.check.outputs.ci_sha }}
           CI_URL: ${{ steps.check.outputs.ci_url }}
           CI_JOBS: ${{ steps.check.outputs.ci_jobs }}
           CI_DUR: ${{ steps.check.outputs.ci_duration }}
@@ -385,9 +430,11 @@ jobs:
             ref_link="${CHECKED_SHA}"
           fi
           release_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          python3 - "$VER" "${GITHUB_REPOSITORY}" "$ref_link" "$CHECKED_SHA" "$CI_URL" "$CI_JOBS" "$CI_DUR" "$FUZZ_URL" "$FUZZ_JOBS" "$FUZZ_DUR" "$BENCH_URL" "$BENCH_JOBS" "$BENCH_DUR" "$COV" "$COV_DELTA" "$release_url" "$DRY_RUN" "$TEST_MISSING_FIGURE" "$TEST_FAILED_CITED_RUN" <<'PY'
+          python3 - "$VER" "${GITHUB_REPOSITORY}" "$ref_link" "$CHECKED_SHA" "$CI_SHA" "$CI_URL" "$CI_JOBS" "$CI_DUR" "$FUZZ_URL" "$FUZZ_JOBS" "$FUZZ_DUR" "$BENCH_URL" "$BENCH_JOBS" "$BENCH_DUR" "$COV" "$COV_DELTA" "$release_url" "$DRY_RUN" "$TEST_MISSING_FIGURE" "$TEST_FAILED_CITED_RUN" <<'PY'
           import pathlib, re, sys
-          ver, repo, ref, sha, ci_url, ci_jobs, ci_dur, fuzz_url, fuzz_jobs, fuzz_dur, bench_url, bench_jobs, bench_dur, cov, cov_delta, release_url, dry, miss_fig, bad_run = sys.argv[1:20]
+          ver, repo, ref, sha, ci_sha, ci_url, ci_jobs, ci_dur, fuzz_url, fuzz_jobs, fuzz_dur, bench_url, bench_jobs, bench_dur, cov, cov_delta, release_url, dry, miss_fig, bad_run = sys.argv[1:21]
+          ci_label = ci_sha[:7] if ci_sha else sha[:7]
+          same_tree_note = f" (same tree as `{sha[:7]}`)" if (ci_sha and ci_sha != sha) else ""
           text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
           m = re.search(rf"^## \[{re.escape(ver)}\] - \d{{4}}-\d{{2}}-\d{{2}}[^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
           if not m or not m.group(1).strip():
@@ -404,14 +451,14 @@ jobs:
               notes += "\n\n" + bench_p.read_text(encoding="utf-8").strip()
           bench_bullet = f"- **CI benchmark (`bench.yml` on `{sha[:7]}`, {bench_jobs} active jobs, {bench_dur}):** {bench_url}\n" if bench_url else ""
           cov_bullet = "" if (dry == "1" and miss_fig == "1") else (
-              f"- **Coverage (`win-coverage` on `{sha[:7]}`):** {cov}\n"
+              f"- **Coverage (`win-coverage` on `{ci_label}`):** {cov}\n"
               f"- **Coverage delta:** {cov_delta}\n"
           )
           notes += (
               "\n\n### Verification & Signing\n\n"
               f"- **Tagged commit:** `{sha}`\n"
               f"- **Release workflow (verifies push CI gate + builds, smoke-tests, attests, and publishes packages):** {release_url}\n"
-              f"- **Push CI run on `{sha[:7]}` ({ci_jobs} passed, {ci_dur}):** {ci_url}\n"
+              f"- **Push CI run on `{ci_label}` ({ci_jobs} passed, {ci_dur}):** {ci_url}{same_tree_note}\n"
               f"- **Fuzz campaign on `{sha[:7]}` ({fuzz_jobs} passed, {fuzz_dur}):** {fuzz_url}\n"
               f"{bench_bullet}"
               f"{cov_bullet}"
@@ -463,6 +510,11 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/win-release
+          key: thirdparty-win-release-${{ needs.verify-version.outputs.dep_hash }}
       - name: signing certificate (disabled until maintainer supplies credentials)
         if: vars.PACKER_SIGNING_ENABLED == 'true'
         shell: pwsh
@@ -477,10 +529,14 @@ jobs:
         env:
           PACKER_SIGN_PFX_PASSWORD: ${{ secrets.PACKER_SIGN_PFX_PASSWORD }}
           PACKER_SIGN_TIMESTAMP_URL: ${{ vars.PACKER_SIGN_TIMESTAMP_URL }}
-        run: >
-          ./scripts/build.ps1 -Preset win-release -Tier full -Verify
-          ${{ vars.PACKER_SIGNING_ENABLED == 'true' && '-Sign' || '' }}
-          -Package
+        run: |
+          $prebuilt = ""
+          if ("${{ steps.tp-cache.outputs.cache-hit }}" -eq "true" -and (Test-Path ".deps/prebuilt/win-release/PrebuiltDeps.cmake")) {
+            $prebuilt = (Join-Path $PWD ".deps/prebuilt/win-release").Replace('\', '/')
+          }
+          $signArgs = if ($env:PACKER_SIGNING_ENABLED -eq 'true') { @('-Sign') } else { @() }
+          $pbArgs = if ($prebuilt) { @('-PrebuiltDepsDir', $prebuilt) } else { @() }
+          ./scripts/build.ps1 -Preset win-release -Tier full -Verify @signArgs @pbArgs -Package
       - name: Omit packer-gui.exe (dry-run fault injection test)
         if: inputs.dry_run == true && inputs.test_omit_gui == true
         shell: pwsh
@@ -558,10 +614,21 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/linux-gcc14
+          key: thirdparty-linux-gcc14-${{ needs.verify-version.outputs.dep_hash }}
       - name: Install toolchain and GUI build dependencies
-        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev xvfb x11-utils xdotool imagemagick
+        run: bash scripts/apt-install.sh ninja-build cmake g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev xvfb x11-utils xdotool imagemagick
       - name: Configure, build, and test (linux-gui)
-        run: cmake --preset linux-gui -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 && cmake --build --preset linux-gui && ctest --preset linux-gui-full
+        run: |
+          set -euo pipefail
+          pb_arg=""
+          if [ "${{ steps.tp-cache.outputs.cache-hit }}" = "true" ] && [ -f "$PWD/.deps/prebuilt/linux-gcc14/PrebuiltDeps.cmake" ]; then
+            pb_arg="-DPACKER_PREBUILT_DEPS_DIR=$PWD/.deps/prebuilt/linux-gcc14"
+          fi
+          cmake --preset linux-gui -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 $pb_arg && cmake --build --preset linux-gui && ctest --preset linux-gui-full
       - name: Verify static linkage and ELF hardening
         run: |
           bash scripts/verify-static.sh build/linux-gui
@@ -640,7 +707,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - run: apk add --no-cache git bash cmake ninja g++ python3 binutils file linux-headers
+      - run: apk add --no-cache git bash cmake ninja g++ python3 binutils file linux-headers tar zstd
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -648,8 +715,19 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/linux-musl
+          key: thirdparty-linux-musl-${{ needs.verify-version.outputs.dep_hash }}
       - name: Configure, build, and test (linux-musl-static)
-        run: cmake --preset linux-musl-static -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ && cmake --build --preset linux-musl-static && ctest --preset linux-musl-static-full
+        run: |
+          set -euo pipefail
+          pb_arg=""
+          if [ "${{ steps.tp-cache.outputs.cache-hit }}" = "true" ] && [ -f "$PWD/.deps/prebuilt/linux-musl/PrebuiltDeps.cmake" ]; then
+            pb_arg="-DPACKER_PREBUILT_DEPS_DIR=$PWD/.deps/prebuilt/linux-musl"
+          fi
+          cmake --preset linux-musl-static -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ $pb_arg && cmake --build --preset linux-musl-static && ctest --preset linux-musl-static-full
       - name: Verify static linkage and ELF hardening
         run: |
           bash scripts/verify-static.sh build/linux-musl-static
