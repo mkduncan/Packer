@@ -57,14 +57,18 @@ if(PACKER_BUILD_TESTS)
     if(NOT PACKER_SANITIZER STREQUAL "none")
       math(EXPR _mutations "(${_mutations} + 2) / 3")
     endif()
+    set(_fuzz_cost 100)
+    if(t STREQUAL "codec" OR t STREQUAL "transform")
+      set(_fuzz_cost 350)
+    endif()
     add_test(NAME full.Fuzz.${t}.Replay
       COMMAND packer_fuzz_${t}_replay --mutations ${_mutations}
               "${PACKER_FUZZ_CORPUS}/${t}" "${CMAKE_CURRENT_SOURCE_DIR}/regressions/${t}")
-    set_tests_properties(full.Fuzz.${t}.Replay PROPERTIES LABELS full FIXTURES_REQUIRED fuzz_seeds TIMEOUT 900)
+    set_tests_properties(full.Fuzz.${t}.Replay PROPERTIES LABELS full FIXTURES_REQUIRED fuzz_seeds TIMEOUT 900 COST ${_fuzz_cost})
   endforeach()
   # One seed per content signature (D-0073), 1,500 and more: 200 mutations
   # each keeps the replay within the timeout in instrumented Debug builds.
   add_test(NAME full.Fuzz.identify-signatures.Replay
     COMMAND packer_fuzz_identify_replay --mutations 200 "${PACKER_FUZZ_CORPUS}/identify-signatures")
-  set_tests_properties(full.Fuzz.identify-signatures.Replay PROPERTIES LABELS full FIXTURES_REQUIRED fuzz_seeds TIMEOUT 900)
+  set_tests_properties(full.Fuzz.identify-signatures.Replay PROPERTIES LABELS full FIXTURES_REQUIRED fuzz_seeds TIMEOUT 900 COST 350)
 endif()

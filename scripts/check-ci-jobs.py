@@ -287,32 +287,30 @@ def fetch_attempts_gh(repo: str, run_id: int, run_attempt: int) -> list[dict]:
 def self_test() -> int:
     root = pathlib.Path(__file__).resolve().parent.parent
     ci_path = root / ".github" / "workflows" / "ci.yml"
-    expected_21 = [
+    expected_19 = [
         "format",
-        "windows (win-release, full, true, true)",
-        "windows (win-msvc-release, full, true, false)",
-        "windows (win-release-cxx26, full, true, false)",
+        "win-release",
+        "linux-gui",
+        "win-msvc-release",
+        "win-release-cxx26",
         "windows (win-debug, full, false, false)",
         "windows (win-asan, full, false, false)",
         "windows (win-clangcl-ubsan, full, false, false)",
         "win-cross-config",
         "win-coverage",
-        "linux (linux-static-core)",
-        "linux (linux-gui)",
+        "linux-static-core",
         "linux-musl-static",
         "linux-container-memcap",
         "linux-asan-ubsan",
-        "linux-tsan (1)",
-        "linux-tsan (2)",
-        "linux-tsan (3)",
+        "linux-tsan",
         "linux-clang",
         "clang-tidy",
         "clang-tidy-windows",
         "macos",
     ]
     parsed_now = parse_expected_ci_jobs(ci_path.read_text(encoding="utf-8"))
-    if parsed_now != expected_21:
-        print(f"SELF-TEST FAIL: parsed ci.yml jobs mismatch:\n  got:  {parsed_now}\n  want: {expected_21}", file=sys.stderr)
+    if parsed_now != expected_19:
+        print(f"SELF-TEST FAIL: parsed ci.yml jobs mismatch:\n  got:  {parsed_now}\n  want: {expected_19}", file=sys.stderr)
         return 1
 
     # Embedded pre-split v0.2.5 ci.yml snippet (18 jobs, matching 50854082659).
@@ -358,10 +356,10 @@ jobs:
         print(f"SELF-TEST FAIL: pre-split ci.yml parse failed: {parsed_18}", file=sys.stderr)
         return 1
 
-    good_jobs = [{"name": n, "status": "completed", "conclusion": "success"} for n in expected_21]
-    ok, msg = verify_ci_jobs(expected_21, good_jobs, "123")
-    if not ok or msg != "21/21":
-        print(f"SELF-TEST FAIL: good 21/21 rejected: {ok} {msg}", file=sys.stderr)
+    good_jobs = [{"name": n, "status": "completed", "conclusion": "success"} for n in expected_19]
+    ok, msg = verify_ci_jobs(expected_19, good_jobs, "123")
+    if not ok or msg != "19/19":
+        print(f"SELF-TEST FAIL: good 19/19 rejected: {ok} {msg}", file=sys.stderr)
         return 1
 
     # Negative cases: missing, skipped, failure, cancelled, in_progress.
@@ -373,7 +371,7 @@ jobs:
         ("in_progress", [dict(j, status="in_progress", conclusion=None) if i == 0 else j for i, j in enumerate(good_jobs)]),
     ]
     for label, case_jobs in neg_cases:
-        ok, _ = verify_ci_jobs(expected_21, case_jobs, "123")
+        ok, _ = verify_ci_jobs(expected_19, case_jobs, "123")
         if ok:
             print(f"SELF-TEST FAIL: negative case {label} unexpectedly passed", file=sys.stderr)
             return 1
@@ -411,14 +409,14 @@ jobs:
     # Concatenated paginated JSON arrays.
     concat = json.dumps(good_jobs[:10]) + "\n" + json.dumps(good_jobs[10:])
     loaded = load_jobs_json(concat)
-    ok, msg = verify_ci_jobs(expected_21, loaded, "456")
-    if not ok or msg != "21/21":
+    ok, msg = verify_ci_jobs(expected_19, loaded, "456")
+    if not ok or msg != "19/19":
         print(f"SELF-TEST FAIL: paginated load failed: {ok} {msg}", file=sys.stderr)
         return 1
 
     print(
         "check-ci-jobs self-test PASSED "
-        "(21/21 current + 18/18 pre-split parsed, 5 negative job cases rejected, 1- and 2-attempt durations exact)."
+        "(19/19 current + 18/18 pre-split parsed, 5 negative job cases rejected, 1- and 2-attempt durations exact)."
     )
     return 0
 
