@@ -145,7 +145,8 @@ jobs:
             @("scripts/smoke-package.py", "--self-test"),
             @("scripts/run-tsan-shard.py", "--self-test"),
             @("scripts/check-container-memcap.py", "--self-test"),
-            @("scripts/check-prev-release-compat.py", "--self-test")
+            @("scripts/check-prev-release-compat.py", "--self-test"),
+            @("scripts/trim-caches.py", "--self-test")
           )
           foreach ($c in $checks) {
             Write-Host "==> python $($c -join ' ')"
