@@ -1,0 +1,32 @@
+== silesia: 12 files, 211,938,580 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Maximum                               44,929,826  21.20%  c  128.31s  x   7.31s  bit-exact
+   packer          Maximum                               44,614,687  21.05%  c  160.47s  x   3.06s  bit-exact
+== enwik8: 1 files, 100,000,000 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Maximum                               21,629,832  21.63%  c   23.70s  x   3.21s  bit-exact
+   packer          Maximum                               21,630,324  21.63%  c   23.92s  x   3.20s  bit-exact
+== logs: 4 files, 33,554,674 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Maximum                                4,599,143  13.71%  c    9.31s  x   2.69s  bit-exact
+   packer          Maximum                                4,599,443  13.71%  c    9.46s  x   2.68s  bit-exact
+
+#### Interleaved speed ratios (baseline / current, median wall time; >1.0x = faster)
+
+| Corpus | Profile | Baseline bytes | Current bytes | Size delta | Identical | Create speedup | Extract speedup | Bit-exact |
+|---|---|---:|---:|---:|---|---:|---:|---|
+| enwik8 | Maximum | 21,629,832 | 21,630,324 | +0.002% | NO | 0.99x | 1.00x | yes |
+| logs | Maximum | 4,599,143 | 4,599,443 | +0.007% | NO | 0.98x | 1.00x | yes |
+| silesia | Maximum | 44,929,826 | 44,614,687 | -0.701% | NO | 0.80x | 2.39x | yes |
