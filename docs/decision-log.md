@@ -3021,6 +3021,10 @@ decision gets a new entry that supersedes the old one.
   (30 derived streams each reading the previous twice behind a one-byte
   file: 1,073,741,825 references refused, opened with a wider limit).
 - **Verification:** with D-0063 (same runs).
+- **Correction in 0.3.0:** an empty stream held no chunk and so counted as no
+  reference, which let the same chain of derived streams over an empty stream
+  through, although walking it takes as many steps. Each use of an empty stream
+  now counts as one reference. The same test covers it.
 
 <a id="d-0065"></a>
 ## D-0065 Thread stacks are committed when a thread starts (post-release)
@@ -4587,3 +4591,33 @@ decision gets a new entry that supersedes the old one.
   [reports/item4-memcap-50932190025-linux.txt](reports/item4-memcap-50932190025-linux.txt),
   [reports/item4-memcap-50932190025-windows.txt](reports/item4-memcap-50932190025-windows.txt),
   and the six `reports/item4-memcap-50999650400-*.txt` reports.
+
+<a id="d-0093"></a>
+## D-0093 Trade creation time for extraction time in slow blocks, order parallel trees, write small files on several threads (0.3.0)
+
+- **Context:** With `v0.2.5`, `silesia` at Maximum spent most of its extraction
+  in single-threaded decoding of 64 MiB `bsc` and `ppmd` blocks. Two releases of
+  one project archived together ended up in different solid blocks, so the
+  second gained nothing from the first. Many small files were created, checked
+  and renamed one after another.
+- **Decision:**
+  1. A block won by a slow decoder is compressed again in slices of at most
+     12 MiB, kept when they cost at most 0.35% more (`kSlowDecodeBlockCap`,
+     `kSlowDecodeSplitMaxOverheadBps`). A block that is at least 95% one format
+     skips the second pass (`kSlowDecodeSplitDominantFormatBps`), and the pass
+     stops once its cost passes the limit.
+  2. A lane that holds parallel trees and is larger than two solid blocks is
+     ordered by the path below each tree.
+  3. Up to four workers write files of at most 1 MiB when a job extracts at
+     least 20 of them.
+- **Cost accepted:** Maximum creates `silesia` at 0.80 of `v0.2.5`'s speed for
+  2.39 times its extraction speed (run `51571157341`). Extraction with the
+  worker pool holds more decoded data in memory; figures are in the changelog.
+- **Compatibility:** archive format 1.1 is unchanged. `v0.2.5` lists, verifies
+  and extracts archives with split blocks and reordered files, which the
+  `linux-prev-release-compat` CI job checks on every full run.
+- **Verification:** `Optimizer.SlowDecodeBlock*`, the lane-ordering and
+  `SmallFilePool*` tests; benchmark reports `reports/item5-r2-compare-linux-*`,
+  `reports/item6-order-r3-compare-linux-51251288486.txt`,
+  `reports/item3-small-file-*` and
+  `reports/item2-max-speed-51571157341-linux.txt`.

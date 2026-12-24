@@ -1021,6 +1021,8 @@ std::uint64_t chunk_references(const Index& x) {
             for (const auto& r : s.chunks)
                 per[i] = add(per[i], r.count);
             total = add(total, per[i]);
+            // A walk visits an empty stream too, so each use of one counts.
+            per[i] = std::max<std::uint64_t>(per[i], 1);
         } else {
             for (const auto in : s.inputs)
                 per[i] = add(per[i], per[static_cast<std::size_t>(in)]);
