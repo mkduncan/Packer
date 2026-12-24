@@ -228,7 +228,7 @@ TEST(Archive, IndexesImplyingTooManyChunkReferencesAreRefused) {
     auto empty = ArchiveReader::open(empty_path);
     ASSERT_FALSE(empty.has_value());
     EXPECT_EQ(empty.error().code, ErrorCode::limit_exceeded);
-    EXPECT_NE(empty.error().message.find("1073741825 chunk references"), std::string::npos)
+    EXPECT_NE(empty.error().message.find("1073741824 chunk references"), std::string::npos)
         << empty.error().message;
 }
 
