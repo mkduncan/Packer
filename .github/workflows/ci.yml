@@ -219,6 +219,7 @@ jobs:
           PACKER_SIGN_TIMESTAMP_URL: ${{ vars.PACKER_SIGN_TIMESTAMP_URL }}
           SCCACHE_DIR: ${{ github.workspace }}/.deps/sccache/win-release
           SCCACHE_CACHE_SIZE: 400M
+          SCCACHE_IDLE_TIMEOUT: 1800
         run: |
           $prebuilt = (Join-Path $PWD ".deps/prebuilt/win-release").Replace('\', '/')
           $ltoCache = (Join-Path $PWD ".deps/lto-cache/win-release").Replace('\', '/')
@@ -516,6 +517,7 @@ jobs:
         env:
           SCCACHE_DIR: ${{ github.workspace }}/.deps/sccache/${{ matrix.preset }}
           SCCACHE_CACHE_SIZE: 400M
+          SCCACHE_IDLE_TIMEOUT: 1800
           CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/${{ matrix.preset }}
           CCACHE_MAXSIZE: 400M
           CCACHE_COMPILERCHECK: content
@@ -602,6 +604,7 @@ jobs:
         env:
           SCCACHE_DIR: ${{ github.workspace }}/.deps/sccache/win-coverage
           SCCACHE_CACHE_SIZE: 400M
+          SCCACHE_IDLE_TIMEOUT: 1800
         run: |
           $prebuilt = (Join-Path $PWD ".deps/prebuilt/win-coverage").Replace('\', '/')
           if ("${{ steps.tp-cache.outputs.cache-hit }}" -eq "true" -and (Test-Path "$prebuilt/PrebuiltDeps.cmake")) {

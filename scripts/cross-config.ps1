@@ -118,11 +118,12 @@ if ($hasExtreme) {
     $wave1Jobs += Start-CreateJob $builds.A (Join-Path $Work "extreme-A-1.pkra") $in "Extreme" 1 @() $true
     $wave1Jobs += Start-CreateJob $builds.B (Join-Path $Work "extreme-B-1.pkra") $in "Extreme" 1 @() $true
 }
-# Run all non-Extreme profiles concurrently in a third job while Extreme 1t runs.
+# Run all non-Extreme profiles (and then Extreme 8-thread sequentially) in a third
+# job on the remaining cores while Extreme 1-thread (A, B) runs concurrently.
 $nonExtreme = @($createCases | Where-Object { $_.Label -ne "Extreme" })
-if ($nonExtreme.Count -gt 0) {
+if ($nonExtreme.Count -gt 0 -or $hasExtreme) {
     $wave1Jobs += Start-Job -ScriptBlock {
-        param($bA, $bB, $workDir, $inputDir, $cases)
+        param($bA, $bB, $workDir, $inputDir, $cases, $runExtreme8)
         foreach ($c in $cases) {
             foreach ($pair in @(@("A", $bA), @("B", $bB))) {
                 $bk = $pair[0]; $exe = $pair[1]
@@ -138,15 +139,21 @@ if ($nonExtreme.Count -gt 0) {
                 }
             }
         }
-    } -ArgumentList $builds.A, $builds.B, $Work, $in, $nonExtreme
+        if ($runExtreme8) {
+            foreach ($pair in @(@("A", $bA), @("B", $bB))) {
+                $bk = $pair[0]; $exe = $pair[1]
+                $arc = Join-Path $workDir "extreme-$bk-8.pkra"
+                $cmdArgs = @("create", $arc, $inputDir, "--profile", "Extreme", "--threads", "8", "--deterministic", "--no-security", "--quiet")
+                $out = & $exe @cmdArgs 2>&1
+                $rc = $LASTEXITCODE
+                if ($rc -ne 0 -and $rc -ne 1) {
+                    throw "$exe $($cmdArgs -join ' ') exited $rc`n$($out -join "`n")"
+                }
+            }
+        }
+    } -ArgumentList $builds.A, $builds.B, $Work, $in, $nonExtreme, $hasExtreme
 }
 Wait-AllJobs $wave1Jobs
-
-if ($hasExtreme) {
-    # Run Extreme 8-thread on A and B sequentially so each gets full CPU without contention.
-    Invoke-Checked $builds.A @("create", (Join-Path $Work "extreme-A-8.pkra"), $in, "--profile", "Extreme", "--threads", "8", "--deterministic", "--no-security", "--quiet") -AllowWarnings
-    Invoke-Checked $builds.B @("create", (Join-Path $Work "extreme-B-8.pkra"), $in, "--profile", "Extreme", "--threads", "8", "--deterministic", "--no-security", "--quiet") -AllowWarnings
-}
 
 $failures = 0
 foreach ($c in $createCases) {
