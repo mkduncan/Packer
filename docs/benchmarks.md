@@ -296,8 +296,11 @@ small-file extraction time, and extraction memory:
   in 6.78-9.80 s across Packer's four profiles (ordered by block via D-0084);
   `xz -9` takes 2.58 s, `zstd -3` 3.13 s, `zstd -19` 3.24 s, and `7z -mx=5`
   4.37 s. Packer writes each file to a temporary name and renames it into
-  place after its digest is verified (D-0018), and writes files on one thread
-  (L-008); the per-file create and rename cost dominates on this host.
+  place after its digest is verified (D-0018), and `0.2.0`, measured here, wrote
+  files on one thread; the per-file create and rename cost dominates on this
+  host. `0.3.0` writes small files on up to four threads (L-008, D-0093):
+  `sources` extracts 2.04 times as fast as with `0.2.5` on Windows and 1.63
+  times on Linux (hosted runners, commit `2143724`, run `51320362919`).
 - **Memory.** On `silesia`, Packer Maximum peaks at 1,840 MiB during creation
   (less than `7z -mx=9` at 2,088 MiB, more than `xz -9` at 1,090 MiB) and
   439 MiB during extraction (against 255 MiB for `7z -mx=9` and 331 MiB for

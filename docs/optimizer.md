@@ -26,6 +26,13 @@ Creation reads the inputs in scan order and routes each stream to a **lane**
    are listed (prefixed with `solid <name>, ` inside a solid group). `auto`
    keeps automatic selection.
 
+Within a lane, files keep the scan order (depth first) unless the lane holds
+parallel trees, for example two releases of one project side by side, and is
+larger than two solid blocks. Then files with the same path below their tree
+are placed next to each other, so both versions fall into one solid block
+(`src/engine/create.cpp`, D-0093). Two solid blocks are 64 MiB in Balanced and
+128 MiB in Maximum; smaller lanes are not reordered.
+
 A pattern is a case-insensitive file-name glob (`*.log`); `path:<glob>`
 (the path in the archive); `dir:<glob>` (a directory's name: the
 directory and everything below it); `type:<name>`, where `<name>` is a
@@ -317,6 +324,23 @@ Every block gets a decision record (`BlockDecision`) with:
 `packer create --explain` prints these records. `packer analyze --explain`
 prints them for the sample blocks. The GUI planner shows them under
 "Candidate strategies per sample".
+
+## Splitting blocks won by a slow decoder
+
+`bsc`, `ppmd`, `zpaq` from level 3 and `kanzi` from level 7 decode a block on
+one thread, so a 64 MiB block won by one of them limits extraction speed. When
+such a codec wins a block larger than 12 MiB, the optimizer compresses the
+block a second time in independent slices of at most 12 MiB, and keeps the
+slices if together they cost at most 0.35% more than the whole block (D-0093).
+That second pass is skipped when one identified format fills at least 95% of
+the block, which in every measured case made slices lose by more than the
+limit, and it stops as soon as the slices compressed so far cost more than the
+limit allows. Neither rule depends on the number of threads. `--explain` says
+which of them applied.
+
+Text corpora of one format (`enwik8`, `logs`) keep whole blocks and create at
+the speed of 0.2.5. Mixed corpora such as `silesia` pay for the second pass
+when they are created and gain it back at every extraction.
 
 ## Block filters (stage 6)
 
