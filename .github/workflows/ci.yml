@@ -697,7 +697,7 @@ jobs:
       image: alpine:3.21
     timeout-minutes: 45
     steps:
-      - run: apk add --no-cache git bash cmake ninja g++ ccache python3 binutils file linux-headers
+      - run: apk add --no-cache git bash cmake ninja g++ ccache python3 binutils file linux-headers tar zstd
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
