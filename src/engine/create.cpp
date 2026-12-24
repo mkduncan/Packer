@@ -888,20 +888,32 @@ private:
     void launch(std::uint64_t id, std::shared_ptr<const Bytes> raw, BlockHint hint, bool delta = false) {
         const std::uint64_t raw_bytes = raw->size();
         const std::uint64_t per_contender = block_need(hint, raw_bytes);
-        const std::size_t active = inflight_.size() + 1;
-        const std::uint64_t rem_mem = inflight_budget_ > inflight_bytes_ + per_contender
-                                          ? inflight_budget_ - (inflight_bytes_ + per_contender)
-                                          : 0;
-        const std::uint64_t per_extra = std::max<std::uint64_t>(per_contender, 64ull << 20);
-        const unsigned mem_threads =
-            1u + static_cast<unsigned>(std::min<std::uint64_t>(threads_ - 1, rem_mem / per_extra));
-        const unsigned max_intra = finishing_ ? threads_ : std::max<unsigned>(1u, cfg_.max_full);
-        const unsigned block_threads =
-            std::min({std::max(1u, threads_ / static_cast<unsigned>(active)), mem_threads, max_intra});
-        const std::uint64_t reserved =
-            per_contender +
-            (block_threads > 1 ? static_cast<std::uint64_t>(block_threads - 1) * per_extra : 0);
-        const std::uint64_t task_budget = inflight_budget_ ? std::min(reserved, inflight_budget_) : reserved;
+        const bool lone_block =
+            inflight_.empty() && inflight_budget_ > 0 && per_contender > inflight_budget_ / 2;
+        unsigned block_threads = 1u;
+        std::uint64_t reserved = per_contender;
+        std::uint64_t task_budget = inflight_budget_ ? std::min(reserved, inflight_budget_) : reserved;
+        if (lone_block) {
+            // At most one block fits in inflight_budget_, so a second block
+            // would stall in throttle_for(); lend all threads to this block.
+            block_threads = std::max(1u, threads_);
+            reserved = std::max(per_contender, inflight_budget_);
+            task_budget = inflight_budget_;
+        } else {
+            const std::size_t active = inflight_.size() + 1;
+            const std::uint64_t rem_mem = inflight_budget_ > inflight_bytes_ + per_contender
+                                              ? inflight_budget_ - (inflight_bytes_ + per_contender)
+                                              : 0;
+            const std::uint64_t per_extra = std::max<std::uint64_t>(per_contender, 64ull << 20);
+            const unsigned mem_threads =
+                1u + static_cast<unsigned>(std::min<std::uint64_t>(threads_ - 1, rem_mem / per_extra));
+            const unsigned max_intra = finishing_ ? threads_ : std::max<unsigned>(1u, cfg_.max_full);
+            block_threads =
+                std::min({std::max(1u, threads_ / static_cast<unsigned>(active)), mem_threads, max_intra});
+            reserved = per_contender +
+                       (block_threads > 1 ? static_cast<std::uint64_t>(block_threads - 1) * per_extra : 0);
+            task_budget = inflight_budget_ ? std::min(reserved, inflight_budget_) : reserved;
+        }
         inflight_bytes_ += reserved;
         pr_.memory_in_use += reserved;
         Pending p;
