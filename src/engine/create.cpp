@@ -157,6 +157,8 @@ namespace {
 
 std::atomic<bool> g_after_chunk_read_enabled{false};
 std::mutex g_after_chunk_read_mutex;
+std::atomic<std::uint64_t> g_blocks_run_alone{0};
+
 testing::AfterChunkReadHook& after_chunk_read_hook() {
     static testing::AfterChunkReadHook hook;
     return hook;
@@ -888,17 +890,15 @@ private:
     void launch(std::uint64_t id, std::shared_ptr<const Bytes> raw, BlockHint hint, bool delta = false) {
         const std::uint64_t raw_bytes = raw->size();
         const std::uint64_t per_contender = block_need(hint, raw_bytes);
-        const bool lone_block =
-            inflight_.empty() && inflight_budget_ > 0 && per_contender > inflight_budget_ / 2;
-        unsigned block_threads = 1u;
+        unsigned block_threads = 1;
         std::uint64_t reserved = per_contender;
-        std::uint64_t task_budget = inflight_budget_ ? std::min(reserved, inflight_budget_) : reserved;
-        if (lone_block) {
-            // At most one block fits in inflight_budget_, so a second block
-            // would stall in throttle_for(); lend all threads to this block.
-            block_threads = std::max(1u, threads_);
+        // Under a memory limit, a block that needs more than half of the budget
+        // runs alone: a second one would only wait in throttle_for(). It gets
+        // every thread and the whole budget.
+        if (cfg_.codec_memory_budget != 0 && inflight_.empty() && per_contender > inflight_budget_ / 2) {
+            block_threads = threads_;
             reserved = std::max(per_contender, inflight_budget_);
-            task_budget = inflight_budget_;
+            g_blocks_run_alone.fetch_add(1, std::memory_order_relaxed);
         } else {
             const std::size_t active = inflight_.size() + 1;
             const std::uint64_t rem_mem = inflight_budget_ > inflight_bytes_ + per_contender
@@ -910,10 +910,9 @@ private:
             const unsigned max_intra = finishing_ ? threads_ : std::max<unsigned>(1u, cfg_.max_full);
             block_threads =
                 std::min({std::max(1u, threads_ / static_cast<unsigned>(active)), mem_threads, max_intra});
-            reserved = per_contender +
-                       (block_threads > 1 ? static_cast<std::uint64_t>(block_threads - 1) * per_extra : 0);
-            task_budget = inflight_budget_ ? std::min(reserved, inflight_budget_) : reserved;
+            reserved += static_cast<std::uint64_t>(block_threads - 1) * per_extra;
         }
+        const std::uint64_t task_budget = inflight_budget_ ? std::min(reserved, inflight_budget_) : reserved;
         inflight_bytes_ += reserved;
         pr_.memory_in_use += reserved;
         Pending p;
@@ -2319,6 +2318,10 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     rep.seconds = pr.elapsed_seconds();
     pr.phase = JobPhase::finished;
     return rep;
+}
+
+std::uint64_t testing::blocks_run_alone() {
+    return g_blocks_run_alone.load(std::memory_order_relaxed);
 }
 
 void testing::set_after_chunk_read_hook(AfterChunkReadHook hook) {

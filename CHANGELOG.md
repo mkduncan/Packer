@@ -7,6 +7,7 @@ the archive format is versioned independently (docs/format/).
 
 **What you get:**
 - **Extracting many small files needs less memory:** at most 64 decoded files or 4 MiB wait to be written, instead of 512 files or 32 MiB. `0.3.0` needed more memory than `0.2.5` here.
+- **Creating archives with a memory limit is faster:** when only one block fits into the budget, it gets every thread, and methods that fit side by side are tried side by side. Without a limit nothing changes.
 
 ## [0.3.0] - 2026-12-25
 
