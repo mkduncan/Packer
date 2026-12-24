@@ -593,8 +593,8 @@ dependency depths per range (via prefix sums and segment trees in
 (*limit exceeded*) an index
 whose chunk references, counting each stored stream's ranges once and each
 file's, alternate stream's, and block dependency's through derived streams
-per use, exceed a configurable limit (`--chunk-ref-limit`, default `2^28`), so
-that no walk over the index is longer than that.
+per use (a use of an empty stream counts as one reference), exceed a
+configurable limit (`--chunk-ref-limit`, default `2^28`), so that no walk over the index is longer than that.
 
 Reconstruction accounting (informative; src/archive/graph.cpp): the streams
 form a typed graph (derived streams name their method, version, and inputs).

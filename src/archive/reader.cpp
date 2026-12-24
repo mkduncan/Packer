@@ -490,6 +490,8 @@ private:
     }
 
     Result<Bytes> rebuild_one(std::uint64_t id, BlockList& touched) {
+        if (stop_.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
         const auto sit = streams_.find(id);
         if (sit == streams_.end())
             return make_error(ErrorCode::corrupt, "stream id out of range");
@@ -974,7 +976,8 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
         if (sid >= index_.streams.size())
             return false;
         const StreamDesc& s = index_.streams[static_cast<std::size_t>(sid)];
-        tmp_s.insert(sid);
+        if (!tmp_s.insert(sid).second)
+            return true;
         if (tmp_s.size() > kMaxSubStreamsPerItem)
             return false;
         if (s.kind == StreamKind::derived) {
@@ -1204,6 +1207,8 @@ Result<Bytes> ArchiveReader::stream_bytes(std::uint64_t id, const std::stop_toke
 }
 
 Result<Bytes> ArchiveReader::rebuild(std::uint64_t id, const std::stop_token& stop) {
+    if (stop.stop_requested())
+        return make_error(ErrorCode::cancelled, "cancelled");
     if (id >= index_.streams.size())
         return make_error(ErrorCode::corrupt, "stream id out of range");
     const StreamDesc& s = index_.streams[static_cast<std::size_t>(id)];

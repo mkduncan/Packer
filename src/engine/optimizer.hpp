@@ -115,9 +115,19 @@ inline constexpr std::uint64_t kSlowDecodeBlockCap = 12ull << 20;
 // up to `kSlowDecodeBlockCap` bytes.
 inline constexpr std::uint64_t kSlowDecodeSplitMaxOverheadBps = 35;
 
+// Skip post-winner slow-decode splitting when one identified format makes up
+// at least this share (basis points; 9500 = 95%) of the block's bytes, since
+// single-format blocks (XML, logs, uniform text) lose long-range BWT/PPMd
+// context when sliced.
+inline constexpr std::uint64_t kSlowDecodeSplitDominantFormatBps = 9500;
+
 // True for codecs whose per-block decode memory or single-thread decode time
 // benefits from capping solid block size at `kSlowDecodeBlockCap`.
 bool is_slow_decode_codec(std::string_view key, const ParamValues& params) noexcept;
+
+// True when a block's identified format composition is diverse enough (or
+// unspecified) to attempt post-winner slow-decode splitting.
+bool slow_decode_block_worth_splitting(const BlockHint& hint) noexcept;
 
 // Streams a stream transform may see: between these sizes, held whole in
 // memory.

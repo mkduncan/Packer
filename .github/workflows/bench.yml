@@ -44,7 +44,8 @@ on:
       - 'v*'
 
 concurrency:
-  group: bench-${{ github.ref }}-${{ inputs.mode || 'sizes' }}
+  # Compare runs of different corpora or profiles on one commit may run side by side.
+  group: bench-${{ github.ref }}-${{ inputs.mode || 'sizes' }}-${{ inputs.mode == 'compare' && format('{0}-{1}', inputs.corpora, inputs.profiles) || 'all' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

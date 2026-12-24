@@ -1,0 +1,33 @@
+# Deletes superseded compiler caches after each CI run and all caches of a pull
+# request when it closes, so the repository stays under GitHub's 10 GB limit and
+# main's caches are not evicted. Always runs main's copy of the script.
+name: cache-trim
+
+on:
+  workflow_run:
+    workflows: [ci, bench]
+    types: [completed]
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+
+concurrency:
+  group: cache-trim
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+
+jobs:
+  trim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - name: Delete superseded caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/trim-caches.py --repo "${GITHUB_REPOSITORY}" --max-mib 8000
