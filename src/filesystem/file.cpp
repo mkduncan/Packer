@@ -225,6 +225,14 @@ Result<InputFile> InputFile::open(const std::filesystem::path& path) {
     return f;
 }
 
+bool is_same_file(const std::filesystem::path& p, const FileStamp& stamp) {
+    const auto f = InputFile::open_source(p);
+    if (!f)
+        return false;
+    const auto s = f->stamp();
+    return s && s->same_identity(stamp);
+}
+
 Result<InputFile> InputFile::open_source(const std::filesystem::path& path) {
     InputFile f;
     f.path_ = path;

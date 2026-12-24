@@ -10,6 +10,9 @@ the archive format is versioned independently (docs/format/).
 - **Extracting many small files needs less memory:** at most 64 decoded files or 4 MiB wait to be written, instead of 512 files or 32 MiB. `0.3.0` needed more memory than `0.2.5` here.
 - **Creating archives with a memory limit is faster:** when only one block fits into the budget, it gets every thread, and methods that fit side by side are tried side by side. Without a limit nothing changes.
 
+### Fixed
+- **`extract --overwrite` and `--existing resume` can no longer replace the archive they read.** On Linux and macOS, an archive extracted into its own folder was overwritten when it contained a file with its own name. That file is now reported as not extracted, and the archive stays as it was.
+
 ## [0.3.0] - 2026-12-25
 
 **What got worse since `0.2.5`** (Linux runners, 5 rounds; every row is in [docs/reports/release-0.3.0-against-0.2.5.md](docs/reports/release-0.3.0-against-0.2.5.md)):

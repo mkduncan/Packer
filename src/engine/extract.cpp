@@ -60,6 +60,7 @@ constexpr std::uint64_t kSmallPoolMaxFile = 1u << 20;
 constexpr std::size_t kSmallPoolMinFiles = 20;
 constexpr std::size_t kSmallPoolMaxPending = 64;
 constexpr std::uint64_t kSmallPoolMaxBytes = 4u << 20;
+constexpr const char* kIsTheArchive = "this name belongs to the archive that is being read; not overwritten";
 
 struct SmallFileTask {
     std::size_t seq = 0;
@@ -71,6 +72,7 @@ struct SmallFileTask {
     Bytes data;
     const archive::Metadata* meta = nullptr;
     const fs::RestorePolicy* meta_policy = nullptr;
+    const fs::FileStamp* archive = nullptr;
     ExistingPolicy existing = ExistingPolicy::fail;
     bool durable = false;
     bool allow_replace = false;
@@ -127,6 +129,11 @@ SmallFileOutcome run_small_file(const SmallFileTask& t, const std::stop_token& s
             case ExistingPolicy::resume:
                 if (!t.allow_replace) {
                     o.kind = SmallFileOutcome::Kind::needs_sync;
+                    return false;
+                }
+                if (fs::is_same_file(t.dest, *t.archive)) {
+                    o.kind = SmallFileOutcome::Kind::failed;
+                    o.message = kIsTheArchive;
                     return false;
                 }
                 replace = true;
@@ -508,9 +515,9 @@ struct Item {
 class Job {
 public:
     Job(const ExtractOptions& o, Progress& pr, std::stop_token stop, archive::ArchiveReader& r,
-        std::vector<std::uint8_t> leave_out, ExtractReport& rep)
-        : o_(o), pr_(pr), stop_(std::move(stop)), r_(r), x_(r.index()), rep_(rep), items_(x_.entries.size()),
-          leave_out_(std::move(leave_out)) {}
+        const fs::FileStamp& archive, std::vector<std::uint8_t> leave_out, ExtractReport& rep)
+        : o_(o), pr_(pr), stop_(std::move(stop)), r_(r), x_(r.index()), archive_(archive), rep_(rep),
+          items_(x_.entries.size()), leave_out_(std::move(leave_out)) {}
 
     Status run();
 
@@ -592,6 +599,7 @@ private:
     std::stop_token stop_;
     archive::ArchiveReader& r_;
     const archive::Index& x_;
+    const fs::FileStamp archive_; // never overwritten
     ExtractReport& rep_;
     std::vector<Item> items_;
     std::vector<std::uint8_t> marks_ = std::vector<std::uint8_t>(items_.size());
@@ -763,6 +771,8 @@ bool Job::check_existing(const Item& it, bool& skip, bool& replace) {
         return false;
     case ExistingPolicy::overwrite:
     case ExistingPolicy::resume: // do_file keeps a file whose content matches
+        if (fs::is_same_file(it.dest, archive_))
+            return fail(it, kIsTheArchive), false;
         replace = true;
         return true;
     }
@@ -1641,6 +1651,7 @@ Status Job::run() {
             task.data = std::move(data);
             task.meta = &e.meta;
             task.meta_policy = &o_.metadata;
+            task.archive = &archive_;
             task.existing = o_.existing;
             task.durable = o_.durable;
             task.allow_replace = o_.continue_on_error;
@@ -1926,12 +1937,13 @@ Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, con
 Result<ExtractReport> extract_opened(archive::ArchiveReader& r, const ExtractOptions& o,
                                      std::vector<std::uint8_t> leave_out, Progress& pr,
                                      const std::stop_token& stop) {
+    PACKER_TRY_ASSIGN(const fs::FileStamp archive, r.file_stamp());
     ExtractReport rep;
     rep.dry_run = o.dry_run;
     rep.destination = o.destination;
     rep.index_warning = r.index_warning();
     pr.phase = JobPhase::extracting;
-    Job job(o, pr, stop, r, std::move(leave_out), rep);
+    Job job(o, pr, stop, r, archive, std::move(leave_out), rep);
     const auto s = job.run();
     job.record_items();
     rep.blocks_decoded = r.blocks_decoded();

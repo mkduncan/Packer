@@ -103,6 +103,22 @@ CreateOptions separate_blocks(const TempDir& t) {
     return co;
 }
 
+// An archive of `nfiles` files, each in a block of its own.
+stdfs::path build_separate_blocks(const TempDir& t, int nfiles, bool redundant,
+                                  std::map<std::string, std::string>& expected) {
+    for (int i = 0; i < nfiles; ++i) {
+        const std::string rel = std::format("in/f{:02}.txt", i);
+        expected[rel] = make_payload(100 + i, kFullBlock, std::format("MARKER-{:02}:", i));
+        put(t.path() / rel, expected[rel]);
+    }
+    CreateOptions co = separate_blocks(t);
+    co.profile.verification.redundant_index = redundant;
+    Progress pr;
+    const auto res = create_archive(co, pr);
+    EXPECT_TRUE(res) << res.error().message;
+    return co.output;
+}
+
 // Overwrites the payload of every block that `stream` is stored in with zeros.
 void destroy_stream(Bytes& archive_bytes, const archive::Index& x, std::uint64_t stream) {
     for (const auto& r : x.streams[static_cast<std::size_t>(stream)].chunks)
@@ -613,6 +629,102 @@ TEST(Salvage, InsertedBytesMoveBlocksWithoutLosingThem) {
         EXPECT_EQ(get(t.path() / "out" / rel), body) << rel;
     const std::string moved = std::format("found at offset {} instead of {}", first + 777, first);
     EXPECT_TRUE(std::ranges::any_of(r->warnings, [&](const std::string& w) { return w.contains(moved); }));
+}
+
+TEST(Salvage, RemovedBytesLoseOnlyTheFilesTheyBelongTo) {
+    for (const bool redundant : {false, true}) {
+        TempDir t;
+        std::map<std::string, std::string> expected;
+        const stdfs::path arc = build_separate_blocks(t, 4, redundant, expected);
+        Bytes b = read_bytes(arc);
+        std::uint64_t cut_at = 0;
+        std::uint64_t cut = 0;
+        {
+            // More than one index record, so that the end of the last block lies
+            // behind the index even where a second copy follows.
+            const auto reader = archive::ArchiveReader::open(arc);
+            ASSERT_TRUE(reader);
+            const auto& blocks = reader->index().blocks;
+            ASSERT_EQ(blocks.size(), 4u);
+            cut_at = blocks[0].offset + archive::kBlockHeaderSize + 10;
+            cut = blocks[1].offset + 10 - cut_at;
+            ASSERT_GT(cut, reader->trailer().index_record_size);
+        }
+        const auto from = b.begin() + static_cast<std::ptrdiff_t>(cut_at);
+        b.erase(from, from + static_cast<std::ptrdiff_t>(cut));
+        write_bytes(t.path() / "cut.pkra", b);
+        const auto r = run_salvage(t.path() / "cut.pkra", t.path() / "out");
+        ASSERT_TRUE(r) << r.error().message;
+        EXPECT_EQ(r->index_source, "scanned");
+        EXPECT_EQ(r->lost_files.size(), 2u);
+        EXPECT_EQ(r->restored_files.size(), expected.size() - 2);
+        for (const auto& f : r->restored_files)
+            EXPECT_EQ(get(t.path() / "out" / f.path), expected.at(f.path)) << f.path;
+    }
+}
+
+TEST(Salvage, NeverOverwritesTheArchiveItReads) {
+    TempDir t;
+    put(t.path() / "in/backup.pkra", make_payload(1, 5000, "not the archive"));
+    put(t.path() / "in/other.txt", make_payload(2, 5000, "other"));
+    CreateOptions co = separate_blocks(t);
+    Progress pr;
+    ASSERT_TRUE(create_archive(co, pr));
+    const stdfs::path arc = t.path() / "out/in/backup.pkra";
+    stdfs::create_directories(arc.parent_path());
+    stdfs::copy_file(co.output, arc);
+    const std::string before = get(arc);
+
+    SalvageOptions so;
+    so.archive = arc;
+    so.destination = t.path() / "out";
+    so.overwrite = true;
+    const auto r = salvage_archive(so, pr);
+    ASSERT_TRUE(r) << r.error().message;
+    EXPECT_EQ(get(arc), before);
+    ASSERT_EQ(r->lost_files.size(), 1u);
+    EXPECT_NE(r->lost_files.front().reason.find("the archive that is being read"), std::string::npos)
+        << r->lost_files.front().reason;
+    EXPECT_EQ(get(t.path() / "out/in/other.txt"), get(t.path() / "in/other.txt"));
+}
+
+TEST(Salvage, DryRunWithoutAnIndexReportsWhatARunWrites) {
+    TempDir t;
+    std::map<std::string, std::string> expected;
+    const stdfs::path arc = build_separate_blocks(t, 4, false, expected);
+    Bytes b = read_bytes(arc);
+    {
+        const auto reader = archive::ArchiveReader::open(arc);
+        ASSERT_TRUE(reader);
+        std::fill_n(b.begin() + static_cast<std::ptrdiff_t>(reader->trailer().primary_index_offset),
+                    static_cast<std::ptrdiff_t>(reader->trailer().index_record_size), std::uint8_t{0});
+    }
+    write_bytes(t.path() / "noindex.pkra", b);
+    SalvageOptions so;
+    so.archive = t.path() / "noindex.pkra";
+    so.destination = t.path() / "out";
+    so.dry_run = true;
+    Progress pr;
+    const auto all = salvage_archive(so, pr);
+    ASSERT_TRUE(all) << all.error().message;
+    EXPECT_EQ(all->raw_blocks_written, 4u);
+    so.max_output_bytes = all->bytes_written * 5 / 8; // room for two of the four blocks
+    const auto planned = salvage_archive(so, pr);
+    ASSERT_TRUE(planned) << planned.error().message;
+    EXPECT_FALSE(stdfs::exists(t.path() / "out"));
+    so.dry_run = false;
+    const auto done = salvage_archive(so, pr);
+    ASSERT_TRUE(done) << done.error().message;
+    EXPECT_EQ(done->intact_blocks.size(), 4u);
+    EXPECT_EQ(done->raw_blocks_written, 2u);
+    EXPECT_EQ(planned->raw_blocks_written, done->raw_blocks_written);
+    EXPECT_EQ(planned->bytes_written, done->bytes_written);
+    EXPECT_EQ(planned->warnings, done->warnings);
+    ASSERT_EQ(planned->intact_blocks.size(), done->intact_blocks.size());
+    for (std::size_t i = 0; i < done->intact_blocks.size(); ++i) {
+        EXPECT_EQ(planned->intact_blocks[i].output_name, done->intact_blocks[i].output_name);
+        EXPECT_EQ(planned->intact_blocks[i].form, done->intact_blocks[i].form);
+    }
 }
 
 TEST(Salvage, ForgedBlockHeadersCannotMakeTheScanQuadratic) {

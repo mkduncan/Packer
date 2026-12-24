@@ -505,6 +505,37 @@ TEST(Engine, NeverWritesThroughAnExistingJunction) {
 }
 #endif
 
+TEST(Engine, NeverOverwritesTheArchiveItExtracts) {
+    TempDir t;
+    // Enough small files for the write threads, and one that is written directly.
+    for (int i = 0; i < 40; ++i)
+        put(t.path() / std::format("in/f{:02}.txt", i), std::format("content {}", i));
+    put(t / "in/small.pkra", "small");
+    put(t / "in/large.pkra", std::string(3u << 20, 'x'));
+    ASSERT_TRUE(make({t / "in"}, t / "x.pkra"));
+    for (const std::string_view name : {"small.pkra", "large.pkra"})
+        for (const unsigned threads : {1u, 4u})
+            for (const auto policy : {ExistingPolicy::overwrite, ExistingPolicy::resume}) {
+                const auto out =
+                    t.path() / std::format("out-{}-{}-{}", name, threads, static_cast<int>(policy));
+                stdfs::create_directories(out / "in");
+                const auto arc = out / "in" / name;
+                stdfs::copy_file(t / "x.pkra", arc);
+                ExtractOptions o;
+                o.archive = arc;
+                o.destination = out;
+                o.existing = policy;
+                o.continue_on_error = true;
+                o.threads = threads;
+                auto x = unpack(o);
+                ASSERT_TRUE(x);
+                EXPECT_EQ(x->failures.size(), 1u);
+                EXPECT_TRUE(contains(x->failures, "the archive that is being read"));
+                EXPECT_EQ(get(arc), get(t / "x.pkra")) << name << " " << threads;
+                EXPECT_EQ(get(out / "in/f39.txt"), "content 39");
+            }
+}
+
 TEST(Engine, MissingDecoderFailsBeforeAnythingIsWritten) {
     TempDir t;
     craft(t / "x.pkra", {{"f", 0, archive::EntryType::file, "content"}}, nullptr, method_id::bzip3_reserved);

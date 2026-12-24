@@ -98,15 +98,17 @@ bool verify_block_payload(const fs::InputFile& f, std::uint64_t payload_off, std
     return h.digest() == expected_checksum;
 }
 
+// The offsets in the index are those of the undamaged archive. They may lie
+// behind the end of a file that lost some bytes, so only their order is checked:
+// the blocks are used where the scan finds them.
 std::optional<Index> try_decode_index(const Bytes& rec, std::uint64_t seed, std::uint64_t max_raw,
-                                      std::uint64_t max_refs, std::uint64_t begin, std::uint64_t data_end,
-                                      const ArchiveKeys* keys) {
+                                      std::uint64_t max_refs, std::uint64_t begin, const ArchiveKeys* keys) {
     auto decoded = decode_index_record(rec, seed, max_raw, keys);
     if (!decoded)
         return std::nullopt;
     if (chunk_references(*decoded) > max_refs)
         return std::nullopt;
-    if (!validate_index(*decoded, begin, data_end))
+    if (!validate_index(*decoded, begin, ~std::uint64_t{0}))
         return std::nullopt;
     return std::move(*decoded);
 }
@@ -385,8 +387,7 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                 if (auto rb = read_exact(file, trailer->primary_index_offset, irec_sz)) {
                     prim_bytes = std::move(*rb);
                     if (auto idx = try_decode_index(*prim_bytes, seed, max_index_raw,
-                                                    opts.limits.max_chunk_references, begin,
-                                                    trailer->primary_index_offset, keys.get())) {
+                                                    opts.limits.max_chunk_references, begin, keys.get())) {
                         index = std::move(*idx);
                         rep.index_source = "primary";
                     }
@@ -396,12 +397,8 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                 range_within(trailer->secondary_index_offset, irec_sz, file_size)) {
                 if (auto rb = read_exact(file, trailer->secondary_index_offset, irec_sz)) {
                     sec_bytes = std::move(*rb);
-                    const std::uint64_t end_hint = trailer->primary_index_offset >= begin
-                                                       ? trailer->primary_index_offset
-                                                       : trailer->secondary_index_offset;
-                    if (auto idx =
-                            try_decode_index(*sec_bytes, seed, max_index_raw,
-                                             opts.limits.max_chunk_references, begin, end_hint, keys.get())) {
+                    if (auto idx = try_decode_index(*sec_bytes, seed, max_index_raw,
+                                                    opts.limits.max_chunk_references, begin, keys.get())) {
                         index = std::move(*idx);
                         rep.index_source = "secondary";
                         rep.warnings.push_back("primary index damaged; recovered from secondary copy");
@@ -410,9 +407,8 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
             }
             if (!index && prim_bytes && sec_bytes && irec_sz <= kMaxMergeBytes) {
                 if (const auto merged = merge_index_copies(*prim_bytes, *sec_bytes)) {
-                    if (auto idx =
-                            try_decode_index(*merged, seed, max_index_raw, opts.limits.max_chunk_references,
-                                             begin, trailer->primary_index_offset, keys.get())) {
+                    if (auto idx = try_decode_index(*merged, seed, max_index_raw,
+                                                    opts.limits.max_chunk_references, begin, keys.get())) {
                         index = std::move(*idx);
                         rep.index_source = "merged";
                         rep.warnings.push_back("both index copies are damaged; rebuilt the index from the "
@@ -505,7 +501,7 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                     if (auto rec = read_exact(file, off, kIndexHeaderSize + ih->stored_size)) {
                         if (auto idx =
                                 try_decode_index(*rec, seed, max_index_raw, opts.limits.max_chunk_references,
-                                                 begin, off, keys.get())) {
+                                                 begin, keys.get())) {
                             index = std::move(*idx);
                             rep.index_source = "scanned";
                             rep.warnings.push_back(
@@ -557,13 +553,6 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                         std::format("block {}: skipped (stored size exceeds memory limit)", sb.block_id));
                     continue;
                 }
-                if (opts.dry_run) {
-                    sb.form = encrypted ? "encrypted-payload"
-                                        : (sb.stored_size == sb.raw_size ? "store" : "raw-payload");
-                    sb.output_name = std::format("_salvaged_blocks/block-{:06}.{}", sb.block_id,
-                                                 sb.form == "store" ? "raw" : "pkbl-payload");
-                    continue;
-                }
                 if (!dir_ready) {
                     PACKER_TRY_STATUS(ensure_directory(opts.destination, blk_dir));
                     dir_ready = true;
@@ -603,22 +592,38 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                 const std::string fname =
                     std::format("block-{:06}.{}", sb.block_id, is_raw ? "raw" : "pkbl-payload");
                 const std::filesystem::path dst = blk_dir / fname;
-                auto of = fs::OutputFile::create_temp_for(dst);
-                if (!of) {
-                    rep.warnings.push_back(std::format("block {}: {}", sb.block_id, of.error().message));
-                    continue;
-                }
-                if (!out_bytes->empty()) {
-                    if (auto ws = of->write_at(0, *out_bytes); !ws) {
-                        of->discard();
-                        rep.warnings.push_back(std::format("block {}: {}", sb.block_id, ws.error().message));
+                if (const auto kind = fs::probe(dst); kind != fs::PathKind::none) {
+                    const char* reason = nullptr;
+                    if (kind == fs::PathKind::directory)
+                        reason = "a directory with its name already exists";
+                    else if (!opts.overwrite)
+                        reason = "a file with its name already exists";
+                    else if (fs::is_same_file(dst, st))
+                        reason = "its name belongs to the archive that is being read";
+                    if (reason) {
+                        rep.warnings.push_back(std::format("block {}: not written: {}", sb.block_id, reason));
                         continue;
                     }
                 }
-                if (auto cs = of->commit(opts.overwrite, false); !cs) {
-                    of->discard();
-                    rep.warnings.push_back(std::format("block {}: {}", sb.block_id, cs.error().message));
-                    continue;
+                if (!opts.dry_run) {
+                    auto of = fs::OutputFile::create_temp_for(dst);
+                    if (!of) {
+                        rep.warnings.push_back(std::format("block {}: {}", sb.block_id, of.error().message));
+                        continue;
+                    }
+                    if (!out_bytes->empty()) {
+                        if (auto ws = of->write_at(0, *out_bytes); !ws) {
+                            of->discard();
+                            rep.warnings.push_back(
+                                std::format("block {}: {}", sb.block_id, ws.error().message));
+                            continue;
+                        }
+                    }
+                    if (auto cs = of->commit(opts.overwrite, false); !cs) {
+                        of->discard();
+                        rep.warnings.push_back(std::format("block {}: {}", sb.block_id, cs.error().message));
+                        continue;
+                    }
                 }
                 sb.form = form;
                 sb.output_name = "_salvaged_blocks/" + fname;
@@ -627,7 +632,8 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                 ++rep.raw_blocks_written;
             }
             if (rep.raw_blocks_written > 0) {
-                rep.notes.push_back(std::format("wrote {} intact verified block(s) to _salvaged_blocks/",
+                rep.notes.push_back(std::format("{} {} intact verified block(s) to _salvaged_blocks/",
+                                                opts.dry_run ? "would write" : "wrote",
                                                 rep.raw_blocks_written));
             }
         }
