@@ -48,6 +48,9 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
   # Static CRT/STL for every target, first- and third-party alike.
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  # Use embedded CodeView debug info (/Z7) instead of /Zi (CMP0141) so compiler
+  # caches (sccache) can cache object files in Debug and RelWithDebInfo builds.
+  set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
   # Reproducible objects: no timestamps, source paths mapped to a fixed prefix.
   add_compile_options(/Brepro /utf-8 /Zc:__cplusplus)
   if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -79,11 +82,35 @@ if(MSVC)
   # Guard checks its indirect calls, and buffer security checks are on
   # (first-party options are in PackerTargets.cmake).
   add_compile_options(/guard:cf /GS)
+  # Strip /Od /Ob0 /RTC1 from global Debug flags and restore them on first-party
+  # targets (PackerTargets.cmake) so third-party libraries can compile with /O2
+  # while keeping the /MTd CRT and _DEBUG ABI intact.
+  if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    foreach(_lang C CXX)
+      foreach(_opt /Od /Ob0 /RTC1 /Zi /ZI)
+        string(REGEX REPLACE "(^| )${_opt}( |$)" " " CMAKE_${_lang}_FLAGS_DEBUG "${CMAKE_${_lang}_FLAGS_DEBUG}")
+      endforeach()
+      string(STRIP "${CMAKE_${_lang}_FLAGS_DEBUG}" CMAKE_${_lang}_FLAGS_DEBUG)
+    endforeach()
+  elseif(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+    foreach(_lang C CXX)
+      string(REGEX REPLACE "(^| )/Ob1( |$)" "\\1/Ob2\\2" CMAKE_${_lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${_lang}_FLAGS_RELWITHDEBINFO}")
+      string(REGEX REPLACE "(^| )/Zi( |$)" " " CMAKE_${_lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${_lang}_FLAGS_RELWITHDEBINFO}")
+      string(REGEX REPLACE "(^| )/ZI( |$)" " " CMAKE_${_lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${_lang}_FLAGS_RELWITHDEBINFO}")
+      string(STRIP "${CMAKE_${_lang}_FLAGS_RELWITHDEBINFO}" CMAKE_${_lang}_FLAGS_RELWITHDEBINFO)
+    endforeach()
+  endif()
 else()
   add_compile_options(-ffp-contract=off -fno-fast-math
                       "-ffile-prefix-map=${PROJECT_SOURCE_DIR}=/packer-src"
                       "-ffile-prefix-map=${CMAKE_BINARY_DIR}=/packer-build"
                       -fstack-protector-strong)
+  if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+    foreach(_lang C CXX)
+      string(REGEX REPLACE "(^| )-O2( |$)" "\\1-O3\\2" CMAKE_${_lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${_lang}_FLAGS_RELWITHDEBINFO}")
+      string(REGEX REPLACE "(^| )-g( |$)" "\\1-gline-tables-only\\2" CMAKE_${_lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${_lang}_FLAGS_RELWITHDEBINFO}")
+    endforeach()
+  endif()
 endif()
 
 # ThinLTO (D-0070): every C and C++ object, first- and third-party, is LLVM
@@ -96,15 +123,16 @@ if(PACKER_LTO)
   endif()
   add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-flto=thin>)
   # The link-time optimization and code generation run at -O3 too (lld's
-  # default is 2).
-  add_link_options(/opt:lldlto=3)
+  # default is 2). Cache codegen outputs across the executables in this build.
+  set(PACKER_LTO_CACHE_DIR "${CMAKE_BINARY_DIR}/lto-cache" CACHE PATH "ThinLTO link cache directory")
+  add_link_options(/opt:lldlto=3 "/lldltocache:${PACKER_LTO_CACHE_DIR}")
 endif()
 
 # Sanitizer / fuzzing / coverage instrumentation applies to all code so that
 # third-party decoders are exercised too.
 if(PACKER_SANITIZER STREQUAL "address")
   if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    add_compile_options(/fsanitize=address /Zi)
+    add_compile_options(/fsanitize=address /Z7)
     add_link_options(/INCREMENTAL:NO /DEBUG)
   else()
     add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
@@ -136,7 +164,7 @@ elseif(PACKER_SANITIZER STREQUAL "thread")
 elseif(PACKER_SANITIZER STREQUAL "fuzzer")
   if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_compile_options(/fsanitize=address /fsanitize-coverage=inline-8bit-counters
-                        /fsanitize-coverage=edge /fsanitize-coverage=trace-cmp /fsanitize-coverage=trace-div /Zi)
+                        /fsanitize-coverage=edge /fsanitize-coverage=trace-cmp /fsanitize-coverage=trace-div /Z7)
     add_link_options(/INCREMENTAL:NO /DEBUG)
   else()
     add_compile_options(-fsanitize=address,fuzzer-no-link)

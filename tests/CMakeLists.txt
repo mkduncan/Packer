@@ -65,12 +65,14 @@ target_link_libraries(packer_unit_tests PRIVATE packer_lzma)
 target_link_libraries(packer_unit_tests PRIVATE packer_zlib)
 # test_deflate64: zlib's contributed Deflate64 decoder (infback9, test only) as an
 # independent reader of the native codec's output.
-add_library(packer_test_infback9 STATIC "${zlib_SOURCE_DIR}/contrib/infback9/infback9.c"
-  "${zlib_SOURCE_DIR}/contrib/infback9/inftree9.c")
-target_include_directories(packer_test_infback9 PRIVATE "${zlib_SOURCE_DIR}")
-packer_expose_headers(packer_test_infback9 "${zlib_SOURCE_DIR}/contrib/infback9" "" infback9.h)
-target_link_libraries(packer_test_infback9 PUBLIC packer_zlib)
-packer_third_party_target(packer_test_infback9)
+if(NOT TARGET packer_test_infback9)
+  add_library(packer_test_infback9 STATIC "${zlib_SOURCE_DIR}/contrib/infback9/infback9.c"
+    "${zlib_SOURCE_DIR}/contrib/infback9/inftree9.c")
+  target_include_directories(packer_test_infback9 PRIVATE "${zlib_SOURCE_DIR}")
+  packer_expose_headers(packer_test_infback9 "${zlib_SOURCE_DIR}/contrib/infback9" "" infback9.h)
+  target_link_libraries(packer_test_infback9 PUBLIC packer_zlib)
+  packer_third_party_target(packer_test_infback9)
+endif()
 target_link_libraries(packer_unit_tests PRIVATE packer_test_infback9)
 # test_bzip2_rebuild: a flushed stream libbzip2 does not write on its own.
 target_link_libraries(packer_unit_tests PRIVATE packer_bzip2)
@@ -331,7 +333,7 @@ add_test(NAME fast.Compat.ReferenceArchivesRestoreBitExactly
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
           "-DREF=${PROJECT_SOURCE_DIR}/tests/reference-archives" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/reference-archives"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/reference_archives.cmake")
-set_tests_properties(fast.Compat.ReferenceArchivesRestoreBitExactly PROPERTIES LABELS fast)
+set_tests_properties(fast.Compat.ReferenceArchivesRestoreBitExactly PROPERTIES LABELS fast COST 300)
 add_test(NAME full.Cli.KilledRunsLeaveNoIncompleteOutput
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
           "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/crash-recovery" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/crash_recovery.cmake")
@@ -461,12 +463,22 @@ function(packer_roundtrip_test tier name mode)
   set_tests_properties(${tier}.RoundTrip.${name} PROPERTIES LABELS ${tier} ${ARGN})
 endfunction()
 packer_roundtrip_test(fast CorpusFast corpus-fast)
-packer_roundtrip_test(full CorpusFull corpus-full)
-packer_roundtrip_test(full Deterministic deterministic)
+packer_roundtrip_test(full CorpusFull corpus-full COST 500)
+packer_roundtrip_test(full Deterministic deterministic COST 300)
 packer_roundtrip_test(full HostileNames hostile)
 packer_roundtrip_test(full CliContract cli-contract)
 foreach(codec zstd lz4 deflate snappy brotli lzma2 lzma bzip2 bsc ppmd zpaq deflate64 zopfli lzfse kanzi)
-  packer_roundtrip_test(full Codec.${codec} codec-${codec})
+  set(_codec_cost)
+  if(codec STREQUAL "zopfli" OR codec STREQUAL "zpaq")
+    set(_codec_cost COST 2000)
+  elseif(codec STREQUAL "ppmd")
+    set(_codec_cost COST 1000)
+  elseif(codec STREQUAL "brotli" OR codec STREQUAL "bsc")
+    set(_codec_cost COST 600)
+  elseif(codec STREQUAL "lzma" OR codec STREQUAL "lzma2" OR codec STREQUAL "bzip2")
+    set(_codec_cost COST 500)
+  endif()
+  packer_roundtrip_test(full Codec.${codec} codec-${codec} ${_codec_cost})
 endforeach()
 packer_roundtrip_test(extended Over4GiB huge TIMEOUT 3600)
 
@@ -484,31 +496,35 @@ endif()
 # flags as the shipped ones, which stay unchanged. x86 only: the ARM64 paths
 # are not testable on this host (Tier 3).
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^([Aa][Mm][Dd]64|x86_64|[Xx]86|i[3-6]86)$")
-  set(B3 "${blake3_SOURCE_DIR}/c")
-  set(_b3_simd "${B3}/blake3_sse2.c" "${B3}/blake3_sse41.c" "${B3}/blake3_avx2.c" "${B3}/blake3_avx512.c")
-  add_library(packer_blake3_paths STATIC unit/blake3_paths.c "${B3}/blake3.c" "${B3}/blake3_portable.c" ${_b3_simd})
-  target_include_directories(packer_blake3_paths PUBLIC "${B3}")
-  if(MSVC AND NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
-    set_source_files_properties("${B3}/blake3_avx2.c" PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
-    set_source_files_properties("${B3}/blake3_avx512.c" PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
-  else()
-    set_source_files_properties("${B3}/blake3_sse2.c" PROPERTIES COMPILE_OPTIONS "-msse2")
-    set_source_files_properties("${B3}/blake3_sse41.c" PROPERTIES COMPILE_OPTIONS "-msse4.1")
-    set_source_files_properties("${B3}/blake3_avx2.c" PROPERTIES COMPILE_OPTIONS "-mavx2")
-    set_source_files_properties("${B3}/blake3_avx512.c" PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512vl")
+  if(NOT TARGET packer_blake3_paths)
+    set(B3 "${blake3_SOURCE_DIR}/c")
+    set(_b3_simd "${B3}/blake3_sse2.c" "${B3}/blake3_sse41.c" "${B3}/blake3_avx2.c" "${B3}/blake3_avx512.c")
+    add_library(packer_blake3_paths STATIC unit/blake3_paths.c "${B3}/blake3.c" "${B3}/blake3_portable.c" ${_b3_simd})
+    target_include_directories(packer_blake3_paths PUBLIC "${B3}")
+    if(MSVC AND NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+      set_source_files_properties("${B3}/blake3_avx2.c" PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+      set_source_files_properties("${B3}/blake3_avx512.c" PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
+    else()
+      set_source_files_properties("${B3}/blake3_sse2.c" PROPERTIES COMPILE_OPTIONS "-msse2")
+      set_source_files_properties("${B3}/blake3_sse41.c" PROPERTIES COMPILE_OPTIONS "-msse4.1")
+      set_source_files_properties("${B3}/blake3_avx2.c" PROPERTIES COMPILE_OPTIONS "-mavx2")
+      set_source_files_properties("${B3}/blake3_avx512.c" PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512vl")
+    endif()
+    packer_third_party_target(packer_blake3_paths)
   endif()
-  packer_third_party_target(packer_blake3_paths)
-  file(GLOB _ld_paths_src "${libdeflate_SOURCE_DIR}/lib/*.c" "${libdeflate_SOURCE_DIR}/lib/x86/*.c")
-  add_library(packer_libdeflate_paths STATIC ${_ld_paths_src})
-  target_include_directories(packer_libdeflate_paths PUBLIC "${libdeflate_SOURCE_DIR}")
-  # The test switch's parser calls strtok_r, which Windows names strtok_s.
-  target_compile_definitions(packer_libdeflate_paths PUBLIC LIBDEFLATE_STATIC PRIVATE TEST_SUPPORT__DO_NOT_USE
-    $<$<BOOL:${WIN32}>:strtok_r=strtok_s>)
-  get_target_property(_ld_defs packer_libdeflate COMPILE_DEFINITIONS)
-  if(_ld_defs)
-    target_compile_definitions(packer_libdeflate_paths PRIVATE ${_ld_defs})
+  if(NOT TARGET packer_libdeflate_paths)
+    file(GLOB _ld_paths_src "${libdeflate_SOURCE_DIR}/lib/*.c" "${libdeflate_SOURCE_DIR}/lib/x86/*.c")
+    add_library(packer_libdeflate_paths STATIC ${_ld_paths_src})
+    target_include_directories(packer_libdeflate_paths PUBLIC "${libdeflate_SOURCE_DIR}")
+    # The test switch's parser calls strtok_r, which Windows names strtok_s.
+    target_compile_definitions(packer_libdeflate_paths PUBLIC LIBDEFLATE_STATIC PRIVATE TEST_SUPPORT__DO_NOT_USE
+      $<$<BOOL:${WIN32}>:strtok_r=strtok_s>)
+    get_target_property(_ld_defs packer_libdeflate COMPILE_DEFINITIONS)
+    if(_ld_defs)
+      target_compile_definitions(packer_libdeflate_paths PRIVATE ${_ld_defs})
+    endif()
+    packer_third_party_target(packer_libdeflate_paths)
   endif()
-  packer_third_party_target(packer_libdeflate_paths)
   add_executable(packer_simd_tests unit/test_simd_paths.cpp)
   target_link_libraries(packer_simd_tests PRIVATE packer::options packer_blake3_paths packer_libdeflate_paths
     packer_zlib packer_json packer_gtest_main)
@@ -531,7 +547,7 @@ if(TARGET packer_gui)
     COMMAND ${CMAKE_COMMAND} -E env --unset=SDL_VIDEO_DRIVER
       "$<TARGET_FILE:packer_gui>" --config-dir "${CMAKE_CURRENT_BINARY_DIR}/gui-smoke/config"
       --smoke-test "${CMAKE_CURRENT_BINARY_DIR}/gui-smoke/work")
-  set_tests_properties(fast.Gui.OffscreenSmoke PROPERTIES LABELS fast TIMEOUT 600
+  set_tests_properties(fast.Gui.OffscreenSmoke PROPERTIES LABELS fast TIMEOUT 600 COST 400
     PASS_REGULAR_EXPRESSION "smoke test passed")
   add_test(NAME fast.Gui.SoftwareRendererFallback
     COMMAND ${CMAKE_COMMAND} -E env --unset=SDL_VIDEO_DRIVER
