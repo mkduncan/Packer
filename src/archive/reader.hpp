@@ -52,6 +52,12 @@ public:
     static Result<ArchiveReader> open(const std::filesystem::path& path, const ReadLimits& limits = {},
                                       const PasswordSource& password = {});
 
+    // Constructs a reader from a pre-validated index (used by `packer salvage`
+    // when opening an archive whose header, trailer, or file length is damaged).
+    static Result<ArchiveReader> open_salvaged(fs::InputFile file, Header header, Trailer trailer,
+                                               Index index, std::shared_ptr<const ArchiveKeys> keys,
+                                               const ReadLimits& limits = {}, std::string index_warning = {});
+
     ArchiveReader(ArchiveReader&&) noexcept;
     ArchiveReader& operator=(ArchiveReader&&) noexcept;
     ~ArchiveReader();

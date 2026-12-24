@@ -21,6 +21,7 @@
 #include "engine/optimizer.hpp"
 #include "engine/policy.hpp"
 #include "engine/report_json.hpp"
+#include "engine/salvage.hpp"
 #include "engine/selftest.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/os.hpp"
@@ -1472,6 +1473,108 @@ int cmd_verify(const Args& a) {
     return rep.index_warning.empty() ? exit_success : exit_warnings;
 }
 
+int cmd_salvage(const Args& a) {
+    if (a.positional.size() != 1)
+        return usage_error("salvage needs exactly one archive");
+    engine::SalvageOptions o;
+    o.archive = to_path(a.positional[0]);
+    if (auto d = a.value("output"))
+        o.destination = to_path(*d);
+    o.overwrite = a.has("overwrite");
+    o.dry_run = a.has("dry-run");
+    if (auto m = a.value("max-output")) {
+        std::uint64_t mib = 0;
+        if (!parse_number(*m, mib) || mib == 0 || mib > (1ull << 40))
+            return usage_error("--max-output needs a size in MiB");
+        o.max_output_bytes = mib << 20;
+    }
+    if (auto m = a.value("memory-limit")) {
+        std::uint64_t mib = 0;
+        if (!parse_number(*m, mib) || mib == 0 || mib > (1ull << 24))
+            return usage_error("--memory-limit needs a size in MiB");
+        o.limits.max_block_memory = mib << 20;
+    }
+    std::string error;
+    if (!parse_read_limits(a, o.limits, error))
+        return usage_error(error);
+    o.password = password_source(a);
+    engine::Progress progress;
+    Result<engine::SalvageReport> r = [&] {
+        ProgressPrinter pp(a, progress);
+        return engine::salvage_archive(o, progress, interrupt_source().get_token());
+    }();
+    if (!r)
+        return fail(r.error());
+    const auto& rep = *r;
+    if (a.has("json")) {
+        json j;
+        j["archive"] = fs::os::display(rep.archive);
+        j["destination"] = fs::os::display(rep.destination);
+        j["archive_bytes"] = rep.archive_bytes;
+        j["dry_run"] = rep.dry_run;
+        j["header_ok"] = rep.header_ok;
+        j["trailer_ok"] = rep.trailer_ok;
+        j["seed_known"] = rep.seed_known;
+        j["encrypted"] = rep.encrypted;
+        j["index_recovered"] = rep.index_recovered;
+        j["index_source"] = rep.index_source;
+        j["directories"] = rep.directories;
+        j["bytes_written"] = rep.bytes_written;
+        j["raw_blocks_written"] = rep.raw_blocks_written;
+        j["seconds"] = rep.seconds;
+        j["notes"] = rep.notes;
+        j["warnings"] = rep.warnings;
+        json ib = json::array();
+        for (const auto& b : rep.intact_blocks)
+            ib.push_back({{"offset", b.offset},
+                          {"block_id", b.block_id},
+                          {"stored_size", b.stored_size},
+                          {"raw_size", b.raw_size},
+                          {"form", b.form},
+                          {"output_name", b.output_name}});
+        j["intact_blocks"] = std::move(ib);
+        json db = json::array();
+        for (const auto& b : rep.damaged_blocks)
+            db.push_back({{"offset", b.offset}, {"block_id", b.block_id}, {"reason", b.reason}});
+        j["damaged_blocks"] = std::move(db);
+        json rf = json::array();
+        for (const auto& f : rep.restored_files)
+            rf.push_back({{"path", f.path}, {"size", f.size}});
+        j["restored_files"] = std::move(rf);
+        json lf = json::array();
+        for (const auto& f : rep.lost_files)
+            lf.push_back({{"path", f.path},
+                          {"size", f.size},
+                          {"missing_blocks", f.missing_blocks},
+                          {"reason", f.reason}});
+        j["lost_files"] = std::move(lf);
+        out(j.dump(2) + "\n");
+    } else {
+        for (const auto& w : rep.warnings)
+            err("warning: " + w + "\n");
+        for (const auto& n : rep.notes)
+            out("note: " + n + "\n");
+        for (const auto& f : rep.lost_files) {
+            std::string blks;
+            for (const auto b : f.missing_blocks)
+                blks += (blks.empty() ? "" : ",") + std::to_string(b);
+            err(std::format("lost: {} ({} bytes){}: {}\n", f.path, f.size,
+                            blks.empty() ? "" : " [blocks " + blks + "]", f.reason));
+        }
+        out(std::format(
+            "salvage{}: index={}, {} intact blocks, {} damaged blocks, {} restored files, {} lost "
+            "files, {} raw blocks written, {} bytes in {:.2f} s\n",
+            rep.dry_run ? " (dry run)" : "", rep.index_source, rep.intact_blocks.size(),
+            rep.damaged_blocks.size(), rep.restored_files.size(), rep.lost_files.size(),
+            rep.raw_blocks_written, rep.bytes_written, rep.seconds));
+    }
+    if (rep.fully_intact())
+        return exit_success;
+    if (rep.index_recovered || !rep.intact_blocks.empty())
+        return exit_warnings;
+    return exit_input;
+}
+
 // Rule tester: which format rules apply to each path and why.
 int cmd_rules(const Args& a) {
     if (a.positional.empty())
@@ -1800,6 +1903,12 @@ Commands:
       --structure              check headers, index, and block checksums only
       --threads <n>            threads decoding blocks ahead (default: one per logical processor)
       --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
+  salvage <archive>        recover intact files or verified blocks from a damaged archive
+      --output <dir>           destination (default: current directory)
+      --overwrite              overwrite existing files in destination
+      --dry-run                scan and report recoverable files/blocks without writing
+      --memory-limit <MiB> --max-output <MiB> --password-stdin
+      --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
   analyze <input>...       classify inputs and estimate archives without writing one
       --profile <p>            profile to estimate (repeatable: compare several; default: Balanced)
       --sample-mib <n>         bytes compressed per profile to measure (default: 32; 0 = heuristics only)
@@ -1947,6 +2056,11 @@ bool command_options(const std::string& cmd, std::set<std::string>& flags, std::
         cancellable = true;
         flags.insert({"json", "no-names", "progress", "quiet", "password-stdin", "structure"});
         values.insert({"threads", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
+    } else if (cmd == "salvage") {
+        cancellable = true;
+        flags.insert({"json", "progress", "quiet", "password-stdin", "overwrite", "dry-run"});
+        values.insert(
+            {"output", "memory-limit", "index-limit", "chunk-ref-limit", "kdf-memory-limit", "max-output"});
     } else if (cmd == "inspect") {
         flags.insert({"json", "password-stdin", "tree"});
         values.insert({"entry", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
@@ -2112,6 +2226,8 @@ int run(const std::vector<std::string>& args) {
             return cmd_list(*a);
         if (cmd == "verify")
             return cmd_verify(*a);
+        if (cmd == "salvage")
+            return cmd_salvage(*a);
         return usage_error("unknown command '" + cmd + "'");
     } catch (const std::bad_alloc&) {
         err("error: out of memory\n");

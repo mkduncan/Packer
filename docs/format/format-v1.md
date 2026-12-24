@@ -220,9 +220,11 @@ A block is a 48-byte block header followed by `stored_size` payload bytes.
 | 40 | u64 | header_checksum = `xxh3(bytes[0..40), seed)` |
 
 The block header duplicates the index's descriptor so that blocks can be
-located and checked independently if the index is lost (no standalone salvage
-tool is shipped yet). A reader compares every field with the index descriptor
-and rejects any mismatch.
+located and checked independently if the index is lost (`packer salvage` walks
+the archive for `PKBL` headers, checks header and payload checksums, recovers
+what a surviving or spliced index copy allows, and extracts verified block
+payloads when both index copies are unreadable). A reader compares every field
+with the index descriptor and rejects any mismatch.
 In an encrypted archive `stored_size` and `payload_checksum` describe the
 sealed payload, and `raw_size` is 0: the decoded size is recorded only in
 the sealed index.
