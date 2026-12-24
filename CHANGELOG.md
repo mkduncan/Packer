@@ -7,11 +7,15 @@ the archive format is versioned independently (docs/format/).
 
 ## [0.3.0] - 2026-12-25
 
-@@LOSSES@@
+**What got worse since `0.2.5`** (Linux runners, 5 rounds; every row is in [docs/reports/release-0.3.0-against-0.2.5.md](docs/reports/release-0.3.0-against-0.2.5.md)):
+- **Creating `silesia` at Maximum is slower:** 0.78 times the speed (0.80 in an earlier run). In return the archive is 0.70% smaller and extracts 2.33 times as fast. `enwik8` at Maximum is created at 0.97 times the speed; the other seven corpora are at least as fast as before.
+- **Extracting many small files needs more memory:** on `sources` (2,317 files) the peak rises from 68 to 100 MiB at Balanced and from 117 to 145 MiB at Maximum, because four threads write files at once.
+- **Creating archives in a container with little memory takes longer** (see "Changed behaviour"). `0.2.5` was killed there or wrote much larger archives.
+- **Test coverage fell slightly:** lines 87.82% -> 87.67%, functions 94.79% -> 94.71%, regions 86.35% -> 86.12%, branches 74.90% -> 74.78%.
 
 **What you get:**
-- **Fast creation at Balanced**, the default profile: @@BAL@@, with the same archive sizes.
-- **Much faster extraction** of many small files and of archives that Maximum used to store in large, slowly decoded blocks: @@EXT@@.
+- **Fast creation at Balanced**, the default profile: office documents 8.7 times as fast as `0.2.5`, source code 5.5 times, programs 1.7 times, a mixed folder 1.6 times, and `silesia` 1.4 times, with the same archive sizes.
+- **Much faster extraction** of many small files and of archives that Maximum used to store in large, slowly decoded blocks: source code 1.8 times as fast at Balanced and 1.7 times at Maximum, `silesia` 2.3 times at Maximum.
 - **Two versions of one project in one archive** are stored next to each other: 6.55% smaller at Balanced on two parallel release trees.
 - **Archives stay small under a memory limit.** In a container or under `resources.max_memory_mib`, Packer now fits its methods to the limit. `0.2.5` wrote archives up to twice the size there, or was killed.
 - **Create and extract from the menu** of the desktop program: `File -> Create archive` (`F6`) and `File -> Extract all` (`F7`).
