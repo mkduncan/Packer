@@ -5,7 +5,9 @@
 #include "core/error.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace packer::sysinfo {
@@ -27,6 +29,27 @@ SystemInfo system_info();
 std::uint64_t process_resident_bytes();
 // User plus kernel processor time this process has used.
 double process_cpu_seconds();
+struct MemoryLimit {
+    std::uint64_t bytes = 0; // 0 when unlimited or unknown
+    bool from_cgroup = false;
+};
+// Active OS-enforced process memory cap (Job Object on Windows,
+// RLIMIT_AS/RLIMIT_DATA on POSIX, cgroup v2 memory.max / v1 memory.limit_in_bytes
+// on Linux).
+MemoryLimit process_memory_limit() noexcept;
+// Active OS-enforced process memory cap in bytes; 0 when unlimited or unknown.
+std::uint64_t process_memory_limit_bytes() noexcept;
+// Parses cgroup v2 `memory.max` and v1 `memory.limit_in_bytes` / `memory.stat`
+// text, ignoring "max", 0, values >= 2^60, and values >= `host_phys_bytes` (when
+// nonzero). Returns the tightest valid limit in bytes, or 0 when none applies.
+std::uint64_t parse_cgroup_memory_limit(std::string_view v2_content, std::string_view v1_limit_content,
+                                        std::string_view v1_stat_content,
+                                        std::uint64_t host_phys_bytes) noexcept;
+// Test hook overriding the detected cgroup memory limit (std::nullopt clears).
+void set_cgroup_memory_limit_override_for_test(std::optional<std::uint64_t> bytes) noexcept;
+// Formats the tightest active memory cap among OS limit, profile budget, and
+// task budget (e.g. "200 MiB", "256 MiB (cgroup)", or "system limit" when none).
+std::string format_memory_cap(std::uint64_t configured_bytes, std::uint64_t task_bytes = 0);
 
 enum class Priority {
     normal,

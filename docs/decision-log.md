@@ -1761,6 +1761,27 @@ decision gets a new entry that supersedes the old one.
   to 15 MiB and 100 down to 15 MiB ends with exit 0 and a bit-exact restore
   or with exit 5; verification of the mixed archive capped at 100 down to
   15 MiB passes or exits 5. No crash or hang in any run.
+- **Clarification (0.2.5):** all three out-of-memory paths remain as decided
+  here and are enforced by injected-failure unit tests (`OomPolicy.*`):
+  1. Optional candidates, estimates (compressibility/filter probes,
+     dictionary/delta estimates, transform-guard estimates), and optional
+     stream transforms that run out of memory are skipped; the job finishes
+     with another candidate, emits a one-line warning naming what was
+     skipped and the active memory cap, lists each skipped entry in `--json`
+     (`skipped_candidates`) and `--explain` (`skipped candidates:`), and
+     exits `1`.
+  2. A codec chosen explicitly by the user (`--codec`, the GUI's
+     single-codec selector, or a `codec:` format rule, including Zopfli)
+     that runs out of memory stores that block uncompressed, emits a one-line
+     warning naming the codec and the active memory cap, lists it in
+     `--json` and `--explain`, and exits `1`. This fixes 0.2.4's two faults:
+     a failed sample previously fell back without a warning, and Zopfli
+     previously ended the process with `exit(1)`.
+  3. Required allocations (dictionary training — which is on by default in
+     all built-in profiles — input and block buffers, extraction, and
+     verification) end the job with exit `5` without leaving an archive or
+     temporary files. An archive written under a tight memory cap can be
+     roughly twice its uncapped size.
 
 <a id="d-0048"></a>
 ## D-0048 Scheduling: background priority, processor features, and what was evaluated (Phase 10)
@@ -4471,3 +4492,98 @@ decision gets a new entry that supersedes the old one.
     workarounds to `src/codecs/bsc.cpp` or `libbsc`; keep `win-coverage` in
     `.github/workflows/ci.yml` as the continuous regression guard for Debug
     clang-cl `full.RoundTrip.Codec.bsc`.
+
+<a id="d-0091"></a>
+## D-0091 Diff-based DEFLATE reconstruction evaluated by measurement — no Rust (2026-12-20)
+
+- **Question:** should Packer add a diff-based DEFLATE reconstructor (such as
+  `preflate-rs`) to recover the DEFLATE bytes missed by `deflate-rebuild` v2
+  in `fidelity = bytes` mode?
+- **Measurement (`main` commit `44f8f54`, `bench.yml` `mode=sizes` runs
+  `50580383806` and `50587427488`, byte-identical across all 9 pinned corpora):**
+  - Total across all 9 corpora: `11,455,652 / 18,636,087` bytes reconstructed
+    (**61.47%**), `3,788 / 4,234` streams; **missed `7,180,435` bytes
+    (38.53%), `446` streams**.
+  - Per corpus with DEFLATE streams:
+    - `docs-office`: `3,850,870 / 10,274,594` B (`37.48%`, missed
+      `6,423,724` B = **89.46%** of all missed DEFLATE bytes, `404` streams);
+    - `sources`: `996,809 / 1,432,449` B (`69.59%`, missed `435,640` B,
+      `9` streams);
+    - `silesia`: `3,303,408 / 3,582,271` B (`92.22%`, missed `278,863` B,
+      `23` streams);
+    - `mixed`: `3,304,565 / 3,325,669` B (`99.37%`, missed `21,104` B,
+      `5` streams);
+    - `public-text`: `0 / 21,104` B (`0.00%`, missed `21,104` B, `5` streams);
+    - `binaries`, `enwik8`, `logs`, `wav-cc0`: `0 / 0`.
+  - On `docs-office`, `precomp+7z` stores `9,477,921` B versus
+    `packer Maximum` at `13,686,241` B (`-4,208,320` B), reflecting both missed
+    PDF/Office DEFLATE streams and unsplit OLE/embedded-media payloads (`L-018`).
+- **Upper bound on missed DEFLATE input bytes (not net archive bytes recovered):**
+  `7,180,435` bytes is an upper bound on the missed compressed DEFLATE input
+  bytes across all 9 corpora — **not** the net archive bytes a diff-based
+  method would recover. Actual net archive savings are strictly smaller: only
+  the gain from solid recompression over DEFLATE minus ~1–5% correction-stream
+  overhead. Almost all of that missed input (`6.42 MiB`, `89.46%`) sits in
+  `docs-office`; `mixed` (`99.37%`) and `silesia` (`92.22%`) are already above
+  `92%`.
+- **What it would cost:**
+  1. Permanently adding a Rust toolchain (`rustc`/`cargo`) to Packer's C++23
+     build, sanitizer, coverage, musl `-static-pie`, fuzzing, SBOM, and
+     offline-vendoring matrix, overturning `D-0006`.
+  2. Pinning a Rust crate version (and its internal predictor and diff
+     bitstream format) **forever** to guarantee bit-exact decoding of every
+     archive written with it.
+  3. The alternative C++ `preflate` codebase remains unmaintained since 2018
+     and unfuzzed (`D-0030`).
+- **Decision:** Do **not** add Rust or `preflate-rs` (`D-0006` and `D-0030`
+  stand). Address `docs-office` in pure C++ instead through OLE compound-file
+  splitting and embedded JPEG/PNG/WAV extraction (`container-split`, no format
+  change) and expanded pure-C++ DEFLATE reach.
+
+<a id="d-0092"></a>
+## D-0092 Fit each codec and solid block to the active memory cap (Item 4)
+
+- **Context:** Under a 200 MiB memory cap, `v0.2.4` and `v0.2.5` let heavy
+  codecs run with uncapped window, dictionary, model memory, and solid block
+  settings. Candidates failed at allocation time against the OS cap, falling
+  back to weaker codecs or `store` (1.74–2.13× uncapped size) with run-to-run
+  variation depending on concurrent thread timing, and a live 256 MiB container
+  killed `v0.2.5` (`rc=137`). Tight-cap jobs could also print one warning per
+  skipped candidate per block.
+- **Decision:** Add `BlockMethod::fit_memory(params, raw_size, max_bytes)` to
+  shrink window, dictionary, model memory, block size, or match-finder effort
+  deterministically before trying a candidate. Compute a deterministic usable
+  heap budget (`effective_memory_budget()`) from the smaller of
+  `resources.max_memory_mib` and any OS process memory limit (`JobObject`,
+  `RLIMIT_AS` with `80 MiB` POSIX overhead, or Linux cgroup v2 `memory.max` /
+  v1 `memory.limit_in_bytes` with `(os_lim / 8) * 5` headroom when above
+  `96 MiB`) — never from runtime RSS. In a container, the cgroup limit becomes
+  the default cap and warnings append `" (cgroup)"`. When capped, cap the solid
+  block size, partition open vs in-flight budgets, store the deterministic
+  per-block `codec_memory_budget` on `OptimizerConfig`, fit dictionary/rival
+  probes, drain in-flight blocks before capped dictionary/delta probes, run
+  `train_dictionary()` synchronously and `dictionary_gain()` sequentially, and
+  drop multi-codec candidates that cannot fit (keeping the single lightest
+  candidate if none fit so creation does not jump straight to `store`, and
+  reserving that fallback candidate's actual estimated encode memory in
+  `estimate_block_encode_memory()`).
+  Deduplicate repeated skip warnings per method (`({count} times, first on block
+  N)`) in stderr and `--explain` (above 20 entries) while keeping every skip in
+  `--json` `skipped_candidates`. User-chosen codecs (`--codec` / `codec:` rule)
+  still attempt encoding if even minimum settings exceed the budget so `D-0047`
+  Path 2 governs genuine OOM. When neither limit is set
+  (`effective_memory_budget() == 0`), behavior and archive bytes are unchanged
+  from `v0.2.5`.
+- **Verification:** `MemoryFit.*` unit tests (6/6, incl.
+  `OverBudgetFallbackReservesActualMemory`), capped-memory check in
+  `scripts/cross-config.ps1`, never-merged PR #42 run `50932190025` (2/2
+  `OVERALL=PASS`), and PR #45 run `50999650400` on `c55d815` (6/6
+  `OVERALL=PASS`: Linux and Windows fallback revert proofs, `memory_cap.cmake`
+  50/50 on `linux-clang`, `linux-static-core`, and `win-release`, repeat of
+  `50932190025` with 50/50 exit `0` median `1.000x` Linux / `0.994x` Windows,
+  live 256 MiB Docker `rc=0`, `1.000x`, `verify rc=0` vs `v0.2.5` `rc=137`, and
+  `mixed` / `silesia` in 512 MiB and 1 GiB containers: `mixed` `1.001x` /
+  `1.000x`, `silesia` `0.995x` / `1.002x`, all `verify_rc=0`). Archived in
+  [reports/item4-memcap-50932190025-linux.txt](reports/item4-memcap-50932190025-linux.txt),
+  [reports/item4-memcap-50932190025-windows.txt](reports/item4-memcap-50932190025-windows.txt),
+  and the six `reports/item4-memcap-50999650400-*.txt` reports.

@@ -1,0 +1,42 @@
+=== ITEM 1 / ITEM 4 MEASUREMENT (win-release) ===
+head_packer=D:\a\Packer\Packer\build\win-release\src\packer.exe
+v025_packer=D:\a\_temp\v025\packer-0.2.5-windows-x64\packer.exe
+testtool=D:\a\Packer\Packer\build\win-release\tests\packer_testtool.exe
+
+=== STEP 0: Surgical revert proof (MemoryFit.OverBudgetFallbackReservesActualMemory) ===
+with_fix rc=0
+reverted rc=1
+  \packer-src\tests\unit\test_memory_fit.cpp(364): error: Expected equality of these values:
+  \packer-src\tests\unit\test_memory_fit.cpp(381): error: Expected equality of these values:
+  \packer-src\tests\unit\test_memory_fit.cpp(403): error: Expected equality of these values:
+  [  FAILED  ] MemoryFit.OverBudgetFallbackReservesActualMemory (443 ms)
+  [  FAILED  ] 1 test, listed below:
+  [  FAILED  ] MemoryFit.OverBudgetFallbackReservesActualMemory
+   1 FAILED TEST
+restored MemoryFit.* rc=0
+  [==========] Running 6 tests from 1 test suite.
+  [----------] 6 tests from MemoryFit
+  [----------] 6 tests from MemoryFit (2439 ms total)
+  [==========] 6 tests from 1 test suite ran. (2439 ms total)
+  [  PASSED  ] 6 tests.
+
+=== STEP 2: Uncapped Maximum --deterministic --threads 4 vs v0.2.5 ===
+v0.2.5 uncapped: size=12133165 sha256=1b757d93e36e93b892e75ad63243afe7f9ad2ec88b215e02b41305259988d61f
+HEAD   uncapped: size=12133165 sha256=1b757d93e36e93b892e75ad63243afe7f9ad2ec88b215e02b41305259988d61f
+uncapped_byte_identical=True
+
+=== STEP 3: 50 interleaved memcap 200 runs (v0.2.5 vs HEAD) ===
+  progress 10/50 (407.2s)
+  progress 20/50 (817.6s)
+  progress 30/50 (1229.7s)
+  progress 40/50 (1626.2s)
+  progress 50/50 (2029.5s)
+v0.2.5 hist={'0': 0, '1': 50, '5': 0, 'other': 0} finished=50/50 median=25889804 B ratio=2.134x
+HEAD   hist={'0': 50, '1': 0, '5': 0, 'other': 0} finished=50/50 median=12061381 B ratio=0.994x
+head_tmp_left=0 head_arch_on_fail=0 head_verify_fail=0
+head_min=12061371 head_max=12061395
+
+=== STEP 4: 10 deterministic memcap 200 runs (HEAD) ===
+det_runs=10/10 unique_hashes=1 size=12054777 sha256=3f4cbd115951e2a929c63d87407f3cbc69a6501d1eabaebf4bb9d34ffab65d42
+
+OVERALL=PASS

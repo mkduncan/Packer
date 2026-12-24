@@ -1,0 +1,65 @@
+== silesia: 12 files, 211,938,580 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Balanced                              57,255,660  27.02%  c    8.07s  x   0.59s  bit-exact
+   packer-baseline Maximum                               44,929,826  21.20%  c  104.53s  x   6.07s  bit-exact
+   packer          Balanced                              57,255,660  27.02%  c    6.35s  x   0.58s  bit-exact
+   packer          Maximum                               44,929,826  21.20%  c  101.65s  x   6.06s  bit-exact
+== sources: 2317 files, 33,283,514 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Balanced                               7,461,143  22.42%  c   10.88s  x   0.36s  bit-exact
+   packer-baseline Maximum                                6,273,988  18.85%  c   70.48s  x   0.51s  bit-exact
+   packer          Balanced                               7,461,143  22.42%  c    2.00s  x   0.36s  bit-exact
+   packer          Maximum                                6,273,988  18.85%  c   62.03s  x   0.50s  bit-exact
+== mixed: 16 files, 22,535,126 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Balanced                               9,891,642  43.89%  c    2.19s  x   0.33s  bit-exact
+   packer-baseline Maximum                                7,785,998  34.55%  c   25.09s  x   0.84s  bit-exact
+   packer          Balanced                               9,891,642  43.89%  c    1.43s  x   0.33s  bit-exact
+   packer          Maximum                                7,785,998  34.55%  c   25.00s  x   0.85s  bit-exact
+== docs-office: 14 files, 18,274,218 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Balanced                              14,740,228  80.66%  c   13.07s  x   0.04s  bit-exact
+   packer-baseline Maximum                               13,686,241  74.89%  c   66.71s  x   0.15s  bit-exact
+   packer          Balanced                              14,740,228  80.66%  c    1.56s  x   0.04s  bit-exact
+   packer          Maximum                               13,686,241  74.89%  c   58.91s  x   0.15s  bit-exact
+== binaries: 4 files, 78,922,688 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Balanced                              26,617,335  33.73%  c    2.24s  x   0.14s  bit-exact
+   packer-baseline Maximum                               14,800,841  18.75%  c   60.53s  x   0.69s  bit-exact
+   packer          Balanced                              26,617,335  33.73%  c    1.51s  x   0.14s  bit-exact
+   packer          Maximum                               14,800,841  18.75%  c   56.85s  x   0.68s  bit-exact
+
+#### Interleaved speed ratios (baseline / current, median wall time; >1.0x = faster)
+
+| Corpus | Profile | Baseline bytes | Current bytes | Size delta | Identical | Create speedup | Extract speedup | Bit-exact |
+|---|---|---:|---:|---:|---|---:|---:|---|
+| binaries | Balanced | 26,617,335 | 26,617,335 | +0.000% | yes | 1.48x | 1.01x | yes |
+| binaries | Maximum | 14,800,841 | 14,800,841 | +0.000% | yes | 1.06x | 1.00x | yes |
+| docs-office | Balanced | 14,740,228 | 14,740,228 | +0.000% | yes | 8.36x | 1.02x | yes |
+| docs-office | Maximum | 13,686,241 | 13,686,241 | +0.000% | yes | 1.13x | 1.02x | yes |
+| mixed | Balanced | 9,891,642 | 9,891,642 | +0.000% | yes | 1.53x | 1.00x | yes |
+| mixed | Maximum | 7,785,998 | 7,785,998 | +0.000% | yes | 1.00x | 0.98x | yes |
+| silesia | Balanced | 57,255,660 | 57,255,660 | +0.000% | yes | 1.27x | 1.01x | yes |
+| silesia | Maximum | 44,929,826 | 44,929,826 | +0.000% | yes | 1.03x | 1.00x | yes |
+| sources | Balanced | 7,461,143 | 7,461,143 | +0.000% | yes | 5.45x | 1.01x | yes |
+| sources | Maximum | 6,273,988 | 6,273,988 | +0.000% | yes | 1.14x | 1.01x | yes |

@@ -3,6 +3,7 @@
 // stream. The payload is ordinary DEFLATE, decoded here by libdeflate like the
 // deflate codec's; any inflater reads it.
 #include "codecs/codecs.hpp"
+#include "codecs/zopfli_oom.h"
 #include "registry/method_ids.hpp"
 
 #include <cstdlib>
@@ -69,7 +70,8 @@ public:
         unsigned char* out = nullptr;
         std::size_t size = 0;
         static constexpr unsigned char kEmpty = 0;
-        ZopfliDeflate(&o, 2, 1, in.empty() ? &kEmpty : in.data(), in.size(), &bp, &out, &size);
+        if (!packer_zopfli_deflate(&o, 2, 1, in.empty() ? &kEmpty : in.data(), in.size(), &bp, &out, &size))
+            return make_error(ErrorCode::out_of_memory, "zopfli: out of memory");
         const std::unique_ptr<unsigned char, decltype(&std::free)> owned(out, &std::free);
         if (!out)
             return make_error(ErrorCode::internal, "zopfli: compression failed");

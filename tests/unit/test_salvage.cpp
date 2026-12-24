@@ -327,3 +327,108 @@ TEST(Salvage, EncryptedArchiveWithPrimaryIndexZeroedRecoversWithPassword) {
     for (const auto& [rel, body] : expected)
         EXPECT_EQ(get(t.path() / "out" / rel), body);
 }
+
+TEST(Salvage, SeededRandom4KiBHolesRestoresEveryIntactFileAndListsLost) {
+    TempDir t;
+    std::map<std::string, std::string> expected;
+    // 16 distinct files (each > 1 MiB) so non-solid mode gives each file its own blocks.
+    const stdfs::path arc = build_multi_block_archive(t, 16, 1100000, true, expected);
+
+    std::vector<archive::BlockDesc> blocks;
+    std::map<std::string, std::set<std::uint64_t>> file_blocks;
+    archive::Trailer trl{};
+    {
+        auto r0 = archive::ArchiveReader::open(arc);
+        ASSERT_TRUE(r0);
+        trl = r0->trailer();
+        const auto& idx = r0->index();
+        blocks = idx.blocks;
+        for (const auto& e : idx.entries) {
+            if (e.type != archive::EntryType::file)
+                continue;
+            const auto& sd = idx.streams[static_cast<std::size_t>(e.stream)];
+            auto& bs = file_blocks["in/" + e.name];
+            for (const auto& cr : sd.chunks) {
+                for (std::uint64_t k = 0; k < cr.count; ++k)
+                    bs.insert(idx.chunks[static_cast<std::size_t>(cr.first + k)].block);
+            }
+        }
+    }
+    ASSERT_GE(blocks.size(), 16u);
+    ASSERT_EQ(file_blocks.size(), expected.size());
+
+    // Punch 5 seeded random 4 KiB zero holes strictly inside the block data region
+    // (between archive header end and primary index start).
+    Bytes b = read_bytes(arc);
+    const std::uint64_t region_start = blocks.front().offset;
+    const std::uint64_t region_end = trl.primary_index_offset;
+    ASSERT_GT(region_end, region_start + 4096u);
+
+    std::mt19937_64 rng(20261224u);
+    std::uniform_int_distribution<std::uint64_t> dist(region_start, region_end - 4096u);
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> holes;
+    for (int h = 0; h < 5; ++h) {
+        const std::uint64_t off = dist(rng);
+        holes.push_back({off, off + 4096u});
+        std::fill_n(b.begin() + static_cast<std::ptrdiff_t>(off), 4096, std::uint8_t{0});
+    }
+
+    // Determine exact expected damaged blocks and intact/lost file sets from byte intervals.
+    std::set<std::uint64_t> damaged_blks;
+    for (std::size_t bi = 0; bi < blocks.size(); ++bi) {
+        const std::uint64_t b0 = blocks[bi].offset;
+        const std::uint64_t b1 = b0 + archive::kBlockHeaderSize + blocks[bi].stored_size;
+        for (const auto& [h0, h1] : holes) {
+            if (h0 < b1 && b0 < h1) {
+                damaged_blks.insert(static_cast<std::uint64_t>(bi));
+                break;
+            }
+        }
+    }
+    ASSERT_FALSE(damaged_blks.empty());
+
+    std::set<std::string> expect_intact, expect_lost;
+    for (const auto& [rel, bs] : file_blocks) {
+        bool hit = false;
+        for (const auto bid : bs)
+            if (damaged_blks.contains(bid))
+                hit = true;
+        if (hit)
+            expect_lost.insert(rel);
+        else
+            expect_intact.insert(rel);
+    }
+    ASSERT_FALSE(expect_intact.empty());
+    ASSERT_FALSE(expect_lost.empty());
+
+    const stdfs::path dmg = t.path() / "seeded_holes.pkra";
+    write_bytes(dmg, b);
+
+    SalvageOptions so;
+    so.archive = dmg;
+    so.destination = t.path() / "out";
+    Progress pr;
+    auto r = salvage_archive(so, pr);
+    ASSERT_TRUE(r) << r.error().message;
+    EXPECT_TRUE(r->index_recovered);
+    EXPECT_EQ(r->restored_files.size(), expect_intact.size());
+    EXPECT_EQ(r->lost_files.size(), expect_lost.size());
+    EXPECT_EQ(r->restored_files.size() + r->lost_files.size(), expected.size());
+
+    std::set<std::string> got_intact, got_lost;
+    for (const auto& rf : r->restored_files) {
+        got_intact.insert(rf.path);
+        const std::string got = get(t.path() / "out" / rf.path);
+        ASSERT_EQ(got.size(), expected.at(rf.path).size()) << rf.path;
+        EXPECT_EQ(Blake3::hash(ByteSpan(reinterpret_cast<const std::uint8_t*>(got.data()), got.size())),
+                  Blake3::hash(ByteSpan(reinterpret_cast<const std::uint8_t*>(expected.at(rf.path).data()),
+                                        expected.at(rf.path).size())))
+            << rf.path;
+    }
+    for (const auto& lf : r->lost_files) {
+        got_lost.insert(lf.path);
+        EXPECT_FALSE(lf.missing_blocks.empty()) << lf.path;
+    }
+    EXPECT_EQ(got_intact, expect_intact);
+    EXPECT_EQ(got_lost, expect_lost);
+}

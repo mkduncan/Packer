@@ -6,6 +6,7 @@
 #include "cli/password.hpp"
 #include "config/profile.hpp"
 #include "config/settings.hpp"
+#include "core/async.hpp"
 #include "core/build_info.hpp"
 #include "core/notices.hpp"
 #include "core/system_info.hpp"
@@ -162,7 +163,7 @@ public:
         if (use_pipes_) {
             const int sig_rd = sig_pipe_[0];
             const int wake_rd = wake_pipe_[0];
-            watch_ = std::jthread([sig_rd, wake_rd]() {
+            watch_ = start_stop_thread([sig_rd, wake_rd]() {
                 struct pollfd fds[2]{};
                 fds[0].fd = sig_rd;
                 fds[0].events = POLLIN;
@@ -184,7 +185,7 @@ public:
                 }
             });
         } else {
-            watch_ = std::jthread([](const std::stop_token& st) {
+            watch_ = start_stop_thread([](const std::stop_token& st) {
                 while (!st.stop_requested()) {
                     if (g_signalled.load(std::memory_order_relaxed)) {
                         interrupt_source().request_stop();
@@ -229,7 +230,7 @@ private:
     int sig_pipe_[2]{-1, -1};
     int wake_pipe_[2]{-1, -1};
     bool use_pipes_ = false;
-    std::jthread watch_;
+    StopThread watch_;
 };
 #endif
 
@@ -280,6 +281,7 @@ int usage_error(std::string_view msg) {
 }
 
 // Minimal option parser: --name [value] options declared per command.
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct Args {
     std::vector<std::string> positional;
     std::map<std::string, std::vector<std::string>> values; // repeatable options keep every value
@@ -732,7 +734,7 @@ public:
         if (a.has("quiet") || (!tty && !a.has("progress")))
             return;
         tty_ = tty;
-        thread_ = std::jthread([this](const std::stop_token& st) { loop(st); });
+        thread_ = start_stop_thread([this](const std::stop_token& st) { loop(st); });
     }
     ~ProgressPrinter() {
         if (!thread_.joinable())
@@ -764,7 +766,7 @@ private:
     }
     const engine::Progress& p_;
     bool tty_ = false;
-    std::jthread thread_;
+    StopThread thread_;
 };
 
 using engine::method_list;
@@ -1029,6 +1031,47 @@ int cmd_create(const Args& a) {
             for (const auto& t : rep.transforms)
                 out(std::format("transform {} on {}{} (depth {}): {}\n", t.method, t.item,
                                 t.part.empty() ? "" : " part " + t.part, t.depth, t.note));
+            if (!rep.skipped_candidates.empty()) {
+                out("skipped candidates:\n");
+                if (rep.skipped_candidates.size() > 20) {
+                    struct SkipSummary {
+                        std::string kind;
+                        std::string key;
+                        std::string where;
+                        std::string reason;
+                        std::size_t count = 0;
+                    };
+                    std::map<std::pair<std::string, std::string>, std::size_t> seen;
+                    std::vector<SkipSummary> summaries;
+                    for (const auto& s : rep.skipped_candidates) {
+                        const std::string key(engine::skipped_method_key(s));
+                        auto [it, inserted] = seen.emplace(std::make_pair(s.kind, key), summaries.size());
+                        if (inserted) {
+                            std::string where;
+                            if (s.block)
+                                where += std::format(" (block {})", *s.block);
+                            if (!s.item.empty())
+                                where += " on " + s.item;
+                            summaries.push_back({s.kind, key, std::move(where), s.reason, 1});
+                        } else {
+                            ++summaries[it->second].count;
+                        }
+                    }
+                    for (const auto& sm : summaries) {
+                        out(std::format("  {} {}{}: {}{}\n", sm.kind, sm.key, sm.where, sm.reason,
+                                        sm.count > 1 ? std::format(" ({} times)", sm.count) : ""));
+                    }
+                } else {
+                    for (const auto& s : rep.skipped_candidates) {
+                        std::string where;
+                        if (s.block)
+                            where += std::format(" (block {})", *s.block);
+                        if (!s.item.empty())
+                            where += " on " + s.item;
+                        out(std::format("  {} {}{}: {}\n", s.kind, s.candidate, where, s.reason));
+                    }
+                }
+            }
             out("decisions:\n");
             for (const auto& d : rep.decisions)
                 out(decision_text(d));
@@ -1036,8 +1079,10 @@ int cmd_create(const Args& a) {
     }
     if (!rep.target_met)
         err("warning: the target archive ratio was not met\n");
-    return issues.empty() && rep.issues.empty() && rep.target_met && !kept_any(rep.leftovers) ? exit_success
-                                                                                              : exit_warnings;
+    return issues.empty() && rep.issues.empty() && rep.skipped_candidates.empty() && rep.target_met &&
+                   !kept_any(rep.leftovers)
+               ? exit_success
+               : exit_warnings;
 }
 
 std::string bytes_text(std::uint64_t b) {
@@ -2083,16 +2128,6 @@ int fuzz_parse_args(const std::vector<std::string>& args) {
             if (!prof)
                 return exit_usage;
             (void)config::validate_profile(*prof);
-            if (cmd == "bench") {
-                for (const auto& spec : a->all("codec")) {
-                    // NOLINTNEXTLINE(bugprone-unused-return-value): exercises option parsing only
-                    (void)engine::codec_candidate(*prof, spec);
-                }
-                for (const auto& item : a->all("ablate")) {
-                    for (const auto& tok : split_list(item))
-                        (void)tok;
-                }
-            }
             if (cmd == "rules") {
                 for (const auto& p : a->positional) {
                     engine::PolicySubject sub;

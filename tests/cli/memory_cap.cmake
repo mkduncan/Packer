@@ -1,9 +1,12 @@
 cmake_minimum_required(VERSION 3.28)
 # Creation, extraction, and verification with the process's memory capped
-# (excessive resource allocation; D-0047): every run ends with a
-# documented exit code (0; 1 with the failure reported; 5), never a crash or
-# a hang, no run leaves a temporary file, and what a run reports as written
-# restores bit-exactly.
+# (excessive resource allocation; D-0047): optional candidates, estimates,
+# transforms, and user-chosen codecs that run out of memory skip or store
+# uncompressed with a warning (exit code 1), while required allocations
+# (buffers, dictionary training, extraction, and verification) end with exact
+# exit code 5 (never a crash or a hang), no run leaves a temporary file, and
+# what a run reports as written restores bit-exactly. Exact exit-5 checks live
+# solely in memory_cap_oom_exact.cmake.
 # -DPACKER=<packer> -DTOOL=<packer_testtool> -DWORK=<scratch directory>
 function(run expect)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
@@ -21,9 +24,17 @@ function(capped var allowed mib)
     string(SUBSTRING "${err}" 0 2000 err)
   endif()
   message("$ memcap ${mib} ${ARGN}\nexit ${rc}\n${out}${err}")
+  if(rc STREQUAL "77")
+    string(STRIP "${out}${err}" reason)
+    string(REGEX REPLACE "[\r\n]+" " " reason "${reason}")
+    set(SKIP_REASON "${reason}" PARENT_SCOPE)
+    set(${var} 77 PARENT_SCOPE)
+    return()
+  endif()
   if(NOT rc IN_LIST allowed)
     message(FATAL_ERROR "exit code ${rc} at ${mib} MiB is not one of ${allowed}")
   endif()
+  set(LAST_OUTPUT "${out}\n${err}" PARENT_SCOPE)
   set(${var} ${rc} PARENT_SCOPE)
 endfunction()
 
@@ -38,9 +49,41 @@ endfunction()
 execute_process(COMMAND "${TOOL}" remove "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
 run(0 "${TOOL}" corpus "${WORK}/corpus" --tier fast)
+run(0 "${PACKER}" create "${WORK}/m.pkra" "${WORK}/corpus" --profile Maximum --quiet)
+file(SIZE "${WORK}/m.pkra" uncapped_size)
+if(NOT uncapped_size GREATER 0)
+  message(FATAL_ERROR "uncapped archive m.pkra is empty")
+endif()
 
 foreach(mib 200 80 40)
-  capped(rc "0;1;5" ${mib} "${PACKER}" create "${WORK}/c${mib}.pkra" "${WORK}/corpus" --profile Maximum --quiet)
+  # At 200 MiB, D-0092 guarantees creation finishes with exit 0 and stays
+  # within 1.1x of the uncapped archive size. At 80 and 40 MiB, D-0047 policy
+  # allows 0;1;5 (exit 0 or exit 1 with warning must extract bit-identically;
+  # exit 5 must leave no archive and no temp file; exact exit-5 OOM enforcement
+  # belongs solely in memory_cap_oom_exact.cmake).
+  if(mib EQUAL 200)
+    set(_allowed "0")
+  else()
+    set(_allowed "0;1;5")
+  endif()
+  capped(rc "${_allowed}" ${mib} "${PACKER}" create "${WORK}/c${mib}.pkra" "${WORK}/corpus" --profile Maximum --quiet)
+  if(rc STREQUAL "77")
+    execute_process(COMMAND "${TOOL}" remove "${WORK}")
+    message(STATUS "PACKER_TEST_SKIP: ${SKIP_REASON}")
+    return()
+  endif()
+  if(mib EQUAL 200)
+    file(SIZE "${WORK}/c${mib}.pkra" cap200_size)
+    math(EXPR cap200_lhs "${cap200_size} * 10")
+    math(EXPR cap200_rhs "${uncapped_size} * 11")
+    message(STATUS "MEMCAP200_GUARD: rc=${rc} capped=${cap200_size} uncapped=${uncapped_size}")
+    if(cap200_lhs GREATER cap200_rhs)
+      message(FATAL_ERROR "200 MiB archive ${cap200_size} B exceeds 1.1x uncapped ${uncapped_size} B")
+    endif()
+  endif()
+  if(rc EQUAL 1 AND NOT LAST_OUTPUT MATCHES "warning:")
+    message(FATAL_ERROR "creation exited 1 at ${mib} MiB without a warning:\n${LAST_OUTPUT}")
+  endif()
   if(rc LESS 2)
     run(0 "${PACKER}" extract "${WORK}/c${mib}.pkra" --output "${WORK}/xc${mib}" --links restore --quiet)
     run(0 "${TOOL}" compare "${WORK}/corpus" "${WORK}/xc${mib}/corpus")
@@ -53,13 +96,26 @@ endforeach()
 if(NOT DEFINED MIN_CAP_MIB)
   set(MIN_CAP_MIB 12)
 endif()
-run(0 "${PACKER}" create "${WORK}/m.pkra" "${WORK}/corpus" --profile Maximum --quiet)
 foreach(mib 60 25 ${MIN_CAP_MIB})
-  capped(rc "0;5" ${mib} "${PACKER}" extract "${WORK}/m.pkra" --output "${WORK}/xm${mib}" --links restore --quiet)
+  set(_allowed "0;5")
+  if(mib LESS_EQUAL 25)
+    set(_allowed "5")
+  endif()
+  capped(rc "${_allowed}" ${mib} "${PACKER}" extract "${WORK}/m.pkra" --output "${WORK}/xm${mib}" --links restore --quiet)
+  if(rc STREQUAL "77")
+    execute_process(COMMAND "${TOOL}" remove "${WORK}")
+    message(STATUS "PACKER_TEST_SKIP: ${SKIP_REASON}")
+    return()
+  endif()
   if(rc EQUAL 0)
     run(0 "${TOOL}" compare "${WORK}/corpus" "${WORK}/xm${mib}/corpus")
   endif()
   no_temporary_files("${WORK}/xm${mib}")
-  capped(rc "0;5" ${mib} "${PACKER}" verify "${WORK}/m.pkra" --quiet)
+  capped(rc "${_allowed}" ${mib} "${PACKER}" verify "${WORK}/m.pkra" --quiet)
+  if(rc STREQUAL "77")
+    execute_process(COMMAND "${TOOL}" remove "${WORK}")
+    message(STATUS "PACKER_TEST_SKIP: ${SKIP_REASON}")
+    return()
+  endif()
 endforeach()
 run(0 "${TOOL}" remove "${WORK}")

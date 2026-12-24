@@ -52,7 +52,7 @@ These values are stable across releases.
 | Code | Meaning |
 |---:|---|
 | 0 | success |
-| 1 | success with warnings (for example a damaged primary index recovered from its copy, an archive that needs methods this build lacks, profile warnings) |
+| 1 | success with warnings (for example a damaged primary index recovered from its copy, an archive that needs methods this build lacks, profile warnings, an optional candidate/estimate/transform skipped or a user-chosen codec stored uncompressed after running out of memory, or a codec sample that failed for a non-OOM reason and fell back to another candidate or uncompressed) |
 | 2 | usage error: invalid command line, invalid/unknown/newer-versioned profile or configuration |
 | 3 | input or archive error: missing file, I/O failure, corrupt or unsupported archive |
 | 4 | verification failure: decoded data or digest mismatch |
@@ -120,7 +120,7 @@ running Packer process is still writing is kept and reported as a warning
 | `--on-unreadable skip\|abort` | unreadable inputs are skipped and reported (default) or abort the job |
 | `--no-security`, `--no-alt-streams`, `--atime` | metadata capture switches: by default Windows captures timestamps (`mtime`, `btime`), file attributes, file & directory alternate data streams, sparse ranges, and security descriptors; POSIX captures timestamps (`mtime`, `btime` where supported), mode, `uid`/`gid`/owner/group, sparse ranges, and (on Linux) extended attributes. `--no-security` disables Windows security descriptors, POSIX ownership, and Linux extended attributes; `--no-alt-streams` skips Windows ADS; `--atime` opts into access-time capture |
 | `--no-verify` | skip the post-write verification pass (blocks are always verified before they are written) |
-| `--explain` | print each block's decision record: content, entropy, every candidate with its stage, sample and stored sizes, and the reason for the choice, after one line per stream transform attempt (`transform <method> on <item>[ part <path>] (depth <n>): <note>`) (always included in `--json`) |
+| `--explain` | print each block's decision record: content, entropy, every candidate with its stage, sample and stored sizes, and the reason for the choice, after one line per stream transform attempt (`transform <method> on <item>[ part <path>] (depth <n>): <note>`) and any `skipped candidates:` entries skipped on out-of-memory (always included in `--json` under `decisions`, `transforms`, and `skipped_candidates`) |
 | `--overwrite` | replace an existing archive (otherwise refused before any work, exit 3) |
 | `--progress`, `--quiet` | line-mode progress once per second / no progress |
 

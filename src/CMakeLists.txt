@@ -36,6 +36,7 @@ add_library(packer_engine STATIC
   core/error.cpp
   core/hash.cpp
   core/notices.cpp
+  core/oom_inject.cpp
   core/system_info.cpp
   core/unicode.cpp
   core/version.cpp

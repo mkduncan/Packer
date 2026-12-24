@@ -43,8 +43,59 @@ jobs:
       - name: Check clang-format across first-party C/C++ sources
         shell: pwsh
         run: ./scripts/check-format.ps1
+      - name: Check all thread creation routes through start_thread
+        shell: pwsh
+        run: |
+          python scripts/check-thread-starts.py --self-test src
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test release gate note checker
+        shell: pwsh
+        run: |
+          python scripts/check-release-gate.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Gate clang-tidy NOLINT suppression count in src/ (incl. bare NOLINT)
+        shell: pwsh
+        run: |
+          python scripts/count-nolint.py --self-test --max-file scripts/nolint-budget.txt src
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test pinned benchmark corpus manifest and mismatch gate
+        shell: pwsh
+        run: |
+          python scripts/bench-corpus.py --self-test --external-manifest scripts/bench-corpora.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify README CI benchmark tables against docs/reports/bench-ci.json
+        shell: pwsh
+        run: |
+          python scripts/bench-baselines.py --self-test --emit-readme docs/reports/bench-ci.json --check-readme README.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test packaged release smoke checker
+        shell: pwsh
+        run: |
+          python scripts/smoke-package.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test TSan shard partition checker
+        shell: pwsh
+        run: |
+          python scripts/run-tsan-shard.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test CI job completeness and duration checker
+        shell: pwsh
+        run: |
+          python scripts/check-ci-jobs.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test doc commit-hash origin reachability check
+        shell: pwsh
+        run: |
+          python scripts/check-docs-counts.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test container memory-cap guard script
+        shell: pwsh
+        run: |
+          python scripts/check-container-memcap.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows:
+    needs: format
     runs-on: windows-2025
     timeout-minutes: 90
     strategy:
@@ -84,15 +135,18 @@ jobs:
           ${{ matrix.verify && '-Verify' || '' }}
           ${{ matrix.package && vars.PACKER_SIGNING_ENABLED == 'true' && '-Sign' || '' }}
           ${{ matrix.package && '-Package' || '' }}
-      - name: emit CI metrics JSON
+      - name: emit CI metrics JSON and test counts report
         if: matrix.preset == 'win-release'
         shell: pwsh
-        run: >
-          python scripts/check-docs-counts.py
-          --packer build/win-release/src/packer.exe
-          --build-dir build/win-release
-          --run-selftest
-          --write-metrics build/metrics-win-release.json
+        run: |
+          python scripts/check-docs-counts.py `
+            --packer build/win-release/src/packer.exe `
+            --build-dir build/win-release `
+            --run-selftest `
+            --write-metrics build/metrics-win-release.json `
+            --write-test-counts build/test-counts.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content build/test-counts.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
       - name: stress-verify BenchAblationJson determinism (200 runs)
         if: matrix.preset == 'win-release' || matrix.preset == 'win-clangcl-ubsan' || matrix.preset == 'win-asan'
         shell: pwsh
@@ -114,7 +168,9 @@ jobs:
         if: matrix.preset == 'win-release'
         with:
           name: metrics-win-release
-          path: build/metrics-win-release.json
+          path: |
+            build/metrics-win-release.json
+            build/test-counts.md
           retention-days: 14
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -127,6 +183,7 @@ jobs:
             dist/*.zip.sha256
 
   win-cross-config:
+    needs: format
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -155,6 +212,7 @@ jobs:
           -BuildA build/win-release -BuildB build/win-msvc-release -Inputs tests/data,docs,src"
 
   win-coverage:
+    needs: format
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -191,6 +249,7 @@ jobs:
           if-no-files-found: ignore
 
   linux:
+    needs: format
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -219,6 +278,7 @@ jobs:
           if-no-files-found: ignore
 
   linux-musl-static:
+    needs: format
     runs-on: ubuntu-24.04
     container:
       image: alpine:3.21
@@ -235,14 +295,47 @@ jobs:
       - run: cmake --preset linux-musl-static -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ && cmake --build --preset linux-musl-static && ctest --preset linux-musl-static-full
       - run: bash scripts/verify-static.sh build/linux-musl-static
       - run: bash scripts/verify-hardening.sh build/linux-musl-static
+      - name: Package static Linux CLI for container memory-cap guard
+        run: cmake -DBUILD_DIR=build/linux-musl-static -DSOURCE_DIR=. -DPKG_SUFFIX=-static -P scripts/package.cmake
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packer-linux-x64-static-ci
+          retention-days: 3
+          path: |
+            dist/packer-*-linux-x64-static.tar.gz
+            dist/packer-*-linux-x64-static.tar.gz.sha256
+            build/linux-musl-static/tests/packer_testtool
 
-  linux-sanitizers:
+  linux-container-memcap:
+    needs: linux-musl-static
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [linux-asan-ubsan, linux-tsan]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packer-linux-x64-static-ci
+          path: stage-pkg
+      - name: Pull alpine:3.21 and run packaged tool in 256 MiB container
+        run: |
+          set -euo pipefail
+          pkg="$(find stage-pkg -name 'packer-*-linux-x64-static.tar.gz' -print -quit)"
+          tool="$(find stage-pkg -name 'packer_testtool' -print -quit)"
+          test -n "$pkg"
+          test -n "$tool"
+          chmod +x "$tool"
+          docker pull alpine:3.21
+          python3 scripts/check-container-memcap.py \
+            --package "$pkg" \
+            --testtool "$tool" \
+            --image alpine:3.21 \
+            --memory-mib 256 \
+            --repeats 1
+
+  linux-asan-ubsan:
+    needs: format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -252,14 +345,39 @@ jobs:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
       - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
-      - name: Configure, build, and test (${{ matrix.preset }})
+      - name: Configure, build, and test (linux-asan-ubsan)
         env:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: cmake --preset linux-asan-ubsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 && cmake --build --preset linux-asan-ubsan && ctest --preset linux-asan-ubsan-full
+
+  linux-tsan:
+    needs: format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - name: Configure, build, and test (linux-tsan part ${{ matrix.part }}/3)
+        env:
           TSAN_OPTIONS: halt_on_error=1
-        run: cmake --preset ${{ matrix.preset }} -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 && cmake --build --preset ${{ matrix.preset }} && ctest --preset ${{ matrix.preset }}-full
+        run: |
+          cmake --preset linux-tsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19
+          cmake --build --preset linux-tsan
+          python3 scripts/run-tsan-shard.py --preset linux-tsan-full --part ${{ matrix.part }} --total 3
 
   linux-clang:
+    needs: format
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -275,6 +393,7 @@ jobs:
       - run: bash scripts/verify-hardening.sh build/linux-clang
 
   clang-tidy:
+    needs: format
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -291,8 +410,10 @@ jobs:
           cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=ON -DPACKER_BUILD_TESTS=OFF
           cmake --build --preset linux-clang --target packer_engine packer_cli packer_gui
           find src -name '*.cpp' -print0 | xargs -0 -n 4 -P 4 clang-tidy-19 -p build/linux-clang --quiet
+          python3 scripts/count-nolint.py --self-test --max-file scripts/nolint-budget.txt src
 
   clang-tidy-windows:
+    needs: format
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -327,14 +448,9 @@ jobs:
           print(subprocess.check_output([tidy, "--version"], text=True).strip(), flush=True)
           files = sorted(str(p) for p in pathlib.Path("src").rglob("*.cpp"))
           print(f"Checking {len(files)} translation units under src/", flush=True)
-          # Disable clang-analyzer-optin.core.EnumCastOutOfRange on Windows only:
-          # Clang Static Analyzer emits it inside MSVC STL's xfilesystem_abi.h
-          # (_BITMASK_OPS(__std_fs_stats_flags)) regardless of HeaderFilterRegex;
-          # the check remains enabled on Linux.
           def check(f):
               r = subprocess.run(
-                  [tidy, "-p", "build/win-release", "--quiet",
-                   "--checks=-clang-analyzer-optin.core.EnumCastOutOfRange", f],
+                  [tidy, "-p", "build/win-release", "--quiet", f],
                   capture_output=True, text=True, encoding="utf-8", errors="replace",
               )
               return f, r.returncode, r.stdout, r.stderr
@@ -353,9 +469,13 @@ jobs:
           sys.exit(1 if failed else 0)
           '@ | Set-Content -Encoding UTF8 $script
           & cmd /c "scripts\msvc-env.cmd python `"$script`""
-          exit $LASTEXITCODE
+          $rc = $LASTEXITCODE
+          python scripts/count-nolint.py --self-test --max-file scripts/nolint-budget.txt src
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          exit $rc
 
   macos:
+    needs: format
     runs-on: macos-15
     timeout-minutes: 60
     steps:

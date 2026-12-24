@@ -23,6 +23,7 @@ namespace packer::engine {
 
 enum class UnreadablePolicy : std::uint8_t { skip, abort };
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct CreateOptions {
     std::vector<std::filesystem::path> inputs;
     std::filesystem::path output;
@@ -65,7 +66,8 @@ struct CreateReport {
     std::string objective;                   // objective name and its cost model
     std::optional<double> target_ratio;      // optimization.target_archive_ratio
     bool target_met = true;
-    std::vector<std::string> notes;      // optimizer and budget notes
+    std::vector<std::string> notes;                   // optimizer and budget notes
+    std::vector<SkippedCandidate> skipped_candidates; // OOM-skipped candidates, estimates, transforms, codecs
     std::vector<fs::Leftover> leftovers; // temporary files a killed earlier run left for this archive
     // Deduplication (D-0034): chunk references resolved to chunks already in
     // the archive, and streams stored once for several entries or parts.
@@ -97,6 +99,15 @@ Result<CreateReport> create_archive(const CreateOptions& options, Progress& prog
 
 // Effective worker count for a profile (resources.max_threads, 0 = hardware).
 unsigned effective_threads(const config::Profile& p, unsigned requested) noexcept;
+
+// Deterministic total ordering of regular files before filling solid blocks:
+// preserves scan.cpp's DFS directory order when trees are not parallel release
+// roots or when combined size fits within two solid blocks; otherwise pairs
+// matching relative sub-paths across release roots in component-wise DFS order,
+// with full path and index tie-breaks.
+std::vector<std::size_t> order_lane_entries(std::span<const std::string> paths,
+                                            std::span<const std::uint64_t> sizes,
+                                            std::uint64_t solid_block_bytes = 0);
 
 namespace testing {
 // Test-only hook invoked right after reading each chunk in read_stream_into(),

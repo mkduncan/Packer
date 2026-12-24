@@ -15,17 +15,24 @@ Two facilities measure Packer (see also [docs/cli.md](cli.md)):
 
 ## Reproducing
 
+All 9 CI benchmark corpora (5 scripted + 4 external) are pinned by SHA-256 in
+[scripts/bench-corpora.json](../scripts/bench-corpora.json); `binaries` and
+`mixed` use immutable `v0.2.4` release executables rather than the commit's own
+build output.
+
 ```powershell
-# 5 scripted corpora from this repository's fetched sources and build (no download)
-python scripts/bench-corpus.py --build build/win-release --out <corpora>
-# Optional external public corpus: unpack Silesia (silesia.zip) into <corpora>/silesia/data
-# with a matching <corpora>/silesia/manifest.json (SHA-256 of silesia.zip: 0626e25f...3c77af)
+# Materialize all 9 pinned corpora (reuses .deps/dl/ when SHA-256 matches, downloads the rest)
+python scripts/bench-corpus.py --out <corpora> --external-manifest scripts/bench-corpora.json --cache <cache> --deps-cache .deps/dl
+# Or materialize a subset:
+python scripts/bench-corpus.py --out <corpora> --only public-text sources binaries logs mixed
 # zstd's command-line program from the pinned zstd source (benchmark only)
 scripts\msvc-env.cmd cmake --build --preset win-release --target packer_baseline_zstd
 # 3 rounds of every row; JSON results, then the tables below
 python scripts/bench-baselines.py --corpora <corpora> --work <scratch> --out results.json `
     [--packer-baseline <another packer.exe>]
 python scripts/bench-baselines.py --report results.json
+# Verify README CI tables match committed docs/reports/bench-ci.json
+python scripts/bench-baselines.py --emit-readme docs/reports/bench-ci.json --check-readme README.md
 # temporary storage, overhead, and ablation, per corpus
 packer bench <corpora>/<corpus>/data --ablate all --repeat 3 --deterministic --json
 ```
@@ -42,14 +49,22 @@ to the named tools.
 
 ## Corpora
 
+All CI corpora below are verified against their `expected_tree_sha256` in
+[scripts/bench-corpora.json](../scripts/bench-corpora.json). (The historical
+`0.2.0` laptop tables in `## Results` below used that commit's own `binaries`
+and `mixed` build output.)
+
 | Corpus | Contents | Source |
 |---|---|---|
 | silesia | Standard public Silesia Compression Corpus (12 files: English literature, Mozilla binaries, medical imaging, chemical database, OpenOffice DLL, MySQL database, Polish text, Samba sources, star catalog, Webster dictionary, XML, X-ray) | Sebastian Deorowicz's `silesia.zip` (`https://sun.aei.polsl.pl/~sdeor/corpus/silesia.zip`, SHA-256 `0626e25f45c0ffb5dc801f13b7c82a3b75743ba07e3a71835a41e3d9f63c77af`, 211,938,580 bytes unpacked) |
-| public-text | Canterbury large-corpus texts (alice29, asyoulik, lcet10, plrabn12) and Snappy's benchmark files (HTML, URL list, protocol buffer, PDF, JPEG, binary table) | Snappy's test data at the pinned snappy commit |
-| sources | C sources, headers, documentation, build and test files | the pinned zstd, xz, LZMA SDK, and zlib source trees |
-| binaries | 4 statically linked executables | the build (`packer.exe`, `packer-gui.exe`, both unit-test programs), so it changes with the code |
-| logs | 4 synthetic server logs of 8 MiB | generated with fixed seeds |
-| mixed | a ZIP and a tar.gz of sources, gzip-compressed logs, the JPEG test fixtures, public texts, a PDF, a JPEG, one executable | generated from the above with fixed timestamps |
+| enwik8 | First 100,000,000 bytes of the 2006-03-03 English Wikipedia XML dump | M. Mahoney Hutter Prize corpus (`enwik8.zip`, SHA-256 `547994d9980ebed1288380d652999f38a14fe291a6247c157c3d33d4932534bc`) |
+| wav-cc0 | 11 distinct CC0 lossless audio tracks decoded losslessly to canonical WAV (~32.5 MB PCM) | `ietf-wg-cellar/flac-test-files` subset (commit `aa7b0c6cf32994c106ae517a08134c28a96ff5b2`) |
+| docs-office | 14 public CC0 scanned/image-bearing PDFs (5) and legacy OLE Office `.doc`/`.xls`/`.ppt` documents (9) | `openpreserve/format-corpus` (commit `be8d9e968cf857859ef2da032baaaa37252bd977`) |
+| public-text | Canterbury large-corpus texts (alice29, asyoulik, lcet10, plrabn12) and Snappy's benchmark files (HTML, URL list, protocol buffer, PDF, JPEG, binary table) | Pinned `snappy-1.3.1` archive (`scripts/bench-corpora.json`) |
+| sources | C sources, headers, documentation, build and test files | Pinned `zstd-1.6.0`, `xz-5.8.4`, `lzmasdk-25.01`, and `zlib-1.3.1` archives (regular files only) |
+| binaries | 4 immutable statically linked Packer `v0.2.4` release executables (`packer`, `packer-gui`, `packer.exe`, `packer-gui.exe`) | `v0.2.4` release assets (`scripts/bench-corpora.json`) |
+| logs | 4 synthetic server logs of 8 MiB | Deterministic generator in `scripts/bench-corpus.py` (seeds `1000..1003`) |
+| mixed | Deterministic ZIP (`zstd-1.6.0/lib`) and `tar.gz` (`zlib-1.3.1`, Unix gzip OS byte), gzip-compressed log, 8 pinned JPEG test fixtures, 4 `snappy-1.3.1` files, and pinned `v0.2.4` Linux `packer` binary | Pinned archives + repo JPEG fixtures with recorded SHA-256 (`scripts/bench-corpora.json`) |
 
 ## Method
 

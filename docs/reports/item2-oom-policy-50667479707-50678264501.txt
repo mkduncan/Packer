@@ -1,0 +1,235 @@
+##############################################################################
+# PRE-FIX BASELINE: measure-item2-oom run 50667479707 (commit 98db9d0) - Linux
+##############################################################################
+
+Item 2 OOM Measurement Report (Linux-x86_64)
+commit_main=98db9d0504bb27771bcc87bc8cfe524d7e400695  iters=50  aux_iters=10
+m_pkra_bytes=13012821  hard_violations=94
+
+=== PRIMARY: memory_cap.cmake create --profile Maximum (200 & 80 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+    200  v024_with_main_tool     exit1=48 exit5=2                 48     0     0  -                     rc=5: error: out of memory (x2)
+    200  main_with_main_tool     exit5=50                          0     0     0  -                     rc=5: error (out_of_memory): brotli: out of memory (x50)
+    200  v024_with_own_tool      exit1=46 exit5=4                 46     0     0  -                     rc=5: error: out of memory (x3)
+     80  v024_with_main_tool     exit5=50                          0     0     0  -                     rc=5: error: out of memory (x50)
+     80  main_with_main_tool     exit5=50                          0     0     0  -                     rc=5: error: out of memory (x50)
+     80  v024_with_own_tool      exit5=50                          0     0     0  -                     rc=5: error: out of memory (x50)
+
+=== SECONDARY: memory_cap.cmake create --profile Maximum (40 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+     40  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     40  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+
+=== SECONDARY: memory_cap.cmake extract (60, 25, 12 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+     60  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: corpus/audio/noise.wav: block 0: ppmd: cannot allocate the model (x10)
+     60  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: corpus/audio/noise.wav: block 0: ppmd: cannot allocate the model (x10)
+     25  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     25  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+
+=== SECONDARY: memory_cap.cmake verify (60, 25, 12 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+     60  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): block 0: ppmd: cannot allocate the model (x10)
+     60  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): block 0: ppmd: cannot allocate the model (x10)
+     25  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     25  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+
+=== SECONDARY: memory_cap_nested.cmake create --profile Balanced --threads 16 ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+    160  v024_with_main_tool     exit0=10                          0     0     0  5939(7),5941(3)       -
+    160  main_with_main_tool     exit0=10                          0     0     0  5939(7),5941(3)       -
+    128  v024_with_main_tool     exit0=10                          0     0     0  5939(7),5941(3)       -
+    128  main_with_main_tool     exit0=10                          0     0     0  5939(6),5941(3),5943(1)  -
+     96  v024_with_main_tool     exit0=10                          0     0     0  5939(6),5941(1),6005(2),12703(1)  -
+     96  main_with_main_tool     exit0=6 exit5=4                   0     0     0  5939(4),5941(2)       rc=5: error (out_of_memory): zstd: Allocation error : not enough memory (x4)
+     64  v024_with_main_tool     exit0=9 exit5=1                   0     0     0  6005(1),8663(1),9995(1),12699(1),12703(1),14011(1),14013(1),16723(1),16726(1)  rc=5: error: out of memory (x1)
+     64  main_with_main_tool     exit0=1 exit5=9                   0     0     0  5939(1)               rc=5: error (out_of_memory): zstd: Allocation error : not enough memory (x8)
+     48  v024_with_main_tool     exit0=9 exit5=1                   0     0     0  12825(1),14075(1),16779(1),16783(2),17978(1),18032(1),20740(1),20744(1)  rc=5: error: out of memory (x1)
+     48  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): zstd: Allocation error : not enough memory (x9)
+     40  v024_with_main_tool     exit0=5 exit5=5                   0     0     0  12856(2),12860(1),16885(1),28720(1)  rc=5: error: out of memory (x5)
+     40  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): zstd: Allocation error : not enough memory (x10)
+     36  v024_with_main_tool     exit0=4 exit5=6                   0     0     0  10301(1),12856(1),28737(1),32622(1)  rc=5: error: out of memory (x6)
+     36  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): zstd: Allocation error : not enough memory (x10)
+     24  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     24  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): zstd: Allocation error : not enough memory (x10)
+
+##############################################################################
+# PRE-FIX BASELINE: measure-item2-oom run 50667479707 (commit 98db9d0) - Windows
+##############################################################################
+
+Item 2 OOM Measurement Report (Windows-AMD64)
+commit_main=98db9d0504bb27771bcc87bc8cfe524d7e400695  iters=50  aux_iters=10
+m_pkra_bytes=12134697  hard_violations=49
+
+=== PRIMARY: memory_cap.cmake create --profile Maximum (200 & 80 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+    200  v024_with_main_tool     exit1=49 exit5=1                 49     0     0  -                     rc=1: warning: D:\a\_temp\item2-oom-work\runs\prim_create_200_0_v024_with_main_tool\out.pkra: block 0: ppmd(order=8,memory_mib=64) failed: ppmd: cannot allocate the model (x1)
+    200  main_with_main_tool     exit5=50                          0     0     0  -                     rc=5: error (out_of_memory): brotli: out of memory (x50)
+     80  v024_with_main_tool     exit5=50                          0     0     0  -                     rc=5: error: out of memory (x50)
+     80  main_with_main_tool     exit5=50                          0     0     0  -                     rc=5: error: out of memory (x50)
+
+=== SECONDARY: memory_cap.cmake create --profile Maximum (40 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+     40  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     40  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): bcj2-x86: out of memory (x10)
+
+=== SECONDARY: memory_cap.cmake extract (60, 25, 12 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+     60  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: corpus/audio/noise.wav: block 0: ppmd: cannot allocate the model (x10)
+     60  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: corpus/audio/noise.wav: block 0: ppmd: cannot allocate the model (x10)
+     25  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     25  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+
+=== SECONDARY: memory_cap.cmake verify (60, 25, 12 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+     60  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): block 0: ppmd: cannot allocate the model (x10)
+     60  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): block 0: ppmd: cannot allocate the model (x10)
+     25  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     25  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+
+=== SECONDARY: memory_cap_nested.cmake create --profile Balanced --threads 16 ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+    160  v024_with_main_tool     exit0=10                          0     0     0  6217(8),6219(1),6225(1)  -
+    160  main_with_main_tool     exit0=10                          0     0     0  6217(10)              -
+    128  v024_with_main_tool     exit0=10                          0     0     0  6215(2),6217(5),6219(3)  -
+    128  main_with_main_tool     exit0=10                          0     0     0  6217(7),6219(2),6221(1)  -
+     96  v024_with_main_tool     exit0=10                          0     0     0  6217(8),6219(2)       -
+     96  main_with_main_tool     exit0=10                          0     0     0  6217(7),6219(3)       -
+     64  v024_with_main_tool     exit0=1 exit5=9                   0     0     0  14422(1)              rc=5: error: out of memory (x9)
+     64  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x8)
+     48  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     48  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): zstd: Allocation error : not enough memory (x9)
+     40  v024_with_main_tool     exit0=1 exit5=9                   0     0     0  30564(1)              rc=5: error: out of memory (x9)
+     40  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): zstd: Allocation error : not enough memory (x9)
+     36  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     36  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     24  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     24  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x8)
+
+##############################################################################
+# POST-FIX FINAL: measure-item2-oom run 50678264501 (commit f462f6f) - Linux
+##############################################################################
+
+Item 2 OOM Measurement Report (Linux-x86_64)
+commit_main=f462f6f3b247f34d33d108c4a8c56d16143d63e7  iters=50  aux_iters=10
+m_pkra_bytes=13012798  hard_violations=0  det_identical=True  v024_det_bytes=13009674  main_det_bytes=13009674
+det_v024_sha256=4b6742fba5165a3dd5aa4f3f707644c65d6141bc7413ce3508557771877815a1
+det_main_sha256=4b6742fba5165a3dd5aa4f3f707644c65d6141bc7413ce3508557771877815a1
+
+=== PRIMARY: memory_cap.cmake create --profile Maximum (200 & 80 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+    200  v024_with_main_tool     exit1=26 exit5=24                 0     0     0  13573155(2),22555577(3),22555579(2),22555581(1),29971735(1),29971737(1),29971739(4),29971741(10),29971743(1),29971745(1)  rc=5: error: out of memory (x24)
+    200  main_with_main_tool     exit0=34 exit5=16                 0     0     0  13573155(1),13573159(1),22555577(3),22555579(9),22555581(1),29971737(3),29971739(5),29971741(9),29971743(2)  rc=5: error: out of memory (x16)
+    200  v024_with_own_tool      exit1=30 exit5=20                 0     0     0  22555575(2),22555577(8),22555579(15),22555581(4),22555583(1)  rc=5: error (out_of_memory): block 3: bsc: not enough memory (x12)
+     80  v024_with_main_tool     exit5=50                          0     0     0  -                     rc=5: error: out of memory (x50)
+     80  main_with_main_tool     exit5=50                          0     0     0  -                     rc=5: error: out of memory (x50)
+     80  v024_with_own_tool      exit5=50                          0     0     0  -                     rc=5: error: out of memory (x50)
+
+=== SECONDARY: memory_cap.cmake create --profile Maximum (40 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+     40  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     40  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+
+=== SECONDARY: memory_cap.cmake extract (60, 25, 12 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+     60  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: corpus/audio/noise.wav: block 0: ppmd: cannot allocate the model (x10)
+     60  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: corpus/audio/noise.wav: block 0: ppmd: cannot allocate the model (x10)
+     25  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     25  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+
+=== SECONDARY: memory_cap.cmake verify (60, 25, 12 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+     60  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): block 0: ppmd: cannot allocate the model (x10)
+     60  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): block 0: ppmd: cannot allocate the model (x10)
+     25  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     25  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+
+=== SECONDARY: memory_cap_nested.cmake create --profile Balanced --threads 16 ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+    160  v024_with_main_tool     exit0=10                          0     0     0  5941(6),5943(3),5945(1)  -
+    160  main_with_main_tool     exit0=10                          0     0     0  5941(5),5943(5)       -
+    128  v024_with_main_tool     exit0=10                          0     0     0  5941(8),5943(2)       -
+    128  main_with_main_tool     exit0=10                          0     0     0  5941(6),5943(4)       -
+     96  v024_with_main_tool     exit0=10                          0     0     0  5941(3),5943(2),6007(2),8665(1),9997(1),10049(1)  -
+     96  main_with_main_tool     exit0=10                          0     0     0  5941(4),5943(4),6007(1),8665(1)  -
+     64  v024_with_main_tool     exit0=8 exit5=2                   0     0     0  5943(1),9989(1),9997(1),10057(2),10063(1),14014(1),16736(1)  rc=5: error: out of memory (x2)
+     64  main_with_main_tool     exit0=8 exit5=2                   0     0     0  9993(2),9994(1),10055(1),14015(1),16725(1),16726(1),20746(1)  rc=5: error: out of memory (x2)
+     48  v024_with_main_tool     exit0=10                          0     0     0  12765(1),14075(1),14199(1),16785(2),16793(1),16914(1),17913(1),18039(1),22057(1)  -
+     48  main_with_main_tool     exit0=5 exit5=5                   0     0     0  13961(1),14146(1),16843(1),18103(1),20747(1)  rc=5: error: out of memory (x5)
+     40  v024_with_main_tool     exit0=4 exit5=6                   0     0     0  8826(1),12858(1),14078(1),20687(1)  rc=5: error: out of memory (x6)
+     40  main_with_main_tool     exit0=4 exit5=6                   0     0     0  12883(1),16888(1),28607(1),32626(1)  rc=5: error: out of memory (x6)
+     36  v024_with_main_tool     exit0=3 exit5=7                   0     0     0  18160(1),24772(1),28811(1)  rc=5: error: out of memory (x7)
+     36  main_with_main_tool     exit0=3 exit5=7                   0     0     0  6093(1),24829(1),32624(1)  rc=5: error: out of memory (x7)
+     24  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     24  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+
+##############################################################################
+# POST-FIX FINAL: measure-item2-oom run 50678264501 (commit f462f6f) - Windows
+##############################################################################
+
+Item 2 OOM Measurement Report (Windows-AMD64)
+commit_main=f462f6f3b247f34d33d108c4a8c56d16143d63e7  iters=50  aux_iters=10
+m_pkra_bytes=12133995  hard_violations=0  det_identical=True  v024_det_bytes=12127375  main_det_bytes=12127375
+det_v024_sha256=a18b8cba078119b087c60a747591b9ba20fc82c40c37bb91e7a1a82774762543
+det_main_sha256=a18b8cba078119b087c60a747591b9ba20fc82c40c37bb91e7a1a82774762543
+
+=== PRIMARY: memory_cap.cmake create --profile Maximum (200 & 80 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+    200  v024_with_main_tool     exit1=26 exit5=24                 0     0     0  25862233(1),25862235(6),25862237(6),25862239(1),25862241(3),25862243(7),25862245(2)  rc=5: error: out of memory (x24)
+    200  main_with_main_tool     exit0=27 exit5=23                 0     0     0  25862229(1),25862233(2),25862237(1),25862239(1),25862241(5),25862243(9),25862245(8)  rc=5: error: out of memory (x23)
+     80  v024_with_main_tool     exit5=50                          0     0     0  -                     rc=5: error: out of memory (x50)
+     80  main_with_main_tool     exit5=50                          0     0     0  -                     rc=5: error: out of memory (x50)
+
+=== SECONDARY: memory_cap.cmake create --profile Maximum (40 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+     40  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     40  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+
+=== SECONDARY: memory_cap.cmake extract (60, 25, 12 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+     60  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: corpus/audio/noise.wav: block 0: ppmd: cannot allocate the model (x10)
+     60  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: corpus/audio/noise.wav: block 0: ppmd: cannot allocate the model (x10)
+     25  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     25  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+
+=== SECONDARY: memory_cap.cmake verify (60, 25, 12 MiB) ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+     60  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): block 0: ppmd: cannot allocate the model (x10)
+     60  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): block 0: ppmd: cannot allocate the model (x10)
+     25  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     25  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     12  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+
+=== SECONDARY: memory_cap_nested.cmake create --profile Balanced --threads 16 ===
+Cap MiB  Arm                     Counts                        ArchV  TmpV  VerF  Sizes                 Top diag
+    160  v024_with_main_tool     exit0=10                          0     0     0  6285(8),6287(2)       -
+    160  main_with_main_tool     exit0=10                          0     0     0  6285(6),6287(1),6291(3)  -
+    128  v024_with_main_tool     exit0=10                          0     0     0  6285(7),6287(2),6291(1)  -
+    128  main_with_main_tool     exit0=10                          0     0     0  6285(4),6287(3),6289(1),6291(1),6293(1)  -
+     96  v024_with_main_tool     exit0=10                          0     0     0  6283(1),6285(6),6287(3)  -
+     96  main_with_main_tool     exit0=10                          0     0     0  6285(7),6287(2),6289(1)  -
+     64  v024_with_main_tool     exit0=7 exit5=3                   0     0     0  6285(1),6353(1),6419(1),10333(1),10403(1),10467(1),10469(1)  rc=5: error: out of memory (x3)
+     64  main_with_main_tool     exit0=7 exit5=3                   0     0     0  6457(1),9203(1),10403(2),10404(1),10469(1),14355(1)  rc=5: error: out of memory (x3)
+     48  v024_with_main_tool     exit0=2 exit5=8                   0     0     0  9184(1),9186(1)       rc=5: error: out of memory (x8)
+     48  main_with_main_tool     exit0=3 exit5=7                   0     0     0  9186(1),9190(1),13214(1)  rc=5: error: out of memory (x7)
+     40  v024_with_main_tool     exit0=1 exit5=9                   0     0     0  25253(1)              rc=5: error: out of memory (x9)
+     40  main_with_main_tool     exit0=3 exit5=7                   0     0     0  29210(1),29350(1),33291(1)  rc=5: error: out of memory (x7)
+     36  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     36  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error: out of memory (x10)
+     24  v024_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): dictionary training: Allocation error : not enough memory (x8)
+     24  main_with_main_tool     exit5=10                          0     0     0  -                     rc=5: error (out_of_memory): dictionary training: Allocation error : not enough memory (x7)

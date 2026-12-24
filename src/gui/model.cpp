@@ -387,7 +387,7 @@ void Model::rescan_inputs() {
         scan_thread_.request_stop();
         scan_thread_.join();
     }
-    scan_thread_ = std::jthread([this, gen, roots = std::move(roots)](const std::stop_token& st) {
+    scan_thread_ = start_stop_thread([this, gen, roots = std::move(roots)](const std::stop_token& st) {
         fs::ScanOptions so;
         so.capture_security = so.capture_ownership = so.capture_xattrs = false;
         auto r = fs::scan(roots, so, st, {});
@@ -983,6 +983,7 @@ bool Model::start_create(bool overwrite_confirmed) {
     const std::string title = "Create " + display_of(output);
     auto make_create_work = [](engine::CreateOptions opts,
                                std::shared_ptr<const archive::SecretBytes> secret_pw) -> Work {
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         return [o = std::move(opts), pw = std::move(secret_pw)](engine::Progress& pr,
                                                                 const std::stop_token& st) {
             auto r = engine::create_archive(o, pr, st);
@@ -1015,6 +1016,7 @@ bool Model::start_create(bool overwrite_confirmed) {
         engine::CreateOptions retry_opts = o;
         retry_opts.encryption.reset(); // never retain any pointer to SecretBytes across runs
         retry_target = o.output;
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         retry_factory = [retry_opts = std::move(retry_opts), title, profile, writes, make_create_work](
                             Model& m, const std::shared_ptr<const archive::SecretBytes>& fresh_pw) {
             engine::CreateOptions run_opts = retry_opts;
@@ -1484,6 +1486,7 @@ void Model::open_archive(const std::filesystem::path& path,
     const auto limits = extract_options.limits;
     enqueue(
         JobKind::open_archive, "Open " + display_of(path), {},
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         [path, limits, secret](engine::Progress&, const std::stop_token&) {
             JobOutcome out;
             auto r = archive::ArchiveReader::open(path, limits, password_source(secret));
@@ -1491,6 +1494,7 @@ void Model::open_archive(const std::filesystem::path& path,
                 out.state = JobState::failed;
                 out.summary = "Cannot open '" + display_of(path) + "': " + r.error().message;
                 if (r.error().code == ErrorCode::authentication_failed)
+                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                     out.apply = [path, summary = out.summary](Model& m) {
                         m.message(Level::error, summary);
                         m.password_wanted_ = path;
@@ -1532,6 +1536,7 @@ void Model::open_archive(const std::filesystem::path& path,
                 std::sort(c.begin(), c.end(), [&](std::size_t a, std::size_t b) {
                     return explorer_order(rows[a], a, rows[b], b);
                 });
+            // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
             out.apply = [path, secret, summary = std::move(summary), rows = std::move(rows),
                          children = std::move(children), opened = std::move(opened)](Model& m) mutable {
                 m.archive_path_ = path;
@@ -1751,8 +1756,8 @@ void Model::launch(Job& j) {
                         j.info.priority, std::count_if(jobs_.begin(), jobs_.end(), [](const auto& q) {
                             return q->info.state == JobState::running;
                         })));
-    j.worker =
-        std::jthread([this, id = j.info.id, work = j.work, &pr = *j.progress](const std::stop_token& st) {
+    j.worker = start_stop_thread(
+        [this, id = j.info.id, work = j.work, &pr = *j.progress](const std::stop_token& st) {
             JobOutcome out;
             try {
                 out = work(pr, st);

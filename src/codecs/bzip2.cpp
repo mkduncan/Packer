@@ -102,7 +102,8 @@ public:
         if (g_bz_internal_error)
             return make_error(ErrorCode::internal, "bzip2: internal error");
         if (r != BZ_OK)
-            return make_error(ErrorCode::internal, "bzip2: compression failed (" + std::to_string(r) + ")");
+            return make_error(r == BZ_MEM_ERROR ? ErrorCode::out_of_memory : ErrorCode::internal,
+                              "bzip2: compression failed (" + std::to_string(r) + ")");
         out.resize(n);
         return out;
     }
@@ -187,6 +188,23 @@ public:
         // libbzip2: 100 KB + 4 x (block size x 100,000) for the fast decoder.
         return raw_size + (128u << 10) + 4ull * 100000ull * static_cast<std::uint64_t>(p[p_block]) +
                (64u << 10);
+    }
+
+    std::uint64_t encode_memory(const ParamValues& p, std::uint64_t raw_size) const override {
+        return raw_size * 2 + 8ull * 100000ull * static_cast<std::uint64_t>(p[p_block]) + (512u << 10);
+    }
+
+    std::optional<ParamValues> fit_memory(const ParamValues& p, std::uint64_t raw_size,
+                                          std::uint64_t max_bytes) const override {
+        if (encode_memory(p, raw_size) <= max_bytes)
+            return p;
+        ParamValues q = p;
+        for (std::int64_t b = p[p_block] - 1; b >= 1; --b) {
+            q[p_block] = b;
+            if (encode_memory(q, raw_size) <= max_bytes)
+                return q;
+        }
+        return std::nullopt;
     }
 };
 

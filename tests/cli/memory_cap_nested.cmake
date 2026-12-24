@@ -38,11 +38,23 @@ function(capped var allowed timeout_s mib)
     set(status "warning")
   elseif(rc STREQUAL "5")
     set(status "resource_error")
+  elseif(rc STREQUAL "77")
+    set(status "skipped")
   endif()
   message(STATUS "MEMCAP cap_mib=${mib} exit=${rc} status=${status} detail=${detail}")
   message("$ memcap --timeout ${timeout_s} ${mib} ${ARGN}\nexit ${rc}\n${out}${err}")
+  if(rc STREQUAL "77")
+    string(STRIP "${out}${err}" reason)
+    string(REGEX REPLACE "[\r\n]+" " " reason "${reason}")
+    set(SKIP_REASON "${reason}" PARENT_SCOPE)
+    set(${var} 77 PARENT_SCOPE)
+    return()
+  endif()
   if(NOT rc MATCHES "^[0-9]+$" OR NOT rc IN_LIST allowed)
     message(FATAL_ERROR "crash or undocumented exit code ${rc} at ${mib} MiB (allowed: ${allowed}; detail: ${detail})")
+  endif()
+  if(rc EQUAL 1 AND NOT combined MATCHES "warning:")
+    message(FATAL_ERROR "creation exited 1 at ${mib} MiB without a warning:\n${combined}")
   endif()
   set(${var} ${rc} PARENT_SCOPE)
 endfunction()
@@ -67,7 +79,15 @@ foreach(idx RANGE 0 11)
 endforeach()
 
 foreach(mib 160 128 96 64 48 40 36 24)
-  capped(rc "0;1;5" 60 ${mib}
+  # D-0047: optional candidates and dictionary-gain estimates that run out of
+  # memory skip with a warning (exit 1) and write a verified archive; required
+  # allocations fail cleanly with exit 5. On Linux, `memcap 24` sets RLIMIT_AS
+  # to `img + 48 MiB` (~66 MiB), which can finish with exit 1 once optional
+  # estimates catch `std::bad_alloc` (CI run 50711798007); exact exit-5 caps
+  # are enforced by memory_cap.cmake, memory_cap_oom_exact.cmake, and
+  # OomPolicy.RequiredAllocationsExit5WithNoArchive.
+  set(_allowed "0;1;5")
+  capped(rc "${_allowed}" 60 ${mib}
          "${PACKER}" create "${WORK}/c${mib}.pkra" "${WORK}/in"
          --profile Balanced --threads 16
          --set solid.block_mib=1
@@ -75,6 +95,11 @@ foreach(mib 160 128 96 64 48 40 36 24)
          --set optimization.max_concurrent_candidates=4
          --set resources.max_memory_mib=2048
          --quiet)
+  if(rc STREQUAL "77")
+    execute_process(COMMAND "${TOOL}" remove "${WORK}")
+    message(STATUS "PACKER_TEST_SKIP: ${SKIP_REASON}")
+    return()
+  endif()
   if(rc LESS 2)
     run(0 "${PACKER}" extract "${WORK}/c${mib}.pkra" --output "${WORK}/xc${mib}" --quiet)
     run(0 "${TOOL}" compare "${WORK}/in" "${WORK}/xc${mib}/in")

@@ -1,0 +1,31 @@
+=== ITEM 1 / ITEM 4 MEASUREMENT (win-release) ===
+head_packer=D:\a\Packer\Packer\build\win-release\src\packer.exe
+testtool=D:\a\Packer\Packer\build\win-release\tests\packer_testtool.exe
+
+=== STEP 1a: MemoryFit.* unit tests ===
+MemoryFit.* rc=0
+  [==========] Running 6 tests from 1 test suite.
+  [----------] 6 tests from MemoryFit
+  [----------] 6 tests from MemoryFit (2430 ms total)
+  [==========] 6 tests from 1 test suite ran. (2430 ms total)
+  [  PASSED  ] 6 tests.
+
+=== STEP 1: memory_cap.cmake (50 runs) ===
+  progress 10/50 (943.1s)
+  progress 20/50 (1879.5s)
+  progress 30/50 (2835.4s)
+  progress 40/50 (3792.3s)
+  progress 50/50 (4723.7s)
+memory_cap.cmake passed=50/50
+  create_200: {'0': 50, '1': 0, '5': 0, 'other': 0}
+  create_40: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  create_80: {'0': 0, '1': 50, '5': 0, 'other': 0}
+  extract_12: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  extract_25: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  extract_60: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  verify_12: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  verify_25: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  verify_60: {'0': 0, '1': 0, '5': 50, 'other': 0}
+  sample_warning[create_80]: warning: C:\Users\RUNNER~1\AppData\Local\Temp\item4-memcap-w6a7t5j_\mc-00/c80.pkra: skipped brotli(quality=9,lgwin=21,mode=0) (out of memory, memory cap 80 MiB): brotli: out of memory (3 times, first on block 0)
+
+OVERALL=PASS

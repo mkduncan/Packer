@@ -9,6 +9,7 @@
 // apply. The inverse rebuilds the pixels and filters every row again with
 // its recorded type, which reproduces the input exactly
 // (docs/format/methods.md).
+#include "core/async.hpp"
 #include "core/checked.hpp"
 #include "core/serialize.hpp"
 #include "registry/method_ids.hpp"
@@ -480,8 +481,20 @@ public:
         if (band_rows) {
             est_jls = jls_encode(*h, jls_samples(*h, band_pixels, band_rows, true), band_rows).size();
             if (est_jls && 5 * est_jls < 4 * std::min(best, est_filtered)) {
-                est_xz =
-                    std::min({lzma_fast(band_filtered), lzma_fast(band_pixels), lzma_fast(band_residuals)});
+                if (ctx.threads >= 3) {
+                    auto f_filt = spawn_task([&] { return lzma_fast(band_filtered); });
+                    auto f_pix = spawn_task([&] { return lzma_fast(band_pixels); });
+                    const std::uint64_t r_res = lzma_fast(band_residuals);
+                    est_xz = std::min({f_filt.get(), f_pix.get(), r_res});
+                } else if (ctx.threads == 2) {
+                    auto f_filt = spawn_task([&] { return lzma_fast(band_filtered); });
+                    const std::uint64_t r_pix = lzma_fast(band_pixels);
+                    const std::uint64_t r_res = lzma_fast(band_residuals);
+                    est_xz = std::min({f_filt.get(), r_pix, r_res});
+                } else {
+                    est_xz = std::min(
+                        {lzma_fast(band_filtered), lzma_fast(band_pixels), lzma_fast(band_residuals)});
+                }
                 if (5 * est_jls < 4 * est_xz)
                     jls = jls_encode(*h, jls_samples(*h, pixels, h->height, true), h->height);
             }

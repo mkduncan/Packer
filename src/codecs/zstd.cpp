@@ -237,6 +237,51 @@ public:
         return q;
     }
 
+    std::optional<ParamValues> fit_memory(const ParamValues& p, std::uint64_t raw_size,
+                                          std::uint64_t max_bytes) const override {
+        if (encode_memory(p, raw_size) <= max_bytes)
+            return p;
+        const std::uint64_t probe_size = raw_size ? raw_size : 1;
+        const std::int64_t cur_w =
+            p[p_window_log] != 0
+                ? p[p_window_log]
+                : (p[p_long] != 0
+                       ? 27
+                       : static_cast<std::int64_t>(
+                             ZSTD_getCParams(static_cast<int>(p[p_level]), probe_size, 0).windowLog));
+        const std::int64_t w_start =
+            std::clamp<std::int64_t>(cur_w, ZSTD_WINDOWLOG_MIN, ZSTD_WINDOWLOG_MAX_64);
+        auto try_windows = [&](ParamValues q, bool keep_orig_window) -> std::optional<ParamValues> {
+            if (keep_orig_window && check_params(q) && encode_memory(q, raw_size) <= max_bytes)
+                return q;
+            for (std::int64_t w = w_start; w >= ZSTD_WINDOWLOG_MIN; --w) {
+                q[p_window_log] = w;
+                if (check_params(q) && encode_memory(q, raw_size) <= max_bytes)
+                    return q;
+            }
+            return std::nullopt;
+        };
+        if (auto q = try_windows(p, false))
+            return q;
+        if (p[p_long] != 0) {
+            ParamValues nol = p;
+            nol[p_long] = 0;
+            if (auto q = try_windows(nol, true))
+                return q;
+        }
+        constexpr std::int64_t kLevels[] = {18, 15, 12, 9, 6, 3, 1};
+        for (const std::int64_t lv : kLevels) {
+            if (lv >= p[p_level])
+                continue;
+            ParamValues q = p;
+            q[p_level] = lv;
+            q[p_long] = 0;
+            if (auto r = try_windows(q, true))
+                return r;
+        }
+        return std::nullopt;
+    }
+
     // Matches reach back into the prefix only within the window, and the
     // level's hash tables keep too few positions of a prefix of megabytes:
     // long-distance matching finds them (as zstd's --patch-from does).

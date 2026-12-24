@@ -58,7 +58,7 @@ public:
     Decomposer(DecompositionSink& sink, std::vector<TransformRecord>& records, const config::Profile& profile,
                std::string_view name, std::optional<std::chrono::steady_clock::time_point> deadline,
                std::stop_token stop, std::uint64_t item_size, unsigned threads,
-               const OptimizerConfig* guard = nullptr);
+               const OptimizerConfig* guard = nullptr, std::vector<SkippedCandidate>* skipped = nullptr);
 
     // What the parent knows about a part: a transform to try first and what
     // its forward needs to know (PartHint::context), that transform's output
@@ -117,6 +117,7 @@ private:
     const StreamTransform* hinted(std::string_view key, std::size_t size) const;
     bool worth_separating(ByteSpan piece) const;
     bool room_below(std::uint32_t depth) const;
+    std::string memory_cap_text() const;
     TransformRecord record(const StreamTransform& tf, std::uint32_t depth, const std::string& part) const;
     Result<std::optional<std::uint64_t>> split_substreams(const Bytes& data,
                                                           const std::vector<std::uint64_t>& at,
@@ -145,6 +146,7 @@ private:
     std::stop_token stop_;
     unsigned threads_;
     const OptimizerConfig* guard_;
+    std::vector<SkippedCandidate>* skipped_;
     std::uint64_t budget_;
     // Nesting depth reachable from the stream being placed: the profile's
     // limit, lowered by depth:<n> (and no_transforms or store) rules of the

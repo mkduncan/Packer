@@ -13,7 +13,7 @@ within your time and memory limits. Every archive it writes is read back and
 checked before it is kept, and every file it extracts is checked against the
 digest stored for it.
 
-This manual covers Packer version 0.2.3 (MIT License).
+This manual covers Packer version 0.2.5 (MIT License).
 
 ## Contents
 
@@ -49,8 +49,8 @@ Published release binaries are currently unsigned (no Authenticode or
 notarization certificate is configured; see `docs/release.md` and
 `SECURITY.md`). Check the download against the published checksum before use,
 for example in PowerShell:
-`Get-FileHash packer-0.2.3-windows-x64.zip -Algorithm SHA256`
-(or `sha256sum packer-0.2.3-linux-x64.tar.gz` / `sha256sum -c SHA256SUMS.txt` on
+`Get-FileHash packer-0.2.5-windows-x64.zip -Algorithm SHA256`
+(or `sha256sum packer-0.2.5-linux-x64.tar.gz` / `sha256sum -c SHA256SUMS.txt` on
 Linux), and compare it with the `.sha256` file or `SHA256SUMS.txt` published
 next to the release archive.
 
@@ -141,6 +141,10 @@ Opening an encrypted archive asks for its password; the Create panel's
 Encrypt option asks for the new archive's password twice and clears the
 in-memory password as soon as the job finishes (retrying an encrypted creation
 asks for the password again).
+
+Keyboard shortcuts (also in the File menu): `Ctrl+O` opens an archive, `F6`
+creates an archive when the Create panel is ready, and `F7` extracts all
+entries from the opened archive when a destination is set.
 
 Help > Self-test runs the same known-answer checks as `packer selftest`;
 Help > About shows the version, the build, and the license notices.
@@ -235,10 +239,39 @@ write. Extract into a folder other users cannot write to.
 
 Profiles set time, memory, processor, and temporary-storage budgets
 (Resources panel, or `--set` keys in docs/profiles.md); `--threads`
-overrides the thread count. When a limit is reached, Packer chooses a
-cheaper method or stops with exit 5; it never stores data it has not
-verified. `packer analyze` estimates size and time before you commit to a
-long job.
+overrides the thread count. Dictionary training is **on by default** in all
+built-in profiles (`--set dictionaries.enabled=false` turns it off). When
+memory runs out:
+- An optional candidate (an optimizer codec or filter trial, a
+  dictionary/delta gain or cost estimate, a compressibility/filter probe, or
+  an optional stream transform) is skipped; Packer writes the archive with
+  another candidate, prints a one-line warning naming what was skipped and
+  the active memory cap, lists it in `--json` (`skipped_candidates`) and
+  `--explain` (`skipped candidates:`), and exits 1.
+- A codec you chose explicitly (`--codec`, the GUI's single-codec selector,
+  or a `codec:` format rule, including Zopfli) stores that block uncompressed,
+  prints a one-line warning naming the codec and the active memory cap, lists
+  it in `--json` and `--explain`, and exits 1.
+- Required allocations (dictionary training, input/block buffers, extraction,
+  and verification) stop cleanly with exit 5 without leaving an archive or
+  temporary files.
+
+If a candidate codec sample fails for a reason other than memory, Packer warns
+with the codec error, records it in the block decision, falls back to another
+candidate (or stores the block uncompressed), and exits 1.
+
+Packer never stores data it has not verified. When a configured
+`resources.max_memory_mib` limit, an OS process memory cap, or a Linux
+container cgroup limit (`memory.max` / `memory.limit_in_bytes`) is active,
+Packer automatically scales down solid block size and each codec's window,
+dictionary, model memory, or block size to fit before running candidates, so
+archives stay close to their uncapped size; in a container, the cgroup limit
+becomes the default cap and any memory warning names it (`(cgroup)`). When many
+blocks skip the same method, warnings and `--explain` (above 20 entries) print
+one line per skipped method with a count and the first block, while `--json`
+`skipped_candidates` lists every skip. If memory still runs out, the fallback
+rules above apply. `packer analyze` estimates size and time before you commit
+to a long job.
 
 ## 8. When something goes wrong
 

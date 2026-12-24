@@ -1,0 +1,14 @@
+== sources: 2317 files, 33,283,514 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Balanced                               7,461,143  22.42%  c   11.39s  x   0.27s  bit-exact
+   packer          Balanced                               7,461,143  22.42%  c   11.41s  x   0.22s  bit-exact
+
+#### Interleaved speed ratios (baseline / current, median wall time; >1.0x = faster)
+
+| Corpus | Profile | Baseline bytes | Current bytes | Size delta | Identical | Create speedup | Extract speedup | Bit-exact |
+|---|---|---:|---:|---:|---|---:|---:|---|
+| sources | Balanced | 7,461,143 | 7,461,143 | +0.000% | yes | 1.00x | 1.21x | yes |

@@ -125,7 +125,7 @@ jobs:
             art_count=$(find "fuzz-artifacts-linux/$t" -maxdepth 1 -type f | wc -l)
             if [ "$rc" -eq 0 ] && [ "$art_count" -eq 0 ]; then
               echo "target: fuzz_${t}  exit: 0  new artifacts: 0  result: PASS" | tee -a "$report"
-              grep -E 'stat::number_of_executed_units:|stat::peak_rss_mb:' "$log" | sed 's/^/  /' | tee -a "$report" || true
+              grep -aE 'stat::number_of_executed_units:|stat::peak_rss_mb:' "$log" | sed 's/^/  /' | tee -a "$report" || true
               mkdir -p "build/linux-fuzz/merged/$t"
               "./build/linux-fuzz/fuzz/fuzz_${t}" -merge=1 \
                 "build/linux-fuzz/merged/$t" \

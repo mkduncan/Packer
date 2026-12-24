@@ -531,9 +531,11 @@ void dashboard_panel(Model& m, UiState& ui, Platform& platform) {
     };
     ImGui::SeparatorText(T("Inputs"));
     if (ImGui::Button(T("Add files...")))
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         platform.open_files([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); }, false);
     ImGui::SameLine();
     if (ImGui::Button(T("Add folder...")))
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         platform.open_folders([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
     ImGui::SameLine();
     if (ImGui::Button(T("Edit inputs")))
@@ -692,6 +694,31 @@ void toasts(UiState& ui) {
     }
 }
 
+void trigger_create(Model& m, UiState& ui) {
+    const auto ready = m.create_readiness();
+    if (!ready.ready())
+        return;
+    if (ready.output_exists) {
+        ui.focus_create = true;
+        ui.confirm_overwrite_archive = true;
+    } else {
+        m.start_create(false);
+    }
+}
+
+void trigger_extract_all(Model& m, UiState& ui) {
+    if (!m.summary() || m.extract_options.destination.empty())
+        return;
+    const auto& o = m.extract_options;
+    if (o.existing == engine::ExistingPolicy::overwrite && !o.dry_run) {
+        ui.focus_archive = true;
+        ui.confirm_overwrite_extract = true;
+        ui.confirm_overwrite_extract_selected = false;
+    } else if (m.start_extract(false)) {
+        ui.extract_reveal = m.extract_generation() + 1;
+    }
+}
+
 void create_panel(Model& m, UiState& ui, Platform& platform) {
     if (ui.focus_create) {
         ImGui::SetNextWindowFocus();
@@ -703,9 +730,11 @@ void create_panel(Model& m, UiState& ui, Platform& platform) {
     }
     ImGui::SeparatorText(T("Inputs"));
     if (ImGui::Button(T("Add files...")))
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         platform.open_files([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); }, false);
     ImGui::SameLine();
     if (ImGui::Button(T("Add folder...")))
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         platform.open_folders([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
     ImGui::SameLine();
     if (ImGui::Button(T("Clear")))
@@ -799,6 +828,7 @@ void create_panel(Model& m, UiState& ui, Platform& platform) {
         platform.save_archive(
             [&m](const auto& p) {
                 if (!p.empty())
+                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                     m.post([p](Model& mm) { mm.output = p.front(); });
             },
             m.output);
@@ -809,28 +839,9 @@ void create_panel(Model& m, UiState& ui, Platform& platform) {
     ImGui::BeginDisabled(!ready.ready());
     const std::string create_label =
         std::string(m.busy() ? T("Queue archive") : T("Create archive")) + "##create";
-    if (ImGui::Button(create_label.c_str(), ImVec2(ImGui::GetFontSize() * 12, 0))) {
-        if (ready.output_exists)
-            ui.confirm_overwrite_archive = true;
-        else
-            m.start_create(false);
-    }
+    if (ImGui::Button(create_label.c_str(), ImVec2(ImGui::GetFontSize() * 12, 0)))
+        trigger_create(m, ui);
     ImGui::EndDisabled();
-    if (ui.confirm_overwrite_archive) {
-        ImGui::OpenPopup(T("Replace archive?"));
-        ui.confirm_overwrite_archive = false;
-    }
-    if (ImGui::BeginPopupModal(T("Replace archive?"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("%s\n%s", utf8_from_path(m.output).c_str(), T("already exists. Replace it?"));
-        if (ImGui::Button(T("Replace"))) {
-            m.start_create(true);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(T("Keep existing file")))
-            ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
     progress_panel(m, JobKind::create);
 
     if (const auto& r = m.last_create()) {
@@ -1286,6 +1297,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
         platform.open_files(
             [&m](const auto& p) {
                 if (!p.empty())
+                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                     m.post([p](Model& mm) { mm.open_archive(p.front()); });
             },
             true);
@@ -1404,6 +1416,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
     if (ImGui::Button(T("Browse...##dest")))
         platform.open_folders([&m](const auto& p) {
             if (!p.empty())
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                 m.post([p](Model& mm) { mm.extract_options.destination = p.front(); });
         });
     const char* existing[] = {T("Stop: report as failure"), T("Skip existing files"),
@@ -1468,13 +1481,8 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
         ImGui::TreePop();
     }
     const bool any_selected = std::find(m.selected.begin(), m.selected.end(), true) != m.selected.end();
-    if (ImGui::Button(T("Extract all"))) {
-        if (o.existing == engine::ExistingPolicy::overwrite && !o.dry_run) {
-            ui.confirm_overwrite_extract = true;
-            ui.confirm_overwrite_extract_selected = false;
-        } else if (m.start_extract(false))
-            ui.extract_reveal = m.extract_generation() + 1;
-    }
+    if (ImGui::Button(T("Extract all")))
+        trigger_extract_all(m, ui);
     ImGui::SameLine();
     ImGui::BeginDisabled(!any_selected);
     if (ImGui::Button(T("Extract selected"))) {
@@ -1491,22 +1499,6 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
     ImGui::SameLine();
     if (ImGui::Button(T("Quick structure check")))
         m.start_verify(true);
-    if (ui.confirm_overwrite_extract) {
-        ImGui::OpenPopup(T("Overwrite files?"));
-        ui.confirm_overwrite_extract = false;
-    }
-    if (ImGui::BeginPopupModal(T("Overwrite files?"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted(T("Existing files in the destination will be replaced."));
-        if (ImGui::Button(T("Overwrite"))) {
-            if (m.start_extract(ui.confirm_overwrite_extract_selected))
-                ui.extract_reveal = m.extract_generation() + 1;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(T("Cancel")))
-            ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
     progress_panel(m, JobKind::extract);
     progress_panel(m, JobKind::verify);
 
@@ -1610,6 +1602,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
                 [&m](const auto& p) {
                     if (p.empty())
                         return;
+                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                     m.post([p](Model& mm) {
                         if (auto s2 = mm.export_extract_report(p.front()); !s2)
                             mm.message(Level::error, s2.error().message);
@@ -2414,6 +2407,7 @@ void profiles_panel(Model& m, UiState& ui, Platform& platform) {
     if (ImGui::Button(T("Import...")))
         platform.open_profile([&m](const auto& p) {
             if (!p.empty())
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                 m.post([p](Model& mm) {
                     if (auto s = mm.import_profile(p.front()); !s)
                         mm.message(Level::error, "import: " + s.error().message);
@@ -2424,6 +2418,7 @@ void profiles_panel(Model& m, UiState& ui, Platform& platform) {
         platform.save_profile(
             [&m, name = sel->name](const auto& p) {
                 if (!p.empty())
+                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                     m.post([p, name](Model& mm) {
                         if (auto s = mm.export_profile(name, p.front()); !s)
                             mm.message(Level::error, "export: " + s.error().message);
@@ -2650,6 +2645,7 @@ void bench_panel(Model& m, UiState& ui, Platform& platform) {
             b.inputs.erase(b.inputs.begin() + static_cast<std::ptrdiff_t>(remove));
     }
     auto add_paths = [&m](const std::vector<std::filesystem::path>& p) {
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         m.post([p](Model& mm) {
             for (const auto& x : p)
                 if (std::find(mm.bench.inputs.begin(), mm.bench.inputs.end(), x) == mm.bench.inputs.end())
@@ -2826,6 +2822,7 @@ void bench_panel(Model& m, UiState& ui, Platform& platform) {
         platform.save_table(
             [&m](const auto& p) {
                 if (!p.empty())
+                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                     m.post([p](Model& mm) {
                         if (auto s = mm.export_bench(p.front()); !s)
                             mm.message(Level::error, s.error().message);
@@ -3333,6 +3330,7 @@ void jobs_panel(Model& m, UiState& ui, Platform& platform) {
             [&m, id](const auto& p) {
                 if (p.empty())
                     return;
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                 m.post([p, id](Model& mm) {
                     if (auto s = mm.export_report(id, p.front()); !s)
                         mm.message(Level::error, s.error().message);
@@ -3585,6 +3583,7 @@ void settings_window(Model& m, UiState& ui, Platform& platform) {
         platform.open_folders([&m](const auto& p) {
             if (p.empty())
                 return;
+            // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
             m.post([p](Model& mm) {
                 auto ns = mm.settings();
                 ns.temp_dir = utf8_from_path(p.front());
@@ -3715,17 +3714,25 @@ void draw(Model& m, UiState& ui, Platform& platform) {
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu(T("File"))) {
             if (ImGui::MenuItem(T("Add files to archive...")))
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                 platform.open_files([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); },
                                     false);
             if (ImGui::MenuItem(T("Add folder to archive...")))
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                 platform.open_folders([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
             if (ImGui::MenuItem(T("Open archive..."), "Ctrl+O"))
                 platform.open_files(
                     [&m](const auto& p) {
                         if (!p.empty())
+                            // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                             m.post([p](Model& mm) { mm.open_archive(p.front()); });
                     },
                     true);
+            if (ImGui::MenuItem(T("Create archive"), "F6", false, m.create_readiness().ready()))
+                trigger_create(m, ui);
+            if (ImGui::MenuItem(T("Extract all"), "F7", false,
+                                m.summary() && !m.extract_options.destination.empty()))
+                trigger_extract_all(m, ui);
             ImGui::Separator();
             if (ImGui::MenuItem(T("Settings...")))
                 ui.show_settings = true;
@@ -3796,9 +3803,16 @@ void draw(Model& m, UiState& ui, Platform& platform) {
         platform.open_files(
             [&m](const auto& p) {
                 if (!p.empty())
+                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                     m.post([p](Model& mm) { mm.open_archive(p.front()); });
             },
             true);
+    if (!ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_F6, false))
+            trigger_create(m, ui);
+        if (ImGui::IsKeyPressed(ImGuiKey_F7, false))
+            trigger_extract_all(m, ui);
+    }
 
     const ImGuiID dock = ImGui::GetID("PackerDockSpace");
     if (ui.build_default_layout) {
@@ -3845,6 +3859,37 @@ void draw(Model& m, UiState& ui, Platform& platform) {
     selftest_window(m, ui);
     about_window(ui);
     settings_window(m, ui, platform);
+    if (ui.confirm_overwrite_archive) {
+        ImGui::OpenPopup(T("Replace archive?"));
+        ui.confirm_overwrite_archive = false;
+    }
+    if (ImGui::BeginPopupModal(T("Replace archive?"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("%s\n%s", utf8_from_path(m.output).c_str(), T("already exists. Replace it?"));
+        if (ImGui::Button(T("Replace"))) {
+            m.start_create(true);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(T("Keep existing file")))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    if (ui.confirm_overwrite_extract) {
+        ImGui::OpenPopup(T("Overwrite files?"));
+        ui.confirm_overwrite_extract = false;
+    }
+    if (ImGui::BeginPopupModal(T("Overwrite files?"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted(T("Existing files in the destination will be replaced."));
+        if (ImGui::Button(T("Overwrite"))) {
+            if (m.start_extract(ui.confirm_overwrite_extract_selected))
+                ui.extract_reveal = m.extract_generation() + 1;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(T("Cancel")))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
     if (ui.confirm_quit_busy) {
         ImGui::OpenPopup(T("Jobs are still running"));
         ui.confirm_quit_busy = false;

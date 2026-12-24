@@ -1,0 +1,24 @@
+== enwik8: 1 files, 100,000,000 bytes
+   round 1 of 15
+   round 2 of 15
+   round 3 of 15
+   round 4 of 15
+   round 5 of 15
+   round 6 of 15
+   round 7 of 15
+   round 8 of 15
+   round 9 of 15
+   round 10 of 15
+   round 11 of 15
+   round 12 of 15
+   round 13 of 15
+   round 14 of 15
+   round 15 of 15
+   packer-baseline Balanced                              30,884,511  30.88%  c    3.34s  x   0.24s  bit-exact
+   packer          Balanced                              30,884,511  30.88%  c    3.33s  x   0.24s  bit-exact
+
+#### Interleaved speed ratios (baseline / current, median wall time; >1.0x = faster)
+
+| Corpus | Profile | Baseline bytes | Current bytes | Size delta | Identical | Create speedup | Extract speedup | Bit-exact |
+|---|---|---:|---:|---:|---|---:|---:|---|
+| enwik8 | Balanced | 30,884,511 | 30,884,511 | +0.000% | yes | 1.00x | 1.00x | yes |

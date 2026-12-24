@@ -5,6 +5,7 @@
 #include "archive/writer.hpp"
 #include "core/async.hpp"
 #include "core/build_info.hpp"
+#include "core/oom_inject.hpp"
 #include "core/unicode.hpp"
 #include "engine/decompose.hpp"
 #include "engine/dedup.hpp"
@@ -44,6 +45,112 @@ unsigned effective_threads(const config::Profile& p, unsigned requested) noexcep
     if (n == 0)
         n = std::max(1u, std::thread::hardware_concurrency());
     return std::min(n, 256u);
+}
+
+namespace {
+
+int compare_path_dfs(std::string_view a, std::string_view b) noexcept {
+    std::size_t ia = 0;
+    std::size_t ib = 0;
+    while (ia < a.size() && ib < b.size()) {
+        const std::size_t sa = a.find('/', ia);
+        const std::size_t sb = b.find('/', ib);
+        const std::string_view ca = sa == std::string_view::npos ? a.substr(ia) : a.substr(ia, sa - ia);
+        const std::string_view cb = sb == std::string_view::npos ? b.substr(ib) : b.substr(ib, sb - ib);
+        if (const int c = ca.compare(cb); c != 0)
+            return c < 0 ? -1 : 1;
+        const bool a_has = sa != std::string_view::npos;
+        const bool b_has = sb != std::string_view::npos;
+        if (!a_has && !b_has)
+            return 0;
+        if (a_has != b_has)
+            return a_has ? 1 : -1;
+        ia = sa + 1;
+        ib = sb + 1;
+    }
+    if (ia == a.size() && ib == b.size())
+        return 0;
+    return ia == a.size() ? -1 : 1;
+}
+
+} // namespace
+
+std::vector<std::size_t> order_lane_entries(std::span<const std::string> paths,
+                                            std::span<const std::uint64_t> sizes,
+                                            std::uint64_t solid_block_bytes) {
+    const std::size_t n = paths.size();
+    std::vector<std::size_t> order(n);
+    for (std::size_t i = 0; i < n; ++i)
+        order[i] = i;
+    if (n <= 1)
+        return order;
+
+    // Peel common leading directory components shared by all paths.
+    std::size_t prefix = 0;
+    while (true) {
+        const std::size_t slash = paths[0].find('/', prefix);
+        if (slash == std::string::npos)
+            break;
+        const std::string_view comp = std::string_view(paths[0]).substr(prefix, slash - prefix + 1);
+        bool all_match = true;
+        for (std::size_t i = 1; i < n; ++i) {
+            if (paths[i].size() <= prefix + comp.size() ||
+                std::string_view(paths[i]).substr(prefix, comp.size()) != comp) {
+                all_match = false;
+                break;
+            }
+        }
+        if (!all_match)
+            break;
+        prefix += comp.size();
+    }
+
+    std::vector<std::string_view> trimmed(n), tops(n), subs(n);
+    std::unordered_map<std::string_view, std::pair<std::string_view, bool>> sub_tops;
+    sub_tops.reserve(n);
+    std::uint64_t total_bytes = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        trimmed[i] = std::string_view(paths[i]).substr(prefix);
+        const std::size_t slash = trimmed[i].find('/');
+        if (slash != std::string_view::npos) {
+            tops[i] = trimmed[i].substr(0, slash);
+            subs[i] = trimmed[i].substr(slash + 1);
+            auto [it, inserted] = sub_tops.emplace(subs[i], std::pair{tops[i], false});
+            if (!inserted && it->second.first != tops[i])
+                it->second.second = true;
+        } else {
+            subs[i] = trimmed[i];
+        }
+        if (i < sizes.size())
+            total_bytes += sizes[i];
+    }
+
+    std::size_t shared_files = 0;
+    std::uint64_t shared_bytes = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (tops[i].empty())
+            continue;
+        if (const auto it = sub_tops.find(subs[i]); it != sub_tops.end() && it->second.second) {
+            ++shared_files;
+            if (i < sizes.size())
+                shared_bytes += sizes[i];
+        }
+    }
+    const bool parallel_trees = shared_files >= 2 && (shared_files * 10 >= n ||
+                                                      (total_bytes > 0 && shared_bytes * 10 >= total_bytes));
+    if (!parallel_trees)
+        return order;
+    if (solid_block_bytes > 0 &&
+        (total_bytes <= solid_block_bytes || (total_bytes - solid_block_bytes) <= solid_block_bytes))
+        return order;
+
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        const int cmp = compare_path_dfs(subs[a], subs[b]);
+        if (cmp != 0)
+            return cmp < 0;
+        return std::tie(paths[a], a) < std::tie(paths[b], b);
+    });
+    return order;
 }
 
 namespace {
@@ -197,7 +304,10 @@ public:
             ++delta_left_to_codec;
             return std::nullopt;
         }
-        const DeltaEstimate est = delta_estimate(*data, fresh_bytes(*data, route), *base, cfg_);
+        if (cfg_.codec_memory_budget != 0)
+            PACKER_TRY_STATUS(drain_inflight());
+        const DeltaEstimate est =
+            delta_estimate(*data, fresh_bytes(*data, route), *base, cfg_, &skipped_candidates);
         const std::uint64_t cost =
             block_overhead({}, data->size(), est.with, data->size(), std::span(&base_stream, 1));
         std::set<const Lane*> open;
@@ -270,6 +380,24 @@ public:
         }
         while (!inflight_.empty())
             PACKER_TRY_STATUS(write_front());
+        for (auto& ch : all_chunks_) {
+            if (ch.block >= logical_to_real_.size() ||
+                logical_to_real_[static_cast<std::size_t>(ch.block)].empty())
+                return make_error(ErrorCode::internal, "missing block mapping for chunk");
+            const auto& map = logical_to_real_[static_cast<std::size_t>(ch.block)];
+            if (map.size() == 1) {
+                ch.block = map[0].second;
+                continue;
+            }
+            auto it =
+                std::upper_bound(map.begin(), map.end(), ch.offset,
+                                 [](std::uint64_t off, const auto& entry) { return off < entry.first; });
+            if (it == map.begin())
+                return make_error(ErrorCode::internal, "chunk offset precedes block slice map");
+            --it;
+            ch.block = it->second;
+            ch.offset -= it->first;
+        }
         w_.index().chunks = std::move(all_chunks_);
         return {};
     }
@@ -282,6 +410,7 @@ public:
     bool dedup_index_full = false;
     std::map<std::string, std::uint64_t> methods;
     std::vector<std::string> notes;
+    std::vector<SkippedCandidate> skipped_candidates;
     std::vector<BlockDecision> decisions;
     std::vector<TransformRecord> transforms;
     // Shared dictionaries (D-0035): trained per lane, stored, the bytes they
@@ -329,6 +458,7 @@ private:
         Blake3 hash;
         explicit Run(const Where& w) : where(w) {}
     };
+    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
     struct Pending {
         TaskHandle<Result<OptimizedBlock>> result;
         std::uint64_t id = 0;
@@ -489,7 +619,12 @@ private:
             Lane& L = *cur_;
             const std::uint64_t id = L.open ? *L.open : open_chunk(L);
             ChunkDesc& c = all_chunks_[static_cast<std::size_t>(id)];
-            const std::size_t take = std::min(block_size_ - L.buf.size(), data.size());
+            std::size_t take = std::min(block_size_ - L.buf.size(), data.size());
+            if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size_) {
+                const std::size_t cap = static_cast<std::size_t>(cfg_.slow_decode_block_cap);
+                const std::size_t rem = cap - (L.buf.size() % cap);
+                take = std::min(take, rem);
+            }
             if (first && take == data.size())
                 at = Where{id, c.length, take};
             first = false;
@@ -499,10 +634,15 @@ private:
             open_bytes_ += take;
             pr_.memory_in_use += take;
             data = data.subspan(take);
-            if (L.buf.size() == block_size_)
+            if (L.buf.size() == block_size_) {
                 PACKER_TRY_STATUS(seal(L));
-            else if (open_bytes_ > open_budget_)
-                PACKER_TRY_STATUS(seal(fullest()));
+            } else {
+                if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size_ &&
+                    (L.buf.size() % static_cast<std::size_t>(cfg_.slow_decode_block_cap)) == 0)
+                    close_chunk(L);
+                if (open_bytes_ > open_budget_)
+                    PACKER_TRY_STATUS(seal(fullest()));
+            }
         }
         return at;
     }
@@ -542,7 +682,9 @@ private:
 
     // Training input from the lane's first block: its stream pieces (cut at
     // 128 KiB), every k-th piece when the block exceeds the budget.
-    void start_training(Lane& L) {
+    Status start_training(Lane& L) {
+        if (cfg_.codec_memory_budget != 0)
+            PACKER_TRY_STATUS(drain_inflight());
         std::vector<std::uint64_t> cuts{0, L.buf.size()};
         for (const auto c : L.chunk_ids)
             cuts.push_back(all_chunks_[static_cast<std::size_t>(c)].offset);
@@ -567,6 +709,30 @@ private:
         }
         L.training_bytes = data->size();
         pr_.memory_in_use += L.training_bytes;
+        if (cfg_.codec_memory_budget != 0) {
+            const auto t0 = std::chrono::steady_clock::now();
+            auto r = train_dictionary(*data, *sizes, cfg_.dictionary_size, cfg_.dictionary_effort,
+                                      L.hint.lane == "text");
+            const double seconds =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            L.training_seconds = seconds;
+            pr_.add_stage_time("dictionary training", seconds);
+            pr_.memory_in_use -= L.training_bytes;
+            ++dictionaries_trained;
+            L.dict_state = Lane::DictState::done;
+            if (!r && r.error().code == ErrorCode::out_of_memory)
+                return std::unexpected(r.error());
+            if (!r || r->empty()) {
+                dictionary_notes.push_back(std::format("lane {}: no dictionary ({}; {:.2f} s)", L.hint.lane,
+                                                       r ? std::string("empty") : r.error().message,
+                                                       seconds));
+                return {};
+            }
+            L.dict = std::make_shared<const Bytes>(std::move(*r));
+            L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint, &skipped_candidates);
+            L.dict_state = Lane::DictState::testing;
+            return {};
+        }
         L.training = spawn_task([data, sizes, size = cfg_.dictionary_size, effort = cfg_.dictionary_effort,
                                  text = L.hint.lane == "text"] {
             const auto t0 = std::chrono::steady_clock::now();
@@ -576,6 +742,7 @@ private:
         });
         L.dict_state = Lane::DictState::training;
         ++dictionaries_trained;
+        return {};
     }
 
     // Called before a lane block is given its id: trains after the first
@@ -586,7 +753,7 @@ private:
         using S = Lane::DictState;
         if (L.dict_state == S::none) {
             if (n == 0 && !finishing_ && dictionary_lane(cfg_, L.hint))
-                start_training(L);
+                PACKER_TRY_STATUS(start_training(L));
             return {};
         }
         if (L.dict_state == S::training) {
@@ -604,12 +771,16 @@ private:
                 return {};
             }
             L.dict = std::make_shared<const Bytes>(std::move(*r));
-            L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint);
+            if (cfg_.codec_memory_budget != 0)
+                PACKER_TRY_STATUS(drain_inflight());
+            L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint, &skipped_candidates);
             L.dict_state = S::testing;
         }
         if (L.dict_state != S::testing)
             return {};
-        L.dict_gain += dictionary_gain(L.buf, *L.dict, cfg_, L.hint);
+        if (cfg_.codec_memory_budget != 0)
+            PACKER_TRY_STATUS(drain_inflight());
+        L.dict_gain += dictionary_gain(L.buf, *L.dict, cfg_, L.hint, &skipped_candidates);
         ++L.dict_tests;
         if (L.dict_gain >= L.dict_cost) {
             dictionary_notes.push_back(std::format(
@@ -671,6 +842,7 @@ private:
         auto raw = std::make_shared<Bytes>(std::move(L.buf));
         L.buf = Bytes();
         BlockHint hint = L.hint;
+        hint.allow_split = (cfg_.slow_decode_block_cap != 0 && !hint.dictionary);
         L.hint.formats.clear();
         L.hint.filters.clear();
         open_bytes_ -= raw->size();
@@ -688,6 +860,14 @@ private:
     // payloads reach disk promptly instead of staying buffered in RAM.
     Status drain_ready() {
         while (!inflight_.empty() && inflight_.front().result.ready())
+            PACKER_TRY_STATUS(write_front());
+        return {};
+    }
+
+    // Waits for every in-flight block to finish and reach disk before a
+    // memory-capped dictionary or delta probe allocates working memory.
+    Status drain_inflight() {
+        while (!inflight_.empty())
             PACKER_TRY_STATUS(write_front());
         return {};
     }
@@ -730,6 +910,7 @@ private:
         p.reserved_bytes = reserved;
         p.delta = delta;
         p.formats = hint.formats;
+        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
         p.result = spawn_task([raw = std::move(raw), hint = std::move(hint), &cfg = cfg_, stop = stop_,
                                &pr = pr_, block_threads, task_budget]() mutable {
             const auto t0 = std::chrono::steady_clock::now();
@@ -757,23 +938,53 @@ private:
             return std::unexpected(r.error());
         const auto t1 = std::chrono::steady_clock::now();
         const std::uint64_t before = w_.position();
-        PACKER_TRY_ASSIGN(const std::uint64_t id, w_.add_block(r->block, r->dependencies));
+        PACKER_TRY_ASSIGN(const std::uint64_t first_id, w_.add_block(r->block, r->dependencies));
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> map_entries;
+        map_entries.reserve(1 + r->extra_blocks.size());
+        map_entries.emplace_back(0, first_id);
+        std::uint64_t slice_off = r->block.raw_size;
+        for (const auto& eb : r->extra_blocks) {
+            PACKER_TRY_ASSIGN(const std::uint64_t sid, w_.add_block(eb, {}));
+            map_entries.emplace_back(slice_off, sid);
+            slice_off += eb.raw_size;
+        }
         const double wrote = seconds_since(t1);
         pr_.add_stage_time("write blocks", wrote);
         blocked_seconds += wrote;
-        if (id != p.id)
+        if (first_id != expected_real_block_)
             return make_error(ErrorCode::internal, "block written out of order");
+        expected_real_block_ += 1 + r->extra_blocks.size();
+        if (p.id >= logical_to_real_.size())
+            logical_to_real_.resize(static_cast<std::size_t>(p.id) + 1);
+        logical_to_real_[static_cast<std::size_t>(p.id)] = std::move(map_entries);
+        auto is_store_block = [](const EncodedBlock& eb) {
+            return eb.stages.size() == 1 && eb.stages[0].method.id == 0;
+        };
         record_block(p, describe_stages(r->block.stages), r->decision.candidates.size(),
-                     w_.position() - before);
-        ++blocks;
+                     w_.position() - before, r->extra_blocks);
+        blocks += 1 + r->extra_blocks.size();
         if (!r->dependencies.empty())
             ++(p.delta ? delta_reading_base : dictionary_blocks);
-        if (r->stored_raw)
-            ++stored_blocks;
+        if (r->extra_blocks.empty()) {
+            if (r->stored_raw)
+                ++stored_blocks;
+        } else {
+            if (is_store_block(r->block))
+                ++stored_blocks;
+            for (const auto& eb : r->extra_blocks)
+                if (is_store_block(eb))
+                    ++stored_blocks;
+        }
         if (!r->fallback_note.empty())
-            notes.push_back(std::format("block {}: {}", id, r->fallback_note));
+            notes.push_back(std::format("block {}: {}", first_id, r->fallback_note));
+        for (auto& s : r->skipped_candidates) {
+            s.block = first_id;
+            skipped_candidates.push_back(std::move(s));
+        }
         ++methods[describe_stages(r->block.stages)];
-        r->decision.block = id;
+        for (const auto& eb : r->extra_blocks)
+            ++methods[describe_stages(eb.stages)];
+        r->decision.block = first_id;
         decisions.push_back(std::move(r->decision));
         pr_.output_bytes = w_.position();
         pr_.temp_bytes = w_.position();
@@ -788,10 +999,12 @@ private:
     // Live statistics of a written block: its method, the
     // candidates considered, and its archive bytes shared among its formats.
     void record_block(const Pending& p, const std::string& method, std::size_t candidates,
-                      std::uint64_t stored) {
+                      std::uint64_t stored, const std::vector<EncodedBlock>& extra = {}) {
         pr_.update_stats([&](LiveStats& st) {
-            ++st.blocks_done;
+            st.blocks_done += 1 + extra.size();
             ++st.methods[method];
+            for (const auto& eb : extra)
+                ++st.methods[describe_stages(eb.stages)];
             st.candidates += candidates;
             std::uint64_t total = 0;
             for (const auto& [f, n] : p.formats)
@@ -846,6 +1059,8 @@ private:
     std::unordered_map<std::uint64_t, std::uint32_t> delta_hops_; // delta block -> chain length up to it
     std::deque<Pending> inflight_;
     std::uint64_t next_block_ = 0;
+    std::uint64_t expected_real_block_ = 0;
+    std::vector<std::vector<std::pair<std::uint64_t, std::uint64_t>>> logical_to_real_;
 };
 
 struct ReadOutcome {
@@ -1101,6 +1316,9 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
             auto more = f.read_at(before.size, MutableByteSpan(&extra, 1));
             return !(more && *more != 0);
         };
+        if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::create_buffer, "read_buffer",
+                                                 before.size))
+            throw std::bad_alloc();
         Bytes buf(std::min<std::uint64_t>(before.size, 4u << 20));
         // A file as large as an earlier stream is hashed first, so a duplicate
         // adds no bytes to the blocks (chunks it repeats may be left to the
@@ -1211,7 +1429,7 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                            std::chrono::seconds(profile.resources.item_deadline_seconds);
             BuilderSink sink(b, shared, index, profile, name);
             Decomposer d(sink, b.transforms, profile, name, deadline, stop, before.size, threads,
-                         profile.optimization.transform_guard ? &b.cfg() : nullptr);
+                         profile.optimization.transform_guard ? &b.cfg() : nullptr, &b.skipped_candidates);
             std::uint64_t origin_kind = 0;
             if (reencode) {
                 if (cls.format == "png") {
@@ -1400,6 +1618,246 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
         const std::string n = unicode::to_display_utf8(en.name);
         paths[i] = en.parent ? paths[static_cast<std::size_t>(en.parent - 1)] + "/" + n : n;
     }
+    auto make_item_error = [&](const std::string& shown, const Error& err) -> Status {
+        const bool fatal = err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||
+                           err.code == ErrorCode::limit_exceeded || err.code == ErrorCode::internal;
+        if (fatal || o.unreadable == UnreadablePolicy::abort) {
+            w.abandon();
+            if (fatal)
+                return std::unexpected(failed(err));
+            return std::unexpected(Error{err.code, shown + ": " + err.message});
+        }
+        rep.issues.push_back({shown, err.message, true});
+        ++pr.warnings;
+        return {};
+    };
+
+    if (o.profile.solid.enabled) {
+        using InodeKey = std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>;
+        std::map<InodeKey, std::size_t> scan_inodes;
+        std::vector<std::optional<std::size_t>> hardlink_canon(scan.entries.size());
+        std::vector<std::size_t> ingest_indices;
+        ingest_indices.reserve(scan.entries.size());
+        for (std::size_t i = 0; i < scan.entries.size(); ++i) {
+            const fs::ScanEntry& se = scan.entries[i];
+            if (se.entry.type != EntryType::file || same_path(se.source, out_abs))
+                continue;
+            if (se.stamp && se.stamp->link_count > 1) {
+                const InodeKey key{se.stamp->volume, se.stamp->file_id_lo, se.stamp->file_id_hi};
+                if (auto [it, inserted] = scan_inodes.emplace(key, i); !inserted) {
+                    hardlink_canon[i] = it->second;
+                    continue;
+                }
+            }
+            ingest_indices.push_back(i);
+        }
+        if (ingest_indices.size() >= 2) {
+            std::vector<std::string> file_paths;
+            std::vector<std::uint64_t> file_sizes;
+            file_paths.reserve(ingest_indices.size());
+            file_sizes.reserve(ingest_indices.size());
+            for (const std::size_t idx : ingest_indices) {
+                file_paths.push_back(paths[idx]);
+                file_sizes.push_back(scan.entries[idx].entry.size);
+            }
+            const std::uint64_t solid_bytes =
+                o.profile.solid.enabled
+                    ? static_cast<std::uint64_t>(o.profile.solid.block_mib) * (1024ull * 1024ull)
+                    : 0ull;
+            const auto perm = order_lane_entries(file_paths, file_sizes, solid_bytes);
+            std::vector<std::size_t> ordered;
+            ordered.reserve(ingest_indices.size());
+            for (const std::size_t p : perm)
+                ordered.push_back(ingest_indices[p]);
+            ingest_indices = std::move(ordered);
+        }
+
+        struct FileIngest {
+            bool tried = false;
+            bool ok = false;
+            bool alt_failed = false;
+            ReadOutcome outcome;
+            fs::FileStamp stamp;
+            std::vector<archive::AltStream> alt_streams;
+            std::uint64_t alt_bytes = 0;
+        };
+        std::vector<FileIngest> ingested(scan.entries.size());
+        auto ingest_one_file = [&](std::size_t idx) -> Status {
+            fs::ScanEntry& se = scan.entries[idx];
+            const std::string shown = fs::os::display(se.source);
+            pr.set_item(shown);
+            FileIngest& fi = ingested[idx];
+            fi.tried = true;
+            auto r =
+                read_stream_into(b, shared, similar, x, se.source, paths[idx], o.profile, o.deterministic,
+                                 o.profile.optimization.fidelity == config::Fidelity::content, se.stamp,
+                                 &fi.stamp, pr, stop, threads);
+            if (!r)
+                return make_item_error(shown, r.error());
+            fi.outcome = *r;
+            for (const auto& a : se.alt_streams) {
+#if defined(_WIN32)
+                std::filesystem::path ap = se.source.native() + L":" + unicode::wtf8_to_wide(a.name);
+#else
+                std::filesystem::path ap = se.source;
+#endif
+                auto ar = read_stream_into(b, shared, similar, x, ap,
+                                           paths[idx] + ":" + unicode::to_display_utf8(a.name), o.profile,
+                                           o.deterministic, false, std::nullopt, nullptr, pr, stop, threads);
+                if (!ar) {
+                    PACKER_TRY_STATUS(
+                        make_item_error(shown, Error{ar.error().code, "alternate stream '" +
+                                                                          unicode::to_display_utf8(a.name) +
+                                                                          "': " + ar.error().message}));
+                    fi.alt_failed = true;
+                    break;
+                }
+                fi.alt_streams.push_back({a.name, ar->size, ar->stream, ar->digest});
+                fi.alt_bytes += ar->size;
+            }
+            fi.ok = !fi.alt_failed;
+            return {};
+        };
+        for (const std::size_t i : ingest_indices) {
+            read_time();
+            pr.pause_point(stop);
+            (void)check_hard_limit();
+            if (stop.stop_requested()) {
+                w.abandon();
+                return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+            }
+            PACKER_TRY_STATUS(ingest_one_file(i));
+        }
+
+        for (std::size_t i = 0; i < scan.entries.size(); ++i) {
+            read_time();
+            pr.pause_point(stop);
+            (void)check_hard_limit();
+            if (stop.stop_requested()) {
+                w.abandon();
+                return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+            }
+            fs::ScanEntry& se = scan.entries[i];
+            Entry e = se.entry;
+            if (e.parent != 0) {
+                e.parent = ref[static_cast<std::size_t>(e.parent - 1)];
+                if (e.parent == 0)
+                    continue; // parent was dropped
+            }
+            const std::string shown = fs::os::display(se.source);
+            pr.set_item(shown);
+            if (e.type == EntryType::file) {
+                if (same_path(se.source, out_abs))
+                    continue; // an existing archive being replaced
+                if (const auto canon_opt = hardlink_canon[i]; canon_opt.has_value()) {
+                    const std::size_t canon = *canon_opt;
+                    std::optional<std::uint64_t> target;
+                    if (ref[canon] != 0) {
+                        target = ref[canon] - 1;
+                    } else if (se.stamp) {
+                        const InodeKey key{se.stamp->volume, se.stamp->file_id_lo, se.stamp->file_id_hi};
+                        if (auto it = link_targets.find(key); it != link_targets.end())
+                            target = it->second;
+                    }
+                    if (target.has_value()) {
+                        auto validate_alias = [&]() -> Result<fs::FileStamp> {
+                            PACKER_TRY_ASSIGN(fs::InputFile f, fs::InputFile::open_source(se.source));
+                            PACKER_TRY_ASSIGN(const fs::FileStamp before, f.stamp());
+                            if (se.stamp && !before.same_identity(*se.stamp))
+                                return make_error(
+                                    ErrorCode::changed_during_read,
+                                    "source file identity changed since scanning (replaced with "
+                                    "another file or link)");
+                            return before;
+                        };
+                        auto vr = validate_alias();
+                        if (!vr) {
+                            PACKER_TRY_STATUS(make_item_error(shown, vr.error()));
+                            continue;
+                        }
+                        e.type = EntryType::hardlink;
+                        e.hardlink_target = *target;
+                        e.size = 0;
+                        x.entries.push_back(std::move(e));
+                        ref[i] = x.entries.size();
+                        ++rep.hardlinks;
+                        ++pr.done_items;
+                        continue;
+                    }
+                    // Canonical target was skipped; read this link directly as a fallback.
+                    PACKER_TRY_STATUS(ingest_one_file(i));
+                }
+                FileIngest& fi = ingested[i];
+                if (!fi.ok)
+                    continue;
+                const ReadOutcome& r = fi.outcome;
+                const fs::FileStamp& st = fi.stamp;
+                if (st.link_count > 1) {
+                    const auto key = std::make_tuple(st.volume, st.file_id_lo, st.file_id_hi);
+                    if (auto it = link_targets.find(key); it != link_targets.end()) {
+                        if (r.fresh && r.stream + 1 == x.streams.size()) {
+                            x.streams.pop_back();
+                            shared.forget(r.stream);
+                            similar.forget(r.stream);
+                        }
+                        e.type = EntryType::hardlink;
+                        e.hardlink_target = it->second;
+                        e.size = 0;
+                        x.entries.push_back(std::move(e));
+                        ref[i] = x.entries.size();
+                        ++rep.hardlinks;
+                        ++pr.done_items;
+                        continue;
+                    }
+                    link_targets.emplace(key, x.entries.size());
+                }
+                e.size = r.size;
+                e.stream = r.stream;
+                e.digest = r.digest;
+                const auto& origin = r.origin;
+                e.meta.content_origin = origin;
+                e.meta.alt_streams = std::move(fi.alt_streams);
+                rep.input_bytes += (origin ? origin->size : r.size) + fi.alt_bytes;
+                if (origin)
+                    ++rep.reencoded_files;
+                ++rep.files;
+                x.entries.push_back(std::move(e));
+                ref[i] = x.entries.size();
+                ++pr.done_items;
+                continue;
+            }
+            for (const auto& a : se.alt_streams) {
+#if defined(_WIN32)
+                std::filesystem::path ap = se.source.native() + L":" + unicode::wtf8_to_wide(a.name);
+#else
+                std::filesystem::path ap = se.source;
+#endif
+                auto r = read_stream_into(b, shared, similar, x, ap,
+                                          paths[i] + ":" + unicode::to_display_utf8(a.name), o.profile,
+                                          o.deterministic, false, std::nullopt, nullptr, pr, stop, threads);
+                if (!r) {
+                    PACKER_TRY_STATUS(make_item_error(
+                        shown, Error{r.error().code, "alternate stream '" + unicode::to_display_utf8(a.name) +
+                                                         "': " + r.error().message}));
+                    break;
+                }
+                e.meta.alt_streams.push_back({a.name, r->size, r->stream, r->digest});
+                rep.input_bytes += r->size;
+            }
+            if (e.type == EntryType::directory)
+                ++rep.directories;
+            if (e.type == EntryType::symlink)
+                ++rep.links;
+            if (e.type == EntryType::special)
+                ++rep.specials;
+            x.entries.push_back(std::move(e));
+            ref[i] = x.entries.size();
+            ++pr.done_items;
+        }
+        read_time();
+        return {};
+    }
+
     for (std::size_t i = 0; i < scan.entries.size(); ++i) {
         read_time();
         pr.pause_point(stop);
@@ -1417,19 +1875,7 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
         }
         const std::string shown = fs::os::display(se.source);
         pr.set_item(shown);
-        auto item_error = [&](const Error& err) -> Status {
-            const bool fatal = err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||
-                               err.code == ErrorCode::limit_exceeded || err.code == ErrorCode::internal;
-            if (fatal || o.unreadable == UnreadablePolicy::abort) {
-                w.abandon();
-                if (fatal)
-                    return std::unexpected(failed(err));
-                return std::unexpected(Error{err.code, shown + ": " + err.message});
-            }
-            rep.issues.push_back({shown, err.message, true});
-            ++pr.warnings;
-            return {};
-        };
+        auto item_error = [&](const Error& err) -> Status { return make_item_error(shown, err); };
         if (e.type == EntryType::file) {
             if (same_path(se.source, out_abs))
                 continue; // an existing archive being replaced
@@ -1616,9 +2062,9 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     };
     std::mutex watchdog_mutex;
     std::condition_variable watchdog_cv;
-    std::jthread watchdog;
+    StopThread watchdog;
     if (opt.hard_time_limit && opt.time_budget_seconds) {
-        watchdog = std::jthread([&](std::stop_token st) {
+        watchdog = start_stop_thread([&](std::stop_token st) {
             std::stop_callback wake(st, [&] {
                 {
                     std::lock_guard lock(watchdog_mutex);
@@ -1682,27 +2128,67 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(o.output, wo));
 
     const unsigned threads = effective_threads(o.profile, o.threads);
-    const std::size_t block_size = o.profile.solid.enabled
-                                       ? static_cast<std::size_t>(o.profile.solid.block_mib) << 20
-                                       : (std::size_t{1} << 20);
+    const std::uint64_t capped_budget = effective_memory_budget(o.profile);
+    std::size_t block_size = o.profile.solid.enabled
+                                 ? static_cast<std::size_t>(o.profile.solid.block_mib) << 20
+                                 : (std::size_t{1} << 20);
     // Memory budget partition: reserve shares for the chunk digest index and
     // similarity bases first so total tracked state stays within `budget`, then
     // cap open solid lanes and give the remainder to in-flight encoders.
-    const std::uint64_t budget = o.profile.resources.max_memory_mib ? o.profile.resources.max_memory_mib << 20
-                                                                    : std::uint64_t{2} << 30;
+    const std::uint64_t budget =
+        capped_budget ? capped_budget
+                      : (o.profile.resources.max_memory_mib ? o.profile.resources.max_memory_mib << 20
+                                                            : std::uint64_t{2} << 30);
     const std::uint64_t temp_limit = o.profile.resources.max_temp_storage_mib << 20;
     pr.temp_limit = temp_limit;
     DedupSettings dedup = dedup_settings(o.profile);
-    dedup.codec_reach = codec_reach(cfg, block_size);
-    dedup.longest_reach = codec_reach(cfg, block_size, true);
     const std::uint64_t dedup_budget = dedup.chunked() ? budget / 16 : 0;
     const std::uint64_t similar_budget = dedup.similarity ? budget / 8 : 0;
     const std::uint64_t block_budget =
         budget > dedup_budget + similar_budget ? budget - dedup_budget - similar_budget : 0;
-    const std::uint64_t open_cap = std::max<std::uint64_t>(std::uint64_t{block_size} * 2, 256ull << 20);
+    if (capped_budget && o.profile.solid.enabled) {
+        auto block_size_fits = [&](std::size_t bs) {
+            if (std::uint64_t{bs} * 4 > block_budget)
+                return false;
+            const std::uint64_t open_b = std::max<std::uint64_t>(bs, block_budget / 4);
+            const std::uint64_t cb = block_budget > open_b ? block_budget - open_b : 0;
+            const std::uint64_t eff_cb = cfg.max_task_memory ? std::min(cb, cfg.max_task_memory) : cb;
+            if (eff_cb == 0)
+                return false;
+            for (const auto& c : cfg.candidates)
+                if (c.method && c.method->block && !c.method->block->fit_memory(c.params, bs, eff_cb))
+                    return false;
+            return true;
+        };
+        constexpr std::size_t kMinBlock = std::size_t{1} << 20;
+        while (block_size > kMinBlock && !block_size_fits(block_size)) {
+            const std::size_t half = (block_size / 2) & ~(kMinBlock - 1);
+            block_size = std::max(kMinBlock, half);
+        }
+    }
+    dedup.codec_reach = codec_reach(cfg, block_size);
+    dedup.longest_reach = codec_reach(cfg, block_size, true);
+    if (o.profile.solid.enabled && block_size > kSlowDecodeBlockCap) {
+        bool any_slow = false;
+        for (const auto& c : cfg.candidates)
+            if (c.method && is_slow_decode_codec(c.method->info.key, c.params))
+                any_slow = true;
+        for (const auto& [k, p] : cfg.rule_codecs)
+            if (is_slow_decode_codec(k, p))
+                any_slow = true;
+        if (any_slow)
+            cfg.slow_decode_block_cap = kSlowDecodeBlockCap;
+    }
     const std::uint64_t open_budget =
-        std::max<std::uint64_t>(block_size, std::min(block_budget / 3, open_cap));
+        capped_budget
+            ? std::max<std::uint64_t>(block_size, block_budget / 4)
+            : std::max<std::uint64_t>(
+                  block_size, std::min(block_budget / 3,
+                                       std::max<std::uint64_t>(std::uint64_t{block_size} * 2, 256ull << 20)));
     const std::uint64_t inflight_budget = block_budget > open_budget ? block_budget - open_budget : 0;
+    if (capped_budget)
+        cfg.codec_memory_budget =
+            cfg.max_task_memory ? std::min(inflight_budget, cfg.max_task_memory) : inflight_budget;
     Builder b(w, cfg, block_size, threads, inflight_budget, open_budget, temp_limit, dedup,
               static_cast<std::size_t>(dedup_budget / 128), pr, stop);
     SharedStreams shared(dedup, pr);
@@ -1717,6 +2203,36 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     }
     for (auto& n : b.notes)
         rep.issues.push_back({fs::os::display(o.output), n, false});
+    struct SkipSummary {
+        std::string item;
+        std::optional<std::uint64_t> first_block;
+        std::string reason;
+        std::size_t count = 0;
+    };
+    std::map<std::pair<std::string, std::string>, std::size_t> skip_index;
+    std::vector<SkipSummary> skip_summaries;
+    for (const auto& s : b.skipped_candidates) {
+        const auto k = std::make_pair(s.kind, std::string(skipped_method_key(s)));
+        auto [it, inserted] = skip_index.emplace(k, skip_summaries.size());
+        if (inserted) {
+            skip_summaries.push_back(
+                {!s.item.empty() ? s.item : fs::os::display(o.output), s.block, s.reason, 1});
+        } else {
+            ++skip_summaries[it->second].count;
+        }
+    }
+    for (auto& sm : skip_summaries) {
+        std::string msg;
+        if (sm.count == 1) {
+            msg = sm.first_block ? std::format("block {}: {}", *sm.first_block, sm.reason) : sm.reason;
+        } else {
+            msg = sm.first_block
+                      ? std::format("{} ({} times, first on block {})", sm.reason, sm.count, *sm.first_block)
+                      : std::format("{} ({} times)", sm.reason, sm.count);
+        }
+        rep.issues.push_back({std::move(sm.item), std::move(msg), false});
+    }
+    rep.skipped_candidates = std::move(b.skipped_candidates);
     if (soft_deadline_passed(cfg))
         rep.notes.push_back(
             std::format("soft time budget: 80% of {} s passed during compression; later blocks "
@@ -1758,7 +2274,9 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
             vo.threads = threads;
             if (o.encryption)
                 vo.password = [&o] { return archive::SecretBytes::copy(o.encryption->password); };
-            if (o.profile.resources.max_memory_mib)
+            if (capped_budget)
+                vo.decode_ahead_bytes = std::min(vo.decode_ahead_bytes, inflight_budget);
+            else if (o.profile.resources.max_memory_mib)
                 vo.decode_ahead_bytes =
                     std::min(vo.decode_ahead_bytes, std::uint64_t{o.profile.resources.max_memory_mib} << 20);
             auto vr = verify_archive(temp_path, vo, vp, external_stop);

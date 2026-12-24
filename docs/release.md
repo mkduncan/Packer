@@ -41,9 +41,13 @@ CHANGELOG.md becomes `[x.y.z] - <date>`.
 `workflow_dispatch` for dry-run packaging):
 
 1. **Tag validation & CI gate:** confirms the tag matches `project(Packer VERSION x.y.z)`
-   in `CMakeLists.txt` and has a matching `## [x.y.z]` section in `CHANGELOG.md`,
-   and requires the reusable `.github/workflows/ci.yml` (`workflow_call`) suite to
-   pass before packaging and publishing.
+   in `CMakeLists.txt` and has a matching dated `## [x.y.z] - YYYY-MM-DD` section in
+   `CHANGELOG.md` matching the UTC tag date, verifies that the latest completed push
+   `.github/workflows/ci.yml` run on the exact commit succeeded with every expected job
+   present and green (checked by `scripts/check-ci-jobs.py`; no missing, failed,
+   skipped, or cancelled job), and requires passing `fuzz.yml` and `bench.yml` runs on
+   that exact commit plus complete notes verified by `scripts/check-release-gate.py`.
+   The release workflow does not re-run `ci.yml` via `workflow_call`.
 2. **Windows x64 (Tier 1):** builds `win-release` (`clang-cl` + ThinLTO), runs
    the full test tier (`ctest --preset win-release-full`), runs static-link and
    hardening verification, and packages `packer-<version>-windows-x64.zip` +

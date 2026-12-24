@@ -69,6 +69,7 @@ struct BlockDecision {
     std::vector<CandidateResult> candidates;
 };
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct BlockHint {
     std::string lane = "all";
     std::map<std::string, std::uint64_t> formats; // format key -> bytes in this block
@@ -76,6 +77,7 @@ struct BlockHint {
     bool force_store = false;                     // format rule action "store"
     std::string force_codec;                      // format rule action "codec:<key>"
     std::string rule;                             // the rule's pattern
+    bool allow_split = false; // optimizer may split a large solid block for slow-decode codecs
     // The lane's shared dictionary (D-0035): a stream held in an earlier
     // block that dictionary-capable codecs may read as raw content.
     // A delta base (D-0036) is read the same way: an earlier stream the
@@ -102,6 +104,20 @@ BlockHint route_for(const config::Profile& p, const analysis::Classification& c,
 // Order-0 entropy (bits per byte) from which a block sample is probed and,
 // when a fast LZ4 pass saves under 1%, stored without trying the codecs.
 inline constexpr double kIncompressibleEntropy = 7.9;
+
+// Maximum raw size per output block when a slow-to-decode codec (bsc, ppmd,
+// zpaq >= 3, kanzi >= 7) compresses a large solid block, so parallel decoding
+// fits multiple blocks inside the prefetcher budget.
+inline constexpr std::uint64_t kSlowDecodeBlockCap = 12ull << 20;
+
+// Maximum allowed stored-cost overhead (in basis points; 35 bps = 0.35%) when
+// replacing a slow-decode solid block with independently optimized slices of
+// up to `kSlowDecodeBlockCap` bytes.
+inline constexpr std::uint64_t kSlowDecodeSplitMaxOverheadBps = 35;
+
+// True for codecs whose per-block decode memory or single-thread decode time
+// benefits from capping solid block size at `kSlowDecodeBlockCap`.
+bool is_slow_decode_codec(std::string_view key, const ParamValues& params) noexcept;
 
 // Streams a stream transform may see: between these sizes, held whole in
 // memory.
@@ -135,6 +151,7 @@ struct TransformRecord {
     std::string note; // what was found, or why it was not applied
 };
 
+// NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct OptimizerConfig {
     struct Candidate {
         const MethodEntry* method = nullptr;
@@ -151,9 +168,12 @@ struct OptimizerConfig {
     std::uint32_t concurrency = 1;
     std::uint32_t min_savings_percent = 0;
     std::uint32_t candidate_deadline_ms = 0;
-    std::uint64_t max_decode_memory = 0; // bytes; 0 = unlimited
-    std::uint64_t max_dictionary = 0;    // bytes; 0 = codec settings
-    std::uint64_t max_task_memory = 0;   // bytes; 0 = automatic
+    std::uint64_t max_decode_memory = 0;     // bytes; 0 = unlimited
+    std::uint64_t max_dictionary = 0;        // bytes; 0 = codec settings
+    std::uint64_t max_memory = 0;            // bytes; 0 = automatic (2 GiB)
+    std::uint64_t max_task_memory = 0;       // bytes; 0 = automatic
+    std::uint64_t codec_memory_budget = 0;   // deterministic per-block encoder fitting cap; 0 = uncapped
+    std::uint64_t slow_decode_block_cap = 0; // cap raw bytes per output block for slow-decode codecs; 0 = off
     std::optional<double> target_ratio;
     // Shared dictionaries (profile `dictionaries`; D-0035).
     bool dictionaries = false;
@@ -171,6 +191,11 @@ struct OptimizerConfig {
 
 bool soft_deadline_passed(const OptimizerConfig& cfg);
 
+// Deterministic usable heap budget for `p`, taking the smaller of the
+// configured `resources.max_memory_mib` and any OS process memory limit
+// minus runtime overhead. Returns 0 when neither limit is set.
+std::uint64_t effective_memory_budget(const config::Profile& p) noexcept;
+
 // `start` is the job start; the soft deadline keeps 20% of the time budget
 // for in-flight blocks, the index, and verification.
 OptimizerConfig make_optimizer_config(const config::Profile& p, bool deterministic,
@@ -179,12 +204,29 @@ OptimizerConfig make_optimizer_config(const config::Profile& p, bool determinist
 // Human-readable cost model of an objective (for reports and the GUI).
 std::string objective_formula(const OptimizerConfig& cfg);
 
+// An optional candidate, estimate, transform, or user-chosen codec skipped
+// (or stored uncompressed) after running out of memory (D-0047).
+struct SkippedCandidate {
+    std::string kind;      // "candidate", "codec", "estimate", or "transform"
+    std::string candidate; // method/probe/transform name
+    std::string cap;       // active memory cap text (e.g. "200 MiB")
+    std::string reason;    // one-line diagnostic message
+    std::optional<std::uint64_t> block;
+    std::string item; // archive item path (for transforms / per-item estimates)
+};
+
+// Base method key for deduplicating repeated skip warnings (strips codec
+// parameters such as "(order=8,memory_mib=64)" for candidate/codec entries).
+std::string_view skipped_method_key(const SkippedCandidate& s) noexcept;
+
 struct OptimizedBlock {
     archive::EncodedBlock block;
+    std::vector<archive::EncodedBlock> extra_blocks; // slices 1..N-1 when split under slow_decode_block_cap
     bool stored_raw = false;
     std::string fallback_note; // a codec failed or failed verification
     BlockDecision decision;
     std::vector<std::uint64_t> dependencies; // the lane dictionary's stream when the chosen codec reads it
+    std::vector<SkippedCandidate> skipped_candidates;
 };
 
 // Peak encoder working memory estimate for a block of `raw_size` under `hint`

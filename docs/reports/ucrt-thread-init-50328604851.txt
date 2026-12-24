@@ -1,0 +1,7 @@
+HEAD: 7ce85554c2b6637dbdbedb658c7bcb787dcaccf7
+archive: 13028066 bytes
+FIXED-default: n=200 cap=12MiB timeout=10s elapsed=6.5s counts={'5': 200}
+FIXED-4thr: n=100 cap=12MiB timeout=10s elapsed=3.3s counts={'5': 100}
+REVERT-start_thread-hook-kept: n=300 cap=12MiB timeout=5s elapsed=9.6s counts={'5': 300}
+REVERT-full: n=300 cap=12MiB timeout=3s elapsed=9.4s counts={'5': 300}
+RESTORED-default: n=50 cap=12MiB timeout=10s elapsed=1.6s counts={'5': 50}

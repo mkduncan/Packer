@@ -10,6 +10,7 @@
 #include "engine/create.hpp"
 #include "engine/extract.hpp"
 #include "engine/verify.hpp"
+#include "filesystem/metadata.hpp"
 #include "registry/method_ids.hpp"
 #include "registry/registry.hpp"
 #include "test_support.hpp"
@@ -562,6 +563,31 @@ TEST(Decomposition, NestedArchivesAreDeterministic) {
     restores(t / "one.pkra", t / "in", t / "out");
 }
 
+void pin_tree_times(const stdfs::path& root) {
+    archive::Metadata m;
+    m.mtime_ns = 1704067200'000'000'000LL;
+    m.btime_ns = 1704067200'000'000'000LL;
+    const fs::RestorePolicy policy{
+        .timestamps = true, .attributes = false, .security = false, .special_bits = false};
+    std::vector<stdfs::path> files;
+    std::vector<stdfs::path> dirs;
+    for (const auto& entry : stdfs::recursive_directory_iterator(root)) {
+        if (entry.is_directory())
+            dirs.push_back(entry.path());
+        else if (entry.is_regular_file())
+            files.push_back(entry.path());
+    }
+    for (const auto& p : files)
+        (void)fs::apply_metadata(p, m, archive::EntryType::file, policy);
+    // Apply directory timestamps bottom-up so child updates do not alter them.
+    std::sort(dirs.begin(), dirs.end(), [](const stdfs::path& a, const stdfs::path& b) {
+        return a.native().size() > b.native().size();
+    });
+    for (const auto& p : dirs)
+        (void)fs::apply_metadata(p, m, archive::EntryType::directory, policy);
+    (void)fs::apply_metadata(root, m, archive::EntryType::directory, policy);
+}
+
 TEST(Decomposition, AnalyzeEstimatesTheDecomposedArchive) {
     // analyze decomposes candidate streams as create does, so a sample budget
     // covering everything gives an estimate of the real archive.
@@ -570,6 +596,7 @@ TEST(Decomposition, AnalyzeEstimatesTheDecomposedArchive) {
     put(t / "in/bundle.tar.gz", tar_gz());
     put(t / "in/photos.zip", stored_jpeg_zip());
     put(t / "in/outer.zip", zip_in_zip());
+    pin_tree_times(t / "in");
     const config::Profile p = builtin("Balanced");
     engine::AnalyzeOptions o;
     o.inputs = {t / "in"};
@@ -586,10 +613,73 @@ TEST(Decomposition, AnalyzeEstimatesTheDecomposedArchive) {
     // deterministic mode omits filesystem timestamps per D-0088.
     auto c = create(p, t / "in", t / "x.pkra", 0, false);
     ASSERT_TRUE(c) << c.error().message;
+    engine::Progress pr2;
+    auto a2 = engine::analyze_inputs(o, pr2);
+    ASSERT_TRUE(a2) << a2.error().message;
+    ASSERT_EQ(a2->estimates.size(), 1u);
+    EXPECT_EQ(a2->estimates[0].size_low, e.size_low);
+    EXPECT_EQ(a2->estimates[0].size_expected, e.size_expected);
+    EXPECT_EQ(a2->estimates[0].size_high, e.size_high);
     EXPECT_LE(e.size_low, c->archive_bytes);
     EXPECT_GE(e.size_high, c->archive_bytes);
     EXPECT_LT(std::abs(static_cast<double>(e.size_expected) - static_cast<double>(c->archive_bytes)), 512.0)
         << e.size_expected << " vs " << c->archive_bytes;
+
+    // Second fixed fixture: 4 decomposed containers sharing the identical inner
+    // JPEG stream alongside 24 small files routed to distinct solid groups via
+    // format rules (each producing its own exact-lane BlockDesc). Without
+    // modeling exact-lane BlockDescs (and shared derived streams) inside
+    // fixed_overhead(), size_low overshoots archive_bytes on every run.
+    const Bytes jpg = jpeg();
+    for (int i = 0; i < 2; ++i) {
+        put(t / "in2" / std::format("s_{}.zip", i),
+            zip_file({{"photo.jpg", jpg, false}, {"note.txt", text(160 + 15 * i), true}}));
+        put(t / "in2" / std::format("n_{}.zip", i),
+            zip_file({{"inner.zip", zip_file({{"photo.jpg", jpg, false}, {"tag.txt", text(40 + i), false}}),
+                       false},
+                      {"body.txt", text(180 + 15 * i), true}}));
+    }
+    config::Profile p2 = builtin("Balanced");
+    for (int i = 0; i < 24; ++i) {
+        put(t / "in2" / std::format("f_{}.dat", i), pattern(256, static_cast<std::uint8_t>(10 + i)));
+        p2.format_rules.push_back({std::format("f_{}.dat", i), std::format("solid:g{}", i), 0, {}});
+    }
+    pin_tree_times(t / "in2");
+
+    fs::ScanOptions scan2;
+    scan2.capture_security = false;
+    scan2.capture_ownership = false;
+    scan2.capture_xattrs = false;
+    engine::AnalyzeOptions o2;
+    o2.inputs = {t / "in2"};
+    o2.profiles = {p2};
+    o2.scan = scan2;
+    o2.sample_budget = 32ull << 20;
+    engine::Progress pr_a;
+    auto a_m = engine::analyze_inputs(o2, pr_a);
+    ASSERT_TRUE(a_m) << a_m.error().message;
+    ASSERT_EQ(a_m->estimates.size(), 1u);
+    const auto& e2 = a_m->estimates[0];
+    engine::CreateOptions co2;
+    co2.inputs = {t / "in2"};
+    co2.output = t / "x2.pkra";
+    co2.profile = p2;
+    co2.scan = scan2;
+    co2.deterministic = false;
+    engine::Progress pr_c;
+    auto c2 = engine::create_archive(co2, pr_c);
+    ASSERT_TRUE(c2) << c2.error().message;
+    engine::Progress pr_a2;
+    auto a_m2 = engine::analyze_inputs(o2, pr_a2);
+    ASSERT_TRUE(a_m2) << a_m2.error().message;
+    ASSERT_EQ(a_m2->estimates.size(), 1u);
+    EXPECT_EQ(a_m2->estimates[0].size_low, e2.size_low);
+    EXPECT_EQ(a_m2->estimates[0].size_expected, e2.size_expected);
+    EXPECT_EQ(a_m2->estimates[0].size_high, e2.size_high);
+    EXPECT_LE(e2.size_low, c2->archive_bytes) << e2.size_low << " vs " << c2->archive_bytes;
+    EXPECT_GE(e2.size_high, c2->archive_bytes) << e2.size_high << " vs " << c2->archive_bytes;
+    EXPECT_LT(std::abs(static_cast<double>(e2.size_expected) - static_cast<double>(c2->archive_bytes)), 512.0)
+        << e2.size_expected << " vs " << c2->archive_bytes;
 }
 
 // ---- Expanded container formats & ImageFilter -------------------------------
