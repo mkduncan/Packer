@@ -1,5 +1,10 @@
 # Continuous integration. Every job runs the same scripts as a local build:
 #   pwsh scripts/build.ps1 -Preset <preset> -Tier <tier> [-Verify] [-Package]
+# Draft PRs run quick checks only (format, win-release, linux-gui; plus
+# linux-musl-static + linux-container-memcap when memcap files change).
+# Docs-only PRs run format/doc checks only. Push to main skips all other jobs
+# when a prior full CI run passed on the exact same git tree and main's core
+# third-party caches already exist.
 # Code signing is prepared and disabled: it runs only when the repository
 # variable PACKER_SIGNING_ENABLED is 'true' and the maintainer has stored the
 # certificate secrets (docs/release.md). Nothing is published here.
@@ -8,6 +13,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
   workflow_dispatch:
 concurrency:
@@ -19,9 +25,81 @@ jobs:
   format:
     runs-on: windows-2025
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      skip_all: ${{ steps.gate.outputs.skip_all }}
+      reuse_run_id: ${{ steps.gate.outputs.reuse_run_id }}
+      docs_only: ${{ steps.gate.outputs.docs_only }}
+      run_quick: ${{ steps.gate.outputs.run_quick }}
+      run_full: ${{ steps.gate.outputs.run_full }}
+      run_memcap_draft: ${{ steps.gate.outputs.run_memcap_draft }}
+      dep_hash: ${{ steps.gate.outputs.dep_hash }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Determine CI scope, tree reuse, and third-party cache key
+        id: gate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          IS_DRAFT: ${{ github.event.pull_request.draft == true && 'true' || 'false' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          $depLine = python scripts/check-ci-tree-reuse.py --mode dep-hash
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $depHash = ""
+          foreach ($ln in $depLine) {
+            if ($ln -match '^dep_hash=(.+)$') { $depHash = $Matches[1].Trim() }
+          }
+          if (-not $depHash) { throw "Failed to compute dep_hash" }
+
+          $skipAll = "false"
+          $reuseRunId = ""
+          $docsOnly = "false"
+          $runMemcapDraft = "false"
+
+          if ($env:EVENT_NAME -eq "push" -and $env:REF_NAME -eq "main") {
+            $lines = python scripts/check-ci-tree-reuse.py --mode tree-reuse `
+              --repo $env:REPO --workflow ci.yml --head-sha $env:HEAD_SHA `
+              --current-run-id $env:RUN_ID --dep-hash $depHash --is-push-main
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($ln in $lines) {
+              if ($ln -match '^skip_all=(.+)$') { $skipAll = $Matches[1].Trim() }
+              if ($ln -match '^reuse_run_id=(.*)$') { $reuseRunId = $Matches[1].Trim() }
+            }
+          } elseif ($env:EVENT_NAME -eq "pull_request" -and $env:BASE_SHA) {
+            $lines = python scripts/check-ci-tree-reuse.py --mode docs-only `
+              --base-sha $env:BASE_SHA --head-sha $env:HEAD_SHA
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($ln in $lines) {
+              if ($ln -match '^docs_only=(.+)$') { $docsOnly = $Matches[1].Trim() }
+              if ($ln -match '^run_memcap_draft=(.+)$') { $runMemcapDraft = $Matches[1].Trim() }
+            }
+          }
+
+          $runQuick = if ($skipAll -eq "true" -or $docsOnly -eq "true") { "false" } else { "true" }
+          $runFull = if ($skipAll -eq "true" -or $docsOnly -eq "true" -or ($env:EVENT_NAME -eq "pull_request" -and $env:IS_DRAFT -eq "true")) { "false" } else { "true" }
+          "dep_hash=$depHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "skip_all=$skipAll" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "reuse_run_id=$reuseRunId" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "docs_only=$docsOnly" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "run_quick=$runQuick" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "run_full=$runFull" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "run_memcap_draft=$runMemcapDraft" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "dep_hash=$depHash skip_all=$skipAll reuse_run_id=$reuseRunId docs_only=$docsOnly run_quick=$runQuick run_full=$runFull run_memcap_draft=$runMemcapDraft"
+          if ($skipAll -eq "true") {
+            "Reusing green full CI run $reuseRunId (identical git tree)." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          }
       - name: Ensure pinned clang-format 22.1.3 is installed
+        if: steps.gate.outputs.skip_all != 'true' && steps.gate.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $found = $false
@@ -41,70 +119,335 @@ jobs:
             }
           }
       - name: Check clang-format across first-party C/C++ sources
+        if: steps.gate.outputs.skip_all != 'true' && steps.gate.outputs.docs_only != 'true'
         shell: pwsh
         run: ./scripts/check-format.ps1
-      - name: Check all thread creation routes through start_thread
+      - name: Run script self-tests and static doc checks
+        if: steps.gate.outputs.skip_all != 'true'
         shell: pwsh
         run: |
-          python scripts/check-thread-starts.py --self-test src
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Self-test release gate note checker
+          $checks = @(
+            @("scripts/check-docs-counts.py", "--source", ".", "--check"),
+            @("scripts/check-docs-counts.py", "--self-test"),
+            @("scripts/check-release-gate.py", "--self-test"),
+            @("scripts/check-ci-jobs.py", "--self-test"),
+            @("scripts/check-ci-tree-reuse.py", "--self-test"),
+            @("scripts/thirdparty-cache.py", "--self-test"),
+            @("scripts/run-clang-tidy.py", "--self-test"),
+            @("scripts/check-thread-starts.py", "--self-test", "src"),
+            @("scripts/count-nolint.py", "--self-test", "--max-file", "scripts/nolint-budget.txt", "src"),
+            @("scripts/bench-corpus.py", "--self-test", "--external-manifest", "scripts/bench-corpora.json"),
+            @("scripts/bench-baselines.py", "--self-test", "--emit-readme", "docs/reports/bench-ci.json", "--check-readme", "README.md"),
+            @("scripts/smoke-package.py", "--self-test"),
+            @("scripts/run-tsan-shard.py", "--self-test"),
+            @("scripts/check-container-memcap.py", "--self-test")
+          )
+          foreach ($c in $checks) {
+            Write-Host "==> python $($c -join ' ')"
+            python @c
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+  win-release:
+    needs: format
+    if: needs.format.outputs.run_quick == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/win-release
+          key: thirdparty-win-release-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-fuzz-cache
+        with:
+          path: .deps/prebuilt/win-fuzz
+          key: thirdparty-win-fuzz-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/lto-cache/win-release
+          key: lto-win-release-${{ github.run_id }}
+          restore-keys: |
+            lto-win-release-
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/tools/sccache
+          key: sccache-tool-v0.23.0-win
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/sccache/win-fuzz
+          key: sccache-win-fuzz-${{ github.run_id }}
+          restore-keys: |
+            sccache-win-fuzz-
+      - name: Install pinned sccache (for win-fuzz)
+        shell: pwsh
+        run: ./scripts/install-sccache.ps1
+      - name: signing certificate (disabled until the maintainer supplies credentials)
+        if: vars.PACKER_SIGNING_ENABLED == 'true'
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.PACKER_SIGN_PFX_BASE64 }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "packer-sign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+          "PACKER_SIGN_PFX=$pfx" >> $env:GITHUB_ENV
+      - name: Build, test, verify, and package win-release
+        shell: pwsh
+        env:
+          PACKER_SIGN_PFX_PASSWORD: ${{ secrets.PACKER_SIGN_PFX_PASSWORD }}
+          PACKER_SIGN_TIMESTAMP_URL: ${{ vars.PACKER_SIGN_TIMESTAMP_URL }}
+        run: |
+          $prebuilt = (Join-Path $PWD ".deps/prebuilt/win-release").Replace('\', '/')
+          $ltoCache = (Join-Path $PWD ".deps/lto-cache/win-release").Replace('\', '/')
+          New-Item -ItemType Directory -Force -Path $ltoCache | Out-Null
+          $signArgs = if ("${{ vars.PACKER_SIGNING_ENABLED }}" -eq "true") { @("-Sign") } else { @() }
+          if ("${{ steps.tp-cache.outputs.cache-hit }}" -eq "true" -and (Test-Path "$prebuilt/PrebuiltDeps.cmake")) {
+            ./scripts/build.ps1 -Preset win-release -Tier full -Verify @signArgs -Package `
+              -PrebuiltDepsDir $prebuilt -LtoCacheDir $ltoCache
+          } else {
+            ./scripts/build.ps1 -Preset win-release -Tier full -Verify @signArgs -Package `
+              -LtoCacheDir $ltoCache
+            python scripts/thirdparty-cache.py export --build-dir build/win-release --out .deps/prebuilt/win-release
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Emit CI metrics JSON and test counts report
         shell: pwsh
         run: |
-          python scripts/check-release-gate.py --self-test
+          python scripts/check-docs-counts.py `
+            --packer build/win-release/src/packer.exe `
+            --build-dir build/win-release `
+            --run-selftest `
+            --write-metrics build/metrics-win-release.json `
+            --write-test-counts build/test-counts.md
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Gate clang-tidy NOLINT suppression count in src/ (incl. bare NOLINT)
+          Get-Content build/test-counts.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+      - name: Stress-verify BenchAblationJson determinism (200 runs)
         shell: pwsh
-        run: |
-          python scripts/count-nolint.py --self-test --max-file scripts/nolint-budget.txt src
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Self-test pinned benchmark corpus manifest and mismatch gate
+        run: >
+          & cmd /c "scripts\msvc-env.cmd ctest --preset win-release-full
+          -R full\.Cli\.BenchAblationJson --repeat until-fail:200 --output-on-failure"
+      - name: Deterministic libFuzzer corpus replay
         shell: pwsh
+        env:
+          SCCACHE_DIR: ${{ github.workspace }}/.deps/sccache/win-fuzz
+          SCCACHE_CACHE_SIZE: 400M
         run: |
-          python scripts/bench-corpus.py --self-test --external-manifest scripts/bench-corpora.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify README CI benchmark tables against docs/reports/bench-ci.json
+          $prebuilt = (Join-Path $PWD ".deps/prebuilt/win-fuzz").Replace('\', '/')
+          if ("${{ steps.tp-fuzz-cache.outputs.cache-hit }}" -eq "true" -and (Test-Path "$prebuilt/PrebuiltDeps.cmake")) {
+            ./scripts/fuzz.ps1 -DeterministicReplay -PrebuiltDepsDir $prebuilt -CompilerLauncher sccache
+          } else {
+            ./scripts/fuzz.ps1 -DeterministicReplay -CompilerLauncher sccache
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-fuzz --target packer_third_party"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python scripts/thirdparty-cache.py export --build-dir build/win-fuzz --out .deps/prebuilt/win-fuzz
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          sccache --show-stats
+          sccache --stop-server 2>$null
+          $global:LASTEXITCODE = 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: fuzz-replay-artifacts
+          path: fuzz-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bin-win-release
+          path: build/win-release/src/packer.exe
+          retention-days: 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: metrics-win-release
+          path: |
+            build/metrics-win-release.json
+            build/test-counts.md
+          retention-days: 14
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packer-windows-x64
+          retention-days: 14
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+
+  linux-gui:
+    needs: format
+    if: needs.format.outputs.run_quick == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/linux-gcc14
+          key: thirdparty-linux-gcc14-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/linux-gui
+          key: ccache-linux-gui-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-gui-
+      - run: bash scripts/apt-install.sh ninja-build cmake g++-14 ccache pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - name: Build and test linux-gui
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/linux-gui
+          CCACHE_MAXSIZE: 300M
+          CCACHE_COMPILERCHECK: content
+        run: |
+          set -euo pipefail
+          prebuilt="$PWD/.deps/prebuilt/linux-gcc14"
+          if [ "${{ steps.tp-cache.outputs.cache-hit }}" = "true" ] && [ -f "$prebuilt/PrebuiltDeps.cmake" ]; then
+            cmake --preset linux-gui -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+              -DPACKER_PREBUILT_DEPS_DIR="$prebuilt" \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-gui
+          else
+            cmake --preset linux-gui -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-gui
+            python3 scripts/thirdparty-cache.py export --build-dir build/linux-gui --out "$prebuilt"
+          fi
+          ctest --preset linux-gui-full
+          ccache -s
+      - run: bash scripts/verify-static.sh build/linux-gui
+      - run: bash scripts/verify-hardening.sh build/linux-gui
+      - run: python3 scripts/check-docs-counts.py --build-dir build/linux-gui --write-metrics build/metrics-linux-gui.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: metrics-linux-gui
+          path: build/metrics-linux-gui.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  win-msvc-release:
+    needs: format
+    if: needs.format.outputs.run_full == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/win-msvc-release
+          key: thirdparty-win-msvc-release-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/tools/sccache
+          key: sccache-tool-v0.23.0-win
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/sccache/win-msvc-release
+          key: sccache-win-msvc-release-${{ github.run_id }}
+          restore-keys: |
+            sccache-win-msvc-release-
+      - name: Install pinned sccache
         shell: pwsh
-        run: |
-          python scripts/bench-baselines.py --self-test --emit-readme docs/reports/bench-ci.json --check-readme README.md
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Self-test packaged release smoke checker
+        run: ./scripts/install-sccache.ps1
+      - name: Build, test, and verify win-msvc-release
         shell: pwsh
+        env:
+          SCCACHE_DIR: ${{ github.workspace }}/.deps/sccache/win-msvc-release
+          SCCACHE_CACHE_SIZE: 400M
         run: |
-          python scripts/smoke-package.py --self-test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Self-test TSan shard partition checker
+          $prebuilt = (Join-Path $PWD ".deps/prebuilt/win-msvc-release").Replace('\', '/')
+          if ("${{ steps.tp-cache.outputs.cache-hit }}" -eq "true" -and (Test-Path "$prebuilt/PrebuiltDeps.cmake")) {
+            ./scripts/build.ps1 -Preset win-msvc-release -Tier full -Verify -PrebuiltDepsDir $prebuilt -CompilerLauncher sccache
+          } else {
+            ./scripts/build.ps1 -Preset win-msvc-release -Tier full -Verify -CompilerLauncher sccache
+            python scripts/thirdparty-cache.py export --build-dir build/win-msvc-release --out .deps/prebuilt/win-msvc-release
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          sccache --show-stats
+          sccache --stop-server 2>$null
+          $global:LASTEXITCODE = 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bin-win-msvc-release
+          path: build/win-msvc-release/src/packer.exe
+          retention-days: 3
+
+  win-release-cxx26:
+    needs: [format, win-msvc-release]
+    if: needs.format.outputs.run_full == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/prebuilt/win-msvc-release
+          key: thirdparty-win-msvc-release-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/tools/sccache
+          key: sccache-tool-v0.23.0-win
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/sccache/win-release-cxx26
+          key: sccache-win-release-cxx26-${{ github.run_id }}
+          restore-keys: |
+            sccache-win-release-cxx26-
+      - name: Install pinned sccache
         shell: pwsh
-        run: |
-          python scripts/run-tsan-shard.py --self-test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Self-test CI job completeness and duration checker
+        run: ./scripts/install-sccache.ps1
+      - name: Build, test, and verify win-release-cxx26
         shell: pwsh
+        env:
+          SCCACHE_DIR: ${{ github.workspace }}/.deps/sccache/win-release-cxx26
+          SCCACHE_CACHE_SIZE: 400M
         run: |
-          python scripts/check-ci-jobs.py --self-test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Self-test doc commit-hash origin reachability check
-        shell: pwsh
-        run: |
-          python scripts/check-docs-counts.py --self-test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Self-test container memory-cap guard script
-        shell: pwsh
-        run: |
-          python scripts/check-container-memcap.py --self-test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $prebuilt = (Join-Path $PWD ".deps/prebuilt/win-msvc-release").Replace('\', '/')
+          if (Test-Path "$prebuilt/PrebuiltDeps.cmake") {
+            ./scripts/build.ps1 -Preset win-release-cxx26 -Tier full -Verify -PrebuiltDepsDir $prebuilt -CompilerLauncher sccache
+          } else {
+            Write-Warning "Prebuilt cache missing at $prebuilt; falling back to source build."
+            ./scripts/build.ps1 -Preset win-release-cxx26 -Tier full -Verify -CompilerLauncher sccache
+          }
+          sccache --show-stats
+          sccache --stop-server 2>$null
+          $global:LASTEXITCODE = 0
 
   windows:
     needs: format
+    if: needs.format.outputs.run_full == 'true'
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { preset: win-release, tier: full, verify: true, package: true }
-          - { preset: win-msvc-release, tier: full, verify: true, package: false }
-          - { preset: win-release-cxx26, tier: full, verify: true, package: false }
           - { preset: win-debug, tier: full, verify: false, package: false }
           - { preset: win-asan, tier: full, verify: false, package: false }
           - { preset: win-clangcl-ubsan, tier: full, verify: false, package: false }
@@ -116,105 +459,76 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - name: signing certificate (disabled until the maintainer supplies credentials)
-        if: matrix.package && vars.PACKER_SIGNING_ENABLED == 'true'
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/${{ matrix.preset }}
+          key: thirdparty-${{ matrix.preset }}-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/tools/sccache
+          key: sccache-tool-v0.23.0-win
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/sccache/${{ matrix.preset }}
+          key: sccache-${{ matrix.preset }}-${{ github.run_id }}
+          restore-keys: |
+            sccache-${{ matrix.preset }}-
+      - name: Install pinned sccache
+        shell: pwsh
+        run: ./scripts/install-sccache.ps1
+      - name: Build and test ${{ matrix.preset }}
         shell: pwsh
         env:
-          PFX_BASE64: ${{ secrets.PACKER_SIGN_PFX_BASE64 }}
+          SCCACHE_DIR: ${{ github.workspace }}/.deps/sccache/${{ matrix.preset }}
+          SCCACHE_CACHE_SIZE: 400M
         run: |
-          $pfx = Join-Path $env:RUNNER_TEMP "packer-sign.pfx"
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
-          "PACKER_SIGN_PFX=$pfx" >> $env:GITHUB_ENV
-      - name: build and test
-        shell: pwsh
-        env:
-          PACKER_SIGN_PFX_PASSWORD: ${{ secrets.PACKER_SIGN_PFX_PASSWORD }}
-          PACKER_SIGN_TIMESTAMP_URL: ${{ vars.PACKER_SIGN_TIMESTAMP_URL }}
-        run: >
-          ./scripts/build.ps1 -Preset ${{ matrix.preset }} -Tier ${{ matrix.tier }}
-          ${{ matrix.verify && '-Verify' || '' }}
-          ${{ matrix.package && vars.PACKER_SIGNING_ENABLED == 'true' && '-Sign' || '' }}
-          ${{ matrix.package && '-Package' || '' }}
-      - name: emit CI metrics JSON and test counts report
-        if: matrix.preset == 'win-release'
-        shell: pwsh
-        run: |
-          python scripts/check-docs-counts.py `
-            --packer build/win-release/src/packer.exe `
-            --build-dir build/win-release `
-            --run-selftest `
-            --write-metrics build/metrics-win-release.json `
-            --write-test-counts build/test-counts.md
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-Content build/test-counts.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-      - name: stress-verify BenchAblationJson determinism (200 runs)
-        if: matrix.preset == 'win-release' || matrix.preset == 'win-clangcl-ubsan' || matrix.preset == 'win-asan'
+          $prebuilt = (Join-Path $PWD ".deps/prebuilt/${{ matrix.preset }}").Replace('\', '/')
+          if ("${{ steps.tp-cache.outputs.cache-hit }}" -eq "true" -and (Test-Path "$prebuilt/PrebuiltDeps.cmake")) {
+            ./scripts/build.ps1 -Preset ${{ matrix.preset }} -Tier ${{ matrix.tier }} -PrebuiltDepsDir $prebuilt -CompilerLauncher sccache
+          } else {
+            ./scripts/build.ps1 -Preset ${{ matrix.preset }} -Tier ${{ matrix.tier }} -CompilerLauncher sccache
+            python scripts/thirdparty-cache.py export --build-dir build/${{ matrix.preset }} --out .deps/prebuilt/${{ matrix.preset }}
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          sccache --show-stats
+          sccache --stop-server 2>$null
+          $global:LASTEXITCODE = 0
+      - name: Stress-verify BenchAblationJson determinism (200 runs)
+        if: matrix.preset == 'win-clangcl-ubsan' || matrix.preset == 'win-asan'
         shell: pwsh
         run: >
           & cmd /c "scripts\msvc-env.cmd ctest --preset ${{ matrix.preset }}-full
           -R full\.Cli\.BenchAblationJson --repeat until-fail:200 --output-on-failure"
-      - name: deterministic libFuzzer corpus replay
-        if: matrix.preset == 'win-release'
-        shell: pwsh
-        run: ./scripts/fuzz.ps1 -DeterministicReplay
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() && matrix.preset == 'win-release'
-        with:
-          name: fuzz-replay-artifacts
-          path: fuzz-artifacts/
-          retention-days: 14
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.preset == 'win-release'
-        with:
-          name: metrics-win-release
-          path: |
-            build/metrics-win-release.json
-            build/test-counts.md
-          retention-days: 14
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.package
-        with:
-          name: packer-windows-x64
-          retention-days: 14
-          path: |
-            dist/*.zip
-            dist/*.zip.sha256
 
   win-cross-config:
-    needs: format
+    needs: [format, win-release, win-msvc-release]
+    if: needs.format.outputs.run_full == 'true'
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: .deps/dl
-          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - name: build win-release and win-msvc-release CLI targets
-        shell: pwsh
-        run: |
-          & cmd /c "scripts\msvc-env.cmd cmake --preset win-release -DPACKER_BUILD_GUI=OFF -DPACKER_BUILD_TESTS=OFF"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_cli"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & cmd /c "scripts\msvc-env.cmd cmake --preset win-msvc-release -DPACKER_BUILD_GUI=OFF -DPACKER_BUILD_TESTS=OFF"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-msvc-release --target packer_cli"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: verify byte-identical deterministic archives across clang-cl and MSVC
+          name: bin-win-release
+          path: build/win-release/src
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bin-win-msvc-release
+          path: build/win-msvc-release/src
+      - name: Verify byte-identical deterministic archives across clang-cl and MSVC
         shell: pwsh
         run: >
-          & cmd /c "scripts\msvc-env.cmd pwsh -NoProfile -File scripts/cross-config.ps1
-          -BuildA build/win-release -BuildB build/win-msvc-release -Inputs tests/data,docs,src"
+          pwsh -NonInteractive -NoProfile -File scripts/cross-config.ps1
+          -BuildA build/win-release -BuildB build/win-msvc-release -Inputs tests/data,docs,src
 
   win-coverage:
     needs: format
+    if: needs.format.outputs.run_full == 'true'
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -223,15 +537,47 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - name: build clang-cl Debug coverage preset
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/win-coverage
+          key: thirdparty-win-coverage-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/tools/sccache
+          key: sccache-tool-v0.23.0-win
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/sccache/win-coverage
+          key: sccache-win-coverage-${{ github.run_id }}
+          restore-keys: |
+            sccache-win-coverage-
+      - name: Install pinned sccache
         shell: pwsh
-        run: ./scripts/build.ps1 -Preset win-coverage -Tier none
-      - name: run full test tier and generate llvm-cov report
+        run: ./scripts/install-sccache.ps1
+      - name: Build clang-cl Debug coverage preset
+        shell: pwsh
+        env:
+          SCCACHE_DIR: ${{ github.workspace }}/.deps/sccache/win-coverage
+          SCCACHE_CACHE_SIZE: 400M
+        run: |
+          $prebuilt = (Join-Path $PWD ".deps/prebuilt/win-coverage").Replace('\', '/')
+          if ("${{ steps.tp-cache.outputs.cache-hit }}" -eq "true" -and (Test-Path "$prebuilt/PrebuiltDeps.cmake")) {
+            ./scripts/build.ps1 -Preset win-coverage -Tier none -PrebuiltDepsDir $prebuilt -CompilerLauncher sccache
+          } else {
+            ./scripts/build.ps1 -Preset win-coverage -Tier none -CompilerLauncher sccache
+            python scripts/thirdparty-cache.py export --build-dir build/win-coverage --out .deps/prebuilt/win-coverage
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          sccache --show-stats
+          sccache --stop-server 2>$null
+          $global:LASTEXITCODE = 0
+      - name: Run full test tier and generate llvm-cov report
         shell: pwsh
         run: |
           & cmd /c "scripts\msvc-env.cmd pwsh -NoProfile -File scripts/coverage.ps1 -Report build/coverage.txt -Jobs 4"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: emit coverage metrics JSON
+      - name: Emit coverage metrics JSON
         if: success()
         shell: pwsh
         run: >
@@ -248,14 +594,11 @@ jobs:
             build/metrics-win-coverage.json
           if-no-files-found: ignore
 
-  linux:
-    needs: format
+  linux-static-core:
+    needs: [format, linux-gui]
+    if: needs.format.outputs.run_full == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [linux-static-core, linux-gui]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -264,27 +607,55 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
-      - run: cmake --preset ${{ matrix.preset }} -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 && cmake --build --preset ${{ matrix.preset }} && ctest --preset ${{ matrix.preset }}-full
-      - run: bash scripts/verify-static.sh build/${{ matrix.preset }}
-      - if: matrix.preset == 'linux-gui'
-        run: bash scripts/verify-hardening.sh build/${{ matrix.preset }}
-      - run: python3 scripts/check-docs-counts.py --build-dir build/${{ matrix.preset }} --write-metrics build/metrics-${{ matrix.preset }}.json
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/prebuilt/linux-gcc14
+          key: thirdparty-linux-gcc14-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/linux-static-core
+          key: ccache-linux-static-core-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-static-core-
+      - run: bash scripts/apt-install.sh ninja-build cmake g++-14 ccache
+      - name: Build and test linux-static-core
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/linux-static-core
+          CCACHE_MAXSIZE: 300M
+          CCACHE_COMPILERCHECK: content
+        run: |
+          set -euo pipefail
+          prebuilt="$PWD/.deps/prebuilt/linux-gcc14"
+          pb_arg=""
+          if [ -f "$prebuilt/PrebuiltDeps.cmake" ]; then
+            pb_arg="-DPACKER_PREBUILT_DEPS_DIR=$prebuilt"
+          else
+            echo "WARNING: prebuilt cache missing at $prebuilt; falling back to source build." >&2
+          fi
+          cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+            $pb_arg \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build --preset linux-static-core
+          ctest --preset linux-static-core-full
+          ccache -s
+      - run: bash scripts/verify-static.sh build/linux-static-core
+      - run: python3 scripts/check-docs-counts.py --build-dir build/linux-static-core --write-metrics build/metrics-linux-static-core.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: metrics-${{ matrix.preset }}
-          path: build/metrics-${{ matrix.preset }}.json
+          name: metrics-linux-static-core
+          path: build/metrics-linux-static-core.json
           retention-days: 14
           if-no-files-found: ignore
 
   linux-musl-static:
     needs: format
+    if: needs.format.outputs.run_full == 'true' || needs.format.outputs.run_memcap_draft == 'true'
     runs-on: ubuntu-24.04
     container:
       image: alpine:3.21
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
-      - run: apk add --no-cache git bash cmake ninja g++ python3 binutils file linux-headers
+      - run: apk add --no-cache git bash cmake ninja g++ ccache python3 binutils file linux-headers
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -292,7 +663,38 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - run: cmake --preset linux-musl-static -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ && cmake --build --preset linux-musl-static && ctest --preset linux-musl-static-full
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/linux-musl
+          key: thirdparty-linux-musl-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/linux-musl
+          key: ccache-linux-musl-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-musl-
+      - name: Build and test linux-musl-static
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/linux-musl
+          CCACHE_MAXSIZE: 300M
+          CCACHE_COMPILERCHECK: content
+        run: |
+          set -euo pipefail
+          prebuilt="$PWD/.deps/prebuilt/linux-musl"
+          if [ "${{ steps.tp-cache.outputs.cache-hit }}" = "true" ] && [ -f "$prebuilt/PrebuiltDeps.cmake" ]; then
+            cmake --preset linux-musl-static -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+              -DPACKER_PREBUILT_DEPS_DIR="$prebuilt" \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-musl-static
+          else
+            cmake --preset linux-musl-static -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-musl-static
+            python3 scripts/thirdparty-cache.py export --build-dir build/linux-musl-static --out "$prebuilt"
+          fi
+          ctest --preset linux-musl-static-full
+          ccache -s
       - run: bash scripts/verify-static.sh build/linux-musl-static
       - run: bash scripts/verify-hardening.sh build/linux-musl-static
       - name: Package static Linux CLI for container memory-cap guard
@@ -307,7 +709,8 @@ jobs:
             build/linux-musl-static/tests/packer_testtool
 
   linux-container-memcap:
-    needs: linux-musl-static
+    needs: [format, linux-musl-static]
+    if: needs.format.outputs.run_full == 'true' || needs.format.outputs.run_memcap_draft == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -334,6 +737,7 @@ jobs:
 
   linux-asan-ubsan:
     needs: format
+    if: needs.format.outputs.run_full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -344,21 +748,47 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/linux-asan-ubsan
+          key: thirdparty-linux-asan-ubsan-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/linux-asan-ubsan
+          key: ccache-linux-asan-ubsan-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-asan-ubsan-
+      - run: bash scripts/apt-install.sh ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev ccache pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
       - name: Configure, build, and test (linux-asan-ubsan)
         env:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: cmake --preset linux-asan-ubsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 && cmake --build --preset linux-asan-ubsan && ctest --preset linux-asan-ubsan-full
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/linux-asan-ubsan
+          CCACHE_MAXSIZE: 300M
+          CCACHE_COMPILERCHECK: content
+        run: |
+          set -euo pipefail
+          prebuilt="$PWD/.deps/prebuilt/linux-asan-ubsan"
+          if [ "${{ steps.tp-cache.outputs.cache-hit }}" = "true" ] && [ -f "$prebuilt/PrebuiltDeps.cmake" ]; then
+            cmake --preset linux-asan-ubsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+              -DPACKER_PREBUILT_DEPS_DIR="$prebuilt" \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-asan-ubsan
+          else
+            cmake --preset linux-asan-ubsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-asan-ubsan
+            python3 scripts/thirdparty-cache.py export --build-dir build/linux-asan-ubsan --out "$prebuilt"
+          fi
+          ctest --preset linux-asan-ubsan-full
+          ccache -s
 
   linux-tsan:
     needs: format
+    if: needs.format.outputs.run_full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -367,19 +797,46 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
-      - name: Configure, build, and test (linux-tsan part ${{ matrix.part }}/3)
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/linux-tsan
+          key: thirdparty-linux-tsan-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/linux-tsan
+          key: ccache-linux-tsan-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-tsan-
+      - run: bash scripts/apt-install.sh ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev ccache pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - name: Configure, build, and test (linux-tsan full suite)
         env:
           TSAN_OPTIONS: halt_on_error=1
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/linux-tsan
+          CCACHE_MAXSIZE: 300M
+          CCACHE_COMPILERCHECK: content
         run: |
-          cmake --preset linux-tsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19
-          cmake --build --preset linux-tsan
-          python3 scripts/run-tsan-shard.py --preset linux-tsan-full --part ${{ matrix.part }} --total 3
+          set -euo pipefail
+          prebuilt="$PWD/.deps/prebuilt/linux-tsan"
+          if [ "${{ steps.tp-cache.outputs.cache-hit }}" = "true" ] && [ -f "$prebuilt/PrebuiltDeps.cmake" ]; then
+            cmake --preset linux-tsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+              -DPACKER_PREBUILT_DEPS_DIR="$prebuilt" \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-tsan
+          else
+            cmake --preset linux-tsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-tsan
+            python3 scripts/thirdparty-cache.py export --build-dir build/linux-tsan --out "$prebuilt"
+          fi
+          ctest --preset linux-tsan-full --output-on-failure
+          ccache -s
 
   linux-clang:
     needs: format
+    if: needs.format.outputs.run_full == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -388,14 +845,46 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libstdc++-14-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
-      - run: cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 && cmake --build --preset linux-clang && ctest --preset linux-clang-full
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/linux-clang
+          key: thirdparty-linux-clang-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/linux-clang
+          key: ccache-linux-clang-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-clang-
+      - run: bash scripts/apt-install.sh ninja-build cmake clang-19 libstdc++-14-dev ccache pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - name: Build and test linux-clang
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/linux-clang
+          CCACHE_MAXSIZE: 300M
+          CCACHE_COMPILERCHECK: content
+        run: |
+          set -euo pipefail
+          prebuilt="$PWD/.deps/prebuilt/linux-clang"
+          if [ "${{ steps.tp-cache.outputs.cache-hit }}" = "true" ] && [ -f "$prebuilt/PrebuiltDeps.cmake" ]; then
+            cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+              -DPACKER_PREBUILT_DEPS_DIR="$prebuilt" \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-clang
+          else
+            cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-clang
+            python3 scripts/thirdparty-cache.py export --build-dir build/linux-clang --out "$prebuilt"
+          fi
+          ctest --preset linux-clang-full
+          ccache -s
       - run: bash scripts/verify-hardening.sh build/linux-clang
 
   clang-tidy:
-    needs: format
+    needs: [format, linux-clang]
+    if: needs.format.outputs.run_full == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -404,18 +893,39 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 clang-tidy-19 libstdc++-14-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/prebuilt/linux-clang
+          key: thirdparty-linux-clang-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/tidy-cache/linux
+          key: tidy-linux-${{ needs.format.outputs.dep_hash }}-${{ github.run_id }}
+          restore-keys: |
+            tidy-linux-${{ needs.format.outputs.dep_hash }}-
+            tidy-linux-
+      - run: bash scripts/apt-install.sh ninja-build cmake clang-19 clang-tidy-19 libstdc++-14-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
       - name: Configure compile_commands.json and run clang-tidy on src/
         run: |
-          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=ON -DPACKER_BUILD_TESTS=OFF
-          cmake --build --preset linux-clang --target packer_engine packer_cli packer_gui
-          find src -name '*.cpp' -print0 | xargs -0 -n 4 -P 4 clang-tidy-19 -p build/linux-clang --quiet
+          set -euo pipefail
+          prebuilt="$PWD/.deps/prebuilt/linux-clang"
+          pb_arg=""
+          if [ -f "$prebuilt/PrebuiltDeps.cmake" ]; then
+            pb_arg="-DPACKER_PREBUILT_DEPS_DIR=$prebuilt"
+          else
+            echo "WARNING: prebuilt cache missing at $prebuilt; falling back to source configure." >&2
+          fi
+          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+            $pb_arg -DPACKER_BUILD_GUI=ON -DPACKER_BUILD_TESTS=OFF
+          python3 scripts/run-clang-tidy.py --build-dir build/linux-clang --tidy clang-tidy-19 \
+            --cache-dir .deps/tidy-cache/linux --jobs 4
           python3 scripts/count-nolint.py --self-test --max-file scripts/nolint-budget.txt src
 
   clang-tidy-windows:
-    needs: format
+    needs: [format, win-release]
+    if: needs.format.outputs.run_full == 'true'
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -424,51 +934,30 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/prebuilt/win-release
+          key: thirdparty-win-release-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/tidy-cache/win
+          key: tidy-win-${{ needs.format.outputs.dep_hash }}-${{ github.run_id }}
+          restore-keys: |
+            tidy-win-${{ needs.format.outputs.dep_hash }}-
+            tidy-win-
       - name: Configure compile_commands.json and run clang-tidy on src/ (Windows)
         shell: pwsh
         run: |
-          & cmd /c "scripts\msvc-env.cmd cmake --preset win-release -DPACKER_LTO=OFF -DPACKER_BUILD_GUI=ON -DPACKER_BUILD_TESTS=OFF"
+          $prebuilt = (Join-Path $PWD ".deps/prebuilt/win-release").Replace('\', '/')
+          $pbArg = ""
+          if (Test-Path "$prebuilt/PrebuiltDeps.cmake") {
+            $pbArg = "-DPACKER_PREBUILT_DEPS_DIR=`"$prebuilt`""
+          } else {
+            Write-Warning "Prebuilt cache missing at $prebuilt; falling back to source configure."
+          }
+          & cmd /c "scripts\msvc-env.cmd cmake --preset win-release $pbArg -DPACKER_LTO=OFF -DPACKER_BUILD_GUI=ON -DPACKER_BUILD_TESTS=OFF"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_engine packer_cli packer_gui"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $script = Join-Path $env:RUNNER_TEMP "run-win-clang-tidy.py"
-          @'
-          import concurrent.futures, pathlib, shutil, subprocess, sys
-          tidy = shutil.which("clang-tidy")
-          if not tidy:
-              for cand in sorted(
-                  pathlib.Path(r"C:\Program Files\Microsoft Visual Studio").glob("*/**/VC/Tools/Llvm/x64/bin/clang-tidy.exe"),
-                  reverse=True,
-              ):
-                  tidy = str(cand)
-                  break
-          if not tidy:
-              sys.exit("clang-tidy.exe not found")
-          print("Using:", tidy, flush=True)
-          print(subprocess.check_output([tidy, "--version"], text=True).strip(), flush=True)
-          files = sorted(str(p) for p in pathlib.Path("src").rglob("*.cpp"))
-          print(f"Checking {len(files)} translation units under src/", flush=True)
-          def check(f):
-              r = subprocess.run(
-                  [tidy, "-p", "build/win-release", "--quiet", f],
-                  capture_output=True, text=True, encoding="utf-8", errors="replace",
-              )
-              return f, r.returncode, r.stdout, r.stderr
-          failed = 0
-          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-              for f, rc, out, err in ex.map(check, files):
-                  if rc != 0 or out.strip():
-                      print(f"=== {f} (rc={rc}) ===", flush=True)
-                      if out.strip():
-                          print(out.strip(), flush=True)
-                      if err.strip():
-                          print(err.strip(), flush=True)
-                  if rc != 0:
-                      failed += 1
-          print(f"clang-tidy-windows: {len(files) - failed}/{len(files)} clean, {failed} failed", flush=True)
-          sys.exit(1 if failed else 0)
-          '@ | Set-Content -Encoding UTF8 $script
-          & cmd /c "scripts\msvc-env.cmd python `"$script`""
+          & cmd /c "scripts\msvc-env.cmd python scripts/run-clang-tidy.py --build-dir build/win-release --cache-dir .deps/tidy-cache/win --jobs 4"
           $rc = $LASTEXITCODE
           python scripts/count-nolint.py --self-test --max-file scripts/nolint-budget.txt src
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -476,8 +965,9 @@ jobs:
 
   macos:
     needs: format
+    if: needs.format.outputs.run_full == 'true'
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -486,6 +976,38 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - run: brew install ninja
-      - run: cmake --preset macos-release -DPACKER_BUILD_GUI=OFF && cmake --build --preset macos-release && ctest --preset macos-release-full
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/macos-release
+          key: thirdparty-macos-release-${{ needs.format.outputs.dep_hash }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/macos-release
+          key: ccache-macos-release-${{ github.run_id }}
+          restore-keys: |
+            ccache-macos-release-
+      - name: Install ninja and ccache (bounded)
+        run: perl -e 'alarm 600; exec @ARGV' brew install ninja ccache
+      - name: Build and test macos-release
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/macos-release
+          CCACHE_MAXSIZE: 300M
+          CCACHE_COMPILERCHECK: content
+        run: |
+          set -euo pipefail
+          prebuilt="$PWD/.deps/prebuilt/macos-release"
+          if [ "${{ steps.tp-cache.outputs.cache-hit }}" = "true" ] && [ -f "$prebuilt/PrebuiltDeps.cmake" ]; then
+            cmake --preset macos-release -DPACKER_BUILD_GUI=OFF \
+              -DPACKER_PREBUILT_DEPS_DIR="$prebuilt" \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset macos-release
+          else
+            cmake --preset macos-release -DPACKER_BUILD_GUI=OFF \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset macos-release
+            python3 scripts/thirdparty-cache.py export --build-dir build/macos-release --out "$prebuilt"
+          fi
+          ctest --preset macos-release-full
+          ccache -s
       - run: bash scripts/verify-static.sh build/macos-release

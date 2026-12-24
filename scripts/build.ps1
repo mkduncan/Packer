@@ -19,7 +19,11 @@ param(
     [switch]$Sign,
     [switch]$Package,
     [switch]$Clean,
-    [string]$DepsCache = ""
+    [string]$DepsCache = "",
+    [string]$PrebuiltDepsDir = "",
+    [string]$CompilerLauncher = "",
+    [string]$LtoCacheDir = "",
+    [string]$BuildTarget = ""
 )
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
@@ -36,9 +40,18 @@ function Invoke-Step([string]$name, [string]$cmd) {
 }
 
 if ($Clean -and (Test-Path "build/$Preset")) { Remove-Item -Recurse -Force "build/$Preset" }
-$extra = if ($DepsCache) { "-DPACKER_DEPS_DOWNLOAD_DIR=`"$DepsCache`"" } else { "" }
+$extraParts = @()
+if ($DepsCache) { $extraParts += "-DPACKER_DEPS_DOWNLOAD_DIR=`"$DepsCache`"" }
+if ($PrebuiltDepsDir) { $extraParts += "-DPACKER_PREBUILT_DEPS_DIR=`"$PrebuiltDepsDir`"" }
+if ($CompilerLauncher) {
+    $extraParts += "-DCMAKE_C_COMPILER_LAUNCHER=`"$CompilerLauncher`""
+    $extraParts += "-DCMAKE_CXX_COMPILER_LAUNCHER=`"$CompilerLauncher`""
+}
+if ($LtoCacheDir) { $extraParts += "-DPACKER_LTO_CACHE_DIR=`"$LtoCacheDir`"" }
+$extra = $extraParts -join " "
+$targetArg = if ($BuildTarget) { "--target $BuildTarget" } else { "" }
 Invoke-Step "configure ($Preset)" "cmake --preset $Preset $extra"
-Invoke-Step "build ($Preset)" "cmake --build --preset $Preset"
+Invoke-Step "build ($Preset)" "cmake --build --preset $Preset $targetArg"
 if ($Tier -ne "none") {
     Invoke-Step "test ($Tier)" "ctest --preset $Preset-$Tier"
 }
