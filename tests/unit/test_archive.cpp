@@ -199,6 +199,37 @@ TEST(Archive, IndexesImplyingTooManyChunkReferencesAreRefused) {
     ReadLimits wide;
     wide.max_chunk_references = 1ull << 31;
     EXPECT_TRUE(ArchiveReader::open(path, wide).has_value());
+
+    // The same chain over an empty stream holds no chunk at all, but walking
+    // it takes as many steps, so an empty stream counts as one reference.
+    const auto empty_path = dir.path() / "empty-refs.pkra";
+    {
+        WriterOptions opts;
+        opts.uuid = fixed_uuid();
+        auto w = ArchiveWriter::create(empty_path, opts);
+        ASSERT_TRUE(w.has_value()) << w.error().message;
+        w->index().streams.emplace_back();
+        for (std::uint64_t k = 1; k <= 30; ++k) {
+            StreamDesc d;
+            d.kind = StreamKind::derived;
+            d.method = {method_id::deflate_rebuild, 1};
+            d.inputs = {k - 1, k - 1};
+            d.digest = Blake3::hash({});
+            w->index().streams.push_back(d);
+        }
+        Entry e;
+        e.name = "f";
+        e.stream = 30;
+        e.digest = Blake3::hash({});
+        w->index().entries.push_back(e);
+        auto done = w->finish();
+        ASSERT_TRUE(done.has_value()) << done.error().message;
+    }
+    auto empty = ArchiveReader::open(empty_path);
+    ASSERT_FALSE(empty.has_value());
+    EXPECT_EQ(empty.error().code, ErrorCode::limit_exceeded);
+    EXPECT_NE(empty.error().message.find("1073741825 chunk references"), std::string::npos)
+        << empty.error().message;
 }
 
 TEST(Archive, IdenticalInputsAndIdentifierProduceIdenticalArchives) {
