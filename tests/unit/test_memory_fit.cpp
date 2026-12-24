@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -527,6 +528,39 @@ TEST(MemoryFit, BrotliH10EstimateBoundsSmallAndLargeBlocks) {
         EXPECT_GE(enc, prev) << "non-monotonic at " << mib << " MiB";
         EXPECT_GE(enc, dec) << "encode_memory < decode_memory at " << mib << " MiB";
         prev = enc;
+    }
+}
+
+TEST(MemoryFit, CappedLoneBlockDeterminismAcrossThreadCounts) {
+    TempDir tmp("memfit-lone-block-det");
+    const stdfs::path in_dir = tmp / "in";
+    const stdfs::path cfg_dir = tmp / "cfg";
+    write_all(in_dir / "prose.txt", make_compressible(1u << 20));
+    Bytes bin_data(512u << 10);
+    std::uint32_t rng = 0xBEEFu;
+    for (auto& b : bin_data) {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        b = static_cast<std::uint8_t>(rng & 0xFFu);
+    }
+    write_all(in_dir / "data.bin", bin_data);
+    for (const std::string_view profile : {"Balanced", "Maximum"}) {
+        const stdfs::path arc1 = tmp.path() / std::format("{}-1t.pkra", profile);
+        const stdfs::path arc4 = tmp.path() / std::format("{}-4t.pkra", profile);
+        const CliResult c1 =
+            run_cli({"create", arc1.string(), in_dir.string(), "--profile", std::string(profile),
+                     "--config-dir", cfg_dir.string(), "--set", "resources.max_memory_mib=200",
+                     "--deterministic", "--threads", "1", "--quiet"});
+        ASSERT_EQ(c1.code, 0) << profile << " 1t: " << c1.out << c1.err;
+        const CliResult c4 =
+            run_cli({"create", arc4.string(), in_dir.string(), "--profile", std::string(profile),
+                     "--config-dir", cfg_dir.string(), "--set", "resources.max_memory_mib=200",
+                     "--deterministic", "--threads", "4", "--quiet"});
+        ASSERT_EQ(c4.code, 0) << profile << " 4t: " << c4.out << c4.err;
+        EXPECT_EQ(read_all(arc1), read_all(arc4)) << profile << " differed between 1t and 4t";
+        const CliResult v4 = run_cli({"verify", arc4.string(), "--quiet"});
+        EXPECT_EQ(v4.code, 0) << profile << " verify: " << v4.out << v4.err;
     }
 }
 
