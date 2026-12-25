@@ -1405,8 +1405,8 @@ public:
     InputParts& operator=(const InputParts&) = delete;
     ~InputParts() override {
         for (const Part& p : parts_)
-            for (const auto& [block, at] : p.last_use)
-                reader_.done_reading(block);
+            for (std::size_t i = p.uses_passed; i < p.last_use.size(); ++i)
+                reader_.done_reading(p.last_use[i].second);
     }
 
     std::size_t count() const override { return parts_.size(); }
@@ -1429,9 +1429,14 @@ public:
         Cursor& cur = p.cursor;
         if (!p.started && !reader_.readers_.empty()) {
             std::uint64_t at = 0;
+            std::unordered_map<std::uint64_t, std::uint64_t> last;
             for (const auto& r : ranges)
                 for (std::uint64_t c = r.first; c < r.first + r.count; ++c)
-                    p.last_use[reader_.index_.chunks[static_cast<std::size_t>(c)].block] = at++;
+                    last[reader_.index_.chunks[static_cast<std::size_t>(c)].block] = at++;
+            p.last_use.reserve(last.size());
+            for (const auto& [block, chunk] : last)
+                p.last_use.emplace_back(chunk, block);
+            std::sort(p.last_use.begin(), p.last_use.end());
         }
         p.started = true;
         if (offset < cur.at)
@@ -1451,9 +1456,8 @@ public:
             const std::uint64_t id = ranges[cur.range].first + cur.chunk;
             const ChunkDesc& ch = reader_.index_.chunks[static_cast<std::size_t>(id)];
             if (offset + done >= cur.at + ch.length) {
-                if (const auto last = p.last_use.find(ch.block);
-                    last != p.last_use.end() && last->second == cur.passed) {
-                    p.last_use.erase(last);
+                if (p.uses_passed < p.last_use.size() && p.last_use[p.uses_passed].first == cur.passed) {
+                    ++p.uses_passed;
                     reader_.done_reading(ch.block);
                 }
                 cur.at += ch.length;
@@ -1512,8 +1516,10 @@ private:
         std::uint64_t id = 0;
         Cursor cursor{};
         std::shared_ptr<const Bytes> rebuilt{};
-        // While the reader counts readers: the last chunk of each block not yet passed.
-        std::unordered_map<std::uint64_t, std::uint64_t> last_use{};
+        // While the reader counts readers: the last chunk that reads each block,
+        // in reading order, as {chunk, block}, and how many of them are passed.
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> last_use{};
+        std::size_t uses_passed = 0;
         bool started = false;
     };
 
