@@ -939,6 +939,27 @@ Result<std::shared_ptr<const Bytes>> ArchiveReader::block(std::uint64_t id, std:
     return data;
 }
 
+// Per stream: it is rebuilt from more than 16 MiB of stored bytes, and from
+// more than four times its own size (D-0094).
+static std::vector<bool> bulky_streams(const Index& x) {
+    constexpr std::uint64_t kBulkInputs = 16ull << 20;
+    std::vector<std::uint64_t> stored(x.streams.size(), 0);
+    std::vector<bool> bulky(x.streams.size(), false);
+    for (std::size_t sid = 0; sid < x.streams.size(); ++sid) {
+        const StreamDesc& s = x.streams[sid];
+        if (s.kind != StreamKind::derived) {
+            stored[sid] = s.size;
+            continue;
+        }
+        for (const auto in : s.inputs)
+            if (in < sid)
+                stored[sid] =
+                    checked_add(stored[sid], stored[static_cast<std::size_t>(in)]).value_or(UINT64_MAX);
+        bulky[sid] = stored[sid] > kBulkInputs && stored[sid] / 4 > s.size;
+    }
+    return bulky;
+}
+
 std::vector<std::pair<std::uint64_t, std::uint64_t>> stream_positions(const Index& x) {
     constexpr auto kNone = std::pair<std::uint64_t, std::uint64_t>{~std::uint64_t{0}, 0};
     std::vector<std::pair<std::uint64_t, std::uint64_t>> pos(x.streams.size(), kNone);
@@ -957,9 +978,12 @@ std::vector<std::pair<std::uint64_t, std::uint64_t>> stream_positions(const Inde
                     pos[sid] = std::min(pos[sid], pos[static_cast<std::size_t>(in)]);
         }
     }
-    for (auto& p : pos)
-        if (p == kNone)
-            p = {0, 0};
+    const std::vector<bool> bulky = bulky_streams(x);
+    for (std::size_t sid = 0; sid < pos.size(); ++sid)
+        if (pos[sid] == kNone)
+            pos[sid] = {0, 0};
+        else if (bulky[sid])
+            pos[sid].first += x.blocks.size();
     return pos;
 }
 
@@ -1173,25 +1197,11 @@ void ArchiveReader::plan_streams(std::span<const std::uint64_t> streams) {
         if (sid < s_last.size())
             s_last[static_cast<std::size_t>(sid)] = step + 1;
     }
-    // Stored bytes each stream is rebuilt from, and the planned streams where
-    // they are many times the stream itself.
-    constexpr std::uint64_t kBulkInputs = 16ull << 20;
-    std::vector<std::uint64_t> stored(index_.streams.size(), 0);
-    std::vector<bool> bulk(index_.streams.size(), false);
-    for (std::size_t sid = 0; sid < index_.streams.size(); ++sid) {
-        const StreamDesc& s = index_.streams[sid];
-        if (s.kind != StreamKind::derived) {
-            stored[sid] = s.size;
-            continue;
-        }
-        for (const auto in : s.inputs)
-            if (in < sid)
-                stored[sid] =
-                    checked_add(stored[sid], stored[static_cast<std::size_t>(in)]).value_or(UINT64_MAX);
-        if (s_last[sid] != 0 && stored[sid] > kBulkInputs && stored[sid] / 4 > s.size) {
-            bulk[sid] = true;
+    std::vector<bool> bulk = bulky_streams(index_);
+    for (std::size_t sid = 0; sid < bulk.size(); ++sid) {
+        bulk[sid] = bulk[sid] && s_last[sid] != 0;
+        if (bulk[sid])
             bulk_streams_.insert(sid);
-        }
     }
     for (std::size_t sid = index_.streams.size(); sid-- > 0;) {
         if (s_last[sid] == 0)
@@ -1212,7 +1222,7 @@ void ArchiveReader::plan_streams(std::span<const std::uint64_t> streams) {
                     if (b < last_step_.size()) {
                         last_step_[static_cast<std::size_t>(b)] =
                             std::max(last_step_[static_cast<std::size_t>(b)], s_last[sid]);
-                        if (bulk[sid] && s.size > kBulkInputs / 2)
+                        if (bulk[sid] && s.size > (8ull << 20))
                             on_demand_[static_cast<std::size_t>(b)] = true;
                     }
                 }

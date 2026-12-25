@@ -43,7 +43,9 @@ class BlockPrefetcher;   // decodes planned blocks ahead of use (reader.cpp)
 class DerivedPrefetcher; // reconstructs planned derived streams ahead of use (reader.cpp)
 
 // Earliest (block, offset) in `x` that each stream reads (through derived
-// inputs when needed); {0, 0} for empty streams (D-0084).
+// inputs when needed); {0, 0} for empty streams (D-0084). Streams rebuilt from
+// many times their size come after all others, so that nothing decoded ahead
+// for another file is in memory beside them (D-0094).
 [[nodiscard]] std::vector<std::pair<std::uint64_t, std::uint64_t>> stream_positions(const Index& x);
 
 class ArchiveReader {

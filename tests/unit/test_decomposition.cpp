@@ -1451,6 +1451,41 @@ TEST(Decomposition, ScatteredOleStreamStaysWithinThePieceLimit) {
     EXPECT_EQ(layout->pieces[2].length, 8 * 512u);
 }
 
+// A document rebuilt from many times its size is extracted after the other
+// files, whatever block it starts in.
+TEST(Decomposition, BulkyDocumentsAreExtractedLast) {
+    archive::Index x;
+    auto stored = [&](std::uint64_t size) {
+        archive::ChunkDesc c;
+        c.block = x.blocks.size();
+        archive::StreamDesc s;
+        s.size = size;
+        s.chunks.push_back({x.chunks.size(), 1});
+        x.chunks.push_back(c);
+        x.blocks.emplace_back();
+        x.streams.push_back(s);
+        return x.streams.size() - 1;
+    };
+    auto rebuilt = [&](std::uint64_t size, std::vector<std::uint64_t> inputs) {
+        archive::StreamDesc s;
+        s.kind = archive::StreamKind::derived;
+        s.size = size;
+        s.inputs = std::move(inputs);
+        x.streams.push_back(s);
+        return x.streams.size() - 1;
+    };
+    const auto mask = stored(20u << 20);
+    const auto text = stored(1000);
+    const auto photo = stored(20u << 20);
+    const auto scan = rebuilt(1u << 20, {mask});
+    const auto picture = rebuilt(10u << 20, {photo});
+    const auto pos = archive::stream_positions(x);
+    EXPECT_LT(pos[mask], pos[text]);
+    EXPECT_LT(pos[text], pos[picture]);
+    EXPECT_LT(pos[picture], pos[scan]);
+    EXPECT_EQ(pos[picture].first, 2u);
+}
+
 // A small document whose streams inflate to more than one block: they get
 // blocks of their own, and reading it back holds one of them at a time. The
 // last stream repeats the start of the first.
