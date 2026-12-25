@@ -365,22 +365,25 @@ public:
                       std::unordered_map<std::uint64_t, StreamDesc> streams,
                       std::unordered_map<std::uint64_t, ChunkDesc> chunks,
                       std::unordered_map<std::uint64_t, BlockDesc> blocks, std::vector<std::uint64_t> order,
+                      std::vector<std::uint64_t> pictures,
                       const std::unordered_map<std::uint64_t, std::size_t>& reads, BlockPrefetcher* ahead,
                       unsigned threads, const std::stop_token& stop)
         : file_(std::move(file)), seed_(seed), keys_(std::move(keys)), max_block_memory_(max_block_memory),
           max_whole_stream_(max_whole_stream), streams_(std::move(streams)), chunks_(std::move(chunks)),
-          blocks_(std::move(blocks)), order_(std::move(order)), ahead_(ahead) {
-        for (const auto sid : order_)
-            slots_.emplace(sid, Slot{}).first->second.reads = reads.at(sid);
+          blocks_(std::move(blocks)), order_(std::move(order)), pictures_(std::move(pictures)),
+          ahead_(ahead) {
+        for (const auto* list : {&order_, &pictures_})
+            for (const auto sid : *list)
+                slots_.emplace(sid, Slot{}).first->second.reads = reads.at(sid);
         for (const auto& [bid, _] : blocks_)
             block_slots_.emplace(bid, BlockSlot{});
         on_stop_.emplace(stop, Wake{this});
-        const unsigned n =
-            std::min({threads, 256u, static_cast<unsigned>(std::max<std::size_t>(1, order_.size()))});
+        const std::size_t jobs = order_.size() + (pictures_.empty() ? 0 : 1);
+        const unsigned n = std::min({threads, 256u, static_cast<unsigned>(std::max<std::size_t>(1, jobs))});
         threads_.reserve(n);
         try {
             for (unsigned i = 0; i < n; ++i)
-                threads_.push_back(start_thread([this] { work(); }));
+                threads_.push_back(start_thread([this, i] { work(i == 0); }));
         } catch (const std::exception&) {
             std::lock_guard lock(m_);
             off_ = true;
@@ -602,14 +605,16 @@ private:
         return out;
     }
 
-    void work() {
+    // One thread takes the documents with pictures, and then helps the others.
+    void work(bool pictures) {
         for (;;) {
             std::uint64_t sid = 0;
             {
                 std::unique_lock lock(m_);
-                if (stop_.stop_requested() || off_ || next_ >= order_.size())
+                pictures = pictures && next_picture_ < pictures_.size();
+                if (stop_.stop_requested() || off_ || (!pictures && next_ >= order_.size()))
                     return;
-                sid = order_[next_++];
+                sid = pictures ? pictures_[next_picture_++] : order_[next_++];
                 auto& s = slots_[sid];
                 if (s.state != State::waiting)
                     continue;
@@ -650,7 +655,7 @@ private:
                     s.blocks = std::move(unique_touched);
                     s.state = State::ready;
                 }
-                if (--running_ == 0 && next_ >= order_.size())
+                if (--running_ == 0 && next_ >= order_.size() && next_picture_ >= pictures_.size())
                     for (auto& [bid, bs] : block_slots_)
                         bs.data.reset();
             }
@@ -667,12 +672,14 @@ private:
     std::unordered_map<std::uint64_t, ChunkDesc> chunks_;
     std::unordered_map<std::uint64_t, BlockDesc> blocks_;
     std::vector<std::uint64_t> order_;
+    std::vector<std::uint64_t> pictures_; // documents with pictures inside
     BlockPrefetcher* ahead_ = nullptr;
     std::mutex m_;
     std::condition_variable cv_;
     std::unordered_map<std::uint64_t, Slot> slots_;
     std::unordered_map<std::uint64_t, BlockSlot> block_slots_;
     std::size_t next_ = 0;
+    std::size_t next_picture_ = 0;
     std::size_t running_ = 0; // streams being rebuilt
     bool off_ = false;
     std::stop_source stop_;
@@ -1083,6 +1090,7 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
     std::uint64_t total_out = 0;
     std::uint64_t total_block_raw = 0;
     std::vector<std::uint64_t> order;
+    std::vector<std::uint64_t> pictures;
 
     auto collect = [&](auto&& self, std::uint64_t sid, std::unordered_set<std::uint64_t>& tmp_s,
                        std::unordered_set<std::uint64_t>& tmp_b, std::uint64_t& add_block_raw) -> bool {
@@ -1160,16 +1168,25 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
             need_blocks.emplace(bid, index_.blocks[static_cast<std::size_t>(bid)]);
         total_block_raw += add_block_raw;
         total_out += s.size;
-        order.push_back(sid);
+        // Rebuilding a picture takes ten times its size and more, for each
+        // document that is rebuilt at the same time (D-0094).
+        const bool picture = std::any_of(tmp_s.begin(), tmp_s.end(), [&](std::uint64_t id) {
+            const StreamDesc& part = index_.streams[static_cast<std::size_t>(id)];
+            return id != sid && part.kind == StreamKind::derived &&
+                   reg.transform(part.method.id)->info().key.starts_with("jpeg-");
+        });
+        (picture ? pictures : order).push_back(sid);
     }
-    if (order.size() < 2)
+    if (order.size() + pictures.size() < 2)
         return;
     // Largest output first so long-running derived streams start immediately.
-    std::sort(order.begin(), order.end(), [&](std::uint64_t a, std::uint64_t b) {
+    auto larger = [&](std::uint64_t a, std::uint64_t b) {
         const std::uint64_t sa = index_.streams[static_cast<std::size_t>(a)].size;
         const std::uint64_t sb = index_.streams[static_cast<std::size_t>(b)].size;
         return sa != sb ? sa > sb : a < b;
-    });
+    };
+    std::sort(order.begin(), order.end(), larger);
+    std::sort(pictures.begin(), pictures.end(), larger);
     auto file = fs::InputFile::open(file_.path());
     if (!file)
         return;
@@ -1178,8 +1195,8 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
         ++reads[sid];
     derived_ahead_ = std::make_unique<DerivedPrefetcher>(
         std::move(*file), seed_, keys_, limits_.max_block_memory, limits_.max_whole_stream,
-        std::move(need_streams), std::move(need_chunks), std::move(need_blocks), std::move(order), reads,
-        ahead_.get(), threads, stop);
+        std::move(need_streams), std::move(need_chunks), std::move(need_blocks), std::move(order),
+        std::move(pictures), reads, ahead_.get(), threads, stop);
 }
 
 void ArchiveReader::plan_streams(std::span<const std::uint64_t> streams) {

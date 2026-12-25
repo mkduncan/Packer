@@ -24,6 +24,7 @@
 #include <format>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <map>
 #include <random>
 #include <string>
 #include <tuple>
@@ -1449,6 +1450,51 @@ TEST(Decomposition, ScatteredOleStreamStaysWithinThePieceLimit) {
     EXPECT_EQ(layout->pieces[0].length, 8 * 512u);
     EXPECT_EQ(layout->pieces[1].length, jpg.size());
     EXPECT_EQ(layout->pieces[2].length, 8 * 512u);
+}
+
+// Documents with pictures and other rebuilt files are read back ahead of use,
+// in any order, and no block is decoded twice.
+TEST(Decomposition, DocumentsWithPicturesAreRebuiltAhead) {
+    for (const bool others : {true, false}) {
+        TempDir t;
+        for (unsigned i = 0; i < 4; ++i) {
+            put(t.path() / std::format("in/{}.pdf", i), pdf_with({zlib_stream(page_mask(60000, i)), jpeg()}));
+            if (others)
+                put(t.path() / std::format("in/{}.z", i), pdf_with({zlib_stream(page_mask(90000, 10 + i))}));
+        }
+        const auto c = create(builtin("Balanced"), t / "in", t / "x.pkra");
+        ASSERT_TRUE(c) << c.error().message;
+        restores(t / "x.pkra", t / "in", t / "out");
+        for (const bool backwards : {false, true}) {
+            auto r = archive::ArchiveReader::open(t / "x.pkra");
+            ASSERT_TRUE(r) << r.error().message;
+            const auto& x = r->index();
+            std::map<std::uint64_t, std::string> names;
+            std::size_t pictures = 0;
+            for (const auto& e : x.entries)
+                if (e.type == archive::EntryType::file)
+                    names[e.stream] = e.name;
+            for (const auto& s : x.streams)
+                if (s.kind == archive::StreamKind::derived &&
+                    Registry::instance().transform(s.method.id)->info().key == "jpeg-brunsli")
+                    ++pictures;
+            ASSERT_GT(pictures, 0u) << notes(*c);
+            std::vector<std::uint64_t> streams;
+            for (const auto& [id, name] : names)
+                streams.push_back(id);
+            r->plan_streams(streams);
+            r->decode_ahead(r->read_order(streams), 4, 64u << 20);
+            r->prefetch_derived(streams, 4, 16u << 20);
+            if (backwards)
+                std::reverse(streams.begin(), streams.end());
+            for (const auto id : streams) {
+                const auto got = r->stream_bytes(id);
+                ASSERT_TRUE(got) << got.error().message;
+                EXPECT_EQ(*got, read_file(t / "in" / names[id])) << names[id];
+            }
+            EXPECT_LE(r->blocks_decoded(), x.blocks.size());
+        }
+    }
 }
 
 // A document rebuilt from many times its size is extracted after the other
