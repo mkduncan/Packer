@@ -6,10 +6,10 @@ Headline `win-release` CTest counts for Packer `0.4.0` (generated from CTest, ne
 
 | Label / Scope | Tests |
 |---|---:|
-| `fast` | 717 |
-| `fast\|full` | 821 |
-| total | 822 |
+| `fast` | 718 |
+| `fast\|full` | 823 |
+| total | 824 |
 
-- `full` label count: `105` (`full.Fuzz.GenerateSeeds` carries both `fast` and `full` labels).
+- `full` label count: `106` (`full.Fuzz.GenerateSeeds` carries both `fast` and `full` labels).
 - `extended` tests beyond `fast|full`: `1` (includes `extended.RoundTrip.Over4GiB`).
 - Regenerate with: `python scripts/check-docs-counts.py --build-dir build/win-release --write-test-counts docs/reports/test-counts.md`.

@@ -330,6 +330,17 @@ if(PACKER_SANITIZER MATCHES "address|thread")
   # the test runs in every other configuration.
   set_tests_properties(full.Cli.MemoryCapNestedTasksDoNotHang PROPERTIES DISABLED TRUE)
 endif()
+# 0.3.0's reader needs 277 MiB for it on Windows; one that keeps the block of
+# every part needs 658 MiB.
+add_test(NAME full.Cli.MemoryCapSmallPartsLetTheirBlocksGo
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DCAP_MIB=320" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/memory-cap-scattered"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/memory_cap_scattered.cmake")
+set_tests_properties(full.Cli.MemoryCapSmallPartsLetTheirBlocksGo PROPERTIES LABELS full RUN_SERIAL TRUE TIMEOUT 300 SKIP_REGULAR_EXPRESSION "PACKER_TEST_SKIP:")
+if(PACKER_SANITIZER MATCHES "address|thread")
+  # As above: shadow memory does not fit the limit.
+  set_tests_properties(full.Cli.MemoryCapSmallPartsLetTheirBlocksGo PROPERTIES DISABLED TRUE)
+endif()
 add_test(NAME fast.Compat.ReferenceArchivesRestoreBitExactly
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
           "-DREF=${PROJECT_SOURCE_DIR}/tests/reference-archives" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/reference-archives"

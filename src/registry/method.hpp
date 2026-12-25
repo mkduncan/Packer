@@ -211,7 +211,7 @@ public:
     virtual Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params,
                                   std::uint64_t expected_size, const TransformContext& ctx) const = 0;
     // The same from parts that need not be in memory at once. By default they
-    // are read whole.
+    // are read whole, and no more than their sizes is held.
     virtual Result<Bytes> inverse_from(PartSource& parts, ByteSpan params, std::uint64_t expected_size,
                                        const TransformContext& ctx) const;
 };

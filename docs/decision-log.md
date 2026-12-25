@@ -4690,4 +4690,7 @@ decision gets a new entry that supersedes the old one.
   `DeflateRebuild.StreamsAboveTheInflationLimitStayCompressed`,
   `DeflateRebuild.InverseReadsOneStreamAtATime`,
   `Optimizer.BulkBlocksBoundTheDecoderMemory`. The sixth rule has no test of its
-  own: one would need minutes at Maximum.
+  own: one would need minutes at Maximum. A transform that takes its parts whole
+  holds their sizes and not the blocks they lie in:
+  `Archive.SmallTransformInputsLetTheirBlocksGo`,
+  `full.Cli.MemoryCapSmallPartsLetTheirBlocksGo`.

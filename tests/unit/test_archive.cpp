@@ -3,13 +3,17 @@
 #include "archive/reader.hpp"
 #include "archive/writer.hpp"
 #include "codecs/codecs.hpp"
+#include "fault_support.hpp"
 #include "filesystem/file.hpp"
 #include "registry/method_ids.hpp"
+#include "scattered_archive.hpp"
 #include "test_support.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <gtest/gtest.h>
+#include <memory>
 #include <numeric>
 #include <random>
 #include <tuple>
@@ -575,5 +579,41 @@ TEST(Archive, FinishedBlocksAreFoundWithoutWalkingTheCache) {
         EXPECT_EQ(r->blocks_decoded(), kBlocks) << name;
         EXPECT_EQ(r->cached_bytes(), held) << name;
         EXPECT_LE(r->expiry_checks(), kBlocks) << name;
+    }
+}
+
+// check_reconstruction() counts the inputs of a transform, not the blocks they
+// lie in, so a small input must not keep its block in memory.
+TEST(Archive, SmallTransformInputsLetTheirBlocksGo) {
+    constexpr std::size_t kBlock = 256u << 10;
+    TempDir dir;
+    for (const std::size_t pieces : {std::size_t{8}, std::size_t{64}}) {
+        const auto path = dir.path() / std::format("{}.pkra", pieces);
+        const auto file = testsupport::write_scattered_archive(path, pieces, kBlock);
+        ASSERT_TRUE(file.has_value()) << file.error().message;
+        ReadLimits limits;
+        limits.block_cache_bytes = 2 * kBlock;
+        auto r = ArchiveReader::open(path, limits);
+        ASSERT_TRUE(r.has_value()) << r.error().message;
+        ASSERT_EQ(r->index().blocks.size(), pieces + 1);
+        // Before each read of a block: how many decoded ones are still in memory.
+        std::vector<std::weak_ptr<const Bytes>> decoded;
+        std::size_t most = 0;
+        Result<Bytes> got = Bytes{};
+        {
+            const fault_support::FaultGuard guard(
+                [&](fs::testing::IoOp, const stdfs::path&, std::uint64_t, std::size_t) {
+                    if (r->blocks_decoded() > decoded.size())
+                        decoded.emplace_back(*r->block(decoded.size())); // from the cache
+                    most = std::max(most, static_cast<std::size_t>(std::ranges::count_if(
+                                              decoded, [](const auto& b) { return !b.expired(); })));
+                    return 0;
+                });
+            got = r->stream_bytes(r->index().streams.size() - 1);
+        }
+        ASSERT_TRUE(got.has_value()) << got.error().message;
+        EXPECT_EQ(*got, *file);
+        EXPECT_EQ(decoded.size(), pieces);
+        EXPECT_EQ(most, 2u) << pieces << " pieces: more blocks in memory than the cache holds";
     }
 }

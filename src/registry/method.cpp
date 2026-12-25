@@ -88,6 +88,12 @@ Result<Bytes> StreamTransform::inverse_from(PartSource& parts, ByteSpan params, 
     spans.reserve(parts.count());
     for (std::size_t i = 0; i < parts.count(); ++i) {
         PACKER_TRY_ASSIGN(PartView v, parts.read(i, 0, parts.size(i)));
+        // A view of a slice would keep the whole block in memory until the end.
+        if (v.owner && v.owner->size() != v.bytes.size()) {
+            v.copy.assign(v.bytes.begin(), v.bytes.end());
+            v.bytes = v.copy;
+            v.owner.reset();
+        }
         views.push_back(std::move(v));
         spans.push_back(views.back().bytes);
     }
