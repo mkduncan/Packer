@@ -7,8 +7,8 @@ Steps:
   2. Run the packaged `packer` CLI from an unrelated working directory:
      version, create, verify, extract, and byte-for-byte compare of a 6-file
      deterministic fixture within `--timeout` seconds. Then damage one block of
-     an archive with one block per file: `verify` must refuse it, and `salvage`
-     must restore every other file and name the lost ones.
+     an archive of several blocks: `verify` must refuse it, and `salvage` must
+     restore every other file and name the lost ones.
   3. With `--expect-gui`, drive the packaged `packer-gui` with real input
      (no `--config-dir`, no `--smoke-test`, no `SDL_VIDEO_DRIVER`):
        a. Launch `packer-gui <fixture-dir>`, wait for a visible OS window
@@ -266,8 +266,12 @@ def run_cli_smoke(pkg_dir: pathlib.Path, version: str, timeout_s: float, work: p
     run_step([str(cli_bin), "extract", str(arc), "--output", str(out_dir), "--quiet"])
     compare_trees(in_dir, out_dir / in_dir.name, EXPECTED_FIXTURE_COUNT)
 
-    split = work / "split.pkra"  # one block per file, so that one damaged block leaves files to rescue
-    run_step([str(cli_bin), "create", str(split), str(in_dir), "--set", "solid.enabled=false", "--quiet"])
+    # 3 MiB of noise beside the fixture in blocks of 1 MiB: one damaged block leaves files to rescue.
+    salvage_dir = work / "salvage"
+    write_fixture(salvage_dir)
+    (salvage_dir / "noise.bin").write_bytes(random.Random(1).randbytes(3 << 20))
+    split = work / "salvage.pkra"
+    run_step([str(cli_bin), "create", str(split), str(salvage_dir), "--set", "solid.enabled=false", "--quiet"])
     damaged = work / "damaged.pkra"
     block = damage_largest_block(run_step, cli_bin, split, damaged)
     run_step([str(cli_bin), "verify", str(damaged), "--quiet"], expect=4)
@@ -275,7 +279,7 @@ def run_cli_smoke(pkg_dir: pathlib.Path, version: str, timeout_s: float, work: p
     report = json.loads(
         run_step([str(cli_bin), "salvage", str(damaged), "--output", str(rescue_dir), "--json"], expect=1).stdout
     )
-    restored, lost = check_salvage(report, block, in_dir, rescue_dir / in_dir.name)
+    restored, lost = check_salvage(report, block, salvage_dir, rescue_dir / salvage_dir.name)
 
     elapsed = time.monotonic() - t0
     if elapsed > timeout_s:
