@@ -59,14 +59,22 @@ CHANGELOG.md becomes `[x.y.z] - <date>`.
    `packer-<version>-linux-x64.tar.gz` and
    `packer-<version>-linux-x64-static.tar.gz` with `.sha256` files and
    SPDX 2.3 SBOMs (`sbom-linux-x64.spdx.json`, `sbom-linux-x64-static.spdx.json`).
-4. **Release publication & provenance:** emits GitHub build-provenance
+4. **macOS on Apple Silicon (Tier 3, CLI only):** builds `macos-release` on
+   `macos-15` for macOS 14 and later, runs the full test tier and
+   `scripts/verify-static.sh`, packages `packer-<version>-macos-arm64.tar.gz` with
+   its `.sha256` file and SBOM (`sbom-macos-arm64.spdx.json`), and installs the
+   package with the README's own commands. The program carries the linker's ad-hoc
+   signature and is not notarized.
+5. **Archives across platforms:** the packaged macOS program writes archives at
+   Balanced and Maximum; the packaged Windows, Linux and static Linux programs
+   verify and extract them, and every file's BLAKE3 must be equal
+   (`scripts/smoke-package.py --exchange-out` and `--exchange-in`).
+6. **Release publication & provenance:** emits GitHub build-provenance
    attestations (`actions/attest-build-provenance`), creates the GitHub Release
    as a draft with notes extracted from `CHANGELOG.md`, uploads all release
    bundles, `.sha256` files, standalone `THIRD_PARTY_NOTICES.txt`, per-platform
    SPDX 2.3 SBOMs, and combined `SHA256SUMS.txt`, verifies the uploaded asset
    set, and then promotes the draft release to published.
-
-macOS release bundles are not yet packaged in `.github/workflows/release.yml` (CLI/engine is verified in gating `macos-15` ARM64 CI; macOS packaging/notarization remains planned once Developer ID credentials are provisioned, L-002).
 
 ## Reproducibility
 
@@ -128,6 +136,6 @@ differ; reproducibility is checked on the unsigned build outputs.
 
 **macOS (Tier 3, CLI/engine verified in gating `macos-15` CI; GUI out of scope):** a signed macOS release would need a Developer ID
 certificate, the hardened runtime (`codesign --options runtime`), and
-notarization (`notarytool`), all with maintainer-supplied credentials. The CLI/engine
-`macos-release` preset passes gating CI on `macos-15` ARM64 (`L-002`), while macOS
-release packaging and notarization remain planned only.
+notarization (`notarytool`), all with maintainer-supplied credentials. Until then the
+macOS package is published without notarization (`L-002`), and the README says how to
+start it.

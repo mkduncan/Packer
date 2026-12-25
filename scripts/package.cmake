@@ -1,6 +1,7 @@
 # Portable package: copies release executables and notices into
 # dist/<name>-<version>-<platform>[<suffix>]/ and archives it deterministically
-# (.zip on Windows, .tar.gz on Linux/Unix by default).
+# (.zip on Windows, .tar.gz on Linux/macOS by default). <platform> is the
+# system and processor the build is for: windows-x64, linux-x64, macos-arm64.
 # Usage: cmake -DBUILD_DIR=build/win-release -DSOURCE_DIR=. [-DDIST_DIR=<dir>] [-DPKG_SUFFIX=<str>] [-DPKG_FORMAT=zip|tar.gz] -P scripts/package.cmake
 if(NOT BUILD_DIR OR NOT SOURCE_DIR)
   message(FATAL_ERROR "BUILD_DIR and SOURCE_DIR are required")
@@ -16,7 +17,19 @@ string(REGEX MATCH "product_name = \"([^\"]+)\"" _ "${info}")
 set(product "${CMAKE_MATCH_1}")
 string(REGEX MATCH "system_name = \"([^\"]+)\"" _ "${info}")
 set(sys "${CMAKE_MATCH_1}")
-string(TOLOWER "${product}-${version}-${sys}-x64${PKG_SUFFIX}" pkg)
+if(sys STREQUAL "Darwin")
+  set(sys "macOS")
+endif()
+string(REGEX MATCH "system_processor = \"([^\"]+)\"" _ "${info}")
+set(processor "${CMAKE_MATCH_1}")
+if(processor MATCHES "^(AMD64|x86_64)$")
+  set(arch "x64")
+elseif(processor MATCHES "^(arm64|aarch64|ARM64)$")
+  set(arch "arm64")
+else()
+  message(FATAL_ERROR "no package name for processor '${processor}'")
+endif()
+string(TOLOWER "${product}-${version}-${sys}-${arch}${PKG_SUFFIX}" pkg)
 if(NOT PKG_FORMAT)
   if(sys STREQUAL "Windows")
     set(PKG_FORMAT "zip")

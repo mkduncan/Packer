@@ -20,7 +20,7 @@ See [docs/threat-model.md](docs/threat-model.md), [docs/reports/security-assessm
 
 ## Release Verification (Unsigned Binaries)
 
-Published GitHub Release binaries are currently **unsigned** (no Authenticode or macOS notarization certificate is configured; see [docs/release.md](docs/release.md)). Windows SmartScreen may display a publisher warning for unsigned executables.
+Published GitHub Release binaries are currently **unsigned** (no Authenticode or macOS notarization certificate is configured; see [docs/release.md](docs/release.md)). Windows SmartScreen may display a publisher warning for unsigned executables, and macOS refuses to start a copy downloaded with a browser until its quarantine mark is removed ([README](README.md#macos-apple-silicon)).
 
 Before running a downloaded release archive, verify its SHA-256 digest against the `.sha256` file or combined `SHA256SUMS.txt` attached to the GitHub Release (and inspect the bundled `sbom.spdx.json` and `THIRD_PARTY_NOTICES.txt`):
 
@@ -32,6 +32,11 @@ Get-FileHash packer-0.3.0-windows-x64.zip -Algorithm SHA256
 ```bash
 # Linux: verify all downloaded release files against SHA256SUMS.txt
 sha256sum -c --ignore-missing SHA256SUMS.txt
+```
+
+```bash
+# macOS: the same check
+shasum -a 256 -c --ignore-missing SHA256SUMS.txt
 ```
 
 ## Reporting a Vulnerability

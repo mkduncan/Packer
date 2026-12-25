@@ -332,6 +332,30 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 
 ## Quick Start
 
+### Packages
+
+Each [release](https://github.com/mkduncan/Packer/releases) holds one folder to unpack, without an installer:
+
+| Package | Holds | Runs on |
+|---|---|---|
+| `packer-<version>-windows-x64.zip` | `packer`, `packer-gui` | Windows 10 and 11, x64 |
+| `packer-<version>-linux-x64.tar.gz` | `packer`, `packer-gui` | Linux x86-64 with glibc (built and tested on Ubuntu 24.04) |
+| `packer-<version>-linux-x64-static.tar.gz` | `packer` | Linux x86-64, any distribution |
+| `packer-<version>-macos-arm64.tar.gz` (from 0.4.0) | `packer` | macOS 14 or later on Apple Silicon |
+
+### macOS (Apple Silicon)
+
+The macOS program is **not notarized**: Apple has not checked it, and macOS refuses to start a copy that was downloaded with a browser. Compare the download with `SHA256SUMS.txt` first (`shasum -a 256 -c --ignore-missing SHA256SUMS.txt`). Then unpack it, remove the browser's mark and start it, in Terminal:
+
+<!-- macos-install -->
+```bash
+tar -xzf packer-0.4.0-macos-arm64.tar.gz
+xattr -dr com.apple.quarantine packer-0.4.0-macos-arm64
+./packer-0.4.0-macos-arm64/packer version
+```
+
+If the browser has already unpacked the archive, leave out the first line. There is no desktop program for macOS.
+
 ### Command Line (`packer`)
 
 ```powershell
@@ -487,7 +511,7 @@ All 7 built-in profiles enforce bit-exact restoration (`optimization.fidelity = 
 
 - **Windows x64 (Tier 1, verified locally and in CI)**: Visual Studio 2022 (17.10+) or Visual Studio 2026 with C++ x64 build tools and bundled LLVM (`clang-cl`, `lld-link`, `llvm-lib`), CMake 3.28+, Ninja, Git, and PowerShell 7 (`pwsh`).
 - **Linux x86-64 (Tier 2, verified in CI on Ubuntu 24.04 with GCC 14 & Clang 19 and Alpine 3.21 musl with GCC 14.2.0)**: GCC 13+ or Clang 19+, CMake 3.28+, Ninja, and X11/Wayland/OpenGL dev headers for `linux-gui`. All Linux presets — `linux-static-core`, `linux-gui` (including `fast.Gui.OffscreenSmoke`), `linux-clang`, `linux-musl-static` (`-static-pie` with `scripts/verify-static.sh` and `scripts/verify-hardening.sh`), `linux-asan-ubsan`, and `linux-tsan` — are verified in GitHub Actions CI ([docs/VERIFICATION.md](docs/VERIFICATION.md)); interactive desktop Wayland/X11 sessions remain manual ([L-001](docs/known-limitations.md#l-001)).
-- **macOS (Tier 3, CLI/engine verified in gating `macos-15` ARM64 CI; GUI out of scope)**: CMake preset (`macos-release`, `-DPACKER_BUILD_GUI=OFF`), Mach-O/APFS portability fixes, 682 tests (`679` passed, `3` skipped: the Windows-only security-descriptor test plus both POSIX `RLIMIT_AS` memory-cap tests because macOS `setrlimit` rejects `RLIMIT_AS` with `EINVAL`), and `scripts/verify-static.sh` run as a gating job on `macos-15` ARM64 CI; desktop GUI is out of scope ([L-002](docs/known-limitations.md#l-002)).
+- **macOS (Tier 3, CLI/engine verified in gating `macos-15` ARM64 CI; GUI out of scope)**: CMake preset (`macos-release`, `-DPACKER_BUILD_GUI=OFF`), Mach-O/APFS portability fixes, 682 tests (`679` passed, `3` skipped: the Windows-only security-descriptor test plus both POSIX `RLIMIT_AS` memory-cap tests because macOS `setrlimit` rejects `RLIMIT_AS` with `EINVAL`), and `scripts/verify-static.sh` run as a gating job on `macos-15` ARM64 CI, which also packages the CLI and tests the unpacked package; desktop GUI is out of scope ([L-002](docs/known-limitations.md#l-002)).
 
 All 29 pinned third-party libraries (28 shipped plus test-only GoogleTest) are downloaded automatically on first configure, verified by SHA-256 against [dependencies/manifest.cmake](dependencies/manifest.cmake), and cached under `.deps/dl/` for offline rebuilds.
 
