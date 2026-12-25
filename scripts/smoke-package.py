@@ -7,8 +7,8 @@ Steps:
   2. Run the packaged `packer` CLI from an unrelated working directory:
      version, create, verify, extract, and byte-for-byte compare of a 6-file
      deterministic fixture within `--timeout` seconds. Then damage one block of
-     a copy of that archive: `verify` must refuse it, and `salvage` must restore
-     every other file and name the lost ones.
+     an archive with one block per file: `verify` must refuse it, and `salvage`
+     must restore every other file and name the lost ones.
   3. With `--expect-gui`, drive the packaged `packer-gui` with real input
      (no `--config-dir`, no `--smoke-test`, no `SDL_VIDEO_DRIVER`):
        a. Launch `packer-gui <fixture-dir>`, wait for a visible OS window
@@ -216,7 +216,7 @@ def damage_largest_block(run_step, cli_bin: pathlib.Path, arc: pathlib.Path, dam
     res = run_step([str(cli_bin), "salvage", str(arc), "--dry-run", "--json"])
     blocks = json.loads(res.stdout)["intact_blocks"]
     if len(blocks) < 2:
-        raise RuntimeError(f"the fixture must fill at least 2 blocks for the salvage check, got {len(blocks)}")
+        raise RuntimeError(f"the salvage check needs an archive of at least 2 blocks, got {len(blocks)}")
     victim = max(blocks, key=lambda b: b["stored_size"])
     data = bytearray(arc.read_bytes())
     middle = victim["offset"] + BLOCK_HEADER_SIZE + victim["stored_size"] // 2
@@ -266,8 +266,10 @@ def run_cli_smoke(pkg_dir: pathlib.Path, version: str, timeout_s: float, work: p
     run_step([str(cli_bin), "extract", str(arc), "--output", str(out_dir), "--quiet"])
     compare_trees(in_dir, out_dir / in_dir.name, EXPECTED_FIXTURE_COUNT)
 
+    split = work / "split.pkra"  # one block per file, so that one damaged block leaves files to rescue
+    run_step([str(cli_bin), "create", str(split), str(in_dir), "--set", "solid.enabled=false", "--quiet"])
     damaged = work / "damaged.pkra"
-    block = damage_largest_block(run_step, cli_bin, arc, damaged)
+    block = damage_largest_block(run_step, cli_bin, split, damaged)
     run_step([str(cli_bin), "verify", str(damaged), "--quiet"], expect=4)
     rescue_dir = work / "rescued"
     report = json.loads(
