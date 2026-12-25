@@ -1557,8 +1557,8 @@ TEST(Decomposition, BulkyDocumentsAreReadABlockAtATime) {
     for (const auto& s : r->index().streams) {
         std::uint64_t last = 0;
         for (const auto& range : s.chunks)
-            for (std::uint64_t c = range.first; c < range.first + range.count; ++c) {
-                const std::uint64_t block = r->index().chunks[static_cast<std::size_t>(c)].block;
+            for (std::uint64_t id = range.first; id < range.first + range.count; ++id) {
+                const std::uint64_t block = r->index().chunks[static_cast<std::size_t>(id)].block;
                 EXPECT_GE(block, last) << "a stream returns to an earlier block";
                 last = block;
             }
