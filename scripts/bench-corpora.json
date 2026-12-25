@@ -202,7 +202,7 @@
       "source": "https://go.dev/dl/ (go1.23.0.src.tar.gz and go1.25.0.src.tar.gz)",
       "kind": "scripted-two-releases",
       "archives": ["go-1.23.0", "go-1.25.0"],
-      "expected_tree_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+      "expected_tree_sha256": "38b7660c1c554dd067b0d75e353f94dda61a9b97c1fc8fe2dd9522fbc62809b7"
     }
   }
 }
