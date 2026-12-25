@@ -329,7 +329,7 @@ jobs:
           limit=()
           if [ -n "$MEMORY_MIB" ]; then
             limit=(sudo systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)" \
-                   -p "MemoryMax=${MEMORY_MIB}M" -p MemorySwapMax=0)
+                   -p "MemoryMax=${MEMORY_MIB}M" -p MemorySwapMax=0 -p OOMPolicy=continue)
             echo "Both programs run in a control group limited to ${MEMORY_MIB} MiB." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
           "${limit[@]}" python3 scripts/bench-baselines.py \
