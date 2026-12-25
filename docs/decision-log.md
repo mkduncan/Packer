@@ -4627,3 +4627,60 @@ decision gets a new entry that supersedes the old one.
   `reports/item6-order-r3-compare-linux-51251288486.txt`,
   `reports/item3-small-file-*` and
   `reports/item2-max-speed-51571157341-linux.txt`.
+
+## D-0094 Bound what documents that inflate a lot cost (0.4.0)
+
+- **Context:** Since pictures and sound inside PDF and old Office files are
+  repacked, more of their data is inflated. In `docs-office`, one scan of 4.8 MB
+  holds page masks that inflate to 68 MB, not counting the streams that inflate
+  100 times or more. The archive became 15.7% smaller at Balanced and 18.3% at
+  Maximum than with `v0.3.0`, but creation took up to 1.9 times as long and
+  extraction up to 5.5 times the memory (run `51729489270`).
+- **Decision:** six rules. The first three apply to PDF and old Office files, the
+  fourth to every file rebuilt from many times its size, the fifth to every file
+  with pictures inside, newer Office files included. `optimizer.md` describes them
+  under "Documents that inflate a lot".
+  1. Streams that inflate 48 times or more (100 times where
+     `optimization.analysis_depth` is 0 or 1) stay compressed.
+  2. A part larger than 16 MiB and four times the document goes to blocks of its
+     own, at most 16 MiB each, which are read one after another.
+  3. In these blocks a decoder may need at most four times the block size.
+  4. Such a document is extracted after all other files.
+  5. Files with pictures inside are rebuilt ahead on one thread instead of all.
+  6. The guard's second measurement leaves out methods modeled below 2 MB/s.
+- **Measured** against `v0.3.0` on `docs-office` (run `51842949520`, 5 rounds,
+  Linux, 4 threads):
+
+  | | Balanced | Maximum | Threshold |
+  |---|---:|---:|---|
+  | Archive | -15.4% | -17.0% | at least 15% smaller: met |
+  | Creation speed | 0.63 | 0.87 | 0.8 at Maximum: met |
+  | Creation peak | 0.91 | 1.43 | at most 1.5 times: met |
+  | Extraction speed | 0.09 (0.04 -> 0.43 s) | 0.29 (0.15 -> 0.51 s) | none |
+  | Extraction peak | 1.80 (76 MiB) | 1.62 (98 MiB) | at most 1.5 times: **missed** |
+
+  On Windows the same archives need 54 and 73 MiB. The rest on Linux is freed
+  memory that glibc keeps for each thread; `EXPERIMENTS.md` has the measurement.
+- **Cost accepted:** the thresholds were stated for creation and memory; the
+  extraction time was not limited, and reading one block at a time made it longer
+  (0.28 -> 0.44 s at Balanced, 0.34 -> 0.51 s at Maximum between runs
+  `51826349562` and `51838557377`). People who extract such documents often are
+  better off without the repacking, which the changelog says first.
+- **Everything else:** the code before and after this change writes the same
+  archive of 263 source files, byte for byte, at Balanced and Maximum. `mixed`,
+  `sources` and `silesia` differ from `v0.3.0` by at most 0.001% in size (runs
+  `51843051012` and `51843053709`). `sources` at Balanced extracts at 0.94 of the
+  speed (0.156 -> 0.166 s; the rounds overlap). At Extreme, `docs-office` is
+  created at 1.16 and extracted at 1.48 times the speed (run `51843048321`).
+- **Rejected:** compressing the second-best method of a block in full at Balanced:
+  it did not change the choice it was made for. An allocator setting for the whole
+  program, which would have touched every archive shortly before a release.
+- **Compatibility:** archive format 1.1 is unchanged. `v0.2.5` lists, verifies
+  and extracts an archive with such a document, which the
+  `linux-prev-release-compat` CI job checks on every full run.
+- **Verification:** `Decomposition.StreamsThatInflateALotStayCompressedInDocuments`,
+  `Decomposition.BulkyDocuments*`, `Decomposition.DocumentsWithPicturesAreRebuiltAhead`,
+  `DeflateRebuild.StreamsAboveTheInflationLimitStayCompressed`,
+  `DeflateRebuild.InverseReadsOneStreamAtATime`,
+  `Optimizer.BulkBlocksBoundTheDecoderMemory`. The sixth rule has no test of its
+  own: one would need minutes at Maximum.

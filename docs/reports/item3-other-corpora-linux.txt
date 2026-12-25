@@ -1,0 +1,82 @@
+mixed, sources and silesia against 0.3.0 (D-0094)
+=================================================
+
+Generated from the compare-linux.json artifacts of two bench.yml runs: the released
+0.3.0 program and the new one in turn on the same ubuntu-24.04 machine, 4 threads.
+Times are medians, peaks the highest of all rounds. More than 1.00x the speed is
+faster than 0.3.0.
+
+Thresholds: archives within 0.01%, both speeds at least 0.95x, no peak over 1.1 times.
+All met except one: extracting sources at Balanced reached 0.94x (0.156 -> 0.166 s).
+
+Run 51843051012, commit 0dd07eb, 5 rounds, Intel(R) Xeon(R) 6975P-C
+
+                               0.3.0           new    
+mixed Balanced, files equal after extraction
+  archive, bytes           9,891,642     9,891,636    -0.000%
+  create, s                    1.135         1.136    1.00x the speed
+  create peak, MiB               148           146    0.99 times
+  extract, s                   0.174         0.171    1.01x the speed
+  extract peak, MiB               84            68    0.81 times
+  create rounds, 0.3.0, s    1.13  1.13  1.14  1.14  1.14
+  create rounds, new, s      1.13  1.14  1.14  1.13  1.14
+  extract rounds, 0.3.0, s   0.18  0.17  0.17  0.17  0.16
+  extract rounds, new, s     0.17  0.18  0.17  0.17  0.17
+
+mixed Maximum, files equal after extraction
+  archive, bytes           7,786,080     7,786,078    -0.000%
+  create, s                   23.279        22.767    1.02x the speed
+  create peak, MiB               450           433    0.96 times
+  extract, s                   0.650         0.646    1.01x the speed
+  extract peak, MiB              105            96    0.91 times
+  create rounds, 0.3.0, s    22.46  22.75  23.28  23.37  23.66
+  create rounds, new, s      21.96  22.77  22.66  23.36  24.04
+  extract rounds, 0.3.0, s   0.65  0.65  0.65  0.64  0.63
+  extract rounds, new, s     0.64  0.64  0.65  0.65  0.66
+
+sources Balanced, files equal after extraction
+  archive, bytes           7,461,143     7,461,171    +0.000%
+  create, s                    1.950         1.967    0.99x the speed
+  create peak, MiB               173           167    0.97 times
+  extract, s                   0.156         0.166    0.94x the speed
+  extract peak, MiB              104            89    0.86 times
+  create rounds, 0.3.0, s    1.95  1.95  1.95  1.94  1.94
+  create rounds, new, s      1.99  1.94  1.97  1.96  1.97
+  extract rounds, 0.3.0, s   0.25  0.16  0.16  0.16  0.16
+  extract rounds, new, s     0.18  0.17  0.16  0.16  0.17
+
+sources Maximum, files equal after extraction
+  archive, bytes           6,274,418     6,274,410    -0.000%
+  create, s                   62.053        62.068    1.00x the speed
+  create peak, MiB               529           524    0.99 times
+  extract, s                   0.295         0.297    0.99x the speed
+  extract peak, MiB              147           143    0.97 times
+  create rounds, 0.3.0, s    62.20  62.05  61.80  62.35  61.70
+  create rounds, new, s      62.53  61.79  62.07  62.34  61.75
+  extract rounds, 0.3.0, s   0.32  0.29  0.28  0.29  0.32
+  extract rounds, new, s     0.29  0.32  0.30  0.29  0.30
+
+Run 51843053709, commit 0dd07eb, 3 rounds, Intel(R) Xeon(R) 6975P-C
+
+                               0.3.0           new    
+silesia Balanced, files equal after extraction
+  archive, bytes          57,255,660    57,256,448    +0.001%
+  create, s                    5.146         5.121    1.00x the speed
+  create peak, MiB               529           531    1.00 times
+  extract, s                   0.560         0.561    1.00x the speed
+  extract peak, MiB              344           340    0.99 times
+  create rounds, 0.3.0, s    5.15  5.12  5.18
+  create rounds, new, s      5.27  5.12  5.01
+  extract rounds, 0.3.0, s   0.55  0.56  0.56
+  extract rounds, new, s     0.56  0.56  0.54
+
+silesia Maximum, files equal after extraction
+  archive, bytes          44,614,691    44,614,032    -0.001%
+  create, s                  137.727       134.170    1.03x the speed
+  create peak, MiB              1099          1096    1.00 times
+  extract, s                   2.281         2.340    0.97x the speed
+  extract peak, MiB              433           426    0.98 times
+  create rounds, 0.3.0, s    137.73  138.84  132.42
+  create rounds, new, s      138.16  134.10  134.17
+  extract rounds, 0.3.0, s   2.36  2.28  2.27
+  extract rounds, new, s     2.32  2.34  2.41

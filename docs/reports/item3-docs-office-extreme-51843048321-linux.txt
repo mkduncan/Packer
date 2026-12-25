@@ -1,0 +1,22 @@
+docs-office at Extreme against 0.3.0 (D-0094)
+=============================================
+
+Generated from the compare-linux.json artifact of bench.yml: the released 0.3.0 program
+and the new one in turn on the same ubuntu-24.04 machine, 4 threads. Times are medians,
+peaks the highest of all rounds. More than 1.00x the speed is faster than 0.3.0.
+
+Threshold: creation at least 0.95x the speed. Met.
+
+Run 51843048321, commit 0dd07eb, 3 rounds, AMD EPYC 7763 64-Core Processor
+
+                               0.3.0           new    
+docs-office Extreme, files equal after extraction
+  archive, bytes          13,571,052    11,274,285    -16.924%
+  create, s                  308.326       265.948    1.16x the speed
+  create peak, MiB               561           485    0.86 times
+  extract, s                  98.972        66.998    1.48x the speed
+  extract peak, MiB              313           385    1.23 times
+  create rounds, 0.3.0, s    312.24  308.33  305.80
+  create rounds, new, s      266.55  265.72  265.95
+  extract rounds, 0.3.0, s   98.97  98.78  99.26
+  extract rounds, new, s     67.27  67.00  66.76
