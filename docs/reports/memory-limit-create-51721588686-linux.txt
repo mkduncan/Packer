@@ -1,0 +1,12 @@
+== silesia: 12 files, 211,938,580 bytes
+   round 1 of 3
+   round 2 of 3
+   round 3 of 3
+   packer-baseline Maximum                               44,786,041  21.13%  c  179.26s  x   1.51s  bit-exact
+   packer          Maximum                               44,785,396  21.13%  c  195.21s  x   1.94s  bit-exact
+
+#### Interleaved speed ratios (baseline / current, median wall time; >1.0x = faster)
+
+| Corpus | Profile | Baseline bytes | Current bytes | Size delta | Identical | Create speedup | Extract speedup | Bit-exact |
+|---|---|---:|---:|---:|---|---:|---:|---|
+| silesia | Maximum | 44,786,041 | 44,785,396 | -0.001% | NO | 0.92x | 0.78x | yes |

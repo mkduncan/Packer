@@ -1247,14 +1247,19 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     // Runs trials, `concurrency` at a time; once a deadline passes no new
     // ones start (stage 4 and 5 are low-priority experiments).
     auto run = [&](std::vector<std::size_t> todo, auto&& fn) {
-        const std::size_t max_conc = std::max<std::uint32_t>(1u, cfg.concurrency);
-        const std::uint64_t fixed = raw.size() + sample.size();
-        const std::uint64_t avail = effective_mem > fixed ? effective_mem - fixed : 0;
-        auto need_sample = [&](std::size_t idx) -> std::uint64_t {
-            const Trial& tr = trials[idx];
-            return std::max<std::uint64_t>(sample.size() * 2,
-                                           tr.method->block->encode_memory(tr.params, sample.size()));
-        };
+        std::size_t conc = std::max<std::uint32_t>(1u, cfg.concurrency);
+        if (effective_mem && conc > 1 && !todo.empty()) {
+            std::uint64_t worst = sample.size() * 2;
+            for (const std::size_t idx : todo) {
+                const Trial& tr = trials[idx];
+                worst = std::max(worst, tr.method->block->encode_memory(tr.params, sample.size()));
+            }
+            const std::uint64_t fixed = raw.size() + sample.size();
+            const std::uint64_t avail = effective_mem > fixed ? effective_mem - fixed : 0;
+            const std::size_t fit = static_cast<std::size_t>(
+                std::max<std::uint64_t>(1, avail / std::max<std::uint64_t>(1, worst)));
+            conc = std::min(conc, fit);
+        }
         for (std::size_t i = 0; i < todo.size();) {
             if (stop.stop_requested())
                 return;
@@ -1264,15 +1269,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                         (trials[todo[i]].r.note.empty() ? "" : "; ") + std::string("not sampled: deadline");
                 return;
             }
-            std::size_t n = 1;
-            std::uint64_t batch_mem = need_sample(todo[i]);
-            while (n < max_conc && i + n < todo.size()) {
-                const std::uint64_t extra = need_sample(todo[i + n]);
-                if (effective_mem != 0 && batch_mem + extra > avail)
-                    break;
-                batch_mem += extra;
-                ++n;
-            }
+            const std::size_t n = std::min(conc, todo.size() - i);
             if (n == 1) {
                 fn(trials[todo[i]]);
             } else {
@@ -1546,15 +1543,21 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     for (const std::size_t i : contenders)
         if (!trials[i].full)
             need_full.push_back(i);
-    const std::size_t max_full_par =
+    std::size_t full_par =
         std::min<std::size_t>(std::max(1u, threads), std::max<std::size_t>(1, need_full.size()));
     const MethodInfo& store_info = reg.find("store")->info;
     const BlockMethod* store_method = reg.block_method(0);
-    auto need_full_mem = [&](std::size_t idx) -> std::uint64_t {
-        const Trial& tr = trials[idx];
-        return std::max<std::uint64_t>(raw.size() * 2,
-                                       tr.method->block->encode_memory(tr.params, raw.size()));
-    };
+    if (effective_mem && full_par > 1) {
+        std::uint64_t worst = raw.size() * 2;
+        for (const std::size_t idx : need_full) {
+            const Trial& tr = trials[idx];
+            worst = std::max(worst, tr.method->block->encode_memory(tr.params, raw.size()));
+        }
+        const std::uint64_t avail = effective_mem > raw.size() ? effective_mem - raw.size() : 0;
+        const std::size_t fit =
+            static_cast<std::size_t>(std::max<std::uint64_t>(1, avail / std::max<std::uint64_t>(1, worst)));
+        full_par = std::min(full_par, fit);
+    }
     const unsigned sub_threads = (!cfg.deterministic && need_full.size() == 1) ? std::max(1u, threads) : 1u;
     auto full_ctx_for = [&](const Trial& t) -> BlockContext {
         BlockContext bc = ctx_for(t);
@@ -1574,21 +1577,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     for (std::size_t pos = 0; pos < need_full.size();) {
         if (stop.stop_requested())
             return make_error(ErrorCode::cancelled, "cancelled");
-        std::uint64_t held_outputs = 0;
-        for (const auto& tr : trials)
-            if (tr.full)
-                held_outputs += tr.full->payload.size();
-        const std::uint64_t fixed = raw.size() + held_outputs;
-        const std::uint64_t avail = effective_mem > fixed ? effective_mem - fixed : 0;
-        std::size_t batch = 1;
-        std::uint64_t batch_mem = need_full_mem(need_full[pos]);
-        while (batch < max_full_par && pos + batch < need_full.size()) {
-            const std::uint64_t extra = need_full_mem(need_full[pos + batch]);
-            if (effective_mem != 0 && batch_mem + extra > avail)
-                break;
-            batch_mem += extra;
-            ++batch;
-        }
+        const std::size_t batch = std::min(full_par, need_full.size() - pos);
         std::vector<Result<EncodedBlock>> encoded;
         encoded.reserve(batch);
         if (batch == 1) {

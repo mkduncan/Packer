@@ -531,8 +531,8 @@ TEST(MemoryFit, BrotliH10EstimateBoundsSmallAndLargeBlocks) {
     }
 }
 
-TEST(MemoryFit, CappedLoneBlockDeterminismAcrossThreadCounts) {
-    TempDir tmp("memfit-lone-block-det");
+TEST(MemoryFit, CappedArchivesAreTheSameForEveryThreadCount) {
+    TempDir tmp("memfit-capped-det");
     const stdfs::path in_dir = tmp / "in";
     const stdfs::path cfg_dir = tmp / "cfg";
     write_all(in_dir / "prose.txt", make_compressible(1u << 20));
@@ -545,7 +545,6 @@ TEST(MemoryFit, CappedLoneBlockDeterminismAcrossThreadCounts) {
         b = static_cast<std::uint8_t>(rng & 0xFFu);
     }
     write_all(in_dir / "data.bin", bin_data);
-    const auto alone_before = packer::engine::testing::blocks_run_alone();
     for (const std::string_view profile : {"Balanced", "Maximum"}) {
         const stdfs::path arc1 = tmp.path() / std::format("{}-1t.pkra", profile);
         const stdfs::path arc4 = tmp.path() / std::format("{}-4t.pkra", profile);
@@ -563,14 +562,6 @@ TEST(MemoryFit, CappedLoneBlockDeterminismAcrossThreadCounts) {
         const CliResult v4 = run_cli({"verify", arc4.string(), "--quiet"});
         EXPECT_EQ(v4.code, 0) << profile << " verify: " << v4.out << v4.err;
     }
-    const auto alone_capped = packer::engine::testing::blocks_run_alone();
-    EXPECT_GE(alone_capped - alone_before, 4u); // At least one in each of the four runs
-
-    const CliResult uncapped =
-        run_cli({"create", (tmp / "uncapped.pkra").string(), in_dir.string(), "--profile", "Maximum",
-                 "--config-dir", cfg_dir.string(), "--threads", "4", "--quiet"});
-    ASSERT_EQ(uncapped.code, 0) << uncapped.out << uncapped.err;
-    EXPECT_EQ(packer::engine::testing::blocks_run_alone(), alone_capped);
 }
 
 } // namespace

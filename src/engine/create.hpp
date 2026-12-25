@@ -115,10 +115,6 @@ namespace testing {
 using AfterChunkReadHook = std::function<void(const std::filesystem::path& path, std::uint64_t offset,
                                               std::size_t got, int attempt)>;
 void set_after_chunk_read_hook(AfterChunkReadHook hook); // an empty hook removes it
-
-// How many blocks this process has encoded alone, with every thread and the
-// whole budget, because a memory limit leaves no room for two.
-std::uint64_t blocks_run_alone();
 } // namespace testing
 
 } // namespace packer::engine

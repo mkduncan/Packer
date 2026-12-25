@@ -177,7 +177,7 @@ On 2026-12-08 (17:14 EST), the owner lifted the no-Actions rule for `mkduncan/Pa
 | `chore/item7-0.3.0-prep` | `5e066db` | PR #55 (merged, `d35ae29`) | Deleted on merge (2026-12-24) |
 | `exp/empty-stream-references-proof` | `9a522441418b93d747ba5db1e430a699c2caf1dd` | PR #59 (closed unmerged) | Closed unmerged and deleted (2026-12-24); commits retained at `refs/pull/59/head` |
 | `exp/overwrite-own-archive-proof` | PR #61 | PR #61 (closed unmerged) | Closed unmerged and deleted (2026-12-25); commits retained at `refs/pull/61/head` |
-| `feat/item12-salvage`, `perf/item11-container-speed`, `perf/item9-extract-memory`, `feat/pdf-office-media` | contained in PR #60 | PR #60 | Deleted when PR #60 merged |
+| `feat/item12-salvage`, `perf/item11-container-speed`, `perf/item9-extract-memory`, `feat/pdf-office-media` | contained in PR #60 | PR #60 | Deleted when PR #60 merged; the code of `item11` was taken out again because it was slower (run `51721588686`) |
 | `feat/item13-container-reach` | not merged | none | Deleted unmerged (2026-12-25): replaced by the repacking of pictures and sound in PDF and old Office files (PR #60) |
 | `feat/item15-recovery` (recovery records), `feat/item15-wav-takx`, `feat/item15-wav-takx-capi` (WAV through TAKX) | not merged | none | Deleted unmerged (2026-12-24): unfinished prototypes; new archive features come after `salvage` |
 | `feat/item7-creation-speed`, `feat/item9-file-ordering` | not merged | none | Deleted unmerged (2026-12-24): first prototypes, replaced by PR #44 and PR #52 |
@@ -545,3 +545,5 @@ On 2026-12-08 (17:14 EST), the owner lifted the no-Actions rule for `mkduncan/Pa
 | 2026-12-25 03:30-03:44 UTC | `d35ae29` | `release.yml` dry run | GH-hosted | `14m` wall | **4/4 PASS** (nothing published) | Sizes run `51652279245` passed too | https://github.com/mkduncan/Packer/actions/runs/51717357999 |
 | 2026-12-25 03:45-04:04 UTC | `v0.3.0` | `release.yml` | GH-hosted | `19m` wall | **5/5 PASS**, published `04:04:14Z` | All 7 files match `SHA256SUMS.txt` and GitHub's digests | https://github.com/mkduncan/Packer/actions/runs/51719317307 |
 | 2026-12-24 23:23 UTC | PR #61 (never merged) | The two overwrite tests with the fix reverted | GH-hosted | - | **FAIL as intended:** exactly 2 of 806 tests | `Engine.NeverOverwritesTheArchiveItExtracts` and its `Salvage` twin | https://github.com/mkduncan/Packer/actions/runs/51685737662 |
+| 2026-12-25 04:07 UTC | `eae21b2` | `bench.yml` compare with `0.3.0`, `silesia` Maximum, 1,024 MiB, 3 rounds | `ubuntu-24.04` | - | Creation 0.92x, extraction 0.78x, size -0.001% | Memory-limit change of PR #60 removed | https://github.com/mkduncan/Packer/actions/runs/51721588686 |
+| 2026-12-25 04:07 UTC | `eae21b2` | `bench.yml` compare with `0.3.0`, 7 corpora, Balanced, 5 rounds | `ubuntu-24.04` | - | All archives identical; creation 0.98-1.01x, extraction 0.99-1.02x | PR #60 | https://github.com/mkduncan/Packer/actions/runs/51721597892 |

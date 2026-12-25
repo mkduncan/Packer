@@ -7,8 +7,7 @@ the archive format is versioned independently (docs/format/).
 
 **What you get:**
 - **`packer salvage` rescues what is left of a damaged archive.** Every file whose data is intact is extracted under its name, with its times and attributes, and every lost file is named with its missing blocks. Damaged copies of the index are combined, and blocks are found again after bytes were inserted or cut out. When no file list can be read, the intact blocks are written as they are. The source archive is never changed. Exit code `1` means that something was lost.
-- **Extracting many small files needs less memory:** at most 64 decoded files or 4 MiB wait to be written, instead of 512 files or 32 MiB. `0.3.0` needed more memory than `0.2.5` here.
-- **Creating archives with a memory limit is faster:** when only one block fits into the budget, it gets every thread, and methods that fit side by side are tried side by side. Without a limit nothing changes.
+- **Extracting many small files to a slow disk needs less memory:** at most 64 decoded files or 4 MiB wait to be written, instead of 512 files or 32 MiB. Where the disk keeps up, little changes: on `sources` at Balanced the peak is 103 MiB instead of the 105 MiB of `0.3.0` (run `51721597892`), so it still needs more than `0.2.5`.
 - **Pictures and sound inside PDF and old Office files (`.doc`, `.xls`, `.ppt`) are repacked,** as they already were in newer Office files and ZIP archives. On `docs-office` (scanned PDFs and Office files, 18 MB) the archive is 15.7% smaller than with `0.2.5` at Balanced and 18.3% smaller at Maximum. The price is time: extraction takes 0.41 s instead of 0.05 s at Balanced and 1.04 s instead of 0.18 s at Maximum, and creation at Maximum takes 1.6 times as long. At Balanced, creation is still 5 times as fast as `0.2.5` (`ed95c1a`, run `51717647638`).
 
 ### Fixed
