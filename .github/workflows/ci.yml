@@ -1076,11 +1076,11 @@ jobs:
             cmake --preset macos-release -DPACKER_BUILD_GUI=OFF \
               -DPACKER_PREBUILT_DEPS_DIR="$prebuilt" \
               -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-            cmake --build --preset macos-release
+            cmake --build --preset macos-release -- -k 0  # list every error, not the first one
           else
             cmake --preset macos-release -DPACKER_BUILD_GUI=OFF \
               -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-            cmake --build --preset macos-release
+            cmake --build --preset macos-release -- -k 0  # list every error, not the first one
             python3 scripts/thirdparty-cache.py export --build-dir build/macos-release --out "$prebuilt"
           fi
           ctest --preset macos-release-full

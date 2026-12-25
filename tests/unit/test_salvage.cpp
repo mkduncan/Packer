@@ -629,10 +629,11 @@ TEST(Salvage, RestoresTimesAndHardLinksLikeExtract) {
     ASSERT_TRUE(r) << r.error().message;
     EXPECT_TRUE(r->fully_intact()) << (r->warnings.empty() ? "" : r->warnings.front());
     EXPECT_EQ(r->restored_files.size(), 3u);
-    for (const char* p : {"in/a.txt", "in/sub/b.txt", "in/sub"})
-        EXPECT_LT(std::chrono::abs(stdfs::last_write_time(t.path() / "out" / p) - past),
-                  std::chrono::seconds(2))
-            << p;
+    for (const char* p : {"in/a.txt", "in/sub/b.txt", "in/sub"}) {
+        // As a number: gtest cannot print the 128-bit duration that macOS uses here.
+        const auto off = std::chrono::abs(stdfs::last_write_time(t.path() / "out" / p) - past);
+        EXPECT_LT(std::chrono::duration<double>(off).count(), 2.0) << p;
+    }
     EXPECT_TRUE(stdfs::equivalent(t.path() / "out/in/a.txt", t.path() / "out/in/z_link.txt"));
 
     // By default a hard link becomes a copy, and the report says so.
