@@ -460,15 +460,13 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
             const std::uint64_t wide = std::min(raw, kWideGuardSample);
             bool wide_ok = true;
             std::uint64_t wide_stored = stored;
-            if (as_is.size() > kGuardSample) {
-                auto wo_res = estimate({ByteSpan(as_is)}, own, wide);
-                if (!wo_res) {
-                    if (wo_res.error().code != ErrorCode::out_of_memory)
-                        return std::unexpected(wo_res.error());
-                    wide_ok = false;
-                } else {
-                    wide_stored = *wo_res + kStored;
-                }
+            auto wo_res = estimate({ByteSpan(as_is)}, own, wide);
+            if (!wo_res) {
+                if (wo_res.error().code != ErrorCode::out_of_memory)
+                    return std::unexpected(wo_res.error());
+                wide_ok = false;
+            } else {
+                wide_stored = *wo_res + kStored;
             }
             std::uint64_t wide_parts = base_parts;
             if (wide_ok) {
@@ -506,7 +504,8 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
 // Bytes the profile's chunk deduplication and block selection give
 // `pieces`, concatenated as a solid block holds them: the chunk
 // descriptors of their repeats, and the payload of the rest, measured on
-// guard_sample and scaled to its size.
+// guard_sample and scaled to its size. Above kGuardSample, methods slower than
+// 2 MB/s are left out: they take longer than the decision is worth (D-0094).
 Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, const BlockHint& hint,
                                            std::uint64_t sample_cap) const {
     const DedupSettings d = dedup_settings(profile_);
@@ -526,7 +525,15 @@ Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, 
     } catch (const std::bad_alloc&) {
         return make_error(ErrorCode::out_of_memory, "transform guard sample: out of memory");
     }
-    PACKER_TRY_ASSIGN(OptimizedBlock b, optimize_block(sample, hint, *guard_, stop_));
+    OptimizerConfig cfg = *guard_;
+    if (sample_cap > kGuardSample) {
+        std::erase_if(cfg.candidates, [](const OptimizerConfig::Candidate& c) {
+            return modeled_speed(c.method->info.key, c.params).encode_mbps < 2.0;
+        });
+        if (cfg.candidates.empty())
+            cfg.candidates = guard_->candidates;
+    }
+    PACKER_TRY_ASSIGN(OptimizedBlock b, optimize_block(sample, hint, cfg, stop_));
     if (skipped_) {
         for (auto& s : b.skipped_candidates) {
             if (s.kind == "candidate" || s.kind == "codec")

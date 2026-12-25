@@ -479,10 +479,26 @@ directions. Two rules bound that cost; they apply to these files only:
   repeat of an earlier block of the same stream is stored again instead of
   referenced, so the stream never returns to a block it has left.
 
-Extraction uses this: a file rebuilt from more than 16 MiB and more than four
-times its own size is read one block at a time. Its blocks are not decoded
-ahead, unless their codec is slow (`bsc`, `ppmd`, `zpaq`, `kanzi`, `bzip2`),
-and each is released after its last use.
+Three more rules keep the memory of both directions low:
+
+- **Decoders stay small.** In such a block a method may use a dictionary of at
+  most the block limit (16 MiB) and need at most four times that much to be
+  decoded, which excludes `bsc`. A profile with a single codec, or a format rule
+  that names one, is not limited.
+- **Extraction reads one block at a time.** This applies to every file rebuilt
+  from more than 16 MiB and more than four times its own size. Its blocks are not
+  decoded ahead, unless their codec is slow (`bsc`, `ppmd`, `zpaq`, `kanzi`,
+  `bzip2`), and each is released after its last use. These files are extracted
+  after all others, so nothing decoded ahead for another file is in memory
+  beside them.
+- **Documents with pictures are rebuilt ahead on one thread.** A picture takes
+  ten times its size and more while it is rebuilt. Other files are rebuilt ahead
+  on all threads.
+
+The guard above measures documents a second time on up to 8 MiB when the first
+sample speaks against splitting them narrowly. This second measurement leaves
+out methods modeled below 2 MB/s (Brotli 11, Zopfli, `zpaq`, and `kanzi` from
+level 8).
 
 ### Recursive decomposition (D-0033)
 
