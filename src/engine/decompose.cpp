@@ -25,9 +25,10 @@ analysis::Classification classify_part(const Bytes& part) {
 // Bytes of an item's parts the guard measures per solid lane (D-0061).
 constexpr std::uint64_t kGuardSample = 1u << 20;
 
-// `pieces` concatenated when they total at most kGuardSample bytes, else
-// four windows of a quarter of it spread evenly over them.
-Bytes guard_sample(const std::vector<ByteSpan>& pieces, std::uint64_t total) {
+// `pieces` concatenated when they total at most `cap` bytes, else
+// four windows of a quarter of `cap` spread evenly over them.
+Bytes guard_sample(const std::vector<ByteSpan>& pieces, std::uint64_t total,
+                   std::uint64_t cap = kGuardSample) {
     Bytes out;
     auto copy = [&](std::uint64_t at, std::uint64_t n) {
         for (const ByteSpan p : pieces) {
@@ -44,11 +45,11 @@ Bytes guard_sample(const std::vector<ByteSpan>& pieces, std::uint64_t total) {
             at = 0;
         }
     };
-    if (total <= kGuardSample) {
+    if (total <= cap) {
         copy(0, total);
         return out;
     }
-    constexpr std::uint64_t w = kGuardSample / 4;
+    const std::uint64_t w = cap / 4;
     for (std::uint64_t k = 0; k < 4; ++k)
         copy(k * (total - w) / 3, w);
     return out;
@@ -399,8 +400,9 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
         }
         return std::unexpected(orig_res.error());
     }
+    const std::uint64_t base_parts = parts;
     const std::uint64_t original = *orig_res;
-    const std::uint64_t stored = original + kStored;
+    std::uint64_t stored = original + kStored;
     if (parts + raw < stored) {
         parts += raw;
     } else {
@@ -428,6 +430,46 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
             }
             parts += *e_res;
         }
+        // The inflated streams of a PDF or old Office file repeat each other, and
+        // four windows of 256 KiB lie too far apart to show it. A narrow rejection
+        // of one is measured again on 8 MiB. Other files keep the small sample: on
+        // large archives of programs the wide one costs more time than it saves space.
+        constexpr std::uint64_t kWideGuardSample = std::uint64_t{8} << 20;
+        const bool wide_mem_ok =
+            guard_->codec_memory_budget == 0 || guard_->codec_memory_budget >= kWideGuardSample * 4;
+        const bool document = c.base_format == "pdf" || c.base_format == "ole";
+        if (document && wide_mem_ok && parts >= stored && parts < stored * 2 && raw > 4 * kGuardSample) {
+            const std::uint64_t wide = std::min(raw, kWideGuardSample);
+            bool wide_ok = true;
+            std::uint64_t wide_stored = stored;
+            if (as_is.size() > kGuardSample) {
+                auto wo_res = estimate({ByteSpan(as_is)}, own, wide);
+                if (!wo_res) {
+                    if (wo_res.error().code != ErrorCode::out_of_memory)
+                        return std::unexpected(wo_res.error());
+                    wide_ok = false;
+                } else {
+                    wide_stored = *wo_res + kStored;
+                }
+            }
+            std::uint64_t wide_parts = base_parts;
+            if (wide_ok) {
+                for (const auto& [key, lane] : lanes) {
+                    auto e_res = estimate(lane.second, lane.first, wide);
+                    if (!e_res) {
+                        if (e_res.error().code != ErrorCode::out_of_memory)
+                            return std::unexpected(e_res.error());
+                        wide_ok = false;
+                        break;
+                    }
+                    wide_parts += *e_res;
+                }
+            }
+            if (wide_ok) {
+                stored = wide_stored;
+                parts = wide_parts;
+            }
+        }
     }
     if (parts < stored)
         return rec.replay(root);
@@ -447,7 +489,8 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
 // `pieces`, concatenated as a solid block holds them: the chunk
 // descriptors of their repeats, and the payload of the rest, measured on
 // guard_sample and scaled to its size.
-Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, const BlockHint& hint) const {
+Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, const BlockHint& hint,
+                                           std::uint64_t sample_cap) const {
     const DedupSettings d = dedup_settings(profile_);
     std::uint64_t runs = 0;
     const std::vector<ByteSpan> kept = d.chunked() ? deduplicated(pieces, d, runs) : pieces;
@@ -461,7 +504,7 @@ Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, 
     if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::transform_guard, name_, total))
         return make_error(ErrorCode::out_of_memory, "transform guard sample: out of memory");
     try {
-        sample = guard_sample(kept, total);
+        sample = guard_sample(kept, total, sample_cap);
     } catch (const std::bad_alloc&) {
         return make_error(ErrorCode::out_of_memory, "transform guard sample: out of memory");
     }

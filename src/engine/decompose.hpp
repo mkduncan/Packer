@@ -109,7 +109,8 @@ private:
     Result<std::optional<std::uint64_t>> recorded(const Bytes& data, const analysis::Classification& c,
                                                   const Digest256* digest, const std::string& part,
                                                   const Hint& hint, const Bytes& as_is);
-    Result<std::uint64_t> estimate(const std::vector<ByteSpan>& pieces, const BlockHint& hint) const;
+    Result<std::uint64_t> estimate(const std::vector<ByteSpan>& pieces, const BlockHint& hint,
+                                   std::uint64_t sample_cap = 1u << 20) const;
     Result<std::uint64_t> place(const Bytes& data, const analysis::Classification& c, const Digest256* digest,
                                 std::uint32_t depth, const std::string& part, const Hint& hint);
     std::vector<const StreamTransform*> candidates(const Bytes& data, const analysis::Classification& c,
