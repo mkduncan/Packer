@@ -153,10 +153,6 @@ std::vector<std::size_t> order_lane_entries(std::span<const std::string> paths,
     return order;
 }
 
-bool orders_parallel_trees(const config::Profile& p) noexcept {
-    return !p.solid.enabled || p.solid.block_mib < 64;
-}
-
 namespace {
 
 std::atomic<bool> g_after_chunk_read_enabled{false};
@@ -1655,7 +1651,7 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
             }
             ingest_indices.push_back(i);
         }
-        if (ingest_indices.size() >= 2 && orders_parallel_trees(o.profile)) {
+        if (ingest_indices.size() >= 2) {
             std::vector<std::string> file_paths;
             std::vector<std::uint64_t> file_sizes;
             file_paths.reserve(ingest_indices.size());

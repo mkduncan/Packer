@@ -109,11 +109,6 @@ std::vector<std::size_t> order_lane_entries(std::span<const std::string> paths,
                                             std::span<const std::uint64_t> sizes,
                                             std::uint64_t solid_block_bytes = 0);
 
-// Whether files of parallel trees are placed next to each other. Solid blocks
-// of 64 MiB and more (Maximum, Extreme) keep the directory order: their long
-// windows and delta coding already reach most of the other tree.
-bool orders_parallel_trees(const config::Profile& p) noexcept;
-
 namespace testing {
 // Test-only hook invoked right after reading each chunk in read_stream_into(),
 // before the mid-read stamp check and before buffering bytes into Builder.

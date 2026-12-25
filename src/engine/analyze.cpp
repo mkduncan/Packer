@@ -528,7 +528,7 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
                 file_sizes.push_back(inputs[i].size);
             }
         }
-        if (file_idxs.size() >= 2 && orders_parallel_trees(p)) {
+        if (file_idxs.size() >= 2) {
             const std::uint64_t solid_bytes =
                 p.solid.enabled ? static_cast<std::uint64_t>(p.solid.block_mib) * (1024ull * 1024ull) : 0ull;
             const auto perm = order_lane_entries(file_paths, file_sizes, solid_bytes);
