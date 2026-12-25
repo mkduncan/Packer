@@ -1,0 +1,14 @@
+== two-releases-large: 27698 files, 255,505,254 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Maximum                               23,917,850   9.36%  c  251.02s  x   3.16s  bit-exact
+   packer          Maximum                               27,872,453  10.91%  c  284.31s  x   5.24s  bit-exact
+
+#### Interleaved speed ratios (baseline / current, median wall time; >1.0x = faster)
+
+| Corpus | Profile | Baseline bytes | Current bytes | Size delta | Identical | Create speedup | Extract speedup | Bit-exact |
+|---|---|---:|---:|---:|---|---:|---:|---|
+| two-releases-large | Maximum | 23,917,850 | 27,872,453 | +16.534% | NO | 0.88x | 0.60x | yes |

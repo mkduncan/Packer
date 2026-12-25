@@ -31,7 +31,9 @@ parallel trees, for example two releases of one project side by side, and is
 larger than two solid blocks. Then files with the same path below their tree
 are placed next to each other, so both versions fall into one solid block
 (`src/engine/create.cpp`, D-0093). Two solid blocks are 64 MiB in Balanced and
-128 MiB in Maximum; smaller lanes are not reordered.
+128 MiB in Maximum; smaller lanes are not reordered. On two releases of Go
+(244 MiB) at Maximum the ordered archive is 14.2% smaller than the unordered one
+([report](reports/item2-file-order-maximum-51812391903-linux.txt)).
 
 A pattern is a case-insensitive file-name glob (`*.log`); `path:<glob>`
 (the path in the archive); `dir:<glob>` (a directory's name: the

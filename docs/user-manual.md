@@ -51,12 +51,16 @@ notarization certificate is configured; see `docs/release.md` and
 for example in PowerShell:
 `Get-FileHash packer-0.3.0-windows-x64.zip -Algorithm SHA256`
 (or `sha256sum packer-0.3.0-linux-x64.tar.gz` / `sha256sum -c SHA256SUMS.txt` on
-Linux), and compare it with the `.sha256` file or `SHA256SUMS.txt` published
-next to the release archive.
+Linux, `shasum -a 256 -c --ignore-missing SHA256SUMS.txt` on macOS), and compare
+it with the `.sha256` file or `SHA256SUMS.txt` published next to the release
+archive. macOS refuses to start a program that was downloaded with a browser and
+is not notarized: after unpacking, run
+`xattr -dr com.apple.quarantine <folder>` in Terminal once.
 
-Requirements: Windows 10 or 11, 64-bit (x64, Tier 1 verified), or Linux x86-64
+Requirements: Windows 10 or 11, 64-bit (x64, Tier 1 verified), Linux x86-64
 (Tier 2, built and tested in CI on Ubuntu 24.04; `.tar.gz` bundles contain
-`packer` and, in the GUI bundle, `packer-gui`). Packer uses every logical
+`packer` and, in the GUI bundle, `packer-gui`), or macOS 14 or later on Apple
+Silicon (Tier 3, `packer` only). Packer uses every logical
 processor by default and as much memory as its profile allows.
 
 **Where settings live.** With `portable.txt` beside the executables,
