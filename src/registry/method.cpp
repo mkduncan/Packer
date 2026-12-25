@@ -80,6 +80,20 @@ std::optional<std::size_t> param_index(const MethodInfo& info, std::string_view 
     return std::nullopt;
 }
 
+Result<Bytes> StreamTransform::inverse_from(PartSource& parts, ByteSpan params, std::uint64_t expected_size,
+                                            const TransformContext& ctx) const {
+    std::vector<PartView> views;
+    std::vector<ByteSpan> spans;
+    views.reserve(parts.count());
+    spans.reserve(parts.count());
+    for (std::size_t i = 0; i < parts.count(); ++i) {
+        PACKER_TRY_ASSIGN(PartView v, parts.read(i, 0, parts.size(i)));
+        views.push_back(std::move(v));
+        spans.push_back(views.back().bytes);
+    }
+    return inverse(spans, params, expected_size, ctx);
+}
+
 std::uint64_t BlockMethod::decode_memory(const ParamValues&, std::uint64_t raw_size) const {
     return raw_size;
 }

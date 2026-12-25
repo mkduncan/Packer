@@ -1227,6 +1227,111 @@ Result<Bytes> ArchiveReader::stream_bytes(std::uint64_t id, const std::stop_toke
     return rebuild(id, stop);
 }
 
+// The inputs of a derived stream. A stored input is read range by range from
+// the decoded blocks, without a copy where a range lies in one of them, so
+// its whole size is never needed on top of theirs. A derived input is rebuilt
+// at its first use and kept. Reads that move forward resume where the last one
+// ended; nothing is stored per chunk, because an index may repeat a range often.
+class ArchiveReader::InputParts final : public PartSource {
+public:
+    InputParts(ArchiveReader& reader, const std::vector<std::uint64_t>& inputs, const std::stop_token& stop)
+        : reader_(reader), stop_(stop) {
+        parts_.reserve(inputs.size());
+        for (const auto in : inputs)
+            parts_.push_back({in, {}, {}});
+    }
+
+    std::size_t count() const override { return parts_.size(); }
+    std::uint64_t size(std::size_t part) const override { return desc(parts_[part].id).size; }
+
+    Result<PartView> read(std::size_t part, std::uint64_t offset, std::uint64_t length) override {
+        Part& p = parts_[part];
+        if (length == 0)
+            return PartView{};
+        if (desc(p.id).kind == StreamKind::derived) {
+            if (!p.rebuilt) {
+                PACKER_TRY_ASSIGN(Bytes b, reader_.rebuild(p.id, stop_));
+                p.rebuilt = std::make_shared<const Bytes>(std::move(b));
+            }
+            return PartView{ByteSpan(*p.rebuilt)
+                                .subspan(static_cast<std::size_t>(offset), static_cast<std::size_t>(length)),
+                            p.rebuilt};
+        }
+        const auto& ranges = desc(p.id).chunks;
+        Cursor& cur = p.cursor;
+        if (offset < cur.at)
+            cur = {};
+        PartView out;
+        for (std::uint64_t done = 0; done < length;) {
+            if (stop_.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
+            if (cur.range >= ranges.size())
+                return make_error(ErrorCode::corrupt, "stream ends before its recorded size");
+            if (cur.chunk >= ranges[cur.range].count) {
+                ++cur.range;
+                cur.chunk = 0;
+                continue;
+            }
+            const std::uint64_t id = ranges[cur.range].first + cur.chunk;
+            const ChunkDesc& ch = reader_.index_.chunks[static_cast<std::size_t>(id)];
+            if (offset + done >= cur.at + ch.length) {
+                cur.at += ch.length;
+                ++cur.chunk;
+                continue;
+            }
+            PACKER_TRY_ASSIGN(auto blk, reader_.block(ch.block, stop_));
+            const ByteSpan whole = ByteSpan(*blk).subspan(static_cast<std::size_t>(ch.offset),
+                                                          static_cast<std::size_t>(ch.length));
+            if (!checked_.contains(id)) {
+                if (Blake3::hash(whole) != ch.digest)
+                    return make_error(ErrorCode::verification_failed,
+                                      "chunk " + std::to_string(id) + " digest mismatch");
+                checked_.insert(id);
+            }
+            const std::uint64_t from = offset + done - cur.at;
+            const std::uint64_t n = std::min(ch.length - from, length - done);
+            const ByteSpan piece = whole.subspan(static_cast<std::size_t>(from), static_cast<std::size_t>(n));
+            if (done == 0) {
+                out.bytes = piece;
+                out.owner = std::move(blk);
+            } else if (out.owner == blk && out.bytes.data() + out.bytes.size() == piece.data()) {
+                out.bytes = {out.bytes.data(), out.bytes.size() + piece.size()};
+            } else {
+                if (out.owner) {
+                    out.copy.reserve(static_cast<std::size_t>(length));
+                    out.copy.assign(out.bytes.begin(), out.bytes.end());
+                    out.owner.reset();
+                }
+                out.copy.insert(out.copy.end(), piece.begin(), piece.end());
+                out.bytes = out.copy;
+            }
+            done += n;
+        }
+        return out;
+    }
+
+private:
+    struct Cursor {
+        std::size_t range = 0;
+        std::uint64_t chunk = 0; // within the range
+        std::uint64_t at = 0;    // where that chunk begins in the stream
+    };
+    struct Part {
+        std::uint64_t id = 0;
+        Cursor cursor{};
+        std::shared_ptr<const Bytes> rebuilt{};
+    };
+
+    const StreamDesc& desc(std::uint64_t id) const {
+        return reader_.index_.streams[static_cast<std::size_t>(id)];
+    }
+
+    ArchiveReader& reader_;
+    const std::stop_token& stop_;
+    std::vector<Part> parts_;
+    std::unordered_set<std::uint64_t> checked_;
+};
+
 Result<Bytes> ArchiveReader::rebuild(std::uint64_t id, const std::stop_token& stop) {
     if (stop.stop_requested())
         return make_error(ErrorCode::cancelled, "cancelled");
@@ -1259,22 +1364,18 @@ Result<Bytes> ArchiveReader::rebuild(std::uint64_t id, const std::stop_token& st
                                    ? " (" + std::string(e->unavailable_reason) + ")"
                                    : std::string()));
     }
-    std::vector<Bytes> parts;
-    parts.reserve(s.inputs.size());
     std::uint64_t total = 0;
     for (auto in : s.inputs) {
         const auto t = checked_add(total, index_.streams[static_cast<std::size_t>(in)].size);
         if (!t || *t > limits_.max_whole_stream)
             return make_error(ErrorCode::limit_exceeded, "transform inputs exceed the in-memory limit");
         total = *t;
-        PACKER_TRY_ASSIGN(Bytes b, rebuild(in, stop));
-        parts.push_back(std::move(b));
     }
-    std::vector<ByteSpan> spans(parts.begin(), parts.end());
+    InputParts parts(*this, s.inputs, stop);
     TransformContext ctx;
     ctx.stop = stop;
     ctx.method_version = s.method.version;
-    PACKER_TRY_ASSIGN(out, tf->inverse(spans, s.params, s.size, ctx));
+    PACKER_TRY_ASSIGN(out, tf->inverse_from(parts, s.params, s.size, ctx));
     if (out.size() != s.size)
         return make_error(ErrorCode::verification_failed,
                           "stream " + std::to_string(id) +

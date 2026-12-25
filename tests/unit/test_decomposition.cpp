@@ -1318,6 +1318,44 @@ TEST(Decomposition, PicturesAndSoundInPdfAndOleFilesAreSplitAndRoundTrip) {
     }
 }
 
+// PDF files hold page images and masks that inflate to dozens of times their
+// size. Those streams stay compressed above a ratio that depends on the
+// profile; other files are inflated whatever the ratio.
+TEST(Decomposition, StreamsThatInflateALotStayCompressedInDocuments) {
+    std::mt19937 g(5);
+    Bytes mask(400000, 0);
+    for (std::size_t i = 0; i < mask.size(); i += 68)
+        mask[i] = static_cast<std::uint8_t>(g());
+    const Bytes z = zlib_stream(mask);
+    ASSERT_GE(mask.size(), z.size() * 24);
+    ASSERT_LT(mask.size(), z.size() * 32);
+    std::string page;
+    for (int i = 0; i < 900; ++i)
+        page += std::format("{} {} Td ({}) Tj\n", g() % 600, g() % 800, g());
+    const std::string_view head = "%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";
+    Bytes pdf(head.begin(), head.end());
+    for (const Bytes& s : {zlib_stream(Bytes(page.begin(), page.end())), z}) {
+        const std::string open = std::format("obj << /Filter /FlateDecode /Length {} >>\nstream\n", s.size());
+        pdf.insert(pdf.end(), open.begin(), open.end());
+        pdf.insert(pdf.end(), s.begin(), s.end());
+        const std::string_view close = "\nendstream\nendobj\n";
+        pdf.insert(pdf.end(), close.begin(), close.end());
+    }
+    const auto kept = [](const std::optional<Run>& r) {
+        return notes(r->report).find("1 stream inflating 24 times or more kept as is") != std::string::npos;
+    };
+    const auto balanced = run("page.pdf", pdf);
+    ASSERT_TRUE(balanced);
+    EXPECT_TRUE(kept(balanced)) << notes(balanced->report);
+    const auto maximum = run("page.pdf", pdf, builtin("Maximum"));
+    ASSERT_TRUE(maximum);
+    EXPECT_EQ(notes(maximum->report).find("kept as is"), std::string::npos) << notes(maximum->report);
+    const auto other = run("mask.gz", gzip_member(mask));
+    ASSERT_TRUE(other);
+    EXPECT_NE(notes(other->report).find("1 DEFLATE stream rebuilt"), std::string::npos)
+        << notes(other->report);
+}
+
 TEST(Decomposition, ScatteredOleStreamStaysWithinThePieceLimit) {
     // One stream whose sectors lie in descending order, so that each is a run of its own, and each
     // starts like a gzip file. The header names up to 109 FAT sectors directly.

@@ -130,6 +130,7 @@ private:
     Result<std::shared_ptr<const Bytes>> load_block(std::uint64_t id, std::stop_token stop);
     void cache_put(std::uint64_t id, std::shared_ptr<const Bytes> data);
     Result<Bytes> rebuild(std::uint64_t id, const std::stop_token& stop);
+    class InputParts;
 
     fs::InputFile file_;
     Header header_;

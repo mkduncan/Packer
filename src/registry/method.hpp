@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <stop_token>
@@ -166,15 +167,36 @@ struct TransformOutput {
 
 struct TransformContext {
     std::stop_token stop{};
-    std::uint64_t max_expansion = 0;  // total bytes the parts may occupy
-    unsigned threads = 1;             // for independent work; the output does not depend on it
-    ByteSpan hint{};                  // the parent's PartHint::context when this transform is the hinted one
+    std::uint64_t max_expansion = 0; // total bytes the parts may occupy
+    unsigned threads = 1;            // for independent work; the output does not depend on it
+    ByteSpan hint{};                 // the parent's PartHint::context when this transform is the hinted one
+    // forward() leaves a compressed stream inside the input as it is when it
+    // inflates to this many times its size or more (0: no limit).
+    std::uint32_t max_stream_inflation = 0;
     std::uint16_t method_version = 0; // stored method version during inverse() (0 = latest)
     std::optional<std::chrono::steady_clock::time_point> deadline{}; // soft per-item deadline for forward()
 
     [[nodiscard]] bool expired() const noexcept {
         return stop.stop_requested() || (deadline && std::chrono::steady_clock::now() >= *deadline);
     }
+};
+
+// Bytes of a part: in the buffer `owner` keeps, or in `copy`.
+struct PartView {
+    ByteSpan bytes;
+    std::shared_ptr<const Bytes> owner{};
+    Bytes copy{};
+};
+
+// The parts of a derived stream, read range by range.
+class PartSource {
+public:
+    virtual ~PartSource() = default;
+    [[nodiscard]] virtual std::size_t count() const = 0;
+    [[nodiscard]] virtual std::uint64_t size(std::size_t part) const = 0;
+    // The range must lie within the part. Called from several threads when
+    // TransformContext::threads is above 1.
+    virtual Result<PartView> read(std::size_t part, std::uint64_t offset, std::uint64_t length) = 0;
 };
 
 class StreamTransform {
@@ -188,6 +210,10 @@ public:
     // recorded output size.
     virtual Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params,
                                   std::uint64_t expected_size, const TransformContext& ctx) const = 0;
+    // The same from parts that need not be in memory at once. By default they
+    // are read whole.
+    virtual Result<Bytes> inverse_from(PartSource& parts, ByteSpan params, std::uint64_t expected_size,
+                                       const TransformContext& ctx) const;
 };
 
 } // namespace packer

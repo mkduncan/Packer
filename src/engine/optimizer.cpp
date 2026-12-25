@@ -1624,11 +1624,8 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         }
         pos += batch;
     }
-    for (const std::size_t i : contenders) {
-        Trial& t = trials[i];
-        if (!t.full)
-            continue;
-        // Stage 8: actual archive cost.
+    // Stage 8: actual archive cost.
+    auto settle = [&](Trial& t) {
         t.r.payload = t.full->payload.size();
         t.r.stored_cost =
             t.r.payload + block_overhead(t.full->stages, raw.size(), t.r.payload, t.full->decode_memory,
@@ -1638,6 +1635,25 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         t.estimated_payload = static_cast<double>(t.r.payload);
         t.r.score = cost(cfg, static_cast<double>(t.r.stored_cost), t.r.encode_seconds, t.r.decode_seconds,
                          static_cast<double>(t.r.decode_memory));
+    };
+    for (const std::size_t i : contenders)
+        if (trials[i].full)
+            settle(trials[i]);
+    // A profile that compresses one candidate in full relies on its sample. When
+    // the block came out worse than the next candidate's estimate, that one is
+    // compressed as well, and the better of the two is kept.
+    if (cfg.max_full == 1 && need_full.size() == 1 && order.size() > 1 && !deadline_passed() &&
+        (!full_cap || raw.size() * std::uint64_t{4} <= full_cap)) {
+        Trial& next = trials[order[1]];
+        if (trials[order[0]].r.measured && rank(next) < rank(trials[order[0]])) {
+            auto enc = encode_block(raw, stage_specs(next), full_ctx_for(next));
+            if (enc) {
+                next.full = std::move(*enc);
+                settle(next);
+            } else if (enc.error().code == ErrorCode::cancelled) {
+                return std::unexpected(enc.error());
+            }
+        }
     }
 
     if (const auto s = reference_cost(); size_guard && s)

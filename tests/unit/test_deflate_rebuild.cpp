@@ -17,6 +17,7 @@
 #include "test_support.hpp"
 #include "transforms/transforms.hpp"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <format>
@@ -130,6 +131,89 @@ TEST(DeflateRebuild, IsRegisteredAsAPinnedTransform) {
     EXPECT_EQ(e->info.library_version, "1.3.1");
     EXPECT_TRUE(e->info.pinned_encoder && e->info.safe_for_untrusted && e->info.whole_buffer);
     EXPECT_EQ(std::string(zlibVersion()), "1.3.1");
+}
+
+// The engine sets the limit for documents: a stream that inflates further
+// saves little for the work and memory its inflated data costs.
+TEST(DeflateRebuild, StreamsAboveTheInflationLimitStayCompressed) {
+    const Bytes plain = zlib_stream(kat_input(), 9), sparse = zlib_stream(Bytes(200000, 0), 9);
+    Bytes in{'a', 'b', 'c'};
+    in.insert(in.end(), plain.begin(), plain.end());
+    in.insert(in.end(), sparse.begin(), sparse.end());
+    in.push_back('z');
+    TransformContext ctx;
+    auto all = tf().forward(in, ctx);
+    ASSERT_TRUE(all && *all);
+    EXPECT_EQ(rebuilt(**all), 2u);
+    ctx.max_stream_inflation = 24;
+    auto some = tf().forward(in, ctx);
+    ASSERT_TRUE(some && *some);
+    EXPECT_EQ(rebuilt(**some), 1u);
+    EXPECT_NE((*some)->note.find("; 1 stream inflating 24 times or more kept as is"), std::string::npos)
+        << (*some)->note;
+    EXPECT_EQ((*some)->parts[1], kat_input());
+    EXPECT_NE(std::search((*some)->parts[0].begin(), (*some)->parts[0].end(), sparse.begin(), sparse.end()),
+              (*some)->parts[0].end());
+    const std::vector<ByteSpan> parts((*some)->parts.begin(), (*some)->parts.end());
+    auto back = tf().inverse(parts, (*some)->params, in.size(), {});
+    ASSERT_TRUE(back) << back.error().message;
+    EXPECT_EQ(*back, in);
+
+    ctx.max_stream_inflation = 2; // nothing left to rebuild
+    auto none = tf().forward(in, ctx);
+    ASSERT_TRUE(none);
+    EXPECT_FALSE(*none);
+}
+
+// The inverse asks for the inflated data one stream at a time, and passes on
+// the error of a part that cannot be read.
+TEST(DeflateRebuild, InverseReadsOneStreamAtATime) {
+    struct Copies final : PartSource {
+        const std::vector<Bytes>& parts;
+        std::uint64_t longest = 0, read_bytes = 0;
+        std::optional<std::uint64_t> fail_from;
+        explicit Copies(const std::vector<Bytes>& p) : parts(p) {}
+        std::size_t count() const override { return parts.size(); }
+        std::uint64_t size(std::size_t i) const override { return parts[i].size(); }
+        Result<PartView> read(std::size_t i, std::uint64_t offset, std::uint64_t length) override {
+            if (i == 1) {
+                longest = std::max(longest, length);
+                read_bytes += length;
+                if (fail_from && offset >= *fail_from)
+                    return make_error(ErrorCode::verification_failed, "part is damaged");
+            }
+            const auto from = parts[i].begin() + static_cast<std::ptrdiff_t>(offset);
+            PartView v;
+            v.copy.assign(from, from + static_cast<std::ptrdiff_t>(length));
+            v.bytes = v.copy;
+            return v;
+        }
+    };
+    Bytes in;
+    std::size_t total = 0, longest = 0;
+    for (int i = 1; i <= 5; ++i) {
+        Bytes data = kat_input();
+        data.resize(data.size() / 5 * static_cast<std::size_t>(i));
+        total += data.size();
+        longest = std::max(longest, data.size());
+        const Bytes z = zlib_stream(data, 6);
+        in.push_back(static_cast<std::uint8_t>(i));
+        in.insert(in.end(), z.begin(), z.end());
+    }
+    const auto a = round_trip(in);
+    ASSERT_TRUE(a);
+    ASSERT_EQ(rebuilt(a->out), 5u);
+    Copies source(a->out.parts);
+    auto back = tf().inverse_from(source, a->out.params, in.size(), {});
+    ASSERT_TRUE(back) << back.error().message;
+    EXPECT_EQ(*back, in);
+    EXPECT_EQ(source.longest, longest);
+    EXPECT_EQ(source.read_bytes, total);
+    source.fail_from = 1;
+    auto damaged = tf().inverse_from(source, a->out.params, in.size(), {});
+    ASSERT_FALSE(damaged);
+    EXPECT_EQ(damaged.error().code, ErrorCode::verification_failed);
+    EXPECT_EQ(damaged.error().message, "part is damaged");
 }
 
 // Reference values computed with Python 3.12's zlib 1.3.1 (an independent

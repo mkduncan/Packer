@@ -202,9 +202,22 @@ std::string Decomposer::memory_cap_text() const {
     return sysinfo::format_memory_cap(configured, profile_.resources.max_task_memory_mib << 20);
 }
 
+// PDF and old Office files hold page images and masks that inflate to dozens
+// of times their size. Inflating such a stream saves at most its compressed
+// size, and every inflated byte costs time and memory in both directions, so
+// streams above this ratio stay compressed (0: no limit). The higher profiles
+// pay more for the same saving.
+std::uint32_t Decomposer::stream_inflation_limit() const {
+    if (!document_)
+        return 0;
+    return profile_.optimization.analysis_depth >= 2 ? 32 : 24;
+}
+
 Result<std::uint64_t> Decomposer::put(const Bytes& data, const analysis::Classification& c,
                                       const Digest256* digest, std::uint32_t depth, const std::string& part,
                                       const Hint& hint) {
+    if (depth == 0)
+        document_ = c.base_format == "pdf" || c.base_format == "ole";
     if (depth == 0 && (guard_ || reencode_))
         return item(data, c, digest, part, hint);
     // Parts identical to a stream stored earlier are shared, not decomposed
@@ -437,8 +450,7 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
         constexpr std::uint64_t kWideGuardSample = std::uint64_t{8} << 20;
         const bool wide_mem_ok =
             guard_->codec_memory_budget == 0 || guard_->codec_memory_budget >= kWideGuardSample * 4;
-        const bool document = c.base_format == "pdf" || c.base_format == "ole";
-        if (document && wide_mem_ok && parts >= stored && parts < stored * 2 && raw > 4 * kGuardSample) {
+        if (document_ && wide_mem_ok && parts >= stored && parts < stored * 2 && raw > 4 * kGuardSample) {
             const std::uint64_t wide = std::min(raw, kWideGuardSample);
             bool wide_ok = true;
             std::uint64_t wide_stored = stored;
@@ -641,6 +653,7 @@ Result<std::optional<TransformOutput>> Decomposer::run(const StreamTransform& tf
     tc.threads = threads_;
     tc.hint = context;
     tc.deadline = deadline_;
+    tc.max_stream_inflation = stream_inflation_limit();
     Result<std::optional<TransformOutput>> r = make_error(ErrorCode::internal, "transform not run");
     if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::transform_forward, tf.info().key,
                                              data.size())) {
