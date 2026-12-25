@@ -194,7 +194,8 @@ Decomposer::Decomposer(DecompositionSink& sink, std::vector<TransformRecord>& re
                        std::vector<SkippedCandidate>* skipped)
     : sink_(&sink), records_(records), profile_(profile), name_(name), deadline_(deadline),
       stop_(std::move(stop)), threads_(threads), guard_(guard), skipped_(skipped),
-      budget_(decomposition_budget(profile, item_size)), limit_(profile.resources.max_nesting_depth) {}
+      budget_(decomposition_budget(profile, item_size)), limit_(profile.resources.max_nesting_depth),
+      item_size_(item_size) {}
 
 std::string Decomposer::memory_cap_text() const {
     const std::uint64_t configured =
@@ -206,11 +207,11 @@ std::string Decomposer::memory_cap_text() const {
 // of times their size. Inflating such a stream saves at most its compressed
 // size, and every inflated byte costs time and memory in both directions, so
 // streams above this ratio stay compressed (0: no limit). The higher profiles
-// pay more for the same saving.
+// pay more per byte; Balanced loses more by a stream left compressed.
 std::uint32_t Decomposer::stream_inflation_limit() const {
     if (!document_)
         return 0;
-    return profile_.optimization.analysis_depth >= 2 ? 32 : 24;
+    return profile_.optimization.analysis_depth >= 2 ? 48 : 100;
 }
 
 Result<std::uint64_t> Decomposer::put(const Bytes& data, const analysis::Classification& c,
@@ -218,6 +219,11 @@ Result<std::uint64_t> Decomposer::put(const Bytes& data, const analysis::Classif
                                       const Hint& hint) {
     if (depth == 0)
         document_ = c.base_format == "pdf" || c.base_format == "ole";
+    if (depth > 0 && document_ && !c.bulk && data.size() > kBulkBlock && data.size() / 4 > item_size_) {
+        analysis::Classification bulk = c;
+        bulk.bulk = true;
+        return put(data, bulk, digest, depth, part, hint);
+    }
     if (depth == 0 && (guard_ || reencode_))
         return item(data, c, digest, part, hint);
     // Parts identical to a stream stored earlier are shared, not decomposed
@@ -383,7 +389,7 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
         parts += kStored;
         raw += n.size;
         BlockHint h = route_for(profile_, n.c, name_);
-        const std::string key = h.lane;
+        const std::string key = h.key();
         auto& lane = lanes.try_emplace(key, std::move(h), std::vector<ByteSpan>{}).first->second;
         lane.first.add(n.c, n.size);
         lane.second.push_back(n.data);

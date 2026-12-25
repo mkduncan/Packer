@@ -94,7 +94,8 @@ never by the rolling fingerprint that finds chunk boundaries.
   them for a full block, after `resources.max_dictionary_mib`): the codec
   encodes it as a match for a few bytes, while a descriptor costs index
   records and breaks the block's context. Repeats in other blocks or lanes,
-  which no codec sees, are always referenced, and so are repeats that may
+  which no codec sees, are always referenced (except a stream's own earlier
+  blocks in a document's bulk lane, D-0094), and so are repeats that may
   never reach a codec: in a `store` lane, in the `compressed` lane, or of
   bytes with an order-0 entropy of at least 7.9 bits per byte (blocks like
   that are stored when a fast probe saves under 1%, stage 2). A profile
@@ -457,6 +458,29 @@ before blocks are formed, so similar files whose inflated parts would match
 each other are each judged alone (L-014). The recording is replayed in the
 order the decomposer made it, so an archive is unchanged when every
 transform is kept.
+
+### Documents that inflate a lot (D-0094)
+
+Scanned pages and masks in PDF and old Office files can inflate to dozens or
+hundreds of times their size. Inflating such a stream saves at most its
+compressed size, while every inflated byte costs time and memory in both
+directions. Two rules bound that cost; they apply to these files only:
+
+- **A stream that inflates too much stays compressed.** The limit is 100 times
+  in profiles with `optimization.analysis_depth` 0 or 1 (Balanced) and 48 times
+  above (Maximum, Extreme). The transform record says how many streams were
+  left ("N streams inflating 48 times or more kept as is"). With other files
+  every stream is inflated, whatever its ratio.
+- **The inflated data gets blocks of its own.** When a part of the document is
+  larger than 16 MiB and more than four times the document, it goes to a lane
+  of its own (`<lane> (bulk)` in `analyze`) whose blocks hold at most 16 MiB. A
+  repeat of an earlier block of the same stream is stored again instead of
+  referenced, so the stream never returns to a block it has left.
+
+Extraction uses this: a file rebuilt from more than 16 MiB and more than four
+times its own size is read one block at a time. Its blocks are not decoded
+ahead, unless their codec is slow (`bsc`, `ppmd`, `zpaq`, `kanzi`, `bzip2`),
+and each is released after its last use.
 
 ### Recursive decomposition (D-0033)
 

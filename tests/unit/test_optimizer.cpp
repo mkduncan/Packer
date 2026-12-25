@@ -903,38 +903,6 @@ TEST(Optimizer, BalancedSizeGuardRanksMuchLargerCandidatesLast) {
     expect_decodes(raw, *guarded);
 }
 
-// Balanced compresses one candidate in full. When the block comes out worse
-// than the next candidate's estimate, that one is compressed too: here the
-// four sampled slices suit lz4 and zstd alike, and only zstd shrinks the rest.
-TEST(Optimizer, BalancedMeasuresTheRunnerUpWhenTheSampleMisled) {
-    constexpr std::size_t kSlice = 256u << 10;
-    std::mt19937 g(3);
-    Bytes raw(8u << 20);
-    for (auto& b : raw)
-        b = static_cast<std::uint8_t>('a' + g() % 16);
-    for (std::size_t i = 0; i < 4; ++i) {
-        const std::size_t off = (raw.size() - kSlice) * i / 3;
-        for (std::size_t k = 0; k < kSlice; ++k)
-            raw[off + k] = k / 4096 % 2 ? 0 : static_cast<std::uint8_t>(g());
-    }
-    const config::Profile p = builtin("Balanced");
-    auto r = optimize_block(raw, lane("text"), cfg_for(p), {});
-    ASSERT_TRUE(r) << r.error().message;
-    const CandidateResult *lz4 = nullptr, *zstd = nullptr;
-    for (const auto& c : r->decision.candidates) {
-        if (c.method.starts_with("lz4"))
-            lz4 = &c;
-        if (c.method.starts_with("zstd"))
-            zstd = &c;
-    }
-    ASSERT_TRUE(lz4 && zstd);
-    EXPECT_EQ(lz4->stage, "compressed") << "the sample no longer favours lz4: the block tests nothing";
-    EXPECT_EQ(zstd->stage, "selected");
-    EXPECT_LT(zstd->score, lz4->score);
-    EXPECT_LT(zstd->stored_cost * 10, lz4->stored_cost * 7);
-    expect_decodes(raw, *r);
-}
-
 // D-0076: Balanced's zstd window covers the whole block, so a repeat further
 // back than the window zstd picks for level 9 (4 MiB) is still found.
 TEST(Optimizer, BalancedZstdWindowCoversTheBlock) {

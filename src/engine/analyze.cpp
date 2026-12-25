@@ -151,6 +151,7 @@ struct Lane {
     std::uint64_t bytes = 0;
     double heuristic = 0;         // sum of classification ratio x size
     std::uint64_t block_base = 0; // first block id in the index model
+    std::uint64_t block = 0;      // raw bytes per block
 };
 
 struct Sample {
@@ -331,12 +332,12 @@ Overhead fixed_overhead(const fs::ScanResult& scan, const std::vector<Stream>& s
     x.writer = std::string(build_info::product_name) + " " + build_info::version;
     x.optional_features = redundant_index ? archive::optional_feature::redundant_index : 0;
     struct Where {
-        std::uint64_t offset = 0, block_base = 0;
+        std::uint64_t offset = 0, block_base = 0, block = 0;
     };
     std::map<std::size_t, Where> where;
     for (const auto& [key, L] : lanes)
         for (std::size_t j = 0; j < L.members.size(); ++j)
-            where[L.members[j]] = {L.starts[j], L.block_base};
+            where[L.members[j]] = {L.starts[j], L.block_base, L.block};
     Filler fill;
     // A stream held in one chunk has the chunk's digest (the compressed index
     // stores it twice), and every empty stream has the same digest.
@@ -360,11 +361,12 @@ Overhead fixed_overhead(const fs::ScanResult& scan, const std::vector<Stream>& s
         digest[i] = s.digest ? *s.digest : s.size ? fill.next() : empty;
         if (auto it = where.find(i); it != where.end() && s.size) {
             const std::uint64_t first = x.chunks.size();
+            const std::uint64_t block = it->second.block;
             std::uint64_t pos = it->second.offset, left = s.size;
             while (left) {
-                const std::uint64_t in = pos % block_size;
-                const std::uint64_t take = std::min(left, block_size - in);
-                x.chunks.push_back({it->second.block_base + pos / block_size, in, take, fill.next()});
+                const std::uint64_t in = pos % block;
+                const std::uint64_t take = std::min(left, block - in);
+                x.chunks.push_back({it->second.block_base + pos / block, in, take, fill.next()});
                 pos += take;
                 left -= take;
             }
@@ -648,10 +650,12 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
             continue;
         lane_bytes += s.size;
         BlockHint h = route_for(p, s.c, s.path);
-        auto [it, inserted] = lanes.try_emplace(h.lane);
+        auto [it, inserted] = lanes.try_emplace(h.key());
         Lane& L = it->second;
-        if (inserted)
+        if (inserted) {
+            L.block = h.block_size(bs);
             L.hint = std::move(h);
+        }
         L.members.push_back(i);
         L.starts.push_back(L.bytes);
         L.bytes += s.size;
@@ -665,7 +669,8 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
     std::vector<Sample> plan;
     std::uint64_t blocks_total = 0;
     for (auto& [key, L] : lanes) {
-        const std::uint64_t nb = (L.bytes + bs - 1) / bs;
+        const std::uint64_t block = L.block;
+        const std::uint64_t nb = (L.bytes + block - 1) / block;
         L.block_base = blocks_total;
         blocks_total += nb;
         if (o.sample_budget == 0)
@@ -676,22 +681,22 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
         share = std::max(share, std::min(L.bytes, kMinShare));
         if (share >= L.bytes) {
             for (std::uint64_t b = 0; b < nb; ++b)
-                plan.push_back({key, b * bs, std::min(bs, L.bytes - b * bs), true});
-        } else if (share >= bs) {
-            const std::uint64_t k = std::min({share / bs, nb - 1, kMaxSamplesPerLane});
+                plan.push_back({key, b * block, std::min(block, L.bytes - b * block), true});
+        } else if (share >= block) {
+            const std::uint64_t k = std::min({share / block, nb - 1, kMaxSamplesPerLane});
             for (std::uint64_t j = 0; j < k; ++j) {
                 const std::uint64_t b = (2 * j + 1) * nb / (2 * k);
-                plan.push_back({key, b * bs, std::min(bs, L.bytes - b * bs), true});
+                plan.push_back({key, b * block, std::min(block, L.bytes - b * block), true});
             }
         } else {
             // Several smaller samples: the spread between them is what bounds the range.
             const std::uint64_t sb =
-                std::min(bs, std::max(std::min(bs, kMinSampleBlock), share / kSubBlockSamples));
+                std::min(block, std::max(std::min(block, kMinSampleBlock), share / kSubBlockSamples));
             const std::uint64_t k = std::clamp<std::uint64_t>(share / sb, 1, kMaxSamplesPerLane);
             for (std::uint64_t j = 0; j < k; ++j) {
                 const std::uint64_t center = (2 * j + 1) * L.bytes / (2 * k);
                 const std::uint64_t off = std::min(center > sb / 2 ? center - sb / 2 : 0, L.bytes - sb);
-                plan.push_back({key, off, sb, sb == bs});
+                plan.push_back({key, off, sb, sb == block});
             }
         }
     }
@@ -723,14 +728,16 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
     std::map<std::string, LaneDict> lane_dicts;
     if (cfg.dictionaries) {
         for (const auto& [key, L] : lanes) {
-            if (L.bytes <= bs || !dictionary_lane(cfg, L.hint))
+            const std::uint64_t block = L.block;
+            if (L.bytes <= block || !dictionary_lane(cfg, L.hint))
                 continue;
-            const bool has_later = std::any_of(
-                plan.begin(), plan.end(), [&](const Sample& s) { return s.lane == key && s.offset >= bs; });
+            const bool has_later = std::any_of(plan.begin(), plan.end(), [&](const Sample& s) {
+                return s.lane == key && s.offset >= block;
+            });
             if (!has_later)
                 continue;
             const std::uint64_t train_len =
-                std::min<std::uint64_t>({L.bytes, bs, training_budget(cfg.dictionary_size)});
+                std::min<std::uint64_t>({L.bytes, block, training_budget(cfg.dictionary_size)});
             BlockHint th = L.hint;
             std::vector<std::uint64_t> starts;
             auto tbytes = read_range(L, streams, 0, train_len, th, starts, stop);
@@ -738,8 +745,8 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
                 continue;
             std::vector<std::size_t> lens(tbytes->size() / 4096, 4096);
             lens.back() += tbytes->size() % 4096;
-            auto dict =
-                train_dictionary(*tbytes, lens, cfg.dictionary_size, cfg.dictionary_effort, key == "text");
+            auto dict = train_dictionary(*tbytes, lens, cfg.dictionary_size, cfg.dictionary_effort,
+                                         L.hint.lane == "text");
             if (!dict) {
                 if (dict.error().code == ErrorCode::out_of_memory)
                     return std::unexpected(dict.error());
@@ -748,15 +755,15 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
             if (dict->empty())
                 continue;
             const std::uint64_t probe_len =
-                std::min<std::uint64_t>(L.bytes - bs, std::min<std::uint64_t>(bs, 2u << 20));
+                std::min<std::uint64_t>(L.bytes - block, std::min<std::uint64_t>(block, 2u << 20));
             BlockHint ph = L.hint;
             starts.clear();
-            auto pbytes = read_range(L, streams, bs, probe_len, ph, starts, stop);
+            auto pbytes = read_range(L, streams, block, probe_len, ph, starts, stop);
             if (!pbytes || pbytes->empty())
                 continue;
             const std::uint64_t dcost = dictionary_cost(*dict, cfg, ph);
             const std::uint64_t gain = dictionary_gain(*pbytes, *dict, cfg, ph);
-            const std::uint64_t nb = (L.bytes + bs - 1) / bs;
+            const std::uint64_t nb = (L.bytes + block - 1) / block;
             const std::uint64_t tests = std::min<std::uint64_t>(nb - 1, 8);
             if (gain == 0 || gain * tests < dcost)
                 continue;
@@ -783,7 +790,7 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
             const Lane& L = lanes.at(s.lane);
             BlockHint hint = L.hint;
             if (const auto dit = lane_dicts.find(s.lane);
-                dit != lane_dicts.end() && s.offset / bs >= dit->second.first_block)
+                dit != lane_dicts.end() && s.offset / L.block >= dit->second.first_block)
                 hint.dictionary = BlockHint::Dictionary{0, dit->second.content, false};
             const auto r0 = Clock::now();
             std::vector<std::uint64_t> starts;
@@ -828,7 +835,8 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
                                              plan[idx].lane, r.error().message));
                 continue;
             }
-            results[idx] = summarize(*r, std::min(bs, lanes.at(plan[idx].lane).bytes));
+            const Lane& L = lanes.at(plan[idx].lane);
+            results[idx] = summarize(*r, std::min(L.block, L.bytes));
             results[idx].decision.block = idx;
             results[idx].raw = plan[idx].length; // lane bytes covered, before deduplication
             results[idx].runs = sample_runs[idx];
@@ -850,10 +858,11 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
         le.lane = key;
         le.bytes = L.bytes;
         const double Lb = static_cast<double>(L.bytes);
-        const std::uint64_t nb = (L.bytes + bs - 1) / bs;
+        const std::uint64_t block = L.block;
+        const std::uint64_t nb = (L.bytes + block - 1) / block;
         // A lane can never cost more than storing it (plus block overheads).
         const double max_ratio = 1.0 + static_cast<double>(archive::kBlockHeaderSize + 96) /
-                                           static_cast<double>(std::min(bs, L.bytes));
+                                           static_cast<double>(std::min(block, L.bytes));
         std::vector<const SampleResult*> rs;
         bool real = true;
         for (std::size_t i = 0; i < plan.size(); ++i)
@@ -878,8 +887,8 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
                 }
             }
             cpu_seconds += Lb / 1e6 / enc * cfg.max_full;
-            longest_block = std::max(longest_block,
-                                     static_cast<double>(std::min(bs, L.bytes)) / 1e6 / enc * cfg.max_full);
+            longest_block = std::max(longest_block, static_cast<double>(std::min(block, L.bytes)) / 1e6 /
+                                                        enc * cfg.max_full);
             est.extract_seconds += Lb / 1e6 / dec;
         } else {
             std::uint64_t n = 0, s = 0, runs = 0;
@@ -938,9 +947,9 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
                 }
                 return sum / static_cast<double>(rs.size());
             };
-            cpu_seconds +=
-                static_cast<double>(nb - 1) * block_seconds(bs) + block_seconds(L.bytes - (nb - 1) * bs);
-            longest_block = std::max(longest_block, block_seconds(std::min(bs, L.bytes)));
+            cpu_seconds += static_cast<double>(nb - 1) * block_seconds(block) +
+                           block_seconds(L.bytes - (nb - 1) * block);
+            longest_block = std::max(longest_block, block_seconds(std::min(block, L.bytes)));
             est.extract_seconds += decode / static_cast<double>(n) * Lb;
         }
         if (le.exact) {
@@ -1048,7 +1057,7 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
     const std::uint64_t inflight_budget = block_budget > open_budget ? block_budget - open_budget : 0;
     std::uint64_t open = 0, largest = 0, per_block_mem = bs * 3;
     for (const auto& [key, L] : lanes) {
-        const std::uint64_t lb = std::min(bs, L.bytes);
+        const std::uint64_t lb = std::min(L.block, L.bytes);
         open += lb;
         largest = std::max(largest, lb);
         if (lb > 0)

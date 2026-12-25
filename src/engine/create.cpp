@@ -221,11 +221,12 @@ public:
     // the earlier copy instead of new bytes (chunk descriptors may overlap).
     void begin_stream(const BlockHint& route, analysis::Classification c) {
         close_current();
-        auto [it, inserted] = lanes_.try_emplace(route.lane);
+        auto [it, inserted] = lanes_.try_emplace(route.key());
         if (inserted)
             it->second.hint = route;
         cur_ = &it->second;
         class_ = std::move(c);
+        stream_first_ = all_chunks_.size();
         ranges_.clear();
         pending_.clear();
         chunker_.reset();
@@ -473,11 +474,11 @@ private:
     // block, the new stream fits, and the distance is within the longest
     // history among the enabled codecs.
     bool codec_sees(std::uint64_t stream, const BlockHint& route, std::uint64_t size) const {
-        const auto it = lanes_.find(route.lane);
+        const auto it = lanes_.find(route.key());
         if (it == lanes_.end() || !dedup_.longest_reach || !codec_lane(route))
             return false;
         const Lane& L = it->second;
-        if (L.buf.size() + size > block_size_)
+        if (L.buf.size() + size > route.block_size(block_size_))
             return false;
         std::uint64_t first = std::numeric_limits<std::uint64_t>::max();
         for (const auto& r : w_.index().streams[static_cast<std::size_t>(stream)].chunks)
@@ -496,7 +497,7 @@ private:
             return Bytes(data.begin(), data.end());
         const ChunkMap* m = &seen_;
         if (dedup_.scope == DedupScope::group) {
-            const auto it = lanes_.find(route.lane);
+            const auto it = lanes_.find(route.key());
             m = it == lanes_.end() ? nullptr : &it->second.seen;
         }
         Bytes out;
@@ -525,12 +526,17 @@ private:
     // One content chunk of the current stream: part of a run of repeats
     // when the scope holds its BLAKE3-256 digest, else new bytes. A repeat
     // the block codec will find itself is stored again: a match costs less
-    // than a chunk descriptor and keeps the block's context intact.
+    // than a chunk descriptor and keeps the block's context intact. So is a
+    // repeat of a bulk stream's own earlier block, which its reader could
+    // otherwise not let go.
     Status emit(ByteSpan chunk) {
         const Digest256 d = Blake3::hash(chunk);
         ChunkMap& m = scope_map();
         const auto it = m.find(d);
-        if (it != m.end() && !codec_reaches(it->second, chunk)) {
+        const bool own_block = it != m.end() && cur_->hint.max_block != 0 &&
+                               it->second.chunk >= stream_first_ &&
+                               owner_[static_cast<std::size_t>(it->second.chunk)] != cur_;
+        if (it != m.end() && !own_block && !codec_reaches(it->second, chunk)) {
             extend_run(it->second, chunk);
             ++duplicate_chunks;
             duplicate_chunk_bytes += chunk.size();
@@ -542,6 +548,8 @@ private:
         }
         end_run();
         PACKER_TRY_ASSIGN(const std::optional<Where> at, append_new(chunk));
+        if (own_block && at)
+            it->second = *at;
         if (!at || it != m.end())
             return {}; // crossed a block boundary, or already indexed
         if (dedup_entries_ < max_dedup_entries_) {
@@ -619,8 +627,9 @@ private:
             Lane& L = *cur_;
             const std::uint64_t id = L.open ? *L.open : open_chunk(L);
             ChunkDesc& c = all_chunks_[static_cast<std::size_t>(id)];
-            std::size_t take = std::min(block_size_ - L.buf.size(), data.size());
-            if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size_) {
+            const auto block_size = static_cast<std::size_t>(L.hint.block_size(block_size_));
+            std::size_t take = std::min(block_size - L.buf.size(), data.size());
+            if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size) {
                 const std::size_t cap = static_cast<std::size_t>(cfg_.slow_decode_block_cap);
                 const std::size_t rem = cap - (L.buf.size() % cap);
                 take = std::min(take, rem);
@@ -634,10 +643,10 @@ private:
             open_bytes_ += take;
             pr_.memory_in_use += take;
             data = data.subspan(take);
-            if (L.buf.size() == block_size_) {
+            if (L.buf.size() == block_size) {
                 PACKER_TRY_STATUS(seal(L));
             } else {
-                if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size_ &&
+                if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size &&
                     (L.buf.size() % static_cast<std::size_t>(cfg_.slow_decode_block_cap)) == 0)
                     close_chunk(L);
                 if (open_bytes_ > open_budget_)
@@ -1044,6 +1053,7 @@ private:
     Bytes pending_;                  // the current content chunk until its boundary is found
     std::optional<Run> run_;         // repeats being collected
     std::vector<ChunkRange> ranges_; // the current stream's chunks
+    std::uint64_t stream_first_ = 0; // chunks from this id on were made for the current stream
     ChunkMap seen_;                  // archive-scope deduplication
     ChunkMap file_seen_;             // file-scope deduplication
     std::size_t dedup_entries_ = 0;

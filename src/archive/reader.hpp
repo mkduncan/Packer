@@ -19,6 +19,7 @@
 #include <span>
 #include <stop_token>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace packer::archive {
 
@@ -117,19 +118,27 @@ public:
     // output. Self-contained: copies only the needed index metadata.
     void prefetch_derived(std::span<const std::uint64_t> streams, unsigned threads, std::uint64_t budget,
                           const std::stop_token& stop = {});
-    // Records the planned sequence of stream reads so cache eviction drops
-    // blocks that no remaining stream needs before still-live blocks (D-0084).
+    // Records the planned sequence of stream reads, so the cache drops blocks
+    // that no remaining stream needs (D-0084). A derived stream rebuilt from
+    // far more bytes than its own is read a block at a time: its blocks are
+    // not decoded ahead and leave the cache after their last use (D-0094).
     void plan_streams(std::span<const std::uint64_t> streams);
     void set_stream_step(std::size_t step) noexcept { cur_step_ = step; }
 
     // Blocks decoded since open() (cache misses served by decode_ahead or load_block).
     [[nodiscard]] std::uint64_t blocks_decoded() const noexcept { return blocks_decoded_; }
+    // Raw bytes of the decoded blocks held now.
+    [[nodiscard]] std::uint64_t cached_bytes() const noexcept { return cache_used_; }
 
 private:
     ArchiveReader() = default;
     Result<std::shared_ptr<const Bytes>> load_block(std::uint64_t id, std::stop_token stop);
     void cache_put(std::uint64_t id, std::shared_ptr<const Bytes> data);
+    void cache_drop(std::uint64_t id);
+    Result<std::shared_ptr<const Bytes>> take_derived(std::uint64_t id);
     Result<Bytes> rebuild(std::uint64_t id, const std::stop_token& stop);
+    bool count_readers(std::uint64_t stream, std::unordered_set<std::uint64_t>& seen);
+    void done_reading(std::uint64_t block);
     class InputParts;
 
     fs::InputFile file_;
@@ -151,6 +160,10 @@ private:
     std::uint64_t blocks_decoded_ = 0;
     std::vector<std::size_t> last_step_; // per block: 1 + last planned stream step reading it (0 = never)
     std::size_t cur_step_ = 0;
+    std::unordered_set<std::uint64_t> bulk_streams_; // planned derived streams read a block at a time
+    std::vector<bool> on_demand_;                    // per block: read by one of those, not decoded ahead
+    // While one of them is read: how many of its stored inputs still read a block.
+    std::unordered_map<std::uint64_t, std::uint32_t> readers_;
     std::optional<std::uint64_t> active_chunk_block_; // block still needed later in the current stored stream
     std::unique_ptr<BlockPrefetcher> ahead_;
     std::unique_ptr<DerivedPrefetcher> derived_ahead_;
