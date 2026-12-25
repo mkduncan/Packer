@@ -408,6 +408,15 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                                                     opts.limits.max_chunk_references, begin, keys.get())) {
                         index = std::move(*idx);
                         rep.index_source = "primary";
+                        if (trailer->secondary_index_offset != 0) {
+                            const auto copy =
+                                trailer->secondary_index_offset >= begin &&
+                                        range_within(trailer->secondary_index_offset, irec_sz, file_size)
+                                    ? read_exact(file, trailer->secondary_index_offset, irec_sz)
+                                    : make_error(ErrorCode::corrupt, "outside the file");
+                            if (!copy || *copy != *prim_bytes)
+                                rep.warnings.push_back("the second copy of the index is damaged");
+                        }
                     }
                 }
             }
@@ -563,6 +572,18 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
             const std::filesystem::path blk_dir = opts.destination / "_salvaged_blocks";
             std::uint64_t written_total = 0;
             bool dir_ready = opts.dry_run;
+            if (opts.check_free_space && !opts.dry_run) {
+                std::uint64_t need = 0;
+                for (const auto& sb : rep.intact_blocks)
+                    need += encrypted ? sb.stored_size : std::max(sb.stored_size, sb.raw_size);
+                if (opts.max_output_bytes)
+                    need = std::min(need, opts.max_output_bytes);
+                if (const auto free = fs::available_bytes(opts.destination); free && need > *free)
+                    return make_error(ErrorCode::limit_exceeded,
+                                      std::format("the intact blocks can need {} bytes, more than the {} "
+                                                  "bytes free at the destination",
+                                                  need, *free));
+            }
             for (auto& sb : rep.intact_blocks) {
                 if (stop.stop_requested())
                     return make_error(ErrorCode::cancelled, "cancelled");

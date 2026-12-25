@@ -210,6 +210,31 @@ TEST(Salvage, PrimaryIndexAndTrailerZeroedRecoversViaSecondaryAndScan) {
         EXPECT_EQ(get(t.path() / "out2" / rel), body);
 }
 
+TEST(Salvage, DamageToOnlyTheSecondIndexCopyIsReported) {
+    TempDir t;
+    std::map<std::string, std::string> expected;
+    const stdfs::path arc = build_multi_block_archive(t, 3, 32768, true, expected);
+    archive::Trailer trl{};
+    {
+        const auto reader = archive::ArchiveReader::open(arc);
+        ASSERT_TRUE(reader);
+        trl = reader->trailer();
+    }
+    ASSERT_NE(trl.secondary_index_offset, 0u);
+    Bytes b = read_bytes(arc);
+    b[static_cast<std::size_t>(trl.secondary_index_offset + trl.index_record_size / 2)] ^= 0xFF;
+    write_bytes(t.path() / "copy.pkra", b);
+
+    const auto r = run_salvage(t.path() / "copy.pkra", t.path() / "out");
+    ASSERT_TRUE(r) << r.error().message;
+    EXPECT_EQ(r->index_source, "primary");
+    EXPECT_FALSE(r->fully_intact());
+    EXPECT_TRUE(std::ranges::any_of(
+        r->warnings, [](const std::string& w) { return w.contains("second copy of the index"); }));
+    for (const auto& [rel, body] : expected)
+        EXPECT_EQ(get(t.path() / "out" / rel), body);
+}
+
 TEST(Salvage, HolesInBothIndexCopiesAreFilledFromTheOther) {
     TempDir t;
     // Create enough files so the compressed index exceeds 2 * 4096 bytes.
@@ -886,6 +911,38 @@ TEST(Salvage, ManySmallBlocksDoNotEachCostAReadOfTheWholeBuffer) {
     EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(60));
     EXPECT_EQ(r->intact_blocks.size(), kBlocks);
     EXPECT_TRUE(r->damaged_blocks.empty());
+}
+
+TEST(Salvage, BlocksThatMayNotFitTheDiskAreRefusedBeforeWriting) {
+    TempDir t;
+    std::map<std::string, std::string> expected;
+    const stdfs::path arc = build_multi_block_archive(t, 2, 4096, true, expected);
+    std::uint64_t seed = 0;
+    {
+        const auto reader = archive::ArchiveReader::open(arc);
+        ASSERT_TRUE(reader);
+        seed = archive::uuid_seed(reader->header().uuid);
+    }
+    // Intact blocks without an index that claim to unpack to 64 TiB.
+    Bytes b = read_bytes(arc);
+    b.resize(archive::kHeaderSize);
+    const Bytes payload(64, std::uint8_t{'x'});
+    for (std::uint64_t id = 0; id < (std::uint64_t{64} << 40) / archive::limits::max_block_raw; ++id) {
+        archive::BlockHeader h;
+        h.block_id = id;
+        h.stored_size = payload.size();
+        h.raw_size = archive::limits::max_block_raw;
+        h.payload_checksum = xxh3_64(payload, seed);
+        const Bytes enc = archive::encode_block_header(h, seed);
+        b.insert(b.end(), enc.begin(), enc.end());
+        b.insert(b.end(), payload.begin(), payload.end());
+    }
+    write_bytes(t.path() / "claims.pkra", b);
+
+    const auto refused = run_salvage(t.path() / "claims.pkra", t.path() / "out");
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().code, ErrorCode::limit_exceeded);
+    EXPECT_FALSE(stdfs::exists(t.path() / "out" / "_salvaged_blocks"));
 }
 
 TEST(Salvage, MemoryAndOutputLimitsAreReported) {
