@@ -1079,6 +1079,7 @@ std::optional<ContainerLayout> ole_layout(ByteSpan in, const TransformContext* c
     constexpr std::uint32_t kEndOfChain = 0xFFFFFFFEu;
     constexpr std::uint32_t kFreeSec = 0xFFFFFFFFu;
     constexpr std::uint32_t kMaxRegSec = 0xFFFFFFFAu;
+    constexpr std::size_t kMaxStreamRuns = 4096;
     auto sec_off = [&](std::uint32_t sid) noexcept { return (std::uint64_t{sid} + 1u) * sec_sz; };
 
     std::vector<std::uint32_t> fat_secs;
@@ -1138,13 +1139,19 @@ std::optional<ContainerLayout> ole_layout(ByteSpan in, const TransformContext* c
     std::unordered_set<std::uint32_t> seen_dir;
     const std::uint64_t dirs_per_sec = sec_sz / 128;
     std::vector<Piece> stream_pieces;
+    auto add_run = [&](std::uint32_t first, std::uint64_t len) {
+        const std::uint64_t off = sec_off(first);
+        if (len >= 512 && stream_pieces.size() < kMaxStreamRuns &&
+            starts_transformable(in.subspan(static_cast<std::size_t>(off), static_cast<std::size_t>(len))))
+            stream_pieces.push_back({off, len});
+    };
     // No two streams share a sector, so each is followed once at most.
     std::vector<bool> used(static_cast<std::size_t>(total_secs));
     for (std::size_t step = 0; step < 4096 && ds != kEndOfChain && ds <= kMaxRegSec && ds < total_secs &&
                                seen_dir.insert(ds).second;
          ++step) {
         const std::uint64_t dbase = sec_off(ds);
-        for (std::uint64_t k = 0; k < dirs_per_sec && stream_pieces.size() < 4096; ++k) {
+        for (std::uint64_t k = 0; k < dirs_per_sec && stream_pieces.size() < kMaxStreamRuns; ++k) {
             const std::uint64_t eoff = dbase + k * 128;
             if (in[static_cast<std::size_t>(eoff + 66)] != 2u) // stream object
                 continue;
@@ -1157,7 +1164,7 @@ std::optional<ContainerLayout> ole_layout(ByteSpan in, const TransformContext* c
             std::uint64_t rem = sz;
             std::uint32_t run_start = cur;
             std::uint64_t run_len = 0;
-            while (rem > 0 && cur < total_secs && !used[cur]) {
+            while (rem > 0 && cur < total_secs && !used[cur] && stream_pieces.size() < kMaxStreamRuns) {
                 used[cur] = true;
                 const std::uint64_t take = std::min(rem, sec_sz);
                 if (run_len == 0) {
@@ -1166,10 +1173,7 @@ std::optional<ContainerLayout> ole_layout(ByteSpan in, const TransformContext* c
                 } else if (cur == run_start + run_len / sec_sz) {
                     run_len += take;
                 } else {
-                    const std::uint64_t off = sec_off(run_start);
-                    if (run_len >= 512 && starts_transformable(in.subspan(static_cast<std::size_t>(off),
-                                                                          static_cast<std::size_t>(run_len))))
-                        stream_pieces.push_back({off, run_len});
+                    add_run(run_start, run_len);
                     run_start = cur;
                     run_len = take;
                 }
@@ -1178,23 +1182,20 @@ std::optional<ContainerLayout> ole_layout(ByteSpan in, const TransformContext* c
                     break;
                 cur = fat[cur];
             }
-            if (run_len >= 512) {
-                const std::uint64_t off = sec_off(run_start);
-                if (starts_transformable(
-                        in.subspan(static_cast<std::size_t>(off), static_cast<std::size_t>(run_len))))
-                    stream_pieces.push_back({off, run_len});
-            }
+            add_run(run_start, run_len);
         }
         if (ds >= fat.size())
             break;
         ds = fat[ds];
     }
-    // Add non-overlapping stream pieces that don't collide with embedded media pieces.
+    // Add the stream runs that do not touch embedded media. The scan found the media in ascending
+    // order and without overlaps, so the first one that ends behind a run's start decides.
+    const std::size_t media = l.pieces.size();
     for (const auto& sp : stream_pieces) {
-        const bool overlaps = std::any_of(l.pieces.begin(), l.pieces.end(), [&](const Piece& mp) {
-            return sp.offset < mp.offset + mp.length && mp.offset < sp.offset + sp.length;
-        });
-        if (!overlaps)
+        const auto end = l.pieces.begin() + static_cast<std::ptrdiff_t>(media);
+        const auto mp = std::partition_point(
+            l.pieces.begin(), end, [&](const Piece& m) { return m.offset + m.length <= sp.offset; });
+        if (mp == end || mp->offset >= sp.offset + sp.length)
             l.pieces.push_back(sp);
     }
     l.pieces = sort_disjoint(std::move(l.pieces));

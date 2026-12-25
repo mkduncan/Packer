@@ -1317,3 +1317,87 @@ TEST(Decomposition, PicturesAndSoundInPdfAndOleFilesAreSplitAndRoundTrip) {
         EXPECT_TRUE(has_step(r->report, "wav-flac")) << notes(r->report);
     }
 }
+
+TEST(Decomposition, ScatteredOleStreamStaysWithinThePieceLimit) {
+    // One stream whose sectors lie in descending order, so that each is a run of its own, and each
+    // starts like a gzip file. The header names up to 109 FAT sectors directly.
+    auto ole_with = [](const Bytes& data, const std::vector<std::uint32_t>& order) {
+        const std::uint32_t data_secs = static_cast<std::uint32_t>(data.size() / 512);
+        std::uint32_t fat_secs = 1;
+        while (fat_secs * 128 < fat_secs + 1 + data_secs)
+            ++fat_secs;
+        const std::uint32_t dir = fat_secs, first = fat_secs + 1;
+        Bytes ole((1 + first + data_secs) * std::size_t{512}, 0);
+        auto w16 = [&](std::size_t at, std::uint32_t v) {
+            ole[at] = static_cast<std::uint8_t>(v);
+            ole[at + 1] = static_cast<std::uint8_t>(v >> 8);
+        };
+        auto w32 = [&](std::size_t at, std::uint32_t v) {
+            w16(at, v & 0xFFFFu);
+            w16(at + 2, v >> 16);
+        };
+        static constexpr std::uint8_t kSig[8] = {0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1};
+        std::memcpy(ole.data(), kSig, 8);
+        w16(26, 3);
+        w16(28, 0xFFFE);
+        w16(30, 9);
+        w32(44, fat_secs);
+        w32(48, dir);
+        w32(56, 4096);
+        w32(68, 0xFFFFFFFE);
+        for (std::uint32_t i = 0; i < 109; ++i)
+            w32(76 + i * std::size_t{4}, i < fat_secs ? i : 0xFFFFFFFFu);
+        auto fat = [&](std::uint32_t sector, std::uint32_t next) {
+            w32(512 + sector * std::size_t{4}, next);
+        };
+        for (std::uint32_t i = 0; i < fat_secs; ++i)
+            fat(i, 0xFFFFFFFD);
+        fat(dir, 0xFFFFFFFE);
+        for (std::size_t i = 0; i < order.size(); ++i)
+            fat(first + order[i], i + 1 < order.size() ? first + order[i + 1] : 0xFFFFFFFEu);
+        const std::size_t entry = (1 + dir) * std::size_t{512};
+        ole[entry + 66] = 2;
+        w32(entry + 116, first + order.front());
+        w32(entry + 120, static_cast<std::uint32_t>(data.size()));
+        std::memcpy(ole.data() + (1 + first) * std::size_t{512}, data.data(), data.size());
+        return ole;
+    };
+    auto gzip_at = [](Bytes& data, std::size_t at) {
+        data[at] = 0x1F;
+        data[at + 1] = 0x8B;
+        data[at + 2] = 0x08;
+    };
+
+    constexpr std::uint32_t kRuns = 6000;
+    Bytes data(kRuns * std::size_t{512}, 0x33);
+    std::vector<std::uint32_t> order;
+    for (std::uint32_t i = 0; i < kRuns; ++i) {
+        gzip_at(data, i * std::size_t{512});
+        order.push_back(kRuns - 1 - i);
+    }
+    const auto many = transforms::container_layout(ole_with(data, order));
+    ASSERT_TRUE(many);
+    EXPECT_EQ(many->pieces.size(), 4096u);
+
+    // Three runs, the one in the middle around a picture: the picture stays, its run does not.
+    const Bytes jpg = jpeg();
+    const std::uint32_t mid = static_cast<std::uint32_t>((64 + jpg.size() + 511) / 512);
+    Bytes three((mid + 16) * std::size_t{512}, 0x33);
+    for (const std::size_t at : {std::size_t{0}, std::size_t{8}, std::size_t{8} + mid})
+        gzip_at(three, at * 512);
+    std::memcpy(three.data() + 8 * 512 + 64, jpg.data(), jpg.size());
+    order.clear();
+    for (std::uint32_t i = 0; i < 8; ++i)
+        order.push_back(8 + mid + i);
+    for (std::uint32_t i = 0; i < mid; ++i)
+        order.push_back(8 + i);
+    for (std::uint32_t i = 0; i < 8; ++i)
+        order.push_back(i);
+    const Bytes ole = ole_with(three, order);
+    const auto layout = transforms::container_layout(ole);
+    ASSERT_TRUE(layout);
+    ASSERT_EQ(layout->pieces.size(), 3u);
+    EXPECT_EQ(layout->pieces[0].length, 8 * 512u);
+    EXPECT_EQ(layout->pieces[1].length, jpg.size());
+    EXPECT_EQ(layout->pieces[2].length, 8 * 512u);
+}
