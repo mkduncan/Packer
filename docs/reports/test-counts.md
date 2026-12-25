@@ -6,9 +6,9 @@ Headline `win-release` CTest counts for Packer `0.4.0` (generated from CTest, ne
 
 | Label / Scope | Tests |
 |---|---:|
-| `fast` | 716 |
-| `fast\|full` | 820 |
-| total | 821 |
+| `fast` | 717 |
+| `fast\|full` | 821 |
+| total | 822 |
 
 - `full` label count: `105` (`full.Fuzz.GenerateSeeds` carries both `fast` and `full` labels).
 - `extended` tests beyond `fast|full`: `1` (includes `extended.RoundTrip.Over4GiB`).
