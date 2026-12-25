@@ -1,0 +1,82 @@
+docs-office with less or no repacking, against 0.3.0 (D-0094)
+=============================================================
+
+Generated from the compare-linux.json artifact of bench.yml: the released 0.3.0 program
+and the new one in turn on the same ubuntu-24.04 machine, 4 threads. Times are medians,
+peaks the highest of all rounds. More than 1.00x the speed is faster than 0.3.0.
+
+"no-tf" sets resources.max_nesting_depth=0. For these files, which are all PDF or old
+Office files, the format rule no_transforms gives archives of the same size.
+
+Threshold for naming an option in the notes, against 0.3.0 with its defaults: both speeds
+at least 0.95x, archives at most 1% larger. no-tf meets it at both profiles, depth 1 does
+not (created at 0.82x and 0.80x the speed, extracted at 0.19x and 0.50x).
+
+Run 51846833012, commit 0dd07eb, 5 rounds, AMD EPYC 7763 64-Core Processor
+
+                               0.3.0           new    
+docs-office Balanced, files equal after extraction
+  archive, bytes          14,740,228    12,473,316    -15.379%
+  create, s                    1.830         3.048    0.60x the speed
+  create peak, MiB               282           266    0.94 times
+  extract, s                   0.054         0.560    0.10x the speed
+  extract peak, MiB               42            76    1.80 times
+  create rounds, 0.3.0, s    1.83  1.86  1.83  1.88  1.82
+  create rounds, new, s      3.05  3.02  3.05  3.06  3.02
+  extract rounds, 0.3.0, s   0.05  0.05  0.05  0.06  0.05
+  extract rounds, new, s     0.56  0.55  0.56  0.56  0.56
+
+docs-office Balanced:no-tf, files equal after extraction
+  archive, bytes          14,745,945    14,745,945    +0.000%
+  create, s                    0.137         0.142    0.97x the speed
+  create peak, MiB                90            88    0.98 times
+  extract, s                   0.048         0.048    1.01x the speed
+  extract peak, MiB               42            40    0.95 times
+  create rounds, 0.3.0, s    0.14  0.14  0.14  0.14  0.14
+  create rounds, new, s      0.14  0.14  0.14  0.15  0.15
+  extract rounds, 0.3.0, s   0.05  0.05  0.05  0.05  0.05
+  extract rounds, new, s     0.05  0.05  0.05  0.05  0.05
+
+docs-office Balanced@resources.max_nesting_depth=1, files equal after extraction
+  archive, bytes          14,740,228    13,198,186    -10.461%
+  create, s                    1.796         2.179    0.82x the speed
+  create peak, MiB               282           268    0.95 times
+  extract, s                   0.055         0.291    0.19x the speed
+  extract peak, MiB               42            60    1.42 times
+  create rounds, 0.3.0, s    1.79  1.80  1.81  1.80  1.78
+  create rounds, new, s      2.19  2.18  2.17  2.20  2.16
+  extract rounds, 0.3.0, s   0.05  0.06  0.05  0.06  0.05
+  extract rounds, new, s     0.30  0.29  0.29  0.29  0.28
+
+docs-office Maximum, files equal after extraction
+  archive, bytes          13,686,391    11,365,559    -16.957%
+  create, s                   64.919        78.129    0.83x the speed
+  create peak, MiB               369           501    1.36 times
+  extract, s                   0.182         0.648    0.28x the speed
+  extract peak, MiB               60            98    1.63 times
+  create rounds, 0.3.0, s    64.92  65.98  64.38  65.31  61.60
+  create rounds, new, s      79.52  76.14  77.47  78.13  80.20
+  extract rounds, 0.3.0, s   0.18  0.18  0.18  0.18  0.18
+  extract rounds, new, s     0.65  0.64  0.65  0.64  0.65
+
+docs-office Maximum:no-tf, files equal after extraction
+  archive, bytes          13,686,548    13,686,548    +0.000%
+  create, s                   50.709        49.369    1.03x the speed
+  create peak, MiB               335           333    0.99 times
+  extract, s                   0.181         0.173    1.04x the speed
+  extract peak, MiB               60            58    0.96 times
+  create rounds, 0.3.0, s    51.78  51.60  49.41  50.71  47.62
+  create rounds, new, s      51.80  48.41  49.37  48.85  51.06
+  extract rounds, 0.3.0, s   0.18  0.18  0.18  0.19  0.18
+  extract rounds, new, s     0.18  0.17  0.17  0.17  0.17
+
+docs-office Maximum@resources.max_nesting_depth=1, files equal after extraction
+  archive, bytes          13,686,391    11,957,124    -12.635%
+  create, s                   64.371        80.492    0.80x the speed
+  create peak, MiB               370           495    1.34 times
+  extract, s                   0.183         0.362    0.50x the speed
+  extract peak, MiB               61            86    1.42 times
+  create rounds, 0.3.0, s    65.10  64.26  65.44  64.37  63.64
+  create rounds, new, s      83.04  80.49  81.02  76.74  79.15
+  extract rounds, 0.3.0, s   0.18  0.18  0.19  0.18  0.18
+  extract rounds, new, s     0.37  0.36  0.37  0.36  0.36

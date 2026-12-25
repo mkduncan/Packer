@@ -4628,6 +4628,7 @@ decision gets a new entry that supersedes the old one.
   `reports/item3-small-file-*` and
   `reports/item2-max-speed-51571157341-linux.txt`.
 
+<a id="d-0094"></a>
 ## D-0094 Bound what documents that inflate a lot cost (0.4.0)
 
 - **Context:** Since pictures and sound inside PDF and old Office files are
@@ -4666,6 +4667,12 @@ decision gets a new entry that supersedes the old one.
   (0.28 -> 0.44 s at Balanced, 0.34 -> 0.51 s at Maximum between runs
   `51826349562` and `51838557377`). People who extract such documents often are
   better off without the repacking, which the changelog says first.
+- **Without the repacking:** the format rule `no_transforms` for `type:pdf` and
+  `type:ole` gives archives at most 0.04% larger than those of `v0.3.0`, which
+  extract as fast and are created faster (1.83 -> 0.14 s at Balanced, 64.9 -> 49.4
+  s at Maximum). Stopping after one level of nesting is no substitute: creation
+  stays at 0.8 of the speed. The same run measured the defaults again, at 0.60 and
+  0.83 of the creation speed (run `51846833012`).
 - **Everything else:** the code before and after this change writes the same
   archive of 263 source files, byte for byte, at Balanced and Maximum. `mixed`,
   `sources` and `silesia` differ from `v0.3.0` by at most 0.001% in size (runs
