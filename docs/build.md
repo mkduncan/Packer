@@ -7,7 +7,7 @@
 | Windows x64 (Tier 1) | clang-cl, lld-link, llvm-lib (shipped executables, `win-release`) | 18 (first with `-fcomplex-arithmetic`); verified with 22.1.3 (VS-bundled) | verified; ThinLTO (D-0070); also UBSan (`win-clangcl-ubsan`) and coverage |
 | Windows x64 (Tier 1) | MSVC cl.exe and link.exe (`win-msvc-release`; AddressSanitizer, fuzzing, `/analyze`) | 19.40 (VS 2022 17.10); verified with 19.51 (VS 2026 18.11) | verified |
 | Linux x86-64 (Tier 2) | GCC / Clang / musl-gcc | GCC 13 / Clang 19; Ubuntu 24.04 (GCC 14, Clang 19) & Alpine 3.21 (musl GCC 14.2.0) | verified in CI across `linux-static-core`, `linux-gui`, `linux-clang`, `linux-musl-static` (`verify-static.sh` + `verify-hardening.sh`), `linux-asan-ubsan`, `linux-tsan`, and `clang-tidy` ([VERIFICATION.md](VERIFICATION.md)); interactive Wayland/X11 desktop sessions remain manual (L-001) |
-| macOS (Tier 3) | Apple Clang | Xcode 15, deployment target 12.0 | CLI/engine (`macos-release`, `-DPACKER_BUILD_GUI=OFF`) verified in gating `macos-15` ARM64 CI with `scripts/verify-static.sh`; desktop GUI out of scope (L-002) |
+| macOS (Tier 3) | Apple Clang | Xcode 15, deployment target 14.0 | CLI/engine (`macos-release`, `-DPACKER_BUILD_GUI=OFF`) verified in gating `macos-15` ARM64 CI with `scripts/verify-static.sh`; desktop GUI out of scope (L-002) |
 
 Required tools: CMake 3.28+, Ninja, Git. No preinstalled compression program
 is needed to build. Python is used only by optional development scripts.
@@ -110,8 +110,9 @@ cmake -DBUILD_DIR=build/win-release -DSOURCE_DIR=. -P scripts/package.cmake
 writes `dist/packer-<version>-windows-x64.zip` and its `.sha256` file
 (`-DDIST_DIR=<dir>` chooses another folder; on Linux it defaults to
 deterministic UTC `.tar.gz` as `dist/packer-<version>-linux-x64[<suffix>].tar.gz`,
-with optional `-DPKG_SUFFIX=<str>` and `-DPKG_FORMAT=zip|tar.gz`, as used by
-`.github/workflows/release.yml`). Each package holds the
+and on macOS to `dist/packer-<version>-macos-arm64.tar.gz`, with optional
+`-DPKG_SUFFIX=<str>` and `-DPKG_FORMAT=zip|tar.gz`, as used by
+`.github/workflows/release.yml`; the name follows the processor the build is for). Each package holds the
 built executables (`packer` and, when built, `packer-gui`), `LICENSE`,
 `THIRD_PARTY_NOTICES.txt`, the SPDX 2.3 SBOM `sbom.spdx.json`,
 `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`. Packaging the
