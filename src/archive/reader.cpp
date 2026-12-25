@@ -886,6 +886,8 @@ void ArchiveReader::cache_drop(std::uint64_t id) {
     cache_used_ -= it->second.first->size();
     lru_.erase(it->second.second);
     cache_.erase(it);
+    if (id < last_step_.size())
+        expiry_.erase({last_step_[static_cast<std::size_t>(id)], id});
 }
 
 void ArchiveReader::cache_put(std::uint64_t id, std::shared_ptr<const Bytes> data) {
@@ -893,13 +895,12 @@ void ArchiveReader::cache_put(std::uint64_t id, std::shared_ptr<const Bytes> dat
     if (sz > limits_.block_cache_bytes)
         return;
     // Blocks whose last planned reader is an earlier step.
-    if (!last_step_.empty())
-        for (auto it = lru_.begin(); it != lru_.end();) {
-            const std::uint64_t b = *it++;
-            const std::size_t last = b < last_step_.size() ? last_step_[static_cast<std::size_t>(b)] : 0;
-            if (last != 0 && last <= cur_step_ && active_chunk_block_ != b)
-                cache_drop(b);
-        }
+    for (auto it = expiry_.begin(); it != expiry_.end() && it->first <= cur_step_;) {
+        const std::uint64_t b = (it++)->second;
+        ++expiry_checks_;
+        if (active_chunk_block_ != b)
+            cache_drop(b);
+    }
     auto is_dead = [&](std::uint64_t b) {
         if (last_step_.empty() || b >= last_step_.size())
             return false;
@@ -923,6 +924,8 @@ void ArchiveReader::cache_put(std::uint64_t id, std::shared_ptr<const Bytes> dat
     lru_.push_front(id);
     cache_.emplace(id, std::make_pair(std::move(data), lru_.begin()));
     cache_used_ += sz;
+    if (id < last_step_.size() && last_step_[static_cast<std::size_t>(id)] != 0)
+        expiry_.emplace(last_step_[static_cast<std::size_t>(id)], id);
 }
 
 Result<std::shared_ptr<const Bytes>> ArchiveReader::block(std::uint64_t id, std::stop_token stop) {
@@ -1201,6 +1204,7 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
 
 void ArchiveReader::plan_streams(std::span<const std::uint64_t> streams) {
     last_step_.assign(index_.blocks.size(), 0);
+    expiry_.clear();
     cur_step_ = 0;
     active_chunk_block_.reset();
     bulk_streams_.clear();
@@ -1271,6 +1275,9 @@ void ArchiveReader::plan_streams(std::span<const std::uint64_t> streams) {
             mark_dep(mark_dep, dep);
         }
     }
+    for (const auto& [id, held] : cache_)
+        if (last_step_[static_cast<std::size_t>(id)] != 0)
+            expiry_.emplace(last_step_[static_cast<std::size_t>(id)], id);
 }
 
 // A derived stream reconstructed ahead of use, or null. The blocks it was made
@@ -1299,6 +1306,7 @@ Status ArchiveReader::read_stream(std::uint64_t id, const ByteSink& sink, const 
         return make_error(ErrorCode::corrupt, "stream id out of range");
     const StreamDesc& s = index_.streams[static_cast<std::size_t>(id)];
     if (s.kind == StreamKind::derived) {
+        PACKER_TRY_STATUS(check_reconstruction(id));
         PACKER_TRY_ASSIGN(const auto ahead, take_derived(id));
         if (ahead)
             return sink(*ahead);
@@ -1559,7 +1567,7 @@ Result<Bytes> ArchiveReader::rebuild(std::uint64_t id, const std::stop_token& st
         total = *t;
     }
     InputParts parts(*this, s.inputs, stop);
-    TransformContext ctx;
+    TransformContext ctx; // threads stays 1: InputParts::read is not made for several
     ctx.stop = stop;
     ctx.method_version = s.method.version;
     PACKER_TRY_ASSIGN(out, tf->inverse_from(parts, s.params, s.size, ctx));

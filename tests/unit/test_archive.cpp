@@ -8,8 +8,11 @@
 #include "test_support.hpp"
 
 #include <filesystem>
+#include <format>
 #include <gtest/gtest.h>
+#include <numeric>
 #include <random>
+#include <tuple>
 
 using namespace packer;
 using namespace packer::archive;
@@ -505,5 +508,72 @@ TEST(Archive, DecodingAheadGivesTheSameBytesAndErrorsInAnyOrder) {
         } else {
             EXPECT_EQ(want.error().message, have.error().message);
         }
+    }
+}
+
+// A crafted archive can hold very many tiny blocks. Putting one into the cache
+// must not look at all the others, whether one stream reads them or a step each.
+TEST(Archive, FinishedBlocksAreFoundWithoutWalkingTheCache) {
+    constexpr std::uint64_t kBlocks = 10000;
+    TempDir dir;
+    const auto path = dir.path() / "tiny.pkra";
+    auto w = ArchiveWriter::create(path, {.uuid = fixed_uuid()});
+    ASSERT_TRUE(w.has_value()) << w.error().message;
+    auto add_stream = [&](const Bytes& data, ChunkRange chunks) {
+        StreamDesc s;
+        s.size = data.size();
+        s.chunks.push_back(chunks);
+        Entry e;
+        e.name = std::format("{:05}", w->index().streams.size());
+        e.size = data.size();
+        e.stream = w->index().streams.size();
+        e.digest = Blake3::hash(data);
+        w->index().streams.push_back(s);
+        w->index().entries.push_back(std::move(e));
+    };
+    const StageSpec store{&codecs::store(), {}};
+    Bytes all;
+    for (std::uint64_t i = 0; i < kBlocks; ++i) {
+        const Bytes b = pattern(4, static_cast<std::uint32_t>(i));
+        const auto encoded = encode_block(b, std::span(&store, 1), {});
+        ASSERT_TRUE(encoded.has_value()) << encoded.error().message;
+        const auto id = w->add_block(*encoded);
+        ASSERT_TRUE(id.has_value()) << id.error().message;
+        w->index().chunks.push_back({*id, 0, b.size(), Blake3::hash(b)});
+        add_stream(b, {i, 1});
+        all.insert(all.end(), b.begin(), b.end());
+    }
+    add_stream(all, {0, kBlocks});
+    const auto written = w->finish();
+    ASSERT_TRUE(written.has_value()) << written.error().message;
+
+    std::vector<std::uint64_t> each(kBlocks);
+    std::iota(each.begin(), each.end(), std::uint64_t{0});
+    std::vector<std::uint64_t> each_then_all = each;
+    each_then_all.push_back(kBlocks);
+    // The bytes held at the end: a block goes at the first put after its last step.
+    const std::tuple<const char*, std::vector<std::uint64_t>, std::uint64_t> plans[] = {
+        {"one stream of all blocks", {kBlocks}, all.size()},
+        {"a step for each block, then all of them", each_then_all, all.size()},
+        {"a step for each block", each, 4},
+    };
+    for (const auto& [name, plan, held] : plans) {
+        auto r = ArchiveReader::open(path);
+        ASSERT_TRUE(r.has_value()) << r.error().message;
+        r->plan_streams(plan);
+        Bytes got;
+        for (std::size_t step = 0; step < plan.size(); ++step) {
+            r->set_stream_step(step);
+            got.clear();
+            const auto read = r->read_stream(plan[step], [&](ByteSpan b) -> Status {
+                got.insert(got.end(), b.begin(), b.end());
+                return {};
+            });
+            ASSERT_TRUE(read.has_value()) << name << ": " << read.error().message;
+        }
+        EXPECT_EQ(got, plan.back() == kBlocks ? all : pattern(4, kBlocks - 1)) << name;
+        EXPECT_EQ(r->blocks_decoded(), kBlocks) << name;
+        EXPECT_EQ(r->cached_bytes(), held) << name;
+        EXPECT_LE(r->expiry_checks(), kBlocks) << name;
     }
 }

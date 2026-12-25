@@ -16,6 +16,7 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <set>
 #include <span>
 #include <stop_token>
 #include <unordered_map>
@@ -131,6 +132,8 @@ public:
     [[nodiscard]] std::uint64_t blocks_decoded() const noexcept { return blocks_decoded_; }
     // Raw bytes of the decoded blocks held now.
     [[nodiscard]] std::uint64_t cached_bytes() const noexcept { return cache_used_; }
+    // How often a held block was looked at to find those no later step reads.
+    [[nodiscard]] std::uint64_t expiry_checks() const noexcept { return expiry_checks_; }
 
 private:
     ArchiveReader() = default;
@@ -160,8 +163,11 @@ private:
         cache_;
     std::uint64_t cache_used_ = 0;
     std::uint64_t blocks_decoded_ = 0;
+    std::uint64_t expiry_checks_ = 0;
     std::vector<std::size_t> last_step_; // per block: 1 + last planned stream step reading it (0 = never)
     std::size_t cur_step_ = 0;
+    // The held blocks with a planned last step, the earliest first: {last_step_[block], block}.
+    std::set<std::pair<std::size_t, std::uint64_t>> expiry_;
     std::unordered_set<std::uint64_t> bulk_streams_; // planned derived streams read a block at a time
     std::vector<bool> on_demand_;                    // per block: read by one of those, not decoded ahead
     // While one of them is read: how many of its stored inputs still read a block.
