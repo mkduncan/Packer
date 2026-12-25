@@ -19,6 +19,7 @@
 #include "transform_input.hpp"
 #include "transforms/transforms.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>

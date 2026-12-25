@@ -26,9 +26,10 @@ fi
 
 echo "apt-install: installing ${missing[*]}"
 for attempt in 1 2 3; do
-  if timeout 600 "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive bash -c '
+  # timeout runs as root: as a user it cannot stop apt-get, which then keeps the lock.
+  if "${sudo_cmd[@]}" timeout --kill-after=15 600 env DEBIAN_FRONTEND=noninteractive bash -c '
     apt-get update -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
-    apt-get install -y --no-install-recommends \
+    apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=120 \
       -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
       "$@"
   ' _ "${missing[@]}"; then

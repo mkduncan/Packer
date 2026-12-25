@@ -17,6 +17,7 @@
 #include "test_support.hpp"
 #include "transforms/transforms.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <filesystem>

@@ -28,6 +28,7 @@
 #include <functional>
 #include <gtest/gtest.h>
 #include <latch>
+#include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <optional>
