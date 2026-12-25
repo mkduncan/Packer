@@ -4613,6 +4613,12 @@ decision gets a new entry that supersedes the old one.
 - **Cost accepted:** Maximum creates `silesia` at 0.80 of `v0.2.5`'s speed for
   2.39 times its extraction speed (run `51571157341`). Extraction with the
   worker pool holds more decoded data in memory; figures are in the changelog.
+- **Measured at Maximum later:** the ordering was released for Maximum without a
+  measurement above two solid blocks. `two-releases-large` (Go 1.23.0 and 1.25.0,
+  244 MiB) compares `v0.3.0`, which orders, with a build that does not: 23,917,850
+  against 27,872,453 bytes, and faster in both directions (run `51812391903`,
+  `reports/item2-file-order-maximum-51812391903-linux.txt`). The threshold for
+  keeping it was 1%.
 - **Compatibility:** archive format 1.1 is unchanged. `v0.2.5` lists, verifies
   and extracts archives with split blocks and reordered files, which the
   `linux-prev-release-compat` CI job checks on every full run.

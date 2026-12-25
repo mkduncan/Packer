@@ -1,0 +1,37 @@
+Extreme, 0.3.0 (packer-baseline) against commit 5f632ee, ubuntu-24.04, 4 threads.
+Copied from the compare-linux.txt artifacts of two bench.yml runs; the round times at the end are from compare-linux.json.
+
+Run 51815796052
+== mixed: 16 files, 22,535,126 bytes
+   round 1 of 5
+   round 2 of 5
+   round 3 of 5
+   round 4 of 5
+   round 5 of 5
+   packer-baseline Extreme                                6,754,179  29.97%  c  297.73s  x  65.54s  bit-exact
+   packer          Extreme                                6,754,179  29.97%  c  305.32s  x  70.50s  bit-exact
+
+#### Interleaved speed ratios (baseline / current, median wall time; >1.0x = faster)
+
+| Corpus | Profile | Baseline bytes | Current bytes | Size delta | Identical | Create speedup | Extract speedup | Bit-exact |
+|---|---|---:|---:|---:|---|---:|---:|---|
+| mixed | Extreme | 6,754,179 | 6,754,179 | +0.000% | yes | 0.98x | 0.93x | yes |
+
+Run 51815799007
+== sources: 2317 files, 33,283,514 bytes
+   round 1 of 2
+   round 2 of 2
+   packer-baseline Extreme                                5,338,997  16.04%  c 1048.07s  x 125.66s  bit-exact
+   packer          Extreme                                5,338,997  16.04%  c 1057.39s  x 128.44s  bit-exact
+
+#### Interleaved speed ratios (baseline / current, median wall time; >1.0x = faster)
+
+| Corpus | Profile | Baseline bytes | Current bytes | Size delta | Identical | Create speedup | Extract speedup | Bit-exact |
+|---|---|---:|---:|---:|---|---:|---:|---|
+| sources | Extreme | 5,338,997 | 5,338,997 | +0.000% | yes | 0.99x | 0.98x | yes |
+
+mixed, extraction seconds by round (processor seconds):
+  0.3.0    68.93 (123.16)  62.86 (128.46)  62.68 (128.71)  70.08 (124.52)  65.54 (133.60)
+  5f632ee  70.59 (125.39)  70.50 (125.43)  64.20 (131.57)  69.89 (141.26)  70.56 (125.77)
+Both programs take either about 63 s or about 70 s for a similar processor time. 5f632ee took the long way in
+four of five rounds and 0.3.0 in two; five rounds do not show whether that share changed.

@@ -13,6 +13,10 @@ the archive format is versioned independently (docs/format/).
   - At Balanced, creation takes 3.2 s instead of 1.9 s and extraction 0.39 s instead of 0.04 s; extraction needs up to 232 MiB of memory instead of 42 MiB.
   - At Maximum, creation takes 111 s instead of 60 s and up to 1,026 MiB instead of 372 MiB; extraction takes 0.95 s instead of 0.18 s and up to 202 MiB instead of 61 MiB.
 
+### Measured
+- **Ordering the files of parallel trees also pays at Maximum.** `0.3.0` introduced it without a measurement above two solid blocks. On two releases of Go (244 MiB) the archive is 23,917,850 bytes with it and 27,872,453 without, 14.2% smaller; creation takes 251 s instead of 284 s and extraction 3.2 s instead of 5.2 s ([report](docs/reports/item2-file-order-maximum-51812391903-linux.txt), run `51812391903`). It stays on.
+- **Extreme creates archives at 0.98 to 0.99 times the speed of `0.3.0`,** measured for the first time: 0.98 on `mixed` and 0.99 on `sources`, with identical archives ([report](docs/reports/item2-extreme-51815796052-51815799007-linux.txt)). Extracting `mixed` took 70.5 s instead of 65.5 s in the median; both versions switch between about 63 s and 70 s, so five rounds do not settle whether it became slower.
+
 ### Fixed
 - **`extract --overwrite` and `--existing resume` can no longer replace the archive they read.** On Linux and macOS, an archive extracted into its own folder was overwritten when it contained a file with its own name. That file is now reported as not extracted, and the archive stays as it was.
 
