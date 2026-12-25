@@ -15,6 +15,7 @@ import argparse
 import copy
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -26,6 +27,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -82,8 +85,17 @@ def fetch_verified(url: str, expected_sha256: str, cache_path: Path) -> Path:
         cache_path.unlink()
     tmp = cache_path.with_suffix(cache_path.suffix + ".tmp")
     req = urllib.request.Request(url, headers={"User-Agent": "Packer-Bench/1.0"})
-    with urllib.request.urlopen(req, timeout=180) as r, tmp.open("wb") as f:
-        shutil.copyfileobj(r, f, length=1 << 20)
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r, tmp.open("wb") as f:
+                shutil.copyfileobj(r, f, length=1 << 20)
+            break
+        except (OSError, http.client.HTTPException) as e:
+            # A busy server; a 4xx answer will not change.
+            if attempt == 3 or (isinstance(e, urllib.error.HTTPError) and e.code < 500):
+                raise
+            print(f"{url}: {e}; trying again", file=sys.stderr)
+            time.sleep(10 * 3**attempt)
     got = sha256_file(tmp)
     if got != expected_sha256:
         tmp.unlink(missing_ok=True)

@@ -13,9 +13,11 @@
 #include "transforms/transforms.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <format>
 #include <set>
+#include <unordered_set>
 
 namespace packer::transforms {
 namespace {
@@ -23,6 +25,13 @@ namespace {
 constexpr std::uint64_t kMaxPieces = 65536;
 constexpr std::uint64_t kMinPiece = 64;
 constexpr std::uint64_t kMaxInput = 2ull << 30;
+constexpr std::size_t kMaxMediaScanBytes = 256u << 20;
+constexpr std::size_t kMaxMediaProbes = 4096;
+constexpr std::size_t kMaxJpegMarkers = 4096;
+constexpr std::size_t kMaxPngChunks = 8192;
+constexpr std::size_t kMinEmbeddedJpeg = 512;
+constexpr std::size_t kMinEmbeddedPng = 256;
+constexpr std::size_t kMinEmbeddedWav = 512;
 
 std::uint32_t le16(ByteSpan b, std::uint64_t at) {
     return b[static_cast<std::size_t>(at)] | (std::uint32_t{b[static_cast<std::size_t>(at + 1)]} << 8);
@@ -732,7 +741,7 @@ public:
             m.memory_note = "whole stream in memory: input, skeleton, and pieces";
             m.suitable_for =
                 "TAR (including PAX/GNU), ZIP/ZIP64, CPIO, ISO 9660, ar/deb, Quake PAK, Doom WAD, "
-                "Godot PCK, and nested streams";
+                "Godot PCK, images and sound in PDF and OLE (.doc, .xls, .ppt) files, and nested streams";
             m.decoder_note = "interleaves the skeleton and the pieces; layout in docs/format/methods.md";
             m.whole_buffer = true;
             m.safe_for_untrusted = true;
@@ -748,7 +757,7 @@ public:
                                                    const TransformContext& ctx) const override {
         if (input.size() > kMaxInput)
             return std::optional<TransformOutput>{};
-        const auto l = container_layout(input);
+        const auto l = container_layout(input, &ctx);
         if (!l || l->pieces.empty())
             return std::optional<TransformOutput>{};
         if (ctx.stop.stop_requested())
@@ -845,9 +854,359 @@ std::optional<ContainerLayout> rpm_layout(ByteSpan in) {
     return l;
 }
 
+bool media_budget_expired(const TransformContext* ctx) noexcept {
+    if (!ctx)
+        return false;
+    if (ctx->stop.stop_requested())
+        return true;
+    return ctx->deadline && std::chrono::steady_clock::now() >= *ctx->deadline;
+}
+
+// Walks JPEG marker segments from SOI (FF D8) at `start` to EOI (FF D9),
+// skipping APP/COM payloads (including nested EXIF thumbnails) by length.
+// Returns whether that is a complete JPEG; `p` is where the reading ended.
+bool parse_jpeg_at(ByteSpan in, std::size_t start, std::size_t& p) noexcept {
+    p = start;
+    if (start + 4 > in.size() || in[start] != 0xFFu || in[start + 1] != 0xD8u || in[start + 2] != 0xFFu)
+        return false;
+    const std::uint8_t m0 = in[start + 3];
+    if (!((m0 >= 0xE0u && m0 <= 0xEFu) || m0 == 0xDBu || (m0 >= 0xC0u && m0 <= 0xC4u) || m0 == 0xDDu ||
+          m0 == 0xFEu))
+        return false;
+    p = start + 2;
+    bool saw_sof = false;
+    bool saw_sos = false;
+    for (std::size_t markers = 0; markers < kMaxJpegMarkers && p + 1 < in.size(); ++markers) {
+        if (in[p] != 0xFFu)
+            return false;
+        while (p < in.size() && in[p] == 0xFFu)
+            ++p;
+        if (p >= in.size())
+            return false;
+        const std::uint8_t m = in[p++];
+        if (m == 0xD9u) // EOI
+            return saw_sof && saw_sos;
+        if (m == 0x00u || m == 0xD8u)
+            return false;
+        if (m == 0x01u || (m >= 0xD0u && m <= 0xD7u))
+            continue; // standalone marker (TEM, RST0..RST7)
+        if (p + 2 > in.size())
+            return false;
+        const std::size_t seg_len = be16(in, p);
+        if (seg_len < 2 || seg_len > in.size() - p)
+            return false;
+        if ((m >= 0xC0u && m <= 0xC3u) || (m >= 0xC5u && m <= 0xC7u) || (m >= 0xC9u && m <= 0xCBu) ||
+            (m >= 0xCDu && m <= 0xCFu))
+            saw_sof = true;
+        p += seg_len;
+        if (m == 0xDAu) { // SOS: scan entropy-coded data to next non-stuffed/non-RST marker
+            saw_sos = true;
+            while (p < in.size()) {
+                const auto* hit =
+                    static_cast<const std::uint8_t*>(std::memchr(in.data() + p, 0xFF, in.size() - p));
+                if (!hit) {
+                    p = in.size();
+                    return false;
+                }
+                const std::size_t ff = static_cast<std::size_t>(hit - in.data());
+                if (ff + 1 >= in.size())
+                    return false;
+                const std::uint8_t next = in[ff + 1];
+                if (next == 0x00u || (next >= 0xD0u && next <= 0xD7u)) {
+                    p = ff + 2;
+                    continue;
+                }
+                if (next == 0xFFu) {
+                    p = ff + 1;
+                    continue;
+                }
+                p = ff;
+                break;
+            }
+        }
+    }
+    return false;
+}
+
+bool is_png_type_byte(std::uint8_t b) noexcept {
+    return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z');
+}
+
+// Walks PNG chunks from signature through IEND. Returns total byte length or 0.
+std::size_t parse_png_at(ByteSpan in, std::size_t start) noexcept {
+    static constexpr std::uint8_t kSig[8] = {0x89u, 'P', 'N', 'G', '\r', '\n', 0x1Au, '\n'};
+    if (start + 33 > in.size() || std::memcmp(in.data() + start, kSig, 8) != 0)
+        return 0;
+    std::size_t p = start + 8;
+    bool first = true;
+    for (std::size_t chunks = 0; chunks < kMaxPngChunks && p + 12 <= in.size(); ++chunks) {
+        const std::uint32_t clen = be32(in, p);
+        if (clen > 0x7FFFFFFFu || static_cast<std::size_t>(clen) + 12u > in.size() - p)
+            return 0;
+        const std::uint8_t* ty = in.data() + p + 4;
+        if (!is_png_type_byte(ty[0]) || !is_png_type_byte(ty[1]) || !is_png_type_byte(ty[2]) ||
+            !is_png_type_byte(ty[3]))
+            return 0;
+        if (first) {
+            if (clen != 13 || std::memcmp(ty, "IHDR", 4) != 0)
+                return 0;
+            first = false;
+        }
+        p += 12u + static_cast<std::size_t>(clen);
+        if (std::memcmp(ty, "IEND", 4) == 0)
+            return clen == 0 ? (p - start) : 0;
+    }
+    return 0;
+}
+
+// Validates a RIFF/WAVE container with fmt (PCM/float/extensible) and data chunks.
+std::size_t parse_wav_at(ByteSpan in, std::size_t start) noexcept {
+    if (start + 44 > in.size() || std::memcmp(in.data() + start, "RIFF", 4) != 0 ||
+        std::memcmp(in.data() + start + 8, "WAVE", 4) != 0)
+        return 0;
+    const std::uint64_t riff_sz = le32(in, start + 4);
+    if (riff_sz < 36 || riff_sz > in.size() - start - 8)
+        return 0;
+    const std::size_t total = static_cast<std::size_t>(riff_sz + 8);
+    bool has_fmt = false;
+    bool has_data = false;
+    std::size_t p = start + 12;
+    for (std::size_t chunks = 0; chunks < 4096 && p + 8 <= start + total; ++chunks) {
+        const std::uint32_t csz = le32(in, p + 4);
+        const std::uint64_t step = 8u + std::uint64_t{csz} + (csz & 1u);
+        if (std::uint64_t{csz} > start + total - p - 8)
+            return 0;
+        if (std::memcmp(in.data() + p, "fmt ", 4) == 0 && csz >= 16) {
+            const std::uint32_t tag = le16(in, p + 8);
+            if (tag == 1 || tag == 3 || tag == 0xFFFEu)
+                has_fmt = true;
+        } else if (std::memcmp(in.data() + p, "data", 4) == 0 && csz >= 256) {
+            has_data = true;
+        }
+        if (step > start + total - p)
+            break;
+        p += static_cast<std::size_t>(step);
+    }
+    return (has_fmt && has_data) ? total : 0;
+}
+
+void scan_embedded_media(ByteSpan in, const TransformContext* ctx, std::vector<Piece>& out) {
+    const std::size_t limit = std::min(in.size(), kMaxMediaScanBytes);
+    std::size_t probes = 0;
+    // A damaged picture is read up to its fault and then once more by the scan.
+    // Many of them, one behind the other, must not make the scan quadratic.
+    std::size_t failed_reads_left = in.size();
+    for (std::size_t pos = 0; pos + 8 < limit && out.size() < 4096 && probes < kMaxMediaProbes;) {
+        if ((pos & 0x3FFFFu) == 0 && media_budget_expired(ctx))
+            break;
+        const std::uint8_t b = in[pos];
+        if (b == 0xFFu && pos + kMinEmbeddedJpeg <= in.size() && in[pos + 1] == 0xD8u &&
+            in[pos + 2] == 0xFFu) {
+            ++probes;
+            std::size_t end = 0;
+            if (parse_jpeg_at(in, pos, end)) {
+                if (end - pos >= kMinEmbeddedJpeg) {
+                    out.push_back({pos, end - pos});
+                    pos = end;
+                    continue;
+                }
+            } else if (end - pos > failed_reads_left) {
+                break;
+            } else {
+                failed_reads_left -= end - pos;
+            }
+        } else if (b == 0x89u && pos + kMinEmbeddedPng <= in.size() && in[pos + 1] == 'P' &&
+                   in[pos + 2] == 'N' && in[pos + 3] == 'G') {
+            ++probes;
+            const std::size_t len = parse_png_at(in, pos);
+            if (len >= kMinEmbeddedPng) {
+                out.push_back({pos, len});
+                pos += len;
+                continue;
+            }
+        } else if (b == 'R' && pos + kMinEmbeddedWav <= in.size() && in[pos + 1] == 'I' &&
+                   in[pos + 2] == 'F' && in[pos + 3] == 'F' && in[pos + 8] == 'W' && in[pos + 9] == 'A' &&
+                   in[pos + 10] == 'V' && in[pos + 11] == 'E') {
+            ++probes;
+            const std::size_t len = parse_wav_at(in, pos);
+            if (len >= kMinEmbeddedWav) {
+                out.push_back({pos, len});
+                pos += len;
+                continue;
+            }
+        }
+        ++pos;
+    }
+}
+
+std::optional<ContainerLayout> pdf_layout(ByteSpan in, const TransformContext* ctx) {
+    if (in.size() < 64 || std::memcmp(in.data(), "%PDF-", 5) != 0)
+        return std::nullopt;
+    ContainerLayout l;
+    l.kind = "PDF";
+    scan_embedded_media(in, ctx, l.pieces);
+    l.skeleton_transforms = {"deflate-rebuild"};
+    l.pieces = sort_disjoint(std::move(l.pieces));
+    if (l.pieces.empty())
+        return std::nullopt;
+    return l;
+}
+
+// OLE Compound File Binary (CFB v3/v4): extracts embedded JPEG/PNG/WAVE spans
+// plus contiguous FAT stream runs that start with zlib/gzip/ZIP signatures.
+std::optional<ContainerLayout> ole_layout(ByteSpan in, const TransformContext* ctx) {
+    static constexpr std::uint8_t kOle[8] = {0xD0u, 0xCFu, 0x11u, 0xE0u, 0xA1u, 0xB1u, 0x1Au, 0xE1u};
+    if (in.size() < 512 || std::memcmp(in.data(), kOle, 8) != 0)
+        return std::nullopt;
+    const std::uint32_t major = le16(in, 26);
+    const std::uint32_t bom = le16(in, 28);
+    const std::uint32_t shift = le16(in, 30);
+    if (bom != 0xFFFEu || !((major == 3 && shift == 9) || (major == 4 && shift == 12)))
+        return std::nullopt;
+    const std::uint64_t sec_sz = std::uint64_t{1} << shift;
+    if (in.size() < sec_sz)
+        return std::nullopt;
+    const std::uint64_t total_secs = (in.size() - sec_sz) / sec_sz;
+    if (total_secs == 0 || total_secs > (1ull << 24))
+        return std::nullopt;
+    const std::uint32_t num_fat = le32(in, 44);
+    const std::uint32_t first_dir = le32(in, 48);
+    const std::uint32_t mini_cutoff = le32(in, 56);
+    const std::uint32_t first_difat = le32(in, 68);
+    const std::uint32_t num_difat = le32(in, 72);
+    if (num_fat == 0 || num_fat > total_secs || num_fat > 131072u || num_difat > 4096u)
+        return std::nullopt;
+    constexpr std::uint32_t kEndOfChain = 0xFFFFFFFEu;
+    constexpr std::uint32_t kFreeSec = 0xFFFFFFFFu;
+    constexpr std::uint32_t kMaxRegSec = 0xFFFFFFFAu;
+    constexpr std::size_t kMaxStreamRuns = 4096;
+    auto sec_off = [&](std::uint32_t sid) noexcept { return (std::uint64_t{sid} + 1u) * sec_sz; };
+
+    std::vector<std::uint32_t> fat_secs;
+    fat_secs.reserve(num_fat);
+    for (std::size_t i = 0; i < 109 && fat_secs.size() < num_fat; ++i) {
+        const std::uint32_t s = le32(in, 76 + i * 4);
+        if (s == kFreeSec)
+            break;
+        if (s < total_secs)
+            fat_secs.push_back(s);
+    }
+    std::uint32_t cur_df = first_difat;
+    std::unordered_set<std::uint32_t> seen_df;
+    const std::uint64_t entries_per_sec = sec_sz / 4;
+    for (std::uint32_t d = 0; d < num_difat && cur_df <= kMaxRegSec && cur_df < total_secs &&
+                              fat_secs.size() < num_fat && seen_df.insert(cur_df).second;
+         ++d) {
+        const std::uint64_t base = sec_off(cur_df);
+        for (std::uint64_t j = 0; j + 1 < entries_per_sec && fat_secs.size() < num_fat; ++j) {
+            const std::uint32_t s = le32(in, base + j * 4);
+            if (s == kFreeSec)
+                break;
+            if (s < total_secs)
+                fat_secs.push_back(s);
+        }
+        cur_df = le32(in, base + (entries_per_sec - 1) * 4);
+    }
+    std::vector<std::uint32_t> fat;
+    fat.reserve(std::min<std::uint64_t>(fat_secs.size() * entries_per_sec, total_secs));
+    for (const std::uint32_t fs : fat_secs) {
+        if (fat.size() >= total_secs)
+            break;
+        const std::uint64_t base = sec_off(fs);
+        for (std::uint64_t j = 0; j < entries_per_sec && fat.size() < total_secs; ++j)
+            fat.push_back(le32(in, base + j * 4));
+    }
+
+    ContainerLayout l;
+    l.kind = "OLE";
+    l.skeleton_transforms = {"deflate-rebuild"};
+    // Collect embedded media first so contiguous media spans inside wrapper streams take priority.
+    scan_embedded_media(in, ctx, l.pieces);
+
+    auto starts_transformable = [](ByteSpan s) noexcept {
+        if (s.size() < 64)
+            return false;
+        if (s[0] == 0x1Fu && s[1] == 0x8Bu && s[2] == 0x08u)
+            return true;
+        if (s[0] == 'P' && s[1] == 'K' && s[2] == 0x03u && s[3] == 0x04u)
+            return true;
+        if ((s[0] & 0x0Fu) == 8u && (s[0] >> 4) <= 7u && (((std::uint32_t{s[0]} << 8) | s[1]) % 31u) == 0u)
+            return true;
+        return false;
+    };
+
+    std::uint32_t ds = first_dir;
+    std::unordered_set<std::uint32_t> seen_dir;
+    const std::uint64_t dirs_per_sec = sec_sz / 128;
+    std::vector<Piece> stream_pieces;
+    auto add_run = [&](std::uint32_t first, std::uint64_t len) {
+        const std::uint64_t off = sec_off(first);
+        if (len >= 512 && stream_pieces.size() < kMaxStreamRuns &&
+            starts_transformable(in.subspan(static_cast<std::size_t>(off), static_cast<std::size_t>(len))))
+            stream_pieces.push_back({off, len});
+    };
+    // No two streams share a sector, so each is followed once at most.
+    std::vector<bool> used(static_cast<std::size_t>(total_secs));
+    for (std::size_t step = 0; step < 4096 && ds != kEndOfChain && ds <= kMaxRegSec && ds < total_secs &&
+                               seen_dir.insert(ds).second;
+         ++step) {
+        const std::uint64_t dbase = sec_off(ds);
+        for (std::uint64_t k = 0; k < dirs_per_sec && stream_pieces.size() < kMaxStreamRuns; ++k) {
+            const std::uint64_t eoff = dbase + k * 128;
+            if (in[static_cast<std::size_t>(eoff + 66)] != 2u) // stream object
+                continue;
+            const std::uint32_t start_sec = le32(in, eoff + 116);
+            const std::uint64_t sz = (major == 3) ? le32(in, eoff + 120) : le64(in, eoff + 120);
+            if (sz < std::max<std::uint64_t>(mini_cutoff, 512u) || sz > in.size() || start_sec >= total_secs)
+                continue;
+            // Follow FAT chain and emit contiguous sector runs when transformable.
+            std::uint32_t cur = start_sec;
+            std::uint64_t rem = sz;
+            std::uint32_t run_start = cur;
+            std::uint64_t run_len = 0;
+            while (rem > 0 && cur < total_secs && !used[cur] && stream_pieces.size() < kMaxStreamRuns) {
+                used[cur] = true;
+                const std::uint64_t take = std::min(rem, sec_sz);
+                if (run_len == 0) {
+                    run_start = cur;
+                    run_len = take;
+                } else if (cur == run_start + run_len / sec_sz) {
+                    run_len += take;
+                } else {
+                    add_run(run_start, run_len);
+                    run_start = cur;
+                    run_len = take;
+                }
+                rem -= take;
+                if (cur >= fat.size())
+                    break;
+                cur = fat[cur];
+            }
+            add_run(run_start, run_len);
+        }
+        if (ds >= fat.size())
+            break;
+        ds = fat[ds];
+    }
+    // Add the stream runs that do not touch embedded media. The scan found the media in ascending
+    // order and without overlaps, so the first one that ends behind a run's start decides.
+    const std::size_t media = l.pieces.size();
+    for (const auto& sp : stream_pieces) {
+        const auto end = l.pieces.begin() + static_cast<std::ptrdiff_t>(media);
+        const auto mp = std::partition_point(
+            l.pieces.begin(), end, [&](const Piece& m) { return m.offset + m.length <= sp.offset; });
+        if (mp == end || mp->offset >= sp.offset + sp.length)
+            l.pieces.push_back(sp);
+    }
+    l.pieces = sort_disjoint(std::move(l.pieces));
+    if (l.pieces.empty())
+        return std::nullopt;
+    return l;
+}
+
 } // namespace
 
-std::optional<ContainerLayout> container_layout(ByteSpan input) {
+std::optional<ContainerLayout> container_layout(ByteSpan input, const TransformContext* ctx) {
     if (input.size() >= 4 && le32(input, 0) == 0x04034B50)
         return zip_layout(input);
     if (input.size() >= 8 && std::memcmp(input.data(), "!<arch>\n", 8) == 0)
@@ -877,6 +1236,11 @@ std::optional<ContainerLayout> container_layout(ByteSpan input) {
     }
     if (input.size() >= 512 && tar_header_ok(input.first(512)))
         return tar_layout(input);
+    if (input.size() >= 64 && std::memcmp(input.data(), "%PDF-", 5) == 0)
+        return pdf_layout(input, ctx);
+    if (input.size() >= 512 && input[0] == 0xD0u && input[1] == 0xCFu && input[2] == 0x11u &&
+        input[3] == 0xE0u && input[4] == 0xA1u && input[5] == 0xB1u && input[6] == 0x1Au && input[7] == 0xE1u)
+        return ole_layout(input, ctx);
     return zip_layout(input); // ZIP after a prefix (self-extracting archives)
 }
 

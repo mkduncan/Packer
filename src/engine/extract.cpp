@@ -48,14 +48,19 @@ void invoke_before_commit(const std::filesystem::path& destination, const std::s
         copy(destination, stop);
 }
 
+std::atomic<std::uint64_t> g_small_queue_peak_bytes{0};
+std::atomic<std::size_t> g_small_queue_peak_files{0};
+std::atomic<unsigned> g_small_write_delay_ms{0};
+
 using archive::Entry;
 using archive::EntryType;
 using Native = std::filesystem::path::string_type;
 constexpr std::size_t kWriteRun = 4u << 20;
 constexpr std::uint64_t kSmallPoolMaxFile = 1u << 20;
 constexpr std::size_t kSmallPoolMinFiles = 20;
-constexpr std::size_t kSmallPoolMaxPending = 512;
-constexpr std::uint64_t kSmallPoolMaxBytes = 32u << 20;
+constexpr std::size_t kSmallPoolMaxPending = 64;
+constexpr std::uint64_t kSmallPoolMaxBytes = 4u << 20;
+constexpr const char* kIsTheArchive = "this name belongs to the archive that is being read; not overwritten";
 
 struct SmallFileTask {
     std::size_t seq = 0;
@@ -67,6 +72,7 @@ struct SmallFileTask {
     Bytes data;
     const archive::Metadata* meta = nullptr;
     const fs::RestorePolicy* meta_policy = nullptr;
+    const fs::FileStamp* archive = nullptr;
     ExistingPolicy existing = ExistingPolicy::fail;
     bool durable = false;
     bool allow_replace = false;
@@ -125,6 +131,11 @@ SmallFileOutcome run_small_file(const SmallFileTask& t, const std::stop_token& s
                     o.kind = SmallFileOutcome::Kind::needs_sync;
                     return false;
                 }
+                if (fs::is_same_file(t.dest, *t.archive)) {
+                    o.kind = SmallFileOutcome::Kind::failed;
+                    o.message = kIsTheArchive;
+                    return false;
+                }
                 replace = true;
                 break;
             }
@@ -167,6 +178,7 @@ SmallFileOutcome run_small_file(const SmallFileTask& t, const std::stop_token& s
             return o;
         }
     }
+    invoke_before_commit(t.dest, stop);
     if (stop.stop_requested()) {
         out->discard();
         o.kind = SmallFileOutcome::Kind::cancelled;
@@ -203,6 +215,7 @@ public:
         SmallFileTask task;
         SmallFileOutcome outcome;
         bool done = false;
+        std::atomic<bool> ready{false};
     };
 
     SmallFilePool(unsigned nworkers, bool stop_on_error, std::uint64_t max_bytes, std::stop_token stop)
@@ -233,6 +246,8 @@ public:
         for (auto& t : workers_)
             if (t.joinable())
                 t.join();
+        g_small_queue_peak_bytes.store(peak_bytes_, std::memory_order_relaxed);
+        g_small_queue_peak_files.store(peak_files_, std::memory_order_relaxed);
     }
 
     SmallFilePool(const SmallFilePool&) = delete;
@@ -243,16 +258,17 @@ public:
         return earliest_fail_.load(std::memory_order_acquire) != std::numeric_limits<std::size_t>::max();
     }
 
-    bool can_submit_without_blocking(std::size_t pending_count, std::uint64_t bytes) const noexcept {
-        return pending_count < kSmallPoolMaxPending &&
-               (pending_count == 0 || queued_bytes_.load(std::memory_order_relaxed) + bytes <= max_bytes_);
+    bool can_submit_without_blocking(std::uint64_t bytes) const noexcept {
+        return held_files_ < kSmallPoolMaxPending &&
+               (held_files_ == 0 || queued_bytes_.load(std::memory_order_relaxed) + bytes <= max_bytes_);
     }
 
     std::shared_ptr<Slot> submit(SmallFileTask task) {
         auto slot = std::make_shared<Slot>();
         const std::uint64_t sz = task.data.size();
         slot->task = std::move(task);
-        queued_bytes_.fetch_add(sz, std::memory_order_relaxed);
+        peak_bytes_ = std::max(peak_bytes_, queued_bytes_.fetch_add(sz, std::memory_order_relaxed) + sz);
+        peak_files_ = std::max(peak_files_, ++held_files_);
         {
             std::lock_guard lock(mu_);
             queue_.push_back(slot);
@@ -270,7 +286,11 @@ public:
         --waiters_;
     }
 
-    void release_bytes(std::uint64_t sz) noexcept { queued_bytes_.fetch_sub(sz, std::memory_order_relaxed); }
+    // The caller has taken over the result of a file of `sz` bytes.
+    void release(std::uint64_t sz) noexcept {
+        queued_bytes_.fetch_sub(sz, std::memory_order_relaxed);
+        --held_files_;
+    }
 
     void note_fail(std::size_t seq) noexcept {
         if (!stop_on_error_)
@@ -318,6 +338,8 @@ private:
             if (stop_on_error_ && slot->task.seq >= earliest_fail_.load(std::memory_order_acquire)) {
                 slot->outcome.kind = SmallFileOutcome::Kind::aborted;
             } else {
+                if (const unsigned ms = g_small_write_delay_ms.load(std::memory_order_relaxed))
+                    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
                 try {
                     slot->outcome = run_small_file(slot->task, stop_);
                 } catch (const std::bad_alloc&) {
@@ -339,7 +361,7 @@ private:
                     note_fail(slot->task.seq);
             }
             if (slot->outcome.kind != SmallFileOutcome::Kind::needs_sync)
-                slot->task.data.clear();
+                Bytes{}.swap(slot->task.data);
             bool notify = false;
             {
                 std::lock_guard lock(mu_);
@@ -347,6 +369,7 @@ private:
                     it != busy_parents_.end())
                     busy_parents_.erase(it);
                 slot->done = true;
+                slot->ready.store(true, std::memory_order_release);
                 notify = waiters_ > 0;
             }
             if (notify)
@@ -359,6 +382,10 @@ private:
     std::stop_token stop_;
     std::atomic<std::size_t> earliest_fail_{std::numeric_limits<std::size_t>::max()};
     std::atomic<std::uint64_t> queued_bytes_{0};
+    // Submitted and not yet released. Only the submitting thread uses these.
+    std::size_t held_files_ = 0;
+    std::size_t peak_files_ = 0;
+    std::uint64_t peak_bytes_ = 0;
     std::mutex mu_;
     std::condition_variable cv_work_;
     std::condition_variable cv_done_;
@@ -488,9 +515,9 @@ struct Item {
 class Job {
 public:
     Job(const ExtractOptions& o, Progress& pr, std::stop_token stop, archive::ArchiveReader& r,
-        ExtractReport& rep)
-        : o_(o), pr_(pr), stop_(std::move(stop)), r_(r), x_(r.index()), rep_(rep), items_(x_.entries.size()) {
-    }
+        const fs::FileStamp& archive, std::vector<std::uint8_t> leave_out, ExtractReport& rep)
+        : o_(o), pr_(pr), stop_(std::move(stop)), r_(r), x_(r.index()), archive_(archive), rep_(rep),
+          items_(x_.entries.size()), leave_out_(std::move(leave_out)) {}
 
     Status run();
 
@@ -572,9 +599,11 @@ private:
     std::stop_token stop_;
     archive::ArchiveReader& r_;
     const archive::Index& x_;
+    const fs::FileStamp archive_; // never overwritten
     ExtractReport& rep_;
     std::vector<Item> items_;
     std::vector<std::uint8_t> marks_ = std::vector<std::uint8_t>(items_.size());
+    std::vector<std::uint8_t> leave_out_; // empty, or one flag per entry
     std::vector<std::int8_t> dir_safe_ = std::vector<std::int8_t>(items_.size(), -1);
     std::vector<std::uint8_t> dir_uncompressed_ = std::vector<std::uint8_t>(items_.size(), 1);
     bool root_uncompressed_ = true;
@@ -649,6 +678,9 @@ Status Job::select() {
             if (items_[i].included && x_.entries[i].parent != 0)
                 items_[static_cast<std::size_t>(x_.entries[i].parent - 1)].included = true;
     }
+    for (std::size_t i = 0; i < leave_out_.size(); ++i)
+        if (leave_out_[i])
+            items_[i].included = false;
     for (std::size_t i = 0; i < n; ++i)
         items_[i].display = entry_display_path(x_, i);
     return {};
@@ -739,6 +771,8 @@ bool Job::check_existing(const Item& it, bool& skip, bool& replace) {
         return false;
     case ExistingPolicy::overwrite:
     case ExistingPolicy::resume: // do_file keeps a file whose content matches
+        if (fs::is_same_file(it.dest, archive_))
+            return fail(it, kIsTheArchive), false;
         replace = true;
         return true;
     }
@@ -1332,7 +1366,6 @@ Status Job::run() {
         dir_scheduled.assign(n, 0);
         dir_fresh.assign(n, 0);
     }
-    std::size_t pending_files = 0;
     std::size_t next_seq = 0;
     bool rollback_mode = false;
     std::vector<std::filesystem::path> rollback_paths;
@@ -1379,20 +1412,19 @@ Status Job::run() {
             ++pr_.done_items;
             return;
         }
-        --pending_files;
         pool->wait_slot(ev.slot);
-        pool->release_bytes(ev.bytes);
+        pool->release(ev.bytes);
         if (rollback_mode) {
             if (ev.slot->outcome.committed)
                 rollback_paths.push_back(items_[ev.entry_idx].dest);
-            ev.slot->task.data.clear();
+            Bytes{}.swap(ev.slot->task.data);
             return;
         }
         if (ev.slot->outcome.kind == SmallFileOutcome::Kind::needs_sync) {
             ev.slot->task.allow_replace = true;
             ev.slot->task.parent_fresh = false;
             ev.slot->outcome = run_small_file(ev.slot->task, stop_);
-            ev.slot->task.data.clear();
+            Bytes{}.swap(ev.slot->task.data);
         }
         Item& it = items_[ev.entry_idx];
         const Entry& e = x_.entries[ev.entry_idx];
@@ -1547,7 +1579,17 @@ Status Job::run() {
                     continue;
                 }
             }
-            while (!pending.empty() && !pool->can_submit_without_blocking(pending_files, e.size)) {
+            while (!pending.empty() &&
+                   (pending.front().is_dir || pending.front().slot->ready.load(std::memory_order_acquire))) {
+                drain_one();
+                if (stopped() || rollback_mode)
+                    break;
+            }
+            if (stopped() || rollback_mode || pool->has_failure()) {
+                drain_all();
+                break;
+            }
+            while (!pending.empty() && !pool->can_submit_without_blocking(e.size)) {
                 drain_one();
                 if (stopped() || rollback_mode)
                     break;
@@ -1609,6 +1651,7 @@ Status Job::run() {
             task.data = std::move(data);
             task.meta = &e.meta;
             task.meta_policy = &o_.metadata;
+            task.archive = &archive_;
             task.existing = o_.existing;
             task.durable = o_.durable;
             task.allow_replace = o_.continue_on_error;
@@ -1617,7 +1660,6 @@ Status Job::run() {
             const std::uint64_t sz = task.data.size();
             auto slot = pool->submit(std::move(task));
             pending.push_back({false, false, i, sz, read_s, std::move(slot)});
-            ++pending_files;
             continue;
         }
         if (!pending.empty()) {
@@ -1861,13 +1903,9 @@ std::vector<std::vector<std::string>> item_notes(const ExtractReport& r) {
 }
 
 Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, const std::stop_token& stop) {
-    ExtractReport rep;
-    rep.dry_run = o.dry_run;
-    rep.destination = o.destination;
     pr.reset(JobPhase::extracting);
     PACKER_TRY_ASSIGN(archive::ArchiveReader r,
                       archive::ArchiveReader::open(o.archive, o.limits, o.password));
-    rep.index_warning = r.index_warning();
     const auto& x = r.index();
 
     // Extraction preconditions: every decoder present and every block's decode memory
@@ -1893,7 +1931,19 @@ Result<ExtractReport> extract_archive(const ExtractOptions& o, Progress& pr, con
                                   " MiB to decode; the memory limit is " +
                                   std::to_string(o.limits.max_block_memory >> 20) + " MiB");
     }
-    Job job(o, pr, stop, r, rep);
+    return extract_opened(r, o, {}, pr, stop);
+}
+
+Result<ExtractReport> extract_opened(archive::ArchiveReader& r, const ExtractOptions& o,
+                                     std::vector<std::uint8_t> leave_out, Progress& pr,
+                                     const std::stop_token& stop) {
+    PACKER_TRY_ASSIGN(const fs::FileStamp archive, r.file_stamp());
+    ExtractReport rep;
+    rep.dry_run = o.dry_run;
+    rep.destination = o.destination;
+    rep.index_warning = r.index_warning();
+    pr.phase = JobPhase::extracting;
+    Job job(o, pr, stop, r, archive, std::move(leave_out), rep);
     const auto s = job.run();
     job.record_items();
     rep.blocks_decoded = r.blocks_decoded();
@@ -1915,6 +1965,15 @@ void testing::set_before_commit_hook(BeforeCommitHook hook) {
         before_commit_hook() = std::move(hook);
     }
     g_before_commit_enabled.store(enable, std::memory_order_release);
+}
+
+void testing::set_small_write_delay(unsigned milliseconds) {
+    g_small_write_delay_ms.store(milliseconds, std::memory_order_relaxed);
+}
+
+testing::SmallQueuePeak testing::last_small_queue_peak() {
+    return {.bytes = g_small_queue_peak_bytes.load(std::memory_order_relaxed),
+            .files = g_small_queue_peak_files.load(std::memory_order_relaxed)};
 }
 
 } // namespace packer::engine

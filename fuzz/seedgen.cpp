@@ -2,7 +2,7 @@
 // implementation, so seeds never drift from what the writer produces.
 //   packer_fuzz_seedgen <output-dir>
 // Creates
-// <output-dir>/{index,archive,profile,codec,identify,identify-signatures,transform,extract,cli,gui_files}/.
+// <output-dir>/{index,archive,profile,codec,identify,identify-signatures,transform,extract,salvage,cli,gui_files}/.
 #include "analysis/signatures.hpp"
 #include "archive/codec.hpp"
 #include "archive/pipeline.hpp"
@@ -19,6 +19,7 @@
 #include "transform_input.hpp"
 #include "transforms/transforms.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -641,6 +642,7 @@ std::vector<std::pair<std::string, Bytes>> transform_samples() {
         zip.insert(zip.end(), 18, 0);
         v.emplace_back("zip", std::move(zip));
     }
+    Bytes png_file;
     if (auto body = transforms::pinned_deflate(plain, 6, 8, 15, 1)) {
         Bytes z{0x78, 0x9C};
         z.insert(z.end(), body->begin(), body->end());
@@ -652,6 +654,7 @@ std::vector<std::pair<std::string, Bytes>> transform_samples() {
         append_png_chunk(png, "IDAT", ByteSpan(z).first(half));
         append_png_chunk(png, "IDAT", ByteSpan(z).subspan(half));
         append_png_chunk(png, "IEND", {});
+        png_file = png;
         v.emplace_back("png", std::move(png));
     }
     if (auto jpg = engine::transform_known_answer_input("jpeg-brunsli")) {
@@ -707,6 +710,68 @@ std::vector<std::pair<std::string, Bytes>> transform_samples() {
     if (auto gz = gzip_of(cpio_of("usr/bin/a", payload)))
         v.emplace_back("rpm", rpm_of(*gz));
 
+    // A PDF with a JPEG and an OLE/CFB v3 file with a PNG.
+    auto make_ole_v3 = [](ByteSpan stream) {
+        const std::uint32_t data_secs = static_cast<std::uint32_t>((stream.size() + 511) / 512);
+        const std::uint32_t total_secs = 2 + data_secs;
+        Bytes b((1 + total_secs) * 512, 0);
+        auto w16 = [&](std::size_t at, std::uint16_t val) {
+            b[at] = static_cast<std::uint8_t>(val);
+            b[at + 1] = static_cast<std::uint8_t>(val >> 8);
+        };
+        auto w32 = [&](std::size_t at, std::uint32_t val) {
+            for (int i = 0; i < 4; ++i)
+                b[at + i] = static_cast<std::uint8_t>(val >> (8 * i));
+        };
+        static constexpr std::uint8_t kSig[8] = {0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1};
+        std::memcpy(b.data(), kSig, 8);
+        w16(24, 0x003E);
+        w16(26, 3);
+        w16(28, 0xFFFE);
+        w16(30, 9);
+        w16(32, 6);
+        w32(44, 1);          // num_fat
+        w32(48, 1);          // first_dir
+        w32(56, 4096);       // mini_cutoff
+        w32(60, 0xFFFFFFFE); // first_mini_fat
+        w32(68, 0xFFFFFFFE); // first_difat
+        w32(72, 0);          // num_difat
+        for (std::size_t i = 0; i < 109; ++i)
+            w32(76 + i * 4, i == 0 ? 0u : 0xFFFFFFFFu);
+        for (std::size_t i = 0; i < 128; ++i)
+            w32(512 + i * 4, 0xFFFFFFFFu);
+        w32(512 + 0, 0xFFFFFFFD); // FAT sector
+        w32(512 + 4, 0xFFFFFFFE); // Dir sector
+        for (std::uint32_t i = 0; i < data_secs; ++i)
+            w32(512 + (2 + i) * 4, (i + 1 == data_secs) ? 0xFFFFFFFEu : (3 + i));
+        b[1024 + 66] = 5; // Root Entry
+        const std::size_t e1 = 1024 + 128;
+        static constexpr std::uint8_t kName[10] = {'D', 0, 'a', 0, 't', 0, 'a', 0, 0, 0};
+        std::memcpy(b.data() + e1, kName, sizeof(kName));
+        w16(e1 + 64, 10);
+        b[e1 + 66] = 2; // stream object
+        w32(e1 + 116, 2);
+        w32(e1 + 120, static_cast<std::uint32_t>(stream.size()));
+        std::memcpy(b.data() + 3 * 512, stream.data(), stream.size());
+        return b;
+    };
+    if (auto jpg = engine::transform_known_answer_input("jpeg-brunsli")) {
+        const std::string hdr = "%PDF-1.4\n1 0 obj << /Filter /DCTDecode /Length " +
+                                std::to_string(jpg->size()) + " >>\nstream\n";
+        const std::string ftr = "\nendstream\nendobj\n%%EOF\n";
+        Bytes pdf(hdr.begin(), hdr.end());
+        pdf.insert(pdf.end(), jpg->begin(), jpg->end());
+        pdf.insert(pdf.end(), ftr.begin(), ftr.end());
+        v.emplace_back("pdf-jpeg", std::move(pdf));
+    }
+    if (!png_file.empty()) {
+        Bytes ole_stream(64, 0x00u);
+        ole_stream.insert(ole_stream.end(), png_file.begin(), png_file.end());
+        if (ole_stream.size() < 4096)
+            ole_stream.resize(4096, 0);
+        v.emplace_back("ole-cfb", make_ole_v3(ole_stream));
+    }
+
     // Multi-stream rebuilder seeds (concatenated frames/streams).
     auto concat2 = [](const Result<Bytes>& s) -> std::optional<Bytes> {
         if (!s)
@@ -739,7 +804,7 @@ int main(int argc, char** argv) {
     std::error_code ec;
     // Emptied first, so seeds an earlier version wrote elsewhere do not stay.
     for (const char* d : {"index", "archive", "profile", "codec", "identify", "identify-signatures",
-                          "transform", "extract", "cli", "gui_files"}) {
+                          "transform", "extract", "salvage", "cli", "gui_files"}) {
         stdfs::remove_all(out / d, ec);
         stdfs::create_directories(out / d, ec);
     }
@@ -1165,20 +1230,32 @@ int main(int argc, char** argv) {
         stdfs::remove_all(in, ec);
     }
 
-    // extract: archive seeds prefixed with policy mode bytes, plus a hostile-name archive.
+    // extract & salvage: archive seeds prefixed with policy mode bytes, plus a few damaged copies.
     {
+        std::vector<stdfs::path> arc_seeds;
+        for (const auto& entry : stdfs::directory_iterator(out / "archive", ec))
+            if (entry.is_regular_file())
+                arc_seeds.push_back(entry.path());
+        std::sort(arc_seeds.begin(), arc_seeds.end());
         std::uint8_t mode = 0;
-        for (const auto& entry : stdfs::directory_iterator(out / "archive", ec)) {
-            if (!entry.is_regular_file())
-                continue;
+        int damaged_written = 0;
+        for (const auto& p : arc_seeds) {
             Bytes bytes;
-            if (!fs::read_whole_file(entry.path(), bytes, 1u << 20))
+            if (!fs::read_whole_file(p, bytes, 1u << 20))
                 continue;
             Bytes prefixed;
             prefixed.reserve(1 + bytes.size());
             prefixed.push_back(mode);
             prefixed.insert(prefixed.end(), bytes.begin(), bytes.end());
-            put(out / "extract" / (entry.path().stem().string() + ".extract"), prefixed);
+            put(out / "extract" / (p.stem().string() + ".extract"), prefixed);
+            put(out / "salvage" / (p.stem().string() + ".salvage"), prefixed);
+            if (bytes.size() > 192 && damaged_written < 5) {
+                Bytes damaged = prefixed;
+                const std::size_t tail = std::min<std::size_t>(bytes.size() - 64, 512);
+                std::fill(damaged.end() - static_cast<std::ptrdiff_t>(tail), damaged.end(), std::uint8_t{0});
+                put(out / "salvage" / (p.stem().string() + "-damaged.salvage"), damaged);
+                ++damaged_written;
+            }
             mode = static_cast<std::uint8_t>((mode + 17) & 0x7F);
         }
     }

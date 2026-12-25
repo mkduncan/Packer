@@ -940,7 +940,7 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size, bool head_is_t
     if (has(h, 0, "%PDF-") && u8(h, 5) >= '1' && u8(h, 5) <= '9' && u8(h, 6) == '.') {
         Match m = make("pdf", "PDF document", "application/pdf", Category::document, Confidence::high,
                        "%PDF- header with version", "deflate streams (typical)", "PDF objects and streams");
-        m.transforms = {"deflate-recompress"};
+        m.transforms = {"container-decompose", "deflate-recompress"};
         return m;
     }
     if (has(h, 0, {0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1})) {
@@ -949,6 +949,7 @@ std::optional<Match> detect_other(ByteSpan h, std::uint64_t size, bool head_is_t
                        "none", "FAT-organized sectors");
         if ((le16(h, 26) != 3 && le16(h, 26) != 4) || le16(h, 28) != 0xfffe)
             return damaged(m, "unknown major version or byte-order mark");
+        m.transforms = {"container-decompose", "deflate-recompress"};
         return m;
     }
     if (has(h, 0, "AT&TFORM") && has(h, 12, "DJV"))

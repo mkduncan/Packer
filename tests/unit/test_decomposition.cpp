@@ -9,6 +9,7 @@
 #include "engine/analyze.hpp"
 #include "engine/create.hpp"
 #include "engine/extract.hpp"
+#include "engine/selftest.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/metadata.hpp"
 #include "registry/method_ids.hpp"
@@ -16,6 +17,7 @@
 #include "test_support.hpp"
 #include "transforms/transforms.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -1184,4 +1186,218 @@ TEST(ContainerSplit, Zip64PaxTarCpioIsoPakWadAndPckSplitAndRestoreBitExactly) {
         EXPECT_TRUE(saw_xz && saw_split && saw_brunsli) << notes(*cr);
         restores(t / "rpm.pkra", t / "in", t / "out");
     }
+}
+
+TEST(Decomposition, PicturesAndSoundInPdfAndOleFilesAreSplitAndRoundTrip) {
+    const Bytes jpg = jpeg();
+    Bytes png{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    {
+        auto add_chunk = [&](const char* type, ByteSpan data) {
+            be32(png, static_cast<std::uint32_t>(data.size()));
+            const std::size_t t0 = png.size();
+            png.insert(png.end(), type, type + 4);
+            png.insert(png.end(), data.begin(), data.end());
+            be32(png, crc(ByteSpan(png).subspan(t0)));
+        };
+        const Bytes ihdr{0, 0, 0, 128, 0, 0, 0, 128, 8, 2, 0, 0, 0}; // 128x128 RGB8
+        add_chunk("IHDR", ihdr);
+        Bytes raw;
+        raw.reserve(128 * (1 + 128 * 3));
+        for (std::uint32_t y = 0; y < 128; ++y) {
+            raw.push_back(0);
+            for (std::uint32_t x = 0; x < 128; ++x) {
+                raw.push_back(static_cast<std::uint8_t>((x * 2 + (y & 7u)) & 0xFFu));
+                raw.push_back(static_cast<std::uint8_t>((y * 2 + (x & 3u)) & 0xFFu));
+                raw.push_back(static_cast<std::uint8_t>(((x ^ y) & 15u) * 8u));
+            }
+        }
+        const Bytes zbody = body(raw, 6);
+        Bytes z{0x78, 0x9C};
+        z.insert(z.end(), zbody.begin(), zbody.end());
+        be32(z, adler(raw));
+        add_chunk("IDAT", z);
+        add_chunk("IEND", {});
+    }
+    const Bytes wav = engine::wav_flac_kat_input();
+    ASSERT_GT(jpg.size(), 512u);
+    ASSERT_GT(png.size(), 256u);
+    ASSERT_GT(wav.size(), 512u);
+
+    auto has_step = [](const engine::CreateReport& r, std::string_view method) {
+        return std::any_of(r.transforms.begin(), r.transforms.end(),
+                           [&](const auto& t) { return t.applied && t.method == method; });
+    };
+
+    // 1. PDF with a valid JPEG plus a fake JPEG signature (corrupt marker payload).
+    {
+        Bytes fake_jpg = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10};
+        fake_jpg.insert(fake_jpg.end(), 700, 0xAB);
+        fake_jpg.insert(fake_jpg.end(), {0xFF, 0xD9});
+        const std::string pre = "%PDF-1.7\n1 0 obj << /Length 999 >>\nstream\n";
+        const std::string mid = "\nendstream\n2 0 obj << /Filter /DCTDecode >>\nstream\n";
+        const std::string post = "\nendstream\nendobj\n%%EOF\n";
+        Bytes pdf(pre.begin(), pre.end());
+        pdf.insert(pdf.end(), fake_jpg.begin(), fake_jpg.end());
+        pdf.insert(pdf.end(), mid.begin(), mid.end());
+        const std::size_t jpg_off = pdf.size();
+        pdf.insert(pdf.end(), jpg.begin(), jpg.end());
+        pdf.insert(pdf.end(), post.begin(), post.end());
+
+        const auto layout = transforms::container_layout(pdf);
+        ASSERT_TRUE(layout);
+        EXPECT_EQ(layout->kind, "PDF");
+        ASSERT_EQ(layout->pieces.size(), 1u);
+        EXPECT_EQ(layout->pieces[0].offset, jpg_off);
+        EXPECT_EQ(layout->pieces[0].length, jpg.size());
+
+        const auto r = run("scan.pdf", pdf, builtin("Maximum"));
+        ASSERT_TRUE(r);
+        EXPECT_TRUE(has_step(r->report, "container-split")) << notes(r->report);
+        EXPECT_TRUE(has_step(r->report, "jpeg-brunsli")) << notes(r->report);
+    }
+
+    // 2. Minimal OLE/CFB v3 file with embedded PNG and WAV inside a FAT stream.
+    {
+        Bytes stream(64, 0x33);
+        stream.insert(stream.end(), png.begin(), png.end());
+        stream.insert(stream.end(), 64, 0x44);
+        stream.insert(stream.end(), wav.begin(), wav.end());
+        if (stream.size() < 4096)
+            stream.resize(4096, 0);
+        const std::uint32_t data_secs = static_cast<std::uint32_t>((stream.size() + 511) / 512);
+        Bytes ole((3 + data_secs) * 512, 0);
+        auto w16 = [&](std::size_t at, std::uint16_t v) {
+            ole[at] = static_cast<std::uint8_t>(v);
+            ole[at + 1] = static_cast<std::uint8_t>(v >> 8);
+        };
+        auto w32 = [&](std::size_t at, std::uint32_t v) {
+            for (int i = 0; i < 4; ++i)
+                ole[at + i] = static_cast<std::uint8_t>(v >> (8 * i));
+        };
+        static constexpr std::uint8_t kSig[8] = {0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1};
+        std::memcpy(ole.data(), kSig, 8);
+        w16(24, 0x003E);
+        w16(26, 3);
+        w16(28, 0xFFFE);
+        w16(30, 9);
+        w16(32, 6);
+        w32(44, 1);
+        w32(48, 1);
+        w32(56, 4096);
+        w32(60, 0xFFFFFFFE);
+        w32(68, 0xFFFFFFFE);
+        for (std::size_t i = 0; i < 109; ++i)
+            w32(76 + i * 4, i == 0 ? 0u : 0xFFFFFFFFu);
+        for (std::size_t i = 0; i < 128; ++i)
+            w32(512 + i * 4, 0xFFFFFFFFu);
+        w32(512 + 0, 0xFFFFFFFD);
+        w32(512 + 4, 0xFFFFFFFE);
+        for (std::uint32_t i = 0; i < data_secs; ++i)
+            w32(512 + (2 + i) * 4, (i + 1 == data_secs) ? 0xFFFFFFFEu : (3 + i));
+        ole[1024 + 66] = 5;
+        const std::size_t e1 = 1024 + 128;
+        static constexpr std::uint8_t kName[10] = {'D', 0, 'a', 0, 't', 0, 'a', 0, 0, 0};
+        std::memcpy(ole.data() + e1, kName, sizeof(kName));
+        w16(e1 + 64, 10);
+        ole[e1 + 66] = 2;
+        w32(e1 + 116, 2);
+        w32(e1 + 120, static_cast<std::uint32_t>(stream.size()));
+        std::memcpy(ole.data() + 3 * 512, stream.data(), stream.size());
+
+        const auto layout = transforms::container_layout(ole);
+        ASSERT_TRUE(layout);
+        EXPECT_EQ(layout->kind, "OLE");
+        EXPECT_EQ(layout->pieces.size(), 2u);
+
+        const auto r = run("deck.ppt", ole, builtin("Maximum"));
+        ASSERT_TRUE(r);
+        EXPECT_TRUE(has_step(r->report, "container-split")) << notes(r->report);
+        EXPECT_TRUE(has_step(r->report, "png-unfilter") || has_step(r->report, "deflate-rebuild"))
+            << notes(r->report);
+        EXPECT_TRUE(has_step(r->report, "wav-flac")) << notes(r->report);
+    }
+}
+
+TEST(Decomposition, ScatteredOleStreamStaysWithinThePieceLimit) {
+    // One stream whose sectors lie in descending order, so that each is a run of its own, and each
+    // starts like a gzip file. The header names up to 109 FAT sectors directly.
+    auto ole_with = [](const Bytes& data, const std::vector<std::uint32_t>& order) {
+        const std::uint32_t data_secs = static_cast<std::uint32_t>(data.size() / 512);
+        std::uint32_t fat_secs = 1;
+        while (fat_secs * 128 < fat_secs + 1 + data_secs)
+            ++fat_secs;
+        const std::uint32_t dir = fat_secs, first = fat_secs + 1;
+        Bytes ole((1 + first + data_secs) * std::size_t{512}, 0);
+        auto w16 = [&](std::size_t at, std::uint32_t v) {
+            ole[at] = static_cast<std::uint8_t>(v);
+            ole[at + 1] = static_cast<std::uint8_t>(v >> 8);
+        };
+        auto w32 = [&](std::size_t at, std::uint32_t v) {
+            w16(at, v & 0xFFFFu);
+            w16(at + 2, v >> 16);
+        };
+        static constexpr std::uint8_t kSig[8] = {0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1};
+        std::memcpy(ole.data(), kSig, 8);
+        w16(26, 3);
+        w16(28, 0xFFFE);
+        w16(30, 9);
+        w32(44, fat_secs);
+        w32(48, dir);
+        w32(56, 4096);
+        w32(68, 0xFFFFFFFE);
+        for (std::uint32_t i = 0; i < 109; ++i)
+            w32(76 + i * std::size_t{4}, i < fat_secs ? i : 0xFFFFFFFFu);
+        auto fat = [&](std::uint32_t sector, std::uint32_t next) {
+            w32(512 + sector * std::size_t{4}, next);
+        };
+        for (std::uint32_t i = 0; i < fat_secs; ++i)
+            fat(i, 0xFFFFFFFD);
+        fat(dir, 0xFFFFFFFE);
+        for (std::size_t i = 0; i < order.size(); ++i)
+            fat(first + order[i], i + 1 < order.size() ? first + order[i + 1] : 0xFFFFFFFEu);
+        const std::size_t entry = (1 + dir) * std::size_t{512};
+        ole[entry + 66] = 2;
+        w32(entry + 116, first + order.front());
+        w32(entry + 120, static_cast<std::uint32_t>(data.size()));
+        std::memcpy(ole.data() + (1 + first) * std::size_t{512}, data.data(), data.size());
+        return ole;
+    };
+    auto gzip_at = [](Bytes& data, std::size_t at) {
+        data[at] = 0x1F;
+        data[at + 1] = 0x8B;
+        data[at + 2] = 0x08;
+    };
+
+    constexpr std::uint32_t kRuns = 6000;
+    Bytes data(kRuns * std::size_t{512}, 0x33);
+    std::vector<std::uint32_t> order;
+    for (std::uint32_t i = 0; i < kRuns; ++i) {
+        gzip_at(data, i * std::size_t{512});
+        order.push_back(kRuns - 1 - i);
+    }
+    const auto many = transforms::container_layout(ole_with(data, order));
+    ASSERT_TRUE(many);
+    EXPECT_EQ(many->pieces.size(), 4096u);
+
+    // Three runs, the one in the middle around a picture: the picture stays, its run does not.
+    const Bytes jpg = jpeg();
+    const std::uint32_t mid = static_cast<std::uint32_t>((64 + jpg.size() + 511) / 512);
+    Bytes three((mid + 16) * std::size_t{512}, 0x33);
+    for (const std::size_t at : {std::size_t{0}, std::size_t{8}, std::size_t{8} + mid})
+        gzip_at(three, at * 512);
+    std::memcpy(three.data() + 8 * 512 + 64, jpg.data(), jpg.size());
+    order.clear();
+    for (std::uint32_t i = 0; i < 8; ++i)
+        order.push_back(8 + mid + i);
+    for (std::uint32_t i = 0; i < mid; ++i)
+        order.push_back(8 + i);
+    for (std::uint32_t i = 0; i < 8; ++i)
+        order.push_back(i);
+    const Bytes ole = ole_with(three, order);
+    const auto layout = transforms::container_layout(ole);
+    ASSERT_TRUE(layout);
+    ASSERT_EQ(layout->pieces.size(), 3u);
+    EXPECT_EQ(layout->pieces[0].length, 8 * 512u);
+    EXPECT_EQ(layout->pieces[1].length, jpg.size());
+    EXPECT_EQ(layout->pieces[2].length, 8 * 512u);
 }

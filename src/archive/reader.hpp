@@ -52,6 +52,12 @@ public:
     static Result<ArchiveReader> open(const std::filesystem::path& path, const ReadLimits& limits = {},
                                       const PasswordSource& password = {});
 
+    // Constructs a reader from a pre-validated index (used by `packer salvage`
+    // when opening an archive whose header, trailer, or file length is damaged).
+    static Result<ArchiveReader> open_salvaged(fs::InputFile file, Header header, Trailer trailer,
+                                               Index index, std::shared_ptr<const ArchiveKeys> keys,
+                                               const ReadLimits& limits = {}, std::string index_warning = {});
+
     ArchiveReader(ArchiveReader&&) noexcept;
     ArchiveReader& operator=(ArchiveReader&&) noexcept;
     ~ArchiveReader();
@@ -67,6 +73,7 @@ public:
     // Set when the primary index was unusable and the secondary copy was used.
     [[nodiscard]] const std::string& index_warning() const noexcept { return index_warning_; }
     [[nodiscard]] const std::filesystem::path& path() const noexcept { return file_.path(); }
+    [[nodiscard]] Result<fs::FileStamp> file_stamp() const { return file_.stamp(); }
 
     // Reads one block, checks its header and payload checksum, and decodes it.
     Result<std::shared_ptr<const Bytes>> block(std::uint64_t id, std::stop_token stop = {});

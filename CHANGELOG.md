@@ -5,6 +5,16 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+**What you get:**
+- **`packer salvage` rescues what is left of a damaged archive.** Every file whose data is intact is extracted under its name, with its times and attributes, and every lost file is named with its missing blocks. Damaged copies of the index are combined, and blocks are found again after bytes were inserted or cut out. When no file list can be read, the intact blocks are written as they are. The source archive is never changed. Exit code `1` means that something was lost.
+- **Extracting many small files needs a little less memory:** at most 64 decoded files or 4 MiB wait to be written, instead of 512 files or 32 MiB. On `sources` at Balanced the peak is 98 MiB instead of the 105 MiB of `0.3.0`, still more than the 68 MiB of `0.2.5`. A slow disk, where more files wait, was not measured.
+- **Pictures and sound inside PDF and old Office files (`.doc`, `.xls`, `.ppt`) are repacked,** as they already were in newer Office files and ZIP archives. On `docs-office` (scanned PDFs and Office files, 18 MB) the archive is 15.7% smaller than with `0.3.0` at Balanced and 18.3% smaller at Maximum. The price, compared with `0.3.0` ([report](docs/reports/unreleased-against-0.3.0.md), run `51729489270`):
+  - At Balanced, creation takes 3.2 s instead of 1.9 s and extraction 0.39 s instead of 0.04 s; extraction needs up to 232 MiB of memory instead of 42 MiB.
+  - At Maximum, creation takes 111 s instead of 60 s and up to 1,026 MiB instead of 372 MiB; extraction takes 0.95 s instead of 0.18 s and up to 202 MiB instead of 61 MiB.
+
+### Fixed
+- **`extract --overwrite` and `--existing resume` can no longer replace the archive they read.** On Linux and macOS, an archive extracted into its own folder was overwritten when it contained a file with its own name. That file is now reported as not extracted, and the archive stays as it was.
+
 ## [0.3.0] - 2026-12-25
 
 **What got worse since `0.2.5`** (Linux runners, 5 rounds; every row is in [docs/reports/release-0.3.0-against-0.2.5.md](docs/reports/release-0.3.0-against-0.2.5.md)):

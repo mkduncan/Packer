@@ -84,6 +84,10 @@ private:
     mutable std::atomic<std::uint64_t> max_read_{0};
 };
 
+// Whether `p` itself, not what a link there points to, is the file that `stamp`
+// was taken from.
+bool is_same_file(const std::filesystem::path& p, const FileStamp& stamp);
+
 class OutputFile {
 public:
     OutputFile() = default;

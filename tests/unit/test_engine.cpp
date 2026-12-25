@@ -28,6 +28,7 @@
 #include <functional>
 #include <gtest/gtest.h>
 #include <latch>
+#include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -504,6 +505,37 @@ TEST(Engine, NeverWritesThroughAnExistingJunction) {
     EXPECT_TRUE(stdfs::is_empty(t / "elsewhere"));
 }
 #endif
+
+TEST(Engine, NeverOverwritesTheArchiveItExtracts) {
+    TempDir t;
+    // Enough small files for the write threads, and one that is written directly.
+    for (int i = 0; i < 40; ++i)
+        put(t.path() / std::format("in/f{:02}.txt", i), std::format("content {}", i));
+    put(t / "in/small.pkra", "small");
+    put(t / "in/large.pkra", std::string(3u << 20, 'x'));
+    ASSERT_TRUE(make({t / "in"}, t / "x.pkra"));
+    for (const std::string_view name : {"small.pkra", "large.pkra"})
+        for (const unsigned threads : {1u, 4u})
+            for (const auto policy : {ExistingPolicy::overwrite, ExistingPolicy::resume}) {
+                const auto out =
+                    t.path() / std::format("out-{}-{}-{}", name, threads, static_cast<int>(policy));
+                stdfs::create_directories(out / "in");
+                const auto arc = out / "in" / name;
+                stdfs::copy_file(t / "x.pkra", arc);
+                ExtractOptions o;
+                o.archive = arc;
+                o.destination = out;
+                o.existing = policy;
+                o.continue_on_error = true;
+                o.threads = threads;
+                auto x = unpack(o);
+                ASSERT_TRUE(x);
+                EXPECT_EQ(x->failures.size(), 1u);
+                EXPECT_TRUE(contains(x->failures, "the archive that is being read"));
+                EXPECT_EQ(get(arc), get(t / "x.pkra")) << name << " " << threads;
+                EXPECT_EQ(get(out / "in/f39.txt"), "content 39");
+            }
+}
 
 TEST(Engine, MissingDecoderFailsBeforeAnythingIsWritten) {
     TempDir t;
@@ -2420,3 +2452,86 @@ TEST(Engine, UnreadableDirectoryAltStreamPreservesDirectoryAndDescendants) {
     EXPECT_FALSE(stdfs::exists(t / "abort.pkra"));
 }
 #endif
+
+TEST(Engine, SmallFilePoolBoundedQueueMatchesSingleThreadAcrossManyFiles) {
+    auto collect_tree = [](const stdfs::path& root) {
+        std::map<std::string, std::string> files;
+        for (const auto& e : stdfs::recursive_directory_iterator(root)) {
+            const std::string name = e.path().filename().string();
+            EXPECT_EQ(name.find(".packer-tmp"), std::string::npos);
+            if (e.is_regular_file())
+                files[stdfs::relative(e.path(), root).generic_string()] = get(e.path());
+        }
+        return files;
+    };
+
+    TempDir t;
+    constexpr int kFiles = 160; // > kSmallPoolMaxPending (64)
+    for (int i = 0; i < kFiles; ++i) {
+        // Sizes span 4 KiB..48 KiB (total > kSmallPoolMaxBytes = 4 MiB).
+        const std::size_t sz = static_cast<std::size_t>(4096 + (i % 12) * 4096);
+        std::string payload;
+        payload.reserve(sz);
+        const std::string head = std::format("file-{:03}-dir-{:02}-", i, i / 10);
+        while (payload.size() < sz)
+            payload += head;
+        payload.resize(sz);
+        put(t.path() / std::format("in/d{:02}/f{:03}.txt", i / 10, i), payload);
+    }
+
+    CreateOptions co;
+    co.inputs = {t / "in"};
+    co.output = t / "bounded.pkra";
+    co.profile = *config::find_builtin("Quick");
+    Progress cp;
+    auto cr = create_archive(co, cp);
+    ASSERT_TRUE(cr) << cr.error().message;
+
+    const auto expected = collect_tree(t / "in");
+    ASSERT_EQ(expected.size(), static_cast<std::size_t>(kFiles));
+
+    ExtractOptions eo1;
+    eo1.archive = co.output;
+    eo1.destination = t / "out_1t";
+    eo1.threads = 1;
+    auto r1 = unpack(eo1);
+    ASSERT_TRUE(r1 && r1->ok());
+    EXPECT_EQ(r1->files, static_cast<std::uint64_t>(kFiles));
+
+    ExtractOptions eo4;
+    eo4.archive = co.output;
+    eo4.destination = t / "out_4t";
+    eo4.threads = 4;
+    // Slow writing fills the queue, so that its limits are what bounds it.
+    engine::testing::set_small_write_delay(20);
+    auto r4 = unpack(eo4);
+    engine::testing::set_small_write_delay(0);
+    ASSERT_TRUE(r4 && r4->ok());
+    const auto peak = engine::testing::last_small_queue_peak();
+    EXPECT_GE(peak.files, 32u);
+    EXPECT_LE(peak.files, 64u);
+    EXPECT_LE(peak.bytes, 4u << 20);
+    EXPECT_EQ(r4->files, r1->files);
+    EXPECT_EQ(r4->directories, r1->directories);
+    EXPECT_EQ(r4->bytes_written, r1->bytes_written);
+
+    const auto got1 = collect_tree(t / "out_1t/in");
+    const auto got4 = collect_tree(t / "out_4t/in");
+    EXPECT_EQ(got1, expected);
+    EXPECT_EQ(got4, expected);
+
+    // Overwrite path exercises SmallFileOutcome::Kind::needs_sync retry after pool drains.
+    for (int i = 0; i < kFiles; i += 4)
+        put(t.path() / std::format("out_4t/in/d{:02}/f{:03}.txt", i / 10, i), "stale-content");
+    ExtractOptions eo_ow;
+    eo_ow.archive = co.output;
+    eo_ow.destination = t / "out_4t";
+    eo_ow.existing = ExistingPolicy::overwrite;
+    eo_ow.continue_on_error = false;
+    eo_ow.threads = 4;
+    auto r_ow = unpack(eo_ow);
+    ASSERT_TRUE(r_ow && r_ow->ok());
+    EXPECT_EQ(r_ow->files, r1->files);
+    EXPECT_EQ(r_ow->bytes_written, r1->bytes_written);
+    EXPECT_EQ(collect_tree(t / "out_4t/in"), expected);
+}

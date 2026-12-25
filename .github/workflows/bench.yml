@@ -32,6 +32,11 @@ on:
         required: false
         default: ''
         type: string
+      memory_mib:
+        description: 'Compare mode: run both programs in a container limited to this much memory (empty = no limit)'
+        required: false
+        default: ''
+        type: string
       include_windows_compare:
         description: 'Also run Windows compare job (for small-file extraction checks)'
         required: false
@@ -45,7 +50,7 @@ on:
 
 concurrency:
   # Compare runs of different corpora or profiles on one commit may run side by side.
-  group: bench-${{ github.ref }}-${{ inputs.mode || 'sizes' }}-${{ inputs.mode == 'compare' && format('{0}-{1}', inputs.corpora, inputs.profiles) || 'all' }}
+  group: bench-${{ github.ref }}-${{ inputs.mode || 'sizes' }}-${{ inputs.mode == 'compare' && format('{0}-{1}-{2}', inputs.corpora, inputs.profiles, inputs.memory_mib) || 'all' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -311,6 +316,8 @@ jobs:
           cp $(find /tmp/base-bin -name packer -type f | head -n1) stage-bin/packer-baseline
           chmod +x stage-bin/packer-baseline
       - name: Build requested corpora and run interleaved compare
+        env:
+          MEMORY_MIB: ${{ inputs.memory_mib }}
         run: |
           set -euo pipefail
           sudo apt-get update && sudo apt-get install -y flac 7zip
@@ -319,7 +326,13 @@ jobs:
           python3 scripts/bench-corpus.py --out /tmp/corpora \
             --external-manifest scripts/bench-corpora.json --cache .bench-cache \
             --deps-cache .deps/dl --only $corpora
-          python3 scripts/bench-baselines.py \
+          limit=()
+          if [ -n "$MEMORY_MIB" ]; then
+            limit=(sudo systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)" \
+                   -p "MemoryMax=${MEMORY_MIB}M" -p MemorySwapMax=0 -p OOMPolicy=continue)
+            echo "Both programs run in a control group limited to ${MEMORY_MIB} MiB." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          "${limit[@]}" python3 scripts/bench-baselines.py \
             --corpora /tmp/corpora --work /tmp/bench-work --out compare-linux.json \
             --commit "${{ github.sha }}" \
             --only $corpora --profiles $profiles \

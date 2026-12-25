@@ -122,12 +122,30 @@ std::vector<std::vector<std::string>> item_notes(const ExtractReport& r);
 Result<ExtractReport> extract_archive(const ExtractOptions& options, Progress& progress,
                                       const std::stop_token& stop = {});
 
+// The same for an archive that is already open (o.archive and o.password are
+// not used). The decoders and the decode memory are not checked up front.
+// `leave_out` is empty or has one flag per entry: a flagged entry is neither
+// extracted nor reported.
+Result<ExtractReport> extract_opened(archive::ArchiveReader& reader, const ExtractOptions& options,
+                                     std::vector<std::uint8_t> leave_out, Progress& progress,
+                                     const std::stop_token& stop = {});
+
 namespace testing {
 // Test-only hook invoked right after BLAKE3 digest verification succeeds and
-// immediately before the pre-commit cancellation check in Job::do_file().
+// immediately before the pre-commit cancellation check, for every regular file.
 using BeforeCommitHook =
     std::function<void(const std::filesystem::path& destination, const std::stop_token& stop)>;
 void set_before_commit_hook(BeforeCommitHook hook); // an empty hook removes it
+
+// The most that the last extraction with several threads held of small files
+// that were decoded and not yet reported.
+struct SmallQueuePeak {
+    std::uint64_t bytes = 0;
+    std::size_t files = 0;
+};
+SmallQueuePeak last_small_queue_peak();
+// Makes each of those writes take longer, so that the queue fills; 0 removes it.
+void set_small_write_delay(unsigned milliseconds);
 } // namespace testing
 
 } // namespace packer::engine
