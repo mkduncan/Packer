@@ -65,6 +65,7 @@ and `mixed` build output.)
 | binaries | 4 immutable statically linked Packer `v0.2.4` release executables (`packer`, `packer-gui`, `packer.exe`, `packer-gui.exe`) | `v0.2.4` release assets (`scripts/bench-corpora.json`) |
 | logs | 4 synthetic server logs of 8 MiB | Deterministic generator in `scripts/bench-corpus.py` (seeds `1000..1003`) |
 | mixed | Deterministic ZIP (`zstd-1.6.0/lib`) and `tar.gz` (`zlib-1.3.1`, Unix gzip OS byte), gzip-compressed log, 8 pinned JPEG test fixtures, 4 `snappy-1.3.1` files, and pinned `v0.2.4` Linux `packer` binary | Pinned archives + repo JPEG fixtures with recorded SHA-256 (`scripts/bench-corpora.json`) |
+| two-releases-large | Two Go source releases side by side, 1.23.0 and 1.25.0 (27,698 files, 244 MiB; larger than two solid blocks at Maximum). Runs only when named | `go1.23.0.src.tar.gz` and `go1.25.0.src.tar.gz` from go.dev, pinned by SHA-256 |
 
 ## Method
 
