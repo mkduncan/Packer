@@ -60,6 +60,16 @@
       "filename": "SDL3-3.2.10.tar.gz",
       "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.2.10/SDL3-3.2.10.tar.gz",
       "sha256": "f87be7b4dec66db4098e9c167b2aa34e2ca10aeb5443bdde95ae03185ed513e0"
+    },
+    "go-1.23.0": {
+      "filename": "go1.23.0.src.tar.gz",
+      "url": "https://go.dev/dl/go1.23.0.src.tar.gz",
+      "sha256": "42b7a8e80d805daa03022ed3fde4321d4c3bf2c990a144165d01eeecd6f699c6"
+    },
+    "go-1.25.0": {
+      "filename": "go1.25.0.src.tar.gz",
+      "url": "https://go.dev/dl/go1.25.0.src.tar.gz",
+      "sha256": "4bd01e91297207bfa450ea40d4d5a93b1b531a5e438473b2a06e18e077227225"
     }
   },
   "corpora": {
@@ -184,6 +194,15 @@
       "kind": "scripted-two-releases",
       "archives": ["sdl3-3.2.0", "sdl3-3.2.10"],
       "expected_tree_sha256": "26d4964b182033c972be9c178c16714f6a6f4a772fb8412172b22d9b2be120b5"
+    },
+    "two-releases-large": {
+      "optional": true,
+      "description": "Two Go release source trees (1.23.0 and 1.25.0, ~244 MiB combined unpacked, > 2 Maximum solid blocks)",
+      "license": "BSD-3-Clause",
+      "source": "https://go.dev/dl/ (go1.23.0.src.tar.gz and go1.25.0.src.tar.gz)",
+      "kind": "scripted-two-releases",
+      "archives": ["go-1.23.0", "go-1.25.0"],
+      "expected_tree_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
     }
   }
 }
