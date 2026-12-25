@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Verify that the previous released Packer binary (v0.2.5) extracts archives
 created by the current Packer build bit-exactly, and assert that the archives
-actually exercise slow-decode block splitting and parallel-tree file reordering.
+actually exercise slow-decode block splitting, parallel-tree file reordering, and
+documents that get blocks of their own.
 
 Modes:
   1. Real check:
@@ -30,6 +31,7 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+import zlib
 from typing import Callable
 
 
@@ -40,6 +42,7 @@ PREV_URL = (
 )
 PREV_SHA256 = "5d0710da97f33a8297c3d517d207d2558cc463e7e390048dd7c7b8f218921b08"
 SLOW_DECODE_CAP_BYTES = 12 * 1024 * 1024
+BULK_BLOCK_BYTES = 16 * 1024 * 1024
 SLOW_DECODE_CODECS = ("bsc", "ppmd", "kanzi", "zpaq")
 
 Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
@@ -466,6 +469,18 @@ def build_corpus(root: pathlib.Path) -> pathlib.Path:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(f"small-file-{i:02d}-" + ("x" * (64 + i * 7)) + "\n", encoding="utf-8", newline="\n")
 
+    # 7. A scanned document: two page masks of 9 MiB that deflate to about a
+    #    60th. Balanced inflates them into blocks of their own (D-0094).
+    mask_rng = random.Random(94)
+    pdf = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
+    for _ in range(2):
+        mask = bytearray(9 * 1024 * 1024)
+        mask[::160] = mask_rng.randbytes(len(range(0, len(mask), 160)))
+        body = zlib.compress(bytes(mask), 6)
+        pdf += b"obj << /Filter /FlateDecode /Length %d >>\nstream\n" % len(body)
+        pdf += body + b"\nendstream\nendobj\n"
+    (corpus / "scan.pdf").write_bytes(bytes(pdf))
+
     return corpus
 
 
@@ -638,6 +653,24 @@ def assert_split_archive(
     return True, f"split({len(distinct)} blocks, total={total_raw / (1024 * 1024):.2f}MiB: {sizes_mb})"
 
 
+def assert_bulk_archive(
+    new_packer: pathlib.Path,
+    arc: pathlib.Path,
+    corpus_name: str,
+    run_cmd: Runner,
+) -> tuple[bool, str]:
+    ok, blocks, _shared, err = inspect_entry_blocks(new_packer, arc, f"{corpus_name}/scan.pdf", run_cmd)
+    if not ok:
+        return False, err
+    raw = {int(b["block"]): int(b["raw_size"]) for b in blocks}
+    if sum(raw.values()) <= BULK_BLOCK_BYTES:
+        return False, f"scan.pdf was not inflated: its blocks hold {sum(raw.values())} bytes"
+    oversized = sorted(bid for bid, size in raw.items() if size > BULK_BLOCK_BYTES)
+    if oversized:
+        return False, f"scan.pdf is in block(s) over 16 MiB: {oversized}"
+    return True, f"scan.pdf({len(raw)} blocks, {sum(raw.values()) / (1024 * 1024):.2f}MiB)"
+
+
 def default_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
@@ -697,6 +730,10 @@ def check_compat(
             ok, feature_msg = assert_split_archive(new_packer, arc, corpus.name, run_cmd)
             if not ok:
                 return False, f"{name}: split assertion failed: {feature_msg}"
+        elif name == "balanced":
+            ok, feature_msg = assert_bulk_archive(new_packer, arc, corpus.name, run_cmd)
+            if not ok:
+                return False, f"{name}: document assertion failed: {feature_msg}"
 
         ok, new_b3, err = list_file_blake3(new_packer, arc, corpus.name, run_cmd)
         if not ok:
@@ -780,6 +817,8 @@ def self_test() -> int:
             unsplit_max: bool = False,
             oversized_slice: bool = False,
             fast_codec_max: bool = False,
+            scan_not_inflated: bool = False,
+            scan_in_one_block: bool = False,
             mutate: Callable[[pathlib.Path], None] | None = None,
         ) -> Runner:
             cached_list: dict[str, str] = {}
@@ -809,6 +848,9 @@ def self_test() -> int:
                         else:
                             bid = 0 if "mod_00" in entry else 3
                             blocks = [{"block": bid, "method": "zstd", "raw_size": 1024 * 1024}]
+                    elif arc_name == "balanced.pkra":
+                        sizes = [300_000] if scan_not_inflated else [18 << 20] if scan_in_one_block else [16 << 20, 2 << 20]
+                        blocks = [{"block": i, "method": "zstd", "raw_size": n} for i, n in enumerate(sizes)]
                     else:  # maximum.pkra
                         method = "zstd" if fast_codec_max else "bsc"
                         if unsplit_max:
@@ -928,6 +970,8 @@ def self_test() -> int:
                 ("unsplit_max", lambda: assert_split_archive(tmp / "new", tmp / "maximum.pkra", "compat-corpus", make_runner(unsplit_max=True))),
                 ("oversized_slice", lambda: assert_split_archive(tmp / "new", tmp / "maximum.pkra", "compat-corpus", make_runner(oversized_slice=True))),
                 ("fast_codec_max", lambda: assert_split_archive(tmp / "new", tmp / "maximum.pkra", "compat-corpus", make_runner(fast_codec_max=True))),
+                ("scan_not_inflated", lambda: assert_bulk_archive(tmp / "new", tmp / "balanced.pkra", "compat-corpus", make_runner(scan_not_inflated=True))),
+                ("scan_in_one_block", lambda: assert_bulk_archive(tmp / "new", tmp / "balanced.pkra", "compat-corpus", make_runner(scan_in_one_block=True))),
                 ("inspect_nonzero", lambda: assert_split_archive(tmp / "new", tmp / "maximum.pkra", "compat-corpus", make_runner(inspect_rc=2))),
             ]
             for label, fn in fast_neg_asserts:
@@ -956,7 +1000,7 @@ def self_test() -> int:
             globals()["build_corpus"] = orig_build
             globals()["collect_blake3"] = orig_b3
 
-    print("check-prev-release-compat self-test PASSED (BLAKE3 vectors + 1 passing + 17 failing cases).")
+    print("check-prev-release-compat self-test PASSED (BLAKE3 vectors + 1 passing + 19 failing cases).")
     return 0
 
 
