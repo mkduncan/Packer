@@ -20,6 +20,7 @@ Modes:
 from __future__ import annotations
 
 import argparse
+import collections
 import difflib
 import hashlib
 import json
@@ -370,7 +371,9 @@ def build_candidates(t: dict[str, str | None], packer_profiles: list[str], threa
                     t[key], "create", str(arc), *names, "--profile", bp, *ea,
                     "--deterministic", "--no-verify", "--no-security", "--threads", str(threads),
                 ]
-                w, c, m, _ = run_pipeline([cmd], data)
+                # 1 is success with warnings, which Extreme always has; files that were
+                # not archived show when the extracted tree is compared.
+                w, c, m, _ = run_pipeline([cmd], data, ok_codes=(0, 1))
                 return w, c, m, arc.stat().st_size, ""
 
             def _px(arc, dest, work, key=key):
@@ -747,6 +750,21 @@ def self_test() -> int:
 
     with tempfile.TemporaryDirectory(prefix="packer-bench-selftest-") as td:
         base = Path(td)
+        # A packer that ends with 1 (success with warnings) was measured, one that ends with 3 failed.
+        for rc, measured in ((0, True), (1, True), (3, False)):
+            stub = base / ("packer.bat" if os.name == "nt" else "packer")
+            stub.write_text(f"@echo off\necho x> %2\nexit /b {rc}\n" if os.name == "nt"
+                            else f"#!/bin/sh\necho x > $2\nexit {rc}\n", encoding="utf-8")
+            stub.chmod(0o755)
+            cand = build_candidates(collections.defaultdict(lambda: None, packer=str(stub)), ["Extreme"], 1)[0]
+            try:
+                cand["compress"](base, base / "a.pkra", base, ["f"])
+                ok = True
+            except RuntimeError:
+                ok = False
+            if ok != measured:
+                print(f"SELF-TEST FAIL: packer exit code {rc}: measured={ok}, expected {measured}", file=sys.stderr)
+                return 1
         jp = base / "bench-ci.json"
         rp = base / "README.md"
         jp.write_text(json.dumps(d1, indent=1) + "\n", encoding="utf-8", newline="\n")
@@ -786,7 +804,7 @@ def self_test() -> int:
             print("SELF-TEST FAIL: missing JSON file was not detected", file=sys.stderr)
             return 1
 
-    print("bench-baselines self-test PASSED (6 cases).")
+    print("bench-baselines self-test PASSED (9 cases).")
     return 0
 
 
