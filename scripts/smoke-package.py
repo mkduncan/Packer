@@ -6,7 +6,9 @@ Steps:
      a clean directory, checking the expected package files.
   2. Run the packaged `packer` CLI from an unrelated working directory:
      version, create, verify, extract, and byte-for-byte compare of a 6-file
-     deterministic fixture within `--timeout` seconds.
+     deterministic fixture within `--timeout` seconds. Then damage one block of
+     a copy of that archive: `verify` must refuse it, and `salvage` must restore
+     every other file and name the lost ones.
   3. With `--expect-gui`, drive the packaged `packer-gui` with real input
      (no `--config-dir`, no `--smoke-test`, no `SDL_VIDEO_DRIVER`):
        a. Launch `packer-gui <fixture-dir>`, wait for a visible OS window
@@ -20,10 +22,22 @@ Steps:
           files, wait for the extract job to succeed in history, capture
           `gui-extract-finished.png`, close cleanly, and verify all 6 of 6
           extracted files match byte-for-byte.
+  4. On macOS, check that the CLI is an ARM64 program for the documented macOS
+     version with a valid signature, and install the package with the commands
+     of its own README, from an archive marked the way a browser marks it.
+  5. With `--exchange-out DIR`, also archive the fixture and the folders of
+     `--exchange-data` at Balanced and Maximum, and leave the archives with a
+     list of every file's SHA-256 and BLAKE3 in DIR.
+
+`--exchange-in DIR` replaces steps 2 to 5: the packaged CLI verifies and
+extracts the archives another platform left in DIR, every file's SHA-256 and
+BLAKE3 must be those of the list, and an archive created here from the
+extracted files must record the same BLAKE3 for each of them.
 """
 from __future__ import annotations
 
 import argparse
+import copy
 import ctypes
 import hashlib
 import json
@@ -53,6 +67,10 @@ EXPECTED_COMMON_FILES = (
 )
 
 EXPECTED_FIXTURE_COUNT = 6
+EXCHANGE_PROFILES = ("Balanced", "Maximum")
+EXCHANGE_LIST = "exchange.json"
+MACOS_MIN_VERSION = "14.0"
+BLOCK_HEADER_SIZE = 48  # docs/format/format-v1.md, "Block"
 
 
 def sha256_file(path: pathlib.Path) -> str:
@@ -149,25 +167,21 @@ def compare_trees(src: pathlib.Path, dst: pathlib.Path, expected_count: int) -> 
             raise RuntimeError(f"byte mismatch in {rel}: src={len(a)} B, dst={len(b)} B")
 
 
-def run_cli_smoke(pkg_dir: pathlib.Path, version: str, timeout_s: float, work: pathlib.Path) -> None:
-    exe = "packer.exe" if sys.platform == "win32" else "packer"
-    cli_bin = pkg_dir / exe
+def packaged_cli(pkg_dir: pathlib.Path) -> pathlib.Path:
+    cli_bin = pkg_dir / ("packer.exe" if sys.platform == "win32" else "packer")
     if not cli_bin.is_file():
         raise RuntimeError(f"packaged CLI binary missing: {cli_bin}")
     if os.name != "nt" and not os.access(cli_bin, os.X_OK):
         raise RuntimeError(f"packaged CLI binary is not executable: {cli_bin}")
+    return cli_bin
 
-    cwd = work / "cwd"
-    in_dir = work / "in"
-    out_dir = work / "out"
-    arc = work / "smoke.pkra"
+
+def step_runner(cwd: pathlib.Path, timeout_s: float):
+    """Runs commands in `cwd`, all of them together within `timeout_s` seconds."""
     cwd.mkdir(parents=True, exist_ok=True)
-    write_fixture(in_dir)
+    deadline = time.monotonic() + timeout_s
 
-    t0 = time.monotonic()
-    deadline = t0 + timeout_s
-
-    def run_step(args: list[str]) -> subprocess.CompletedProcess[str]:
+    def run_step(args: list[str], expect: int = 0) -> subprocess.CompletedProcess[str]:
         rem = deadline - time.monotonic()
         if rem <= 0:
             raise RuntimeError(f"packaged CLI smoke exceeded {timeout_s:.1f}s timeout before {args}")
@@ -181,11 +195,64 @@ def run_cli_smoke(pkg_dir: pathlib.Path, version: str, timeout_s: float, work: p
             timeout=rem,
             check=False,
         )
-        if res.returncode != 0:
+        if res.returncode != expect:
             raise RuntimeError(
-                f"command failed (exit {res.returncode}): {args}\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+                f"command ended with {res.returncode} instead of {expect}: {args}\n"
+                f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
             )
         return res
+
+    return run_step
+
+
+def listed_blake3(run_step, cli_bin: pathlib.Path, arc: pathlib.Path) -> dict[str, str]:
+    """The BLAKE3 recorded for every file of the archive, below its top folder."""
+    entries = json.loads(run_step([str(cli_bin), "list", str(arc), "--json"]).stdout)
+    return {e["path"].split("/", 1)[1]: e["blake3"] for e in entries if e["type"] == "file"}
+
+
+def damage_largest_block(run_step, cli_bin: pathlib.Path, arc: pathlib.Path, damaged: pathlib.Path) -> int:
+    """Copies the archive with 16 bytes inverted inside its largest block; returns the block's number."""
+    res = run_step([str(cli_bin), "salvage", str(arc), "--dry-run", "--json"])
+    blocks = json.loads(res.stdout)["intact_blocks"]
+    if len(blocks) < 2:
+        raise RuntimeError(f"the fixture must fill at least 2 blocks for the salvage check, got {len(blocks)}")
+    victim = max(blocks, key=lambda b: b["stored_size"])
+    data = bytearray(arc.read_bytes())
+    middle = victim["offset"] + BLOCK_HEADER_SIZE + victim["stored_size"] // 2
+    for i in range(middle, middle + 16):
+        data[i] ^= 0xFF
+    damaged.write_bytes(data)
+    return victim["block_id"]
+
+
+def check_salvage(report: dict, block: int, in_dir: pathlib.Path, out_dir: pathlib.Path) -> tuple[int, int]:
+    """Every fixture file is either restored byte for byte or named as lost with the damaged block."""
+    names = list_tree_files(in_dir)
+    restored = sorted(f["path"].split("/", 1)[1] for f in report["restored_files"])
+    lost = {f["path"].split("/", 1)[1]: f["missing_blocks"] for f in report["lost_files"]}
+    if not restored or not lost:
+        raise RuntimeError(f"salvage must restore some files and lose some: restored={restored}, lost={lost}")
+    if sorted(restored + list(lost)) != names:
+        raise RuntimeError(f"salvage does not account for every file: restored={restored}, lost={lost}, all={names}")
+    if any(block not in blocks for blocks in lost.values()):
+        raise RuntimeError(f"a lost file does not name damaged block {block}: {lost}")
+    if list_tree_files(out_dir) != restored:
+        raise RuntimeError(f"files on disk differ from the report: {list_tree_files(out_dir)} != {restored}")
+    for rel in restored:
+        if (in_dir / rel).read_bytes() != (out_dir / rel).read_bytes():
+            raise RuntimeError(f"salvage restored {rel} with other bytes")
+    return len(restored), len(lost)
+
+
+def run_cli_smoke(pkg_dir: pathlib.Path, version: str, timeout_s: float, work: pathlib.Path) -> None:
+    cli_bin = packaged_cli(pkg_dir)
+    in_dir = work / "in"
+    out_dir = work / "out"
+    arc = work / "smoke.pkra"
+    write_fixture(in_dir)
+    t0 = time.monotonic()
+    run_step = step_runner(work / "cwd", timeout_s)
 
     vr = run_step([str(cli_bin), "version"])
     if version not in vr.stdout:
@@ -199,6 +266,15 @@ def run_cli_smoke(pkg_dir: pathlib.Path, version: str, timeout_s: float, work: p
     run_step([str(cli_bin), "extract", str(arc), "--output", str(out_dir), "--quiet"])
     compare_trees(in_dir, out_dir / in_dir.name, EXPECTED_FIXTURE_COUNT)
 
+    damaged = work / "damaged.pkra"
+    block = damage_largest_block(run_step, cli_bin, arc, damaged)
+    run_step([str(cli_bin), "verify", str(damaged), "--quiet"], expect=4)
+    rescue_dir = work / "rescued"
+    report = json.loads(
+        run_step([str(cli_bin), "salvage", str(damaged), "--output", str(rescue_dir), "--json"], expect=1).stdout
+    )
+    restored, lost = check_salvage(report, block, in_dir, rescue_dir / in_dir.name)
+
     elapsed = time.monotonic() - t0
     if elapsed > timeout_s:
         raise RuntimeError(f"packaged CLI smoke took {elapsed:.2f}s (> {timeout_s:.1f}s limit)")
@@ -207,6 +283,119 @@ def run_cli_smoke(pkg_dir: pathlib.Path, version: str, timeout_s: float, work: p
         f"archive={arc.stat().st_size} B, elapsed={elapsed:.2f}s (limit {timeout_s:.0f}s)",
         flush=True,
     )
+    print(f"[smoke] salvage PASS: with block {block} damaged, {restored} files restored, {lost} named as lost", flush=True)
+
+
+def write_exchange(pkg_dir: pathlib.Path, out: pathlib.Path, data_dirs: list[pathlib.Path], timeout_s: float,
+                   work: pathlib.Path) -> None:
+    cli_bin = packaged_cli(pkg_dir)
+    run_step = step_runner(work / "cwd", timeout_s)
+    src = work / "exchange"
+    write_fixture(src)
+    (src / "nested" / "\u00dcbersicht \u65e5\u672c.txt").write_bytes(b"A name outside ASCII.\n")
+    for d in data_dirs:
+        shutil.copytree(d, src / d.name)
+    files = list_tree_files(src)
+    out.mkdir(parents=True, exist_ok=True)
+    archives = []
+    for profile in EXCHANGE_PROFILES:
+        arc = out / f"exchange-{profile.lower()}.pkra"
+        run_step([str(cli_bin), "create", str(arc), str(src), "--profile", profile, "--quiet"])
+        run_step([str(cli_bin), "verify", str(arc), "--quiet"])
+        back = work / f"exchange-out-{profile.lower()}"
+        run_step([str(cli_bin), "extract", str(arc), "--output", str(back), "--quiet"])
+        compare_trees(src, back / src.name, len(files))
+        blake3 = listed_blake3(run_step, cli_bin, arc)
+        if sorted(blake3) != files:
+            raise RuntimeError(f"{arc.name} lists {sorted(blake3)} instead of {files}")
+        archives.append({
+            "name": arc.name,
+            "sha256": sha256_file(arc),
+            "files": {rel: {"sha256": sha256_file(src / rel), "blake3": blake3[rel]} for rel in files},
+        })
+    made_by = run_step([str(cli_bin), "version"]).stdout.strip()
+    doc = {"made_by": made_by, "archives": archives}
+    (out / EXCHANGE_LIST).write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    print(f"[smoke] exchange: {len(archives)} archives of {len(files)} files written by {made_by}", flush=True)
+
+
+def compare_exchange(want: dict[str, dict[str, str]], got: dict[str, dict[str, str]], what: str) -> None:
+    if not want:
+        raise RuntimeError("the exchange list names no file")
+    if sorted(want) != sorted(got):
+        raise RuntimeError(f"{what}: file list differs: {sorted(want)} != {sorted(got)}")
+    bad = [f"{rel} {k}" for rel in sorted(want) for k in ("sha256", "blake3") if want[rel][k] != got[rel][k]]
+    if bad:
+        raise RuntimeError(f"{what}: digests differ: {', '.join(bad)}")
+
+
+def check_exchange(pkg_dir: pathlib.Path, exchange: pathlib.Path, timeout_s: float, work: pathlib.Path) -> None:
+    cli_bin = packaged_cli(pkg_dir)
+    run_step = step_runner(work / "cwd", timeout_s)
+    doc = json.loads((exchange / EXCHANGE_LIST).read_text(encoding="utf-8"))
+    if len(doc["archives"]) != len(EXCHANGE_PROFILES):
+        raise RuntimeError(f"expected {len(EXCHANGE_PROFILES)} archives in the exchange, got {len(doc['archives'])}")
+    here = run_step([str(cli_bin), "version"]).stdout.strip()
+    for n, entry in enumerate(doc["archives"]):
+        arc = exchange / entry["name"]
+        if sha256_file(arc) != entry["sha256"]:
+            raise RuntimeError(f"{arc.name} is not the archive the list describes")
+        run_step([str(cli_bin), "verify", str(arc), "--quiet"])
+        out = work / f"from-exchange-{n}"
+        run_step([str(cli_bin), "extract", str(arc), "--output", str(out), "--quiet"])
+        tree = out / "exchange"
+        again = work / f"again-{n}.pkra"
+        run_step([str(cli_bin), "create", str(again), str(tree), "--quiet"])
+        blake3 = listed_blake3(run_step, cli_bin, again)
+        got = {rel: {"sha256": sha256_file(tree / rel), "blake3": blake3.get(rel, "")} for rel in list_tree_files(tree)}
+        compare_exchange(entry["files"], got, arc.name)
+        print(f"[smoke] exchange PASS: {arc.name}: {len(got)}/{len(entry['files'])} files with equal SHA-256 and "
+              f"BLAKE3; made by {doc['made_by']}, extracted by {here}", flush=True)
+
+
+def readme_commands(readme: str, version: str) -> str:
+    """The macOS installation commands of the README, for this package's version."""
+    m = re.search(r"<!-- macos-install -->\s*```bash\n(.*?)```", readme, re.S)
+    if not m:
+        raise RuntimeError("the README has no macOS installation commands (<!-- macos-install -->)")
+    script, n = re.subn(r"packer-\d+\.\d+\.\d+-macos-arm64", f"packer-{version}-macos-arm64", m.group(1))
+    if n < 2:
+        raise RuntimeError(f"the macOS installation commands do not name the package: {script!r}")
+    return script
+
+
+def check_macos_package(archive: pathlib.Path, pkg_dir: pathlib.Path, version: str, work: pathlib.Path) -> None:
+    def run(args: list[str], cwd: pathlib.Path) -> str:
+        res = subprocess.run(args, cwd=str(cwd), capture_output=True, text=True, timeout=120, check=False)
+        if res.returncode != 0:
+            raise RuntimeError(f"{args} ended with {res.returncode}:\n{res.stdout}\n{res.stderr}")
+        return res.stdout + res.stderr
+
+    cli = str(packaged_cli(pkg_dir))
+    archs = run(["lipo", "-archs", cli], work).split()
+    if archs != ["arm64"]:
+        raise RuntimeError(f"the packaged CLI is built for {archs}, not for arm64 alone")
+    minos = re.findall(r"^\s*minos (\S+)$", run(["otool", "-l", cli], work), re.M)
+    if minos != [MACOS_MIN_VERSION]:
+        raise RuntimeError(f"the packaged CLI needs macOS {minos}, documented is {MACOS_MIN_VERSION}")
+    run(["codesign", "--verify", "--strict", cli], work)
+
+    # What a browser download looks like: the archive carries the quarantine mark.
+    home = work / "readme-install"
+    home.mkdir()
+    download = home / archive.name
+    shutil.copyfile(archive, download)
+    run(["xattr", "-w", "com.apple.quarantine", "0081;00000000;Safari;", str(download)], home)
+    script = readme_commands((pkg_dir / "README.md").read_text(encoding="utf-8"), version)
+    print("[smoke] README commands for macOS:\n" + script, flush=True)
+    res = run(["bash", "-euo", "pipefail", "-c", script], home)
+    installed = home / f"packer-{version}-macos-arm64" / "packer"
+    if version not in res:
+        raise RuntimeError(f"the README's commands did not end with the version of the program: {res!r}")
+    if "com.apple.quarantine" in run(["xattr", str(installed)], home):
+        raise RuntimeError("the program is still marked as quarantined after the README's commands")
+    print(f"[smoke] macOS PASS: arm64, macOS {MACOS_MIN_VERSION} or later, signature valid, README commands work",
+          flush=True)
 
 
 def _setup_win32_gui_api():
@@ -856,6 +1045,9 @@ def smoke_package(
     timeout_s: float,
     work: pathlib.Path,
     screenshot_dir: pathlib.Path | None = None,
+    exchange_out: pathlib.Path | None = None,
+    exchange_data: list[pathlib.Path] | None = None,
+    exchange_in: pathlib.Path | None = None,
 ) -> None:
     if not archive.is_file():
         raise RuntimeError(f"package archive not found: {archive}")
@@ -867,7 +1059,14 @@ def smoke_package(
     for rel in EXPECTED_COMMON_FILES:
         if not (pkg_dir / rel).is_file():
             raise RuntimeError(f"package {archive.name} is missing {rel}")
+    if exchange_in:
+        check_exchange(pkg_dir, exchange_in, timeout_s, work)
+        return
     run_cli_smoke(pkg_dir, version, timeout_s, work)
+    if sys.platform == "darwin":
+        check_macos_package(archive, pkg_dir, version, work)
+    if exchange_out:
+        write_exchange(pkg_dir, exchange_out, exchange_data or [], timeout_s, work)
     if expect_gui:
         shots = screenshot_dir if screenshot_dir is not None else (work / "screenshots")
         run_gui_smoke(pkg_dir, version, timeout_s, work, shots)
@@ -1010,7 +1209,39 @@ def run_self_test() -> int:
         assert find_completed_job(jobs, "create", 1) is None
         expect_fail("failed_extract_job", lambda: find_completed_job(jobs, "extract", 1))
 
-    print("smoke-package self-test PASSED (6 passing + 15 failing cases).", flush=True)
+        # 9. Salvage report: every file restored or lost with the damaged block.
+        rescued = root / "rescued"
+        shutil.copytree(fa, rescued)
+        (rescued / "nested/deep/mixed.bin").unlink()
+        kept = [rel for rel in list_tree_files(fa) if rel != "nested/deep/mixed.bin"]
+        report = {
+            "restored_files": [{"path": f"in/{rel}"} for rel in kept],
+            "lost_files": [{"path": "in/nested/deep/mixed.bin", "missing_blocks": [1]}],
+        }
+        assert check_salvage(report, 1, fa, rescued) == (5, 1)
+        expect_fail("lost_file_names_another_block", lambda: check_salvage(report, 0, fa, rescued))
+        unnamed = {"restored_files": report["restored_files"][1:], "lost_files": report["lost_files"]}
+        expect_fail("file_missing_from_salvage_report", lambda: check_salvage(unnamed, 1, fa, rescued))
+        nothing_lost = {"restored_files": report["restored_files"], "lost_files": []}
+        expect_fail("salvage_without_a_loss", lambda: check_salvage(nothing_lost, 1, fa, rescued))
+        (rescued / "small.cfg").write_bytes(b"other")
+        expect_fail("salvage_restored_other_bytes", lambda: check_salvage(report, 1, fa, rescued))
+
+        # 10. Exchange between platforms: a differing digest, a missing file, an empty list.
+        want = {"a": {"sha256": "1", "blake3": "2"}, "b": {"sha256": "3", "blake3": "4"}}
+        compare_exchange(want, copy.deepcopy(want), "equal")
+        other = copy.deepcopy(want)
+        other["b"]["blake3"] = "5"
+        expect_fail("exchange_blake3_differs", lambda: compare_exchange(want, other, "blake3"))
+        expect_fail("exchange_file_missing", lambda: compare_exchange(want, {"a": want["a"]}, "missing"))
+        expect_fail("exchange_empty", lambda: compare_exchange({}, {}, "empty"))
+
+        # 11. The README's installation commands for macOS name this package.
+        readme = (pathlib.Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
+        assert "packer-9.8.7-macos-arm64.tar.gz" in readme_commands(readme, "9.8.7")
+        expect_fail("readme_without_macos_commands", lambda: readme_commands("# Packer\n", "9.8.7"))
+
+    print("smoke-package self-test PASSED (9 passing + 23 failing cases).", flush=True)
     return 0
 
 
@@ -1022,6 +1253,9 @@ def main() -> int:
     ap.add_argument("--timeout", type=float, default=60.0)
     ap.add_argument("--work", type=pathlib.Path)
     ap.add_argument("--screenshot-dir", type=pathlib.Path)
+    ap.add_argument("--exchange-out", type=pathlib.Path)
+    ap.add_argument("--exchange-data", type=pathlib.Path, nargs="*", default=[])
+    ap.add_argument("--exchange-in", type=pathlib.Path)
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
 
@@ -1040,6 +1274,9 @@ def main() -> int:
         args.timeout,
         args.work.resolve(),
         args.screenshot_dir.resolve() if args.screenshot_dir else None,
+        args.exchange_out.resolve() if args.exchange_out else None,
+        [d.resolve() for d in args.exchange_data],
+        args.exchange_in.resolve() if args.exchange_in else None,
     )
     return 0
 

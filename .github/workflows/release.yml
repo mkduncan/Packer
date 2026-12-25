@@ -6,8 +6,10 @@
 # (URL or bare ID) in the rendered notes succeeded with no control characters or
 # mojibake. Builds, smoke-tests, and attests the static release artifacts for
 # every platform verified in CI (Windows x64 via clang-cl ThinLTO, Linux x86-64
-# GUI via GCC 14, and Linux x86-64 musl static-PIE), verifies all uploaded assets
-# on a draft GitHub Release, and promotes it to published.
+# GUI via GCC 14, Linux x86-64 musl static-PIE, and the macOS ARM64 command-line
+# program), extracts the macOS package's archives with the Windows and Linux
+# packages, verifies all uploaded assets on a draft GitHub Release, and promotes
+# it to published.
 # See docs/release.md.
 name: release
 
@@ -464,7 +466,9 @@ jobs:
               f"{cov_bullet}"
               "\nRelease binaries are currently **unsigned** (code signing is prepared in "
               f"[`docs/release.md`]({base}/docs/release.md) and disabled until signing credentials "
-              "are provisioned; Windows SmartScreen may warn on first launch). GitHub build-provenance "
+              "are provisioned; Windows SmartScreen may warn on first launch). The macOS program is "
+              "**not notarized**: macOS refuses to start a copy downloaded with a browser until you "
+              f"run the command in the [README]({base}/README.md#macos-apple-silicon). GitHub build-provenance "
               "attestations are published alongside each release archive. Verify downloaded artifacts "
               f"against `SHA256SUMS.txt` (or the per-artifact `.sha256` file) before use "
               f"(see [`SECURITY.md`]({base}/SECURITY.md)):\n\n"
@@ -476,6 +480,8 @@ jobs:
               "```bash\n"
               "# Linux\n"
               "sha256sum -c --ignore-missing SHA256SUMS.txt\n"
+              "# macOS\n"
+              "shasum -a 256 -c --ignore-missing SHA256SUMS.txt\n"
               "```\n"
           )
           if dry == "1" and bad_run:
@@ -764,8 +770,115 @@ jobs:
             dist/packer-*-linux-x64-static.tar.gz.sha256
             dist/sbom-linux-x64-static.spdx.json
 
+  macos:
+    needs: [verify-version]
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/macos-release
+          key: thirdparty-macos-release-${{ needs.verify-version.outputs.dep_hash }}
+      - name: Install ninja (bounded)
+        run: perl -e 'alarm 600; exec @ARGV' brew install ninja
+      - name: Configure, build, and test (macos-release)
+        run: |
+          set -euo pipefail
+          pb_arg=""
+          if [ "${{ steps.tp-cache.outputs.cache-hit }}" = "true" ] && [ -f "$PWD/.deps/prebuilt/macos-release/PrebuiltDeps.cmake" ]; then
+            pb_arg="-DPACKER_PREBUILT_DEPS_DIR=$PWD/.deps/prebuilt/macos-release"
+          fi
+          cmake --preset macos-release -DPACKER_BUILD_GUI=OFF $pb_arg
+          cmake --build --preset macos-release
+          ctest --preset macos-release-full
+      - name: Verify static linkage
+        run: bash scripts/verify-static.sh build/macos-release
+      - name: Package portable tarball
+        run: |
+          set -euo pipefail
+          cmake -DBUILD_DIR=build/macos-release -DSOURCE_DIR=. -P scripts/package.cmake
+          ver="${{ needs.verify-version.outputs.version }}"
+          cp "dist/packer-${ver}-macos-arm64/sbom.spdx.json" "dist/sbom-macos-arm64.spdx.json"
+      - name: Smoke-test packaged macOS CLI and archive files for the other platforms
+        run: |
+          set -euo pipefail
+          ver="${{ needs.verify-version.outputs.version }}"
+          python3 scripts/smoke-package.py \
+            --archive "dist/packer-${ver}-macos-arm64.tar.gz" \
+            --version "${ver}" \
+            --timeout 120 \
+            --work "${RUNNER_TEMP}/pkg-smoke-macos" \
+            --exchange-out "${RUNNER_TEMP}/exchange" \
+            --exchange-data tests/data docs/images src/codecs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-exchange-macos
+          retention-days: 14
+          path: ${{ runner.temp }}/exchange/
+      - name: Attest build provenance (macOS ARM64)
+        if: inputs.dry_run != true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/packer-*-macos-arm64.tar.gz
+            dist/sbom-macos-arm64.spdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-macos-arm64
+          retention-days: 14
+          path: |
+            dist/packer-*-macos-arm64.tar.gz
+            dist/packer-*-macos-arm64.tar.gz.sha256
+            dist/sbom-macos-arm64.spdx.json
+
+  extract-macos-archives:
+    needs: [verify-version, windows, linux-gui, linux-musl-static, macos]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, artifact: release-windows-x64, package: windows-x64.zip }
+          - { os: ubuntu-24.04, artifact: release-linux-gui, package: linux-x64.tar.gz }
+          - { os: ubuntu-24.04, artifact: release-linux-musl-static, package: linux-x64-static.tar.gz }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: package
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-exchange-macos
+          path: exchange
+      - name: Verify and extract the macOS package's archives with ${{ matrix.package }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="${{ needs.verify-version.outputs.version }}"
+          py="$(command -v python || command -v python3)"
+          "$py" scripts/smoke-package.py \
+            --archive "package/packer-${ver}-${{ matrix.package }}" \
+            --version "${ver}" \
+            --timeout 120 \
+            --work "${RUNNER_TEMP}/exchange-check" \
+            --exchange-in exchange
+
   publish:
-    needs: [verify-version, windows, linux-gui, linux-musl-static]
+    needs: [verify-version, windows, linux-gui, linux-musl-static, macos, extract-macos-archives]
     if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -788,6 +901,10 @@ jobs:
           path: release-assets
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: release-macos-arm64
+          path: release-assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           name: release-notes-verified
           path: .
       - name: Generate combined SHA256SUMS.txt and verify release notes
@@ -802,6 +919,10 @@ jobs:
             sha256sum $(LC_ALL=C ls -1 | grep -v '\.sha256$') > SHA256SUMS.txt
             sha256sum -c SHA256SUMS.txt
             cat SHA256SUMS.txt
+            for package in windows-x64.zip linux-x64.tar.gz linux-x64-static.tar.gz macos-arm64.tar.gz; do
+              grep -qE "^[0-9a-f]{64}  packer-${GITHUB_REF_NAME#v}-${package}\$" SHA256SUMS.txt ||
+                { echo "SHA256SUMS.txt does not list the ${package} package" >&2; exit 1; }
+            done
           )
           python3 scripts/check-release-gate.py \
             --repo "${GITHUB_REPOSITORY}" \
