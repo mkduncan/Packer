@@ -466,7 +466,8 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                 static_cast<std::size_t>(std::min<std::uint64_t>(buf.size(), file_size - pos));
             if (!file.read_exact_at(pos, MutableByteSpan(buf).first(n)))
                 break;
-            std::uint64_t jump_to = 0;
+            std::uint64_t next_pos = pos + kScanChunk;
+            bool leave_buffer = false;
             for (std::size_t i = 0; i + kBlockHeaderSize <= n; ++i) {
                 const std::uint32_t magic = read_le32(buf.data() + i);
                 if (magic == kBlockMagic) {
@@ -492,7 +493,16 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                                              "indexed"};
                             rep.intact_blocks.push_back(sb);
                             intact_by_id.try_emplace(bh->block_id, sb);
-                            jump_to = off + kBlockHeaderSize + bh->stored_size;
+                            // Go on behind the block, in this buffer if the next header can be in it: small
+                            // blocks would otherwise each cost another read of the whole buffer.
+                            const std::uint64_t end = off + kBlockHeaderSize + bh->stored_size;
+                            if (end - pos + kBlockHeaderSize <= n) {
+                                next_pos = std::max(next_pos, end);
+                                i = static_cast<std::size_t>(end - pos) - 1;
+                                continue;
+                            }
+                            next_pos = end;
+                            leave_buffer = true;
                             break;
                         }
                         if (cancelled)
@@ -528,13 +538,9 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
                     }
                 }
             }
-            if (jump_to > pos) {
-                pos = jump_to;
-                continue;
-            }
-            if (pos + n >= file_size)
+            if (!leave_buffer && pos + n >= file_size)
                 break;
-            pos += kScanChunk;
+            pos = next_pos;
         }
     }
 

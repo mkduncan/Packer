@@ -848,6 +848,46 @@ TEST(Salvage, ForgedBlockHeadersCannotMakeTheScanQuadratic) {
                                     [](const std::string& w) { return w.contains("false block headers"); }));
 }
 
+TEST(Salvage, ManySmallBlocksDoNotEachCostAReadOfTheWholeBuffer) {
+    TempDir t;
+    std::map<std::string, std::string> expected;
+    const stdfs::path arc = build_multi_block_archive(t, 2, 4096, true, expected);
+    std::uint64_t seed = 0;
+    {
+        const auto reader = archive::ArchiveReader::open(arc);
+        ASSERT_TRUE(reader);
+        seed = archive::uuid_seed(reader->header().uuid);
+    }
+    // 22 MB of intact blocks. A scan that reads 4 MiB again behind each of them
+    // would read 800 GB.
+    Bytes b = read_bytes(arc);
+    b.resize(archive::kHeaderSize);
+    constexpr std::size_t kBlocks = 200'000;
+    const Bytes payload(64, std::uint8_t{'x'});
+    for (std::size_t i = 0; i < kBlocks; ++i) {
+        archive::BlockHeader h;
+        h.block_id = i;
+        h.stored_size = payload.size();
+        h.raw_size = payload.size();
+        h.payload_checksum = xxh3_64(payload, seed);
+        const Bytes enc = archive::encode_block_header(h, seed);
+        b.insert(b.end(), enc.begin(), enc.end());
+        b.insert(b.end(), payload.begin(), payload.end());
+    }
+    write_bytes(t.path() / "small.pkra", b);
+    SalvageOptions so;
+    so.archive = t.path() / "small.pkra";
+    so.destination = t.path() / "out";
+    so.dry_run = true;
+    Progress pr;
+    const auto start = std::chrono::steady_clock::now();
+    const auto r = salvage_archive(so, pr);
+    ASSERT_TRUE(r) << r.error().message;
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(60));
+    EXPECT_EQ(r->intact_blocks.size(), kBlocks);
+    EXPECT_TRUE(r->damaged_blocks.empty());
+}
+
 TEST(Salvage, MemoryAndOutputLimitsAreReported) {
     TempDir t;
     std::map<std::string, std::string> expected;
