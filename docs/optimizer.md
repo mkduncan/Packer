@@ -491,9 +491,10 @@ Three more rules keep the memory of both directions low:
   `bzip2`), and each is released after its last use. These files are extracted
   after all others, so nothing decoded ahead for another file is in memory
   beside them.
-- **Documents with pictures are rebuilt ahead on one thread.** A picture takes
-  ten times its size and more while it is rebuilt. Other files are rebuilt ahead
-  on all threads.
+- **Files with pictures inside are rebuilt ahead on one thread.** A picture takes
+  ten times its size and more while it is rebuilt. This includes newer Office
+  files and ZIP archives. All other files, single pictures among them, are
+  rebuilt ahead on all threads.
 
 The guard above measures documents a second time on up to 8 MiB when the first
 sample speaks against splitting them narrowly. This second measurement leaves
