@@ -6,6 +6,7 @@
 #include "core/hash.hpp"
 #include "engine/create.hpp"
 #include "engine/salvage.hpp"
+#include "registry/method_ids.hpp"
 #include "test_support.hpp"
 
 #include <algorithm>
@@ -390,6 +391,91 @@ TEST(Salvage, EncryptedArchiveWithPrimaryIndexZeroedRecoversWithPassword) {
     EXPECT_EQ(r->restored_files.size(), expected.size());
     for (const auto& [rel, body] : expected)
         EXPECT_EQ(get(t.path() / "out" / rel), body);
+}
+
+// Without the header, only the encryption record says that the archive is
+// encrypted. The record moves when the first bytes are cut out.
+TEST(Salvage, EncryptedArchiveWithoutItsHeaderRecoversWithPassword) {
+    TempDir t;
+    std::map<std::string, std::string> expected;
+    const stdfs::path arc = build_multi_block_archive(t, 3, 16384, true, expected, /*encrypt=*/true);
+    const Bytes whole = read_bytes(arc);
+    Bytes zeroed = whole;
+    std::fill_n(zeroed.begin(), archive::kHeaderSize, std::uint8_t{0});
+    const Bytes cut(whole.begin() + archive::kHeaderSize, whole.end());
+
+    for (const auto& [name, bytes] : std::map<std::string, Bytes>{{"zeroed", zeroed}, {"cut", cut}}) {
+        SCOPED_TRACE(name);
+        const auto damaged = t.path() / (name + ".pkra");
+        write_bytes(damaged, bytes);
+        SalvageOptions so;
+        so.archive = damaged;
+        so.destination = t.path() / name;
+        so.password = [] { return archive::SecretBytes::copy("salvage-secret"); };
+        Progress pr;
+        const auto r = salvage_archive(so, pr);
+        ASSERT_TRUE(r) << r.error().message;
+        EXPECT_TRUE(r->encrypted);
+        EXPECT_TRUE(r->index_recovered);
+        EXPECT_EQ(r->restored_files.size(), expected.size());
+        for (const auto& [rel, body] : expected)
+            EXPECT_EQ(get(so.destination / rel), body);
+
+        so.destination = t.path() / (name + "-locked");
+        so.password = nullptr;
+        const auto locked = salvage_archive(so, pr);
+        ASSERT_TRUE(locked) << locked.error().message;
+        EXPECT_TRUE(locked->encrypted);
+        EXPECT_FALSE(locked->index_recovered);
+    }
+}
+
+// The checksum of an index can be right and its references wrong, in an archive
+// made to do harm.
+TEST(Salvage, IndexWithReferencesOutOfRangeIsRefused) {
+    TempDir t;
+    std::map<std::string, std::string> expected;
+    const stdfs::path arc = build_multi_block_archive(t, 2, 4096, false, expected);
+    archive::Trailer trl{};
+    archive::Index good;
+    std::uint64_t seed = 0;
+    {
+        auto r0 = archive::ArchiveReader::open(arc);
+        ASSERT_TRUE(r0);
+        trl = r0->trailer();
+        good = r0->index();
+        seed = archive::uuid_seed(trl.uuid);
+    }
+    Bytes blocks = read_bytes(arc);
+    blocks.resize(static_cast<std::size_t>(trl.primary_index_offset));
+
+    constexpr std::uint64_t kNowhere = std::uint64_t{1} << 40;
+    archive::Index input = good;
+    archive::StreamDesc derived;
+    derived.kind = archive::StreamKind::derived;
+    derived.size = 1;
+    derived.method = {method_id::deflate_rebuild, 1};
+    derived.inputs = {kNowhere};
+    input.streams.push_back(derived);
+    archive::Index content = good;
+    content.entries.back().stream = kNowhere;
+    archive::Index dependency = good;
+    dependency.blocks.back().dependencies = {kNowhere};
+
+    for (const auto& [name, bad] : std::map<std::string, archive::Index>{
+             {"input", input}, {"content", content}, {"dependency", dependency}}) {
+        SCOPED_TRACE(name);
+        const auto record = archive::encode_index_record(bad, seed);
+        ASSERT_TRUE(record) << record.error().message;
+        Bytes forged = blocks;
+        forged.insert(forged.end(), record->begin(), record->end());
+        const auto path = t.path() / (name + ".pkra");
+        write_bytes(path, forged);
+        const auto r = run_salvage(path, t.path() / name);
+        ASSERT_TRUE(r) << r.error().message;
+        EXPECT_FALSE(r->index_recovered);
+        EXPECT_EQ(r->intact_blocks.size(), good.blocks.size());
+    }
 }
 
 TEST(Salvage, SeededRandom4KiBHolesRestoresEveryIntactFileAndListsLost) {

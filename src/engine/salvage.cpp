@@ -106,11 +106,32 @@ std::optional<Index> try_decode_index(const Bytes& rec, std::uint64_t seed, std:
     auto decoded = decode_index_record(rec, seed, max_raw, keys);
     if (!decoded)
         return std::nullopt;
-    if (chunk_references(*decoded) > max_refs)
-        return std::nullopt;
+    // First the order and range of all references: chunk_references() relies on them.
     if (!validate_index(*decoded, begin, ~std::uint64_t{0}))
         return std::nullopt;
+    if (chunk_references(*decoded) > max_refs)
+        return std::nullopt;
     return std::move(*decoded);
+}
+
+// The encryption record follows the header. Without the header nothing else says
+// that the archive is encrypted, and when bytes were cut out or inserted before
+// it, the record has moved. Its seeded checksum identifies it.
+std::optional<Bytes> find_encryption_record(const fs::InputFile& f, std::uint64_t file_size,
+                                            std::uint64_t seed) {
+    const auto valid = [&](ByteSpan b) { return decode_encryption_record(b, seed).has_value(); };
+    if (range_within(kHeaderSize, kEncryptionRecordSize, file_size))
+        if (auto b = read_exact(f, kHeaderSize, kEncryptionRecordSize); b && valid(*b))
+            return std::move(*b);
+    const auto start = read_exact(f, 0, std::min(file_size, kScanChunk));
+    if (!start)
+        return std::nullopt;
+    for (std::size_t i = 0; i + kEncryptionRecordSize <= start->size(); ++i) {
+        const ByteSpan b = ByteSpan(*start).subspan(i, kEncryptionRecordSize);
+        if (read_le32(b.data()) == kEncryptionMagic && valid(b))
+            return Bytes(b.begin(), b.end());
+    }
+    return std::nullopt;
 }
 
 // Damaged sectors usually read as zeros, so where one copy has a hole the other
@@ -342,31 +363,28 @@ Result<SalvageReport> salvage_archive(const SalvageOptions& opts, Progress& pr, 
     }
     rep.seed_known = seed_known;
 
-    const bool encrypted = header && (header->mandatory_features & mandatory::encryption) != 0;
+    const bool header_says_encrypted = header && (header->mandatory_features & mandatory::encryption) != 0;
+    std::optional<Bytes> key_record;
+    if (seed_known && (header_says_encrypted || !header))
+        key_record = find_encryption_record(file, file_size, seed);
+    const bool encrypted = header_says_encrypted || key_record.has_value();
     rep.encrypted = encrypted;
     std::shared_ptr<const ArchiveKeys> keys;
-    if (encrypted && seed_known && file_size >= kHeaderSize + kEncryptionRecordSize) {
-        if (auto eb = read_exact(file, kHeaderSize, kEncryptionRecordSize)) {
-            if (auto rec = decode_encryption_record(*eb, seed)) {
-                if (opts.password) {
-                    auto pw = opts.password();
-                    if (!pw) {
-                        rep.warnings.push_back("password unavailable: " + pw.error().message);
-                    } else {
-                        auto k = ArchiveKeys::open(pw->view(), *rec, uuid, opts.limits.max_kdf_memory);
-                        if (k)
-                            keys = std::make_shared<const ArchiveKeys>(std::move(*k));
-                        else
-                            rep.warnings.push_back("cannot unlock encrypted archive: " + k.error().message);
-                    }
-                } else {
-                    rep.warnings.push_back("archive is encrypted and no password was given; only block "
-                                           "checksums can be checked");
-                }
-            } else {
-                rep.warnings.push_back("encryption record is damaged: " + rec.error().message);
-            }
+    if (key_record && !opts.password) {
+        rep.warnings.push_back("archive is encrypted and no password was given; only block checksums can be "
+                               "checked");
+    } else if (key_record) {
+        if (auto pw = opts.password(); !pw) {
+            rep.warnings.push_back("password unavailable: " + pw.error().message);
+        } else if (const auto rec = decode_encryption_record(*key_record, seed)) {
+            auto k = ArchiveKeys::open(pw->view(), *rec, uuid, opts.limits.max_kdf_memory);
+            if (k)
+                keys = std::make_shared<const ArchiveKeys>(std::move(*k));
+            else
+                rep.warnings.push_back("cannot unlock encrypted archive: " + k.error().message);
         }
+    } else if (encrypted) {
+        rep.warnings.push_back("encryption record is damaged; the archive cannot be unlocked");
     }
 
     const std::uint64_t begin = data_begin(encrypted ? mandatory::encryption : 0);
