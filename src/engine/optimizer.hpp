@@ -77,7 +77,9 @@ struct BlockHint {
     bool force_store = false;                     // format rule action "store"
     std::string force_codec;                      // format rule action "codec:<key>"
     std::string rule;                             // the rule's pattern
-    std::uint64_t max_block = 0;                  // raw bytes per block, if below the profile's block size
+    // Raw bytes per block, if below the profile's block size. Methods then get
+    // at most that much dictionary and four times that much decoder memory.
+    std::uint64_t max_block = 0;
     bool allow_split = false; // optimizer may split a large solid block for slow-decode codecs
     // The lane's shared dictionary (D-0035): a stream held in an earlier
     // block that dictionary-capable codecs may read as raw content.
