@@ -1324,6 +1324,7 @@ int cmd_extract(const Args& a) {
     engine::Progress progress;
     Result<engine::ExtractReport> r = [&] {
         ProgressPrinter pp(a, progress);
+        o.last_job = true;
         return engine::extract_archive(o, progress, interrupt_source().get_token());
     }();
     if (!r)

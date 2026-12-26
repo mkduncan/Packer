@@ -3,6 +3,7 @@
 #include "archive/pipeline.hpp"
 #include "core/async.hpp"
 #include "core/hash.hpp"
+#include "core/system_info.hpp"
 #include "core/unicode.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
@@ -1315,6 +1316,8 @@ Status Job::run() {
             }
         }
         r_.plan_streams(streams);
+        if (o_.last_job && r_.plans_large_buffers())
+            sysinfo::return_large_buffers();
         if (threads > 1) {
             r_.decode_ahead(r_.read_order(streams), threads, o_.decode_ahead_bytes, stop_);
             if (o_.existing != ExistingPolicy::resume) {

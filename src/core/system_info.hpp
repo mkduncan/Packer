@@ -51,6 +51,13 @@ void set_cgroup_memory_limit_override_for_test(std::optional<std::uint64_t> byte
 // task budget (e.g. "200 MiB", "256 MiB (cgroup)", or "system limit" when none).
 std::string format_memory_cap(std::uint64_t configured_bytes, std::uint64_t task_bytes = 0);
 
+// From now on, buffers of 128 KiB and more go back to the operating system when
+// they are freed. glibc keeps them for the thread that used them otherwise, so
+// several threads with large buffers hold many times what they use. Stays set
+// for the process and makes every such buffer slower to get. Does nothing with
+// other C libraries.
+void return_large_buffers() noexcept;
+
 enum class Priority {
     normal,
     // The whole process: processor, I/O, and memory priority lowered

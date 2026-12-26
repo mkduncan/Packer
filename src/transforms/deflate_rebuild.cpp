@@ -22,6 +22,8 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <exception>
 #include <format>
 #include <functional>
 #include <libdeflate.h>
@@ -29,6 +31,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 #include <zlib.h>
 #include <zopfli/deflate.h>
 
@@ -37,12 +40,14 @@ namespace {
 
 constexpr std::size_t kMinBody = 64; // smaller streams do not repay their table entry
 constexpr std::size_t kMaxStreams = 4096;
-constexpr std::size_t kMaxSegments = 1u << 16;     // per stream (PNG image data chunks)
-constexpr std::size_t kMaxParams = 65536;          // derived-stream parameter limit (format-v1)
-constexpr std::size_t kChunk = 16384;              // deflate output granularity, forward and inverse
-constexpr std::size_t kFeed = 1u << 30;            // input bytes handed to zlib per call
-constexpr std::size_t kMaxZopfli = 64u << 10;      // upper bound per Zopfli stream (forward and inverse)
-constexpr std::size_t kMaxZopfliTotal = 64u << 10; // upper bound on matched Zopfli bytes per record
+constexpr std::size_t kMaxSegments = 1u << 16;        // per stream (PNG image data chunks)
+constexpr std::size_t kMaxParams = 65536;             // derived-stream parameter limit (format-v1)
+constexpr std::size_t kChunk = 16384;                 // deflate output granularity, forward and inverse
+constexpr std::size_t kFeed = 1u << 30;               // input bytes handed to zlib per call
+constexpr std::uint64_t kPiece = 32u << 10;           // inverse: input pieces are multiples of this
+constexpr std::uint64_t kParallelInflated = 1u << 20; // inverse: less is encoded on one thread
+constexpr std::size_t kMaxZopfli = 64u << 10;         // upper bound per Zopfli stream (forward and inverse)
+constexpr std::size_t kMaxZopfliTotal = 64u << 10;    // upper bound on matched Zopfli bytes per record
 
 // strategy >> 4 selects the pinned encoder family in method version 2:
 //   0x00..0x04  zlib 1.3.1 (level 1-9, mem_level 1-9, window_bits 9-15, strategy 0-4)
@@ -814,9 +819,83 @@ struct ZlibDeflateCache {
     }
 };
 
+// Whether the pinned encoder is zlib, the only one that takes its input in pieces.
+bool is_zlib(const ZParams& p) {
+    return (p.strategy & 0xF0) == 0;
+}
+
+// Runs zlib over `size` bytes, handing each output chunk to `sink`, which
+// returns false to stop. `input` returns the next piece, at most kFeed bytes
+// that stay valid until the next call, or an empty one to stop. All pieces but
+// the last must be multiples of kPiece: zlib refills its window up to a multiple
+// of the window size, and when a refill ends elsewhere the window slides at
+// another moment, which can cost a match and so change the output.
+template <typename Input, typename Sink>
+bool run_zlib(std::uint64_t size, const ZParams& p, Input&& input, Sink&& sink, bool* oom,
+              ZlibDeflateCache* z_cache) {
+    z_stream local_z{};
+    z_stream* z = nullptr;
+    bool owns_z = false;
+    if (z_cache && p.window_bits >= 9 && p.window_bits <= 15 && (p.mem_level == 8 || p.mem_level == 9)) {
+        bool z_oom = false;
+        z = z_cache->acquire(p, &z_oom);
+        if (!z) {
+            if (z_oom && oom)
+                *oom = true;
+            return false;
+        }
+    } else {
+        const int init_rc =
+            deflateInit2(&local_z, p.level, Z_DEFLATED, -p.window_bits, p.mem_level, p.strategy);
+        if (init_rc != Z_OK) {
+            if (init_rc == Z_MEM_ERROR && oom)
+                *oom = true;
+            return false;
+        }
+        z = &local_z;
+        owns_z = true;
+    }
+    std::array<Bytef, kChunk> buf{};
+    std::uint64_t fed = 0;
+    bool ok = false;
+    z->next_in = nullptr;
+    z->avail_in = 0;
+    z->next_out = nullptr;
+    z->avail_out = 0;
+    while (true) {
+        if (z->avail_in == 0 && fed < size) {
+            const ByteSpan piece = input();
+            if (piece.empty())
+                break;
+            z->next_in = const_cast<Bytef*>(piece.data());
+            z->avail_in = static_cast<uInt>(piece.size());
+            fed += piece.size();
+        }
+        z->next_out = buf.data();
+        z->avail_out = static_cast<uInt>(buf.size());
+        const int ret = deflate(z, fed == size ? Z_FINISH : Z_NO_FLUSH);
+        const std::size_t got = buf.size() - z->avail_out;
+        if (ret == Z_STREAM_ERROR || (ret == Z_BUF_ERROR && got == 0))
+            break;
+        if (got && !sink(ByteSpan(buf.data(), got)))
+            break;
+        if (ret == Z_STREAM_END) {
+            ok = true;
+            break;
+        }
+    }
+    z->next_in = nullptr;
+    z->avail_in = 0;
+    z->next_out = nullptr;
+    z->avail_out = 0;
+    if (owns_z)
+        deflateEnd(&local_z);
+    return ok;
+}
+
 // Runs the pinned encoder over `data`, handing each output chunk to `sink`,
 // which returns false to stop. True when the stream completed with every
-// chunk accepted. Input and output are fed identically in both directions.
+// chunk accepted.
 template <typename Sink>
 bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_body = ~std::size_t{0},
                  bool* oom = nullptr, LibdeflateCache* ld_cache = nullptr,
@@ -864,62 +943,15 @@ bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_b
             return false;
         return sink(ByteSpan(out, size));
     }
-    z_stream local_z{};
-    z_stream* z = nullptr;
-    bool owns_z = false;
-    if (z_cache && p.window_bits >= 9 && p.window_bits <= 15 && (p.mem_level == 8 || p.mem_level == 9)) {
-        bool z_oom = false;
-        z = z_cache->acquire(p, &z_oom);
-        if (!z) {
-            if (z_oom && oom)
-                *oom = true;
-            return false;
-        }
-    } else {
-        const int init_rc =
-            deflateInit2(&local_z, p.level, Z_DEFLATED, -p.window_bits, p.mem_level, p.strategy);
-        if (init_rc != Z_OK) {
-            if (init_rc == Z_MEM_ERROR && oom)
-                *oom = true;
-            return false;
-        }
-        z = &local_z;
-        owns_z = true;
-    }
-    std::array<Bytef, kChunk> buf{};
     std::size_t fed = 0;
-    bool ok = false;
-    z->next_in = nullptr;
-    z->avail_in = 0;
-    z->next_out = nullptr;
-    z->avail_out = 0;
-    while (true) {
-        if (z->avail_in == 0 && fed < data.size()) {
-            const std::size_t n = std::min(data.size() - fed, kFeed);
-            z->next_in = const_cast<Bytef*>(data.data() + fed);
-            z->avail_in = static_cast<uInt>(n);
-            fed += n;
-        }
-        z->next_out = buf.data();
-        z->avail_out = static_cast<uInt>(buf.size());
-        const int ret = deflate(z, fed == data.size() ? Z_FINISH : Z_NO_FLUSH);
-        const std::size_t got = buf.size() - z->avail_out;
-        if (ret == Z_STREAM_ERROR || (ret == Z_BUF_ERROR && got == 0))
-            break;
-        if (got && !sink(ByteSpan(buf.data(), got)))
-            break;
-        if (ret == Z_STREAM_END) {
-            ok = true;
-            break;
-        }
-    }
-    z->next_in = nullptr;
-    z->avail_in = 0;
-    z->next_out = nullptr;
-    z->avail_out = 0;
-    if (owns_z)
-        deflateEnd(&local_z);
-    return ok;
+    return run_zlib(
+        data.size(), p,
+        [&] {
+            const ByteSpan piece = data.subspan(fed, std::min(data.size() - fed, kFeed));
+            fed += piece.size();
+            return piece;
+        },
+        sink, oom, z_cache);
 }
 
 // `give_up` is polled between output chunks: a try stops once it returns true.
@@ -1754,6 +1786,145 @@ private:
     std::span<const ByteSpan> parts_;
 };
 
+// What one thread keeps between the streams it encodes.
+struct EncoderCaches {
+    LibdeflateCache libdeflate;
+    ZlibDeflateCache zlib;
+};
+
+// Inflated data on its way to the threads that encode it. Any of them reads the
+// next piece, one at a time and before anything else, so that all have work. A
+// piece is a view of a decoded block. Another block is loaded once the views of
+// all blocks but the last are gone, so no more than two are in memory. Pieces
+// that had to be copied stop the reading once they add up to kMaxCopied.
+class InflatedFeed {
+public:
+    struct Piece {
+        PartView view;
+        std::uint64_t load = 0; // number of the block it views
+    };
+    struct Job {
+        std::size_t task = 0;
+        std::deque<Piece> pieces{};
+        bool encoding = false; // the encoder has the first piece
+    };
+    struct Read {
+        std::shared_ptr<Job> job;
+        PartView view;
+        bool first = false; // of its stream
+        std::optional<bool>
+            next_loads{}; // whether the read after this one loads a block; nothing: it was the last
+    };
+    using ReadNext = std::function<std::optional<Read>()>; // nothing after a failure
+    using Encode = std::function<bool(Job&, EncoderCaches&)>;
+
+    InflatedFeed(ReadNext read, bool first_loads, Encode encode)
+        : read_(std::move(read)), encode_(std::move(encode)), next_loads_(first_loads) {}
+
+    // Reads and encodes until all streams are done or one failed.
+    void work(EncoderCaches& caches) {
+        std::unique_lock lock(m_);
+        while (!failed_) {
+            if (can_read()) {
+                read(lock);
+            } else if (!jobs_.empty()) {
+                encode_first(lock, caches);
+            } else if (!next_loads_) {
+                return;
+            } else {
+                cv_.wait(lock);
+            }
+        }
+    }
+    void fail() {
+        {
+            std::lock_guard lock(m_);
+            failed_ = true;
+        }
+        cv_.notify_all();
+    }
+    // For the encoder: the next piece of its stream, which replaces the last.
+    // Empty after a failure.
+    ByteSpan next(Job& job) {
+        std::unique_lock lock(m_);
+        if (job.encoding)
+            pop(job);
+        job.encoding = false;
+        while (!failed_ && job.pieces.empty()) {
+            if (can_read())
+                read(lock);
+            else
+                cv_.wait(lock);
+        }
+        if (failed_)
+            return {};
+        job.encoding = true;
+        return job.pieces.front().view.bytes;
+    }
+
+private:
+    static constexpr std::uint64_t kMaxCopied = 8u << 20;
+
+    bool can_read() const {
+        return next_loads_ && !reading_ && copied_ < kMaxCopied && (!*next_loads_ || older_ == 0);
+    }
+    void read(std::unique_lock<std::mutex>& lock) {
+        reading_ = true;
+        if (*next_loads_) {
+            older_ = std::exchange(newer_, 0);
+            ++load_;
+        }
+        lock.unlock();
+        std::optional<Read> r = read_();
+        lock.lock();
+        reading_ = false;
+        if (r) {
+            if (r->first)
+                jobs_.push_back(r->job);
+            copied_ += r->view.copy.size();
+            ++newer_;
+            r->job->pieces.push_back({std::move(r->view), load_});
+            next_loads_ = r->next_loads;
+        } else {
+            failed_ = true;
+        }
+        cv_.notify_all();
+    }
+    void encode_first(std::unique_lock<std::mutex>& lock, EncoderCaches& caches) {
+        const std::shared_ptr<Job> job = std::move(jobs_.front());
+        jobs_.pop_front();
+        lock.unlock();
+        const bool ok = encode_(*job, caches);
+        lock.lock();
+        while (!job->pieces.empty())
+            pop(*job);
+        if (!ok) {
+            failed_ = true;
+            cv_.notify_all();
+        }
+    }
+    void pop(Job& job) {
+        const Piece& piece = job.pieces.front();
+        copied_ -= piece.view.copy.size();
+        --(piece.load == load_ ? newer_ : older_);
+        job.pieces.pop_front();
+        cv_.notify_all();
+    }
+
+    ReadNext read_;
+    Encode encode_;
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<std::shared_ptr<Job>>
+        jobs_;                          // streams no thread encodes yet; more pieces may come for the last
+    std::optional<bool> next_loads_;    // see Read
+    std::uint64_t load_ = 0;            // blocks loaded
+    std::size_t newer_ = 0, older_ = 0; // pieces that view the last block, and others
+    std::uint64_t copied_ = 0;
+    bool reading_ = false;
+    bool failed_ = false;
+};
+
 class DeflateRebuild final : public StreamTransform {
 public:
     const MethodInfo& info() const override {
@@ -1881,7 +2052,8 @@ public:
         return inverse_from(source, params, expected_size, ctx);
     }
 
-    // Reads the inflated data of one stream at a time (per thread).
+    // Reads the inflated data in order, one block at a time, or two while several
+    // threads encode it.
     Result<Bytes> inverse_from(PartSource& parts, ByteSpan params, std::uint64_t expected_size,
                                const TransformContext& ctx) const override {
         auto corrupt = [](const std::string& what) {
@@ -1996,96 +2168,152 @@ public:
                             static_cast<std::size_t>(cp.len));
         }
 
-        std::mutex read_m;
         std::optional<Error> read_err;
-        auto encode_task = [&](const InverseTask& t, LibdeflateCache* ldc, ZlibDeflateCache* zc,
-                               bool& local_oom) -> bool {
-            const auto data = parts.read(1, t.ip, t.isize);
-            if (!data) {
-                std::lock_guard lock(read_m);
-                if (!read_err)
-                    read_err = data.error();
-                return false;
-            }
+        std::atomic<bool> any_oom{false};
+        std::atomic<bool> any_bad_size{false};
+        // `input` returns the next piece of the stream's inflated data, all of it
+        // unless the encoder is zlib, or an empty one after a failure.
+        auto encode = [&](const InverseTask& t, const std::function<ByteSpan()>& input,
+                          EncoderCaches& caches) -> bool {
             std::size_t seg_idx = 0;
             std::uint64_t seg_pos = 0;
             std::uint64_t written = 0;
-            const bool done = run_deflate(
-                data->bytes, t.p,
-                [&](ByteSpan c) {
-                    if (ctx.stop.stop_requested())
+            bool oom = false;
+            auto sink = [&](ByteSpan c) {
+                if (ctx.stop.stop_requested())
+                    return false;
+                if (c.size() > t.body - written)
+                    return false;
+                std::size_t off = 0;
+                while (off < c.size()) {
+                    if (seg_idx >= t.segs.size())
                         return false;
-                    if (c.size() > t.body - written)
-                        return false;
-                    std::size_t off = 0;
-                    while (off < c.size()) {
-                        if (seg_idx >= t.segs.size())
-                            return false;
-                        const InverseSeg& seg = t.segs[seg_idx];
-                        const std::uint64_t avail = seg.len - seg_pos;
-                        const std::size_t take =
-                            static_cast<std::size_t>(std::min<std::uint64_t>(avail, c.size() - off));
-                        if (take > 0) {
-                            std::memcpy(out.data() + static_cast<std::size_t>(seg.out_off + seg_pos),
-                                        c.data() + off, take);
-                            seg_pos += take;
-                            off += take;
-                            written += take;
-                        }
-                        if (seg_pos == seg.len) {
-                            ++seg_idx;
-                            seg_pos = 0;
-                        }
+                    const InverseSeg& seg = t.segs[seg_idx];
+                    const std::uint64_t avail = seg.len - seg_pos;
+                    const std::size_t take =
+                        static_cast<std::size_t>(std::min<std::uint64_t>(avail, c.size() - off));
+                    if (take > 0) {
+                        std::memcpy(out.data() + static_cast<std::size_t>(seg.out_off + seg_pos),
+                                    c.data() + off, take);
+                        seg_pos += take;
+                        off += take;
+                        written += take;
                     }
-                    return true;
-                },
-                static_cast<std::size_t>(t.body), &local_oom, ldc, zc);
-            return done && written == t.body;
+                    if (seg_pos == seg.len) {
+                        ++seg_idx;
+                        seg_pos = 0;
+                    }
+                }
+                return true;
+            };
+            bool done = false;
+            if (is_zlib(t.p)) {
+                done = run_zlib(t.isize, t.p, input, sink, &oom, &caches.zlib);
+            } else {
+                const ByteSpan data = t.isize ? input() : ByteSpan{};
+                done =
+                    data.size() == t.isize && run_deflate(data, t.p, sink, static_cast<std::size_t>(t.body),
+                                                          &oom, &caches.libdeflate, &caches.zlib);
+            }
+            if (done && written == t.body)
+                return true;
+            (oom ? any_oom : any_bad_size).store(true, std::memory_order_relaxed);
+            return false;
+        };
+        // How much of a stream's inflated data to read next: up to the end of the
+        // block where the encoder allows it, and a copied piece across that end.
+        auto next_read = [&](const InverseTask& t, std::uint64_t pos) -> PartRun {
+            const std::uint64_t left = t.isize - pos;
+            const std::uint64_t most = is_zlib(t.p) ? std::min<std::uint64_t>(left, kFeed) : left;
+            const PartRun run = parts.run(1, t.ip + pos, most);
+            if (run.length >= most)
+                return {most, run.loads};
+            if (!is_zlib(t.p))
+                return {most, true};
+            if (run.length >= kPiece)
+                return {run.length / kPiece * kPiece, run.loads};
+            return {std::min(most, kPiece), true};
         };
 
-        const unsigned threads = std::max(1u, ctx.threads);
-        std::atomic<bool> any_oom{false};
-        std::atomic<bool> any_bad_size{false};
-        if (threads <= 1 || tasks.size() <= 1) {
-            ZlibDeflateCache zc;
-            LibdeflateCache ldc;
-            for (const auto& t : tasks) {
-                if (ctx.stop.stop_requested())
-                    return make_error(ErrorCode::cancelled, "cancelled");
-                bool local_oom = false;
-                if (!encode_task(t, &ldc, &zc, local_oom)) {
-                    if (local_oom) {
-                        any_oom.store(true, std::memory_order_relaxed);
-                    } else if (!ctx.stop.stop_requested()) {
-                        any_bad_size.store(true, std::memory_order_relaxed);
+        // True unless the threads could not start.
+        auto encode_on_threads = [&](unsigned threads) {
+            std::shared_ptr<InflatedFeed::Job> job;
+            std::size_t task = 0;
+            std::uint64_t pos = 0; // in the stream of `task`
+            PartRun next = next_read(tasks[0], 0);
+            InflatedFeed feed(
+                [&]() -> std::optional<InflatedFeed::Read> {
+                    auto view = parts.read(1, tasks[task].ip + pos, next.length);
+                    if (!view) {
+                        read_err = std::move(view.error());
+                        return std::nullopt;
                     }
-                    break;
+                    InflatedFeed::Read piece;
+                    piece.first = pos == 0;
+                    if (piece.first) {
+                        job = std::make_shared<InflatedFeed::Job>();
+                        job->task = task;
+                    }
+                    piece.job = job;
+                    piece.view = std::move(*view);
+                    pos += next.length;
+                    if (pos == tasks[task].isize) {
+                        ++task;
+                        pos = 0;
+                    }
+                    if (task < tasks.size()) {
+                        next = next_read(tasks[task], pos);
+                        piece.next_loads = next.loads;
+                    }
+                    return piece;
+                },
+                next.loads,
+                [&](InflatedFeed::Job& j, EncoderCaches& caches) {
+                    return encode(tasks[j.task], [&] { return feed.next(j); }, caches);
+                });
+            bool started = false;
+            const auto work = [&](std::size_t k) {
+                try {
+                    if (k == 0)
+                        started = true;
+                    EncoderCaches caches;
+                    feed.work(caches);
+                } catch (...) {
+                    feed.fail();
+                    throw;
                 }
+            };
+            try {
+                BatchPool pool(threads);
+                pool.run(threads, work);
+            } catch (const std::exception&) {
+                if (started)
+                    throw;
             }
-        } else {
-            const std::size_t workers = std::min<std::size_t>(threads, tasks.size());
-            BatchPool pool(static_cast<unsigned>(workers));
-            std::atomic<std::size_t> next_idx{0};
-            pool.run(workers, [&](std::size_t) {
-                ZlibDeflateCache zc;
-                LibdeflateCache ldc;
-                for (;;) {
-                    if (ctx.stop.stop_requested() || any_oom.load(std::memory_order_relaxed) ||
-                        any_bad_size.load(std::memory_order_relaxed))
-                        return;
-                    const std::size_t idx = next_idx.fetch_add(1, std::memory_order_relaxed);
-                    if (idx >= tasks.size())
-                        return;
-                    bool local_oom = false;
-                    if (!encode_task(tasks[idx], &ldc, &zc, local_oom)) {
-                        if (local_oom)
-                            any_oom.store(true, std::memory_order_relaxed);
-                        else if (!ctx.stop.stop_requested())
-                            any_bad_size.store(true, std::memory_order_relaxed);
-                        return;
+            return started;
+        };
+        const unsigned threads =
+            static_cast<unsigned>(std::min<std::size_t>({ctx.threads, tasks.size(), 17}));
+        if (threads < 2 || inflated_size < kParallelInflated || !encode_on_threads(threads)) {
+            EncoderCaches caches;
+            for (const auto& t : tasks) {
+                PartView view;
+                std::uint64_t pos = 0;
+                auto input = [&]() -> ByteSpan {
+                    view = {};
+                    const std::uint64_t length = next_read(t, pos).length;
+                    auto next = parts.read(1, t.ip + pos, length);
+                    if (!next) {
+                        read_err = std::move(next.error());
+                        return {};
                     }
-                }
-            });
+                    pos += length;
+                    view = std::move(*next);
+                    return view.bytes;
+                };
+                if (ctx.stop.stop_requested() || !encode(t, input, caches))
+                    break;
+            }
         }
         if (ctx.stop.stop_requested())
             return make_error(ErrorCode::cancelled, "cancelled");
