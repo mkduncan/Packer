@@ -4703,3 +4703,51 @@ decision gets a new entry that supersedes the old one.
   holds their sizes and not the blocks they lie in:
   `Archive.SmallTransformInputsLetTheirBlocksGo`,
   `full.Cli.MemoryCapSmallPartsLetTheirBlocksGo`.
+
+<a id="d-0095"></a>
+## D-0095 Rebuild documents on all threads within fixed memory (unreleased)
+
+- **Context:** With `D-0094` the pictures inside PDF and old Office files are
+  repacked. Extracting `docs-office` then took 0.44 s at Balanced and 0.52 s at
+  Maximum instead of 0.04 and 0.15 s, with peaks of 79 and 104 MiB instead of 42
+  and 61 (run `51873430629`). Pictures were rebuilt one after another, the DEFLATE
+  streams of the largest document on one thread, and glibc kept freed buffers for
+  each thread.
+- **Decision:** four rules. The first replaces rule 5 of `D-0094`, the second its
+  "one after another" in rule 2.
+  1. Pictures inside documents are rebuilt side by side while their coefficients
+     (130 bytes for each block of 8 by 8 samples) fit into 24 MiB together. Memory
+     is given out in the order asked for. A picture that needs more is rebuilt
+     alone, and so is a `jpeg-jxl` one, whose size is not known in advance.
+     Threads without a document of their own take the largest pictures left.
+  2. The streams of a file rebuilt from many times its size are compressed on all
+     threads. The next block is decoded when nothing uses any block but the last,
+     so two are in memory at most.
+  3. zlib gets data that crosses blocks in pieces of whole 32 KiB. After a piece
+     that ends less than 262 bytes before a multiple of the window size, zlib moves
+     its window earlier and loses a match over the largest distance.
+  4. `packer extract` calls `mallopt(M_MMAP_THRESHOLD, 128 KiB)` when the archive
+     holds such documents. The setting stays for the process, so the desktop
+     program does not make the call.
+- **Measured** (run `52007824584` against `0.4.0`, 4 threads, 5 rounds): extraction
+  of `docs-office` takes 0.41 instead of 0.56 s at Balanced and 0.46 instead of
+  0.65 s at Maximum, 1.38 and 1.40 times as fast. **The target was 2 times.** The
+  peaks are 55 and 78 MiB instead of 81 and 104, within the target of 1.5 times
+  those of `0.3.0`. `mixed` at Balanced extracts in 0.222 instead of 0.205 s, more
+  than the 3% allowed, with the same processor time; every other corpus stays
+  within 3%.
+- **Why not faster:** the work takes 0.88 instead of 0.68 s of processor time at
+  Balanced and 1.26 instead of 0.98 s at Maximum. Half the time of `0.4.0` would
+  need 3.1 and 3.9 busy processors out of four from start to end; the run had 2.2
+  and 2.7.
+- **Rejected:** the same allocator setting for every extraction: it costs page
+  faults, and other archives have no such peak. One arena for all threads: it left
+  up to 77 and 102 MiB in an experiment on WSL, against 64 and 88 with the
+  threshold. Three blocks in memory instead of two: a simulation with the streams
+  of the largest document gave 10 ms.
+- **Compatibility:** archives, the format and the output do not change.
+- **Verification:** `DeflateRebuild.InputInPiecesGivesTheSameStreams`,
+  `DeflateRebuild.InverseHoldsTwoBlocksAtMost`,
+  `Decomposition.PicturesOfADocumentAreRebuiltTogether`,
+  `Decomposition.PicturesOfABulkyDocumentLeaveNoBlock`,
+  `SystemInfo.LargeBuffersAreReturned`.
