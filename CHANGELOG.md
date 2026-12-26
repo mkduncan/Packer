@@ -13,7 +13,7 @@ the archive format is versioned independently (docs/format/).
 - **Archive format 1.2 is 1.1 with this record.** An archive without one is still format 1.1, byte for byte as before. `0.2.5` and `0.4.0` verify and extract archives with a record; they ignore it. CI checks this with the released programs ([format-v1.md](docs/format/format-v1.md), Section 14).
 
 ### Changed behaviour
-- **`packer verify` exits with `1` when an archive is whole but its recovery record is damaged.** Its JSON report has the new key `recovery_warning`, and the reports of `create` and `inspect` have `recovery_bytes`. `packer capabilities` names `1.2` as the archive format.
+- **`packer verify` exits with `1` when an archive is whole but its recovery record is damaged.** Its JSON report has the new key `recovery_warning`, the report of `create` has `recovery_bytes`, and that of `inspect` has `recovery_record` when there is one. `packer capabilities` names `1.2` as the archive format.
 
 ### Fixed
 - **Reading an archive of very many tiny blocks no longer takes time that grows with the square of their number.** For each part of a file the reader searched the rest of the file for another use of the same block, and for each block that left a full cache it could walk all the others. A crafted archive could keep a processor busy that way. Every release up to `0.4.0` has both searches. What is extracted, and which blocks are decoded again, has not changed.

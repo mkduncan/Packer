@@ -4704,6 +4704,7 @@ decision gets a new entry that supersedes the old one.
   `Archive.SmallTransformInputsLetTheirBlocksGo`,
   `full.Cli.MemoryCapSmallPartsLetTheirBlocksGo`.
 
+<a id="d-0096"></a>
 ## D-0096 A recovery record from which a damaged archive is repaired (format 1.2) (2026-12-26)
 
 - **Problem:** `salvage` rescues the files that damage has not touched. A backup
