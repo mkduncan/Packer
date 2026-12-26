@@ -16,7 +16,7 @@ Complete user, format, developer, security, and verification documentation for *
 
 ## Archive Format Specification
 
-- [Archive Format v1 (`format-1.0` / `format-1.1`)](format/format-v1.md) — Byte-level `.pkra` container layout, compact index, encryption envelope, and metadata records.
+- [Archive Format v1 (`format-1.0` to `format-1.2`)](format/format-v1.md) — Byte-level `.pkra` container layout, compact index, encryption envelope, metadata records, and recovery record.
 - [Compression & Transform Methods](format/methods.md) — Permanent method IDs, bitstream specifications, parameter schemas, and decode-memory rules for all 16 codecs, 16 block filters, and 17 stream transforms.
 - [Compatibility & Reference Archives](format/compatibility.md) — Forward/backward compatibility policy and the 166 permanent reference archives (`38` `format-1.0`, `53` `format-1.1`, `6` `compat-regressions`, `69` `format-1.1b`).
 

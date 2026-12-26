@@ -326,7 +326,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 ### Security, Integrity & Static Linkage
 - **Zero third-party DLLs & zero networking**: all 28 shipped third-party libraries (25 engine + 3 GUI; 29 pinned including test-only GoogleTest) are statically linked from SHA-256-pinned archives (`/MT` on Windows); both executables import only OS libraries and zero networking libraries.
 - **Exploit mitigations**: 64-bit high-entropy ASLR, DEP/NX, Control Flow Guard, CET shadow-stack compatibility, and pre-committed 1 MiB thread stacks on Windows (`scripts/verify-hardening.ps1`); on Linux, `scripts/verify-hardening.sh` verifies PIE (`ET_DYN`), non-executable stack (`NX`), and Full RELRO + `BIND_NOW` on `linux-gui`, `linux-clang`, and the zero-glibc `-static-pie` `linux-musl-static` build in GitHub Actions CI ([docs/VERIFICATION.md](docs/VERIFICATION.md)).
-- **Fail-closed untrusted-archive handling**: pre-allocation bounds checks, archive-bomb output and free-space limits (`--max-output`), path-traversal/symlink/junction extraction guards, redundant archive indexes, and optional authenticated encryption (`--encrypt`: Argon2id + XChaCha20-Poly1305 via libsodium).
+- **Fail-closed untrusted-archive handling**: pre-allocation bounds checks, archive-bomb output and free-space limits (`--max-output`), path-traversal/symlink/junction extraction guards, redundant archive indexes, optional parity that repairs a damaged archive (`--recovery`, `packer repair`), and optional authenticated encryption (`--encrypt`: Argon2id + XChaCha20-Poly1305 via libsodium).
 
 ---
 
@@ -376,6 +376,10 @@ packer create media.pkra ./images --profile Maximum --set optimization.fidelity=
 
 # Verify archive integrity (full decode + BLAKE3 checks, or --structure for fast header/checksum check)
 packer verify release.pkra
+
+# Add 3% of parity, and repair the archive later while no more than that is damaged
+packer create backup.pkra ./my-project --recovery 3%
+packer repair backup.pkra
 
 # Inspect archive structure, stream decomposition tree, or single-entry breakdown
 packer inspect release.pkra --tree
@@ -559,18 +563,18 @@ See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsa
 ├── cmake/              # Toolchain policy, target hardening, SBOM, notices, and dep recipes
 ├── dependencies/       # SHA-256-pinned third-party dependency manifest (29 pinned: 28 shipped, 1 test-only)
 ├── docs/               # User manual, format specs, benchmarks, screenshots, threat model, and reports
-├── fuzz/               # 10 libFuzzer targets (incl. salvage), dictionaries, seedgen, regressions
+├── fuzz/               # 12 libFuzzer targets (incl. salvage and repair), dictionaries, seedgen, regressions
 ├── packaging/          # OS dynamic-library import allowlists (Windows/Linux/macOS)
 ├── resources/          # Windows application manifest template and PE version resources
 ├── scripts/            # Build, static/hardening verification, doc-count check, packaging, fuzzing, benchmarks
 ├── src/
 │   ├── analysis/       # Content identification (1,979 format keys) and structural validators
-│   ├── archive/        # .pkra v1.0/v1.1 container codec, crypto, graph, reader, writer
+│   ├── archive/        # .pkra v1.0-v1.2 container codec, crypto, graph, reader, writer, recovery record
 │   ├── cli/            # `packer` command-line interface
 │   ├── codecs/         # 16 block codec adapters and 16 block filters
 │   ├── config/         # Versioned profiles (schema v7), settings, and layout persistence
 │   ├── core/           # Error handling, serialization, BLAKE3/XXH3/XXH32, WTF-8, system info
-│   ├── engine/         # Create, extract, verify, inspect, analyze, bench, optimizer, dedup, selftest
+│   ├── engine/         # Create, extract, verify, repair, inspect, analyze, bench, optimizer, dedup, selftest
 │   ├── filesystem/     # Long-path I/O, atomic writes, metadata capture/restore, non-recursive scan
 │   ├── gui/            # `packer-gui` (SDL3 + Dear ImGui + ImPlot) and testable GUI model
 │   ├── registry/       # Permanent method IDs, parameter schemas, and capability registry
@@ -587,7 +591,7 @@ Verified in GitHub Actions CI on Windows x64 (`clang-cl 22.1.3` ThinLTO and `MSV
 - **Test suite**: generated CTest suite counts in [docs/reports/test-counts.md](docs/reports/test-counts.md) (including `fast.Docs.CountsAndLinksMatchCode`) + `>4 GiB` sparse round-trip test + `packer selftest` (141 passed, 0 failed, 3 skipped: license/toolchain-excluded `preflate`, `packmp3`, `packjpg`). On `6ac1281`, the code of `0.4.0` (CI run [`51869327839`](https://github.com/mkduncan/Packer/actions/runs/51869327839)), every test passed: `823/823` on `win-release`, `win-msvc-release`, `win-release-cxx26`, `win-debug`, and `win-coverage`, `777/777` on `win-clangcl-ubsan`, `773/773` on `win-asan`, `813/813` on `linux-gui` and `linux-clang`, `768/768` on `linux-static-core` and `linux-musl-static`, `809/809` on `linux-asan-ubsan` and `linux-tsan`, and `767/767` on `macos`, where 5 of them do not apply and skip themselves. Counts differ between presets because some leave the GUI out, and because platform checks and the memory-cap tests do not apply everywhere. The runs on each tagged commit are linked from its release notes; all others are in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 - **Cross-compiler determinism & reproducibility**: `scripts/cross-config.ps1` verifies in CI that Clang and MSVC builds write byte-identical deterministic archives on 1 and 8 threads, in all 7 built-in profiles and under a 200 MiB memory cap, and that each build extracts the other's archives. Benchmarks are reproducible by script; `clang-cl` release builds are byte-identical when built from the same source path ([L-031](docs/known-limitations.md#l-031)), while different checkout paths embed path-hashed anonymous-namespace RTTI names.
 - **Format compatibility**: 166 permanent reference archives (38 `format-1.0` + 53 `format-1.1` + 6 `compat-regressions` written by a build of the `0.1.0` commit (`2e66478`) and released `0.2.0`/`0.2.1` binaries + 69 `format-1.1b` covering all 49/49 compiled methods and multi-segment encryption; 705 files and links) verified bit-exact on every run. On every full CI run the released `v0.2.5` also lists, verifies, and extracts archives written by the current build, among them one with split blocks and one with reordered files.
-- **Sanitizers & fuzzing**: the same run reported nothing under Windows AddressSanitizer, fatal UndefinedBehaviorSanitizer on Windows, the Debug CRT leak check, Linux ASan + LSan + UBSan, and Linux ThreadSanitizer (engine and GUI). `clang-tidy` gates on Linux (19) and Windows (`22.1.3`) with `WarningsAsErrors: '*'` over all 86 `.cpp` files under `src/`; the `46` `NOLINT` directives each carry a reason, and `scripts/count-nolint.py` fails CI if their number rises. All 10 libFuzzer + ASan targets (`index`, `archive`, `profile`, `codec`, `identify`, `transform`, `extract`, `salvage`, `cli`, `gui_files`) replay their corpus in every full run, and `.github/workflows/fuzz.yml` runs each for 300 s on Windows and Linux every week and on each release commit; the campaign on `v0.3.0` (`51652275849`, 9 targets, `38,677,451` executions) found no crash, hang, or timeout ([docs/reports/security-assessment.md](docs/reports/security-assessment.md)).
+- **Sanitizers & fuzzing**: the same run reported nothing under Windows AddressSanitizer, fatal UndefinedBehaviorSanitizer on Windows, the Debug CRT leak check, Linux ASan + LSan + UBSan, and Linux ThreadSanitizer (engine and GUI). `clang-tidy` gates on Linux (19) and Windows (`22.1.3`) with `WarningsAsErrors: '*'` over all 89 `.cpp` files under `src/`; the `44` `NOLINT` directives each carry a reason, and `scripts/count-nolint.py` fails CI if their number rises. All 12 libFuzzer + ASan targets (`index`, `archive`, `profile`, `codec`, `identify`, `transform`, `extract`, `salvage`, `recovery`, `repair`, `cli`, `gui_files`) replay their corpus in every full run, and `.github/workflows/fuzz.yml` runs each for 300 s on Windows and Linux every week and on each release commit; the campaign on `v0.3.0` (`51652275849`, 9 targets, `38,677,451` executions) found no crash, hang, or timeout ([docs/reports/security-assessment.md](docs/reports/security-assessment.md)).
 - **Code coverage**: 87.7% line coverage, 95.0% function coverage, 86.2% region coverage, and 74.8% branch coverage across `47,609` lines in `src/` (823 tests on `win-coverage`, CI run `51869327839` on `6ac1281`; exact `87.71%` / `95.00%` / `86.21%` / `74.81%` in [docs/reports/coverage.md](docs/reports/coverage.md)). `v0.3.0` had `87.68%` / `94.76%` / `86.16%` / `74.87%`.
 
 ---

@@ -4703,3 +4703,45 @@ decision gets a new entry that supersedes the old one.
   holds their sizes and not the blocks they lie in:
   `Archive.SmallTransformInputsLetTheirBlocksGo`,
   `full.Cli.MemoryCapSmallPartsLetTheirBlocksGo`.
+
+## D-0096 A recovery record from which a damaged archive is repaired (format 1.2) (2026-12-26)
+
+- **Problem:** `salvage` rescues the files that damage has not touched. A backup
+  medium that loses a few sectors still costs every file in those blocks. With
+  parity the lost sectors themselves can be computed.
+- **Decision:** `create --recovery <n>%` writes parity between the last index
+  record and the trailer, and `repair` writes the archive as it was created.
+  1. The unit of damage is a sector of 4096 bytes. Damaged sectors are found by
+     their checksums, so the code only has to rebuild sectors whose places are
+     known, and one parity sector repairs one lost sector, whichever it is.
+  2. The code is a Reed-Solomon code over GF(2^64), computed with an additive FFT
+     in `O(n log m)`. A field this large gives every sector of an archive of any
+     size a place of its own, and its products are one instruction on x86-64
+     (PCLMULQDQ) and ARM (PMULL). Processors without them use tables.
+  3. Parity above 16,384 sectors (64 MiB) is divided among segments of equal size,
+     which bounds the memory to two buffers of 64 MiB. A larger segment would
+     spread the budget over more data: with 16,384 the number of random hits in one
+     segment varies by 0.8% of its share (one standard deviation).
+  4. The checksums are kept in control sectors at both ends of a segment's parity,
+     with twice as many control sectors of parity for them. Each repeats the
+     layout and the trailer, so any one of them is enough to begin.
+  5. The record covers the stored bytes, the header included. It needs no
+     password and does not know what the archive holds.
+- **Compatibility:** the record is announced by an optional feature bit, and
+  readers since 0.2.0 accept bytes between the index and the trailer. An archive
+  with a record is format 1.2 with `min_reader` 1.1, one without is written as
+  before. CI has the released 0.2.5 and 0.4.0 verify and extract one.
+- **Rejected:** cutting every archive into 512 slices, as an earlier attempt did:
+  3% parity repaired 16 places, however large the archive was. Codes over GF(2^8)
+  or GF(2^16) with interleaving: they need less arithmetic, but the budget then
+  holds for each of many small groups, and random damage exceeds the share of one
+  of them long before 3% are lost. Repairing the file in place: a crash or a
+  second fault in the middle would leave less than there was.
+- **Cost accepted:** 0.6% for checksums besides the parity, one more pass over the
+  finished archive during creation, and memory that `resources.max_memory_mib`
+  does not limit (L-039). Inserted or removed bytes are not repaired.
+- **Measured:** the figures follow with the first CI run of this change.
+- **Verification:** `ErasureCode.*`, `Recovery.*`,
+  `GuiModel.ADamagedArchiveWithARecoveryRecordIsRepaired`,
+  `full.RoundTrip.CliContract`, `fast.Compat.ReferenceArchivesRestoreBitExactly`,
+  fuzz targets `recovery` and `repair`, and the CI job `linux-recovery`.

@@ -791,8 +791,9 @@ computes both directions with the additive FFT of Lin, Chung and Han in
 
 The result is the archive as it was created, byte for byte. A reader refuses a
 record as corrupt unless `ceil(n / 100) <= m <= ceil(n / 2)`, and the archive size
-in the trailer copy is the one that the layout gives. It takes no memory for
-sectors that the file cannot hold: `n - m` whole sectors must be there.
+in the trailer copy is the one that the layout gives. A record cannot claim more
+data than the file holds, because the control sector that was found lies behind
+all of it.
 
 What this repairs: any damage with at most `m_g` lost sectors in each segment, as
 long as `K` control sectors of the segment are left. Loss of control sectors

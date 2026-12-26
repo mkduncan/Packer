@@ -66,6 +66,7 @@ codes.
 | `create_archive(CreateOptions, Progress&, std::stop_token)` | scan, analyze, encode, verify each block, write, commit atomically, re-verify |
 | `verify_archive(path, VerifyOptions, Progress&, std::stop_token)` | decode every block and check every digest (or the structure only) |
 | `extract_archive(ExtractOptions, Progress&, std::stop_token)` | restore all or selected entries with the safety policies of docs/threat-model.md |
+| `repair_archive(RepairOptions, Progress&, std::stop_token)` | write a whole copy of a damaged archive that has a recovery record (`CreateOptions::recovery_percent`); damage beyond the record is reported in `RepairReport::unrepairable`, not as an error |
 | `analyze_inputs(...)`, `run_benchmark(...)`, `run_selftest(...)`, `summarize(ArchiveReader)` | the `analyze`, `bench`, `selftest`, and `inspect` commands (see analyze.hpp, bench.hpp, selftest.hpp, inspect.hpp) |
 
 A job runs on the calling thread and starts its own worker threads.
