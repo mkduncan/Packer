@@ -302,6 +302,13 @@ small-file extraction time, and extraction memory:
   host. `0.3.0` writes small files on up to four threads (L-008, D-0093):
   `sources` extracts 2.04 times as fast as with `0.2.5` on Windows and 1.63
   times on Linux (hosted runners, commit `2143724`, run `51320362919`).
+- **Documents with pictures.** Since `0.4.0` Packer repacks the pictures and sound
+  inside PDF and old Office files (D-0094). Against `0.3.0`, the `docs-office`
+  archive is 15.4% smaller at Balanced and 17.0% at Maximum. It is created at
+  0.61 and 0.87 times the speed and extracts in 0.44 and 0.52 s instead of 0.04
+  and 0.15 s, with 79 and 104 MiB of memory instead of 42 and 61 MiB. The other
+  eight corpora keep their size within 0.001% and their speed within 2% or
+  better (hosted runners, commit `1853e0b`; [every row](reports/release-0.4.0-against-0.3.0.md)).
 - **Memory.** On `silesia`, Packer Maximum peaks at 1,840 MiB during creation
   (less than `7z -mx=9` at 2,088 MiB, more than `xz -9` at 1,090 MiB) and
   439 MiB during extraction (against 255 MiB for `7z -mx=9` and 331 MiB for
