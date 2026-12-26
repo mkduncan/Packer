@@ -1707,11 +1707,12 @@ TEST(Decomposition, PicturesOfABulkyDocumentLeaveNoBlock) {
         r->prefetch_derived(streams, threads, 16u << 20);
         r->set_stream_step(0);
         std::size_t reads = 0;
-        std::uint64_t held = 0;
+        std::uint64_t held = 0, before = 0; // bytes at each read, and blocks decoded before the first
         fs::testing::set_fault_hook(
             [&](fs::testing::IoOp op, const stdfs::path&, std::uint64_t offset, std::size_t) {
                 if (op == fs::testing::IoOp::read && bulk.contains(offset)) {
-                    ++reads;
+                    if (reads++ == 0)
+                        before = r->blocks_decoded();
                     held = std::max(held, r->cached_bytes());
                 }
                 return 0;
@@ -1725,6 +1726,7 @@ TEST(Decomposition, PicturesOfABulkyDocumentLeaveNoBlock) {
         ASSERT_TRUE(read) << read.error().message;
         EXPECT_TRUE(back == pdf) << threads << " threads";
         EXPECT_GE(reads, bulk.size());
+        EXPECT_EQ(before, x.blocks.size() - bulk.size()) << threads << " threads: pictures left for later";
         EXPECT_EQ(held, 0u) << threads << " threads: blocks held while another is read";
     }
 }
