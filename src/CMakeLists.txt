@@ -12,6 +12,7 @@ add_library(packer_engine STATIC
   archive/graph.cpp
   archive/pipeline.cpp
   archive/reader.cpp
+  archive/recovery.cpp
   archive/writer.cpp
   codecs/brotli.cpp
   codecs/bsc.cpp
@@ -33,6 +34,7 @@ add_library(packer_engine STATIC
   config/layout.cpp
   config/profile.cpp
   config/settings.cpp
+  core/erasure_code.cpp
   core/error.cpp
   core/hash.cpp
   core/notices.cpp
@@ -53,6 +55,7 @@ add_library(packer_engine STATIC
   engine/bench.cpp
   engine/progress.cpp
   engine/report_json.cpp
+  engine/repair.cpp
   engine/salvage.cpp
   engine/selftest.cpp
   engine/verify.cpp

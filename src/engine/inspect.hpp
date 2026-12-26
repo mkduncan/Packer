@@ -44,6 +44,8 @@ struct ArchiveSummary {
     std::string writer;
     std::uint64_t archive_size = 0;
     std::uint64_t encryption_overhead_bytes = 0; // encrypted archives: key record and authentication tags
+    // Recovery record: its size, the sectors it protects, and how many it can repair; 0 without one.
+    std::uint64_t recovery_bytes = 0, recovery_data_sectors = 0, recovery_parity_sectors = 0;
     std::uint64_t entries = 0, files = 0, directories = 0, symlinks = 0, hardlinks = 0, specials = 0;
     std::uint64_t blocks = 0, chunks = 0, streams = 0, derived_streams = 0;
     std::uint32_t max_nesting = 0;     // longest chain of derived streams

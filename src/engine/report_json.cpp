@@ -180,6 +180,7 @@ std::string create_report_json(const CreateReport& rep, std::string_view profile
               {"input_bytes", rep.input_bytes},
               {"archive_bytes", rep.archive_bytes},
               {"encryption_overhead_bytes", rep.encryption_overhead_bytes},
+              {"recovery_bytes", rep.recovery_bytes},
               {"reencoded_files", rep.reencoded_files},
               {"ratio", ratio},
               {"blocks", rep.blocks},
@@ -362,6 +363,7 @@ std::string extract_report_json(const ExtractReport& rep, const std::filesystem:
 
 std::string verify_report_json(const VerifyReport& rep, bool structure_only) {
     return dump({{"ok", rep.ok()},
+                 {"recovery_warning", rep.recovery_warning},
                  {"mode", structure_only ? "structure" : "full"},
                  {"entries_checked", rep.entries_checked},
                  {"blocks_checked", rep.blocks_checked},

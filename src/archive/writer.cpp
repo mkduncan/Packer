@@ -115,7 +115,8 @@ Result<std::uint64_t> ArchiveWriter::finish(
     if (keys_)
         index_.mandatory_features |= mandatory::encryption;
     index_.optional_features = (options_.redundant_index ? optional_feature::redundant_index : 0) |
-                               (options_.deterministic ? optional_feature::deterministic : 0);
+                               (options_.deterministic ? optional_feature::deterministic : 0) |
+                               (options_.recovery_percent ? optional_feature::recovery_record : 0);
     const std::uint64_t data_end = out_.position();
     PACKER_TRY_STATUS(validate_index(index_, data_begin(index_.mandatory_features), data_end));
     PACKER_TRY_ASSIGN(const Bytes record, encode_index_record(index_, seed(), keys_ ? &*keys_ : nullptr));
@@ -127,16 +128,35 @@ Result<std::uint64_t> ArchiveWriter::finish(
         t.secondary_index_offset = out_.position();
         PACKER_TRY_STATUS(out_.write(record));
     }
-    t.archive_size = out_.position() + kTrailerSize;
+    std::optional<RecoveryLayout> recovery;
+    if (options_.recovery_percent) {
+        const std::uint64_t index_end = out_.position();
+        PACKER_TRY_STATUS(out_.write(Bytes((kSectorSize - index_end % kSectorSize) % kSectorSize)));
+        PACKER_TRY_ASSIGN(
+            recovery,
+            recovery_layout(out_.position(), recovery_parity(out_.position(), options_.recovery_percent)));
+        recovery_bytes_ = recovery->archive_size - kTrailerSize - index_end;
+        header_.format_minor = 2;
+    }
+    t.archive_size = recovery ? recovery->archive_size : out_.position() + kTrailerSize;
     t.uuid = header_.uuid;
     if (keys_)
         encryption_overhead_ = archive::encryption_overhead(index_, t, kSegmentLog);
-    PACKER_TRY_STATUS(out_.write(encode_trailer(t)));
     header_.mandatory_features = index_.mandatory_features;
     header_.optional_features = index_.optional_features;
     header_.min_reader_minor =
         (index_.mandatory_features & (mandatory::compact_index | mandatory::encryption)) ? 1 : 0;
     PACKER_TRY_STATUS(out_.write_at(0, encode_header(header_)));
+    const Bytes trailer = encode_trailer(t);
+    if (recovery) {
+        TrailerBytes copy{};
+        std::copy(trailer.begin(), trailer.end(), copy.begin());
+        PACKER_TRY_ASSIGN(const fs::InputFile written, fs::InputFile::open(out_.temp_path()));
+        PACKER_TRY_STATUS(write_recovery_record(
+            written, *recovery, copy, options_.recovery_threads, [&](ByteSpan b) { return out_.write(b); },
+            options_.recovery_step));
+    }
+    PACKER_TRY_STATUS(out_.write(trailer));
     // Keep the temporary file handle/lock open through before_commit verification and
     // commit() so no other process can modify or sweep the temp file before rename (D-03).
     PACKER_TRY_STATUS(out_.sync());

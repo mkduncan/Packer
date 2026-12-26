@@ -20,6 +20,7 @@
 #include "engine/inspect.hpp"
 #include "engine/optimizer.hpp"
 #include "engine/policy.hpp"
+#include "engine/repair.hpp"
 #include "engine/report_json.hpp"
 #include "engine/salvage.hpp"
 #include "engine/selftest.hpp"
@@ -957,6 +958,15 @@ int cmd_create(const Args& a) {
         password = std::move(*p);
         o.encryption = archive::EncryptOptions{password->view()};
     }
+    if (auto p = a.value("recovery")) {
+        std::string number = *p;
+        if (number.ends_with('%'))
+            number.pop_back();
+        if (!parse_number(number, o.recovery_percent) || o.recovery_percent < archive::kMinRecoveryPercent ||
+            o.recovery_percent > archive::kMaxRecoveryPercent)
+            return usage_error(std::format("--recovery needs a whole percentage from {} to {}, such as 3%",
+                                           archive::kMinRecoveryPercent, archive::kMaxRecoveryPercent));
+    }
 
     engine::Progress progress;
     Result<engine::CreateReport> r = [&] {
@@ -987,6 +997,8 @@ int cmd_create(const Args& a) {
             out(std::format(
                 "  encrypted: {} bytes of key record and authentication tags, included in the size\n",
                 rep.encryption_overhead_bytes));
+        if (rep.recovery_bytes)
+            out(std::format("  recovery record: {} bytes, included in the size\n", rep.recovery_bytes));
         if (rep.reencoded_files)
             out(std::format("  re-encoded: {} files (content fidelity)\n", rep.reencoded_files));
         out("  objective: " + rep.objective + "\n");
@@ -1458,6 +1470,8 @@ int cmd_verify(const Args& a) {
     } else {
         if (!rep.index_warning.empty())
             err("warning: " + rep.index_warning + "\n");
+        if (!rep.recovery_warning.empty())
+            err("warning: " + rep.recovery_warning + "\n");
         if (!rep.missing_methods.empty())
             err("error: this build cannot decode: " + method_list(rep.missing_methods) + "\n");
         for (const auto& p : rep.problems)
@@ -1470,7 +1484,66 @@ int cmd_verify(const Args& a) {
         return exit_input;
     if (!rep.problems.empty())
         return exit_verification;
-    return rep.index_warning.empty() ? exit_success : exit_warnings;
+    return rep.index_warning.empty() && rep.recovery_warning.empty() ? exit_success : exit_warnings;
+}
+
+int cmd_repair(const Args& a) {
+    if (a.positional.size() != 1)
+        return usage_error("repair needs exactly one archive");
+    engine::RepairOptions o;
+    o.archive = to_path(a.positional[0]);
+    if (auto f = a.value("output"))
+        o.output = to_path(*f);
+    o.overwrite = a.has("overwrite");
+    o.dry_run = a.has("dry-run");
+    if (auto t = a.value("threads"); t && !parse_number(*t, o.threads))
+        return usage_error("--threads needs a number");
+    engine::Progress progress;
+    Result<engine::RepairReport> r = [&] {
+        ProgressPrinter pp(a, progress);
+        return engine::repair_archive(o, progress, interrupt_source().get_token());
+    }();
+    if (!r)
+        return fail(r.error());
+    const auto& rep = *r;
+    if (a.has("json")) {
+        json j;
+        j["archive"] = fs::os::display(rep.archive);
+        j["output"] = rep.written ? json(fs::os::display(rep.output)) : json(nullptr);
+        j["dry_run"] = o.dry_run;
+        j["damaged"] = rep.damaged();
+        j["repairable"] = rep.unrepairable.empty();
+        j["reason"] = rep.unrepairable;
+        j["file_bytes"] = rep.file_bytes;
+        j["archive_bytes"] = rep.archive_bytes;
+        j["data_sectors"] = rep.data_sectors;
+        j["repairable_sectors"] = rep.parity_sectors;
+        j["damaged_data_sectors"] = rep.damaged_data;
+        j["damaged_parity_sectors"] = rep.damaged_parity;
+        j["damaged_checksum_sectors"] = rep.damaged_controls;
+        j["end_damaged"] = rep.end_damaged;
+        j["seconds"] = rep.seconds;
+        out(j.dump(2) + "\n");
+    } else {
+        out(std::format("damaged: {} of {} sectors of the archive, {} of the {} that repair it, {} with "
+                        "checksums{}\n",
+                        rep.damaged_data, rep.data_sectors, rep.damaged_parity, rep.parity_sectors,
+                        rep.damaged_controls, rep.end_damaged ? "; the end of the file" : ""));
+        if (!rep.unrepairable.empty())
+            err("error: cannot be repaired: " + rep.unrepairable +
+                "; 'salvage' restores the files that are intact\n");
+        else if (!rep.damaged())
+            out("nothing to repair\n");
+        else if (rep.written)
+            out(std::format(
+                "repaired: {} ({} bytes, identical to the archive as it was created) in {:.2f} s\n",
+                path_text(rep.output), rep.archive_bytes, rep.seconds));
+        else
+            out("can be repaired (dry run: nothing was written)\n");
+    }
+    if (!rep.unrepairable.empty())
+        return exit_verification;
+    return rep.damaged() && !rep.written ? exit_warnings : exit_success;
 }
 
 int cmd_salvage(const Args& a) {
@@ -1874,6 +1947,8 @@ Commands:
       --encrypt                encrypt contents, names, and metadata (Argon2id and
                                XChaCha20-Poly1305); the password is typed twice on the
                                console without echo, or given with --password-stdin
+      --recovery <n>%          add a recovery record: 'repair' can restore the archive when up
+                               to n% of it (1 to 50) are damaged; it grows by a little more
       --on-unreadable skip|abort   unreadable inputs (default: skip, reported)
       --no-security --no-alt-streams --atime   metadata capture switches
       --no-verify              skip the post-write archive verification pass
@@ -1907,6 +1982,11 @@ Commands:
       --structure              check headers, index, and block checksums only
       --threads <n>            threads decoding blocks ahead (default: one per logical processor)
       --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
+  repair <archive>         write a whole copy of a damaged archive that has a recovery record
+      --output <file>          the copy (default: <name>.repaired.pkra beside the archive)
+      --overwrite              replace an existing file of that name
+      --dry-run                only report the damage and whether it can be repaired
+      --threads <n>            worker threads (default: one per logical processor)
   salvage <archive>        recover intact files or verified blocks from a damaged archive
       --output <dir>           destination (default: current directory)
       --overwrite              overwrite existing files in destination
@@ -2045,8 +2125,8 @@ bool command_options(const std::string& cmd, std::set<std::string>& flags, std::
         cancellable = true;
         flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "deterministic", "encrypt",
                       "password-stdin", "no-security", "no-alt-streams", "atime", "no-verify", "explain"});
-        values.insert(
-            {"config-dir", "profile", "codec", "level", "set", "threads", "exclude", "on-unreadable"});
+        values.insert({"config-dir", "profile", "codec", "level", "set", "threads", "exclude",
+                       "on-unreadable", "recovery"});
     } else if (cmd == "extract") {
         cancellable = true;
         flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "password-stdin", "no-timestamps",
@@ -2061,6 +2141,10 @@ bool command_options(const std::string& cmd, std::set<std::string>& flags, std::
         cancellable = true;
         flags.insert({"json", "no-names", "progress", "quiet", "password-stdin", "structure"});
         values.insert({"threads", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
+    } else if (cmd == "repair") {
+        cancellable = true;
+        flags.insert({"json", "progress", "quiet", "overwrite", "dry-run"});
+        values.insert({"output", "threads"});
     } else if (cmd == "salvage") {
         cancellable = true;
         flags.insert(
@@ -2232,6 +2316,8 @@ int run(const std::vector<std::string>& args) {
             return cmd_list(*a);
         if (cmd == "verify")
             return cmd_verify(*a);
+        if (cmd == "repair")
+            return cmd_repair(*a);
         if (cmd == "salvage")
             return cmd_salvage(*a);
         return usage_error("unknown command '" + cmd + "'");

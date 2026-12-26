@@ -22,6 +22,8 @@ packer_add_test_executable(packer_unit_tests fast
   unit/test_encrypted_archive.cpp
   unit/test_engine.cpp
   unit/test_salvage.cpp
+  unit/test_erasure_code.cpp
+  unit/test_recovery.cpp
   unit/test_faults.cpp
   unit/test_filters.cpp
   unit/test_decomposition.cpp

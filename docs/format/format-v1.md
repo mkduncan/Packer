@@ -1,6 +1,8 @@
-# Packer archive format, version 1.1 (`.pkra`)
+# Packer archive format, version 1.2 (`.pkra`)
 
-Status: normative for format 1.1. Format 1.0 is 1.1 without mandatory
+Status: normative for format 1.2. Format 1.1 is 1.2 without the recovery
+record (Section 14); every 1.1 reader reads a 1.2 archive and ignores the
+record. Format 1.0 is 1.1 without mandatory
 feature bits 3 (`compact_index`, D-0063) and 32 (`encryption`, D-0067); an
 archive without them is read by every 1.0 reader. The reference implementation is
 `src/archive/format.hpp` and `src/archive/codec.cpp`; where this document and
@@ -42,6 +44,8 @@ the decision log.
 | Index record       |  index header (48 bytes) + index payload
 +--------------------+  secondary_index_offset (optional)
 | Index record copy  |  byte-identical copy of the primary record
++--------------------+
+| Recovery record    |  only when made with one (Section 14)
 +--------------------+  archive_size - 64
 | Trailer (64 bytes) |
 +--------------------+  archive_size
@@ -86,7 +90,7 @@ verification instead of being silently accepted.
 |---:|---|---|---|
 | 0 | u8[8] | magic | `9F 50 4B 52 41 0D 0A 1A` (`\x9F` `PKRA` CR LF SUB) |
 | 8 | u16 | format_major | 1 |
-| 10 | u16 | format_minor | 1 |
+| 10 | u16 | format_minor | 1, or 2 with a recovery record; readers do not act on it |
 | 12 | u32 | header_size | 64 |
 | 16 | u64 | mandatory_features | see 4.1 |
 | 24 | u64 | optional_features | see 4.2 |
@@ -131,6 +135,7 @@ Informational; unknown bits are ignored.
 | 0 | redundant_index | a secondary index copy is present |
 | 1 | deterministic | written in deterministic mode |
 | 2 | statistics | reserved for an optional statistics section |
+| 3 | recovery_record | a recovery record lies before the trailer (Section 14); format 1.2 |
 
 The header is written first with provisional feature bits and rewritten in
 place, with a new checksum, before the archive is committed. The index
@@ -655,7 +660,9 @@ index body size (`--index-limit`), index chunk references
 A reader rejects the archive when `archive_size` differs from the file size
 (truncation or appended data), when the identifiers differ, or when an index
 record would extend outside `[data_begin, archive_size - 64)`. A secondary record,
-when present, starts at or after the end of the primary record.
+when present, starts at or after the end of the primary record. Bytes between
+the last index record and the trailer are permitted; the reference writer puts
+only a recovery record there.
 
 ## 12. Index recovery
 
@@ -676,7 +683,8 @@ the two records byte for byte and reports a difference as a warning.
   readers read every 1.y archive that uses only methods and mandatory
   features they implement, and report precisely which ones are missing
   otherwise. Format 1.1 added mandatory features compact_index (D-0063)
-  and encryption (D-0067).
+  and encryption (D-0067). Format 1.2 added the recovery record, an optional
+  feature: `min_reader` stays 1.1.
 - Incompatible changes require a new major version.
 - Method identifiers and versions are permanent (Section 6).
 - The reference-archive corpus (`tests/reference-archives/`) holds archives
@@ -684,3 +692,110 @@ the two records byte for byte and reports a difference as a warning.
   bit-exactly (`fast.Compat.ReferenceArchivesRestoreBitExactly`). Version
   mapping, supported decoders, the compatibility testing matrix, and the
   library upgrade rule: compatibility.md.
+
+## 14. Recovery record (format 1.2, optional)
+
+A recovery record holds parity from which damaged parts of the archive are
+computed. It protects the stored bytes, so repairing an encrypted archive
+needs no password. It is no signature: whoever can change the archive can
+write a matching record.
+
+### 14.1 Sectors and segments
+
+A sector is 4096 bytes. The writer fills the archive with zeros after the last
+index record up to a multiple of 4096, `record_offset`; the record follows,
+and the trailer follows the record. `n = record_offset / 4096` sectors are
+protected, from the header to those zeros. With `p` percent of recovery (1 to
+50), the record has `m = ceil(n * p / 100)` parity sectors.
+
+The sectors are divided among `G = ceil(m / 16384)` segments. A quantity `q`
+(`n` or `m`) is shared out in order: segment `g` gets `floor(q / G)`, and the
+first `q mod G` segments get one more. A segment with `n_g` data and `m_g`
+parity sectors has
+
+- `K = ceil((n_g + m_g) / 496)` control sectors with checksums, and
+- `P = max(2 * K, min(m_g, 8))` control sectors with parity of those.
+
+The record is the parts of all segments in order. A part is
+`A = ceil((K + P) / 2)` control sectors, the `m_g` parity sectors, and the other
+`K + P - A` control sectors. A damaged run of up to `m_g` sectors can therefore
+reach only one of the two groups of control sectors.
+
+### 14.2 Control sector
+
+| Offset | Type | Field | Value |
+|---:|---|---|---|
+| 0 | u32 | magic | `0x31524B50` (bytes `50 4B 52 31`, "PKR1") |
+| 4 | u32 | index | 0 to K + P - 1; the first K hold checksums |
+| 8 | u64 | record_offset | |
+| 16 | u32 | parity_sectors | `m`, of all segments |
+| 20 | u32 | segment | `g` |
+| 24 | digest | segment_digest | BLAKE3-256 of the segment's data sectors |
+| 56 | u8[64] | trailer | the archive's trailer (Section 11) |
+| 120 | u64[496] | payload | |
+| 4088 | u64 | checksum | `xxh3(bytes[0..4088), 0)` |
+
+The payloads of the control sectors 0 to K - 1, one after the other, are the
+`xxh3(sector, seed)` of the segment's data sectors and then of its parity
+sectors, filled up with zeros. The payloads of the control sectors K to
+K + P - 1 are their parity (Section 14.3, with rows of 496 words).
+
+Every control sector states where the record begins and how large it is, so its
+own offset follows from its index and segment. A reader accepts it only at that
+offset: an archive stored inside another one has a record of its own.
+
+### 14.3 Code
+
+The parity is a Reed-Solomon code over the field GF(2^64) of polynomials over
+GF(2) modulo `x^64 + x^4 + x^3 + x + 1`. A `u64` is the polynomial whose
+coefficient of `x^i` is bit `i`. The code works on rows of equal length, here
+the sectors as 512 words of `u64`, and on each column of words by itself.
+
+The basis `b_0, b_1, ...` has `b_0 = 1`, and `b_(i+1)` is the root of
+`y^2 + y = b_i` whose bit 0 is clear. The first 32, in hexadecimal:
+
+    0000000000000001 19C9369F278ADC02 A181E7D66F5FF794 5DB84357CE785D08
+    B973D466F5C9D0CA 521AC889831A075E 033CE8BEDDC8A656 B5846C4E07B91010
+    4087B8CBB37A32EC 00D0D3888C0AE17C AFD5AC70237F2222 E3F5AF99CC3AAAF8
+    5A1DB3B16A0B58B8 09947C54FE7EE248 0E8EAF0E0068F544 A2A113500B4B4F5A
+    E96F9805D6CE0BB0 53496F8B5C9EDD4C AD325CB6F4AC2A9E 4A8DCF8BD7EDE826
+    A3E9C552B6434210 5FA92AD9C9BC7ED0 A389F910CD7734DE E916F3DFCA4609D8
+    F89578714BD28F96 564DDA59237A3352 AD33BC6CC75AED38 57A3104FCD0E5F34
+    B0F502E4CD60039A EB42E79F91F49F8C 54E5BF3774B3F850 B66864E6EC14B4D2
+
+Position `i` stands for the field element `w(i)`, the sum of the `b_k` for which
+bit `k` of `i` is set. For `a` parity rows let `M` be the smallest power of two
+that is not below `a`. The parity rows are at the positions `0` to `a - 1`, and
+data row `j` is at position `M + j`. The code word on a column is defined by its
+data and by this rule: for every `t >= 1` take the polynomial of degree below
+`M` that has the data's values at the positions `t * M` to `t * M + M - 1`,
+with 0 where there is no data row. The parity at position `i` is the value of
+the sum of these polynomials at `w(i)`.
+
+Any `a` rows, data or parity, can be computed from the others (`M - a` parity
+values that are never stored count as lost). `src/core/erasure_code.cpp`
+computes both directions with the additive FFT of Lin, Chung and Han in
+`O(n log M)` operations.
+
+### 14.4 Repair
+
+1. Find a control sector that is valid at its offset, from the end of the file
+   on. Its fields give the layout, the size of the archive, and the trailer.
+2. For each segment read the control sectors. With at least `K` valid ones the
+   checksums are known, if need be through the parity.
+3. Compare every data and parity sector with its checksum. A sector that cannot
+   be read or lies beyond the end of the file is lost. A segment with more than
+   `m_g` lost sectors cannot be repaired.
+4. Compute the lost data sectors. Write the record anew from the data, compare
+   the digest of each segment, and add the trailer.
+
+The result is the archive as it was created, byte for byte. A reader refuses a
+record as corrupt unless `ceil(n / 100) <= m <= ceil(n / 2)`, and the archive size
+in the trailer copy is the one that the layout gives. It takes no memory for
+sectors that the file cannot hold: `n - m` whole sectors must be there.
+
+What this repairs: any damage with at most `m_g` lost sectors in each segment, as
+long as `K` control sectors of the segment are left. Loss of control sectors
+stops a repair only when more than `P >= 8` of them are lost at once (or more
+than `P >= m_g`, when `m_g` is below 8). What it does not repair: bytes inserted
+or removed in the middle, after which every later sector is out of place.

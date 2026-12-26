@@ -36,6 +36,7 @@ struct VerifyReport {
     // listed in `problems`, up to kMaxAffectedListed).
     std::uint64_t affected_entries = 0;
     std::string index_warning;
+    std::string recovery_warning; // damage to the recovery record; the content is not affected
     double seconds = 0;
     [[nodiscard]] bool ok() const noexcept { return problems.empty() && missing_methods.empty(); }
 };
