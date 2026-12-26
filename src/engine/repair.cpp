@@ -64,14 +64,6 @@ Result<RepairReport> repair_archive(const RepairOptions& o, Progress& pr, const 
         return rep;
     };
 
-    // A record that claims more than the file can hold must not cost more than the file.
-    if (const std::uint64_t present = std::min(rep.file_bytes / kSectorSize, rep.data_sectors);
-        rep.data_sectors - present > layout.parity) {
-        rep.damaged_data = rep.data_sectors - present;
-        rep.unrepairable = std::format("the file ends {} sectors early, and {} can be repaired",
-                                       rep.damaged_data, layout.parity);
-        return finish();
-    }
     pr.total_bytes = pr.done_bytes + layout.archive_size * (o.dry_run ? 1 : 3);
     std::vector<SegmentState> states;
     states.reserve(layout.segments.size());
@@ -90,7 +82,8 @@ Result<RepairReport> repair_archive(const RepairOptions& o, Progress& pr, const 
         else if (rep.unrepairable.empty() && state.lost() > s.parity)
             rep.unrepairable = std::format("{} sectors are damaged{}, and {} can be repaired", state.lost(),
                                            where, s.parity);
-        states.push_back(std::move(state));
+        if (rep.unrepairable.empty())
+            states.push_back(std::move(state));
     }
     TrailerBytes end{};
     const auto got = in.read_at(layout.archive_size - kTrailerSize, end);

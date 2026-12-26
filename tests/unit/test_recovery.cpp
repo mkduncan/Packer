@@ -359,13 +359,11 @@ TEST(Recovery, VerificationReportsADamagedRecord) {
               "2 sectors of the recovery record are damaged; 'repair' writes a whole one");
 }
 
-// A control sector may claim an archive of any size. What does not fit the file
-// is refused before memory is taken for it.
-TEST(Recovery, ClaimsBeyondTheFileAreRefused) {
+// Control sectors count only at their own offset, and a record alone brings nothing back.
+TEST(Recovery, ARecordWithoutItsArchiveIsRefused) {
     const TempDir t;
     const Bytes whole = make_archive(t, 2'000'000, 50);
     const auto l = layout_of(t);
-    // The record alone, at its place, after a hole that ends too late.
     Bytes tail(whole.begin() + static_cast<std::ptrdiff_t>(l.record_offset), whole.end());
     const auto r = repair(t, tail);
     ASSERT_FALSE(r.report);
