@@ -94,6 +94,63 @@ def parse_fuzz_targets(root: Path) -> list[str]:
     return m.group(1).split()
 
 
+def count_source_files(root: Path) -> int:
+    return sum(1 for _ in (root / "src").rglob("*.cpp"))
+
+
+NUMBER_WORDS = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen twenty"
+).split()
+STATED_NUMBER = rf"\b(\d+|{'|'.join(NUMBER_WORDS)})"
+# The documents that state how many .cpp files clang-tidy covers, and how many
+# fuzz targets there are. Reports on single runs keep the numbers of their time.
+SOURCE_COUNT_STATEMENTS = {
+    "README.md": rf"{STATED_NUMBER} `\.cpp` files under `src/`",
+    "docs/reports/security-assessment.md": rf"{STATED_NUMBER} `\.cpp` files under `src/`",
+}
+FUZZ_COUNT_STATEMENTS = {
+    "README.md": rf"{STATED_NUMBER} libFuzzer",
+    "SECURITY.md": rf"{STATED_NUMBER} libFuzzer",
+    "CONTRIBUTING.md": rf"{STATED_NUMBER} libFuzzer",
+    "docs/threat-model.md": rf"{STATED_NUMBER} fuzz targets under AddressSanitizer",
+    "docs/reports/security-assessment.md": rf"\| {STATED_NUMBER} targets: index",
+}
+FUZZ_NAME_LISTS = ("README.md", "SECURITY.md")
+
+
+def check_stated_counts(root: Path, statements: dict[str, str], actual: int, what: str) -> list[str]:
+    errors = []
+    for rel, pattern in statements.items():
+        found = 0
+        for idx, line in enumerate((root / rel).read_text(encoding="utf-8").splitlines(), 1):
+            for m in re.finditer(pattern, line, re.I):
+                found += 1
+                word = m.group(1).lower()
+                stated = int(word) if word.isdigit() else NUMBER_WORDS.index(word)
+                if stated != actual:
+                    errors.append(f"{rel}:{idx}: states {stated} {what}, but there are {actual}: '{m.group(0)}'")
+        if not found:
+            errors.append(f"{rel}: does not state the number of {what} (expected pattern: {pattern})")
+    return errors
+
+
+def check_fuzz_name_lists(root: Path, targets: list[str]) -> list[str]:
+    errors = []
+    for rel in FUZZ_NAME_LISTS:
+        txt = (root / rel).read_text(encoding="utf-8")
+        lists = [
+            re.findall(r"`(\w+)`", m.group(1))
+            for m in re.finditer(r"libFuzzer(?: \+ ASan)? targets \((`[^)]*)\)", txt)
+        ]
+        if not lists:
+            errors.append(f"{rel}: does not list the fuzz targets by name")
+        for names in lists:
+            if sorted(names) != sorted(targets):
+                errors.append(f"{rel}: lists the fuzz targets {names}, but there are {targets}")
+    return errors
+
+
 def count_reference_archives(root: Path) -> dict:
     ref_root = root / "tests" / "reference-archives"
     sets = {}
@@ -794,6 +851,50 @@ def check_test_counts_against(
     return errors
 
 
+def self_test_stated_counts() -> int:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        for i, rel in enumerate(("a.cpp", "gui/b.cpp", "gui/b.hpp")):
+            (root / "src" / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / "src" / rel).write_text(f"// {i}\n", encoding="utf-8")
+        targets = ["index", "gui_files"]
+
+        def errors(files: str, fuzz: str, names: str) -> list[str]:
+            for rel in {*SOURCE_COUNT_STATEMENTS, *FUZZ_COUNT_STATEMENTS}:
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(
+                    f"over all {files} `.cpp` files under `src/`, 9 targets then\n"
+                    f"{fuzz} libFuzzer targets ({names})\n"
+                    f"{fuzz} fuzz targets under AddressSanitizer\n"
+                    f"| Fuzzing | {fuzz} targets: index and GUI files |\n",
+                    encoding="utf-8",
+                )
+            return (
+                check_stated_counts(root, SOURCE_COUNT_STATEMENTS, count_source_files(root), "source files")
+                + check_stated_counts(root, FUZZ_COUNT_STATEMENTS, len(targets), "fuzz targets")
+                + check_fuzz_name_lists(root, targets)
+            )
+
+        both = "`index`, `gui_files`"
+        cases = [
+            ("right numbers", ("2", "Two", both), 0),
+            ("one source file too few", ("1", "2", both), len(SOURCE_COUNT_STATEMENTS)),
+            ("one fuzz target too few", ("2", "one", both), len(FUZZ_COUNT_STATEMENTS)),
+            ("a fuzz target missing from the list", ("2", "2", "`index`"), len(FUZZ_NAME_LISTS)),
+            ("no source file number", ("the", "2", both), len(SOURCE_COUNT_STATEMENTS)),
+            ("no list of names", ("2", "2", "see below"), len(FUZZ_NAME_LISTS)),
+        ]
+        for name, texts, want in cases:
+            got = errors(*texts)
+            if len(got) != want:
+                print(f"SELF-TEST FAIL: {name}: {len(got)} errors instead of {want}: {got}", file=sys.stderr)
+                return 1
+    print(f"check-docs-counts self-test PASSED ({len(cases)} cases of source file and fuzz target counts).")
+    return 0
+
+
 def self_test_commit_hashes() -> int:
     import tempfile
 
@@ -1004,7 +1105,9 @@ def check_docs(root: Path, derived: dict, packer_path: Path | None) -> list[str]
         rf"statically link {deps['shipped']} permissive third-party libraries \({deps['shipped_engine']} engine \+ {deps['shipped_gui']} GUI:[^)]+GoogleTest is pinned as a {deps['pinned']}th test-only dependency\)",
         "License section dependency counts",
     )
-    require("README.md", rf"{fuzz_n} libFuzzer", f"{fuzz_n} libFuzzer targets")
+    errors.extend(check_stated_counts(root, FUZZ_COUNT_STATEMENTS, fuzz_n, "fuzz targets"))
+    errors.extend(check_fuzz_name_lists(root, derived["fuzz_targets"]))
+    errors.extend(check_stated_counts(root, SOURCE_COUNT_STATEMENTS, derived["source_files"], "source files"))
     require("README.md", rf"{refs['total']} (?:permanent )?reference archives", f"{refs['total']} reference archives")
     require("README.md", rf"packer-{re.escape(ver)}-windows-x64\.zip", f"version {ver} package name")
     require("README.md", rf"all {profiles_n} built-in profiles", f"all {profiles_n} built-in profiles")
@@ -1194,13 +1297,13 @@ def main() -> int:
         action="store_true",
         help="require exact equality between docs/reports/test-counts.md and live win-release CTest counts",
     )
-    ap.add_argument("--self-test", action="store_true", help="self-test commit-hash origin reachability and test-counts gates")
+    ap.add_argument("--self-test", action="store_true", help="self-test the stated-count, commit-hash origin reachability and test-counts gates")
     ap.add_argument("--check", action="store_true", help="fail if documentation drifts or links break")
     ap.add_argument("--json", action="store_true", help="print derived counts as JSON")
     a = ap.parse_args()
 
     if a.self_test:
-        rc = self_test_commit_hashes()
+        rc = self_test_stated_counts() or self_test_commit_hashes()
         if rc != 0 or (not a.check and not a.json and not a.write_metrics and not a.write_test_counts):
             return rc
 
@@ -1211,6 +1314,7 @@ def main() -> int:
         "method_ids": parse_method_ids(root),
         "content_reencoders": parse_content_reencoders(root),
         "fuzz_targets": parse_fuzz_targets(root),
+        "source_files": count_source_files(root),
         "reference_archives": count_reference_archives(root),
         "coverage": parse_coverage_report(root),
         "benchmarks": parse_benchmarks_doc(root),
@@ -1268,6 +1372,7 @@ def main() -> int:
         print(f"transforms:         {mids['transforms']} ({mids['stream_rebuilders']} stream rebuilders)")
         print(f"content reencoders: {derived['content_reencoders']}")
         print(f"fuzz targets:       {len(derived['fuzz_targets'])} ({', '.join(derived['fuzz_targets'])})")
+        print(f"source files:       {derived['source_files']} .cpp files under src/")
         set_desc = " + ".join(f"{n} {k}" for k, n in refs.get("sets", {}).items())
         print(f"reference archives: {refs['total']} ({set_desc})")
         print(f"coverage report:    {cov['line_pct']}% line, {cov['function_pct']}% fn, {cov['region_pct']}% region, {cov['branch_pct']}% branch ({cov['total_lines']:,} lines, {cov['tests']} tests)")

@@ -12,6 +12,7 @@
 #include "core/error.hpp"
 #include "filesystem/file.hpp"
 
+#include <compare>
 #include <filesystem>
 #include <functional>
 #include <list>
@@ -132,14 +133,17 @@ public:
     [[nodiscard]] std::uint64_t blocks_decoded() const noexcept { return blocks_decoded_; }
     // Raw bytes of the decoded blocks held now.
     [[nodiscard]] std::uint64_t cached_bytes() const noexcept { return cache_used_; }
-    // How often a held block was looked at to find those no later step reads.
+    // How often a held block was looked at to find those to drop or to evict.
     [[nodiscard]] std::uint64_t expiry_checks() const noexcept { return expiry_checks_; }
+    // How often read_stream looked at a chunk of a stored stream.
+    [[nodiscard]] std::uint64_t chunk_lookups() const noexcept { return chunk_lookups_; }
 
 private:
     ArchiveReader() = default;
     Result<std::shared_ptr<const Bytes>> load_block(std::uint64_t id, std::stop_token stop);
     void cache_put(std::uint64_t id, std::shared_ptr<const Bytes> data);
     void cache_drop(std::uint64_t id);
+    [[nodiscard]] std::uint64_t cache_victim();
     Result<std::shared_ptr<const Bytes>> take_derived(std::uint64_t id);
     Result<Bytes> rebuild(std::uint64_t id, const std::stop_token& stop);
     bool count_readers(std::uint64_t stream, std::unordered_set<std::uint64_t>& seen);
@@ -157,22 +161,33 @@ private:
     std::shared_ptr<const ArchiveKeys> keys_; // encrypted archives
     std::uint64_t encryption_overhead_ = 0;
 
+    struct HeldBlock {
+        std::shared_ptr<const Bytes> data;
+        std::list<std::uint64_t>::iterator recent; // in lru_
+        std::uint64_t used = 0;                    // when it was last used, by use_clock_
+    };
     std::list<std::uint64_t> lru_; // most recent first
-    std::unordered_map<std::uint64_t,
-                       std::pair<std::shared_ptr<const Bytes>, std::list<std::uint64_t>::iterator>>
-        cache_;
+    std::unordered_map<std::uint64_t, HeldBlock> cache_;
+    std::uint64_t use_clock_ = 0;
     std::uint64_t cache_used_ = 0;
     std::uint64_t blocks_decoded_ = 0;
     std::uint64_t expiry_checks_ = 0;
-    std::vector<std::size_t> last_step_; // per block: 1 + last planned stream step reading it (0 = never)
+    std::uint64_t chunk_lookups_ = 0;
+    // Per block: 1 + last planned stream step reading it (0 = never); empty without a plan.
+    std::vector<std::size_t> last_step_;
     std::size_t cur_step_ = 0;
-    // The held blocks with a planned last step, the earliest first: {last_step_[block], block}.
-    std::set<std::pair<std::size_t, std::uint64_t>> expiry_;
+    // With a plan, every held block: by its last step, and within a step the longest unused first.
+    struct Expiry {
+        std::size_t last_step = 0;
+        std::uint64_t used = 0;
+        std::uint64_t block = 0;
+        friend auto operator<=>(const Expiry&, const Expiry&) = default;
+    };
+    std::set<Expiry> expiry_;
     std::unordered_set<std::uint64_t> bulk_streams_; // planned derived streams read a block at a time
     std::vector<bool> on_demand_;                    // per block: read by one of those, not decoded ahead
     // While one of them is read: how many of its stored inputs still read a block.
     std::unordered_map<std::uint64_t, std::uint32_t> readers_;
-    std::optional<std::uint64_t> active_chunk_block_; // block still needed later in the current stored stream
     std::unique_ptr<BlockPrefetcher> ahead_;
     std::unique_ptr<DerivedPrefetcher> derived_ahead_;
 };
