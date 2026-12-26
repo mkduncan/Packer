@@ -7,29 +7,26 @@ the archive format is versioned independently (docs/format/).
 
 ## [0.4.0] - 2026-12-26
 
-**What got worse since `0.3.0`:**
-- **PDF and old Office files (`.doc`, `.xls`, `.ppt`) take longer to archive and much longer to extract,** because the pictures and sound inside them are now repacked. On `docs-office` (14 scanned PDFs and old Office files, 18 MB; Linux runner, 4 threads, median of 5 rounds, run `51842949520`, [report](docs/reports/item3-docs-office-rounds-linux.txt)):
+**What got worse since `0.3.0`** (Linux runners, 4 threads, 5 rounds; every row is in [docs/reports/release-0.4.0-against-0.3.0.md](docs/reports/release-0.4.0-against-0.3.0.md)):
+- **PDF and old Office files (`.doc`, `.xls`, `.ppt`) take longer to archive and much longer to extract, and need more memory,** because the pictures and sound inside them are now repacked. On `docs-office` (14 scanned PDFs and old Office files, 18 MB; median times, highest memory, run `51873430629`):
 
   | | Balanced, `0.3.0` | Balanced, `0.4.0` | Maximum, `0.3.0` | Maximum, `0.4.0` |
   |---|---:|---:|---:|---:|
-  | Creation | 1.55 s | 2.45 s (0.63x the speed) | 53.6 s | 61.6 s (0.87x the speed) |
-  | Extraction | 0.04 s | 0.43 s (0.09x the speed) | 0.15 s | 0.51 s (0.29x the speed) |
-  | Memory for creation | 282 MiB | 257 MiB (0.91 times) | 365 MiB | 523 MiB (1.43 times) |
-  | Memory for extraction | 42 MiB | 76 MiB (1.80 times) | 61 MiB | 98 MiB (1.62 times) |
+  | Creation | 1.55 s | 2.54 s (0.61x the speed) | 54.6 s | 62.9 s (0.87x the speed) |
+  | Extraction | 0.04 s | 0.44 s (0.08x the speed) | 0.15 s | 0.52 s (0.30x the speed) |
+  | Memory for creation | 282 MiB | 250 MiB (0.89 times) | 371 MiB | 519 MiB (1.40 times) |
+  | Memory for extraction | 42 MiB | 79 MiB (1.86 times) | 61 MiB | 104 MiB (1.71 times) |
   | Archive | 14.7 MB | 12.5 MB (15.4% smaller) | 13.7 MB | 11.4 MB (17.0% smaller) |
 
-  - On Windows, extracting these archives needs 54 MiB (Balanced) and 73 MiB (Maximum).
-  - **It pays for documents that are kept or sent over a slow line and seldom extracted.** The archive is 2.3 MB smaller, and every extraction takes about 0.4 s longer. If you extract such documents often, or download them at more than about 45 Mbit/s, the smaller archive costs more time than it saves.
-  - **To keep the old size and speed, switch the repacking off for these files:** `--set 'format_rules=[{"pattern":"type:pdf","action":"no_transforms"},{"pattern":"type:ole","action":"no_transforms"}]'` (written for Bash and PowerShell 7). Windows PowerShell 5.1 drops the inner quotes, and Packer refuses the command; use a [profile](docs/profiles.md) there: run `packer profiles export Balanced documents.json`, put the two rules between the brackets of `"format_rules": []` in that file, and create with `--profile documents.json`. The archives are then at most 0.04% larger than those of `0.3.0` and extract as fast. They are created faster: in 0.14 s instead of 1.83 s at Balanced, and in 49 s instead of 65 s at Maximum (run `51846833012`, [report](docs/reports/item3-docs-office-options-51846833012-linux.txt)).
-  - In that second run, on a slower machine, creation with the default settings ran at 0.60x the speed of `0.3.0` at Balanced and 0.83x at Maximum.
-  - At Extreme, creation and extraction of these files became faster (1.16x and 1.48x the speed; run `51843048321`), and the archive is 16.9% smaller. Extraction needs 385 MiB instead of 313 MiB.
-- **Extracting many small files may have become slightly slower:** `sources` (2,317 files) at Balanced took 0.166 s instead of 0.156 s (0.94x; run `51843051012`, [report](docs/reports/item3-other-corpora-linux.txt)). The single rounds overlap. Creation of `mixed`, `sources` and `silesia` runs at 0.99x to 1.03x the speed.
+  - **It pays for documents that are kept or sent over a slow line and seldom extracted.** The archive is 2.3 MB smaller, and every extraction takes about 0.4 s longer. If you extract such documents often, or download them at more than about 45 Mbit/s (51 Mbit/s at Maximum), the smaller archive costs more time than it saves.
+  - **To keep the old size and speed, switch the repacking off for these files:** `--set 'format_rules=[{"pattern":"type:pdf","action":"no_transforms"},{"pattern":"type:ole","action":"no_transforms"}]'` (written for Bash and PowerShell 7). Windows PowerShell 5.1 drops the inner quotes, and Packer refuses the command; use a [profile](docs/profiles.md) there: run `packer profiles export Balanced documents.json`, put the two rules between the brackets of `"format_rules": []` in that file, and create with `--profile documents.json`. What this gives is under "Measured".
+- **The other eight corpora keep their speed and memory** at Balanced and Maximum: they are created and extracted at 0.98 times the speed of `0.3.0` or faster, with at most 1% more memory.
 
 **What you get:**
 - **Smaller archives of PDF and old Office files,** at the price above. Newer Office files and ZIP archives already had their pictures repacked.
 - **A package for macOS on Apple Silicon:** `packer-<version>-macos-arm64.tar.gz` holds the command-line program for macOS 14 and later. It is not notarized; the [README](README.md#macos-apple-silicon) says how to start it. Every release checks that the Windows and Linux packages extract the archives it writes, with equal BLAKE3 digests. There is no desktop program for macOS.
 - **`packer salvage` rescues what is left of a damaged archive.** Every file whose data is intact is extracted under its name, with its times and attributes, and every lost file is named with its missing blocks. Damaged copies of the index are combined, and blocks are found again after bytes were inserted or cut out. When no file list can be read, the intact blocks are written as they are. The source archive is never changed. Exit code `1` means that something was lost.
-- **Extracting many small files needs a little less memory:** at most 64 decoded files or 4 MiB wait to be written, instead of 512 files or 32 MiB. On `sources` at Balanced the peak is 89 MiB instead of the 104 MiB of `0.3.0` (run `51843051012`), still more than the 68 MiB of `0.2.5`. A slow disk, where more files wait, was not measured.
+- **Extracting many small files needs a little less memory:** at most 64 decoded files or 4 MiB wait to be written, instead of 512 files or 32 MiB. On `sources` at Balanced the highest of five peaks is 90 MiB instead of the 104 MiB of `0.3.0`; `0.2.5` needed 68 MiB. A slow disk, where more files wait, was not measured.
 
 **Archive format 1.1 is unchanged.** `0.2.5` lists, verifies, and extracts archives written by `0.4.0`; CI checks this with the released `0.2.5` program on every full run.
 
@@ -38,8 +35,9 @@ the archive format is versioned independently (docs/format/).
 - **Documents that inflate to many times their size are extracted last,** whatever their place in the archive, and Balanced and Maximum leave streams inside them alone that inflate too much (100 and 48 times).
 
 ### Measured
+- **Without the repacking, PDF and old Office files keep the size and extraction speed of `0.3.0`:** with the two format rules under "What got worse", the archives of `docs-office` are at most 0.04% larger, extract as fast, and are created faster: in 0.14 s instead of 1.83 s at Balanced, and in 49 s instead of 65 s at Maximum. On the machine of that run, slower than the one above, creation with the default settings ran at 0.60x the speed of `0.3.0` at Balanced and 0.83x at Maximum (run `51846833012`, [report](docs/reports/item3-docs-office-options-51846833012-linux.txt)).
 - **Ordering the files of parallel trees also pays at Maximum.** `0.3.0` introduced it without a measurement above two solid blocks. On two releases of Go (244 MiB) the archive is 23,917,850 bytes with it and 27,872,453 without, 14.2% smaller; creation takes 251 s instead of 284 s and extraction 3.2 s instead of 5.2 s ([report](docs/reports/item2-file-order-maximum-51812391903-linux.txt), run `51812391903`). It stays on.
-- **Extreme creates archives at 0.98 times the speed of `0.3.0` or faster,** measured for the first time: 0.98x on `mixed` and 0.99x on `sources`, with identical archives ([report](docs/reports/item2-extreme-51815796052-51815799007-linux.txt)), and 1.16x on `docs-office` ([report](docs/reports/item3-docs-office-extreme-51843048321-linux.txt)). Extracting `mixed` took 70.5 s instead of 65.5 s in the median; both versions switch between about 63 s and 70 s, so five rounds do not settle whether it became slower.
+- **Extreme creates archives at 0.98 times the speed of `0.3.0` or faster,** measured for the first time: 0.98x on `mixed` and 0.99x on `sources`, with identical archives ([report](docs/reports/item2-extreme-51815796052-51815799007-linux.txt)), and 1.16x on `docs-office`, whose archive is 16.9% smaller and extracts at 1.48x the speed, with 385 MiB of memory instead of 313 MiB ([report](docs/reports/item3-docs-office-extreme-51843048321-linux.txt)). Extracting `mixed` took 70.5 s instead of 65.5 s in the median; both versions switch between about 63 s and 70 s, so five rounds do not settle whether it became slower.
 
 ### Fixed
 - **`extract --overwrite` and `--existing resume` can no longer replace the archive they read.** On Linux and macOS, an archive extracted into its own folder was overwritten when it contained a file with its own name. That file is now reported as not extracted, and the archive stays as it was.

@@ -4649,19 +4649,21 @@ decision gets a new entry that supersedes the old one.
   4. Such a document is extracted after all other files.
   5. Files with pictures inside are rebuilt ahead on one thread instead of all.
   6. The guard's second measurement leaves out methods modeled below 2 MB/s.
-- **Measured** against `v0.3.0` on `docs-office` (run `51842949520`, 5 rounds,
-  Linux, 4 threads):
+- **Measured** against `v0.3.0` on `docs-office` with the code of the release
+  (`1853e0b`, run `51873430629`, 5 rounds, Linux, 4 threads):
 
   | | Balanced | Maximum | Threshold |
   |---|---:|---:|---|
   | Archive | -15.4% | -17.0% | at least 15% smaller: met |
-  | Creation speed | 0.63 | 0.87 | 0.8 at Maximum: met |
-  | Creation peak | 0.91 | 1.43 | at most 1.5 times: met |
-  | Extraction speed | 0.09 (0.04 -> 0.43 s) | 0.29 (0.15 -> 0.51 s) | none |
-  | Extraction peak | 1.80 (76 MiB) | 1.62 (98 MiB) | at most 1.5 times: **missed** |
+  | Creation speed | 0.61 | 0.87 | 0.8 at Maximum: met |
+  | Creation peak | 0.89 | 1.40 | at most 1.5 times: met |
+  | Extraction speed | 0.08 (0.04 -> 0.44 s) | 0.30 (0.15 -> 0.52 s) | none |
+  | Extraction peak | 1.86 (79 MiB) | 1.71 (104 MiB) | at most 1.5 times: **missed** |
 
-  On Windows the same archives need 54 and 73 MiB. The rest on Linux is freed
-  memory that glibc keeps for each thread; `EXPERIMENTS.md` has the measurement.
+  The last round of the work gave 1.80 and 1.62 on `0dd07eb` (run `51842949520`).
+  On Windows the same archives needed 54 and 73 MiB on that commit. The rest on
+  Linux is freed memory that glibc keeps for each thread; `EXPERIMENTS.md` has the
+  measurement.
 - **Cost accepted:** the thresholds were stated for creation and memory; the
   extraction time was not limited, and reading one block at a time made it longer
   (0.28 -> 0.44 s at Balanced, 0.34 -> 0.51 s at Maximum between runs
@@ -4676,8 +4678,9 @@ decision gets a new entry that supersedes the old one.
 - **Everything else:** the code before and after this change writes the same
   archive of 263 source files, byte for byte, at Balanced and Maximum. `mixed`,
   `sources` and `silesia` differ from `v0.3.0` by at most 0.001% in size (runs
-  `51843051012` and `51843053709`). `sources` at Balanced extracts at 0.94 of the
-  speed (0.156 -> 0.166 s; the rounds overlap). At Extreme, `docs-office` is
+  `51843051012` and `51843053709`). `sources` at Balanced extracted at 0.94 of
+  the speed there (0.156 -> 0.166 s; the rounds overlap) and at 1.03 with the code
+  of the release (run `51875112565`). At Extreme, `docs-office` is
   created at 1.16 and extracted at 1.48 times the speed (run `51843048321`).
 - **Rejected:** compressing the second-best method of a block in full at Balanced:
   it did not change the choice it was made for. An allocator setting for the whole
