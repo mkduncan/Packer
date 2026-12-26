@@ -2,7 +2,7 @@
 // implementation, so seeds never drift from what the writer produces.
 //   packer_fuzz_seedgen <output-dir>
 // Creates
-// <output-dir>/{index,archive,profile,codec,identify,identify-signatures,transform,extract,salvage,cli,gui_files}/.
+// <output-dir>/{index,archive,profile,codec,identify,identify-signatures,transform,extract,salvage,recovery,repair,cli,gui_files}/.
 #include "analysis/signatures.hpp"
 #include "archive/codec.hpp"
 #include "archive/pipeline.hpp"
@@ -804,7 +804,7 @@ int main(int argc, char** argv) {
     std::error_code ec;
     // Emptied first, so seeds an earlier version wrote elsewhere do not stay.
     for (const char* d : {"index", "archive", "profile", "codec", "identify", "identify-signatures",
-                          "transform", "extract", "salvage", "cli", "gui_files"}) {
+                          "transform", "extract", "salvage", "recovery", "repair", "cli", "gui_files"}) {
         stdfs::remove_all(out / d, ec);
         stdfs::create_directories(out / d, ec);
     }
@@ -1260,6 +1260,47 @@ int main(int argc, char** argv) {
         }
     }
 
+    // recovery: small archives with a record, whole and damaged. repair: which
+    // sectors to damage (fuzz_repair.cpp).
+    {
+        const stdfs::path in = out / "recovery-input";
+        const stdfs::path a = out / "recovery-input.pkra";
+        stdfs::create_directories(in, ec);
+        Bytes noise(30'000);
+        std::uint32_t x = 1;
+        for (auto& b : noise)
+            b = static_cast<std::uint8_t>((x = x * 1664525u + 1013904223u) >> 24);
+        put(in / "noise.bin", noise);
+        for (const unsigned percent : {3u, 50u}) {
+            engine::CreateOptions o;
+            o.inputs = {in};
+            o.output = a;
+            o.profile = *config::find_builtin("Quick");
+            o.deterministic = true;
+            o.overwrite = true;
+            o.recovery_percent = percent;
+            engine::Progress pr;
+            Bytes bytes;
+            if (!engine::create_archive(o, pr) || !fs::read_whole_file(a, bytes, 1u << 20)) {
+                std::fprintf(stderr, "seed recovery %u%% failed\n", percent);
+                ++failures;
+                continue;
+            }
+            const std::string name = "p" + std::to_string(percent);
+            put(out / "recovery" / (name + ".pkra"), bytes);
+            std::fill_n(bytes.begin() + 4096, 4096, std::uint8_t{0});
+            put(out / "recovery" / (name + "-damaged.pkra"), bytes);
+            bytes.resize(bytes.size() - 100);
+            put(out / "recovery" / (name + "-cut.pkra"), bytes);
+        }
+        stdfs::remove_all(in, ec);
+        stdfs::remove(a, ec);
+        put(out / "repair" / "whole", Bytes{0, 0});
+        put(out / "repair" / "header", Bytes{0, 0, 0, 1});
+        put(out / "repair" / "several", Bytes{0, 0, 3, 7, 9, 1, 20, 255, 31, 2, 33, 4});
+        put(out / "repair" / "cut", Bytes{0, 16, 5, 1});
+    }
+
     // cli: NUL-separated argv lists exercising commands, flags, --set overrides, and limits.
     {
         auto put_cli = [&](const std::string& name, const std::vector<std::string>& cli_args) {
@@ -1271,6 +1312,8 @@ int main(int argc, char** argv) {
             }
             put(out / "cli" / (name + ".argv"), buf);
         };
+        put_cli("recovery", {"create", "out.pkra", "in", "--recovery", "3%"});
+        put_cli("repair", {"repair", "in.pkra", "--output", "out.pkra", "--dry-run"});
         put_cli("create", {"create", "out.pkra", "in", "--profile", "Balanced", "--set", "solid.block_mib=16",
                            "--deterministic", "--threads", "2"});
         put_cli("extract", {"extract", "a.pkra", "--output", "out", "--existing", "resume", "--names", "map",
