@@ -27,6 +27,7 @@ import subprocess
 import sys
 import time
 
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 SECTOR = 4096
 CONTROL_ROWS = 496
 SEGMENT_PARITY = 16384
@@ -77,7 +78,7 @@ def pick_sectors(kind: str, rng: random.Random, data: int, parity: int) -> list[
 
 def load_compat():
     """The release packages' helpers of check-prev-release-compat.py."""
-    path = pathlib.Path(__file__).resolve().parent / "check-prev-release-compat.py"
+    path = ROOT / "scripts" / "check-prev-release-compat.py"
     spec = importlib.util.spec_from_file_location("compat", path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
@@ -183,19 +184,22 @@ def check_releases(tool: str, work: pathlib.Path, cache: pathlib.Path) -> None:
     (content / "noise.bin").write_bytes(rng.randbytes(3_000_000))
     (content / "text.txt").write_text("".join(f"line {i} {rng.random()}\n" for i in range(50_000)))
     archive = work / "small.pkra"
+    references = sorted((ROOT / "tests/reference-archives/format-1.2").glob("recovery-*.pkra"))
+    assert references
     run([tool, "create", str(archive), str(content), "--recovery", "3%", "--quiet"])
     for version, digest in RELEASES.items():
         name = f"packer-{version}-linux-x64-static.tar.gz"
         url = f"https://github.com/mkduncan/Packer/releases/download/v{version}/{name}"
         old = str(compat.unpack_packer_from_tarball(
             compat.download_prev_tarball(cache / name, url, digest), work / f"release-{version}"))
-        run([old, "verify", str(archive), "--quiet"])
+        for a in (archive, *references):
+            run([old, "verify", str(a), "--quiet"])
         out = work / f"out-{version}"
         run([old, "extract", str(archive), "--output", str(out), "--quiet"])
         for f in content.iterdir():
             if not filecmp.cmp(f, out / content.name / f.name, shallow=False):
                 raise RuntimeError(f"{version} restores {f.name} with other bytes")
-        print(f"release {version}: verifies and extracts an archive with a record", flush=True)
+        print(f"release {version}: verifies {1 + len(references)} archives with a record and extracts one", flush=True)
 
 
 def self_test() -> int:
