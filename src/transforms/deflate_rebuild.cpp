@@ -1083,6 +1083,7 @@ public:
 
     std::vector<Stream> streams;
     std::size_t unmatched = 0;
+    std::size_t over_limit = 0; // streams above TransformContext::max_stream_inflation
     DeflateShare share;
     std::atomic<bool> oom{false};
     // A rebuilt PNG image data stream: where it starts and the image header
@@ -1155,6 +1156,10 @@ private:
         }
         if (inf->data.size() <= body.size() || segs.size() > kMaxSegments)
             return std::nullopt;
+        if (ctx_.max_stream_inflation && inf->data.size() / ctx_.max_stream_inflation >= body.size()) {
+            ++over_limit;
+            return std::nullopt;
+        }
         PreparedSite ps;
         ps.s = s;
         ps.copy = std::move(copy);
@@ -1734,6 +1739,21 @@ private:
     std::vector<Range> covered_, pending_;
 };
 
+// Parts already in memory.
+class SpanParts final : public PartSource {
+public:
+    explicit SpanParts(std::span<const ByteSpan> parts) : parts_(parts) {}
+    std::size_t count() const override { return parts_.size(); }
+    std::uint64_t size(std::size_t part) const override { return parts_[part].size(); }
+    Result<PartView> read(std::size_t part, std::uint64_t offset, std::uint64_t length) override {
+        return PartView{
+            parts_[part].subspan(static_cast<std::size_t>(offset), static_cast<std::size_t>(length))};
+    }
+
+private:
+    std::span<const ByteSpan> parts_;
+};
+
 class DeflateRebuild final : public StreamTransform {
 public:
     const MethodInfo& info() const override {
@@ -1844,6 +1864,9 @@ public:
             out.note +=
                 std::format("; {} stream{} not reproducible by the pinned DEFLATE encoders kept as is",
                             f.unmatched, f.unmatched == 1 ? "" : "s");
+        if (f.over_limit)
+            out.note += std::format("; {} stream{} inflating {} times or more kept as is", f.over_limit,
+                                    f.over_limit == 1 ? "" : "s", ctx.max_stream_inflation);
         out.params = w.take();
         out.parts.push_back(std::move(residual));
         out.parts.push_back(std::move(inflated));
@@ -1854,12 +1877,19 @@ public:
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
                           const TransformContext& ctx) const override {
+        SpanParts source(parts);
+        return inverse_from(source, params, expected_size, ctx);
+    }
+
+    // Reads the inflated data of one stream at a time (per thread).
+    Result<Bytes> inverse_from(PartSource& parts, ByteSpan params, std::uint64_t expected_size,
+                               const TransformContext& ctx) const override {
         auto corrupt = [](const std::string& what) {
             return make_error(ErrorCode::corrupt, "deflate-rebuild: " + what);
         };
-        if (parts.size() != 2)
+        if (parts.count() != 2)
             return corrupt("expected 2 parts");
-        const ByteSpan residual = parts[0], inflated = parts[1];
+        const std::uint64_t residual_size = parts.size(0), inflated_size = parts.size(1);
         Reader r(params, "deflate-rebuild parameters");
         PACKER_TRY_ASSIGN(const std::uint64_t count, r.varint_max(kMaxStreams, "stream count"));
         if (count == 0)
@@ -1904,7 +1934,7 @@ public:
                                       "deflate-rebuild: Zopfli stream budget exceeded");
                 zopfli_bytes += isize;
             }
-            if (isize > inflated.size() - ip)
+            if (isize > inflated_size - ip)
                 return corrupt("inflated data out of range");
             PACKER_TRY_ASSIGN(const std::uint64_t nseg, r.varint_max(kMaxSegments, "segment count"));
             if (nseg == 0)
@@ -1926,7 +1956,7 @@ public:
             task.body = body;
             task.segs.reserve(raw_segs.size());
             for (const auto& [gap, len] : raw_segs) {
-                if (gap > residual.size() - rp || gap > expected_size - out_pos)
+                if (gap > residual_size - rp || gap > expected_size - out_pos)
                     return corrupt("residual out of range");
                 if (gap > 0)
                     copies.push_back({rp, out_pos, gap});
@@ -1941,9 +1971,9 @@ public:
             tasks.push_back(std::move(task));
         }
         PACKER_TRY_STATUS(r.expect_end());
-        if (ip != inflated.size())
+        if (ip != inflated_size)
             return corrupt("unused inflated data");
-        const std::uint64_t tail_gap = residual.size() - rp;
+        const std::uint64_t tail_gap = residual_size - rp;
         if (tail_gap > expected_size - out_pos)
             return corrupt("residual out of range");
         if (tail_gap > 0)
@@ -1958,18 +1988,30 @@ public:
         } catch (const std::bad_alloc&) {
             return make_error(ErrorCode::out_of_memory, "deflate-rebuild: out of memory");
         }
-        for (const auto& cp : copies)
-            std::memcpy(out.data() + static_cast<std::size_t>(cp.out_off),
-                        residual.data() + static_cast<std::size_t>(cp.res_off),
-                        static_cast<std::size_t>(cp.len));
+        if (residual_size) {
+            PACKER_TRY_ASSIGN(const PartView residual, parts.read(0, 0, residual_size));
+            for (const auto& cp : copies)
+                std::memcpy(out.data() + static_cast<std::size_t>(cp.out_off),
+                            residual.bytes.data() + static_cast<std::size_t>(cp.res_off),
+                            static_cast<std::size_t>(cp.len));
+        }
 
+        std::mutex read_m;
+        std::optional<Error> read_err;
         auto encode_task = [&](const InverseTask& t, LibdeflateCache* ldc, ZlibDeflateCache* zc,
                                bool& local_oom) -> bool {
+            const auto data = parts.read(1, t.ip, t.isize);
+            if (!data) {
+                std::lock_guard lock(read_m);
+                if (!read_err)
+                    read_err = data.error();
+                return false;
+            }
             std::size_t seg_idx = 0;
             std::uint64_t seg_pos = 0;
             std::uint64_t written = 0;
             const bool done = run_deflate(
-                inflated.subspan(static_cast<std::size_t>(t.ip), static_cast<std::size_t>(t.isize)), t.p,
+                data->bytes, t.p,
                 [&](ByteSpan c) {
                     if (ctx.stop.stop_requested())
                         return false;
@@ -2047,6 +2089,8 @@ public:
         }
         if (ctx.stop.stop_requested())
             return make_error(ErrorCode::cancelled, "cancelled");
+        if (read_err)
+            return std::unexpected(std::move(*read_err));
         if (any_oom.load(std::memory_order_relaxed))
             return make_error(ErrorCode::out_of_memory, "deflate-rebuild: out of memory");
         if (any_bad_size.load(std::memory_order_relaxed))

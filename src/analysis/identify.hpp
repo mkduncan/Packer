@@ -78,6 +78,7 @@ struct Classification {
     std::string risk_reason;
     bool extension_mismatch = false; // content contradicts the extension's usual format
     bool text_content = false;       // the format was found in text (its content group is "text")
+    bool bulk = false;               // inflated to many times its document's size (set by Decomposer)
 };
 
 // Classifies a file from its first bytes (at most kHeadBytes are used), its

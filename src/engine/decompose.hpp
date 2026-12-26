@@ -119,6 +119,7 @@ private:
     bool worth_separating(ByteSpan piece) const;
     bool room_below(std::uint32_t depth) const;
     std::string memory_cap_text() const;
+    std::uint32_t stream_inflation_limit() const;
     TransformRecord record(const StreamTransform& tf, std::uint32_t depth, const std::string& part) const;
     Result<std::optional<std::uint64_t>> split_substreams(const Bytes& data,
                                                           const std::vector<std::uint64_t>& at,
@@ -154,6 +155,8 @@ private:
     // streams above it and of itself.
     std::uint32_t limit_;
     bool for_dedup_ = false;
+    bool document_ = false; // the item is a PDF or an old Office file
+    std::uint64_t item_size_;
     std::function<std::optional<Bytes>(std::uint64_t)> reencode_;
     std::optional<Reencoded> reencoded_;
 };

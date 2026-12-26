@@ -77,6 +77,9 @@ struct BlockHint {
     bool force_store = false;                     // format rule action "store"
     std::string force_codec;                      // format rule action "codec:<key>"
     std::string rule;                             // the rule's pattern
+    // Raw bytes per block, if below the profile's block size. Methods then get
+    // at most that much dictionary and four times that much decoder memory.
+    std::uint64_t max_block = 0;
     bool allow_split = false; // optimizer may split a large solid block for slow-decode codecs
     // The lane's shared dictionary (D-0035): a stream held in an earlier
     // block that dictionary-capable codecs may read as raw content.
@@ -89,6 +92,12 @@ struct BlockHint {
     };
     std::optional<Dictionary> dictionary;
 
+    // Streams with equal keys share a solid lane.
+    std::string key() const { return max_block ? lane + " (bulk)" : lane; }
+    std::uint64_t block_size(std::uint64_t profile) const {
+        return max_block ? std::min(max_block, profile) : profile;
+    }
+
     // Counts `bytes` of a stream with classification `c` into this block.
     void add(const analysis::Classification& c, std::uint64_t bytes);
 };
@@ -100,6 +109,11 @@ struct BlockHint {
 // "codec:<key>") gives the stream a lane of its own within that group,
 // named "rule <n> (<pattern> -> <action>)" with n counted from 1, as listed.
 BlockHint route_for(const config::Profile& p, const analysis::Classification& c, std::string_view path);
+
+// Raw bytes per block of the bulk streams of documents. A decoded block is held
+// whole, so the profile's block size would cost many times the document's size
+// in memory when it is extracted.
+inline constexpr std::uint64_t kBulkBlock = 16ull << 20;
 
 // Order-0 entropy (bits per byte) from which a block sample is probed and,
 // when a fast LZ4 pass saves under 1%, stored without trying the codecs.

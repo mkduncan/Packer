@@ -194,7 +194,8 @@ Decomposer::Decomposer(DecompositionSink& sink, std::vector<TransformRecord>& re
                        std::vector<SkippedCandidate>* skipped)
     : sink_(&sink), records_(records), profile_(profile), name_(name), deadline_(deadline),
       stop_(std::move(stop)), threads_(threads), guard_(guard), skipped_(skipped),
-      budget_(decomposition_budget(profile, item_size)), limit_(profile.resources.max_nesting_depth) {}
+      budget_(decomposition_budget(profile, item_size)), limit_(profile.resources.max_nesting_depth),
+      item_size_(item_size) {}
 
 std::string Decomposer::memory_cap_text() const {
     const std::uint64_t configured =
@@ -202,9 +203,27 @@ std::string Decomposer::memory_cap_text() const {
     return sysinfo::format_memory_cap(configured, profile_.resources.max_task_memory_mib << 20);
 }
 
+// PDF and old Office files hold page images and masks that inflate to dozens
+// of times their size. Inflating such a stream saves at most its compressed
+// size, and every inflated byte costs time and memory in both directions, so
+// streams above this ratio stay compressed (0: no limit). The higher profiles
+// pay more per byte; Balanced loses more by a stream left compressed.
+std::uint32_t Decomposer::stream_inflation_limit() const {
+    if (!document_)
+        return 0;
+    return profile_.optimization.analysis_depth >= 2 ? 48 : 100;
+}
+
 Result<std::uint64_t> Decomposer::put(const Bytes& data, const analysis::Classification& c,
                                       const Digest256* digest, std::uint32_t depth, const std::string& part,
                                       const Hint& hint) {
+    if (depth == 0)
+        document_ = c.base_format == "pdf" || c.base_format == "ole";
+    if (depth > 0 && document_ && !c.bulk && data.size() > kBulkBlock && data.size() / 4 > item_size_) {
+        analysis::Classification bulk = c;
+        bulk.bulk = true;
+        return put(data, bulk, digest, depth, part, hint);
+    }
     if (depth == 0 && (guard_ || reencode_))
         return item(data, c, digest, part, hint);
     // Parts identical to a stream stored earlier are shared, not decomposed
@@ -370,7 +389,7 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
         parts += kStored;
         raw += n.size;
         BlockHint h = route_for(profile_, n.c, name_);
-        const std::string key = h.lane;
+        const std::string key = h.key();
         auto& lane = lanes.try_emplace(key, std::move(h), std::vector<ByteSpan>{}).first->second;
         lane.first.add(n.c, n.size);
         lane.second.push_back(n.data);
@@ -437,20 +456,17 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
         constexpr std::uint64_t kWideGuardSample = std::uint64_t{8} << 20;
         const bool wide_mem_ok =
             guard_->codec_memory_budget == 0 || guard_->codec_memory_budget >= kWideGuardSample * 4;
-        const bool document = c.base_format == "pdf" || c.base_format == "ole";
-        if (document && wide_mem_ok && parts >= stored && parts < stored * 2 && raw > 4 * kGuardSample) {
+        if (document_ && wide_mem_ok && parts >= stored && parts < stored * 2 && raw > 4 * kGuardSample) {
             const std::uint64_t wide = std::min(raw, kWideGuardSample);
             bool wide_ok = true;
             std::uint64_t wide_stored = stored;
-            if (as_is.size() > kGuardSample) {
-                auto wo_res = estimate({ByteSpan(as_is)}, own, wide);
-                if (!wo_res) {
-                    if (wo_res.error().code != ErrorCode::out_of_memory)
-                        return std::unexpected(wo_res.error());
-                    wide_ok = false;
-                } else {
-                    wide_stored = *wo_res + kStored;
-                }
+            auto wo_res = estimate({ByteSpan(as_is)}, own, wide);
+            if (!wo_res) {
+                if (wo_res.error().code != ErrorCode::out_of_memory)
+                    return std::unexpected(wo_res.error());
+                wide_ok = false;
+            } else {
+                wide_stored = *wo_res + kStored;
             }
             std::uint64_t wide_parts = base_parts;
             if (wide_ok) {
@@ -488,7 +504,8 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
 // Bytes the profile's chunk deduplication and block selection give
 // `pieces`, concatenated as a solid block holds them: the chunk
 // descriptors of their repeats, and the payload of the rest, measured on
-// guard_sample and scaled to its size.
+// guard_sample and scaled to its size. Above kGuardSample, methods slower than
+// 2 MB/s are left out: they take longer than the decision is worth (D-0094).
 Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, const BlockHint& hint,
                                            std::uint64_t sample_cap) const {
     const DedupSettings d = dedup_settings(profile_);
@@ -508,7 +525,15 @@ Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, 
     } catch (const std::bad_alloc&) {
         return make_error(ErrorCode::out_of_memory, "transform guard sample: out of memory");
     }
-    PACKER_TRY_ASSIGN(OptimizedBlock b, optimize_block(sample, hint, *guard_, stop_));
+    OptimizerConfig cfg = *guard_;
+    if (sample_cap > kGuardSample) {
+        std::erase_if(cfg.candidates, [](const OptimizerConfig::Candidate& c) {
+            return modeled_speed(c.method->info.key, c.params).encode_mbps < 2.0;
+        });
+        if (cfg.candidates.empty())
+            cfg.candidates = guard_->candidates;
+    }
+    PACKER_TRY_ASSIGN(OptimizedBlock b, optimize_block(sample, hint, cfg, stop_));
     if (skipped_) {
         for (auto& s : b.skipped_candidates) {
             if (s.kind == "candidate" || s.kind == "codec")
@@ -641,6 +666,7 @@ Result<std::optional<TransformOutput>> Decomposer::run(const StreamTransform& tf
     tc.threads = threads_;
     tc.hint = context;
     tc.deadline = deadline_;
+    tc.max_stream_inflation = stream_inflation_limit();
     Result<std::optional<TransformOutput>> r = make_error(ErrorCode::internal, "transform not run");
     if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::transform_forward, tf.info().key,
                                              data.size())) {

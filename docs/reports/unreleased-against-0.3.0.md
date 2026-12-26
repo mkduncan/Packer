@@ -1,5 +1,7 @@
 # Unreleased code against 0.3.0: size, speed and memory
 
+**Superseded for `docs-office`, `mixed`, `sources` and `silesia`:** later commits changed how documents are stored and read (`D-0094`). Their figures are in [item3-docs-office-rounds-linux.txt](item3-docs-office-rounds-linux.txt) and [item3-other-corpora-linux.txt](item3-other-corpora-linux.txt).
+
 Generated from the `compare-linux.json` artifacts of three `bench.yml` compare runs: the released `0.3.0` program against commit `95fd10c`, whose compression and extraction code is that of PR #60's last commit. Interleaved rounds (5, and 3 in run `51729512170`), medians, 4 threads. Speed is 0.3.0's time divided by the new time, so more than 1 is faster. Every archive was extracted and compared byte for byte.
 
 `silesia` changes by a few hundred bytes because one of its files is a PDF.

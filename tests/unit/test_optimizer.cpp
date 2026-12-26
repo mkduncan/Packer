@@ -227,6 +227,35 @@ TEST(Optimizer, DictionaryLimitAdjustsParameters) {
     EXPECT_TRUE(limited);
 }
 
+// A document that inflates a lot is read one block at a time: a method whose
+// decoder needs many times the block is left out, unless it is the only one.
+TEST(Optimizer, BulkBlocksBoundTheDecoderMemory) {
+    const Bytes raw = text(3u << 20);
+    auto bsc_was_too_large = [](const BlockDecision& d) {
+        return std::any_of(d.candidates.begin(), d.candidates.end(), [](const CandidateResult& c) {
+            return c.method.starts_with("bsc") && c.note.find("decoder memory") != std::string::npos;
+        });
+    };
+    OptimizerConfig cfg = cfg_for(builtin("Maximum"));
+    BlockHint hint = lane("text");
+    auto r = optimize_block(raw, hint, cfg, {});
+    ASSERT_TRUE(r) << r.error().message;
+    EXPECT_FALSE(bsc_was_too_large(r->decision));
+
+    hint.max_block = raw.size();
+    r = optimize_block(raw, hint, cfg, {});
+    ASSERT_TRUE(r) << r.error().message;
+    EXPECT_TRUE(bsc_was_too_large(r->decision));
+    EXPECT_FALSE(r->stored_raw);
+    EXPECT_LE(r->block.decode_memory, 4 * raw.size());
+
+    std::erase_if(cfg.candidates, [](const auto& c) { return c.method->info.key != "bsc"; });
+    ASSERT_EQ(cfg.candidates.size(), 1u);
+    r = optimize_block(raw, hint, cfg, {});
+    ASSERT_TRUE(r) << r.error().message;
+    EXPECT_TRUE(r->decision.chosen.starts_with("bsc")) << r->decision.chosen;
+}
+
 TEST(Optimizer, MinimumSavingsStoresMarginalBlocks) {
     config::Profile p = builtin("Balanced");
     p.optimization.min_savings_percent = 95; // text compresses well, but not by 95%

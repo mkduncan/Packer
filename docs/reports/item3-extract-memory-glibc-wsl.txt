@@ -1,0 +1,30 @@
+Peak memory of extracting docs-office on Linux, by glibc setting (D-0094)
+=========================================================================
+
+WSL2 Ubuntu 26.04, glibc, GCC 15.2.0 release build of commit 0dd07eb, 8 logical
+processors. Peak resident memory (ru_maxrss) of `packer extract`, in MiB, three
+runs each. The settings were given to the unchanged program in GLIBC_TUNABLES.
+Thresholds for the item: 63 MiB at Balanced, 92 MiB at Maximum (1.5 times what
+0.3.0 needs on the CI machines).
+
+Archive   Setting                              Threads   Peaks          Fastest run
+Balanced  default                              4         80  79  79     0.67 s
+Balanced  default                              1         59  59  59     0.67 s
+Balanced  arena_max=1                          4         59  58  61     0.63 s
+Balanced  arena_max=2                          4         67  75  75     0.65 s
+Balanced  mmap_threshold=128 KiB               4         58  58  58     0.67 s
+Balanced  mmap_threshold=1 MiB                 4         62  61  62     0.71 s
+Maximum   default                              4        107 101 104     0.76 s
+Maximum   default                              1         65  64  65     1.09 s
+Maximum   arena_max=1                          4         82  79  77     0.73 s
+Maximum   arena_max=2                          4         98  96  96     0.79 s
+Maximum   mmap_threshold=128 KiB               4         77  79  77     0.80 s
+Maximum   mmap_threshold=1 MiB                 4         80  80  83     0.81 s
+
+The same archives need 54 MiB (Balanced) and 73 MiB (Maximum) on Windows with 4
+threads.
+
+Reading: with its default settings glibc keeps freed memory in one arena per
+thread. Once buffers are returned to the system when they are freed, or all
+threads share one arena, both archives stay within the thresholds. The memory
+above them is therefore freed memory, not data the extraction holds.

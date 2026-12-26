@@ -577,6 +577,8 @@ BlockHint route_for(const config::Profile& p, const analysis::Classification& c,
     h.lane = !group.empty()          ? "solid " + group
              : p.solid.group_by_type ? std::string(analysis::content_group(c))
                                      : "all";
+    if (c.bulk)
+        h.max_block = kBulkBlock;
     return h;
 }
 
@@ -993,12 +995,20 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             filter ? describe_method(filter->method->info, filter->params) + " + " : "";
         r.method = prefix + describe_method(e->info, params);
         r.stage = "filtered";
-        if (cfg.max_dictionary) {
+        // The blocks of one document that inflates a lot are read one at a
+        // time, so what decoding them needs decides how much memory
+        // extraction takes (D-0094).
+        std::uint64_t max_dictionary = cfg.max_dictionary, max_decode = cfg.max_decode_memory;
+        if (hint.max_block && !user_chosen_codec) {
+            max_dictionary = std::min(max_dictionary ? max_dictionary : UINT64_MAX, hint.max_block);
+            max_decode = std::min(max_decode ? max_decode : UINT64_MAX, 4 * hint.max_block);
+        }
+        if (max_dictionary) {
             const std::uint64_t before = m.dictionary_size(params, raw.size());
-            auto q = m.limit_dictionary(params, raw.size(), cfg.max_dictionary);
+            auto q = m.limit_dictionary(params, raw.size(), max_dictionary);
             if (!q) {
                 r.note = std::format("dictionary {} exceeds the {} limit", size_text(before),
-                                     size_text(cfg.max_dictionary));
+                                     size_text(max_dictionary));
                 filtered.push_back(std::move(r));
                 return std::nullopt;
             }
@@ -1043,9 +1053,9 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         if (filter)
             r.decode_memory =
                 std::max(r.decode_memory, filter->method->block->decode_memory(filter->params, raw.size()));
-        if (cfg.max_decode_memory && r.decode_memory > cfg.max_decode_memory) {
+        if (max_decode && r.decode_memory > max_decode) {
             r.note = std::format("decoder memory {} exceeds the {} limit", size_text(r.decode_memory),
-                                 size_text(cfg.max_decode_memory));
+                                 size_text(max_decode));
             filtered.push_back(std::move(r));
             return std::nullopt;
         }

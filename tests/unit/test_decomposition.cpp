@@ -24,6 +24,7 @@
 #include <format>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <map>
 #include <random>
 #include <string>
 #include <tuple>
@@ -1318,6 +1319,55 @@ TEST(Decomposition, PicturesAndSoundInPdfAndOleFilesAreSplitAndRoundTrip) {
     }
 }
 
+// A page mask of `size` bytes that deflates to a 60th or so.
+Bytes page_mask(std::size_t size, unsigned seed) {
+    std::mt19937 g(seed);
+    Bytes mask(size, 0);
+    for (std::size_t i = 0; i < mask.size(); i += 160)
+        mask[i] = static_cast<std::uint8_t>(g());
+    return mask;
+}
+
+Bytes pdf_with(const std::vector<Bytes>& streams) {
+    const std::string_view head = "%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";
+    Bytes pdf(head.begin(), head.end());
+    for (const Bytes& s : streams) {
+        const std::string open = std::format("obj << /Filter /FlateDecode /Length {} >>\nstream\n", s.size());
+        pdf.insert(pdf.end(), open.begin(), open.end());
+        pdf.insert(pdf.end(), s.begin(), s.end());
+        const std::string_view close = "\nendstream\nendobj\n";
+        pdf.insert(pdf.end(), close.begin(), close.end());
+    }
+    return pdf;
+}
+
+// PDF files hold page images and masks that inflate to dozens of times their
+// size. Those streams stay compressed above a ratio that depends on the
+// profile; other files are inflated whatever the ratio.
+TEST(Decomposition, StreamsThatInflateALotStayCompressedInDocuments) {
+    const Bytes mask = page_mask(400000, 5);
+    const Bytes z = zlib_stream(mask);
+    ASSERT_GE(mask.size(), z.size() * 48);
+    ASSERT_LT(mask.size(), z.size() * 100);
+    std::mt19937 g(5);
+    std::string page;
+    for (int i = 0; i < 900; ++i)
+        page += std::format("{} {} Td ({}) Tj\n", g() % 600, g() % 800, g());
+    const Bytes pdf = pdf_with({zlib_stream(Bytes(page.begin(), page.end())), z});
+    const auto balanced = run("page.pdf", pdf);
+    ASSERT_TRUE(balanced);
+    EXPECT_EQ(notes(balanced->report).find("kept as is"), std::string::npos) << notes(balanced->report);
+    const auto maximum = run("page.pdf", pdf, builtin("Maximum"));
+    ASSERT_TRUE(maximum);
+    EXPECT_NE(notes(maximum->report).find("1 stream inflating 48 times or more kept as is"),
+              std::string::npos)
+        << notes(maximum->report);
+    const auto other = run("mask.gz", gzip_member(mask));
+    ASSERT_TRUE(other);
+    EXPECT_NE(notes(other->report).find("1 DEFLATE stream rebuilt"), std::string::npos)
+        << notes(other->report);
+}
+
 TEST(Decomposition, ScatteredOleStreamStaysWithinThePieceLimit) {
     // One stream whose sectors lie in descending order, so that each is a run of its own, and each
     // starts like a gzip file. The header names up to 109 FAT sectors directly.
@@ -1400,4 +1450,134 @@ TEST(Decomposition, ScatteredOleStreamStaysWithinThePieceLimit) {
     EXPECT_EQ(layout->pieces[0].length, 8 * 512u);
     EXPECT_EQ(layout->pieces[1].length, jpg.size());
     EXPECT_EQ(layout->pieces[2].length, 8 * 512u);
+}
+
+// Documents with pictures and other rebuilt files are read back ahead of use,
+// in any order, and no block is decoded twice.
+TEST(Decomposition, DocumentsWithPicturesAreRebuiltAhead) {
+    for (const bool others : {true, false}) {
+        TempDir t;
+        for (unsigned i = 0; i < 4; ++i) {
+            put(t.path() / std::format("in/{}.pdf", i), pdf_with({zlib_stream(page_mask(60000, i)), jpeg()}));
+            if (others)
+                put(t.path() / std::format("in/{}.z", i), pdf_with({zlib_stream(page_mask(90000, 10 + i))}));
+        }
+        const auto c = create(builtin("Balanced"), t / "in", t / "x.pkra");
+        ASSERT_TRUE(c) << c.error().message;
+        restores(t / "x.pkra", t / "in", t / "out");
+        for (const bool backwards : {false, true}) {
+            auto r = archive::ArchiveReader::open(t / "x.pkra");
+            ASSERT_TRUE(r) << r.error().message;
+            const auto& x = r->index();
+            std::map<std::uint64_t, std::string> names;
+            std::size_t pictures = 0;
+            for (const auto& e : x.entries)
+                if (e.type == archive::EntryType::file)
+                    names[e.stream] = e.name;
+            for (const auto& s : x.streams)
+                if (s.kind == archive::StreamKind::derived &&
+                    Registry::instance().transform(s.method.id)->info().key == "jpeg-brunsli")
+                    ++pictures;
+            ASSERT_GT(pictures, 0u) << notes(*c);
+            std::vector<std::uint64_t> streams;
+            for (const auto& [id, name] : names)
+                streams.push_back(id);
+            r->plan_streams(streams);
+            r->decode_ahead(r->read_order(streams), 4, 64u << 20);
+            r->prefetch_derived(streams, 4, 16u << 20);
+            if (backwards)
+                std::reverse(streams.begin(), streams.end());
+            for (const auto id : streams) {
+                const auto got = r->stream_bytes(id);
+                ASSERT_TRUE(got) << got.error().message;
+                EXPECT_EQ(*got, read_file(t / "in" / names[id])) << names[id];
+            }
+            EXPECT_LE(r->blocks_decoded(), x.blocks.size());
+        }
+    }
+}
+
+// A document rebuilt from many times its size is extracted after the other
+// files, whatever block it starts in.
+TEST(Decomposition, BulkyDocumentsAreExtractedLast) {
+    archive::Index x;
+    auto stored = [&](std::uint64_t size) {
+        archive::ChunkDesc c;
+        c.block = x.blocks.size();
+        archive::StreamDesc s;
+        s.size = size;
+        s.chunks.push_back({x.chunks.size(), 1});
+        x.chunks.push_back(c);
+        x.blocks.emplace_back();
+        x.streams.push_back(s);
+        return x.streams.size() - 1;
+    };
+    auto rebuilt = [&](std::uint64_t size, std::vector<std::uint64_t> inputs) {
+        archive::StreamDesc s;
+        s.kind = archive::StreamKind::derived;
+        s.size = size;
+        s.inputs = std::move(inputs);
+        x.streams.push_back(s);
+        return x.streams.size() - 1;
+    };
+    const auto mask = stored(20u << 20);
+    const auto text = stored(1000);
+    const auto photo = stored(20u << 20);
+    const auto scan = rebuilt(1u << 20, {mask});
+    const auto picture = rebuilt(10u << 20, {photo});
+    const auto pos = archive::stream_positions(x);
+    EXPECT_LT(pos[mask], pos[text]);
+    EXPECT_LT(pos[text], pos[picture]);
+    EXPECT_LT(pos[picture], pos[scan]);
+    EXPECT_EQ(pos[picture].first, 2u);
+}
+
+// A small document whose streams inflate to more than one block: they get
+// blocks of their own, and reading it back holds one of them at a time. The
+// last stream repeats the start of the first.
+TEST(Decomposition, BulkyDocumentsAreReadABlockAtATime) {
+    const Bytes pdf = pdf_with({zlib_stream(page_mask(9u << 20, 1)), zlib_stream(page_mask(9u << 20, 2)),
+                                zlib_stream(page_mask(1u << 20, 1))});
+    ASSERT_LT(pdf.size(), 1u << 20);
+    TempDir t;
+    put(t / "in/scan.pdf", pdf);
+    const auto c = create(builtin("Balanced"), t / "in", t / "x.pkra");
+    ASSERT_TRUE(c) << c.error().message;
+    ASSERT_FALSE(applied(*c).empty()) << notes(*c);
+    restores(t / "x.pkra", t / "in", t / "out");
+
+    auto r = archive::ArchiveReader::open(t / "x.pkra");
+    ASSERT_TRUE(r) << r.error().message;
+    std::uint64_t raw = 0;
+    for (const auto& b : r->index().blocks) {
+        EXPECT_LE(b.raw_size, engine::kBulkBlock);
+        raw += b.raw_size;
+    }
+    ASSERT_GT(raw, engine::kBulkBlock);
+    for (const auto& s : r->index().streams) {
+        std::uint64_t last = 0;
+        for (const auto& range : s.chunks)
+            for (std::uint64_t id = range.first; id < range.first + range.count; ++id) {
+                const std::uint64_t block = r->index().chunks[static_cast<std::size_t>(id)].block;
+                EXPECT_GE(block, last) << "a stream returns to an earlier block";
+                last = block;
+            }
+    }
+    std::vector<std::uint64_t> streams;
+    for (const auto& e : r->index().entries)
+        if (e.type == archive::EntryType::file)
+            streams.push_back(e.stream);
+    ASSERT_EQ(streams.size(), 1u);
+    r->plan_streams(streams);
+    r->decode_ahead(r->read_order(streams), 4, 512u << 20);
+    r->set_stream_step(0);
+    Bytes back;
+    const auto read = r->read_stream(streams[0], [&](ByteSpan b) -> Status {
+        back.insert(back.end(), b.begin(), b.end());
+        return {};
+    });
+    ASSERT_TRUE(read) << read.error().message;
+    EXPECT_EQ(back, pdf);
+    EXPECT_EQ(r->blocks_decoded(), r->index().blocks.size());
+    EXPECT_EQ(r->cached_bytes(), 0u);
 }
