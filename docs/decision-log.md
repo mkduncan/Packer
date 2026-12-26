@@ -4165,7 +4165,13 @@ decision gets a new entry that supersedes the old one.
     (including derived-stream inputs and block dependencies) so cache eviction
     drops blocks with no remaining readers before still-live blocks when files
     straddle solid-lane block boundaries.
-- **Tests:** `fast.Engine.MultiLaneExtractionAndVerificationReadEachBlockOnce`,
+  - The block to drop is found in a set ordered by last planned reader and then
+    by last use, not by walking the held blocks, so the work grows with the
+    number of blocks and not with its square. Counters prove it, not a clock:
+    `expiry_checks()` and `chunk_lookups()`.
+- **Tests:** `fast.Archive.WorkGrowsWithTheNumberOfTinyBlocks`,
+  `fast.Archive.TheLongestUnusedFinishedBlockIsEvictedFirst`,
+  `fast.Engine.MultiLaneExtractionAndVerificationReadEachBlockOnce`,
   `fast.Engine.EveryExtractedItemHasAnOutcome`,
   `fast.Engine.NeverWritesThroughAnExistingJunction`.
 
