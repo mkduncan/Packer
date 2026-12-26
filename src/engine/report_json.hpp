@@ -8,6 +8,7 @@
 #include "engine/bench.hpp"
 #include "engine/create.hpp"
 #include "engine/extract.hpp"
+#include "engine/repair.hpp"
 #include "engine/selftest.hpp"
 #include "engine/verify.hpp"
 
@@ -27,6 +28,7 @@ std::string selftest_report_json(const SelftestReport& r);
 std::string extract_report_json(const ExtractReport& r, const std::filesystem::path& archive,
                                 bool all_items = false);
 std::string verify_report_json(const VerifyReport& r, bool structure_only);
+std::string repair_report_json(const RepairReport& r, bool dry_run);
 // `settings` adds each candidate's complete profile.
 std::string bench_report_json(const BenchReport& r, bool settings);
 

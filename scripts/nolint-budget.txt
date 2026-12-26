@@ -2,4 +2,4 @@
 # Any rise above this number fails CI (format, clang-tidy, clang-tidy-windows).
 # Lower this number whenever suppressions are removed; never raise it without
 # updating docs and justification.
-46
+44

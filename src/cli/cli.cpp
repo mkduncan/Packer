@@ -493,7 +493,7 @@ int cmd_capabilities(const Args& a) {
               {"version", build_info::version},
               {"distribution", build_info::distribution},
               {"archive_format", std::format("{}.{}", archive::kFormatMajor, archive::kFormatMinor)},
-              {"archive_formats_read", json::array({"1.0", "1.1"})},
+              {"archive_formats_read", json::array({"1.0", "1.1", "1.2"})},
               {"processor", {{"name", sys.processor}, {"features", sys.cpu_features}}},
               {"capabilities", std::move(caps)},
               {"methods", std::move(methods)}};
@@ -1507,23 +1507,7 @@ int cmd_repair(const Args& a) {
         return fail(r.error());
     const auto& rep = *r;
     if (a.has("json")) {
-        json j;
-        j["archive"] = fs::os::display(rep.archive);
-        j["output"] = rep.written ? json(fs::os::display(rep.output)) : json(nullptr);
-        j["dry_run"] = o.dry_run;
-        j["damaged"] = rep.damaged();
-        j["repairable"] = rep.unrepairable.empty();
-        j["reason"] = rep.unrepairable;
-        j["file_bytes"] = rep.file_bytes;
-        j["archive_bytes"] = rep.archive_bytes;
-        j["data_sectors"] = rep.data_sectors;
-        j["repairable_sectors"] = rep.parity_sectors;
-        j["damaged_data_sectors"] = rep.damaged_data;
-        j["damaged_parity_sectors"] = rep.damaged_parity;
-        j["damaged_checksum_sectors"] = rep.damaged_controls;
-        j["end_damaged"] = rep.end_damaged;
-        j["seconds"] = rep.seconds;
-        out(j.dump(2) + "\n");
+        out(engine::repair_report_json(rep, o.dry_run));
     } else {
         out(std::format("damaged: {} of {} sectors of the archive, {} of the {} that repair it, {} with "
                         "checksums{}\n",

@@ -1,6 +1,7 @@
 #include "gui/views.hpp"
 
 #include "archive/format.hpp"
+#include "archive/recovery.hpp"
 #include "core/build_info.hpp"
 #include "core/notices.hpp"
 #include "core/system_info.hpp"
@@ -822,6 +823,14 @@ void create_panel(Model& m, UiState& ui, Platform& platform) {
         ImGui::InputText(T("Repeat password"), m.password_again.data(), m.password_again.capacity(),
                          ImGuiInputTextFlags_Password);
     }
+    const int most = static_cast<int>(archive::kMaxRecoveryPercent);
+    int recovery = static_cast<int>(m.recovery_percent);
+    if (ImGui::SliderInt(T("Recovery record"), &recovery, 0, most, recovery == 0 ? T("none") : "%d%%",
+                         ImGuiSliderFlags_AlwaysClamp))
+        m.recovery_percent = static_cast<unsigned>(recovery);
+    help_marker(T(
+        "Adds this much parity to the archive. While no more than that is damaged, File > Repair archive... "
+        "restores the whole archive."));
     path_input(T("Output archive"), m.output);
     ImGui::SameLine();
     if (ImGui::Button(T("Browse...##out")))
@@ -1284,6 +1293,17 @@ void explorer_details(Model& m, UiState& ui) {
         ImGui::SetClipboardText(engine::entry_details_to_text(d).c_str());
 }
 
+// Asks for an archive and hands it to `use`.
+void pick_archive(Model& m, Platform& platform, void (*use)(Model&, const std::filesystem::path&)) {
+    platform.open_files(
+        [&m, use](const auto& p) {
+            if (!p.empty())
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
+                m.post([p, use](Model& mm) { use(mm, p.front()); });
+        },
+        true);
+}
+
 void archive_panel(Model& m, UiState& ui, Platform& platform) {
     if (ui.focus_archive) {
         ImGui::SetNextWindowFocus();
@@ -1294,13 +1314,7 @@ void archive_panel(Model& m, UiState& ui, Platform& platform) {
         return;
     }
     if (ImGui::Button(T("Open archive...")))
-        platform.open_files(
-            [&m](const auto& p) {
-                if (!p.empty())
-                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
-                    m.post([p](Model& mm) { mm.open_archive(p.front()); });
-            },
-            true);
+        pick_archive(m, platform, [](Model& mm, const auto& p) { mm.open_archive(p); });
     const auto& s = m.summary();
     if (!s) {
         ImGui::TextDisabled("%s",
@@ -3455,7 +3469,7 @@ void about_window(UiState& ui) {
                 T("distribution"));
     if (std::string_view(build_info::sanitizer) != "none")
         ImGui::Text("%s: %s", T("Sanitizer"), build_info::sanitizer);
-    ImGui::Text(T("Archive format: writes %u.%u; reads archives that need a reader of version %u.0 to %u.%u"),
+    ImGui::Text(T("Archive format: up to %u.%u; reads archives that need a reader of version %u.0 to %u.%u"),
                 archive::kFormatMajor, archive::kFormatMinor, archive::kFormatMajor, archive::kFormatMajor,
                 archive::kFormatMinor);
     ImGui::Text("Dear ImGui %s, ImPlot %s", IMGUI_VERSION, IMPLOT_VERSION);
@@ -3721,13 +3735,9 @@ void draw(Model& m, UiState& ui, Platform& platform) {
                 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
                 platform.open_folders([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
             if (ImGui::MenuItem(T("Open archive..."), "Ctrl+O"))
-                platform.open_files(
-                    [&m](const auto& p) {
-                        if (!p.empty())
-                            // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
-                            m.post([p](Model& mm) { mm.open_archive(p.front()); });
-                    },
-                    true);
+                pick_archive(m, platform, [](Model& mm, const auto& p) { mm.open_archive(p); });
+            if (ImGui::MenuItem(T("Repair archive...")))
+                pick_archive(m, platform, [](Model& mm, const auto& p) { mm.start_repair(p); });
             if (ImGui::MenuItem(T("Create archive"), "F6", false, m.create_readiness().ready()))
                 trigger_create(m, ui);
             if (ImGui::MenuItem(T("Extract all"), "F7", false,
@@ -3800,13 +3810,7 @@ void draw(Model& m, UiState& ui, Platform& platform) {
         ImGui::EndMainMenuBar();
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O))
-        platform.open_files(
-            [&m](const auto& p) {
-                if (!p.empty())
-                    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
-                    m.post([p](Model& mm) { mm.open_archive(p.front()); });
-            },
-            true);
+        pick_archive(m, platform, [](Model& mm, const auto& p) { mm.open_archive(p); });
     if (!ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
         if (ImGui::IsKeyPressed(ImGuiKey_F6, false))
             trigger_create(m, ui);

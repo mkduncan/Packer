@@ -375,6 +375,24 @@ std::string verify_report_json(const VerifyReport& rep, bool structure_only) {
                  {"problems", issues_json(rep.problems)}});
 }
 
+std::string repair_report_json(const RepairReport& rep, bool dry_run) {
+    return dump({{"archive", path_text(rep.archive)},
+                 {"output", rep.written ? json(path_text(rep.output)) : json(nullptr)},
+                 {"dry_run", dry_run},
+                 {"damaged", rep.damaged()},
+                 {"repairable", rep.unrepairable.empty()},
+                 {"reason", rep.unrepairable},
+                 {"file_bytes", rep.file_bytes},
+                 {"archive_bytes", rep.archive_bytes},
+                 {"data_sectors", rep.data_sectors},
+                 {"repairable_sectors", rep.parity_sectors},
+                 {"damaged_data_sectors", rep.damaged_data},
+                 {"damaged_parity_sectors", rep.damaged_parity},
+                 {"damaged_checksum_sectors", rep.damaged_controls},
+                 {"end_damaged", rep.end_damaged},
+                 {"seconds", rep.seconds}});
+}
+
 namespace {
 json stat_json(const BenchStat& s) {
     return {{"mean", s.mean}, {"min", s.min}, {"max", s.max}, {"stddev", s.stddev}};
@@ -447,7 +465,8 @@ namespace {
 
 // Keys whose values (a string, or an array of strings) are file or folder names.
 bool is_name_key(std::string_view k) {
-    return k == "archive" || k == "destination" || k == "item" || k == "path" || k == "paths";
+    return k == "archive" || k == "destination" || k == "item" || k == "output" || k == "path" ||
+           k == "paths";
 }
 
 bool before_name(char c) {
