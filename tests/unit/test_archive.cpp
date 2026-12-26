@@ -13,6 +13,8 @@
 #include <filesystem>
 #include <format>
 #include <gtest/gtest.h>
+#include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <numeric>
 #include <random>
@@ -96,6 +98,38 @@ Result<std::uint64_t> write_archive(const stdfs::path& path, const std::vector<B
         w.index().entries.push_back(std::move(e));
     }
     PACKER_TRY_STATUS(flush());
+    return w.finish();
+}
+
+// Writes an archive of `blocks` blocks of 4 bytes and one stream for each of
+// them. Then one stream for each of `ranges`, which are ranges of the blocks.
+Result<std::uint64_t> write_tiny_blocks(const stdfs::path& path, std::uint64_t blocks,
+                                        std::initializer_list<ChunkRange> ranges) {
+    PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(path, {.uuid = fixed_uuid()}));
+    auto add_stream = [&](ByteSpan data, ChunkRange chunks) {
+        StreamDesc s;
+        s.size = data.size();
+        s.chunks.push_back(chunks);
+        Entry e;
+        e.name = std::format("{:05}", w.index().streams.size());
+        e.size = data.size();
+        e.stream = w.index().streams.size();
+        e.digest = Blake3::hash(data);
+        w.index().streams.push_back(s);
+        w.index().entries.push_back(std::move(e));
+    };
+    const StageSpec store{&codecs::store(), {}};
+    Bytes all;
+    for (std::uint64_t i = 0; i < blocks; ++i) {
+        const Bytes b = pattern(4, static_cast<std::uint32_t>(i));
+        PACKER_TRY_ASSIGN(const EncodedBlock encoded, encode_block(b, std::span(&store, 1), {}));
+        PACKER_TRY_ASSIGN(const std::uint64_t id, w.add_block(encoded));
+        w.index().chunks.push_back({id, 0, b.size(), Blake3::hash(b)});
+        add_stream(b, {i, 1});
+        all.insert(all.end(), b.begin(), b.end());
+    }
+    for (const ChunkRange& r : ranges)
+        add_stream(ByteSpan(all).subspan(4 * r.first, 4 * r.count), r);
     return w.finish();
 }
 
@@ -521,35 +555,13 @@ TEST(Archive, FinishedBlocksAreFoundWithoutWalkingTheCache) {
     constexpr std::uint64_t kBlocks = 10000;
     TempDir dir;
     const auto path = dir.path() / "tiny.pkra";
-    auto w = ArchiveWriter::create(path, {.uuid = fixed_uuid()});
-    ASSERT_TRUE(w.has_value()) << w.error().message;
-    auto add_stream = [&](const Bytes& data, ChunkRange chunks) {
-        StreamDesc s;
-        s.size = data.size();
-        s.chunks.push_back(chunks);
-        Entry e;
-        e.name = std::format("{:05}", w->index().streams.size());
-        e.size = data.size();
-        e.stream = w->index().streams.size();
-        e.digest = Blake3::hash(data);
-        w->index().streams.push_back(s);
-        w->index().entries.push_back(std::move(e));
-    };
-    const StageSpec store{&codecs::store(), {}};
+    const auto written = write_tiny_blocks(path, kBlocks, {{0, kBlocks}});
+    ASSERT_TRUE(written.has_value()) << written.error().message;
     Bytes all;
     for (std::uint64_t i = 0; i < kBlocks; ++i) {
         const Bytes b = pattern(4, static_cast<std::uint32_t>(i));
-        const auto encoded = encode_block(b, std::span(&store, 1), {});
-        ASSERT_TRUE(encoded.has_value()) << encoded.error().message;
-        const auto id = w->add_block(*encoded);
-        ASSERT_TRUE(id.has_value()) << id.error().message;
-        w->index().chunks.push_back({*id, 0, b.size(), Blake3::hash(b)});
-        add_stream(b, {i, 1});
         all.insert(all.end(), b.begin(), b.end());
     }
-    add_stream(all, {0, kBlocks});
-    const auto written = w->finish();
-    ASSERT_TRUE(written.has_value()) << written.error().message;
 
     std::vector<std::uint64_t> each(kBlocks);
     std::iota(each.begin(), each.end(), std::uint64_t{0});
@@ -580,6 +592,146 @@ TEST(Archive, FinishedBlocksAreFoundWithoutWalkingTheCache) {
         EXPECT_EQ(r->cached_bytes(), held) << name;
         EXPECT_LE(r->expiry_checks(), kBlocks) << name;
     }
+}
+
+// The same with a cache that holds half of the blocks, so that every other one
+// needs another to go: whether all held blocks are still to be read, or only the
+// last one is finished with, or all are. The work grows with the number of
+// blocks, and not with its square.
+TEST(Archive, WorkGrowsWithTheNumberOfTinyBlocks) {
+    TempDir dir;
+    for (const std::uint64_t blocks : {std::uint64_t{10000}, std::uint64_t{20000}}) {
+        const std::uint64_t half = blocks / 2;
+        const auto path = dir.path() / std::format("{}.pkra", blocks);
+        const auto written = write_tiny_blocks(path, blocks, {{0, blocks}, {half, half}});
+        ASSERT_TRUE(written.has_value()) << written.error().message;
+        std::vector<std::uint64_t> first(half), each(blocks);
+        std::iota(first.begin(), first.end(), std::uint64_t{0});
+        std::iota(each.begin(), each.end(), std::uint64_t{0});
+        std::vector<std::uint64_t> each_then_all = each;
+        each_then_all.push_back(blocks);
+        std::vector<std::uint64_t> around = first; // the second half in one stream, between two rounds
+        around.push_back(blocks + 1);
+        around.insert(around.end(), first.begin(), first.end());
+        // The blocks decoded: those evicted before their last use are decoded again.
+        const std::tuple<const char*, std::vector<std::uint64_t>, std::uint64_t> plans[] = {
+            {"one stream of all blocks", {blocks}, blocks},
+            {"a step for each block, then all of them", each_then_all, 2 * blocks},
+            {"blocks kept for later around one stream", around, blocks + 1},
+        };
+        for (const auto& [name, plan, decoded] : plans) {
+            const std::string what = std::format("{} blocks, {}", blocks, name);
+            ReadLimits limits;
+            limits.block_cache_bytes = 4 * half;
+            auto r = ArchiveReader::open(path, limits);
+            ASSERT_TRUE(r.has_value()) << r.error().message;
+            r->plan_streams(plan);
+            std::uint64_t chunks = 0;
+            for (std::size_t step = 0; step < plan.size(); ++step) {
+                r->set_stream_step(step);
+                Blake3 h;
+                const auto read = r->read_stream(plan[step], [&](ByteSpan b) -> Status {
+                    h.update(b);
+                    return {};
+                });
+                ASSERT_TRUE(read.has_value()) << what << ": " << read.error().message;
+                const auto& index = r->index();
+                ASSERT_EQ(h.finalize(), index.entries[static_cast<std::size_t>(plan[step])].digest) << what;
+                chunks += index.streams[static_cast<std::size_t>(plan[step])].chunks[0].count;
+            }
+            EXPECT_EQ(r->blocks_decoded(), decoded) << what;
+            EXPECT_EQ(r->chunk_lookups(), chunks) << what;
+            EXPECT_LE(r->expiry_checks(), 4 * decoded) << what;
+        }
+    }
+}
+
+// Which block leaves a full cache: the longest unused one that no later step
+// reads, or else the longest unused one. The same rule is written out here over
+// a plain list, and both have to decode a block again at the same times.
+TEST(Archive, TheLongestUnusedFinishedBlockIsEvictedFirst) {
+    constexpr std::uint64_t kBlocks = 40, kHeld = 8;
+    TempDir dir;
+    const auto path = dir.path() / "blocks.pkra";
+    std::mt19937 g(20261226);
+    auto below = [&](std::uint64_t n) { return static_cast<std::uint64_t>(g() % n); };
+    {
+        auto w = ArchiveWriter::create(path, {.uuid = fixed_uuid()});
+        ASSERT_TRUE(w.has_value()) << w.error().message;
+        const StageSpec store{&codecs::store(), {}};
+        std::vector<Bytes> data;
+        for (std::uint64_t i = 0; i < kBlocks; ++i) {
+            data.push_back(pattern(100, static_cast<std::uint32_t>(i)));
+            const auto encoded = encode_block(data.back(), std::span(&store, 1), {});
+            ASSERT_TRUE(encoded.has_value()) << encoded.error().message;
+            ASSERT_TRUE(w->add_block(*encoded).has_value());
+            w->index().chunks.push_back({i, 0, 100, Blake3::hash(data.back())});
+        }
+        for (std::uint64_t s = 0; s < 30; ++s) { // streams that read blocks several times and in any order
+            StreamDesc d;
+            Bytes all;
+            for (std::uint64_t n = 1 + below(12); n > 0; --n) {
+                const std::uint64_t b = below(kBlocks);
+                d.chunks.push_back({b, 1});
+                all.insert(all.end(), data[b].begin(), data[b].end());
+            }
+            d.size = all.size();
+            w->index().streams.push_back(d);
+            Entry e;
+            e.name = std::format("{:02}", s);
+            e.size = all.size();
+            e.stream = s;
+            e.digest = Blake3::hash(all);
+            w->index().entries.push_back(std::move(e));
+        }
+        ASSERT_TRUE(w->finish().has_value());
+    }
+    std::uint64_t evicted = 0;
+    for (int round = 0; round < 50; ++round) {
+        ReadLimits limits;
+        limits.block_cache_bytes = kHeld * 100;
+        auto r = ArchiveReader::open(path, limits);
+        ASSERT_TRUE(r.has_value()) << r.error().message;
+        const auto& streams = r->index().streams;
+        std::vector<std::uint64_t> plan(20); // without the last five streams
+        std::ranges::generate(plan, [&] { return below(streams.size() - 5); });
+        std::vector<std::size_t> last(kBlocks, 0);
+        for (std::size_t step = 0; step < plan.size(); ++step)
+            for (const auto& c : streams[plan[step]].chunks)
+                last[c.first] = step + 1;
+        r->plan_streams(plan);
+        std::vector<std::uint64_t> held; // most recently used first
+        std::uint64_t decoded = 0;
+        auto read = [&](std::uint64_t stream, std::size_t step) {
+            for (const auto& c : streams[stream].chunks) {
+                if (const auto it = std::ranges::find(held, c.first); it != held.end()) {
+                    std::rotate(held.begin(), it, it + 1);
+                    continue;
+                }
+                ++decoded;
+                std::erase_if(held, [&](std::uint64_t b) { return last[b] != 0 && last[b] <= step; });
+                if (held.size() == kHeld) {
+                    const auto finished =
+                        std::find_if(held.rbegin(), held.rend(), [&](auto b) { return last[b] <= step + 1; });
+                    held.erase(finished == held.rend() ? held.end() - 1 : std::prev(finished.base()));
+                    ++evicted;
+                }
+                held.insert(held.begin(), c.first);
+            }
+            ASSERT_TRUE(r->stream_bytes(stream).has_value());
+            ASSERT_EQ(r->blocks_decoded(), decoded) << "round " << round << ", step " << step;
+            ASSERT_EQ(r->cached_bytes(), 100 * held.size()) << "round " << round << ", step " << step;
+        };
+        for (std::size_t step = 0; step < plan.size(); ++step) {
+            r->set_stream_step(step);
+            read(plan[step], step);
+            if (below(4) == 0)
+                read(streams.size() - 1 - below(5), step);
+            if (testing::Test::HasFatalFailure())
+                return;
+        }
+    }
+    EXPECT_GT(evicted, 1000u);
 }
 
 // check_reconstruction() counts the inputs of a transform, not the blocks they

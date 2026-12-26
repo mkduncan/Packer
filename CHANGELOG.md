@@ -5,6 +5,9 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+### Fixed
+- **Reading an archive of very many tiny blocks no longer takes time that grows with the square of their number.** For each part of a file the reader searched the rest of the file for another use of the same block, and for each block that left a full cache it could walk all the others. A crafted archive could keep a processor busy that way. Every release up to `0.4.0` has both searches. What is extracted, and which blocks are decoded again, has not changed.
+
 ## [0.4.0] - 2026-12-26
 
 **What got worse since `0.3.0`** (Linux runners, 4 threads, 5 rounds; every row is in [docs/reports/release-0.4.0-against-0.3.0.md](docs/reports/release-0.4.0-against-0.3.0.md)):

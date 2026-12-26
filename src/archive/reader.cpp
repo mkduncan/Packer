@@ -13,6 +13,7 @@
 #include <optional>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 
 namespace packer::archive {
 namespace {
@@ -883,11 +884,34 @@ void ArchiveReader::cache_drop(std::uint64_t id) {
     const auto it = cache_.find(id);
     if (it == cache_.end())
         return;
-    cache_used_ -= it->second.first->size();
-    lru_.erase(it->second.second);
+    cache_used_ -= it->second.data->size();
+    if (!last_step_.empty())
+        expiry_.erase({last_step_[static_cast<std::size_t>(id)], it->second.used, id});
+    lru_.erase(it->second.recent);
     cache_.erase(it);
-    if (id < last_step_.size())
-        expiry_.erase({last_step_[static_cast<std::size_t>(id)], id});
+}
+
+// The held block that leaves a full cache: the longest unused one that no later
+// step reads, or else the longest unused one.
+std::uint64_t ArchiveReader::cache_victim() {
+    ++expiry_checks_;
+    std::uint64_t victim = lru_.back();
+    if (last_step_.empty())
+        return victim;
+    // cache_put has dropped the blocks of earlier steps, which leaves those that
+    // no planned step reads (0) and those of the current one.
+    std::uint64_t used = UINT64_MAX;
+    for (const std::size_t step : {std::size_t{0}, cur_step_ + 1}) {
+        const auto it = expiry_.lower_bound({step, 0, 0});
+        if (it == expiry_.end())
+            continue;
+        ++expiry_checks_;
+        if (it->last_step == step && it->used < used) {
+            victim = it->block;
+            used = it->used;
+        }
+    }
+    return victim;
 }
 
 void ArchiveReader::cache_put(std::uint64_t id, std::shared_ptr<const Bytes> data) {
@@ -895,43 +919,37 @@ void ArchiveReader::cache_put(std::uint64_t id, std::shared_ptr<const Bytes> dat
     if (sz > limits_.block_cache_bytes)
         return;
     // Blocks whose last planned reader is an earlier step.
-    for (auto it = expiry_.begin(); it != expiry_.end() && it->first <= cur_step_;) {
-        const std::uint64_t b = (it++)->second;
+    for (auto it = expiry_.lower_bound({1, 0, 0}); it != expiry_.end() && it->last_step <= cur_step_;) {
         ++expiry_checks_;
-        if (active_chunk_block_ != b)
-            cache_drop(b);
+        cache_drop((it++)->block);
     }
-    auto is_dead = [&](std::uint64_t b) {
-        if (last_step_.empty() || b >= last_step_.size())
-            return false;
-        if (active_chunk_block_ && *active_chunk_block_ == b)
-            return false;
-        return last_step_[static_cast<std::size_t>(b)] <= cur_step_ + 1;
-    };
-    while (cache_used_ + sz > limits_.block_cache_bytes && !lru_.empty()) {
-        auto victim_it = std::prev(lru_.end());
-        if (!last_step_.empty()) {
-            for (auto it = lru_.end(); it != lru_.begin();) {
-                --it;
-                if (is_dead(*it)) {
-                    victim_it = it;
-                    break;
-                }
-            }
-        }
-        cache_drop(*victim_it);
-    }
-    lru_.push_front(id);
-    cache_.emplace(id, std::make_pair(std::move(data), lru_.begin()));
+    while (cache_used_ + sz > limits_.block_cache_bytes && !lru_.empty())
+        cache_drop(cache_victim());
+    // Everything that allocates comes before the first change, so that a failure
+    // leaves the three containers in step.
+    std::list<std::uint64_t> recent{id};
+    std::set<Expiry> expiry;
+    if (!last_step_.empty())
+        expiry.insert({last_step_[static_cast<std::size_t>(id)], use_clock_ + 1, id});
+    cache_.emplace(id, HeldBlock{std::move(data), recent.begin(), ++use_clock_});
+    lru_.splice(lru_.begin(), recent);
+    expiry_.merge(expiry);
     cache_used_ += sz;
-    if (id < last_step_.size() && last_step_[static_cast<std::size_t>(id)] != 0)
-        expiry_.emplace(last_step_[static_cast<std::size_t>(id)], id);
 }
 
 Result<std::shared_ptr<const Bytes>> ArchiveReader::block(std::uint64_t id, std::stop_token stop) {
     if (auto it = cache_.find(id); it != cache_.end()) {
-        lru_.splice(lru_.begin(), lru_, it->second.second);
-        return it->second.first;
+        HeldBlock& held = it->second;
+        if (held.recent != lru_.begin()) {
+            lru_.splice(lru_.begin(), lru_, held.recent);
+            const std::uint64_t before = std::exchange(held.used, ++use_clock_);
+            if (!last_step_.empty()) {
+                auto entry = expiry_.extract({last_step_[static_cast<std::size_t>(id)], before, id});
+                entry.value().used = held.used;
+                expiry_.insert(std::move(entry));
+            }
+        }
+        return held.data;
     }
     std::shared_ptr<const Bytes> data;
     std::optional<Error> ahead_err;
@@ -1203,14 +1221,14 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
 }
 
 void ArchiveReader::plan_streams(std::span<const std::uint64_t> streams) {
-    last_step_.assign(index_.blocks.size(), 0);
+    last_step_.clear();
     expiry_.clear();
     cur_step_ = 0;
-    active_chunk_block_.reset();
     bulk_streams_.clear();
     on_demand_.assign(index_.blocks.size(), false);
     if (streams.empty() || index_.blocks.empty())
         return;
+    last_step_.assign(index_.blocks.size(), 0);
     // Per stream: the highest 1-based step index that reads it.
     std::vector<std::size_t> s_last(index_.streams.size(), 0);
     for (std::size_t step = 0; step < streams.size(); ++step) {
@@ -1276,8 +1294,7 @@ void ArchiveReader::plan_streams(std::span<const std::uint64_t> streams) {
         }
     }
     for (const auto& [id, held] : cache_)
-        if (last_step_[static_cast<std::size_t>(id)] != 0)
-            expiry_.emplace(last_step_[static_cast<std::size_t>(id)], id);
+        expiry_.insert({last_step_[static_cast<std::size_t>(id)], held.used, id});
 }
 
 // A derived stream reconstructed ahead of use, or null. The blocks it was made
@@ -1319,28 +1336,13 @@ Status ArchiveReader::read_stream(std::uint64_t id, const ByteSink& sink, const 
         PACKER_TRY_ASSIGN(const Bytes data, stream_bytes(id, stop));
         return sink(data);
     }
-    for (std::size_t ri = 0; ri < s.chunks.size(); ++ri) {
-        const auto& r = s.chunks[ri];
+    for (const auto& r : s.chunks) {
         for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
             if (stop.stop_requested())
                 return make_error(ErrorCode::cancelled, "cancelled");
             const ChunkDesc& ch = index_.chunks[static_cast<std::size_t>(c)];
-            // If another chunk of this stream still reads an earlier block,
-            // keep that block protected; otherwise only `ch.block` is active.
-            active_chunk_block_ = ch.block;
+            ++chunk_lookups_;
             PACKER_TRY_ASSIGN(const auto blk, block(ch.block, stop));
-            // Check whether `ch.block` is read again later in this same stream.
-            bool needed_again = false;
-            for (std::size_t rj = ri; rj < s.chunks.size() && !needed_again; ++rj) {
-                const std::uint64_t start = rj == ri ? c + 1 : s.chunks[rj].first;
-                for (std::uint64_t cj = start; cj < s.chunks[rj].first + s.chunks[rj].count; ++cj)
-                    if (index_.chunks[static_cast<std::size_t>(cj)].block == ch.block) {
-                        needed_again = true;
-                        break;
-                    }
-            }
-            if (!needed_again)
-                active_chunk_block_.reset();
             const ByteSpan slice = ByteSpan(*blk).subspan(static_cast<std::size_t>(ch.offset),
                                                           static_cast<std::size_t>(ch.length));
             if (Blake3::hash(slice) != ch.digest)
@@ -1349,7 +1351,6 @@ Status ArchiveReader::read_stream(std::uint64_t id, const ByteSink& sink, const 
             PACKER_TRY_STATUS(sink(slice));
         }
     }
-    active_chunk_block_.reset();
     return {};
 }
 
