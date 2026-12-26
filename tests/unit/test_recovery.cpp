@@ -234,6 +234,18 @@ TEST(Recovery, OneSectorMoreFailsAndWritesNothing) {
     EXPECT_EQ(r.report->unrepairable, std::to_string(l.parity + 1) + " sectors are damaged, and " +
                                           std::to_string(l.parity) + " can be repaired");
     EXPECT_TRUE(r.bytes.empty());
+    // Lost parity counts as well: here the data alone would be within the budget.
+    bad = whole;
+    for (std::uint64_t i = 1; i < l.parity; ++i)
+        damage_sector(bad, 3 * i, g);
+    const std::uint64_t parity = l.segments[0].parity_offset() / kSector;
+    damage_sector(bad, parity, g);
+    EXPECT_EQ(repair(t, bad).bytes, whole);
+    damage_sector(bad, parity + 1, g);
+    const auto r2 = repair(t, bad);
+    ASSERT_TRUE(r2.report);
+    EXPECT_FALSE(r2.report->unrepairable.empty());
+    EXPECT_TRUE(r2.bytes.empty());
     // Nor is a temporary file left behind.
     for (const auto& e : stdfs::directory_iterator(t.path()))
         EXPECT_EQ(e.path().string().find(fs::kTempMarker), std::string::npos) << e.path();

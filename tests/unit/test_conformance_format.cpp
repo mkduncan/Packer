@@ -447,9 +447,9 @@ TEST(ConformanceFormat, HeaderReservedAndFormatMajorValidation) {
     ASSERT_FALSE(r3);
     EXPECT_EQ(r3.error().code, ErrorCode::unsupported);
 
-    // min_reader_minor == 2 (offset 34..35) -> unsupported.
+    // min_reader_minor (offset 34..35) above this reader's version -> unsupported.
     Bytes mr = good;
-    mr[34] = 2;
+    mr[34] = kFormatMinor + 1;
     auto r4 = decode_header(recompute(mr));
     ASSERT_FALSE(r4);
     EXPECT_EQ(r4.error().code, ErrorCode::unsupported);
