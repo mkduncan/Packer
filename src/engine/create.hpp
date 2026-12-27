@@ -36,6 +36,9 @@ struct CreateOptions {
     std::optional<archive::EncryptOptions> encryption;
     UnreadablePolicy unreadable = UnreadablePolicy::skip;
     unsigned threads = 0; // 0 = profile setting, then all logical processors
+    // Recovery record (format 1.2) with parity for this many percent of the
+    // archive's sectors, 1 to 50; 0 = none.
+    unsigned recovery_percent = 0;
 };
 
 struct ItemIssue {
@@ -52,6 +55,7 @@ struct CreateReport {
     std::uint64_t reencoded_files = 0; // stored as re-encodings (fidelity "content", D-0069)
     std::uint64_t archive_bytes = 0;
     std::uint64_t encryption_overhead_bytes = 0; // key record and authentication tags, part of archive_bytes
+    std::uint64_t recovery_bytes = 0;            // recovery record, part of archive_bytes
     std::uint64_t blocks = 0;
     std::uint64_t stored_blocks = 0; // incompressible blocks kept raw
     double seconds = 0;

@@ -107,6 +107,10 @@ public:
     // Flushes written data in [from, to) to disk and hints the OS page cache
     // that completed sequential write ranges no longer need to stay resident.
     Status flush_written(std::uint64_t from, std::uint64_t to);
+    // For data that is read again soon. On Linux it waits until everything before
+    // `from` is on disk, only starts to write [from, to), and leaves all of it in
+    // the page cache; elsewhere it is flush_written().
+    Status flush_before(std::uint64_t from, std::uint64_t to);
     // Flushes and closes the temporary file without committing or deleting it,
     // so another reader (e.g. post-write verification) can open `temp_path()`
     // before `commit()` moves it into place.

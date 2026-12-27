@@ -1,5 +1,6 @@
 #include "engine/verify.hpp"
 
+#include "archive/recovery.hpp"
 #include "core/unicode.hpp"
 #include "engine/content_map.hpp"
 #include "registry/registry.hpp"
@@ -29,6 +30,36 @@ std::string entry_display_path(const archive::Index& x, std::uint64_t i) {
     return s;
 }
 
+namespace {
+
+// What is wrong with the recovery record, compared with its own checksums;
+// empty when nothing is. The rest of the archive is not read for it.
+Result<std::string> check_recovery_record(const std::filesystem::path& path, std::uint64_t archive_size,
+                                          unsigned threads, Progress& pr, const std::stop_token& stop) {
+    using namespace archive;
+    const RecoveryStep step = [&](std::uint64_t) -> Status {
+        pr.pause_point(stop);
+        if (stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
+        return {};
+    };
+    PACKER_TRY_ASSIGN(const fs::InputFile file, fs::InputFile::open(path));
+    PACKER_TRY_ASSIGN(const std::optional<RecoveryRecord> record,
+                      find_recovery_record(file, archive_size, step));
+    if (!record)
+        return std::string("the recovery record is damaged beyond use; the archive cannot be repaired");
+    std::uint64_t damaged = 0;
+    for (std::size_t g = 0; g < record->layout.segments.size(); ++g) {
+        PACKER_TRY_ASSIGN(const SegmentState s, examine_segment(file, *record, g, false, threads, step));
+        damaged += s.lost() + s.lost_controls;
+    }
+    if (damaged == 0)
+        return std::string();
+    return std::format("{} sectors of the recovery record are damaged; 'repair' writes a whole one", damaged);
+}
+
+} // namespace
+
 Result<VerifyReport> verify_archive(const std::filesystem::path& path, const VerifyOptions& o, Progress& pr,
                                     std::stop_token stop) {
     using namespace archive;
@@ -38,6 +69,11 @@ Result<VerifyReport> verify_archive(const std::filesystem::path& path, const Ver
     rep.index_warning = r.index_warning();
     if (auto copy = r.check_index_copy(); !copy)
         rep.index_warning = copy.error().message;
+    const unsigned threads = o.threads ? o.threads : std::max(1u, std::thread::hardware_concurrency());
+    if (r.header().optional_features & optional_feature::recovery_record) {
+        PACKER_TRY_ASSIGN(rep.recovery_warning,
+                          check_recovery_record(path, r.archive_size(), threads, pr, stop));
+    }
     const Index& x = r.index();
     rep.missing_methods = r.missing_methods();
     if (!rep.missing_methods.empty()) {
@@ -132,10 +168,8 @@ Result<VerifyReport> verify_archive(const std::filesystem::path& path, const Ver
             streams.push_back(a.stream);
     }
     r.plan_streams(streams);
-    if (const unsigned threads = o.threads ? o.threads : std::max(1u, std::thread::hardware_concurrency());
-        threads > 1) {
+    if (threads > 1)
         r.decode_ahead(r.read_order(streams), threads, o.decode_ahead_bytes, stop);
-    }
     auto check_stream = [&](std::uint64_t entry, std::uint64_t stream, std::uint64_t size,
                             const Digest256& digest, const std::string& what) -> Status {
         Blake3 h;

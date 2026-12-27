@@ -1,6 +1,7 @@
 #include "engine/inspect.hpp"
 
 #include "archive/pipeline.hpp"
+#include "archive/recovery.hpp"
 #include "core/unicode.hpp"
 #include "engine/report_json.hpp"
 #include "engine/verify.hpp"
@@ -10,6 +11,7 @@
 #include <format>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <set>
 
 namespace packer::engine {
@@ -65,6 +67,16 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
     s.writer = unicode::to_display_utf8(x.writer);
     s.archive_size = r.archive_size();
     s.encryption_overhead_bytes = r.encryption_overhead();
+    if (r.header().optional_features & optional_feature::recovery_record)
+        if (const auto file = fs::InputFile::open(r.path()))
+            if (const auto record = find_recovery_record(*file, s.archive_size, [](std::uint64_t) {
+                                        return Status{};
+                                    }).value_or(std::nullopt)) {
+                const RecoveryLayout& l = record->layout;
+                s.recovery_bytes = l.archive_size - kTrailerSize - l.record_offset;
+                s.recovery_data_sectors = l.record_offset / kSectorSize;
+                s.recovery_parity_sectors = l.parity;
+            }
     s.index_warning = r.index_warning();
     s.entries = x.entries.size();
     for (const auto& e : x.entries) {
@@ -222,6 +234,8 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
         s.optional_features.push_back("deterministic");
     if (of & optional_feature::statistics)
         s.optional_features.push_back("statistics");
+    if (of & optional_feature::recovery_record)
+        s.optional_features.push_back("recovery_record");
     return s;
 }
 
@@ -233,6 +247,10 @@ std::string summary_to_json(const ArchiveSummary& s) {
     j["writer"] = s.writer;
     j["archive_size"] = s.archive_size;
     j["encryption_overhead_bytes"] = s.encryption_overhead_bytes;
+    if (s.recovery_bytes)
+        j["recovery_record"] = {{"bytes", s.recovery_bytes},
+                                {"data_sectors", s.recovery_data_sectors},
+                                {"repairable_sectors", s.recovery_parity_sectors}};
     j["entries"] = {{"total", s.entries},     {"files", s.files},         {"directories", s.directories},
                     {"symlinks", s.symlinks}, {"hardlinks", s.hardlinks}, {"special", s.specials}};
     j["content_bytes"] = s.content_bytes;
@@ -292,6 +310,10 @@ std::string summary_to_text(const ArchiveSummary& s) {
         t += std::format(
             "Encryption:      XChaCha20-Poly1305, key from Argon2id; {} bytes of key record and tags\n",
             s.encryption_overhead_bytes);
+    if (s.recovery_bytes)
+        t += std::format(
+            "Recovery:        repairs up to {} damaged sectors of 4096 bytes among {}; {} bytes\n",
+            s.recovery_parity_sectors, s.recovery_data_sectors + s.recovery_parity_sectors, s.recovery_bytes);
     t += std::format(
         "Entries:         {} ({} files, {} directories, {} symlinks, {} hard links, {} special)\n", s.entries,
         s.files, s.directories, s.symlinks, s.hardlinks, s.specials);

@@ -82,6 +82,45 @@ TEST(GuiModel, AddInputsDeduplicatesAndSuggestsOutput) {
     m.wait_idle();
 }
 
+TEST(GuiModel, ADamagedArchiveWithARecoveryRecordIsRepaired) {
+    TempDir t;
+    make_tree(t / "data");
+    {
+        Model m(t / "cfg");
+        m.add_inputs({t / "data"});
+        m.output = t / "a.pkra";
+        m.recovery_percent = 5;
+        ASSERT_TRUE(m.start_create(false));
+        m.wait_idle();
+        const std::string whole = get(t / "a.pkra");
+        ASSERT_GT(whole.size(), 16384u);
+
+        // The header is gone: the archive cannot even be opened.
+        std::string bad = whole;
+        std::fill_n(bad.begin(), 64, '\0');
+        put(t / "bad.pkra", bad);
+        ASSERT_TRUE(m.start_repair(t / "bad.pkra"));
+        m.wait_idle();
+        EXPECT_EQ(m.history().back().kind, JobKind::repair);
+        EXPECT_EQ(m.history().back().state, JobState::done);
+        EXPECT_EQ(get(t / "bad.repaired.pkra"), whole);
+        EXPECT_TRUE(has_message(m, "bad.repaired.pkra", Level::info));
+
+        // Not onto an earlier copy, and nothing without a record.
+        ASSERT_TRUE(m.start_repair(t / "bad.pkra"));
+        m.wait_idle();
+        EXPECT_EQ(m.history().back().state, JobState::failed);
+        put(t / "no-record.pkra", whole.substr(0, 4096));
+        ASSERT_TRUE(m.start_repair(t / "no-record.pkra"));
+        m.wait_idle();
+        EXPECT_EQ(m.history().back().state, JobState::failed);
+        EXPECT_FALSE(stdfs::exists(t / "no-record.repaired.pkra"));
+    }
+    const Model again(t / "cfg");
+    ASSERT_EQ(again.history().size(), 4u);
+    EXPECT_EQ(again.history()[1].kind, JobKind::repair);
+}
+
 TEST(GuiModel, TotalsAreComputedInTheBackgroundAndGroupedByType) {
     TempDir t;
     make_tree(t / "data");

@@ -4703,3 +4703,115 @@ decision gets a new entry that supersedes the old one.
   holds their sizes and not the blocks they lie in:
   `Archive.SmallTransformInputsLetTheirBlocksGo`,
   `full.Cli.MemoryCapSmallPartsLetTheirBlocksGo`.
+
+<a id="d-0095"></a>
+## D-0095 Rebuild documents on all threads within fixed memory (0.5.0)
+
+- **Context:** With `D-0094` the pictures inside PDF and old Office files are
+  repacked. Extracting `docs-office` then took 0.44 s at Balanced and 0.52 s at
+  Maximum instead of 0.04 and 0.15 s, with peaks of 79 and 104 MiB instead of 42
+  and 61 (run `51873430629`). Pictures were rebuilt one after another, the DEFLATE
+  streams of the largest document on one thread, and glibc kept freed buffers for
+  each thread.
+- **Decision:** four rules. The first replaces rule 5 of `D-0094`, the second its
+  "one after another" in rule 2.
+  1. Pictures inside documents are rebuilt side by side while their coefficients
+     (130 bytes for each block of 8 by 8 samples) fit into 24 MiB together. Memory
+     is given out in the order asked for. A picture that needs more is rebuilt
+     alone, and so is a `jpeg-jxl` one, whose size is not known in advance.
+     Threads without a document of their own take the largest pictures left.
+  2. The streams of a file rebuilt from many times its size are compressed on all
+     threads. The next block is decoded when nothing uses any block but the last,
+     so two are in memory at most.
+  3. zlib gets data that crosses blocks in pieces of whole 32 KiB. After a piece
+     that ends less than 262 bytes before a multiple of the window size, zlib moves
+     its window earlier and loses a match over the largest distance.
+  4. `packer extract` calls `mallopt(M_MMAP_THRESHOLD, 128 KiB)` when the archive
+     holds such documents. The setting stays for the process, so the desktop
+     program does not make the call.
+- **Measured** (run `52007824584` against `0.4.0`, 4 threads, 5 rounds): extraction
+  of `docs-office` takes 0.41 instead of 0.56 s at Balanced and 0.46 instead of
+  0.65 s at Maximum, 1.38 and 1.40 times as fast. **The target was 2 times.** The
+  peaks are 55 and 78 MiB instead of 81 and 104, within the target of 1.5 times
+  those of `0.3.0`. The other corpora stay within the 3% allowed: `mixed` at
+  Balanced took 0.222 instead of 0.205 s in this run, but 0.214 instead of 0.215 s
+  in run `52038556493` with 25 rounds. The change was accepted with the one missed
+  threshold.
+- **Measured on the release's code** (run `52053663638`, another processor): 0.43
+  instead of 0.55 s and 0.49 instead of 0.64 s, 1.28 and 1.30 times as fast, with
+  peaks of 55 and 77 MiB instead of 81 and 106. Every corpus is in
+  [release-0.5.0-against-0.4.0.md](reports/release-0.5.0-against-0.4.0.md).
+- **Why not faster:** the work takes 0.88 instead of 0.68 s of processor time at
+  Balanced and 1.26 instead of 0.98 s at Maximum. Half the time of `0.4.0` would
+  need 3.1 and 3.9 busy processors out of four from start to end; the run had 2.2
+  and 2.7.
+- **Rejected:** the same allocator setting for every extraction: it costs page
+  faults, and other archives have no such peak. One arena for all threads: it left
+  up to 77 and 102 MiB in an experiment on WSL, against 64 and 88 with the
+  threshold. Three blocks in memory instead of two: a simulation with the streams
+  of the largest document gave 10 ms.
+- **Compatibility:** archives, the format and the output do not change.
+- **Verification:** `DeflateRebuild.InputInPiecesGivesTheSameStreams`,
+  `DeflateRebuild.InverseHoldsTwoBlocksAtMost`,
+  `Decomposition.PicturesOfADocumentAreRebuiltTogether`,
+  `Decomposition.PicturesOfABulkyDocumentLeaveNoBlock`,
+  `SystemInfo.LargeBuffersAreReturned`.
+
+<a id="d-0096"></a>
+## D-0096 A recovery record from which a damaged archive is repaired (format 1.2) (0.5.0)
+
+- **Problem:** `salvage` rescues the files that damage has not touched. A backup
+  medium that loses a few sectors still costs every file in those blocks. With
+  parity the lost sectors themselves can be computed.
+- **Decision:** `create --recovery <n>%` writes parity between the last index
+  record and the trailer, and `repair` writes the archive as it was created.
+  1. The unit of damage is a sector of 4096 bytes. Damaged sectors are found by
+     their checksums, so the code only has to rebuild sectors whose places are
+     known, and one parity sector repairs one lost sector, whichever it is.
+  2. The code is a Reed-Solomon code over GF(2^64), computed with an additive FFT
+     in `O(n log m)`. A field this large gives every sector of an archive of any
+     size a place of its own, and its products are one instruction on x86-64
+     (PCLMULQDQ, or VPCLMULQDQ for two at a time) and ARM (PMULL). Processors
+     without them use tables.
+  3. Parity above 16,384 sectors (64 MiB) is divided among segments of equal size,
+     which bounds the memory to two buffers of 64 MiB and 256 KiB for each thread.
+     A larger segment would spread the budget over more data: with 16,384 the
+     number of random hits in one segment varies by 0.8% of its share (one standard
+     deviation).
+  4. The checksums are kept in control sectors at both ends of a segment's parity,
+     with twice as many control sectors of parity for them. Each repeats the
+     layout and the trailer, so any one of them is enough to begin. A third of them
+     must be left for a repair, however little else is damaged. A run of damage
+     within the budget reaches only one of the two ends, which is half of them.
+  5. The record covers the stored bytes, the header included. It needs no
+     password and does not know what the archive holds.
+  6. The finished archive is read once more for the record. Without a record
+     the writer waits every 64 MiB until all of it is written, and then has Linux
+     drop these pages. With one it leaves them in the page cache and waits only for
+     what came before the last 64 MiB, so that the disk works while the parity is
+     computed. Up to 128 MiB are then not written yet; Linux can drop the others at
+     any time. Before the archive gets its name all of it is flushed, as before.
+- **Compatibility:** the record is announced by an optional feature bit, and
+  readers since 0.2.0 accept bytes between the index and the trailer. An archive
+  with a record is format 1.2 with `min_reader` 1.1, one without is written as
+  before. CI has the released 0.2.5 and 0.4.0 verify and extract one.
+- **Rejected:** cutting every archive into 512 slices, as an earlier attempt did:
+  3% parity repaired 16 places, however large the archive was. Codes over GF(2^8)
+  or GF(2^16) with interleaving: they need less arithmetic, but the budget then
+  holds for each of many small groups, and random damage exceeds the share of one
+  of them long before 3% are lost. Repairing the file in place: a crash or a
+  second fault in the middle would leave less than there was.
+- **Cost accepted:** 0.6% for checksums besides the parity, one more pass over the
+  finished archive during creation, and memory that `resources.max_memory_mib`
+  does not limit (L-039). Inserted or removed bytes are not repaired.
+- **Measured** (run `52046291437`, an archive of 1 GiB with 3%, Linux runner):
+  creation takes 8.29 instead of 7.83 s, 0.944 times the speed without a record,
+  where 0.9 was the least allowed. The archive grows by 3.62%, and 7,865 sectors
+  can be repaired. 100 random patterns of damage up to that number, also in the
+  record itself, were all repaired to identical bytes, in 6.7 s each (median); one
+  sector more was refused. A first version reached 0.707 (run `52018583616`): it
+  read the archive back from the disk and multiplied one word at a time.
+- **Verification:** `ErasureCode.*`, `Recovery.*`,
+  `GuiModel.ADamagedArchiveWithARecoveryRecordIsRepaired`,
+  `full.RoundTrip.CliContract`, `fast.Compat.ReferenceArchivesRestoreBitExactly`,
+  fuzz targets `recovery` and `repair`, and the CI job `linux-recovery`.

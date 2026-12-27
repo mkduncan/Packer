@@ -13,13 +13,16 @@
   later build must restore it bit-exactly
   (fast.Compat.ReferenceArchivesRestoreBitExactly). Security descriptors and
   owners are not captured, so the archives hold no account identifiers.
+  -Recovery writes archives with a recovery record instead (format 1.2); the
+  test also damages and repairs those.
 
 .EXAMPLE
   scripts\msvc-env.cmd pwsh -NoProfile -File scripts/make-reference-archives.ps1 -BuildDir build/win-release -Name format-1.0
 #>
 param(
     [string]$BuildDir = "build/win-release",
-    [Parameter(Mandatory = $true)][string]$Name
+    [Parameter(Mandatory = $true)][string]$Name,
+    [switch]$Recovery
 )
 $ErrorActionPreference = "Stop"
 
@@ -53,8 +56,10 @@ function Invoke-Checked([string]$exe, [string[]]$arguments, [string]$stdinText =
 }
 
 # Seed archives: one per method and structure variant.
-Invoke-Checked $seedgen @("$tmp/seeds")
-Get-ChildItem "$tmp/seeds/archive" -Filter *.pkra | ForEach-Object { Copy-Item $_.FullName $out }
+if (-not $Recovery) {
+    Invoke-Checked $seedgen @("$tmp/seeds")
+    Get-ChildItem "$tmp/seeds/archive" -Filter *.pkra | ForEach-Object { Copy-Item $_.FullName $out }
+}
 
 # A small tree with text, a table, numeric samples, duplicates, JPEGs, an
 # empty file, a deep path, and a non-ASCII name; every byte is generated.
@@ -90,17 +95,29 @@ Write-Text "deep/a/b/c/d/leaf.txt" "leaf`n"
 Write-Text "names/$([char]0x00FC)n$([char]0x00EF)c$([char]0x00F6)d$([char]0x00E9) $([char]0x2713).txt" "non-ASCII name`n"
 
 $profiles = @("Quick", "Balanced", "Maximum", "Extreme", "Archive Preservation", "Fast Extraction", "Custom")
+if ($Recovery) {
+    $profiles = @()
+    # The smallest record, the largest share, a usual one, and one in an encrypted archive.
+    $common = @("--no-security", "--quiet", "--recovery")
+    $sealed = @("--encrypt", "--password-stdin")
+    Invoke-Checked $packer (@("create", (Join-Path $out "recovery-1-percent.pkra"), (Join-Path $tree "deep"), "--deterministic") + $common + "1%")
+    Invoke-Checked $packer (@("create", (Join-Path $out "recovery-10-percent.pkra"), $tree, "--deterministic") + $common + "10%")
+    Invoke-Checked $packer (@("create", (Join-Path $out "recovery-50-percent.pkra"), $tree, "--deterministic") + $common + "50%")
+    Invoke-Checked $packer (@("create", (Join-Path $out "encrypted-recovery.pkra"), $tree) + $sealed + $common + "10%") "fuzz`n"
+}
 foreach ($p in $profiles) {
     $file = "profile-" + $p.ToLowerInvariant().Replace(" ", "-") + ".pkra"
     Invoke-Checked $packer @("create", (Join-Path $out $file), $tree, "--profile", $p, "--deterministic", "--no-security", "--quiet") -AllowWarnings:($p -eq "Extreme")
 }
 
 # Multi-segment encrypted archive (> 1 MiB stored payload -> 2 XChaCha20-Poly1305 AEAD segments).
-$multi = Join-Path $tmp "multi.bin"
-$multiBytes = [byte[]]::new(1048576 + 4096)
-[System.Random]::new(24681357).NextBytes($multiBytes)
-[System.IO.File]::WriteAllBytes($multi, $multiBytes)
-Invoke-Checked $packer @("create", (Join-Path $out "encrypted-multisegment.pkra"), $multi, "--profile", "Quick", "--codec", "store", "--encrypt", "--password-stdin", "--no-security", "--quiet") "fuzz`n"
+if (-not $Recovery) {
+    $multi = Join-Path $tmp "multi.bin"
+    $multiBytes = [byte[]]::new(1048576 + 4096)
+    [System.Random]::new(24681357).NextBytes($multiBytes)
+    [System.IO.File]::WriteAllBytes($multi, $multiBytes)
+    Invoke-Checked $packer @("create", (Join-Path $out "encrypted-multisegment.pkra"), $multi, "--profile", "Quick", "--codec", "store", "--encrypt", "--password-stdin", "--no-security", "--quiet") "fuzz`n"
+}
 
 # Manifest: each archive's digest and file count, then every restored file.
 $lines = [System.Collections.Generic.List[string]]::new()

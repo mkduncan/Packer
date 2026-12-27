@@ -7,6 +7,7 @@
 #include "archive/crypto.hpp"
 #include "archive/format.hpp"
 #include "archive/pipeline.hpp"
+#include "archive/recovery.hpp"
 #include "core/error.hpp"
 #include "filesystem/file.hpp"
 
@@ -38,6 +39,11 @@ struct WriterOptions {
     // Periodically flushes written blocks to persistent storage every N bytes
     // so multi-GiB writes do not accumulate unflushed OS cache pages (0 = only in finish()).
     std::uint64_t flush_interval_bytes = 64ull << 20;
+    // Parity sectors of the recovery record in percent of the archive's sectors;
+    // 0 writes none. finish() computes them from the written file.
+    unsigned recovery_percent = 0;
+    unsigned recovery_threads = 1;
+    RecoveryStep recovery_step = [](std::uint64_t) { return Status{}; };
 };
 
 class ArchiveWriter {
@@ -62,6 +68,8 @@ public:
     // After finish(): the key record and authentication tags of an encrypted
     // archive, included in its size; 0 otherwise.
     [[nodiscard]] std::uint64_t encryption_overhead() const noexcept { return encryption_overhead_; }
+    // After finish(): the bytes of the recovery record and of the zeros before it.
+    [[nodiscard]] std::uint64_t recovery_bytes() const noexcept { return recovery_bytes_; }
 
     // Validates the index, writes index records and trailer, syncs, and
     // atomically moves the archive into place. Returns the archive size.
@@ -83,6 +91,7 @@ private:
     WriterOptions options_;
     std::optional<ArchiveKeys> keys_;
     std::uint64_t encryption_overhead_ = 0;
+    std::uint64_t recovery_bytes_ = 0;
     std::uint64_t flushed_pos_ = 0;
     std::uint64_t flush_count_ = 0;
 };

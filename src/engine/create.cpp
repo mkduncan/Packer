@@ -1969,6 +1969,7 @@ void populate_create_report(CreateReport& rep, std::uint64_t archive_size, const
                             const DedupSettings& dedup, std::uint64_t budget) {
     rep.archive_bytes = archive_size;
     rep.encryption_overhead_bytes = w.encryption_overhead();
+    rep.recovery_bytes = w.recovery_bytes();
     rep.blocks = b.blocks;
     rep.stored_blocks = b.stored_blocks;
     for (const auto& [m, n] : b.methods)
@@ -2132,6 +2133,18 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     if (o.deterministic)
         apply_deterministic_stripping(scan, o, rep, wo);
     wo.encryption = o.encryption;
+    if (o.recovery_percent != 0 &&
+        (o.recovery_percent < kMinRecoveryPercent || o.recovery_percent > kMaxRecoveryPercent))
+        return make_error(ErrorCode::invalid_argument, std::format("a recovery record takes {} to {} percent",
+                                                                   kMinRecoveryPercent, kMaxRecoveryPercent));
+    wo.recovery_percent = o.recovery_percent;
+    wo.recovery_threads = effective_threads(o.profile, o.threads);
+    wo.recovery_step = [&pr, &stop](std::uint64_t) -> Status {
+        pr.pause_point(stop);
+        if (stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
+        return {};
+    };
     // Temporary files a killed earlier run left for this archive (crash recovery).
     rep.leftovers = fs::remove_leftover_temporaries(o.output.has_parent_path() ? o.output.parent_path() : ".",
                                                     {o.output.filename()});
@@ -2294,8 +2307,8 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
             pr.add_stage_time("verify", verify_seconds);
             if (!vr)
                 return std::unexpected(vr.error());
-            if (!vr->ok()) {
-                std::string why;
+            if (!vr->ok() || !vr->recovery_warning.empty()) {
+                std::string why = vr->recovery_warning.empty() ? "" : "\n  " + vr->recovery_warning;
                 for (const auto& p : vr->problems)
                     why += "\n  " + p.path + ": " + p.message;
                 return make_error(ErrorCode::verification_failed,

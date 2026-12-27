@@ -2256,6 +2256,7 @@ TEST(Engine, DerivedAndBlockPrefetchShareBlocksWithoutDoubleDecodeOrHang) {
         ASSERT_TRUE(r) << r.error().message;
         const auto order = r->read_order(file_streams);
         r->plan_streams(file_streams);
+        EXPECT_FALSE(r->plans_large_buffers());
         r->decode_ahead(order, 4, 64u << 20);
         r->prefetch_derived(derived_streams, 4, 64u << 20);
         for (std::size_t k = 0; k < file_streams.size(); ++k) {

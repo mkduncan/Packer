@@ -37,7 +37,7 @@ On Windows, run bare `cmake`/`ctest` commands from a Visual Studio developer env
 | Built-in self-test | `build/win-release/src/packer.exe selftest` |
 | Cross-compiler determinism (Clang vs MSVC) | `pwsh scripts/cross-config.ps1 -BuildA build/win-release -BuildB build/win-msvc-release -Inputs tests/data,docs,src` |
 | AddressSanitizer / UBSan | `pwsh scripts/build.ps1 -Preset win-asan -Tier full` / `win-clangcl-ubsan` |
-| Fuzzing (10 libFuzzer + ASan targets; `-DeterministicReplay` for fixed corpus) | `pwsh scripts/fuzz.ps1 -SecondsPerTarget 300` |
+| Fuzzing (12 libFuzzer + ASan targets; `-DeterministicReplay` for fixed corpus) | `pwsh scripts/fuzz.ps1 -SecondsPerTarget 300` |
 | Clean-checkout verification | `pwsh scripts/clean-checkout-verify.ps1 -Preset win-release` |
 | Workspace cleanup | `python scripts/cleanup.py --dry-run` |
 

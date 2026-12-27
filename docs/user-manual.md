@@ -13,7 +13,7 @@ within your time and memory limits. Every archive it writes is read back and
 checked before it is kept, and every file it extracts is checked against the
 digest stored for it.
 
-This manual covers Packer version 0.4.0 (MIT License).
+This manual covers Packer version 0.5.0 (MIT License).
 
 ## Contents
 
@@ -49,8 +49,8 @@ Published release binaries are currently unsigned (no Authenticode or
 notarization certificate is configured; see `docs/release.md` and
 `SECURITY.md`). Check the download against the published checksum before use,
 for example in PowerShell:
-`Get-FileHash packer-0.4.0-windows-x64.zip -Algorithm SHA256`
-(or `sha256sum packer-0.4.0-linux-x64.tar.gz` / `sha256sum -c SHA256SUMS.txt` on
+`Get-FileHash packer-0.5.0-windows-x64.zip -Algorithm SHA256`
+(or `sha256sum packer-0.5.0-linux-x64.tar.gz` / `sha256sum -c SHA256SUMS.txt` on
 Linux, `shasum -a 256 -c --ignore-missing SHA256SUMS.txt` on macOS), and compare
 it with the `.sha256` file or `SHA256SUMS.txt` published next to the release
 archive. macOS refuses to start a program that was downloaded with a browser and
@@ -127,7 +127,7 @@ layout is saved when you close the window.
 | Panel | Use it to |
 |---|---|
 | Dashboard | see the current job, recent results, shortcuts, and quick profile estimate |
-| Create archive | choose inputs, output, and profile; start the job |
+| Create archive | choose inputs, output, and profile, and optionally a password and a recovery record; start the job |
 | Archive | browse an opened archive (mouse or keyboard): entries, metadata, methods, blocks, shared content; extract all or a selection; verify |
 | Profiles | use, save, duplicate, rename, delete, import, export, and compare profiles |
 | Algorithms | choose codecs and their parameters for the working profile |
@@ -148,7 +148,9 @@ asks for the password again).
 
 Keyboard shortcuts (also in the File menu): `Ctrl+O` opens an archive, `F6`
 creates an archive when the Create panel is ready, and `F7` extracts all
-entries from the opened archive when a destination is set.
+entries from the opened archive when a destination is set. File > Repair
+archive... writes a whole copy of a damaged archive that was created with a
+recovery record, `<name>.repaired.pkra` beside it.
 
 Help > Self-test runs the same known-answer checks as `packer selftest`;
 Help > About shows the version, the build, and the license notices.
@@ -179,6 +181,9 @@ Common tasks:
 | See what is inside | `packer list photos.pkra` |
 | Structure and methods | `packer inspect photos.pkra` |
 | Check an archive | `packer verify photos.pkra` |
+| Archive that can be repaired later | `packer create photos.pkra D:\Photos --recovery 3%` |
+| Repair a damaged archive | `packer repair photos.pkra` (writes `photos.repaired.pkra`; needs a recovery record) |
+| Rescue what is left without a record | `packer salvage photos.pkra --output D:\Rescued` |
 | Extract everything | `packer extract photos.pkra --output D:\Restore` |
 | Extract some entries | `packer extract photos.pkra Photos/2024 --output D:\Restore` |
 | Continue an interrupted extraction | `packer extract photos.pkra --output D:\Restore --existing resume` |
@@ -283,8 +288,9 @@ to a long job.
 |---|---|
 | "primary index unusable ...; using the secondary copy" | the archive's index was damaged and its copy was used; extract or re-create the archive soon |
 | "the index copy differs from the index" | one of the archive's two index copies is damaged (reported by `verify`); the archive still restores; make a new copy |
+| "the recovery record is damaged" | the archive itself is whole (reported by `verify`), but less damage can be repaired later; `repair` writes a copy with a whole record |
 | Exit 3 | a file could not be read or written, or the archive is damaged or not a Packer archive; the message names the file |
-| Exit 4 | content does not match its digest: the archive is damaged; files that do match are still extracted with `--continue-on-error` |
+| Exit 4 | content does not match its digest: the archive is damaged; files that do match are still extracted with `--continue-on-error`. If it was created with `--recovery`, `packer repair` can restore the archive |
 | Exit 5 | cancelled, out of memory, or a limit was reached; raise the limit or use a lighter profile |
 | A `*.packer-tmp` file is left | a Packer process was killed; the next `create` of that archive or `extract` into that folder removes it |
 | "... is not available in this build" | the archive was made by a build with more codecs (extended or experimental distribution); open it with such a build |

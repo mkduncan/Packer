@@ -7,6 +7,7 @@
 #include "core/system_info.hpp"
 #include "core/unicode.hpp"
 #include "engine/policy.hpp"
+#include "engine/repair.hpp"
 #include "engine/report_json.hpp"
 #include "filesystem/file.hpp"
 #include "filesystem/scan.hpp"
@@ -135,6 +136,8 @@ const char* job_kind_name(JobKind k) noexcept {
         return "self-test";
     case JobKind::bench:
         return "benchmark";
+    case JobKind::repair:
+        return "repair";
     }
     return "?";
 }
@@ -965,6 +968,7 @@ bool Model::start_create(bool overwrite_confirmed) {
     o.profile = *job_profile();
     o.overwrite = ready.output_exists && overwrite_confirmed;
     o.deterministic = deterministic;
+    o.recovery_percent = recovery_percent;
     std::shared_ptr<const archive::SecretBytes> pw;
     if (encrypt) {
         auto copy = archive::SecretBytes::copy(password.view());
@@ -1668,6 +1672,8 @@ bool Model::start_verify(bool structure_only) {
                 out.apply = [r = std::move(*r), summary = out.summary, path](Model& m) {
                     if (!r.index_warning.empty())
                         m.message(Level::warning, r.index_warning);
+                    if (!r.recovery_warning.empty())
+                        m.message(Level::warning, r.recovery_warning);
                     m.message(r.ok() ? Level::info : Level::error, summary);
                     if (m.archive_path_ != path)
                         return; // another archive was opened meanwhile
@@ -1677,6 +1683,36 @@ bool Model::start_verify(bool structure_only) {
                 return out;
             });
     return true;
+}
+
+bool Model::start_repair(const std::filesystem::path& archive) {
+    engine::RepairOptions o;
+    o.archive = archive;
+    o.threads = job_threads();
+    return enqueue(JobKind::repair, "Repair " + display_of(archive), {},
+                   [o](engine::Progress& pr, const std::stop_token& st) {
+                       const auto r = engine::repair_archive(o, pr, st);
+                       JobOutcome out;
+                       if (!r) {
+                           out.state = failed_or_cancelled(r.error());
+                           out.summary = "Archive not repaired: " + r.error().message;
+                           return out;
+                       }
+                       if (!r->unrepairable.empty()) {
+                           out.state = JobState::failed;
+                           out.summary = std::format("{} cannot be repaired: {}", display_of(o.archive),
+                                                     r->unrepairable);
+                       } else if (r->written) {
+                           out.summary = std::format("Repaired {}: the whole archive is {}",
+                                                     display_of(o.archive), display_of(r->output));
+                       } else {
+                           out.summary = display_of(o.archive) + " is not damaged; nothing was written";
+                       }
+                       out.report = engine::repair_report_json(*r, false);
+                       const Level level = out.state == JobState::failed ? Level::error : Level::info;
+                       out.apply = [level, summary = out.summary](Model& m) { m.message(level, summary); };
+                       return out;
+                   }) != 0;
 }
 
 Status Model::export_extract_report(const std::filesystem::path& file) const {
@@ -2202,8 +2238,8 @@ void Model::load_history() {
                 "jobs/history.json.bad.");
         return;
     }
-    constexpr JobKind kinds[] = {JobKind::create,  JobKind::extract,  JobKind::verify,
-                                 JobKind::analyze, JobKind::selftest, JobKind::bench};
+    constexpr JobKind kinds[] = {JobKind::create,   JobKind::extract, JobKind::verify, JobKind::analyze,
+                                 JobKind::selftest, JobKind::bench,   JobKind::repair};
     constexpr JobState states[] = {JobState::done, JobState::failed, JobState::cancelled};
     constexpr std::uint64_t kMaxJobId = 1'000'000'000'000ull;
     auto cap = [](std::string s, std::size_t max_len) {

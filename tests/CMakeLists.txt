@@ -22,6 +22,8 @@ packer_add_test_executable(packer_unit_tests fast
   unit/test_encrypted_archive.cpp
   unit/test_engine.cpp
   unit/test_salvage.cpp
+  unit/test_erasure_code.cpp
+  unit/test_recovery.cpp
   unit/test_faults.cpp
   unit/test_filters.cpp
   unit/test_decomposition.cpp
@@ -230,7 +232,7 @@ packer_cli_test(HelpTopic 0 ARGS help extract REGEX "usage: packer extract.*--ex
 packer_cli_test(HelpWithoutCommandIsUsage 2 REGEX "Exit codes")
 packer_cli_test(UnknownCommand 2 ARGS frobnicate REGEX "unknown command")
 packer_cli_test(UnknownOption 2 ARGS codecs --nope REGEX "unknown option")
-packer_cli_test(CapabilitiesJson 0 ARGS capabilities REGEX "\"archive_format\": \"1\\.1\".*\"archive_writer\".*\"store\"")
+packer_cli_test(CapabilitiesJson 0 ARGS capabilities REGEX "\"archive_format\": \"1\\.2\".*\"archive_writer\".*\"store\"")
 packer_cli_test(CodecsListsStore 0 ARGS codecs REGEX "store")
 packer_cli_test(TransformsReportUnavailable 0 ARGS transforms --json REGEX "not_compiled")
 packer_cli_test(ProfilesList 0 ARGS profiles list --config-dir ${_cfg} REGEX "Archive Preservation")

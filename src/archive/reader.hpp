@@ -127,6 +127,8 @@ public:
     // far more bytes than its own is read a block at a time: its blocks are
     // not decoded ahead and leave the cache after their last use (D-0094).
     void plan_streams(std::span<const std::uint64_t> streams);
+    // With a plan: whether a planned stream is rebuilt from pictures or a block at a time.
+    [[nodiscard]] bool plans_large_buffers() const noexcept { return large_buffers_; }
     void set_stream_step(std::size_t step) noexcept { cur_step_ = step; }
 
     // Blocks decoded since open() (cache misses served by decode_ahead or load_block).
@@ -184,10 +186,13 @@ private:
         friend auto operator<=>(const Expiry&, const Expiry&) = default;
     };
     std::set<Expiry> expiry_;
+    std::vector<bool> bulky_; // with a plan, per stream: rebuilt from many times its size
     std::unordered_set<std::uint64_t> bulk_streams_; // planned derived streams read a block at a time
-    std::vector<bool> on_demand_;                    // per block: read by one of those, not decoded ahead
+    bool large_buffers_ = false;
+    std::vector<bool> on_demand_; // per block: read by one of those, not decoded ahead
     // While one of them is read: how many of its stored inputs still read a block.
     std::unordered_map<std::uint64_t, std::uint32_t> readers_;
+    unsigned rebuild_threads_ = 1; // for a stream that the caller's thread rebuilds
     std::unique_ptr<BlockPrefetcher> ahead_;
     std::unique_ptr<DerivedPrefetcher> derived_ahead_;
 };

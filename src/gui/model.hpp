@@ -37,7 +37,17 @@
 
 namespace packer::gui {
 
-enum class JobKind : std::uint8_t { none, create, extract, verify, open_archive, analyze, selftest, bench };
+enum class JobKind : std::uint8_t {
+    none,
+    create,
+    extract,
+    verify,
+    open_archive,
+    analyze,
+    selftest,
+    bench,
+    repair
+};
 const char* job_kind_name(JobKind k) noexcept;
 
 enum class JobState : std::uint8_t { queued, running, done, failed, cancelled };
@@ -376,6 +386,7 @@ public:
     // the job is queued.
     bool encrypt = false;
     PasswordField password, password_again;
+    unsigned recovery_percent = 0; // parity that a damaged archive can be repaired with; 0: none
     unsigned threads = 0;
 
     // Transformation manager: working copy of the selected profile's
@@ -508,6 +519,9 @@ public:
     engine::ExtractOptions extract_options; // archive/select are filled in by start_extract
     bool start_extract(bool selection_only);
     bool start_verify(bool structure_only);
+    // Writes a whole copy of a damaged archive beside it, from its recovery
+    // record. The archive need not be open: too much may be damaged for that.
+    bool start_repair(const std::filesystem::path& archive);
     [[nodiscard]] const std::optional<engine::ExtractReport>& last_extract() const noexcept {
         return last_extract_;
     }

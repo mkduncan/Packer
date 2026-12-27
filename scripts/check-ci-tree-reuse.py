@@ -4,7 +4,7 @@
 Modes:
   1. docs-only:
        python3 scripts/check-ci-tree-reuse.py --mode docs-only --base-sha BASE --head-sha HEAD
-     Outputs `docs_only=<true|false>` and `run_memcap_draft=<true|false>`.
+     Outputs `docs_only=<true|false>` and `run_<name>_draft=<true|false>` for memcap, compat, and recovery.
 
   2. tree-reuse:
        python3 scripts/check-ci-tree-reuse.py --mode tree-reuse --repo OWNER/REPO \
@@ -42,17 +42,24 @@ COMPAT_DRAFT_RE = re.compile(
     r"(^scripts/check-prev-release-compat\.py$|"
     r"^src/archive/)"
 )
+RECOVERY_DRAFT_RE = re.compile(
+    r"(^scripts/check-recovery\.py$|"
+    r"^src/archive/recovery|"
+    r"^src/core/erasure_code|"
+    r"^src/engine/repair)"
+)
 
 
-def classify_changed_files(paths: list[str]) -> tuple[bool, bool, bool]:
-    """Return (docs_only, run_memcap_draft, run_compat_draft)."""
+def classify_changed_files(paths: list[str]) -> tuple[bool, bool, bool, bool]:
+    """Return (docs_only, run_memcap_draft, run_compat_draft, run_recovery_draft)."""
     cleaned = [p.strip().replace("\\", "/") for p in paths if p.strip()]
     if not cleaned:
-        return False, False, False
+        return False, False, False, False
     docs_only = all(DOCS_RE.match(p) for p in cleaned)
     run_memcap_draft = any(MEMCAP_DRAFT_RE.search(p) for p in cleaned)
     run_compat_draft = any(COMPAT_DRAFT_RE.search(p) for p in cleaned)
-    return docs_only, run_memcap_draft, run_compat_draft
+    run_recovery_draft = any(RECOVERY_DRAFT_RE.search(p) for p in cleaned)
+    return docs_only, run_memcap_draft, run_compat_draft, run_recovery_draft
 
 
 def _load_check_ci_jobs():
@@ -164,13 +171,16 @@ def write_outputs(kv: dict[str, str]) -> None:
 
 def self_test() -> int:
     # 1. docs-only classification.
-    assert classify_changed_files(["README.md", "docs/VERIFICATION.md", "docs/reports/a.md"]) == (True, False, False)
-    assert classify_changed_files(["README.md", "src/core/version.cpp"]) == (False, False, False)
-    assert classify_changed_files([]) == (False, False, False)
-    assert classify_changed_files(["scripts/check-container-memcap.py"]) == (False, True, False)
-    assert classify_changed_files(["scripts/check-prev-release-compat.py"]) == (False, False, True)
-    assert classify_changed_files(["src/archive/format.cpp"]) == (False, False, True)
-    assert classify_changed_files(["src/engine/create.cpp"]) == (False, False, False)
+    assert classify_changed_files(["README.md", "docs/VERIFICATION.md", "docs/reports/a.md"]) == (True, False, False, False)
+    assert classify_changed_files(["README.md", "src/core/version.cpp"]) == (False, False, False, False)
+    assert classify_changed_files([]) == (False, False, False, False)
+    assert classify_changed_files(["scripts/check-container-memcap.py"]) == (False, True, False, False)
+    assert classify_changed_files(["scripts/check-prev-release-compat.py"]) == (False, False, True, False)
+    assert classify_changed_files(["src/archive/format.cpp"]) == (False, False, True, False)
+    assert classify_changed_files(["src/engine/create.cpp"]) == (False, False, False, False)
+    assert classify_changed_files(["src/archive/recovery.cpp"]) == (False, False, True, True)
+    for path in ("src/core/erasure_code.cpp", "src/engine/repair.cpp", "scripts/check-recovery.py"):
+        assert classify_changed_files([path]) == (False, False, False, True), path
 
     # 2. tree-reuse matching.
     expected = ["format", "win-release", "linux-gui"]
@@ -217,7 +227,7 @@ def self_test() -> int:
     assert len(dh) == 24 and re.fullmatch(r"[0-9a-f]{24}", dh), f"bad dep_hash: {dh!r}"
     assert dh == compute_dep_hash(pathlib.Path(__file__).resolve().parent.parent)
 
-    print("check-ci-tree-reuse self-test PASSED (6 docs-only + 4 tree-reuse + dep-hash cases).")
+    print("check-ci-tree-reuse self-test PASSED (8 docs-only + 4 tree-reuse + dep-hash cases).")
     return 0
 
 
@@ -260,14 +270,16 @@ def main() -> int:
             )
         if r.returncode != 0:
             print(f"git diff failed: {r.stderr.strip()}", file=sys.stderr)
-            write_outputs({"docs_only": "false", "run_memcap_draft": "false", "run_compat_draft": "false"})
+            write_outputs({"docs_only": "false", "run_memcap_draft": "false", "run_compat_draft": "false",
+                           "run_recovery_draft": "false"})
             return 0
-        docs_only, memcap_draft, compat_draft = classify_changed_files(r.stdout.splitlines())
+        docs_only, memcap_draft, compat_draft, recovery_draft = classify_changed_files(r.stdout.splitlines())
         write_outputs(
             {
                 "docs_only": "true" if docs_only else "false",
                 "run_memcap_draft": "true" if memcap_draft else "false",
                 "run_compat_draft": "true" if compat_draft else "false",
+                "run_recovery_draft": "true" if recovery_draft else "false",
             }
         )
         return 0

@@ -228,6 +228,7 @@ public:
             }
             m.add_inputs({dir_ / "input"});
             m.output = dir_ / "smoke.pkra";
+            m.recovery_percent = 10;
             m.select_codec("zstd");
             set_notify_after(
                 m, packer::config::Settings{}.gui.notify_after_seconds); // in case a failed run left 0
@@ -506,8 +507,8 @@ public:
             // while the threshold is 0.
             set_notify_after(m, 0);
             m.output = dir_ / "smoke-notify.pkra";
-            if (!m.start_create(true))
-                return fail("start_create refused");
+            if (!m.start_repair(dir_ / "smoke-damaged.pkra") || !m.start_create(true))
+                return fail("start_repair or start_create refused");
             ++stage_;
             return false;
         case 15:
@@ -516,6 +517,9 @@ public:
                     return t.notice.kind == JobKind::create && t.notice.state == JobState::done;
                 }))
                 return fail("the finished creation was not announced");
+            if (const auto whole = file_bytes(dir_ / "smoke.pkra");
+                whole.empty() || file_bytes(dir_ / "smoke-damaged.repaired.pkra") != whole)
+                return fail("the damaged copy was not repaired to the archive it was made from");
             // The dashboard with the creation's figures.
             if (const auto d = m.dashboard();
                 !d.have_sizes || d.live || d.output_bytes == 0 || d.budgets.empty())
@@ -758,6 +762,10 @@ private:
         for (const auto& x : v)
             s += (s.empty() ? "" : "; ") + x;
         return s;
+    }
+    static std::string file_bytes(const stdfs::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return {std::istreambuf_iterator<char>(f), {}};
     }
     static void set_notify_after(Model& m, std::uint32_t seconds) {
         if (m.settings().gui.notify_after_seconds == seconds)

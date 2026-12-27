@@ -9,9 +9,13 @@
 #include <algorithm>
 #include <condition_variable>
 #include <exception>
+#include <functional>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -169,6 +173,8 @@ public:
         }
         passed_ = p + 1;
         Slot& s = slots_[p];
+        if (s.state == State::gone) // released
+            return false;
         if (s.state == State::waiting) {
             s.state = State::gone;
             work_cv_.notify_all();
@@ -185,6 +191,20 @@ public:
         held_ -= s.plan.cost;
         work_cv_.notify_all();
         return true;
+    }
+
+    // The caller has the block from elsewhere: it is not kept for it here.
+    void release(std::uint64_t id) {
+        std::lock_guard lock(m_);
+        const auto it = at_.find(id);
+        if (it == at_.end() || slots_[it->second].state != State::ready)
+            return;
+        Slot& s = slots_[it->second];
+        held_ -= s.plan.cost;
+        s.data.reset();
+        s.err.reset();
+        s.state = State::gone;
+        work_cv_.notify_all();
     }
 
     // Shares decoded block payloads with DerivedPrefetcher so solid blocks are
@@ -357,6 +377,10 @@ private:
 // ahead of use on worker threads. Holds copies of the referenced index metadata
 // and its own file handle, and optionally borrows decoded leaf blocks from the
 // sibling BlockPrefetcher (which outlives it) to avoid decoding blocks twice.
+// A thread that has no stream left to start helps with the inputs of another's,
+// so the pictures of one document are rebuilt side by side too. What they need
+// besides their bytes stays within kPictureMemory; a larger one waits until it
+// is the only one.
 class DerivedPrefetcher {
 public:
     using BlockList = std::vector<std::pair<std::uint64_t, std::shared_ptr<const Bytes>>>;
@@ -366,25 +390,23 @@ public:
                       std::unordered_map<std::uint64_t, StreamDesc> streams,
                       std::unordered_map<std::uint64_t, ChunkDesc> chunks,
                       std::unordered_map<std::uint64_t, BlockDesc> blocks, std::vector<std::uint64_t> order,
-                      std::vector<std::uint64_t> pictures,
                       const std::unordered_map<std::uint64_t, std::size_t>& reads, BlockPrefetcher* ahead,
                       unsigned threads, const std::stop_token& stop)
         : file_(std::move(file)), seed_(seed), keys_(std::move(keys)), max_block_memory_(max_block_memory),
           max_whole_stream_(max_whole_stream), streams_(std::move(streams)), chunks_(std::move(chunks)),
-          blocks_(std::move(blocks)), order_(std::move(order)), pictures_(std::move(pictures)),
-          ahead_(ahead) {
-        for (const auto* list : {&order_, &pictures_})
-            for (const auto sid : *list)
-                slots_.emplace(sid, Slot{}).first->second.reads = reads.at(sid);
+          blocks_(std::move(blocks)), order_(std::move(order)), ahead_(ahead) {
+        for (const auto sid : order_)
+            slots_.emplace(sid, Slot{}).first->second.reads = reads.at(sid);
         for (const auto& [bid, _] : blocks_)
             block_slots_.emplace(bid, BlockSlot{});
         on_stop_.emplace(stop, Wake{this});
-        const std::size_t jobs = order_.size() + (pictures_.empty() ? 0 : 1);
-        const unsigned n = std::min({threads, 256u, static_cast<unsigned>(std::max<std::size_t>(1, jobs))});
+        const auto jobs = std::ranges::count_if(
+            streams_, [](const auto& s) { return s.second.kind == StreamKind::derived; });
+        const unsigned n = std::min({threads, 256u, static_cast<unsigned>(jobs)});
         threads_.reserve(n);
         try {
             for (unsigned i = 0; i < n; ++i)
-                threads_.push_back(start_thread([this, i] { work(i == 0); }));
+                threads_.push_back(start_thread([this] { work(); }));
         } catch (const std::exception&) {
             std::lock_guard lock(m_);
             off_ = true;
@@ -404,6 +426,7 @@ public:
 
     // Returns true if `sid` was served (with `data` or `err`, plus decoded leaf
     // blocks to populate the reader cache); false if the caller must rebuild.
+    // One that no thread has started is rebuilt here, with the others' help.
     // The last planned read takes the result, which is not kept after it.
     bool take(std::uint64_t sid, std::shared_ptr<const Bytes>& data, std::optional<Error>& err,
               BlockList& blocks) {
@@ -411,15 +434,14 @@ public:
         auto it = slots_.find(sid);
         if (it == slots_.end())
             return false;
-        cv_.wait(lock, [&] {
-            return it->second.state == State::ready || it->second.state == State::declined ||
-                   it->second.state == State::waiting;
-        });
-        if (it->second.state == State::waiting) {
-            it->second.state = State::declined;
-            return false;
-        }
         Slot& s = it->second;
+        if (s.state == State::waiting) {
+            if (stop_.stop_requested() || off_)
+                s.state = State::declined;
+            else
+                rebuild_planned(lock, sid);
+        }
+        cv_.wait(lock, [&] { return s.state == State::ready || s.state == State::declined; });
         if (s.state == State::declined)
             return false;
         if (s.reads > 1) {
@@ -451,6 +473,22 @@ private:
         std::shared_ptr<const Bytes> data;
         std::optional<Error> err;
     };
+    // The derived inputs of a stream that is being rebuilt, the largest first.
+    struct Group {
+        struct Input {
+            std::uint64_t id = 0;
+            std::uint64_t size = 0;
+            std::size_t at = 0; // among all inputs
+            Result<Bytes> bytes = Bytes{};
+            BlockList touched{};
+        };
+        std::vector<Input> inputs;
+        std::size_t next = 0, running = 0;
+        std::uint64_t left = 0; // bytes of those that no thread has taken
+        bool threw = false;
+    };
+    static constexpr std::uint64_t kPictureMemory = 24ull << 20;
+    static constexpr std::uint64_t kSharedInputs = 256ull << 10; // inputs of fewer bytes are not shared out
     struct Wake {
         DerivedPrefetcher* self;
         void operator()() const {
@@ -573,10 +611,10 @@ private:
         const StreamTransform* tf = reg.transform(s.method.id);
         if (!tf || !reg.can_decode(s.method.id, s.method.version))
             return make_error(ErrorCode::unsupported, "stream transform unavailable");
-        std::vector<Input> parts;
-        parts.reserve(s.inputs.size());
         std::uint64_t total = 0;
-        for (const auto in : s.inputs) {
+        Group group;
+        for (std::size_t i = 0; i < s.inputs.size(); ++i) {
+            const std::uint64_t in = s.inputs[i];
             const auto init = streams_.find(in);
             if (init == streams_.end())
                 return make_error(ErrorCode::corrupt, "transform input missing");
@@ -584,8 +622,33 @@ private:
             if (!t || *t > max_whole_stream_)
                 return make_error(ErrorCode::limit_exceeded, "transform inputs exceed the in-memory limit");
             total = *t;
-            PACKER_TRY_ASSIGN(Input part, read_input(in, touched));
+            if (init->second.kind == StreamKind::derived) {
+                group.left += init->second.size;
+                group.inputs.push_back({in, init->second.size, i});
+            }
+        }
+        if (group.inputs.size() < 2 || group.left < kSharedInputs)
+            group.inputs.clear();
+        else
+            rebuild_together(group);
+        std::vector<Input> parts;
+        parts.reserve(s.inputs.size());
+        auto shared = group.inputs.begin();
+        for (std::size_t i = 0; i < s.inputs.size(); ++i) {
+            if (shared == group.inputs.end() || shared->at != i) {
+                PACKER_TRY_ASSIGN(Input part, read_input(s.inputs[i], touched));
+                parts.push_back(std::move(part));
+                continue;
+            }
+            touched.insert(touched.end(), std::make_move_iterator(shared->touched.begin()),
+                           std::make_move_iterator(shared->touched.end()));
+            if (!shared->bytes)
+                return std::unexpected(std::move(shared->bytes.error()));
+            Input part;
+            part.owner = std::make_shared<const Bytes>(std::move(*shared->bytes));
+            part.bytes = *part.owner;
             parts.push_back(std::move(part));
+            ++shared;
         }
         std::vector<ByteSpan> spans;
         spans.reserve(parts.size());
@@ -594,6 +657,7 @@ private:
         TransformContext ctx;
         ctx.stop = stop_.get_token();
         ctx.method_version = s.method.version;
+        const PictureMemory memory(*this, slots_.contains(id) ? 0 : tf->working_memory(spans));
         PACKER_TRY_ASSIGN(out, tf->inverse(spans, s.params, s.size, ctx));
         if (out.size() != s.size)
             return make_error(ErrorCode::verification_failed,
@@ -606,61 +670,134 @@ private:
         return out;
     }
 
-    // One thread takes the documents with pictures, and then helps the others.
-    void work(bool pictures) {
-        for (;;) {
-            std::uint64_t sid = 0;
+    // Holds a share of kPictureMemory while a stream is rebuilt. Shares are given
+    // out in the order asked for, so that a large one does not wait for all others.
+    class PictureMemory {
+    public:
+        PictureMemory(DerivedPrefetcher& p, std::optional<std::uint64_t> need)
+            : p_(p), bytes_(std::min(need.value_or(kPictureMemory), kPictureMemory)) {
+            if (bytes_ == 0)
+                return;
+            std::unique_lock lock(p_.m_);
+            const std::uint64_t turn = p_.picture_turns_++;
+            p_.cv_.wait(lock, [&] {
+                return p_.picture_turn_ == turn && p_.picture_memory_ + bytes_ <= kPictureMemory;
+            });
+            p_.picture_memory_ += bytes_;
+            ++p_.picture_turn_;
+            p_.cv_.notify_all();
+        }
+        PictureMemory(const PictureMemory&) = delete;
+        PictureMemory& operator=(const PictureMemory&) = delete;
+        ~PictureMemory() {
+            if (bytes_ == 0)
+                return;
             {
-                std::unique_lock lock(m_);
-                pictures = pictures && next_picture_ < pictures_.size();
-                if (stop_.stop_requested() || off_ || (!pictures && next_ >= order_.size()))
-                    return;
-                sid = pictures ? pictures_[next_picture_++] : order_[next_++];
-                auto& s = slots_[sid];
-                if (s.state != State::waiting)
-                    continue;
-                s.state = State::running;
-                ++running_;
+                std::lock_guard lock(p_.m_);
+                p_.picture_memory_ -= bytes_;
             }
-            std::shared_ptr<const Bytes> data;
-            std::optional<Error> err;
-            BlockList touched;
-            bool threw = false;
-            try {
-                auto r = rebuild_one(sid, touched);
-                if (r)
-                    data = std::make_shared<const Bytes>(std::move(*r));
-                else
-                    err = std::move(r.error());
-            } catch (...) {
-                threw = true;
-            }
-            // Deduplicate touched blocks by id (preserve first occurrence).
-            BlockList unique_touched;
+            p_.cv_.notify_all();
+        }
+
+    private:
+        DerivedPrefetcher& p_;
+        std::uint64_t bytes_;
+    };
+
+    // Rebuilds the inputs of `g`, which threads without work help with.
+    void rebuild_together(Group& g) {
+        std::ranges::stable_sort(g.inputs, std::greater{}, &Group::Input::size);
+        std::unique_lock lock(m_);
+        groups_.push_back(&g);
+        cv_.notify_all();
+        while (g.next < g.inputs.size())
+            rebuild_input(lock, g);
+        cv_.wait(lock, [&] { return g.running == 0; });
+        if (g.threw)
+            throw std::bad_alloc();
+        std::ranges::sort(g.inputs, {}, &Group::Input::at);
+    }
+
+    void rebuild_input(std::unique_lock<std::mutex>& lock, Group& g) {
+        Group::Input& in = g.inputs[g.next++];
+        g.left -= in.size;
+        if (g.next == g.inputs.size())
+            std::erase(groups_, &g);
+        ++g.running;
+        lock.unlock();
+        bool threw = false;
+        try {
+            in.bytes = rebuild_one(in.id, in.touched);
+        } catch (...) {
+            threw = true;
+        }
+        lock.lock();
+        g.threw = g.threw || threw;
+        --g.running;
+        cv_.notify_all();
+    }
+
+    // Rebuilds a planned stream that is waiting.
+    void rebuild_planned(std::unique_lock<std::mutex>& lock, std::uint64_t sid) {
+        Slot& s = slots_.at(sid);
+        s.state = State::running;
+        ++running_;
+        lock.unlock();
+        std::shared_ptr<const Bytes> data;
+        std::optional<Error> err;
+        BlockList touched;
+        // Deduplicated by id (preserving the first occurrence).
+        BlockList unique_touched;
+        bool threw = false;
+        try {
+            auto r = rebuild_one(sid, touched);
+            if (r)
+                data = std::make_shared<const Bytes>(std::move(*r));
+            else
+                err = std::move(r.error());
             unique_touched.reserve(touched.size());
             std::unordered_set<std::uint64_t> seen_b;
             for (auto& [bid, ptr] : touched)
                 if (seen_b.insert(bid).second)
                     unique_touched.emplace_back(bid, std::move(ptr));
-            {
-                std::lock_guard lock(m_);
-                auto& s = slots_[sid];
-                if (threw ||
-                    (err && (err->code == ErrorCode::out_of_memory || err->code == ErrorCode::cancelled))) {
-                    if (threw || (err && err->code == ErrorCode::out_of_memory))
-                        off_ = true;
-                    s.state = State::declined;
-                } else {
-                    s.data = std::move(data);
-                    s.err = std::move(err);
-                    s.blocks = std::move(unique_touched);
-                    s.state = State::ready;
-                }
-                if (--running_ == 0 && next_ >= order_.size() && next_picture_ >= pictures_.size())
-                    for (auto& [bid, bs] : block_slots_)
-                        bs.data.reset();
+        } catch (...) {
+            threw = true;
+        }
+        lock.lock();
+        if (threw || (err && (err->code == ErrorCode::out_of_memory || err->code == ErrorCode::cancelled))) {
+            if (threw || err->code == ErrorCode::out_of_memory)
+                off_ = true;
+            s.state = State::declined;
+        } else {
+            s.data = std::move(data);
+            s.err = std::move(err);
+            s.blocks = std::move(unique_touched);
+            s.state = State::ready;
+        }
+        --running_;
+        cv_.notify_all();
+    }
+
+    void work() {
+        std::unique_lock lock(m_);
+        for (;;) {
+            cv_.wait(lock, [&] {
+                while (next_ < order_.size() && slots_.at(order_[next_]).state != State::waiting)
+                    ++next_;
+                return stop_.stop_requested() || off_ || !groups_.empty() || next_ < order_.size() ||
+                       running_ == 0;
+            });
+            if (stop_.stop_requested() || off_)
+                return;
+            if (!groups_.empty()) {
+                rebuild_input(lock, **std::ranges::max_element(groups_, {}, &Group::left));
+            } else if (next_ < order_.size()) {
+                rebuild_planned(lock, order_[next_++]);
+            } else {
+                for (auto& [bid, bs] : block_slots_)
+                    bs.data.reset();
+                return;
             }
-            cv_.notify_all();
         }
     }
 
@@ -673,15 +810,17 @@ private:
     std::unordered_map<std::uint64_t, ChunkDesc> chunks_;
     std::unordered_map<std::uint64_t, BlockDesc> blocks_;
     std::vector<std::uint64_t> order_;
-    std::vector<std::uint64_t> pictures_; // documents with pictures inside
     BlockPrefetcher* ahead_ = nullptr;
     std::mutex m_;
     std::condition_variable cv_;
     std::unordered_map<std::uint64_t, Slot> slots_;
     std::unordered_map<std::uint64_t, BlockSlot> block_slots_;
     std::size_t next_ = 0;
-    std::size_t next_picture_ = 0;
-    std::size_t running_ = 0; // streams being rebuilt
+    std::size_t running_ = 0;          // planned streams being rebuilt
+    std::vector<Group*> groups_;       // those with inputs that no thread has taken
+    std::uint64_t picture_memory_ = 0; // held by PictureMemory
+    std::uint64_t picture_turns_ = 0;  // asked for
+    std::uint64_t picture_turn_ = 0;   // the next to get its share
     bool off_ = false;
     std::stop_source stop_;
     std::vector<std::thread> threads_;
@@ -967,6 +1106,12 @@ Result<std::shared_ptr<const Bytes>> ArchiveReader::block(std::uint64_t id, std:
     return data;
 }
 
+static bool is_picture(const StreamDesc& s) {
+    const StreamTransform* tf =
+        s.kind == StreamKind::derived ? Registry::instance().transform(s.method.id) : nullptr;
+    return tf && tf->info().key.starts_with("jpeg-");
+}
+
 // Per stream: it is rebuilt from more than 16 MiB of stored bytes, and from
 // more than four times its own size (D-0094).
 static std::vector<bool> bulky_streams(const Index& x) {
@@ -1053,6 +1198,7 @@ void ArchiveReader::decode_ahead(const std::vector<std::uint64_t>& blocks, unsig
                                  std::uint64_t budget, const std::stop_token& stop) {
     derived_ahead_.reset();
     ahead_.reset();
+    rebuild_threads_ = std::max(1u, threads);
     if (threads == 0 || blocks.empty())
         return;
     std::vector<BlockPrefetcher::Planned> plan;
@@ -1088,8 +1234,7 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
     const auto& reg = Registry::instance();
     const std::uint64_t per_stream_cap = std::min<std::uint64_t>(4ull << 20, budget);
     const std::uint64_t block_raw_cap = std::min<std::uint64_t>(limits_.block_cache_bytes / 2, 64ull << 20);
-    // Skip cloning deep nested container/PDF graphs or spawning workers for <2
-    // eligible derived streams (avoids net startup overhead on small container sets).
+    // Skip cloning deep nested container/PDF graphs.
     constexpr std::size_t kMaxDirectInputs = 32;
     constexpr std::size_t kMaxSubStreamsPerItem = 64;
     constexpr std::size_t kMaxTotalSubStreams = 256;
@@ -1102,7 +1247,7 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
             s.inputs.size() <= kMaxDirectInputs && !bulk_streams_.contains(sid))
             ++eligible;
     }
-    if (eligible < 2)
+    if (eligible == 0)
         return;
     std::unordered_set<std::uint64_t> seen_top;
     std::unordered_map<std::uint64_t, StreamDesc> need_streams;
@@ -1111,7 +1256,8 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
     std::uint64_t total_out = 0;
     std::uint64_t total_block_raw = 0;
     std::vector<std::uint64_t> order;
-    std::vector<std::uint64_t> pictures;
+    std::size_t pictures = 0;                                       // inside the planned streams
+    std::unordered_map<std::uint64_t, std::uint64_t> picture_bytes; // of each of them
 
     auto collect = [&](auto&& self, std::uint64_t sid, std::unordered_set<std::uint64_t>& tmp_s,
                        std::unordered_set<std::uint64_t>& tmp_b, std::uint64_t& add_block_raw) -> bool {
@@ -1189,25 +1335,22 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
             need_blocks.emplace(bid, index_.blocks[static_cast<std::size_t>(bid)]);
         total_block_raw += add_block_raw;
         total_out += s.size;
-        // Rebuilding a picture takes ten times its size and more, for each
-        // document that is rebuilt at the same time (D-0094).
-        const bool picture = std::any_of(tmp_s.begin(), tmp_s.end(), [&](std::uint64_t id) {
+        for (const auto id : tmp_s) {
             const StreamDesc& part = index_.streams[static_cast<std::size_t>(id)];
-            return id != sid && part.kind == StreamKind::derived &&
-                   reg.transform(part.method.id)->info().key.starts_with("jpeg-");
-        });
-        (picture ? pictures : order).push_back(sid);
+            if (id != sid && is_picture(part)) {
+                ++pictures;
+                picture_bytes[sid] += part.size;
+            }
+        }
+        order.push_back(sid);
     }
-    if (order.size() + pictures.size() < 2)
+    // One stream alone is worth the threads when it holds several pictures.
+    if (order.empty() || (order.size() < 2 && pictures < 2))
         return;
-    // Largest output first so long-running derived streams start immediately.
-    auto larger = [&](std::uint64_t a, std::uint64_t b) {
-        const std::uint64_t sa = index_.streams[static_cast<std::size_t>(a)].size;
-        const std::uint64_t sb = index_.streams[static_cast<std::size_t>(b)].size;
-        return sa != sb ? sa > sb : a < b;
-    };
-    std::sort(order.begin(), order.end(), larger);
-    std::sort(pictures.begin(), pictures.end(), larger);
+    // What takes longest first: pictures, then the largest output.
+    std::ranges::sort(order, std::greater{}, [&](std::uint64_t id) {
+        return std::tuple(picture_bytes[id], index_.streams[static_cast<std::size_t>(id)].size, ~id);
+    });
     auto file = fs::InputFile::open(file_.path());
     if (!file)
         return;
@@ -1216,15 +1359,17 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
         ++reads[sid];
     derived_ahead_ = std::make_unique<DerivedPrefetcher>(
         std::move(*file), seed_, keys_, limits_.max_block_memory, limits_.max_whole_stream,
-        std::move(need_streams), std::move(need_chunks), std::move(need_blocks), std::move(order),
-        std::move(pictures), reads, ahead_.get(), threads, stop);
+        std::move(need_streams), std::move(need_chunks), std::move(need_blocks), std::move(order), reads,
+        ahead_.get(), threads, stop);
 }
 
 void ArchiveReader::plan_streams(std::span<const std::uint64_t> streams) {
     last_step_.clear();
     expiry_.clear();
     cur_step_ = 0;
+    bulky_.clear();
     bulk_streams_.clear();
+    large_buffers_ = false;
     on_demand_.assign(index_.blocks.size(), false);
     if (streams.empty() || index_.blocks.empty())
         return;
@@ -1236,17 +1381,22 @@ void ArchiveReader::plan_streams(std::span<const std::uint64_t> streams) {
         if (sid < s_last.size())
             s_last[static_cast<std::size_t>(sid)] = step + 1;
     }
-    std::vector<bool> bulk = bulky_streams(index_);
+    bulky_ = bulky_streams(index_);
+    std::vector<bool> bulk = bulky_;
     for (std::size_t sid = 0; sid < bulk.size(); ++sid) {
         bulk[sid] = bulk[sid] && s_last[sid] != 0;
         if (bulk[sid])
             bulk_streams_.insert(sid);
     }
+    large_buffers_ = !bulk_streams_.empty();
     for (std::size_t sid = index_.streams.size(); sid-- > 0;) {
         if (s_last[sid] == 0)
             continue;
         const StreamDesc& s = index_.streams[sid];
         if (s.kind == StreamKind::derived) {
+            large_buffers_ = large_buffers_ || std::ranges::any_of(s.inputs, [&](std::uint64_t in) {
+                                 return in < sid && is_picture(index_.streams[static_cast<std::size_t>(in)]);
+                             });
             for (const auto in : s.inputs)
                 if (in < sid) {
                     s_last[static_cast<std::size_t>(in)] =
@@ -1306,6 +1456,8 @@ Result<std::shared_ptr<const Bytes>> ArchiveReader::take_derived(std::uint64_t i
     if (!derived_ahead_ || !derived_ahead_->take(id, data, err, blocks))
         return std::shared_ptr<const Bytes>{};
     for (auto& [bid, block] : blocks) {
+        if (ahead_)
+            ahead_->release(bid);
         if (!block || cache_.contains(bid))
             continue;
         ++blocks_decoded_;
@@ -1418,54 +1570,21 @@ public:
         if (length == 0)
             return PartView{};
         if (desc(p.id).kind == StreamKind::derived) {
-            if (!p.rebuilt) {
-                PACKER_TRY_ASSIGN(Bytes b, reader_.rebuild(p.id, stop_));
-                p.rebuilt = std::make_shared<const Bytes>(std::move(b));
-            }
+            PACKER_TRY_STATUS(rebuild(p));
             return PartView{ByteSpan(*p.rebuilt)
                                 .subspan(static_cast<std::size_t>(offset), static_cast<std::size_t>(length)),
                             p.rebuilt};
         }
-        const auto& ranges = desc(p.id).chunks;
-        Cursor& cur = p.cursor;
-        if (!p.started && !reader_.readers_.empty()) {
-            std::uint64_t at = 0;
-            std::unordered_map<std::uint64_t, std::uint64_t> last;
-            for (const auto& r : ranges)
-                for (std::uint64_t c = r.first; c < r.first + r.count; ++c)
-                    last[reader_.index_.chunks[static_cast<std::size_t>(c)].block] = at++;
-            p.last_use.reserve(last.size());
-            for (const auto& [block, chunk] : last)
-                p.last_use.emplace_back(chunk, block);
-            std::sort(p.last_use.begin(), p.last_use.end());
-        }
-        p.started = true;
-        if (offset < cur.at)
-            cur = {};
+        start(p);
         PartView out;
         std::uint64_t held = 0; // the block `out` views
         for (std::uint64_t done = 0; done < length;) {
             if (stop_.stop_requested())
                 return make_error(ErrorCode::cancelled, "cancelled");
-            if (cur.range >= ranges.size())
+            if (!seek(p, offset + done))
                 return make_error(ErrorCode::corrupt, "stream ends before its recorded size");
-            if (cur.chunk >= ranges[cur.range].count) {
-                ++cur.range;
-                cur.chunk = 0;
-                continue;
-            }
-            const std::uint64_t id = ranges[cur.range].first + cur.chunk;
+            const std::uint64_t id = chunk_at(p, p.cursor);
             const ChunkDesc& ch = reader_.index_.chunks[static_cast<std::size_t>(id)];
-            if (offset + done >= cur.at + ch.length) {
-                if (p.uses_passed < p.last_use.size() && p.last_use[p.uses_passed].first == cur.passed) {
-                    ++p.uses_passed;
-                    reader_.done_reading(ch.block);
-                }
-                cur.at += ch.length;
-                ++cur.chunk;
-                ++cur.passed;
-                continue;
-            }
             // The bytes read so far are copied when they end in another block, so
             // that block can go before this one is decoded.
             if (out.owner && ch.block != held) {
@@ -1476,6 +1595,7 @@ public:
             }
             held = ch.block;
             PACKER_TRY_ASSIGN(auto blk, reader_.block(ch.block, stop_));
+            p.loaded = ch.block;
             const ByteSpan whole = ByteSpan(*blk).subspan(static_cast<std::size_t>(ch.offset),
                                                           static_cast<std::size_t>(ch.length));
             if (!checked_.contains(id)) {
@@ -1484,7 +1604,7 @@ public:
                                       "chunk " + std::to_string(id) + " digest mismatch");
                 checked_.insert(id);
             }
-            const std::uint64_t from = offset + done - cur.at;
+            const std::uint64_t from = offset + done - p.cursor.at;
             const std::uint64_t n = std::min(ch.length - from, length - done);
             const ByteSpan piece = whole.subspan(static_cast<std::size_t>(from), static_cast<std::size_t>(n));
             if (done == 0) {
@@ -1503,7 +1623,51 @@ public:
             }
             done += n;
         }
+        if (offset + length == size(part))
+            (void)seek(p, offset + length); // its last block is read
         return out;
+    }
+
+    PartRun run(std::size_t part, std::uint64_t offset, std::uint64_t limit) override {
+        Part& p = parts_[part];
+        if (desc(p.id).kind == StreamKind::derived)
+            return {limit, !p.rebuilt};
+        start(p);
+        PartRun out;
+        if (!seek(p, offset))
+            return out;
+        const auto& ranges = desc(p.id).chunks;
+        std::uint64_t block = 0, end = 0; // where the run goes on
+        for (Cursor cur = p.cursor; out.length < limit && cur.range < ranges.size();) {
+            if (cur.chunk >= ranges[cur.range].count) {
+                ++cur.range;
+                cur.chunk = 0;
+                continue;
+            }
+            const ChunkDesc& ch = reader_.index_.chunks[static_cast<std::size_t>(chunk_at(p, cur))];
+            if (out.length == 0) {
+                block = ch.block;
+                out.loads = p.loaded != ch.block;
+                out.length = cur.at + ch.length - offset;
+            } else if (ch.block == block && ch.offset == end) {
+                out.length += ch.length;
+            } else {
+                break;
+            }
+            end = ch.offset + ch.length;
+            cur.at += ch.length;
+            ++cur.chunk;
+        }
+        out.length = std::min(out.length, limit);
+        return out;
+    }
+
+    // Rebuilds the derived inputs that are not bulky, before any part is read.
+    Status rebuild_small() {
+        for (Part& p : parts_)
+            if (desc(p.id).kind == StreamKind::derived && !reader_.bulky_[static_cast<std::size_t>(p.id)])
+                PACKER_TRY_STATUS(rebuild(p));
+        return {};
     }
 
 private:
@@ -1522,10 +1686,64 @@ private:
         std::vector<std::pair<std::uint64_t, std::uint64_t>> last_use{};
         std::size_t uses_passed = 0;
         bool started = false;
+        std::optional<std::uint64_t> loaded{}; // the block read last
     };
 
     const StreamDesc& desc(std::uint64_t id) const {
         return reader_.index_.streams[static_cast<std::size_t>(id)];
+    }
+    std::uint64_t chunk_at(const Part& p, const Cursor& cur) const {
+        return desc(p.id).chunks[cur.range].first + cur.chunk;
+    }
+
+    Status rebuild(Part& p) {
+        if (p.rebuilt)
+            return {};
+        PACKER_TRY_ASSIGN(Bytes b, reader_.rebuild(p.id, stop_));
+        p.rebuilt = std::make_shared<const Bytes>(std::move(b));
+        return {};
+    }
+
+    // Before the first read of a stored part: finds the last use of each block.
+    void start(Part& p) {
+        if (std::exchange(p.started, true) || reader_.readers_.empty())
+            return;
+        std::uint64_t at = 0;
+        std::unordered_map<std::uint64_t, std::uint64_t> last;
+        for (const auto& r : desc(p.id).chunks)
+            for (std::uint64_t c = r.first; c < r.first + r.count; ++c)
+                last[reader_.index_.chunks[static_cast<std::size_t>(c)].block] = at++;
+        p.last_use.reserve(last.size());
+        for (const auto& [block, chunk] : last)
+            p.last_use.emplace_back(chunk, block);
+        std::sort(p.last_use.begin(), p.last_use.end());
+    }
+
+    // Moves the cursor to the chunk that holds `offset`. The blocks that the
+    // passed chunks were the last to read may go. False at the end of the part.
+    bool seek(Part& p, std::uint64_t offset) {
+        const auto& ranges = desc(p.id).chunks;
+        Cursor& cur = p.cursor;
+        if (offset < cur.at)
+            cur = {};
+        while (cur.range < ranges.size()) {
+            if (cur.chunk >= ranges[cur.range].count) {
+                ++cur.range;
+                cur.chunk = 0;
+                continue;
+            }
+            const ChunkDesc& ch = reader_.index_.chunks[static_cast<std::size_t>(chunk_at(p, cur))];
+            if (offset < cur.at + ch.length)
+                return true;
+            if (p.uses_passed < p.last_use.size() && p.last_use[p.uses_passed].first == cur.passed) {
+                ++p.uses_passed;
+                reader_.done_reading(ch.block);
+            }
+            cur.at += ch.length;
+            ++cur.chunk;
+            ++cur.passed;
+        }
+        return false;
     }
 
     ArchiveReader& reader_;
@@ -1574,8 +1792,13 @@ Result<Bytes> ArchiveReader::rebuild(std::uint64_t id, const std::stop_token& st
         total = *t;
     }
     InputParts parts(*this, s.inputs, stop);
-    TransformContext ctx; // threads stays 1: InputParts::read is not made for several
+    // The small inputs come first, so that the blocks they lie in are gone when
+    // the large one is read.
+    if (!bulky_.empty() && bulky_[static_cast<std::size_t>(id)])
+        PACKER_TRY_STATUS(parts.rebuild_small());
+    TransformContext ctx;
     ctx.stop = stop;
+    ctx.threads = rebuild_threads_;
     ctx.method_version = s.method.version;
     PACKER_TRY_ASSIGN(out, tf->inverse_from(parts, s.params, s.size, ctx));
     if (out.size() != s.size)

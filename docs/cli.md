@@ -99,7 +99,8 @@ running Packer process is still writing is kept and reported as a warning
 | `create <archive> <input>...` | available | build an archive; options below |
 | `extract <archive> [entry...]` | available | restore everything or the named entries (and their contents); options below |
 | `list <archive> [--json]` | available | entries with type, size, times; JSON adds BLAKE3 digests, link targets, alternate streams, sparse ranges |
-| `verify <archive> [--structure] [--threads <n>] [--json]` | available | full: decode every block and check every digest (`--threads`: decoding ahead as for `extract`); `--structure`: index, block headers, and payload checksums without decoding, and for each damaged block the entries whose content it holds or that read it through a dependent block (one problem per entry, at most 1,000; `affected_entries` in `--json` counts all). Both modes also compare the index copy with the index and warn (exit 1) when they differ |
+| `verify <archive> [--structure] [--threads <n>] [--json]` | available | full: decode every block and check every digest (`--threads`: decoding ahead as for `extract`); `--structure`: index, block headers, and payload checksums without decoding, and for each damaged block the entries whose content it holds or that read it through a dependent block (one problem per entry, at most 1,000; `affected_entries` in `--json` counts all). Both modes also compare the index copy with the index, and a recovery record with its checksums, and warn (exit 1) when one is damaged (`recovery_warning` in `--json`) |
+| `repair <archive> [--output <file>] [--overwrite] [--dry-run] [--threads <n>] [--json]` | available | write a whole copy of a damaged archive that was created with `--recovery`; the damaged file is only read, and an encrypted archive needs no password (D-0096); options below |
 | `salvage <archive> [--output <dir>] [--overwrite] [--links <skip\|restore>] [--dry-run] [--no-space-check] [--memory-limit <MiB>] [--index-limit <MiB>] [--chunk-ref-limit <n>] [--kdf-memory-limit <MiB>] [--max-output <MiB>] [--password-stdin] [--json]` | available | best-effort recovery from a damaged `.pkra` archive: walks for `PKBL` block headers, verifies header and payload XXH3-64 checksums, recovers the index (primary copy, secondary copy, one merged from two copies with zeroed holes in different places, or one found by a `PKIX` scan), and extracts every file whose blocks and dependencies survive the way `extract --names map --collisions rename --continue-on-error` does: same digest checks, times and attributes, link policy, and output limits. A file that only loses an alternate data stream is restored without it, with a warning. Lists every lost file with its damaged block IDs. Only the first 100,000 damaged block headers are listed, and records whose checksum fails are read up to four times the size of the file in total; a warning says when one of these limits was reached. When no index can be recovered, writes verified intact block payloads, up to `--max-output` (decoding self-framing `store`, `zstd`, and `bzip2` payloads matching `raw_size`, otherwise writing `.pkbl-payload`) to `_salvaged_blocks/` (format 1.1 stores filenames, chunk offsets, codec parameters, and file BLAKE3 digests only in the index). Exit 0 if fully intact with primary index, 1 on partial recovery or warnings, 3 if unreadable or nothing recoverable, 5 on cancellation or when the restored files would exceed `--max-output` or the free space |
 | `analyze <input>...` | available | classify inputs and estimate archives for one or more profiles without writing one; options below |
 | `rules <path>... [--profile <p>] [--set ...] [--json]` | available | the format-rule tester (see [docs/profiles.md](profiles.md)): for each path, taken as its path in the archive (as typed when relative, else its file name), every matching rule in evaluation order with whether it applies or which rule overrides it, then the outcome: archived or excluded, the method, nested processing, the solid group, and the lane. Existing files are read (first 64 KiB) to detect their type for `type:` and `mime:` rules; directories and paths that do not exist are tested with name, path, and directory rules. Inherited rules (`format_rules_from`) name their profile. `--json`: `items[]` with `matches[]` (`rule`, `pattern`, `action`, `priority`, `aspect`, `applies`, `overridden_by`, `inherited_from`), `excluded`, `method`, `depth_limit`, `solid_group`, `lane`, `detected` |
@@ -117,6 +118,7 @@ running Packer process is still writing is kept and reported as a warning
 | `--exclude <glob>` | skip items whose name matches (repeatable); each is listed with the profile's `exclude` rules under "excluded" in the report (`excluded` in `--json`: `path`, `rule`, `directory`); an excluded directory is listed once and nothing below it is read |
 | `--deterministic` | byte-identical output for identical input bytes, paths, non-timestamp/non-host-identity metadata, settings, and effective memory limit, independent of filesystem timestamps, host identity (uid/gid/owner/group, Windows security descriptors, and extended attributes are omitted), thread count, and timing (`D-0088`, `D-0090`). When an active memory limit (`resources.max_memory_mib`, an OS process memory cap, or a Linux container cgroup limit) fits codec parameters or solid block sizes (`D-0092`), archive bytes differ from an uncapped run and remain byte-identical across runs under the same effective memory limit |
 | `--encrypt` | encrypt contents, names, metadata, and index with Argon2id + XChaCha20-Poly1305; password typed twice on the console without echo, or read from stdin with `--password-stdin` |
+| `--recovery <n>%` | add a recovery record, from which `repair` restores the archive while no more than n percent of it are damaged and a third of the record's checksums is left ([details](#recovery-record-and-repair); whole numbers from 1 to 50; default: none). It adds n percent to the size and about 0.6 percent for checksums, and at least 16 KiB. The report states its size (`recovery_bytes` in `--json`) |
 | `--on-unreadable skip\|abort` | unreadable inputs are skipped and reported (default) or abort the job |
 | `--no-security`, `--no-alt-streams`, `--atime` | metadata capture switches: by default Windows captures timestamps (`mtime`, `btime`), file attributes, file & directory alternate data streams, sparse ranges, and security descriptors; POSIX captures timestamps (`mtime`, `btime` where supported), mode, `uid`/`gid`/owner/group, sparse ranges, and (on Linux) extended attributes. `--no-security` disables Windows security descriptors, POSIX ownership, and Linux extended attributes; `--no-alt-streams` skips Windows ADS; `--atime` opts into access-time capture |
 | `--no-verify` | skip the post-write verification pass (blocks are always verified before they are written) |
@@ -276,6 +278,41 @@ profiles created in the GUI are usable from the CLI.
 
 Passwords are never accepted as command-line arguments or read from
 configuration files.
+
+### Recovery record and repair
+
+```
+packer create photos.pkra D:\Photos --recovery 3%
+packer repair photos.pkra
+```
+
+`create --recovery` adds parity for the finished archive. `repair` compares
+every sector (4096 bytes) with its checksum, computes the damaged ones, and
+writes the archive as it was created, byte for byte, to a new file. It can do so
+under two conditions. No more sectors of the archive and of its parity may be
+damaged than the record has parity sectors: 3% of the archive with
+`--recovery 3%`. And of the record's sectors with checksums, which lie in two
+groups before and behind the parity, a third must be left. No single run of
+damage within the first limit can break the second, and random damage hardly
+ever does. `repair --dry-run` shows what is damaged. An archive with more than
+64 MiB of parity (about 2 GiB at 3%) is divided into parts of equal size, and
+both conditions hold for each part. Not repaired: bytes inserted or removed in
+the middle of the file. For that, and for an archive without a record, there is
+`salvage`, which restores the files that are intact.
+
+| Option of `repair` | Meaning |
+|---|---|
+| `--output <file>` | the repaired archive (default: `<name>.repaired.pkra` beside the damaged one); never the damaged file itself |
+| `--overwrite` | replace an existing output (otherwise refused before any work, exit 3) |
+| `--dry-run` | report the damage and whether it can be repaired; write nothing |
+| `--threads <n>` | threads that compare and compute (default: all logical processors) |
+
+Exit codes: 0 repaired, or nothing to repair; 1 a dry run found damage that can
+be repaired; 3 the archive has no readable recovery record, or a file could not
+be read or written; 4 more is damaged than the record can repair (nothing is
+written). `--json` gives `damaged`, `repairable`, `reason`, `output`,
+`data_sectors`, `repairable_sectors`, and the damaged sectors by kind
+(`damaged_data_sectors`, `damaged_parity_sectors`, `damaged_checksum_sectors`).
 
 ### Encrypted archives
 

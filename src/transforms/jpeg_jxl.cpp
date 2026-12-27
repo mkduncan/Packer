@@ -311,6 +311,10 @@ public:
         out.resize(static_cast<std::size_t>(expected_size));
         return out;
     }
+
+    std::optional<std::uint64_t> working_memory(std::span<const ByteSpan>) const override {
+        return std::nullopt; // the size of the image is inside the codestream
+    }
 };
 
 } // namespace

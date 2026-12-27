@@ -1,7 +1,7 @@
 // Packer archive format, version 1 (docs/format/format-v1.md is normative).
 //
 // File layout:  Header | Encryption record (when encrypted) | Block* | Index (primary) |
-//               Index (secondary, optional) | Trailer
+//               Index (secondary, optional) | Recovery record (optional) | Trailer
 // All integers are little-endian. Sizes and offsets are 64-bit.
 #pragma once
 
@@ -23,7 +23,7 @@ inline constexpr std::uint32_t kIndexMagic = 0x58494B50; // "PKIX"
 inline constexpr std::string_view kFileExtension = ".pkra";
 
 inline constexpr std::uint16_t kFormatMajor = 1;
-inline constexpr std::uint16_t kFormatMinor = 1;
+inline constexpr std::uint16_t kFormatMinor = 2; // the newest that this build reads
 
 inline constexpr std::size_t kHeaderSize = 64;
 inline constexpr std::size_t kBlockHeaderSize = 48;
@@ -46,6 +46,7 @@ namespace optional_feature {
 inline constexpr std::uint64_t redundant_index = 1ull << 0;
 inline constexpr std::uint64_t deterministic = 1ull << 1;
 inline constexpr std::uint64_t statistics = 1ull << 2;
+inline constexpr std::uint64_t recovery_record = 1ull << 3; // format 1.2
 } // namespace optional_feature
 
 // Hard format limits (validated before any allocation).
@@ -195,7 +196,7 @@ struct Index {
 
 struct Header {
     std::uint16_t format_major = kFormatMajor;
-    std::uint16_t format_minor = kFormatMinor;
+    std::uint16_t format_minor = 1; // 2 with a recovery record
     std::uint64_t mandatory_features = 0;
     std::uint64_t optional_features = 0;
     std::uint16_t min_reader_major = kFormatMajor;

@@ -1,7 +1,8 @@
 # Continuous integration. Every job runs the same scripts as a local build:
 #   pwsh scripts/build.ps1 -Preset <preset> -Tier <tier> [-Verify] [-Package]
 # Draft PRs run quick checks only (format, win-release, linux-gui; plus
-# linux-musl-static + linux-container-memcap when memcap files change).
+# linux-musl-static with linux-container-memcap, linux-prev-release-compat, or
+# linux-recovery when files change that these jobs check).
 # Docs-only PRs run format/doc checks only. Push to main skips all other jobs
 # when a prior full CI run passed on the exact same git tree and main's core
 # third-party caches already exist.
@@ -36,6 +37,7 @@ jobs:
       run_full: ${{ steps.gate.outputs.run_full }}
       run_memcap_draft: ${{ steps.gate.outputs.run_memcap_draft }}
       run_compat_draft: ${{ steps.gate.outputs.run_compat_draft }}
+      run_recovery_draft: ${{ steps.gate.outputs.run_recovery_draft }}
       dep_hash: ${{ steps.gate.outputs.dep_hash }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,6 +69,7 @@ jobs:
           $docsOnly = "false"
           $runMemcapDraft = "false"
           $runCompatDraft = "false"
+          $runRecoveryDraft = "false"
 
           if ($env:EVENT_NAME -eq "push" -and $env:REF_NAME -eq "main") {
             $lines = python scripts/check-ci-tree-reuse.py --mode tree-reuse `
@@ -85,6 +88,7 @@ jobs:
               if ($ln -match '^docs_only=(.+)$') { $docsOnly = $Matches[1].Trim() }
               if ($ln -match '^run_memcap_draft=(.+)$') { $runMemcapDraft = $Matches[1].Trim() }
               if ($ln -match '^run_compat_draft=(.+)$') { $runCompatDraft = $Matches[1].Trim() }
+              if ($ln -match '^run_recovery_draft=(.+)$') { $runRecoveryDraft = $Matches[1].Trim() }
             }
           }
 
@@ -98,7 +102,8 @@ jobs:
           "run_full=$runFull" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "run_memcap_draft=$runMemcapDraft" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "run_compat_draft=$runCompatDraft" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          Write-Host "dep_hash=$depHash skip_all=$skipAll reuse_run_id=$reuseRunId docs_only=$docsOnly run_quick=$runQuick run_full=$runFull run_memcap_draft=$runMemcapDraft run_compat_draft=$runCompatDraft"
+          "run_recovery_draft=$runRecoveryDraft" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "dep_hash=$depHash skip_all=$skipAll reuse_run_id=$reuseRunId docs_only=$docsOnly run_quick=$runQuick run_full=$runFull run_memcap_draft=$runMemcapDraft run_compat_draft=$runCompatDraft run_recovery_draft=$runRecoveryDraft"
           if ($skipAll -eq "true") {
             "Reusing green full CI run $reuseRunId (identical git tree)." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           }
@@ -146,6 +151,7 @@ jobs:
             @("scripts/run-tsan-shard.py", "--self-test"),
             @("scripts/check-container-memcap.py", "--self-test"),
             @("scripts/check-prev-release-compat.py", "--self-test"),
+            @("scripts/check-recovery.py", "--self-test"),
             @("scripts/trim-caches.py", "--self-test")
           )
           foreach ($c in $checks) {
@@ -700,7 +706,7 @@ jobs:
 
   linux-musl-static:
     needs: format
-    if: needs.format.outputs.run_full == 'true' || needs.format.outputs.run_memcap_draft == 'true' || needs.format.outputs.run_compat_draft == 'true'
+    if: needs.format.outputs.run_full == 'true' || needs.format.outputs.run_memcap_draft == 'true' || needs.format.outputs.run_compat_draft == 'true' || needs.format.outputs.run_recovery_draft == 'true'
     runs-on: ubuntu-24.04
     container:
       image: alpine:3.21
@@ -809,6 +815,29 @@ jobs:
           python3 scripts/check-prev-release-compat.py \
             --package "$pkg" \
             --prev-cache .deps/prev-release/packer-0.2.5-linux-x64-static.tar.gz
+
+  linux-recovery:
+    needs: [format, linux-musl-static]
+    if: needs.format.outputs.run_full == 'true' || needs.format.outputs.run_recovery_draft == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packer-linux-x64-static-ci
+          path: stage-pkg
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/recovery-releases
+          key: recovery-releases-v0.2.5-5d0710da-v0.4.0-72c46938
+      - name: Repair a damaged archive of 1 GiB, 100 patterns
+        run: |
+          set -euo pipefail
+          pkg="$(find stage-pkg -name 'packer-*-linux-x64-static.tar.gz' -print -quit)"
+          test -n "$pkg"
+          python3 scripts/check-recovery.py --package "$pkg" --work-dir "$RUNNER_TEMP" \
+            --prev-cache .deps/recovery-releases
 
   linux-asan-ubsan:
     needs: format

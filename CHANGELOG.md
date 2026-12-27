@@ -5,6 +5,22 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-27
+
+### Changed behaviour
+- **`packer verify` exits with `1` when an archive is whole but its recovery record is damaged.** Its JSON report has the new key `recovery_warning`, the report of `create` has `recovery_bytes`, and that of `inspect` has `recovery_record` when there is one. `packer capabilities` names `1.2` as the archive format.
+
+### Added
+- **An archive can carry a recovery record, and `packer repair` restores a damaged archive from it.** `packer create photos.pkra D:\Photos --recovery 3%` adds parity. Later, `packer repair photos.pkra` writes the archive as it was created, byte for byte, to `photos.repaired.pkra`, as long as no more than 3% of its sectors (4096 bytes each) are damaged. The damage may lie anywhere, also in the record itself, but a third of the record's sectors with checksums must be left. The damaged file is only read, and an encrypted archive needs no password.
+  - **What it costs:** the percentage you choose (1 to 50) and about 0.6% more for checksums, at least 16 KiB. An archive of 1 GiB with 3% became 3.62% larger, its creation took 8.29 instead of 7.83 s, and repairing it took 6.7 s (Linux runner, medians, run `52046291437`).
+  - **What it does not repair:** damage to more sectors than that, or to more than two thirds of the sectors with checksums (they lie in two groups before and behind the parity, so no single run of damage within the limit reaches that many): `repair` then says so, writes nothing, and exits with `4`. Bytes that were inserted or cut out in the middle: `packer salvage` rescues files from such an archive. Above about 2 GiB (at 3%) an archive is divided into parts, and each part has its own 3%.
+  - **In the desktop program:** "Recovery record" in the Create panel, and File > Repair archive...
+- **Archive format 1.2 is 1.1 with this record.** An archive without one is still format 1.1, and only the version number that every archive stores differs from what `0.4.0` writes: built under the version number of `0.4.0`, this code writes the nine test corpora byte for byte as `0.4.0` does, at Balanced and Maximum (run `52062170116`). `0.2.5` and `0.4.0` verify and extract archives with a record; they ignore it. CI checks this with the released programs ([format-v1.md](docs/format/format-v1.md), Section 14).
+
+### Changed
+- **Extracting PDF and old Office files is faster and needs less memory than with `0.4.0`** (`D-0095`). On `docs-office` extraction takes 0.43 instead of 0.55 s at Balanced and 0.49 instead of 0.64 s at Maximum, with at most 55 and 77 MiB instead of 81 and 106 (Linux runner, 4 threads, 5 rounds, run `52053663638`). That is still slower than `0.3.0`, which does not repack these files. The aim was twice the speed of `0.4.0`; it is 1.28 and 1.30 times, and was 1.38 and 1.40 times on the processor of an earlier run (`52007824584`). The pictures inside a document are rebuilt at the same time, the largest documents use all threads, and on Linux `packer extract` gives memory back as soon as it is free. The extracted files are the same, byte for byte.
+- **The other eight corpora keep their speed and memory** at Balanced and Maximum: created and extracted at 0.98 times the speed of `0.4.0` or faster, with at most 5% more memory ([every row](docs/reports/release-0.5.0-against-0.4.0.md)). Two looked slower in 5 rounds, extracting `mixed` at Balanced (0.95 times) and `sources` at Maximum (0.91 times), and were measured again with 25 rounds: 0.187 and 0.185 s, and 0.392 and 0.395 s.
+
 ### Fixed
 - **Reading an archive of very many tiny blocks no longer takes time that grows with the square of their number.** For each part of a file the reader searched the rest of the file for another use of the same block, and for each block that left a full cache it could walk all the others. A crafted archive could keep a processor busy that way. Every release up to `0.4.0` has both searches. What is extracted, and which blocks are decoded again, has not changed.
 

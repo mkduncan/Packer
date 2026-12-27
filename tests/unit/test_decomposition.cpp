@@ -11,6 +11,7 @@
 #include "engine/extract.hpp"
 #include "engine/selftest.hpp"
 #include "engine/verify.hpp"
+#include "filesystem/file.hpp"
 #include "filesystem/metadata.hpp"
 #include "registry/method_ids.hpp"
 #include "registry/registry.hpp"
@@ -1497,6 +1498,100 @@ TEST(Decomposition, DocumentsWithPicturesAreRebuiltAhead) {
     }
 }
 
+// A gray baseline JPEG of `side` by `side` blocks, with `detail` coefficients
+// in each besides the first.
+Bytes photo(unsigned side, unsigned detail, unsigned seed) {
+    Bytes out{0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0};
+    out.insert(out.end(), 64, 16);
+    const auto hi = static_cast<std::uint8_t>(side * 8 >> 8), lo = static_cast<std::uint8_t>(side * 8);
+    for (const int b : {0xFF, 0xC0, 0, 11, 8, +hi, +lo, +hi, +lo, 1, 1, 0x11, 0})
+        out.push_back(static_cast<std::uint8_t>(b));
+    // DC: "0" is a difference of 3 bits. AC: "0" ends the block, "10" is a coefficient of 8 bits.
+    for (const int b : {0xFF, 0xC4, 0, 20, 0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3})
+        out.push_back(static_cast<std::uint8_t>(b));
+    for (const int b : {0xFF, 0xC4, 0, 21, 0x10, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8})
+        out.push_back(static_cast<std::uint8_t>(b));
+    for (const int b : {0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0})
+        out.push_back(static_cast<std::uint8_t>(b));
+    unsigned bits = 0, count = 0;
+    auto put_bits = [&](unsigned value, unsigned n) {
+        bits = bits << n | value;
+        for (count += n; count >= 8; count -= 8) {
+            out.push_back(static_cast<std::uint8_t>(bits >> (count - 8)));
+            if (out.back() == 0xFF)
+                out.push_back(0);
+        }
+    };
+    std::mt19937 g(seed);
+    unsigned step = 0;
+    for (unsigned i = 0; i < side * side; ++i) {
+        step = i % 2 == 0 ? 4 + g() % 4 : step ^ 7; // up, and down again by as much
+        put_bits(step, 4);
+        for (unsigned k = 0; k < detail; ++k)
+            put_bits(0x280 + g() % 2, 10);
+        put_bits(0, 1);
+    }
+    put_bits(0x7F, 7);
+    out.push_back(0xFF);
+    out.push_back(0xD9);
+    return out;
+}
+
+// The pictures of a document are rebuilt side by side, also when it is the only
+// file, and one that needs more memory than they may have together is rebuilt
+// too.
+TEST(Decomposition, PicturesOfADocumentAreRebuiltTogether) {
+    const Bytes large = photo(512, 0, 1);
+    const auto coefficients = [](const Bytes& jpg) {
+        const auto packed = transforms::jpeg_brunsli().forward(jpg, {});
+        EXPECT_TRUE(packed && *packed);
+        const Bytes& repacked = (*packed)->parts.at(0);
+        const std::vector<ByteSpan> parts{repacked};
+        return transforms::jpeg_brunsli().working_memory(parts);
+    };
+    EXPECT_EQ(coefficients(photo(128, 12, 1)), 128u * 128u * 130u);
+    EXPECT_EQ(coefficients(large), 512u * 512u * 130u); // more than 24 MiB
+    for (const unsigned files : {1u, 3u}) {
+        TempDir t;
+        for (unsigned i = 0; i < files; ++i)
+            put(t.path() / std::format("in/{}.pdf", i),
+                pdf_with({zlib_stream(page_mask(60000, i)), photo(128, 12, 10 * i + 2), large,
+                          photo(100, 12, 10 * i + 3), photo(128, 12, 10 * i + 4)}));
+        const auto c = create(builtin("Balanced"), t / "in", t / "x.pkra");
+        ASSERT_TRUE(c) << c.error().message;
+        for (const unsigned threads : {1u, 2u, 3u, 4u, 8u}) {
+            auto r = archive::ArchiveReader::open(t / "x.pkra");
+            ASSERT_TRUE(r) << r.error().message;
+            const auto& x = r->index();
+            EXPECT_GE(
+                std::ranges::count_if(x.streams,
+                                      [](const auto& s) {
+                                          return s.kind == archive::StreamKind::derived &&
+                                                 Registry::instance().transform(s.method.id)->info().key ==
+                                                     "jpeg-brunsli";
+                                      }),
+                3 * static_cast<std::ptrdiff_t>(files) + 1)
+                << notes(*c);
+            std::vector<std::uint64_t> streams;
+            for (const auto& e : x.entries)
+                if (e.type == archive::EntryType::file)
+                    streams.push_back(e.stream);
+            r->plan_streams(streams);
+            EXPECT_TRUE(r->plans_large_buffers());
+            r->decode_ahead(r->read_order(streams), threads, 64u << 20);
+            r->prefetch_derived(streams, threads, 16u << 20);
+            for (const auto& e : x.entries) {
+                if (e.type != archive::EntryType::file)
+                    continue;
+                const auto got = r->stream_bytes(e.stream);
+                ASSERT_TRUE(got) << got.error().message;
+                EXPECT_TRUE(*got == read_file(t / "in" / e.name)) << e.name << ", " << threads << " threads";
+            }
+            EXPECT_LE(r->blocks_decoded(), x.blocks.size());
+        }
+    }
+}
+
 // A document rebuilt from many times its size is extracted after the other
 // files, whatever block it starts in.
 TEST(Decomposition, BulkyDocumentsAreExtractedLast) {
@@ -1580,4 +1675,58 @@ TEST(Decomposition, BulkyDocumentsAreReadABlockAtATime) {
     EXPECT_EQ(back, pdf);
     EXPECT_EQ(r->blocks_decoded(), r->index().blocks.size());
     EXPECT_EQ(r->cached_bytes(), 0u);
+}
+
+// Its pictures are rebuilt before the blocks of the inflated data are read, and
+// the block that holds them is gone by then.
+TEST(Decomposition, PicturesOfABulkyDocumentLeaveNoBlock) {
+    const Bytes pdf = pdf_with({zlib_stream(page_mask(9u << 20, 1)), photo(64, 12, 1),
+                                zlib_stream(page_mask(9u << 20, 2)), photo(64, 12, 2)});
+    TempDir t;
+    put(t / "in/scan.pdf", pdf);
+    const auto c = create(builtin("Balanced"), t / "in", t / "x.pkra");
+    ASSERT_TRUE(c) << c.error().message;
+    for (const unsigned threads : {1u, 2u, 4u}) {
+        auto r = archive::ArchiveReader::open(t / "x.pkra");
+        ASSERT_TRUE(r) << r.error().message;
+        const auto& x = r->index();
+        std::map<std::uint64_t, std::uint64_t> bulk; // blocks of the inflated data, by offset
+        for (std::uint64_t i = 0; i < x.blocks.size(); ++i)
+            if (x.blocks[static_cast<std::size_t>(i)].raw_size > (1u << 20))
+                bulk.emplace(x.blocks[static_cast<std::size_t>(i)].offset, i);
+        ASSERT_GE(bulk.size(), 2u);
+        ASSERT_GT(x.blocks.size(), bulk.size()) << "the pictures have no block of their own";
+        std::vector<std::uint64_t> streams;
+        for (const auto& e : x.entries)
+            if (e.type == archive::EntryType::file)
+                streams.push_back(e.stream);
+        ASSERT_EQ(streams.size(), 1u);
+        r->plan_streams(streams);
+        EXPECT_TRUE(r->plans_large_buffers());
+        r->decode_ahead(r->read_order(streams), threads, 512u << 20);
+        r->prefetch_derived(streams, threads, 16u << 20);
+        r->set_stream_step(0);
+        std::size_t reads = 0;
+        std::uint64_t held = 0, before = 0; // bytes at each read, and blocks decoded before the first
+        fs::testing::set_fault_hook(
+            [&](fs::testing::IoOp op, const stdfs::path&, std::uint64_t offset, std::size_t) {
+                if (op == fs::testing::IoOp::read && bulk.contains(offset)) {
+                    if (reads++ == 0)
+                        before = r->blocks_decoded();
+                    held = std::max(held, r->cached_bytes());
+                }
+                return 0;
+            });
+        Bytes back;
+        const auto read = r->read_stream(streams[0], [&](ByteSpan b) -> Status {
+            back.insert(back.end(), b.begin(), b.end());
+            return {};
+        });
+        fs::testing::set_fault_hook({});
+        ASSERT_TRUE(read) << read.error().message;
+        EXPECT_TRUE(back == pdf) << threads << " threads";
+        EXPECT_GE(reads, bulk.size());
+        EXPECT_EQ(before, x.blocks.size() - bulk.size()) << threads << " threads: pictures left for later";
+        EXPECT_EQ(held, 0u) << threads << " threads: blocks held while another is read";
+    }
 }

@@ -63,6 +63,9 @@ struct ExtractOptions {
     unsigned threads = 0;
     // Decode memory of the blocks decoded ahead and not yet written.
     std::uint64_t decode_ahead_bytes = 512ull << 20;
+    // The program ends after this extraction: when documents are rebuilt from
+    // large buffers, sysinfo::return_large_buffers() may be called for it.
+    bool last_job = false;
     archive::ReadLimits limits;
     archive::PasswordSource password; // encrypted archives
 };
