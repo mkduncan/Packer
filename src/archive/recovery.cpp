@@ -334,7 +334,7 @@ Status write_recovery_record(const fs::InputFile& in, const RecoveryLayout& layo
             for (std::uint64_t at = 0; at < s.data; at += batch.rows()) {
                 const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(batch.rows(), s.data - at));
                 PACKER_TRY_STATUS(
-                    in_shares(n, threads, pool, [&](std::size_t first, std::span<Word> sectors) {
+                    in_shares(n, threads, pool, [&](std::size_t first, std::span<Word> sectors) -> Status {
                         const auto number = static_cast<std::size_t>(at) + first;
                         PACKER_TRY_STATUS(
                             in.read_exact_at((s.first + number) * kSectorSize, bytes_of(sectors)));
@@ -489,12 +489,13 @@ Result<SegmentState> examine_segment(const fs::InputFile& in, const RecoveryReco
                              std::vector<std::uint64_t>& lost) -> Status {
         for (std::uint64_t at = 0; at < count; at += kBatchSectors) {
             const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(kBatchSectors, count - at));
-            PACKER_TRY_STATUS(in_shares(n, threads, pool, [&](std::size_t first, std::span<Word> sectors) {
-                read_what_is_there(in, offset + (at + first) * kSectorSize, sectors);
-                checksum_sectors(sectors, std::span(found).subspan(first, sectors.size() / kSectorWords),
-                                 seed);
-                return Status{};
-            }));
+            PACKER_TRY_STATUS(
+                in_shares(n, threads, pool, [&](std::size_t first, std::span<Word> sectors) -> Status {
+                    read_what_is_there(in, offset + (at + first) * kSectorSize, sectors);
+                    checksum_sectors(sectors, std::span(found).subspan(first, sectors.size() / kSectorWords),
+                                     seed);
+                    return Status{};
+                }));
             for (std::size_t i = 0; i < n; ++i)
                 if (found[i] != controls[static_cast<std::size_t>(first_checksum + at) + i])
                     lost.push_back(at + i);
@@ -518,14 +519,15 @@ Status restore_segment(const fs::InputFile& in, const RecoverySegment& s, const 
     Grid batch(batch_sectors(coder), kSectorWords);
     for (std::uint64_t at = 0; at < s.data; at += batch.rows()) {
         const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(batch.rows(), s.data - at));
-        PACKER_TRY_STATUS(in_shares(n, threads, pool, [&](std::size_t first, std::span<Word> sectors) {
-            const std::uint64_t offset = (s.first + at + first) * kSectorSize;
-            read_what_is_there(in, offset, sectors);
-            clear_lost(sectors, at + first, state.lost_data);
-            if (rebuild)
-                batch.put(first, sectors);
-            return out.write_at(offset, bytes_of(sectors));
-        }));
+        PACKER_TRY_STATUS(
+            in_shares(n, threads, pool, [&](std::size_t first, std::span<Word> sectors) -> Status {
+                const std::uint64_t offset = (s.first + at + first) * kSectorSize;
+                read_what_is_there(in, offset, sectors);
+                clear_lost(sectors, at + first, state.lost_data);
+                if (rebuild)
+                    batch.put(first, sectors);
+                return out.write_at(offset, bytes_of(sectors));
+            }));
         if (rebuild) {
             const auto groups = static_cast<std::size_t>(div_up(n, coder.rows()));
             batch.clear(n, groups * coder.rows() - n);
@@ -538,7 +540,7 @@ Status restore_segment(const fs::InputFile& in, const RecoverySegment& s, const 
     coder.finish();
     batch.clear(0, coder.rows());
     PACKER_TRY_STATUS(in_shares(static_cast<std::size_t>(s.parity), threads, pool,
-                                [&](std::size_t first, std::span<Word> sectors) {
+                                [&](std::size_t first, std::span<Word> sectors) -> Status {
                                     read_what_is_there(in, s.parity_offset() + first * kSectorSize, sectors);
                                     clear_lost(sectors, first, state.lost_parity);
                                     batch.put(first, sectors);

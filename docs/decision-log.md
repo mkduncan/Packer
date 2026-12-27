@@ -4718,16 +4718,21 @@ decision gets a new entry that supersedes the old one.
   2. The code is a Reed-Solomon code over GF(2^64), computed with an additive FFT
      in `O(n log m)`. A field this large gives every sector of an archive of any
      size a place of its own, and its products are one instruction on x86-64
-     (PCLMULQDQ) and ARM (PMULL). Processors without them use tables.
+     (PCLMULQDQ, or VPCLMULQDQ for two at a time) and ARM (PMULL). Processors
+     without them use tables.
   3. Parity above 16,384 sectors (64 MiB) is divided among segments of equal size,
-     which bounds the memory to two buffers of 64 MiB. A larger segment would
-     spread the budget over more data: with 16,384 the number of random hits in one
-     segment varies by 0.8% of its share (one standard deviation).
+     which bounds the memory to two buffers of 64 MiB and 256 KiB for each thread.
+     A larger segment would spread the budget over more data: with 16,384 the
+     number of random hits in one segment varies by 0.8% of its share (one standard
+     deviation).
   4. The checksums are kept in control sectors at both ends of a segment's parity,
      with twice as many control sectors of parity for them. Each repeats the
      layout and the trailer, so any one of them is enough to begin.
   5. The record covers the stored bytes, the header included. It needs no
      password and does not know what the archive holds.
+  6. The finished archive is read once more for the record. The writer flushes
+     every 64 MiB and then has Linux drop these pages; with a record it leaves them
+     in the page cache, where they are clean and can be dropped at any time.
 - **Compatibility:** the record is announced by an optional feature bit, and
   readers since 0.2.0 accept bytes between the index and the trailer. An archive
   with a record is format 1.2 with `min_reader` 1.1, one without is written as

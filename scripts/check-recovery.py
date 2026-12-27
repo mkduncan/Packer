@@ -19,6 +19,7 @@ import argparse
 import filecmp
 import importlib.util
 import json
+import os
 import pathlib
 import random
 import shutil
@@ -102,28 +103,38 @@ def repair(tool: str, bad: pathlib.Path, good: pathlib.Path, expect: int = 0) ->
     return json.loads(run([tool, "repair", str(bad), "--output", str(good), "--json", "--quiet"], expect))
 
 
-def check_speed(tool: str, content: pathlib.Path, work: pathlib.Path, percent: int, repeat: int,
-                minimum: float) -> pathlib.Path:
+def child_seconds() -> float:
+    """Processor time of the programs that have ended (0 on Windows)."""
+    t = os.times()
+    return t.children_user + t.children_system
+
+
+def measure_speed(tool: str, content: pathlib.Path, work: pathlib.Path, percent: int,
+                  repeat: int) -> tuple[pathlib.Path, float]:
+    """The archive with a record, and how fast creating it is compared with one without."""
     times: dict[bool, list[float]] = {False: [], True: []}
+    busy: dict[bool, list[float]] = {False: [], True: []}
     archive = {False: work / "without.pkra", True: work / "whole.pkra"}
     for n in range(repeat + 1):
         for record in ((False, True) if n % 2 else (True, False)):
             cmd = [tool, "create", str(archive[record]), str(content), "--overwrite", "--quiet"]
             if record:
                 cmd += ["--recovery", f"{percent}%"]
-            start = time.perf_counter()
+            start, start_busy = time.perf_counter(), child_seconds()
             run(cmd)
             if n:  # the first round fills the caches
                 times[record].append(time.perf_counter() - start)
+                busy[record].append(child_seconds() - start_busy)
     without, with_record = statistics.median(times[False]), statistics.median(times[True])
     sizes = [archive[r].stat().st_size for r in (False, True)]
     print(f"creation: {without:.2f} s without a record, {with_record:.2f} s with {percent}%: "
-          f"speed ratio {without / with_record:.3f} (at least {minimum}); "
+          f"speed ratio {without / with_record:.3f}; "
           f"{sizes[0]} -> {sizes[1]} bytes (+{100 * (sizes[1] / sizes[0] - 1):.2f}%)", flush=True)
+    for record, name in ((False, "without"), (True, "with")):
+        print(f"  {name}: {' '.join(f'{t:.2f}' for t in times[record])} s, "
+              f"processor time {statistics.median(busy[record]):.2f} s", flush=True)
     archive[False].unlink()
-    if without / with_record < minimum:
-        raise RuntimeError("creation with a recovery record is too slow")
-    return archive[True]
+    return archive[True], without / with_record
 
 
 def check_repairs(tool: str, whole: pathlib.Path, work: pathlib.Path, patterns: int) -> None:
@@ -252,11 +263,14 @@ def main() -> int:
         with (content / f"part{i:02}.bin").open("wb") as f:
             for _ in range(args.content_mib // 16):
                 f.write(rng.randbytes(1 << 20))
-    whole = check_speed(tool, content, work, args.percent, args.repeat, args.min_speed)
+    whole, speed = measure_speed(tool, content, work, args.percent, args.repeat)
     check_repairs(tool, whole, work, args.patterns)
     if args.prev_cache:
         check_releases(tool, work, args.prev_cache)
     shutil.rmtree(work)
+    if speed < args.min_speed:
+        raise RuntimeError(f"creation with a recovery record has {speed:.3f} of the speed without, "
+                           f"and {args.min_speed} is the least allowed")
     return 0
 
 
