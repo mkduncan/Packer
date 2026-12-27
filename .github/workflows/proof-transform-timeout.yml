@@ -1,0 +1,72 @@
+name: proof-transform-timeout
+on:
+  push:
+    branches: [proof/transform-timeout]
+permissions:
+  contents: read
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [20c982977dd7baae6850f0005debaa328333fcd7, v0.4.0]
+        n: [1, 2]
+    name: windows ${{ matrix.ref }} ${{ matrix.n }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: proofsrc }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}", path: src }
+      - uses: actions/cache/restore@v4
+        with:
+          path: src/.deps/dl
+          key: deps-none
+          restore-keys: deps-
+      - shell: pwsh
+        working-directory: src
+        run: |
+          python ../proofsrc/proof/patch_timing.py; if ($LASTEXITCODE) { exit 1 }
+          $e = "$PWD\scripts\msvc-env.cmd"
+          & cmd /c "`"$e`" cmake --preset win-fuzz && `"$e`" cmake --build --preset win-fuzz --target fuzz_transform"; if ($LASTEXITCODE) { exit 1 }
+          $vc = (& cmd /c "`"$e`" cmd /c echo %VCToolsInstallDir%" 2>$null | Select-Object -Last 1).Trim()
+          $env:PATH = (Join-Path $vc "bin/Hostx64/x64") + ";" + $env:PATH
+          $exe = (Get-ChildItem build/win-fuzz -Recurse -Filter fuzz_transform.exe | Select-Object -First 1).FullName
+          Get-CimInstance Win32_Processor | ForEach-Object { "CPU $($_.Name) $($_.NumberOfLogicalProcessors)" }
+          $unit = "$PWD\..\proofsrc\proof\gzip-zopfli.bin"
+          foreach ($busy in 0, 4) {
+            $jobs = 1..$busy | Where-Object { $busy } | ForEach-Object { Start-Process python -ArgumentList '-c','"while True: pass"' -PassThru -WindowStyle Hidden }
+            foreach ($i in 1..5) {
+              $sw = [Diagnostics.Stopwatch]::StartNew()
+              & $exe -timeout=120 -rss_limit_mb=2048 $unit 2>&1 | Select-String "TIMING|ERROR" | ForEach-Object { "  $($_.Line)" }
+              "UNIT busy=$busy run=$i exit=$LASTEXITCODE total_ms=$($sw.ElapsedMilliseconds)"
+            }
+            $jobs | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+          }
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [20c982977dd7baae6850f0005debaa328333fcd7, v0.4.0]
+    name: linux ${{ matrix.ref }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: proofsrc }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}", path: src }
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev pkg-config
+      - working-directory: src
+        run: |
+          set -euo pipefail
+          python3 ../proofsrc/proof/patch_timing.py
+          cmake --preset linux-fuzz -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19
+          cmake --build --preset linux-fuzz --target fuzz_transform
+          exe=$(find build/linux-fuzz -name fuzz_transform -type f | head -1)
+          lscpu | grep "Model name"
+          for i in 1 2 3 4 5; do
+            s=$(date +%s%3N); "$exe" -timeout=120 ../proofsrc/proof/gzip-zopfli.bin 2>&1 | grep "TIMING\|ERROR" | sed 's/^/  /' || true
+            echo "UNIT run=$i total_ms=$(( $(date +%s%3N) - s ))"
+          done
