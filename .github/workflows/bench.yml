@@ -200,10 +200,13 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Every file is compared with its hash before it is used, and what is missing
+      # is downloaded and saved below, also when the run fails.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .bench-cache
-          key: bench-ext-${{ matrix.corpus }}-${{ hashFiles('scripts/bench-corpora.json') }}
+          key: bench-ext-${{ matrix.corpus }}-${{ hashFiles('scripts/bench-corpora.json') }}-${{ github.run_id }}
+          restore-keys: bench-ext-${{ matrix.corpus }}-${{ hashFiles('scripts/bench-corpora.json') }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bench-tools-linux
@@ -214,10 +217,20 @@ jobs:
             sudo apt-get update && sudo apt-get install -y flac
           fi
       - name: Materialize corpus ${{ matrix.corpus }}
+        id: corpora
         run: |
+          mkdir -p .bench-cache
+          files() { find .bench-cache -type f ! -name '*.tmp' | wc -l; }
+          had=$(files)
+          trap '[ "$(files)" = "$had" ] || echo new_files=true >> "$GITHUB_OUTPUT"' EXIT
           python3 scripts/bench-corpus.py --out /tmp/corpora \
             --external-manifest scripts/bench-corpora.json --cache .bench-cache \
             --deps-cache .deps/dl --sevenzip stage-bin/baselines/7zz --only "${{ matrix.corpus }}"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.corpora.outputs.new_files == 'true'
+        with:
+          path: .bench-cache
+          key: bench-ext-${{ matrix.corpus }}-${{ hashFiles('scripts/bench-corpora.json') }}-${{ github.run_id }}
       - name: Run benchmark for ${{ matrix.corpus }}
         run: |
           python3 scripts/bench-baselines.py \
@@ -286,10 +299,13 @@ jobs:
         with:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Every file is compared with its hash before it is used, and what is missing
+      # is downloaded and saved below, also when the run fails.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .bench-cache
-          key: bench-ext-all-${{ hashFiles('scripts/bench-corpora.json') }}
+          key: bench-ext-all-${{ hashFiles('scripts/bench-corpora.json') }}-${{ github.run_id }}
+          restore-keys: bench-ext-all-${{ hashFiles('scripts/bench-corpora.json') }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bench-tools-linux
@@ -315,17 +331,31 @@ jobs:
           tar -xzf /tmp/base-dl/*.tar.gz -C /tmp/base-bin
           cp $(find /tmp/base-bin -name packer -type f | head -n1) stage-bin/packer-baseline
           chmod +x stage-bin/packer-baseline
-      - name: Build requested corpora and run interleaved compare
+      - name: Build requested corpora
+        id: corpora
+        run: |
+          set -euo pipefail
+          mkdir -p .bench-cache
+          files() { find .bench-cache -type f ! -name '*.tmp' | wc -l; }
+          had=$(files)
+          trap '[ "$(files)" = "$had" ] || echo new_files=true >> "$GITHUB_OUTPUT"' EXIT
+          sudo apt-get update && sudo apt-get install -y flac 7zip
+          corpora="${{ inputs.corpora || 'silesia sources mixed docs-office' }}"
+          python3 scripts/bench-corpus.py --out /tmp/corpora \
+            --external-manifest scripts/bench-corpora.json --cache .bench-cache \
+            --deps-cache .deps/dl --only $corpora
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.corpora.outputs.new_files == 'true'
+        with:
+          path: .bench-cache
+          key: bench-ext-all-${{ hashFiles('scripts/bench-corpora.json') }}-${{ github.run_id }}
+      - name: Run interleaved compare
         env:
           MEMORY_MIB: ${{ inputs.memory_mib }}
         run: |
           set -euo pipefail
-          sudo apt-get update && sudo apt-get install -y flac 7zip
           corpora="${{ inputs.corpora || 'silesia sources mixed docs-office' }}"
           profiles="${{ inputs.profiles || 'Balanced Maximum' }}"
-          python3 scripts/bench-corpus.py --out /tmp/corpora \
-            --external-manifest scripts/bench-corpora.json --cache .bench-cache \
-            --deps-cache .deps/dl --only $corpora
           limit=()
           if [ -n "$MEMORY_MIB" ]; then
             limit=(sudo systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)" \
