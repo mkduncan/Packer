@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -32,6 +33,7 @@
 #include <set>
 #include <stop_token>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 #include <zlib.h>
@@ -552,6 +554,40 @@ TEST(DeflateRebuild, LibdeflateZopfliAndRleStreamsAreRebuiltInVersion2) {
     auto r_rle = round_trip(rle_z);
     ASSERT_TRUE(r_rle);
     EXPECT_EQ(rebuilt(r_rle->out), 1u);
+}
+
+// A cancelled search does not wait for the Zopfli encoding it is in. Only the
+// time shows that, so one try in five has to end early.
+TEST(DeflateRebuild, StopsWithinAZopfliEncoding) {
+    using clock = std::chrono::steady_clock;
+    const Bytes full = kat_input();
+    const Bytes in(full.begin(), full.begin() + 48000);
+    auto zp = Registry::instance().find("zopfli")->block->encode(in, {14}, {});
+    ASSERT_TRUE(zp);
+    Bytes gz{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 2, 3};
+    gz.insert(gz.end(), zp->begin(), zp->end());
+    le32(gz, crc(in));
+    le32(gz, static_cast<std::uint32_t>(in.size()));
+    bool early = false;
+    for (int attempt = 0; attempt < 5 && !early; ++attempt) {
+        const auto start = clock::now();
+        ASSERT_TRUE(tf().forward(gz, {}));
+        const auto whole = clock::now() - start;
+        std::stop_source stop;
+        TransformContext ctx;
+        ctx.stop = stop.get_token();
+        const std::jthread later([&] {
+            std::this_thread::sleep_for(whole / 4);
+            stop.request_stop();
+        });
+        const auto again = clock::now();
+        const auto r = tf().forward(gz, ctx);
+        early = !r && clock::now() - again < whole / 2;
+        if (!r) {
+            EXPECT_EQ(r.error().code, ErrorCode::cancelled);
+        }
+    }
+    EXPECT_TRUE(early);
 }
 
 TEST(DeflateRebuild, StreamsFromOtherEncodersAreLeftAlone) {

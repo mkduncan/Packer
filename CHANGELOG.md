@@ -23,6 +23,7 @@ the archive format is versioned independently (docs/format/).
 
 ### Fixed
 - **Reading an archive of very many tiny blocks no longer takes time that grows with the square of their number.** For each part of a file the reader searched the rest of the file for another use of the same block, and for each block that left a full cache it could walk all the others. A crafted archive could keep a processor busy that way. Every release up to `0.4.0` has both searches. What is extracted, and which blocks are decoded again, has not changed.
+- **Cancel, and the time limit per file, now also stop a search with Zopfli.** To store a ZIP, PNG or gzip file smaller, Packer looks for the settings that its writer used, and for streams of at most 64 KiB it also tries the slow Zopfli encoder. Until now such a try ran to its end. A fuzz run found a file on which that takes 12 seconds in the instrumented Windows build ([`52085794302`](https://github.com/mkduncan/Packer/actions/runs/52085794302)); `0.4.0` has the fault too. An archive can differ only where such a try would have run past the time limit.
 
 ## [0.4.0] - 2026-12-26
 
