@@ -349,9 +349,9 @@ The macOS program is **not notarized**: Apple has not checked it, and macOS refu
 
 <!-- macos-install -->
 ```bash
-tar -xzf packer-0.4.0-macos-arm64.tar.gz
-xattr -dr com.apple.quarantine packer-0.4.0-macos-arm64
-./packer-0.4.0-macos-arm64/packer version
+tar -xzf packer-0.5.0-macos-arm64.tar.gz
+xattr -dr com.apple.quarantine packer-0.5.0-macos-arm64
+./packer-0.5.0-macos-arm64/packer version
 ```
 
 If the browser has already unpacked the archive, leave out the first line. There is no desktop program for macOS.
@@ -533,7 +533,7 @@ pwsh scripts/build.ps1 -Preset win-msvc-release -Tier full -Verify
 pwsh scripts/build.ps1 -Preset win-release-cxx26 -Tier full -Verify
 ```
 
-The portable package is written to `dist/packer-0.4.0-windows-x64.zip` (with `.sha256` checksum, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `sbom.spdx.json`, `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`). Published release binaries are currently unsigned (see [SECURITY.md](SECURITY.md) for SHA-256 verification instructions).
+The portable package is written to `dist/packer-0.5.0-windows-x64.zip` (with `.sha256` checksum, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `sbom.spdx.json`, `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`). Published release binaries are currently unsigned (see [SECURITY.md](SECURITY.md) for SHA-256 verification instructions).
 
 ### Linux Build (Tier 2)
 

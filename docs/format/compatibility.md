@@ -17,7 +17,7 @@ identifiers and versions in [methods.md](methods.md).
 | 0.2.5 | 1.1 (unchanged) | 1.0, 1.1 | no archive format or method changes; restores D-0047 out-of-memory warning/fallback policy across optional candidates, user-chosen codecs (incl. Zopfli OOM recovery), and exact exit code 5 on required allocations; adds packaged CLI/GUI release smoke tests and reproducible pinned CI benchmark tables (all 166 reference archives unchanged and bit-exact) |
 | 0.3.0 | 1.1 (unchanged) | 1.0, 1.1 | no archive format or method changes; blocks won by a slow decoder may be stored as several smaller blocks, and files of parallel trees may be stored in a different order (D-0093), which 0.2.x reads: CI has the released 0.2.5 list, verify, and extract such archives (all 166 reference archives unchanged and bit-exact) |
 | 0.4.0 | 1.1 (unchanged) | 1.0, 1.1 | no archive format or method changes; pictures and sound inside PDF and old Office files are repacked, and a document that inflates a lot is stored in blocks of its own of at most 16 MiB (D-0094), which 0.2.x reads: CI has the released 0.2.5 list, verify, and extract such an archive (all 166 reference archives unchanged and bit-exact) |
-| unreleased | 1.1, or 1.2 with a recovery record (still `min_reader` 1.1) | 1.0, 1.1, 1.2 | optional recovery record before the trailer (D-0096, [format-v1.md](format-v1.md) Section 14). Older versions ignore it: CI has the released 0.2.5 and 0.4.0 verify and extract such an archive. An archive without a record is still format 1.1, byte for byte |
+| 0.5.0 | 1.1, or 1.2 with a recovery record (still `min_reader` 1.1) | 1.0, 1.1, 1.2 | optional recovery record before the trailer (D-0096, [format-v1.md](format-v1.md) Section 14). Older versions ignore it: CI has the released 0.2.5 and 0.4.0 verify and extract such an archive. An archive without a record is still format 1.1, byte for byte |
 
 An archive records the format version, the writing application
 (`Written by` in `packer inspect`), every method identifier and version its
@@ -32,7 +32,7 @@ Every method that format 1.0 defines is decoded by 0.1.0 and by every later
 1.x release. Method versions are permanent: a changed bitstream gets a new
 version or identifier, never a reinterpretation of an old one.
 
-| Method | Identifier, version | Kind | Decoder in 0.4.x |
+| Method | Identifier, version | Kind | Decoder in 0.5.x |
 |---|---|---|---|
 | store | 0x0000 v1 | codec | built in |
 | zstd | 0x0001 v1 | codec | Zstandard 1.6.0 |
