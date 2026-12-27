@@ -24,6 +24,7 @@ packer_add_test_executable(packer_unit_tests fast
   unit/test_salvage.cpp
   unit/test_erasure_code.cpp
   unit/test_recovery.cpp
+  unit/test_update.cpp
   unit/test_faults.cpp
   unit/test_filters.cpp
   unit/test_decomposition.cpp
@@ -352,6 +353,10 @@ add_test(NAME full.Cli.KilledRunsLeaveNoIncompleteOutput
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
           "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/crash-recovery" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/crash_recovery.cmake")
 set_tests_properties(full.Cli.KilledRunsLeaveNoIncompleteOutput PROPERTIES LABELS full RUN_SERIAL TRUE)
+add_test(NAME full.Cli.UpdateContract
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/update-contract" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/update_contract.cmake")
+set_tests_properties(full.Cli.UpdateContract PROPERTIES LABELS full)
 packer_cli_test(InspectArchive 0 ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --json
   REGEX "\"decodable\": true" FIXTURE fuzz_seeds)
 packer_cli_test(VerifyChunkRefLimitEnforced 5

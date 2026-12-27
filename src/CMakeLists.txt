@@ -58,6 +58,7 @@ add_library(packer_engine STATIC
   engine/repair.cpp
   engine/salvage.cpp
   engine/selftest.cpp
+  engine/update.cpp
   engine/verify.cpp
   filesystem/file.cpp
   filesystem/metadata.cpp

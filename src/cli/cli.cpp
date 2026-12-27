@@ -24,6 +24,7 @@
 #include "engine/report_json.hpp"
 #include "engine/salvage.hpp"
 #include "engine/selftest.hpp"
+#include "engine/update.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/os.hpp"
 #include "registry/registry.hpp"
@@ -1097,6 +1098,182 @@ int cmd_create(const Args& a) {
                : exit_warnings;
 }
 
+int cmd_update(const Args& a) {
+    if (a.positional.size() < 2)
+        return usage_error("update <archive> <input>...");
+    const stdfs::path cfg = config_dir(a);
+    std::vector<config::Issue> issues;
+    auto base = resolve_profile(a.value("profile").value_or("Balanced"), cfg, issues);
+    if (!base)
+        return fail_config(base.error());
+    if (auto s = inherit_rules(*base, cfg); !s)
+        return fail_config(s.error());
+    auto prof = apply_overrides(*base, a);
+    if (!prof)
+        return fail_config(prof.error());
+    auto v = config::validate_profile(*prof);
+    issues.insert(issues.end(), v.begin(), v.end());
+    if (!issues.empty())
+        err(config::format_issues(issues));
+    if (config::has_errors(issues))
+        return exit_usage;
+
+    engine::UpdateOptions o;
+    o.archive = to_path(a.positional[0]);
+    for (std::size_t i = 1; i < a.positional.size(); ++i)
+        o.inputs.push_back(to_path(a.positional[i]));
+    o.profile = std::move(*prof);
+    o.check_content = a.has("check-content");
+    o.keep_deleted = a.has("keep-deleted");
+    o.dry_run = a.has("dry-run");
+    if (auto u = a.value("on-unreadable")) {
+        if (*u == "skip")
+            o.unreadable = engine::UnreadablePolicy::skip;
+        else if (*u == "abort")
+            o.unreadable = engine::UnreadablePolicy::abort;
+        else
+            return usage_error("--on-unreadable must be skip or abort");
+    }
+    o.scan.capture_security = !a.has("no-security");
+    o.scan.capture_ownership = !a.has("no-security");
+    o.scan.capture_xattrs = !a.has("no-security");
+    o.scan.capture_alt_streams = !a.has("no-alt-streams");
+    o.scan.capture_atime = a.has("atime");
+    o.scan.exclude = a.all("exclude");
+    if (auto m = a.value("memory-limit")) {
+        std::uint64_t mib = 0;
+        if (!parse_number(*m, mib) || mib == 0 || mib > (1ull << 24))
+            return usage_error("--memory-limit needs a size in MiB");
+        o.limits.max_block_memory = mib << 20;
+    }
+    std::string lim_err;
+    if (!parse_read_limits(a, o.limits, lim_err))
+        return usage_error(lim_err);
+
+    std::optional<archive::SecretBytes> password;
+    if (a.has("encrypt")) {
+        auto p = read_password(a, true);
+        if (!p)
+            return fail(p.error());
+        password = std::move(*p);
+        o.encryption = archive::EncryptOptions{password->view()};
+        o.password = [&password] { return archive::SecretBytes::copy(password->view()); };
+    } else {
+        o.password = password_source(a);
+    }
+
+    if (auto p = a.value("recovery")) {
+        std::string number = *p;
+        if (number.ends_with('%'))
+            number.pop_back();
+        unsigned pct = 0;
+        if (!parse_number(number, pct) ||
+            (pct != 0 && (pct < archive::kMinRecoveryPercent || pct > archive::kMaxRecoveryPercent)))
+            return usage_error(
+                std::format("--recovery needs 0 or a whole percentage from {} to {}, such as 3%",
+                            archive::kMinRecoveryPercent, archive::kMaxRecoveryPercent));
+        o.recovery_percent = pct;
+    }
+
+    engine::Progress progress;
+    Result<engine::UpdateReport> r = [&] {
+        ProgressPrinter pp(a, progress);
+        return engine::update_archive(o, progress, interrupt_source().get_token());
+    }();
+    if (!r)
+        return fail(r.error());
+    const auto& rep = *r;
+    const double ratio =
+        rep.input_bytes ? static_cast<double>(rep.archive_bytes) / static_cast<double>(rep.input_bytes) : 0.0;
+    if (a.has("json")) {
+        out(report(a, engine::update_report_json(rep)));
+    } else {
+        leftovers_text(rep.leftovers);
+        for (const auto& i : rep.issues)
+            err(std::format("warning: {}: {}{}\n", i.path, i.message, i.skipped ? " (skipped)" : ""));
+        if (rep.dry_run) {
+            out(std::format("dry run for {} (profile: {})\n"
+                            "  new: {}, changed: {}, moved: {}, deleted: {}, unchanged: {}",
+                            path_text(rep.archive), rep.profile, rep.added, rep.changed, rep.moved,
+                            rep.deleted, rep.unchanged));
+            if (rep.kept_deleted)
+                out(std::format(", kept deleted: {}", rep.kept_deleted));
+            if (rep.untouched_files)
+                out(std::format(", untouched: {}", rep.untouched_files));
+            out("\n");
+            for (const auto& c : rep.changes) {
+                if (c.action == engine::UpdateAction::moved)
+                    out(std::format("  moved     {} -> {}\n", c.from_path, c.path));
+                else
+                    out(std::format("  {:<9} {}\n", engine::update_action_name(c.action), c.path));
+            }
+            out(std::format("  blocks: {} copied, {} to re-encode{}\n", rep.blocks_copied,
+                            rep.blocks_reencoded, rep.rebuilt_fresh ? " (would rebuild from scratch)" : ""));
+            if (rep.recovery_percent)
+                out(std::format("  recovery record: {}%\n", rep.recovery_percent));
+            out(excluded_text(rep.excluded));
+            for (const auto& n : rep.notes)
+                out("  note: " + n + "\n");
+        } else {
+            std::string methods;
+            for (const auto& m : rep.methods)
+                methods += (methods.empty() ? "" : ", ") + m;
+            out(std::format("updated {} (profile: {})\n"
+                            "  new: {}, changed: {}, moved: {}, deleted: {}, unchanged: {}",
+                            path_text(rep.archive), rep.profile, rep.added, rep.changed, rep.moved,
+                            rep.deleted, rep.unchanged));
+            if (rep.kept_deleted)
+                out(std::format(", kept deleted: {}", rep.kept_deleted));
+            if (rep.untouched_files)
+                out(std::format(", untouched: {}", rep.untouched_files));
+            out(std::format("\n  {} files, {} directories, {} links, {} hard links\n"
+                            "  {} bytes -> {} bytes ({:.2f}%) in {:.2f} s\n"
+                            "  {} blocks ({} copied, {} encoded, {} stored raw): {}\n"
+                            "  post-write verification: {}\n",
+                            rep.files, rep.directories, rep.links, rep.hardlinks, rep.input_bytes,
+                            rep.archive_bytes, ratio * 100.0, rep.seconds, rep.blocks, rep.blocks_copied,
+                            rep.blocks_encoded, rep.stored_blocks, methods,
+                            rep.post_write_verified ? "passed" : "not run"));
+            if (rep.encryption_overhead_bytes)
+                out(std::format(
+                    "  encrypted: {} bytes of key record and authentication tags, included in the size\n",
+                    rep.encryption_overhead_bytes));
+            if (rep.recovery_bytes)
+                out(std::format("  recovery record ({}%): {} bytes, included in the size\n",
+                                rep.recovery_percent, rep.recovery_bytes));
+            if (rep.reencoded_files)
+                out(std::format("  re-encoded: {} files (content fidelity)\n", rep.reencoded_files));
+            out("  objective: " + rep.objective + "\n");
+            out(excluded_text(rep.excluded));
+            if (!rep.dedup.strategy.empty())
+                out(std::format(
+                    "  deduplication ({}): {} repeated chunks ({} bytes), {} shared streams ({} bytes)\n",
+                    rep.dedup.strategy, rep.dedup.duplicate_chunks, rep.dedup.duplicate_chunk_bytes,
+                    rep.dedup.shared_streams, rep.dedup.shared_stream_bytes));
+            if (rep.target_ratio)
+                out(std::format("  target ratio {:.3f}: {} (achieved {:.3f}; {})\n", *rep.target_ratio,
+                                rep.target_met ? "met" : "not met", ratio,
+                                o.profile.optimization.target_is_best_effort ? "best effort" : "required"));
+            for (const auto& n : rep.notes)
+                out("  note: " + n + "\n");
+            if (a.has("explain")) {
+                for (const auto& t : rep.transforms)
+                    out(std::format("transform {} on {}{} (depth {}): {}\n", t.method, t.item,
+                                    t.part.empty() ? "" : " part " + t.part, t.depth, t.note));
+                out("decisions:\n");
+                for (const auto& d : rep.decisions)
+                    out(decision_text(d));
+            }
+        }
+    }
+    if (!rep.target_met)
+        err("warning: the target archive ratio was not met\n");
+    return issues.empty() && rep.issues.empty() && rep.skipped_candidates.empty() && rep.target_met &&
+                   !kept_any(rep.leftovers)
+               ? exit_success
+               : exit_warnings;
+}
+
 std::string bytes_text(std::uint64_t b) {
     if (b >= (1ull << 30))
         return std::format("{:.2f} GiB", static_cast<double>(b) / (1ull << 30));
@@ -1939,6 +2116,21 @@ Commands:
       --no-security --no-alt-streams --atime   metadata capture switches
       --no-verify              skip the post-write archive verification pass
       --explain                print each block's decision record (candidates, costs, reason)
+  update <archive> <input>...  write a new archive from the old one, encoding only what changed
+      --profile <p>            profile for new blocks (default: Balanced)
+      --codec <key> [--level <n>]  use one codec for new blocks ("store" for none)
+      --set <key>=<value>      override any profile key for new blocks (repeatable)
+      --threads <n>            worker threads (default: profile, then all)
+      --exclude <glob>         skip matching names (repeatable)
+      --check-content          compare BLAKE3 digests instead of file size and time
+      --keep-deleted           keep archive entries whose paths are gone from disk
+      --dry-run                show what would change without writing a new archive
+      --encrypt                encrypt an unencrypted archive (encrypted archives stay encrypted)
+      --recovery <n>%          override the recovery record percentage (0 to remove, or 1 to 50)
+      --on-unreadable skip|abort   unreadable inputs keep their old version and warn (default) or abort
+      --no-security --no-alt-streams --atime   metadata capture switches
+      --memory-limit <MiB> --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
+      --explain                print each new block's decision record
   extract <archive> [entry...] restore everything, or the named entries
       --output <dir>           destination (default: current directory)
       --existing fail|skip|overwrite|resume   existing destination files (default: fail;
@@ -2031,7 +2223,7 @@ Commands:
 
 Common options:
   --json                   machine-readable output
-  --no-names               with --json (create, analyze, extract, verify, bench): file and folder
+  --no-names               with --json (create, update, analyze, extract, verify, bench): file and folder
                            names replaced by "<name N>"
   --config-dir <dir>       configuration directory (default: per-user location)
   --overwrite              allow replacing existing files
@@ -2113,6 +2305,13 @@ bool command_options(const std::string& cmd, std::set<std::string>& flags, std::
                       "password-stdin", "no-security", "no-alt-streams", "atime", "no-verify", "explain"});
         values.insert({"config-dir", "profile", "codec", "level", "set", "threads", "exclude",
                        "on-unreadable", "recovery"});
+    } else if (cmd == "update") {
+        cancellable = true;
+        flags.insert({"json", "no-names", "progress", "quiet", "encrypt", "password-stdin", "check-content",
+                      "keep-deleted", "dry-run", "no-security", "no-alt-streams", "atime", "explain"});
+        values.insert({"config-dir", "profile", "codec", "level", "set", "threads", "exclude",
+                       "on-unreadable", "recovery", "memory-limit", "index-limit", "chunk-ref-limit",
+                       "kdf-memory-limit"});
     } else if (cmd == "extract") {
         cancellable = true;
         flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "password-stdin", "no-timestamps",
@@ -2192,7 +2391,7 @@ int fuzz_parse_args(const std::vector<std::string>& args) {
         archive::ReadLimits lim;
         if (!parse_read_limits(*a, lim, error))
             return exit_usage;
-        if (cmd == "create" || cmd == "analyze" || cmd == "rules" || cmd == "bench") {
+        if (cmd == "create" || cmd == "update" || cmd == "analyze" || cmd == "rules" || cmd == "bench") {
             const auto base_opt = config::find_builtin("Balanced");
             if (!base_opt)
                 return exit_internal;
@@ -2288,6 +2487,8 @@ int run(const std::vector<std::string>& args) {
             return cmd_inspect(*a);
         if (cmd == "create")
             return cmd_create(*a);
+        if (cmd == "update")
+            return cmd_update(*a);
         if (cmd == "analyze")
             return cmd_analyze(*a);
         if (cmd == "rules")

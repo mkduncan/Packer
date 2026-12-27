@@ -4815,3 +4815,54 @@ decision gets a new entry that supersedes the old one.
   `GuiModel.ADamagedArchiveWithARecoveryRecordIsRepaired`,
   `full.RoundTrip.CliContract`, `fast.Compat.ReferenceArchivesRestoreBitExactly`,
   fuzz targets `recovery` and `repair`, and the CI job `linux-recovery`.
+
+<a id="d-0097"></a>
+## D-0097 Incremental archive updates (`packer update`) (0.6.0)
+
+- **Problem:** Keeping an archive of a large folder up to date by running
+  `packer create` re-encodes every unchanged file, which on a `Maximum` archive
+  can take minutes when only a handful of files changed.
+- **Decision:** Add `packer update <archive> <input>...` (`src/engine/update.cpp`),
+  which writes a new `.pkra` archive from the old one and encodes only what
+  changed.
+  1. **No format change:** Updated archives stay format 1.1 (or 1.2 when a
+     recovery record is present) and are verified and extracted by `v0.4.0`.
+  2. **Copy intact blocks without decoding:** Unchanged files (matched by
+     lossless path key, size, and `mtime`, or BLAKE3 digest under
+     `--check-content`, using `content_origin` original size/digest when
+     present) and moved/renamed files (detected by hashing only newly appeared
+     files whose size matches a gone file) reuse their old streams. A kept block
+     is read directly as verified compressed payload via
+     `ArchiveReader::read_block_payload()` and written without decoding.
+  3. **Encrypted re-sealing:** Encrypted archives stay encrypted under a fresh
+     archive UUID, fresh Argon2id salt, and fresh data key, keeping the original
+     Argon2id `opslimit`/`memlimit`; copied blocks are opened and re-sealed
+     under the new data key so no XChaCha20-Poly1305 nonce repeats.
+  4. **Dead-byte and rebuild thresholds:** Blocks with more than 25% dead raw
+     bytes (computing union of live chunk intervals plus live dependent-block
+     references to fixed point) are dropped and their surviving files are
+     re-encoded; if more than 50% of total content bytes must be encoded, the
+     entire archive is rebuilt fresh.
+  5. **Crash safety and verification:** The new archive is written to a
+     temporary file, verified in full (`verify_archive`, no `--no-verify`),
+     checked that the old archive's identity/size/mtime did not change during
+     the run, and atomically renamed into place after closing the old reader
+     handle (required on Windows).
+  6. **Refused inputs and policies:** Deterministic archives (`--deterministic`)
+     are refused naming `create`; damaged headers, indexes, index copies,
+     blocks, or recovery records are refused naming `repair`; missing inputs
+     and empty input folders (for non-empty archives) are refused; untouched
+     top-level archive roots stay intact; unreadable input files keep their old
+     archived version with a warning and exit 1 (or abort under
+     `--on-unreadable abort`); `--keep-deleted` preserves missing paths;
+     recovery record percentage is inherited unless overridden by
+     `--recovery <n>%` (`0` removes it).
+- **Cost accepted:** Deleted or replaced file bytes can remain inside kept
+  blocks while at most 25% of a block is dead (L-040; use `create` for certain
+  removal), and changed large files are stored whole again.
+- **Verification:** `fast.Update.*` (including 10 randomized update chains and
+  block-dependency propagation), CLI contract tests, fuzz target `update`, CI
+  job `linux-update` (`scripts/check-update.py`: 20 chains, 50+ random
+  `SIGKILL` runs before rename, `v0.4.0` compatibility, and `sources` `Maximum`
+  <= 0.10x create time), and `bench.yml` `mode=update` (`silesia` `Maximum`
+  changed `xml` <= 0.10x create time).

@@ -73,6 +73,10 @@ public:
     [[nodiscard]] const StreamGraph& graph() const noexcept { return graph_; }
     [[nodiscard]] std::uint64_t archive_size() const noexcept { return trailer_.archive_size; }
     [[nodiscard]] bool encrypted() const noexcept { return keys_ != nullptr; }
+    // Encryption parameters of an encrypted archive (for carrying over KDF cost).
+    [[nodiscard]] const std::optional<EncryptionRecord>& encryption_record() const noexcept {
+        return encryption_record_;
+    }
     // Key record and authentication tags of an encrypted archive; 0 otherwise.
     [[nodiscard]] std::uint64_t encryption_overhead() const noexcept { return encryption_overhead_; }
     // Set when the primary index was unusable and the secondary copy was used.
@@ -82,6 +86,9 @@ public:
 
     // Reads one block, checks its header and payload checksum, and decodes it.
     Result<std::shared_ptr<const Bytes>> block(std::uint64_t id, std::stop_token stop = {});
+    // Reads one block's payload, checks its header and payload checksum, and
+    // opens it if the archive is encrypted, without decoding its stages.
+    Result<Bytes> read_block_payload(std::uint64_t id) const;
     // Checks a block's header against the index.
     Status check_block(std::uint64_t id);
     // Checks the header and the payload checksum without decoding.
@@ -161,6 +168,7 @@ private:
     std::string index_warning_;
     std::uint64_t seed_ = 0;
     std::shared_ptr<const ArchiveKeys> keys_; // encrypted archives
+    std::optional<EncryptionRecord> encryption_record_;
     std::uint64_t encryption_overhead_ = 0;
 
     struct HeldBlock {

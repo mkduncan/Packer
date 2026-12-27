@@ -628,3 +628,7 @@ On 2026-12-08 (17:14 EST), the owner lifted the no-Actions rule for `mkduncan/Pa
 | 2026-12-27 12:45 UTC | `9090137` | `bench.yml` `sizes`, all 9 corpora | GH-hosted | - | **PASS** | Release gate of `0.5.0` | https://github.com/mkduncan/Packer/actions/runs/52110438852 |
 | 2026-12-27 14:09 UTC | `9090137` | `release.yml`, dry run | GH-hosted | - | **PASS** 8/8 | Nothing published | https://github.com/mkduncan/Packer/actions/runs/52120529221 |
 | 2026-12-27 14:25 UTC | `9090137` | `release.yml`, tag `v0.5.0` | GH-hosted | - | **PASS** 9/9; 9/9 digests OK | Published as `v0.5.0` | https://github.com/mkduncan/Packer/actions/runs/52122480992 |
+| 2026-12-27 14:25 UTC | `9090137` | `bench.yml`, push tag `v0.5.0` | GH-hosted | - | **PASS** 12/13 (`compare-windows` skipped) | Tag `v0.5.0` sizes run | https://github.com/mkduncan/Packer/actions/runs/52122480991 |
+| 2026-12-27 14:44 UTC | `6b33a9d` | PR #73 `ci.yml` (`docs/0.5.0-records`, docs only) | GH-hosted | - | **PASS** 1/19 (`format`; 18 skipped) | Merged as `343f373` | https://github.com/mkduncan/Packer/actions/runs/52124827040 |
+| 2026-12-27 14:47 UTC | `343f373` | Push `ci.yml` on `main` (21 jobs) | GH-hosted | - | **PASS** 21/21 | Merge of PR #73 | https://github.com/mkduncan/Packer/actions/runs/52125155759 |
+| 2026-12-27 16:44 UTC | `343f373` | `bench.yml`, weekly schedule on `main` | GH-hosted | - | **PASS** 11/13 (`compare-linux` and `compare-windows` skipped) | Weekly sizes run | https://github.com/mkduncan/Packer/actions/runs/52139746003 |

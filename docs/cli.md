@@ -22,7 +22,7 @@ priority. The GUI's equivalent is "Background priority" in the Jobs panel
 (`queue.background_priority`), which lowers its jobs' threads while the
 window keeps normal priority.
 
-`--no-names` with `--json` (`create`, `analyze`, `extract`, `verify`,
+`--no-names` with `--json` (`create`, `update`, `analyze`, `extract`, `verify`,
 `bench`) prints the report without the job's file and folder names, for
 sharing it: each name becomes `<name 1>`, `<name 2>`, ... (the same name
 keeps its number wherever it appears, messages included), each other
@@ -70,9 +70,9 @@ later whether or not the command has finished cleaning up.
 A process that is killed (Task Manager, `taskkill /f`, SIGKILL, power loss)
 runs no cleanup, but a final name still only ever holds a complete file. Its
 temporary files (`<name>.<12 hex digits>.packer-tmp`) stay next to their
-outputs until the next `create` of the same archive, or the next `extract`
-into the same folders, removes them; each is reported (`note: removed the
-temporary file ...`; JSON `leftovers` with `removed: true`). One that a
+outputs until the next `create` or `update` of the same archive, or the next
+`extract` into the same folders, removes them; each is reported (`note: removed
+the temporary file ...`; JSON `leftovers` with `removed: true`). One that a
 running Packer process is still writing is kept and reported as a warning
 (exit 1).
 
@@ -97,6 +97,7 @@ running Packer process is still writing is kept and reported as a warning
 | `notices` | available | the license text of every library the executables link (D-0043): the same text as THIRD_PARTY_NOTICES.txt beside the executables and the GUI About view |
 | `help [command]` | available | general usage, or help for one command (also `<command> --help`) |
 | `create <archive> <input>...` | available | build an archive; options below |
+| `update <archive> <input>...` | available | write a new archive from the old one, encoding only what changed; options below |
 | `extract <archive> [entry...]` | available | restore everything or the named entries (and their contents); options below |
 | `list <archive> [--json]` | available | entries with type, size, times; JSON adds BLAKE3 digests, link targets, alternate streams, sparse ranges |
 | `verify <archive> [--structure] [--threads <n>] [--json]` | available | full: decode every block and check every digest (`--threads`: decoding ahead as for `extract`); `--structure`: index, block headers, and payload checksums without decoding, and for each damaged block the entries whose content it holds or that read it through a dependent block (one problem per entry, at most 1,000; `affected_entries` in `--json` counts all). Both modes also compare the index copy with the index, and a recovery record with its checksums, and warn (exit 1) when one is damaged (`recovery_warning` in `--json`) |
@@ -171,6 +172,51 @@ profile's objective and resource limits; `--codec` restricts the choice to
 one codec. Blocks that do not shrink are stored raw. A missed best-effort
 target ratio is a warning (exit 1); a required one fails the job before the
 archive is written (exit 5).
+
+### update
+
+`update <archive> <input>...` writes a new archive from the old one, copying
+blocks whose files did not change without decoding them, and encoding only
+what was added, changed, or left in a block with more than a quarter dead
+bytes. The new archive is written to a temporary file, verified in full before
+renaming, and then moved onto `<archive>` (there is no `--no-verify`).
+
+| Option | Meaning |
+|---|---|
+| `--profile <name\|file>` | profile for newly encoded blocks (default `Balanced`) |
+| `--codec <key> [--level <n>]` | use one codec for newly encoded blocks (`store` for none) |
+| `--set <key>=<value>` | override a profile key for newly encoded blocks (repeatable) |
+| `--threads <n>` | worker threads (default: profile, then all logical processors) |
+| `--exclude <glob>` | skip matching input names (repeatable) |
+| `--check-content` | compare BLAKE3-256 digests instead of file size and modification time |
+| `--keep-deleted` | keep archive entries whose paths are gone from the input folders |
+| `--dry-run` | report what would be added, changed, moved, deleted, or kept without writing |
+| `--encrypt` | encrypt an unencrypted archive (an already-encrypted archive stays encrypted and is re-sealed under a fresh identifier, salt, and data key) |
+| `--recovery <n>%` | override the recovery record percentage (`0` to remove, or whole numbers `1` to `50`; omitted keeps the old archive's percentage) |
+| `--on-unreadable skip\|abort` | unreadable input files keep their old archived version with a warning and exit 1 (default), or abort before writing (`abort`) |
+| `--no-security`, `--no-alt-streams`, `--atime` | metadata capture switches (as for `create`) |
+| `--memory-limit <MiB>`, `--index-limit <MiB>`, `--chunk-ref-limit <n>`, `--kdf-memory-limit <MiB>` | reader limits when opening the old archive |
+| `--explain` | print the optimizer's decision record for each newly encoded block |
+
+Untouched top-level folders in the archive stay intact and are named in the
+summary (`untouched_roots` in `--json`). Moves and renames are detected among
+new and missing files of the same size and reuse their old blocks. When more
+than half of the archive's bytes would be encoded, `update` rebuilds the whole
+archive fresh. A changed large file is stored whole again rather than diffed
+inside an old block.
+
+**Deleted files and kept blocks.** When a file is deleted or changed and at
+most a quarter of its solid block became dead, that block is copied as it is;
+the deleted file disappears from the archive index, but its bytes can still
+sit inside the kept block. If deleted content must be gone for certain, write
+a fresh archive with `create`.
+
+**Refused inputs.** `update` refuses deterministic archives (created with
+`create --deterministic`; exit 2, use `create`), damaged archives (exit 3,
+use `repair` or `salvage` first), missing inputs (exit 3), and an empty input
+folder when the archive is not empty (exit 2). Exit codes otherwise follow
+`create` (`0` success, `1` warnings, `2` usage, `3` input/archive error, `4`
+verification failure, `5` resource limit or cancelled, `6` internal error).
 
 ### analyze
 
@@ -328,9 +374,12 @@ packer create private.pkra D:\Private --encrypt
 Get-Content key.txt | packer create private.pkra D:\Private --encrypt --password-stdin
 ```
 
-`extract`, `list`, `verify`, and `inspect` ask for the password when the
+`extract`, `list`, `verify`, `inspect`, and `update` ask for the password when the
 archive is encrypted, or read it from standard input with
-`--password-stdin`. A wrong password exits 3 and writes nothing. A missing
+`--password-stdin`. When `update` updates an encrypted archive, it opens each
+copied block and re-seals it under a fresh archive identifier, salt, and data
+key while keeping the original Argon2id cost parameters so no nonce is ever
+reused. A wrong password exits 3 and writes nothing. A missing
 password (standard input is not a console and `--password-stdin` is not
 given), an empty one, two entries that differ, `--encrypt` with
 `--deterministic` (an encrypted archive's key and salt are random), and

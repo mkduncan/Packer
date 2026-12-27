@@ -198,6 +198,10 @@ segment boundary fails authentication.
 
 No key and nonce pair repeats: every archive draws its own data key, a
 writer seals each block id once, and archives are never extended in place.
+When `packer update` updates an encrypted archive, it writes a new archive
+with a fresh `uuid`, fresh `salt`, and fresh data key (keeping the original
+`opslimit` and `memlimit`), opening each copied block and sealing its
+compressed payload under the new archive's key.
 
 Not hidden: the archive identifier, the feature bits, the number of blocks
 and their sealed sizes, the sealed size of the index, and the Argon2id

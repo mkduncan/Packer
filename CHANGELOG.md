@@ -5,6 +5,9 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+### Added
+- **Incremental archive updates (`packer update <archive> <input>...`, `D-0097`):** writes a new archive from an existing one by copying intact blocks without decoding them and encoding only added, changed, or >25%-dead blocks (rebuilding fresh if >50% of content bytes must be encoded). Supports `--check-content`, `--keep-deleted`, `--dry-run`, inherited or overridden `--recovery`, and re-sealing encrypted archives under a fresh UUID, salt, and data key while keeping Argon2id parameters. Always verifies the new archive in full before replacing the old file; refuses `--deterministic` archives (use `create`) and damaged archives (use `repair`). Deleted file bytes can remain inside kept blocks (use `create` if deleted content must be removed for certain), and changed large files are stored whole again. Archive format 1.1/1.2 is unchanged (`v0.4.0` verifies and extracts updated archives).
+
 ## [0.5.0] - 2026-12-27
 
 ### Changed behaviour

@@ -175,6 +175,8 @@ Common tasks:
 | Task | Command |
 |---|---|
 | Archive a folder | `packer create photos.pkra D:\Photos` |
+| Update an archive (encode only changes) | `packer update photos.pkra D:\Photos` |
+| Preview an update without writing | `packer update photos.pkra D:\Photos --dry-run` |
 | Smaller, slower | `packer create photos.pkra D:\Photos --profile Maximum` |
 | Reproducible archive | `packer create out.pkra src --deterministic` |
 | Encrypted archive | `packer create private.pkra D:\Private --encrypt` (asks for the password twice) |
@@ -197,6 +199,13 @@ cancelled, 6 internal error. Ctrl+C cancels cleanly (exit 5).
 
 `--background` runs any command at low priority. `--no-names` with `--json`
 removes file and folder names from a report you want to share.
+
+`packer update` writes a new archive from the old one without decoding
+unchanged blocks, verifies the new archive in full, and only then replaces
+the old file. If a deleted or replaced file sat in a solid block with at most
+a quarter dead bytes, that block is kept as it is, so deleted bytes can still
+sit inside the kept block; write a fresh archive with `create` when deleted
+content must be gone for certain. A changed large file is stored whole again.
 
 ## 5. Profiles
 
@@ -292,7 +301,7 @@ to a long job.
 | Exit 3 | a file could not be read or written, or the archive is damaged or not a Packer archive; the message names the file |
 | Exit 4 | content does not match its digest: the archive is damaged; files that do match are still extracted with `--continue-on-error`. If it was created with `--recovery`, `packer repair` can restore the archive |
 | Exit 5 | cancelled, out of memory, or a limit was reached; raise the limit or use a lighter profile |
-| A `*.packer-tmp` file is left | a Packer process was killed; the next `create` of that archive or `extract` into that folder removes it |
+| A `*.packer-tmp` file is left | a Packer process was killed; the next `create` or `update` of that archive or `extract` into that folder removes it |
 | "... is not available in this build" | the archive was made by a build with more codecs (extended or experimental distribution); open it with such a build |
 
 `packer selftest` (or Help > Self-test) checks that this copy of Packer

@@ -365,6 +365,9 @@ packer analyze ./my-project --profile Balanced --profile Maximum
 # Create a verified archive with the Balanced profile (default)
 packer create backup.pkra ./my-project
 
+# Update an existing archive, encoding only what changed (preview with --dry-run)
+packer update backup.pkra ./my-project
+
 # Create a maximum-density deterministic repack with per-block optimizer explanations
 packer create release.pkra ./assets --profile Maximum --deterministic --explain
 
@@ -563,7 +566,7 @@ See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsa
 ├── cmake/              # Toolchain policy, target hardening, SBOM, notices, and dep recipes
 ├── dependencies/       # SHA-256-pinned third-party dependency manifest (29 pinned: 28 shipped, 1 test-only)
 ├── docs/               # User manual, format specs, benchmarks, screenshots, threat model, and reports
-├── fuzz/               # 12 libFuzzer targets (incl. salvage and repair), dictionaries, seedgen, regressions
+├── fuzz/               # 13 libFuzzer targets (incl. salvage, repair, and update), dictionaries, seedgen, regressions
 ├── packaging/          # OS dynamic-library import allowlists (Windows/Linux/macOS)
 ├── resources/          # Windows application manifest template and PE version resources
 ├── scripts/            # Build, static/hardening verification, doc-count check, packaging, fuzzing, benchmarks
@@ -574,7 +577,7 @@ See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsa
 │   ├── codecs/         # 16 block codec adapters and 16 block filters
 │   ├── config/         # Versioned profiles (schema v7), settings, and layout persistence
 │   ├── core/           # Error handling, serialization, BLAKE3/XXH3/XXH32, WTF-8, system info
-│   ├── engine/         # Create, extract, verify, repair, inspect, analyze, bench, optimizer, dedup, selftest
+│   ├── engine/         # Create, update, extract, verify, repair, inspect, analyze, bench, optimizer, dedup, selftest
 │   ├── filesystem/     # Long-path I/O, atomic writes, metadata capture/restore, non-recursive scan
 │   ├── gui/            # `packer-gui` (SDL3 + Dear ImGui + ImPlot) and testable GUI model
 │   ├── registry/       # Permanent method IDs, parameter schemas, and capability registry
@@ -591,7 +594,7 @@ Verified in GitHub Actions CI on Windows x64 (`clang-cl 22.1.3` ThinLTO and `MSV
 - **Test suite**: generated CTest suite counts in [docs/reports/test-counts.md](docs/reports/test-counts.md) (including `fast.Docs.CountsAndLinksMatchCode`) + `>4 GiB` sparse round-trip test + `packer selftest` (141 passed, 0 failed, 3 skipped: license/toolchain-excluded `preflate`, `packmp3`, `packjpg`). On `9090137`, the release commit of `0.5.0` (CI run [`52110385420`](https://github.com/mkduncan/Packer/actions/runs/52110385420)), every test passed: `851/851` on `win-release`, `win-msvc-release`, `win-release-cxx26`, `win-debug`, and `win-coverage`, `804/804` on `win-clangcl-ubsan`, `800/800` on `win-asan`, `842/842` on `linux-gui` and `linux-clang`, `796/796` on `linux-static-core`, `795/795` on `linux-musl-static`, `838/838` on `linux-asan-ubsan` and `linux-tsan`, and `794/794` on `macos`. Tests that do not apply skip themselves: 5 on `macos`, and one on `linux-asan-ubsan`. Counts differ between presets because some leave the GUI out, and because platform checks and the memory-cap tests do not apply everywhere. The runs on each tagged commit are linked from its release notes; all others are in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 - **Cross-compiler determinism & reproducibility**: `scripts/cross-config.ps1` verifies in CI that Clang and MSVC builds write byte-identical deterministic archives on 1 and 8 threads, in all 7 built-in profiles and under a 200 MiB memory cap, and that each build extracts the other's archives. Benchmarks are reproducible by script; `clang-cl` release builds are byte-identical when built from the same source path ([L-031](docs/known-limitations.md#l-031)), while different checkout paths embed path-hashed anonymous-namespace RTTI names.
 - **Format compatibility**: 170 permanent reference archives (38 `format-1.0` + 53 `format-1.1` + 6 `compat-regressions` written by a build of the `0.1.0` commit (`2e66478`) and released `0.2.0`/`0.2.1` binaries + 69 `format-1.1b` covering all 49/49 compiled methods and multi-segment encryption + 4 `format-1.2` with a recovery record; 751 files and links) verified bit-exact on every run. On every full CI run the released `v0.2.5` also lists, verifies, and extracts archives written by the current build, among them one with split blocks and one with reordered files.
-- **Sanitizers & fuzzing**: the same run reported nothing under Windows AddressSanitizer, fatal UndefinedBehaviorSanitizer on Windows, the Debug CRT leak check, Linux ASan + LSan + UBSan, and Linux ThreadSanitizer (engine and GUI). `clang-tidy` gates on Linux (19) and Windows (`22.1.3`) with `WarningsAsErrors: '*'` over all 89 `.cpp` files under `src/`; the `45` `NOLINT` directives each carry a reason, and `scripts/count-nolint.py` fails CI if their number rises. All 12 libFuzzer + ASan targets (`index`, `archive`, `profile`, `codec`, `identify`, `transform`, `extract`, `salvage`, `recovery`, `repair`, `cli`, `gui_files`) replay their corpus in every full run, and `.github/workflows/fuzz.yml` runs each for 300 s on Windows and Linux every week and on each release commit; the campaign on `v0.5.0` (`52110413894`, 12 targets, `26,781,196` executions) found no crash, hang, or timeout ([docs/reports/security-assessment.md](docs/reports/security-assessment.md)).
+- **Sanitizers & fuzzing**: the same run reported nothing under Windows AddressSanitizer, fatal UndefinedBehaviorSanitizer on Windows, the Debug CRT leak check, Linux ASan + LSan + UBSan, and Linux ThreadSanitizer (engine and GUI). `clang-tidy` gates on Linux (19) and Windows (`22.1.3`) with `WarningsAsErrors: '*'` over all 90 `.cpp` files under `src/`; the `45` `NOLINT` directives each carry a reason, and `scripts/count-nolint.py` fails CI if their number rises. All 13 libFuzzer + ASan targets (`index`, `archive`, `profile`, `codec`, `identify`, `transform`, `extract`, `salvage`, `recovery`, `repair`, `update`, `cli`, `gui_files`) replay their corpus in every full run, and `.github/workflows/fuzz.yml` runs each for 300 s on Windows and Linux every week and on each release commit; the campaign on `v0.5.0` (`52110413894`, 12 targets, `26,781,196` executions) found no crash, hang, or timeout ([docs/reports/security-assessment.md](docs/reports/security-assessment.md)).
 - **Code coverage**: 88.1% line coverage, 95.1% function coverage, 86.5% region coverage, and 75.1% branch coverage across `49,290` lines in `src/` (851 tests on `win-coverage`, CI run `52110385420` on `9090137`; exact `88.10%` / `95.06%` / `86.46%` / `75.11%` in [docs/reports/coverage.md](docs/reports/coverage.md)). `v0.4.0` had `87.71%` / `95.00%` / `86.21%` / `74.81%`.
 
 ---

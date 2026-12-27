@@ -7,6 +7,7 @@
 #include "core/build_info.hpp"
 #include "core/oom_inject.hpp"
 #include "core/unicode.hpp"
+#include "engine/create_internal.hpp"
 #include "engine/decompose.hpp"
 #include "engine/dedup.hpp"
 #include "engine/dictionary.hpp"
@@ -177,1057 +178,859 @@ void invoke_after_chunk_read(const std::filesystem::path& path, std::uint64_t of
 
 using namespace archive;
 
-class Builder {
-public:
-    Builder(ArchiveWriter& w, const OptimizerConfig& cfg, std::size_t block_size, unsigned threads,
-            std::uint64_t inflight_budget, std::uint64_t open_budget, std::uint64_t temp_limit,
-            const DedupSettings& dedup, std::size_t max_dedup_entries, Progress& pr, std::stop_token stop)
-        : w_(w), cfg_(cfg), block_size_(block_size), threads_(std::max(1u, threads)),
-          inflight_budget_(inflight_budget), open_budget_(open_budget), temp_limit_(temp_limit),
-          dedup_(dedup), max_dedup_entries_(max_dedup_entries), chunker_(dedup.chunking, dedup.sizes),
-          pr_(pr), stop_(std::move(stop)) {}
+} // namespace
 
-    ~Builder() {
-        for (auto& [key, lane] : lanes_) {
-            if (lane.dict_state == Lane::DictState::training && lane.training.valid()) {
-                lane.training.wait();
-                pr_.memory_in_use -= lane.training_bytes;
-                lane.dict_state = Lane::DictState::none;
-            }
-        }
-        for (auto& p : inflight_) {
-            if (p.result.valid())
-                p.result.wait();
-            const std::uint64_t rel = p.reserved_bytes;
-            inflight_bytes_ -= std::min(inflight_bytes_, rel);
-            pr_.memory_in_use -= rel;
-        }
-        inflight_.clear();
-        if (open_bytes_) {
-            pr_.memory_in_use -= open_bytes_;
-            open_bytes_ = 0;
-        }
-    }
+namespace detail {
 
-    // Whether repeated content chunks are recognized inside streams.
-    bool chunked() const noexcept { return dedup_.chunked(); }
-
-    const OptimizerConfig& cfg() const noexcept { return cfg_; }
-
-    // Starts a stream in the lane its route names. New bytes go to the lane's
-    // open block as one chunk per block (streams are read one at a time).
-    // With chunk deduplication each content chunk is also looked up: a run
-    // of chunks the scope already holds becomes one chunk descriptor over
-    // the earlier copy instead of new bytes (chunk descriptors may overlap).
-    void begin_stream(const BlockHint& route, analysis::Classification c) {
-        close_current();
-        auto [it, inserted] = lanes_.try_emplace(route.key());
-        if (inserted)
-            it->second.hint = route;
-        cur_ = &it->second;
-        class_ = std::move(c);
-        stream_first_ = all_chunks_.size();
-        ranges_.clear();
-        pending_.clear();
-        chunker_.reset();
-        run_.reset();
-        dedup_entries_ -= file_seen_.size();
-        file_seen_.clear();
-    }
-
-    Status append(ByteSpan data) {
-        if (!chunked()) {
-            PACKER_TRY_STATUS(append_new(data));
-            return {};
-        }
-        while (!data.empty()) {
-            const auto s = chunker_.scan(data);
-            const ByteSpan part = data.first(s.consumed);
-            data = data.subspan(s.consumed);
-            if (s.cut && pending_.empty()) {
-                PACKER_TRY_STATUS(emit(part));
-                continue;
-            }
-            pending_.insert(pending_.end(), part.begin(), part.end());
-            if (s.cut) {
-                PACKER_TRY_STATUS(emit(pending_));
-                pending_.clear();
-            }
-        }
-        return {};
-    }
-
-    // The stream's chunks, in order.
-    Result<std::vector<ChunkRange>> end_stream() {
-        if (chunked()) {
-            if (!pending_.empty()) {
-                PACKER_TRY_STATUS(emit(pending_));
-                pending_.clear();
-            }
-            end_run();
-            chunker_.reset();
-        }
-        close_current();
-        PACKER_TRY_STATUS(drain_ready());
-        std::vector<ChunkRange> out;
-        out.swap(ranges_);
-        return out;
-    }
-
-    // Delta coding (D-0036). The longest chain of delta blocks behind any of
-    // a stream's chunks; open lane blocks read at most a lane dictionary.
-    std::uint32_t delta_hops(std::uint64_t stream) const {
-        std::uint32_t h = 0;
-        for (const auto& r : w_.index().streams[static_cast<std::size_t>(stream)].chunks)
-            for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
-                if (owner_[static_cast<std::size_t>(c)])
-                    continue;
-                const auto it = delta_hops_.find(all_chunks_[static_cast<std::size_t>(c)].block);
-                if (it != delta_hops_.end())
-                    h = std::max(h, it->second);
-            }
-        return h;
-    }
-    bool delta_base_usable(std::uint64_t stream) const { return delta_hops(stream) < dedup_.max_delta_depth; }
-    bool delta_lane(const BlockHint& route) const { return engine::delta_lane(cfg_, route); }
-
-    // Codes a stream against a similar earlier one when the quick test says
-    // it pays: in a block of its own, whose codec may read the base (the
-    // optimizer keeps whichever measures smaller, with the base or without).
-    // Returns the stream's chunks, or nothing when it is to be stored as usual.
-    Result<std::optional<std::vector<ChunkRange>>> try_delta(const std::shared_ptr<const Bytes>& data,
-                                                             const BlockHint& route,
-                                                             const analysis::Classification& c,
-                                                             std::uint64_t base_stream,
-                                                             std::shared_ptr<const Bytes> base) {
-        ++similar_streams;
-        if (codec_sees(base_stream, route, data->size())) {
-            ++delta_left_to_codec;
-            return std::nullopt;
-        }
-        if (cfg_.codec_memory_budget != 0)
-            PACKER_TRY_STATUS(drain_inflight());
-        const DeltaEstimate est =
-            delta_estimate(*data, fresh_bytes(*data, route), *base, cfg_, &skipped_candidates);
-        const std::uint64_t cost =
-            block_overhead({}, data->size(), est.with, data->size(), std::span(&base_stream, 1));
-        std::set<const Lane*> open;
-        for (const auto& r : w_.index().streams[static_cast<std::size_t>(base_stream)].chunks)
-            for (std::uint64_t k = r.first; k < r.first + r.count; ++k)
-                if (const Lane* L = owner_[static_cast<std::size_t>(k)])
-                    open.insert(L);
-        // Sealing an open solid block early breaks its context for later
-        // streams; require at least ~3% net savings beyond block overhead in
-        // that case (L-021).
-        const std::uint64_t seal_margin = (!open.empty() && block_size_ > (1u << 20)) ? est.without / 32 : 0;
-        if (est.with + cost + seal_margin >= est.without) {
-            ++delta_not_paying;
-            return std::nullopt;
-        }
-        delta_estimated_savings += est.without - est.with - cost;
-        close_current();
-        for (auto& [key, lane] : lanes_)
-            if (open.contains(&lane)) {
-                PACKER_TRY_STATUS(seal(lane));
-                ++delta_early_seals;
-            }
-        const std::uint64_t id = next_block_++;
-        ChunkDesc ch;
-        ch.block = id;
-        ch.length = data->size();
-        ch.digest = Blake3::hash(*data);
-        all_chunks_.push_back(ch);
-        owner_.push_back(nullptr);
-        delta_hops_[id] = delta_hops(base_stream) + 1;
-        BlockHint hint = route;
-        hint.lane = "delta (" + route.lane + ")";
-        hint.formats.clear();
-        hint.filters.clear();
-        hint.add(c, data->size());
-        hint.dictionary = BlockHint::Dictionary{base_stream, std::move(base), true};
-        ++delta_blocks;
-        delta_bytes += data->size();
-        PACKER_TRY_STATUS(throttle_for(block_need(hint, data->size())));
-        launch(id, data, std::move(hint), true);
-        return std::vector<ChunkRange>{{all_chunks_.size() - 1, 1}};
-    }
-
-    Status finish() {
-        close_current();
-        finishing_ = true;
-        for (auto& [key, lane] : lanes_)
-            if (!lane.buf.empty())
-                PACKER_TRY_STATUS(seal(lane));
-        for (auto& [key, lane] : lanes_) {
-            if (lane.dict_state == Lane::DictState::training) {
-                auto [r, seconds] = lane.training.get();
-                lane.dict_state = Lane::DictState::done;
-                pr_.add_stage_time("dictionary training", seconds);
-                pr_.memory_in_use -= lane.training_bytes;
-                if (!r && r.error().code == ErrorCode::out_of_memory)
-                    return std::unexpected(r.error());
-                dictionary_notes.push_back(
-                    std::format("lane {}: dictionary trained ({:.2f} s) but the lane had no "
-                                "further block",
-                                lane.hint.lane, seconds));
-            }
-            if (lane.dict_state == Lane::DictState::testing)
-                dictionary_notes.push_back(std::format("lane {}: dictionary not stored: estimated savings {} "
-                                                       "bytes over the lane's {} later blocks < its "
-                                                       "cost {} bytes (trained on {} bytes in {:.2f} s)",
-                                                       lane.hint.lane, lane.dict_gain, lane.dict_tests,
-                                                       lane.dict_cost, lane.training_bytes,
-                                                       lane.training_seconds));
-        }
-        while (!inflight_.empty())
-            PACKER_TRY_STATUS(write_front());
-        for (auto& ch : all_chunks_) {
-            if (ch.block >= logical_to_real_.size() ||
-                logical_to_real_[static_cast<std::size_t>(ch.block)].empty())
-                return make_error(ErrorCode::internal, "missing block mapping for chunk");
-            const auto& map = logical_to_real_[static_cast<std::size_t>(ch.block)];
-            if (map.size() == 1) {
-                ch.block = map[0].second;
-                continue;
-            }
-            auto it =
-                std::upper_bound(map.begin(), map.end(), ch.offset,
-                                 [](std::uint64_t off, const auto& entry) { return off < entry.first; });
-            if (it == map.begin())
-                return make_error(ErrorCode::internal, "chunk offset precedes block slice map");
-            --it;
-            ch.block = it->second;
-            ch.offset -= it->first;
-        }
-        w_.index().chunks = std::move(all_chunks_);
-        return {};
-    }
-
-    std::uint64_t blocks = 0, stored_blocks = 0;
-    // Seconds the coordinating thread spent waiting for encoders and writing
-    // blocks (taken out of the reading stage's time).
-    double blocked_seconds = 0;
-    std::uint64_t duplicate_chunks = 0, duplicate_chunk_bytes = 0;
-    bool dedup_index_full = false;
-    std::map<std::string, std::uint64_t> methods;
-    std::vector<std::string> notes;
-    std::vector<SkippedCandidate> skipped_candidates;
-    std::vector<BlockDecision> decisions;
-    std::vector<TransformRecord> transforms;
-    // Shared dictionaries (D-0035): trained per lane, stored, the bytes they
-    // hold, blocks that read one, and why each was or was not stored.
-    std::uint64_t dictionaries_trained = 0, dictionaries = 0, dictionary_bytes = 0, dictionary_blocks = 0;
-    std::vector<std::string> dictionary_notes;
-    // Delta coding (D-0036): similar streams, delta blocks and their bytes,
-    // delta blocks reading their base, similar streams left to the codec or
-    // whose test showed no savings, and the savings the tests estimated.
-    std::uint64_t similar_streams = 0, delta_blocks = 0, delta_bytes = 0, delta_reading_base = 0;
-    std::uint64_t delta_left_to_codec = 0, delta_not_paying = 0, delta_estimated_savings = 0,
-                  delta_early_seals = 0;
-
-private:
-    // A content chunk's bytes inside an earlier chunk (its id, the offset
-    // within it, and the length).
-    struct Where {
-        std::uint64_t chunk = 0, delta = 0, length = 0;
-    };
-    using ChunkMap = std::unordered_map<Digest256, Where, DigestHash>;
-
-    struct Lane {
-        Bytes buf;
-        std::optional<std::uint64_t> open;    // chunk receiving the current stream's new bytes
-        std::vector<std::uint64_t> chunk_ids; // chunks in the open block
-        BlockHint hint;
-        ChunkMap seen; // group-scope deduplication
-        // Shared dictionary (D-0035): trained from the lane's first block
-        // while the next fills, then tested on each later
-        // block until its estimated savings pay for it (stored before that
-        // block) or kMaxDictionaryTests blocks have not.
-        enum class DictState { none, training, testing, done } dict_state = DictState::none;
-        TaskHandle<std::pair<Result<Bytes>, double>> training; // dictionary, seconds
-        std::uint64_t training_bytes = 0;
-        double training_seconds = 0;
-        std::shared_ptr<const Bytes> dict;
-        std::uint64_t dict_cost = 0, dict_gain = 0;
-        std::uint32_t dict_tests = 0;
-        std::uint64_t sealed = 0;
-    };
-    static constexpr std::uint32_t kMaxDictionaryTests = 8;
-    // Consecutive repeated content chunks found in one earlier chunk.
-    struct Run {
-        Where where;
-        Blake3 hash;
-        explicit Run(const Where& w) : where(w) {}
-    };
-    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
-    struct Pending {
-        TaskHandle<Result<OptimizedBlock>> result;
-        std::uint64_t id = 0;
-        std::uint64_t raw_size = 0;
-        std::uint64_t reserved_bytes = 0;
-        bool delta = false;                           // its dependency is a delta base, not a lane dictionary
-        std::map<std::string, std::uint64_t> formats; // format key -> bytes in the block
-    };
-
-    // Whether the lane's codec sees all of `stream` from a stream of `size`
-    // bytes appended to the lane's open block: the whole base is in that
-    // block, the new stream fits, and the distance is within the longest
-    // history among the enabled codecs.
-    bool codec_sees(std::uint64_t stream, const BlockHint& route, std::uint64_t size) const {
-        const auto it = lanes_.find(route.key());
-        if (it == lanes_.end() || !dedup_.longest_reach || !codec_lane(route))
-            return false;
-        const Lane& L = it->second;
-        if (L.buf.size() + size > route.block_size(block_size_))
-            return false;
-        std::uint64_t first = std::numeric_limits<std::uint64_t>::max();
-        for (const auto& r : w_.index().streams[static_cast<std::size_t>(stream)].chunks)
-            for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
-                if (owner_[static_cast<std::size_t>(c)] != &L)
+BuilderBudgets compute_builder_budgets(const config::Profile& profile, OptimizerConfig& cfg) {
+    BuilderBudgets bb;
+    bb.capped_budget = effective_memory_budget(profile);
+    bb.block_size = profile.solid.enabled ? static_cast<std::size_t>(profile.solid.block_mib) << 20
+                                          : (std::size_t{1} << 20);
+    bb.budget = bb.capped_budget ? bb.capped_budget
+                                 : (profile.resources.max_memory_mib ? profile.resources.max_memory_mib << 20
+                                                                     : std::uint64_t{2} << 30);
+    bb.temp_limit = profile.resources.max_temp_storage_mib << 20;
+    bb.dedup = dedup_settings(profile);
+    bb.dedup_budget = bb.dedup.chunked() ? bb.budget / 16 : 0;
+    bb.similar_budget = bb.dedup.similarity ? bb.budget / 8 : 0;
+    const std::uint64_t block_budget =
+        bb.budget > bb.dedup_budget + bb.similar_budget ? bb.budget - bb.dedup_budget - bb.similar_budget : 0;
+    if (bb.capped_budget && profile.solid.enabled) {
+        auto block_size_fits = [&](std::size_t bs) {
+            if (std::uint64_t{bs} * 4 > block_budget)
+                return false;
+            const std::uint64_t open_b = std::max<std::uint64_t>(bs, block_budget / 4);
+            const std::uint64_t cb = block_budget > open_b ? block_budget - open_b : 0;
+            const std::uint64_t eff_cb = cfg.max_task_memory ? std::min(cb, cfg.max_task_memory) : cb;
+            if (eff_cb == 0)
+                return false;
+            for (const auto& c : cfg.candidates)
+                if (c.method && c.method->block && !c.method->block->fit_memory(c.params, bs, eff_cb))
                     return false;
-                first = std::min(first, all_chunks_[static_cast<std::size_t>(c)].offset);
-            }
-        return first <= L.buf.size() && L.buf.size() + size - first <= dedup_.longest_reach;
-    }
-
-    // The bytes of `data` chunk deduplication would store: its chunks the
-    // scope does not hold yet (repeats within `data` are not looked for).
-    Bytes fresh_bytes(ByteSpan data, const BlockHint& route) const {
-        if (!chunked())
-            return Bytes(data.begin(), data.end());
-        const ChunkMap* m = &seen_;
-        if (dedup_.scope == DedupScope::group) {
-            const auto it = lanes_.find(route.key());
-            m = it == lanes_.end() ? nullptr : &it->second.seen;
-        }
-        Bytes out;
-        std::size_t at = 0;
-        for (const auto end : chunk_boundaries(data, dedup_.chunking, dedup_.sizes)) {
-            const ByteSpan c = data.subspan(at, end - at);
-            if (!m || !m->contains(Blake3::hash(c)))
-                out.insert(out.end(), c.begin(), c.end());
-            at = end;
-        }
-        return out;
-    }
-
-    ChunkMap& scope_map() {
-        switch (dedup_.scope) {
-        case DedupScope::group:
-            return cur_->seen;
-        case DedupScope::file:
-            return file_seen_;
-        case DedupScope::archive:
-            break;
-        }
-        return seen_;
-    }
-
-    // One content chunk of the current stream: part of a run of repeats
-    // when the scope holds its BLAKE3-256 digest, else new bytes. A repeat
-    // the block codec will find itself is stored again: a match costs less
-    // than a chunk descriptor and keeps the block's context intact. So is a
-    // repeat of a bulk stream's own earlier block, which its reader could
-    // otherwise not let go.
-    Status emit(ByteSpan chunk) {
-        const Digest256 d = Blake3::hash(chunk);
-        ChunkMap& m = scope_map();
-        const auto it = m.find(d);
-        const bool own_block = it != m.end() && cur_->hint.max_block != 0 &&
-                               it->second.chunk >= stream_first_ &&
-                               owner_[static_cast<std::size_t>(it->second.chunk)] != cur_;
-        if (it != m.end() && !own_block && !codec_reaches(it->second, chunk)) {
-            extend_run(it->second, chunk);
-            ++duplicate_chunks;
-            duplicate_chunk_bytes += chunk.size();
-            pr_.update_stats([&](LiveStats& st) {
-                ++st.duplicate_chunks;
-                st.duplicate_bytes += chunk.size();
-            });
-            return {};
-        }
-        end_run();
-        PACKER_TRY_ASSIGN(const std::optional<Where> at, append_new(chunk));
-        if (own_block && at)
-            it->second = *at;
-        if (!at || it != m.end())
-            return {}; // crossed a block boundary, or already indexed
-        if (dedup_entries_ < max_dedup_entries_) {
-            m.emplace(d, *at);
-            ++dedup_entries_;
-        } else {
-            dedup_index_full = true;
-        }
-        return {};
-    }
-
-    // The earlier copy is in the same open block within every enabled
-    // codec's reach, and the block will be given to a codec: not a lane the
-    // optimizer stores or probes as compressed, not high-entropy bytes.
-    bool codec_reaches(const Where& w, ByteSpan chunk) const {
-        if (owner_[static_cast<std::size_t>(w.chunk)] != cur_)
-            return false;
-        const std::uint64_t from = all_chunks_[static_cast<std::size_t>(w.chunk)].offset + w.delta;
-        return engine::codec_reaches(dedup_, cur_->buf.size() - from, codec_lane(cur_->hint), chunk);
-    }
-
-    void extend_run(const Where& w, ByteSpan chunk) {
-        if (run_ && run_->where.chunk == w.chunk && run_->where.delta + run_->where.length == w.delta) {
-            run_->where.length += w.length;
-            run_->hash.update(chunk);
-            return;
-        }
-        end_run();
-        close_current(); // new bytes after the run start a new chunk
-        run_.emplace(w);
-        run_->hash.update(chunk);
-    }
-
-    // References the run: the earlier chunk itself when the run covers all
-    // of it, else a new descriptor over that part of its block.
-    void end_run() {
-        if (!run_)
-            return;
-        const Where w = run_->where;
-        const ChunkDesc p = all_chunks_[static_cast<std::size_t>(w.chunk)];
-        if (w.delta == 0 && w.length == p.length) {
-            add_ref(w.chunk);
-        } else {
-            ChunkDesc r;
-            r.block = p.block; // final once the earlier chunk's block is sealed
-            r.offset = p.offset + w.delta;
-            r.length = w.length;
-            r.digest = run_->hash.finalize();
-            Lane* owner = owner_[static_cast<std::size_t>(w.chunk)];
-            const std::uint64_t id = all_chunks_.size();
-            all_chunks_.push_back(r);
-            owner_.push_back(owner);
-            if (owner)
-                owner->chunk_ids.push_back(id); // the block is still open
-            add_ref(id);
-        }
-        run_.reset();
-    }
-
-    void add_ref(std::uint64_t id) {
-        if (!ranges_.empty() && ranges_.back().first + ranges_.back().count == id)
-            ++ranges_.back().count;
-        else
-            ranges_.push_back({id, 1});
-    }
-
-    // Appends new bytes of the current stream to its lane; returns where
-    // they landed when they fit in one chunk.
-    Result<std::optional<Where>> append_new(ByteSpan data) {
-        if (!inflight_.empty())
-            PACKER_TRY_STATUS(drain_ready());
-        std::optional<Where> at;
-        bool first = true;
-        while (!data.empty()) {
-            Lane& L = *cur_;
-            const std::uint64_t id = L.open ? *L.open : open_chunk(L);
-            ChunkDesc& c = all_chunks_[static_cast<std::size_t>(id)];
-            const auto block_size = static_cast<std::size_t>(L.hint.block_size(block_size_));
-            std::size_t take = std::min(block_size - L.buf.size(), data.size());
-            if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size) {
-                const std::size_t cap = static_cast<std::size_t>(cfg_.slow_decode_block_cap);
-                const std::size_t rem = cap - (L.buf.size() % cap);
-                take = std::min(take, rem);
-            }
-            if (first && take == data.size())
-                at = Where{id, c.length, take};
-            first = false;
-            L.buf.insert(L.buf.end(), data.begin(), data.begin() + static_cast<std::ptrdiff_t>(take));
-            c.length += take;
-            L.hint.add(class_, take);
-            open_bytes_ += take;
-            pr_.memory_in_use += take;
-            data = data.subspan(take);
-            if (L.buf.size() == block_size) {
-                PACKER_TRY_STATUS(seal(L));
-            } else {
-                if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size &&
-                    (L.buf.size() % static_cast<std::size_t>(cfg_.slow_decode_block_cap)) == 0)
-                    close_chunk(L);
-                if (open_bytes_ > open_budget_)
-                    PACKER_TRY_STATUS(seal(fullest()));
-            }
-        }
-        return at;
-    }
-
-    std::uint64_t open_chunk(Lane& L) {
-        const std::uint64_t id = all_chunks_.size();
-        ChunkDesc c;
-        c.offset = L.buf.size();
-        all_chunks_.push_back(c); // block id is assigned when the lane's block is sealed
-        owner_.push_back(&L);
-        L.chunk_ids.push_back(id);
-        L.open = id;
-        add_ref(id);
-        return id;
-    }
-
-    void close_chunk(Lane& L) {
-        if (!L.open)
-            return;
-        ChunkDesc& c = all_chunks_[static_cast<std::size_t>(*L.open)];
-        c.digest = Blake3::hash(
-            ByteSpan(L.buf).subspan(static_cast<std::size_t>(c.offset), static_cast<std::size_t>(c.length)));
-        L.open.reset();
-    }
-    void close_current() {
-        if (cur_)
-            close_chunk(*cur_);
-    }
-
-    Lane& fullest() {
-        Lane* best = nullptr;
-        for (auto& [key, lane] : lanes_)
-            if (!best || lane.buf.size() > best->buf.size())
-                best = &lane;
-        return *best;
-    }
-
-    // Training input from the lane's first block: its stream pieces (cut at
-    // 128 KiB), every k-th piece when the block exceeds the budget.
-    Status start_training(Lane& L) {
-        if (cfg_.codec_memory_budget != 0)
-            PACKER_TRY_STATUS(drain_inflight());
-        std::vector<std::uint64_t> cuts{0, L.buf.size()};
-        for (const auto c : L.chunk_ids)
-            cuts.push_back(all_chunks_[static_cast<std::size_t>(c)].offset);
-        std::sort(cuts.begin(), cuts.end());
-        cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
-        std::vector<std::pair<std::size_t, std::size_t>> pieces; // offset, length
-        for (std::size_t i = 0; i + 1 < cuts.size(); ++i)
-            for (std::uint64_t o = cuts[i]; o < cuts[i + 1]; o += 128u << 10)
-                pieces.emplace_back(
-                    static_cast<std::size_t>(o),
-                    static_cast<std::size_t>(std::min<std::uint64_t>(128u << 10, cuts[i + 1] - o)));
-        const std::uint64_t budget = training_budget(cfg_.dictionary_size);
-        const std::size_t stride =
-            std::max<std::size_t>(1, static_cast<std::size_t>((L.buf.size() + budget - 1) / budget));
-        auto data = std::make_shared<Bytes>();
-        auto sizes = std::make_shared<std::vector<std::size_t>>();
-        for (std::size_t i = 0; i < pieces.size() && data->size() < budget; i += stride) {
-            const auto [off, len] = pieces[i];
-            data->insert(data->end(), L.buf.begin() + static_cast<std::ptrdiff_t>(off),
-                         L.buf.begin() + static_cast<std::ptrdiff_t>(off + len));
-            sizes->push_back(len);
-        }
-        L.training_bytes = data->size();
-        pr_.memory_in_use += L.training_bytes;
-        if (cfg_.codec_memory_budget != 0) {
-            const auto t0 = std::chrono::steady_clock::now();
-            auto r = train_dictionary(*data, *sizes, cfg_.dictionary_size, cfg_.dictionary_effort,
-                                      L.hint.lane == "text");
-            const double seconds =
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-            L.training_seconds = seconds;
-            pr_.add_stage_time("dictionary training", seconds);
-            pr_.memory_in_use -= L.training_bytes;
-            ++dictionaries_trained;
-            L.dict_state = Lane::DictState::done;
-            if (!r && r.error().code == ErrorCode::out_of_memory)
-                return std::unexpected(r.error());
-            if (!r || r->empty()) {
-                dictionary_notes.push_back(std::format("lane {}: no dictionary ({}; {:.2f} s)", L.hint.lane,
-                                                       r ? std::string("empty") : r.error().message,
-                                                       seconds));
-                return {};
-            }
-            L.dict = std::make_shared<const Bytes>(std::move(*r));
-            L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint, &skipped_candidates);
-            L.dict_state = Lane::DictState::testing;
-            return {};
-        }
-        L.training = spawn_task([data, sizes, size = cfg_.dictionary_size, effort = cfg_.dictionary_effort,
-                                 text = L.hint.lane == "text"] {
-            const auto t0 = std::chrono::steady_clock::now();
-            auto r = train_dictionary(*data, *sizes, size, effort, text);
-            return std::pair{std::move(r),
-                             std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()};
-        });
-        L.dict_state = Lane::DictState::training;
-        ++dictionaries_trained;
-        return {};
-    }
-
-    // Called before a lane block is given its id: trains after the first
-    // block, tests later blocks, and stores the dictionary (in a block of
-    // its own, before this one) once the estimated savings reach its cost.
-    Status dictionary_step(Lane& L) {
-        const std::uint64_t n = L.sealed++;
-        using S = Lane::DictState;
-        if (L.dict_state == S::none) {
-            if (n == 0 && !finishing_ && dictionary_lane(cfg_, L.hint))
-                PACKER_TRY_STATUS(start_training(L));
-            return {};
-        }
-        if (L.dict_state == S::training) {
-            auto [r, seconds] = L.training.get();
-            L.dict_state = S::done;
-            L.training_seconds = seconds;
-            pr_.add_stage_time("dictionary training", seconds);
-            pr_.memory_in_use -= L.training_bytes;
-            if (!r && r.error().code == ErrorCode::out_of_memory)
-                return std::unexpected(r.error());
-            if (!r || r->empty()) {
-                dictionary_notes.push_back(std::format("lane {}: no dictionary ({}; {:.2f} s)", L.hint.lane,
-                                                       r ? std::string("empty") : r.error().message,
-                                                       seconds));
-                return {};
-            }
-            L.dict = std::make_shared<const Bytes>(std::move(*r));
-            if (cfg_.codec_memory_budget != 0)
-                PACKER_TRY_STATUS(drain_inflight());
-            L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint, &skipped_candidates);
-            L.dict_state = S::testing;
-        }
-        if (L.dict_state != S::testing)
-            return {};
-        if (cfg_.codec_memory_budget != 0)
-            PACKER_TRY_STATUS(drain_inflight());
-        L.dict_gain += dictionary_gain(L.buf, *L.dict, cfg_, L.hint, &skipped_candidates);
-        ++L.dict_tests;
-        if (L.dict_gain >= L.dict_cost) {
-            dictionary_notes.push_back(std::format(
-                "lane {}: {}-byte dictionary (trained on {} bytes in {:.2f} s) stored after {} test block{}: "
-                "estimated savings {} bytes >= its cost {} bytes",
-                L.hint.lane, L.dict->size(), L.training_bytes, L.training_seconds, L.dict_tests,
-                L.dict_tests == 1 ? "" : "s", L.dict_gain, L.dict_cost));
-            L.dict_state = S::done;
-            return seal_dictionary(L);
-        }
-        if (L.dict_tests >= kMaxDictionaryTests) {
-            dictionary_notes.push_back(std::format("lane {}: dictionary not stored: estimated savings {} "
-                                                   "bytes over {} blocks < its cost {} bytes "
-                                                   "(trained on {} bytes in {:.2f} s)",
-                                                   L.hint.lane, L.dict_gain, L.dict_tests, L.dict_cost,
-                                                   L.training_bytes, L.training_seconds));
-            L.dict_state = S::done;
-            L.dict.reset();
-        }
-        return {};
-    }
-
-    // The dictionary as a stream in a block of its own; the lane's later
-    // blocks may read it.
-    Status seal_dictionary(Lane& L) {
-        const std::uint64_t id = next_block_++;
-        std::shared_ptr<const Bytes> raw = L.dict;
-        ChunkDesc c;
-        c.block = id;
-        c.length = raw->size();
-        c.digest = Blake3::hash(*raw);
-        all_chunks_.push_back(c);
-        owner_.push_back(nullptr);
-        StreamDesc s;
-        s.size = raw->size();
-        s.chunks = {{all_chunks_.size() - 1, 1}};
-        auto& streams = w_.index().streams;
-        streams.push_back(std::move(s));
-        L.hint.dictionary = BlockHint::Dictionary{streams.size() - 1, raw};
-        ++dictionaries;
-        dictionary_bytes += raw->size();
-        BlockHint hint;
-        hint.lane = "dictionary (" + L.hint.lane + ")";
-        hint.formats["dictionary"] = raw->size();
-        PACKER_TRY_STATUS(throttle_for(block_need(hint, raw->size())));
-        launch(id, std::move(raw), std::move(hint));
-        return {};
-    }
-
-    Status seal(Lane& L) {
-        close_chunk(L);
-        PACKER_TRY_STATUS(dictionary_step(L));
-        const std::uint64_t id = next_block_++;
-        for (const auto c : L.chunk_ids) {
-            all_chunks_[static_cast<std::size_t>(c)].block = id;
-            owner_[static_cast<std::size_t>(c)] = nullptr;
-        }
-        L.chunk_ids.clear();
-        auto raw = std::make_shared<Bytes>(std::move(L.buf));
-        L.buf = Bytes();
-        BlockHint hint = L.hint;
-        hint.allow_split = (cfg_.slow_decode_block_cap != 0 && !hint.dictionary);
-        L.hint.formats.clear();
-        L.hint.filters.clear();
-        open_bytes_ -= raw->size();
-        pr_.memory_in_use -= raw->size();
-        PACKER_TRY_STATUS(throttle_for(block_need(hint, raw->size())));
-        launch(id, std::move(raw), std::move(hint));
-        return {};
-    }
-
-    std::uint64_t block_need(const BlockHint& hint, std::uint64_t raw_bytes) const {
-        return std::max(raw_bytes * 3, estimate_block_encode_memory(cfg_, hint, raw_bytes));
-    }
-
-    // Drains already-completed in-flight blocks in block-id order so encoded
-    // payloads reach disk promptly instead of staying buffered in RAM.
-    Status drain_ready() {
-        while (!inflight_.empty() && inflight_.front().result.ready())
-            PACKER_TRY_STATUS(write_front());
-        return {};
-    }
-
-    // Waits for every in-flight block to finish and reach disk before a
-    // memory-capped dictionary or delta probe allocates working memory.
-    Status drain_inflight() {
-        while (!inflight_.empty())
-            PACKER_TRY_STATUS(write_front());
-        return {};
-    }
-
-    // Waits for the oldest in-flight blocks when adding `need` bytes would
-    // exceed the thread limit or the byte budget (at least one block may
-    // always run).
-    Status throttle_for(std::uint64_t need) {
-        PACKER_TRY_STATUS(drain_ready());
-        while (!inflight_.empty() &&
-               (inflight_.size() >= threads_ || inflight_bytes_ + need > inflight_budget_))
-            PACKER_TRY_STATUS(write_front());
-        return {};
-    }
-
-    // Hands a block to the optimizer on a thread of its own, passing spare
-    // threads and memory for parallel Stage 7 contender encoding (D-0083).
-    void launch(std::uint64_t id, std::shared_ptr<const Bytes> raw, BlockHint hint, bool delta = false) {
-        const std::uint64_t raw_bytes = raw->size();
-        const std::uint64_t per_contender = block_need(hint, raw_bytes);
-        const std::size_t active = inflight_.size() + 1;
-        const std::uint64_t rem_mem = inflight_budget_ > inflight_bytes_ + per_contender
-                                          ? inflight_budget_ - (inflight_bytes_ + per_contender)
-                                          : 0;
-        const std::uint64_t per_extra = std::max<std::uint64_t>(per_contender, 64ull << 20);
-        const unsigned mem_threads =
-            1u + static_cast<unsigned>(std::min<std::uint64_t>(threads_ - 1, rem_mem / per_extra));
-        const unsigned max_intra = finishing_ ? threads_ : std::max<unsigned>(1u, cfg_.max_full);
-        const unsigned block_threads =
-            std::min({std::max(1u, threads_ / static_cast<unsigned>(active)), mem_threads, max_intra});
-        const std::uint64_t reserved =
-            per_contender +
-            (block_threads > 1 ? static_cast<std::uint64_t>(block_threads - 1) * per_extra : 0);
-        const std::uint64_t task_budget = inflight_budget_ ? std::min(reserved, inflight_budget_) : reserved;
-        inflight_bytes_ += reserved;
-        pr_.memory_in_use += reserved;
-        Pending p;
-        p.id = id;
-        p.raw_size = raw_bytes;
-        p.reserved_bytes = reserved;
-        p.delta = delta;
-        p.formats = hint.formats;
-        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
-        p.result = spawn_task([raw = std::move(raw), hint = std::move(hint), &cfg = cfg_, stop = stop_,
-                               &pr = pr_, block_threads, task_budget]() mutable {
-            const auto t0 = std::chrono::steady_clock::now();
-            auto r = optimize_block(*raw, hint, cfg, stop, block_threads, task_budget);
-            raw.reset();
-            pr.add_stage_time("optimize and encode", seconds_since(t0));
-            return r;
-        });
-        inflight_.push_back(std::move(p));
-        pr_.update_stats([](LiveStats& st) { ++st.blocks_queued; });
-    }
-
-    Status write_front() {
-        Pending p = std::move(inflight_.front());
-        inflight_.pop_front();
-        const auto t0 = std::chrono::steady_clock::now();
-        auto r = p.result.get();
-        const double waited = seconds_since(t0);
-        pr_.add_stage_time("wait for encoders", waited);
-        blocked_seconds += waited;
-        const std::uint64_t released = p.reserved_bytes;
-        inflight_bytes_ -= std::min(inflight_bytes_, released);
-        pr_.memory_in_use -= released;
-        if (!r)
-            return std::unexpected(r.error());
-        const auto t1 = std::chrono::steady_clock::now();
-        const std::uint64_t before = w_.position();
-        PACKER_TRY_ASSIGN(const std::uint64_t first_id, w_.add_block(r->block, r->dependencies));
-        std::vector<std::pair<std::uint64_t, std::uint64_t>> map_entries;
-        map_entries.reserve(1 + r->extra_blocks.size());
-        map_entries.emplace_back(0, first_id);
-        std::uint64_t slice_off = r->block.raw_size;
-        for (const auto& eb : r->extra_blocks) {
-            PACKER_TRY_ASSIGN(const std::uint64_t sid, w_.add_block(eb, {}));
-            map_entries.emplace_back(slice_off, sid);
-            slice_off += eb.raw_size;
-        }
-        const double wrote = seconds_since(t1);
-        pr_.add_stage_time("write blocks", wrote);
-        blocked_seconds += wrote;
-        if (first_id != expected_real_block_)
-            return make_error(ErrorCode::internal, "block written out of order");
-        expected_real_block_ += 1 + r->extra_blocks.size();
-        if (p.id >= logical_to_real_.size())
-            logical_to_real_.resize(static_cast<std::size_t>(p.id) + 1);
-        logical_to_real_[static_cast<std::size_t>(p.id)] = std::move(map_entries);
-        auto is_store_block = [](const EncodedBlock& eb) {
-            return eb.stages.size() == 1 && eb.stages[0].method.id == 0;
+            return true;
         };
-        record_block(p, describe_stages(r->block.stages), r->decision.candidates.size(),
-                     w_.position() - before, r->extra_blocks);
-        blocks += 1 + r->extra_blocks.size();
-        if (!r->dependencies.empty())
-            ++(p.delta ? delta_reading_base : dictionary_blocks);
-        if (r->extra_blocks.empty()) {
-            if (r->stored_raw)
-                ++stored_blocks;
-        } else {
-            if (is_store_block(r->block))
-                ++stored_blocks;
-            for (const auto& eb : r->extra_blocks)
-                if (is_store_block(eb))
-                    ++stored_blocks;
+        constexpr std::size_t kMinBlock = std::size_t{1} << 20;
+        while (bb.block_size > kMinBlock && !block_size_fits(bb.block_size)) {
+            const std::size_t half = (bb.block_size / 2) & ~(kMinBlock - 1);
+            bb.block_size = std::max(kMinBlock, half);
         }
-        if (!r->fallback_note.empty())
-            notes.push_back(std::format("block {}: {}", first_id, r->fallback_note));
-        for (auto& s : r->skipped_candidates) {
-            s.block = first_id;
-            skipped_candidates.push_back(std::move(s));
+    }
+    bb.dedup.codec_reach = codec_reach(cfg, bb.block_size);
+    bb.dedup.longest_reach = codec_reach(cfg, bb.block_size, true);
+    if (profile.solid.enabled && bb.block_size > kSlowDecodeBlockCap) {
+        bool any_slow = false;
+        for (const auto& c : cfg.candidates)
+            if (c.method && is_slow_decode_codec(c.method->info.key, c.params))
+                any_slow = true;
+        for (const auto& [k, p] : cfg.rule_codecs)
+            if (is_slow_decode_codec(k, p))
+                any_slow = true;
+        if (any_slow)
+            cfg.slow_decode_block_cap = kSlowDecodeBlockCap;
+    }
+    bb.open_budget =
+        bb.capped_budget
+            ? std::max<std::uint64_t>(bb.block_size, block_budget / 4)
+            : std::max<std::uint64_t>(
+                  bb.block_size,
+                  std::min(block_budget / 3,
+                           std::max<std::uint64_t>(std::uint64_t{bb.block_size} * 2, 256ull << 20)));
+    bb.inflight_budget = block_budget > bb.open_budget ? block_budget - bb.open_budget : 0;
+    if (bb.capped_budget)
+        cfg.codec_memory_budget =
+            cfg.max_task_memory ? std::min(bb.inflight_budget, cfg.max_task_memory) : bb.inflight_budget;
+    return bb;
+}
+
+Builder::Builder(ArchiveWriter& w, const OptimizerConfig& cfg, std::size_t block_size, unsigned threads,
+                 std::uint64_t inflight_budget, std::uint64_t open_budget, std::uint64_t temp_limit,
+                 const DedupSettings& dedup, std::size_t max_dedup_entries, Progress& pr,
+                 std::stop_token stop)
+    : w_(w), cfg_(cfg), block_size_(block_size), threads_(std::max(1u, threads)),
+      inflight_budget_(inflight_budget), open_budget_(open_budget), temp_limit_(temp_limit), dedup_(dedup),
+      max_dedup_entries_(max_dedup_entries), chunker_(dedup.chunking, dedup.sizes), pr_(pr),
+      stop_(std::move(stop)), base_chunk_id_(w_.index().chunks.size()), all_chunks_(w_.index().chunks),
+      owner_(base_chunk_id_, nullptr), expected_real_block_(w_.index().blocks.size()) {}
+
+Builder::~Builder() {
+    for (auto& [key, lane] : lanes_) {
+        if (lane.dict_state == Lane::DictState::training && lane.training.valid()) {
+            lane.training.wait();
+            pr_.memory_in_use -= lane.training_bytes;
+            lane.dict_state = Lane::DictState::none;
         }
-        ++methods[describe_stages(r->block.stages)];
-        for (const auto& eb : r->extra_blocks)
-            ++methods[describe_stages(eb.stages)];
-        r->decision.block = first_id;
-        decisions.push_back(std::move(r->decision));
-        pr_.output_bytes = w_.position();
-        pr_.temp_bytes = w_.position();
-        if (temp_limit_ && w_.position() > temp_limit_)
-            return make_error(ErrorCode::limit_exceeded,
-                              std::format("the archive's temporary file reached the {} MiB storage limit "
-                                          "(resources.max_temp_storage_mib); no archive was written",
-                                          temp_limit_ >> 20));
+    }
+    for (auto& p : inflight_) {
+        if (p.result.valid())
+            p.result.wait();
+        const std::uint64_t rel = p.reserved_bytes;
+        inflight_bytes_ -= std::min(inflight_bytes_, rel);
+        pr_.memory_in_use -= rel;
+    }
+    inflight_.clear();
+    if (open_bytes_) {
+        pr_.memory_in_use -= open_bytes_;
+        open_bytes_ = 0;
+    }
+}
+
+void Builder::begin_stream(const BlockHint& route, analysis::Classification c) {
+    close_current();
+    auto [it, inserted] = lanes_.try_emplace(route.key());
+    if (inserted)
+        it->second.hint = route;
+    cur_ = &it->second;
+    class_ = std::move(c);
+    stream_first_ = all_chunks_.size();
+    ranges_.clear();
+    pending_.clear();
+    chunker_.reset();
+    run_.reset();
+    dedup_entries_ -= file_seen_.size();
+    file_seen_.clear();
+}
+
+Status Builder::append(ByteSpan data) {
+    if (!chunked()) {
+        PACKER_TRY_STATUS(append_new(data));
         return {};
     }
-
-    // Live statistics of a written block: its method, the
-    // candidates considered, and its archive bytes shared among its formats.
-    void record_block(const Pending& p, const std::string& method, std::size_t candidates,
-                      std::uint64_t stored, const std::vector<EncodedBlock>& extra = {}) {
-        pr_.update_stats([&](LiveStats& st) {
-            st.blocks_done += 1 + extra.size();
-            ++st.methods[method];
-            for (const auto& eb : extra)
-                ++st.methods[describe_stages(eb.stages)];
-            st.candidates += candidates;
-            std::uint64_t total = 0;
-            for (const auto& [f, n] : p.formats)
-                total += n;
-            if (total == 0) {
-                auto& sv = st.formats["unidentified"];
-                sv.in += p.raw_size;
-                sv.out += stored;
-                return;
-            }
-            std::uint64_t given = 0, seen = 0;
-            for (const auto& [f, n] : p.formats) {
-                seen += n;
-                // Cumulative shares, so the parts add up to the block's size.
-                const auto upto = static_cast<std::uint64_t>(static_cast<long double>(stored) *
-                                                             static_cast<long double>(seen) /
-                                                             static_cast<long double>(total));
-                auto& sv = st.formats[f];
-                sv.in += n;
-                sv.out += upto - given;
-                given = upto;
-            }
-        });
+    while (!data.empty()) {
+        const auto s = chunker_.scan(data);
+        const ByteSpan part = data.first(s.consumed);
+        data = data.subspan(s.consumed);
+        if (s.cut && pending_.empty()) {
+            PACKER_TRY_STATUS(emit(part));
+            continue;
+        }
+        pending_.insert(pending_.end(), part.begin(), part.end());
+        if (s.cut) {
+            PACKER_TRY_STATUS(emit(pending_));
+            pending_.clear();
+        }
     }
+    return {};
+}
 
-    ArchiveWriter& w_;
-    const OptimizerConfig& cfg_;
-    std::size_t block_size_;
-    unsigned threads_;
-    std::uint64_t inflight_budget_;
-    std::uint64_t inflight_bytes_ = 0;
-    std::uint64_t open_budget_;
-    std::uint64_t temp_limit_;
-    DedupSettings dedup_;
-    std::size_t max_dedup_entries_;
-    Chunker chunker_;
-    Bytes pending_;                  // the current content chunk until its boundary is found
-    std::optional<Run> run_;         // repeats being collected
-    std::vector<ChunkRange> ranges_; // the current stream's chunks
-    std::uint64_t stream_first_ = 0; // chunks from this id on were made for the current stream
-    ChunkMap seen_;                  // archive-scope deduplication
-    ChunkMap file_seen_;             // file-scope deduplication
-    std::size_t dedup_entries_ = 0;
-    Progress& pr_;
-    std::stop_token stop_;
-    std::map<std::string, Lane> lanes_;
-    bool finishing_ = false; // the last blocks are being sealed
-    Lane* cur_ = nullptr;
-    analysis::Classification class_; // of the current stream
-    std::uint64_t open_bytes_ = 0;
-    std::vector<ChunkDesc> all_chunks_; // index = chunk id
-    std::vector<Lane*> owner_;          // per chunk: the lane whose open block holds it, null once sealed
-    std::unordered_map<std::uint64_t, std::uint32_t> delta_hops_; // delta block -> chain length up to it
-    std::deque<Pending> inflight_;
-    std::uint64_t next_block_ = 0;
-    std::uint64_t expected_real_block_ = 0;
-    std::vector<std::vector<std::pair<std::uint64_t, std::uint64_t>>> logical_to_real_;
-};
-
-struct ReadOutcome {
-    std::uint64_t stream = 0;
-    std::uint64_t size = 0;
-    Digest256 digest{};
-    bool fresh = true;                            // a new stream (false: an identical earlier one is shared)
-    std::optional<archive::ContentOrigin> origin; // the stream is a re-encoding of the file (D-0069)
-};
-
-// Identical streams stored once (whole-file deduplication, D-0034): equal
-// size and BLAKE3-256 digest, within the same content group for the group
-// scope. Entries, alternate streams, and decomposition parts may share a
-// stream; nothing is shared within the file scope.
-class SharedStreams {
-public:
-    SharedStreams(const DedupSettings& s, Progress& pr)
-        : on_(s.shares_streams()), group_(s.scope == DedupScope::group), pr_(pr) {}
-
-    bool active() const noexcept { return on_; }
-    bool size_seen(std::uint64_t size) const { return on_ && sizes_.contains(size); }
-    std::optional<std::uint64_t> find(const Digest256& d, std::uint64_t size, std::string_view lane) {
-        if (!on_)
-            return std::nullopt;
-        const auto it = map_.find(key(d, size, lane));
-        if (it == map_.end())
-            return std::nullopt;
-        ++shared;
-        shared_bytes += size;
-        pr_.update_stats([&](LiveStats& st) {
-            ++st.duplicate_streams;
-            st.duplicate_bytes += size;
-        });
-        return it->second;
+Result<std::vector<ChunkRange>> Builder::end_stream() {
+    if (chunked()) {
+        if (!pending_.empty()) {
+            PACKER_TRY_STATUS(emit(pending_));
+            pending_.clear();
+        }
+        end_run();
+        chunker_.reset();
     }
-    void add(const Digest256& d, std::uint64_t size, std::string_view lane, std::uint64_t stream) {
-        if (!on_)
-            return;
-        map_.try_emplace(key(d, size, lane), stream);
-        sizes_.insert(size);
-    }
-    void forget(std::uint64_t stream) {
-        std::erase_if(map_, [&](const auto& kv) { return kv.second == stream; });
-    }
+    close_current();
+    PACKER_TRY_STATUS(drain_ready());
+    std::vector<ChunkRange> out;
+    out.swap(ranges_);
+    return out;
+}
 
-    std::uint64_t shared = 0, shared_bytes = 0;
-
-private:
-    using Key = std::tuple<Digest256, std::uint64_t, std::string>;
-    Key key(const Digest256& d, std::uint64_t size, std::string_view lane) const {
-        return {d, size, group_ ? std::string(lane) : std::string()};
-    }
-    bool on_, group_;
-    Progress& pr_;
-    std::map<Key, std::uint64_t> map_;
-    std::set<std::uint64_t> sizes_;
-};
-
-// Streams kept as delta bases (D-0036): their sketches, an inverted index
-// from sketch feature to stream, and their content, within a memory budget
-// (the oldest are dropped first). Group scope matches only within a lane.
-class SimilarStreams {
-public:
-    SimilarStreams(const DedupSettings& s, std::uint64_t budget, Progress& pr)
-        : on_(s.similarity), group_(s.scope == DedupScope::group), threshold_(s.threshold), budget_(budget),
-          pr_(pr) {}
-    ~SimilarStreams() { pr_.memory_in_use -= held_; }
-
-    // Streams too small gain little that a solid block does not already
-    // give; a base is at most a quarter of the budget.
-    bool eligible(std::uint64_t size) const { return on_ && size >= kMinSimilarSize && size <= budget_ / 4; }
-
-    struct Base {
-        std::uint64_t stream = 0;
-        std::shared_ptr<const Bytes> content;
-    };
-    // The kept stream with the highest estimated resemblance, at least the
-    // threshold, that `usable` accepts; among the 16 sharing the most
-    // features, and the most recent on ties.
-    template <class Usable>
-    std::optional<Base> find(const Sketch& s, std::string_view lane, Usable usable) {
-        std::unordered_map<std::uint64_t, std::uint32_t> hits; // item id -> shared features
-        for (const auto f : s)
-            if (const auto it = inv_.find(f); it != inv_.end())
-                for (const auto id : it->second)
-                    ++hits[id];
-        std::vector<std::pair<std::uint32_t, std::uint64_t>> order; // (shared, id)
-        order.reserve(hits.size());
-        for (const auto& [id, n] : hits)
-            order.emplace_back(n, id);
-        std::sort(order.begin(), order.end(), std::greater<>());
-        std::optional<Base> best;
-        std::uint32_t best_r = 0;
-        std::uint64_t best_id = 0;
-        for (std::size_t k = 0; k < std::min<std::size_t>(order.size(), 16); ++k) {
-            const std::uint64_t id = order[k].second;
-            const Item& it = items_[static_cast<std::size_t>(id - first_)];
-            if (group_ && it.lane != lane)
+std::uint32_t Builder::delta_hops(std::uint64_t stream) const {
+    std::uint32_t h = 0;
+    for (const auto& r : w_.index().streams[static_cast<std::size_t>(stream)].chunks)
+        for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+            if (c < base_chunk_id_ || owner_[static_cast<std::size_t>(c)])
                 continue;
-            const std::uint32_t r = resemblance(s, it.sketch);
-            if (r < threshold_ || (best && (r < best_r || (r == best_r && id <= best_id))) ||
-                !usable(it.stream))
-                continue;
-            best = Base{it.stream, it.content};
-            best_r = r;
-            best_id = id;
+            const auto it = delta_hops_.find(all_chunks_[static_cast<std::size_t>(c)].block);
+            if (it != delta_hops_.end())
+                h = std::max(h, it->second);
         }
-        return best;
+    return h;
+}
+
+Result<std::optional<std::vector<ChunkRange>>> Builder::try_delta(const std::shared_ptr<const Bytes>& data,
+                                                                  const BlockHint& route,
+                                                                  const analysis::Classification& c,
+                                                                  std::uint64_t base_stream,
+                                                                  std::shared_ptr<const Bytes> base) {
+    ++similar_streams;
+    if (codec_sees(base_stream, route, data->size())) {
+        ++delta_left_to_codec;
+        return std::nullopt;
     }
-    void add(Sketch s, std::uint64_t stream, std::shared_ptr<const Bytes> content, std::string_view lane) {
-        const std::uint64_t id = first_ + items_.size();
-        for (const auto f : s)
-            inv_[f].push_back(id);
-        held_ += content->size();
-        pr_.memory_in_use += content->size();
-        items_.push_back({std::move(s), stream, std::move(content), std::string(lane)});
-        while (held_ > budget_) {
-            drop(items_.front(), first_++);
-            items_.pop_front();
-            ++dropped;
+    if (cfg_.codec_memory_budget != 0)
+        PACKER_TRY_STATUS(drain_inflight());
+    const DeltaEstimate est =
+        delta_estimate(*data, fresh_bytes(*data, route), *base, cfg_, &skipped_candidates);
+    const std::uint64_t cost =
+        block_overhead({}, data->size(), est.with, data->size(), std::span(&base_stream, 1));
+    std::set<const Lane*> open;
+    for (const auto& r : w_.index().streams[static_cast<std::size_t>(base_stream)].chunks)
+        for (std::uint64_t k = r.first; k < r.first + r.count; ++k)
+            if (const Lane* L = owner_[static_cast<std::size_t>(k)])
+                open.insert(L);
+    const std::uint64_t seal_margin = (!open.empty() && block_size_ > (1u << 20)) ? est.without / 32 : 0;
+    if (est.with + cost + seal_margin >= est.without) {
+        ++delta_not_paying;
+        return std::nullopt;
+    }
+    delta_estimated_savings += est.without - est.with - cost;
+    close_current();
+    for (auto& [key, lane] : lanes_)
+        if (open.contains(&lane)) {
+            PACKER_TRY_STATUS(seal(lane));
+            ++delta_early_seals;
+        }
+    const std::uint64_t id = next_block_++;
+    ChunkDesc ch;
+    ch.block = id;
+    ch.length = data->size();
+    ch.digest = Blake3::hash(*data);
+    all_chunks_.push_back(ch);
+    owner_.push_back(nullptr);
+    delta_hops_[id] = delta_hops(base_stream) + 1;
+    BlockHint hint = route;
+    hint.lane = "delta (" + route.lane + ")";
+    hint.formats.clear();
+    hint.filters.clear();
+    hint.add(c, data->size());
+    hint.dictionary = BlockHint::Dictionary{base_stream, std::move(base), true};
+    ++delta_blocks;
+    delta_bytes += data->size();
+    PACKER_TRY_STATUS(throttle_for(block_need(hint, data->size())));
+    launch(id, data, std::move(hint), true);
+    return std::vector<ChunkRange>{{all_chunks_.size() - 1, 1}};
+}
+
+Status Builder::finish() {
+    close_current();
+    finishing_ = true;
+    for (auto& [key, lane] : lanes_)
+        if (!lane.buf.empty())
+            PACKER_TRY_STATUS(seal(lane));
+    for (auto& [key, lane] : lanes_) {
+        if (lane.dict_state == Lane::DictState::training) {
+            auto [r, seconds] = lane.training.get();
+            lane.dict_state = Lane::DictState::done;
+            pr_.add_stage_time("dictionary training", seconds);
+            pr_.memory_in_use -= lane.training_bytes;
+            if (!r && r.error().code == ErrorCode::out_of_memory)
+                return std::unexpected(r.error());
+            dictionary_notes.push_back(std::format("lane {}: dictionary trained ({:.2f} s) but the lane "
+                                                   "had no further block",
+                                                   lane.hint.lane, seconds));
+        }
+        if (lane.dict_state == Lane::DictState::testing)
+            dictionary_notes.push_back(std::format("lane {}: dictionary not stored: estimated savings {} "
+                                                   "bytes over the lane's {} later blocks < its "
+                                                   "cost {} bytes (trained on {} bytes in {:.2f} s)",
+                                                   lane.hint.lane, lane.dict_gain, lane.dict_tests,
+                                                   lane.dict_cost, lane.training_bytes,
+                                                   lane.training_seconds));
+    }
+    while (!inflight_.empty())
+        PACKER_TRY_STATUS(write_front());
+    for (std::size_t i = base_chunk_id_; i < all_chunks_.size(); ++i) {
+        auto& ch = all_chunks_[i];
+        if (ch.block >= logical_to_real_.size() ||
+            logical_to_real_[static_cast<std::size_t>(ch.block)].empty())
+            return make_error(ErrorCode::internal, "missing block mapping for chunk");
+        const auto& map = logical_to_real_[static_cast<std::size_t>(ch.block)];
+        if (map.size() == 1) {
+            ch.block = map[0].second;
+            continue;
+        }
+        auto it = std::upper_bound(map.begin(), map.end(), ch.offset,
+                                   [](std::uint64_t off, const auto& entry) { return off < entry.first; });
+        if (it == map.begin())
+            return make_error(ErrorCode::internal, "chunk offset precedes block slice map");
+        --it;
+        ch.block = it->second;
+        ch.offset -= it->first;
+    }
+    w_.index().chunks = std::move(all_chunks_);
+    return {};
+}
+
+bool Builder::codec_sees(std::uint64_t stream, const BlockHint& route, std::uint64_t size) const {
+    const auto it = lanes_.find(route.key());
+    if (it == lanes_.end() || !dedup_.longest_reach || !codec_lane(route))
+        return false;
+    const Lane& L = it->second;
+    if (L.buf.size() + size > route.block_size(block_size_))
+        return false;
+    std::uint64_t first = std::numeric_limits<std::uint64_t>::max();
+    for (const auto& r : w_.index().streams[static_cast<std::size_t>(stream)].chunks)
+        for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+            if (owner_[static_cast<std::size_t>(c)] != &L)
+                return false;
+            first = std::min(first, all_chunks_[static_cast<std::size_t>(c)].offset);
+        }
+    return first <= L.buf.size() && L.buf.size() + size - first <= dedup_.longest_reach;
+}
+
+Bytes Builder::fresh_bytes(ByteSpan data, const BlockHint& route) const {
+    if (!chunked())
+        return Bytes(data.begin(), data.end());
+    const ChunkMap* m = &seen_;
+    if (dedup_.scope == DedupScope::group) {
+        const auto it = lanes_.find(route.key());
+        m = it == lanes_.end() ? nullptr : &it->second.seen;
+    }
+    Bytes out;
+    std::size_t at = 0;
+    for (const auto end : chunk_boundaries(data, dedup_.chunking, dedup_.sizes)) {
+        const ByteSpan c = data.subspan(at, end - at);
+        if (!m || !m->contains(Blake3::hash(c)))
+            out.insert(out.end(), c.begin(), c.end());
+        at = end;
+    }
+    return out;
+}
+
+Builder::ChunkMap& Builder::scope_map() {
+    switch (dedup_.scope) {
+    case DedupScope::group:
+        return cur_->seen;
+    case DedupScope::file:
+        return file_seen_;
+    case DedupScope::archive:
+        break;
+    }
+    return seen_;
+}
+
+Status Builder::emit(ByteSpan chunk) {
+    const Digest256 d = Blake3::hash(chunk);
+    ChunkMap& m = scope_map();
+    const auto it = m.find(d);
+    const bool own_block = it != m.end() && cur_->hint.max_block != 0 && it->second.chunk >= stream_first_ &&
+                           owner_[static_cast<std::size_t>(it->second.chunk)] != cur_;
+    if (it != m.end() && !own_block && !codec_reaches(it->second, chunk)) {
+        extend_run(it->second, chunk);
+        ++duplicate_chunks;
+        duplicate_chunk_bytes += chunk.size();
+        pr_.update_stats([&](LiveStats& st) {
+            ++st.duplicate_chunks;
+            st.duplicate_bytes += chunk.size();
+        });
+        return {};
+    }
+    end_run();
+    PACKER_TRY_ASSIGN(const std::optional<Where> at, append_new(chunk));
+    if (own_block && at)
+        it->second = *at;
+    if (!at || it != m.end())
+        return {};
+    if (dedup_entries_ < max_dedup_entries_) {
+        m.emplace(d, *at);
+        ++dedup_entries_;
+    } else {
+        dedup_index_full = true;
+    }
+    return {};
+}
+
+bool Builder::codec_reaches(const Where& w, ByteSpan chunk) const {
+    if (owner_[static_cast<std::size_t>(w.chunk)] != cur_)
+        return false;
+    const std::uint64_t from = all_chunks_[static_cast<std::size_t>(w.chunk)].offset + w.delta;
+    return engine::codec_reaches(dedup_, cur_->buf.size() - from, codec_lane(cur_->hint), chunk);
+}
+
+void Builder::extend_run(const Where& w, ByteSpan chunk) {
+    if (run_ && run_->where.chunk == w.chunk && run_->where.delta + run_->where.length == w.delta) {
+        run_->where.length += w.length;
+        run_->hash.update(chunk);
+        return;
+    }
+    end_run();
+    close_current();
+    run_.emplace(w);
+    run_->hash.update(chunk);
+}
+
+void Builder::end_run() {
+    if (!run_)
+        return;
+    const Where w = run_->where;
+    const ChunkDesc p = all_chunks_[static_cast<std::size_t>(w.chunk)];
+    if (w.delta == 0 && w.length == p.length) {
+        add_ref(w.chunk);
+    } else {
+        ChunkDesc r;
+        r.block = p.block;
+        r.offset = p.offset + w.delta;
+        r.length = w.length;
+        r.digest = run_->hash.finalize();
+        Lane* owner = owner_[static_cast<std::size_t>(w.chunk)];
+        const std::uint64_t id = all_chunks_.size();
+        all_chunks_.push_back(r);
+        owner_.push_back(owner);
+        if (owner)
+            owner->chunk_ids.push_back(id);
+        add_ref(id);
+    }
+    run_.reset();
+}
+
+void Builder::add_ref(std::uint64_t id) {
+    if (!ranges_.empty() && ranges_.back().first + ranges_.back().count == id)
+        ++ranges_.back().count;
+    else
+        ranges_.push_back({id, 1});
+}
+
+Result<std::optional<Builder::Where>> Builder::append_new(ByteSpan data) {
+    if (!inflight_.empty())
+        PACKER_TRY_STATUS(drain_ready());
+    std::optional<Where> at;
+    bool first = true;
+    while (!data.empty()) {
+        Lane& L = *cur_;
+        const std::uint64_t id = L.open ? *L.open : open_chunk(L);
+        ChunkDesc& c = all_chunks_[static_cast<std::size_t>(id)];
+        const auto block_size = static_cast<std::size_t>(L.hint.block_size(block_size_));
+        std::size_t take = std::min(block_size - L.buf.size(), data.size());
+        if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size) {
+            const std::size_t cap = static_cast<std::size_t>(cfg_.slow_decode_block_cap);
+            const std::size_t rem = cap - (L.buf.size() % cap);
+            take = std::min(take, rem);
+        }
+        if (first && take == data.size())
+            at = Where{id, c.length, take};
+        first = false;
+        L.buf.insert(L.buf.end(), data.begin(), data.begin() + static_cast<std::ptrdiff_t>(take));
+        c.length += take;
+        L.hint.add(class_, take);
+        open_bytes_ += take;
+        pr_.memory_in_use += take;
+        data = data.subspan(take);
+        if (L.buf.size() == block_size) {
+            PACKER_TRY_STATUS(seal(L));
+        } else {
+            if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size &&
+                (L.buf.size() % static_cast<std::size_t>(cfg_.slow_decode_block_cap)) == 0)
+                close_chunk(L);
+            if (open_bytes_ > open_budget_)
+                PACKER_TRY_STATUS(seal(fullest()));
         }
     }
-    // A stream removed again (a later name of a hard link) is the last added.
-    void forget(std::uint64_t stream) {
-        if (items_.empty() || items_.back().stream != stream)
-            return;
-        drop(items_.back(), first_ + items_.size() - 1);
-        items_.pop_back();
+    return at;
+}
+
+std::uint64_t Builder::open_chunk(Lane& L) {
+    const std::uint64_t id = all_chunks_.size();
+    ChunkDesc c;
+    c.offset = L.buf.size();
+    all_chunks_.push_back(c);
+    owner_.push_back(&L);
+    L.chunk_ids.push_back(id);
+    L.open = id;
+    add_ref(id);
+    return id;
+}
+
+void Builder::close_chunk(Lane& L) {
+    if (!L.open)
+        return;
+    ChunkDesc& c = all_chunks_[static_cast<std::size_t>(*L.open)];
+    c.digest = Blake3::hash(
+        ByteSpan(L.buf).subspan(static_cast<std::size_t>(c.offset), static_cast<std::size_t>(c.length)));
+    L.open.reset();
+}
+
+void Builder::close_current() {
+    if (cur_)
+        close_chunk(*cur_);
+}
+
+Builder::Lane& Builder::fullest() {
+    Lane* best = nullptr;
+    for (auto& [key, lane] : lanes_)
+        if (!best || lane.buf.size() > best->buf.size())
+            best = &lane;
+    return *best;
+}
+
+Status Builder::start_training(Lane& L) {
+    if (cfg_.codec_memory_budget != 0)
+        PACKER_TRY_STATUS(drain_inflight());
+    std::vector<std::uint64_t> cuts{0, L.buf.size()};
+    for (const auto c : L.chunk_ids)
+        cuts.push_back(all_chunks_[static_cast<std::size_t>(c)].offset);
+    std::sort(cuts.begin(), cuts.end());
+    cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+    std::vector<std::pair<std::size_t, std::size_t>> pieces;
+    for (std::size_t i = 0; i + 1 < cuts.size(); ++i)
+        for (std::uint64_t o = cuts[i]; o < cuts[i + 1]; o += 128u << 10)
+            pieces.emplace_back(static_cast<std::size_t>(o), static_cast<std::size_t>(std::min<std::uint64_t>(
+                                                                 128u << 10, cuts[i + 1] - o)));
+    const std::uint64_t budget = training_budget(cfg_.dictionary_size);
+    const std::size_t stride =
+        std::max<std::size_t>(1, static_cast<std::size_t>((L.buf.size() + budget - 1) / budget));
+    auto data = std::make_shared<Bytes>();
+    auto sizes = std::make_shared<std::vector<std::size_t>>();
+    for (std::size_t i = 0; i < pieces.size() && data->size() < budget; i += stride) {
+        const auto [off, len] = pieces[i];
+        data->insert(data->end(), L.buf.begin() + static_cast<std::ptrdiff_t>(off),
+                     L.buf.begin() + static_cast<std::ptrdiff_t>(off + len));
+        sizes->push_back(len);
     }
+    L.training_bytes = data->size();
+    pr_.memory_in_use += L.training_bytes;
+    if (cfg_.codec_memory_budget != 0) {
+        const auto t0 = std::chrono::steady_clock::now();
+        auto r = train_dictionary(*data, *sizes, cfg_.dictionary_size, cfg_.dictionary_effort,
+                                  L.hint.lane == "text");
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        L.training_seconds = seconds;
+        pr_.add_stage_time("dictionary training", seconds);
+        pr_.memory_in_use -= L.training_bytes;
+        ++dictionaries_trained;
+        L.dict_state = Lane::DictState::done;
+        if (!r && r.error().code == ErrorCode::out_of_memory)
+            return std::unexpected(r.error());
+        if (!r || r->empty()) {
+            dictionary_notes.push_back(std::format("lane {}: no dictionary ({}; {:.2f} s)", L.hint.lane,
+                                                   r ? std::string("empty") : r.error().message, seconds));
+            return {};
+        }
+        L.dict = std::make_shared<const Bytes>(std::move(*r));
+        L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint, &skipped_candidates);
+        L.dict_state = Lane::DictState::testing;
+        return {};
+    }
+    L.training = spawn_task([data, sizes, size = cfg_.dictionary_size, effort = cfg_.dictionary_effort,
+                             text = L.hint.lane == "text"] {
+        const auto t0 = std::chrono::steady_clock::now();
+        auto r = train_dictionary(*data, *sizes, size, effort, text);
+        return std::pair{std::move(r),
+                         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()};
+    });
+    L.dict_state = Lane::DictState::training;
+    ++dictionaries_trained;
+    return {};
+}
 
-    std::uint64_t dropped = 0;
+Status Builder::dictionary_step(Lane& L) {
+    const std::uint64_t n = L.sealed++;
+    using S = Lane::DictState;
+    if (L.dict_state == S::none) {
+        if (n == 0 && !finishing_ && dictionary_lane(cfg_, L.hint))
+            PACKER_TRY_STATUS(start_training(L));
+        return {};
+    }
+    if (L.dict_state == S::training) {
+        auto [r, seconds] = L.training.get();
+        L.dict_state = S::done;
+        L.training_seconds = seconds;
+        pr_.add_stage_time("dictionary training", seconds);
+        pr_.memory_in_use -= L.training_bytes;
+        if (!r && r.error().code == ErrorCode::out_of_memory)
+            return std::unexpected(r.error());
+        if (!r || r->empty()) {
+            dictionary_notes.push_back(std::format("lane {}: no dictionary ({}; {:.2f} s)", L.hint.lane,
+                                                   r ? std::string("empty") : r.error().message, seconds));
+            return {};
+        }
+        L.dict = std::make_shared<const Bytes>(std::move(*r));
+        if (cfg_.codec_memory_budget != 0)
+            PACKER_TRY_STATUS(drain_inflight());
+        L.dict_cost = dictionary_cost(*L.dict, cfg_, L.hint, &skipped_candidates);
+        L.dict_state = S::testing;
+    }
+    if (L.dict_state != S::testing)
+        return {};
+    if (cfg_.codec_memory_budget != 0)
+        PACKER_TRY_STATUS(drain_inflight());
+    L.dict_gain += dictionary_gain(L.buf, *L.dict, cfg_, L.hint, &skipped_candidates);
+    ++L.dict_tests;
+    if (L.dict_gain >= L.dict_cost) {
+        dictionary_notes.push_back(std::format(
+            "lane {}: {}-byte dictionary (trained on {} bytes in {:.2f} s) stored after {} test block{}: "
+            "estimated savings {} bytes >= its cost {} bytes",
+            L.hint.lane, L.dict->size(), L.training_bytes, L.training_seconds, L.dict_tests,
+            L.dict_tests == 1 ? "" : "s", L.dict_gain, L.dict_cost));
+        L.dict_state = S::done;
+        return seal_dictionary(L);
+    }
+    if (L.dict_tests >= kMaxDictionaryTests) {
+        dictionary_notes.push_back(std::format("lane {}: dictionary not stored: estimated savings {} "
+                                               "bytes over {} blocks < its cost {} bytes "
+                                               "(trained on {} bytes in {:.2f} s)",
+                                               L.hint.lane, L.dict_gain, L.dict_tests, L.dict_cost,
+                                               L.training_bytes, L.training_seconds));
+        L.dict_state = S::done;
+        L.dict.reset();
+    }
+    return {};
+}
 
-private:
-    struct Item {
-        Sketch sketch;
-        std::uint64_t stream = 0;
-        std::shared_ptr<const Bytes> content;
-        std::string lane;
+Status Builder::seal_dictionary(Lane& L) {
+    const std::uint64_t id = next_block_++;
+    std::shared_ptr<const Bytes> raw = L.dict;
+    ChunkDesc c;
+    c.block = id;
+    c.length = raw->size();
+    c.digest = Blake3::hash(*raw);
+    all_chunks_.push_back(c);
+    owner_.push_back(nullptr);
+    StreamDesc s;
+    s.size = raw->size();
+    s.chunks = {{all_chunks_.size() - 1, 1}};
+    auto& streams = w_.index().streams;
+    streams.push_back(std::move(s));
+    L.hint.dictionary = BlockHint::Dictionary{streams.size() - 1, raw};
+    ++dictionaries;
+    dictionary_bytes += raw->size();
+    BlockHint hint;
+    hint.lane = "dictionary (" + L.hint.lane + ")";
+    hint.formats["dictionary"] = raw->size();
+    PACKER_TRY_STATUS(throttle_for(block_need(hint, raw->size())));
+    launch(id, std::move(raw), std::move(hint));
+    return {};
+}
+
+Status Builder::seal(Lane& L) {
+    close_chunk(L);
+    PACKER_TRY_STATUS(dictionary_step(L));
+    const std::uint64_t id = next_block_++;
+    for (const auto c : L.chunk_ids) {
+        all_chunks_[static_cast<std::size_t>(c)].block = id;
+        owner_[static_cast<std::size_t>(c)] = nullptr;
+    }
+    L.chunk_ids.clear();
+    auto raw = std::make_shared<Bytes>(std::move(L.buf));
+    L.buf = Bytes();
+    BlockHint hint = L.hint;
+    hint.allow_split = (cfg_.slow_decode_block_cap != 0 && !hint.dictionary);
+    L.hint.formats.clear();
+    L.hint.filters.clear();
+    open_bytes_ -= raw->size();
+    pr_.memory_in_use -= raw->size();
+    PACKER_TRY_STATUS(throttle_for(block_need(hint, raw->size())));
+    launch(id, std::move(raw), std::move(hint));
+    return {};
+}
+
+std::uint64_t Builder::block_need(const BlockHint& hint, std::uint64_t raw_bytes) const {
+    return std::max(raw_bytes * 3, estimate_block_encode_memory(cfg_, hint, raw_bytes));
+}
+
+Status Builder::drain_ready() {
+    while (!inflight_.empty() && inflight_.front().result.ready())
+        PACKER_TRY_STATUS(write_front());
+    return {};
+}
+
+Status Builder::drain_inflight() {
+    while (!inflight_.empty())
+        PACKER_TRY_STATUS(write_front());
+    return {};
+}
+
+Status Builder::throttle_for(std::uint64_t need) {
+    PACKER_TRY_STATUS(drain_ready());
+    while (!inflight_.empty() && (inflight_.size() >= threads_ || inflight_bytes_ + need > inflight_budget_))
+        PACKER_TRY_STATUS(write_front());
+    return {};
+}
+
+void Builder::launch(std::uint64_t id, std::shared_ptr<const Bytes> raw, BlockHint hint, bool delta) {
+    const std::uint64_t raw_bytes = raw->size();
+    const std::uint64_t per_contender = block_need(hint, raw_bytes);
+    const std::size_t active = inflight_.size() + 1;
+    const std::uint64_t rem_mem = inflight_budget_ > inflight_bytes_ + per_contender
+                                      ? inflight_budget_ - (inflight_bytes_ + per_contender)
+                                      : 0;
+    const std::uint64_t per_extra = std::max<std::uint64_t>(per_contender, 64ull << 20);
+    const unsigned mem_threads =
+        1u + static_cast<unsigned>(std::min<std::uint64_t>(threads_ - 1, rem_mem / per_extra));
+    const unsigned max_intra = finishing_ ? threads_ : std::max<unsigned>(1u, cfg_.max_full);
+    const unsigned block_threads =
+        std::min({std::max(1u, threads_ / static_cast<unsigned>(active)), mem_threads, max_intra});
+    const std::uint64_t reserved =
+        per_contender + (block_threads > 1 ? static_cast<std::uint64_t>(block_threads - 1) * per_extra : 0);
+    const std::uint64_t task_budget = inflight_budget_ ? std::min(reserved, inflight_budget_) : reserved;
+    inflight_bytes_ += reserved;
+    pr_.memory_in_use += reserved;
+    Pending p;
+    p.id = id;
+    p.raw_size = raw_bytes;
+    p.reserved_bytes = reserved;
+    p.delta = delta;
+    p.formats = hint.formats;
+    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
+    p.result = spawn_task([raw = std::move(raw), hint = std::move(hint), &cfg = cfg_, stop = stop_, &pr = pr_,
+                           block_threads, task_budget]() mutable {
+        const auto t0 = std::chrono::steady_clock::now();
+        auto r = optimize_block(*raw, hint, cfg, stop, block_threads, task_budget);
+        raw.reset();
+        pr.add_stage_time("optimize and encode", seconds_since(t0));
+        return r;
+    });
+    inflight_.push_back(std::move(p));
+    pr_.update_stats([](LiveStats& st) { ++st.blocks_queued; });
+}
+
+Status Builder::write_front() {
+    Pending p = std::move(inflight_.front());
+    inflight_.pop_front();
+    const auto t0 = std::chrono::steady_clock::now();
+    auto r = p.result.get();
+    const double waited = seconds_since(t0);
+    pr_.add_stage_time("wait for encoders", waited);
+    blocked_seconds += waited;
+    const std::uint64_t released = p.reserved_bytes;
+    inflight_bytes_ -= std::min(inflight_bytes_, released);
+    pr_.memory_in_use -= released;
+    if (!r)
+        return std::unexpected(r.error());
+    const auto t1 = std::chrono::steady_clock::now();
+    const std::uint64_t before = w_.position();
+    PACKER_TRY_ASSIGN(const std::uint64_t first_id, w_.add_block(r->block, r->dependencies));
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> map_entries;
+    map_entries.reserve(1 + r->extra_blocks.size());
+    map_entries.emplace_back(0, first_id);
+    std::uint64_t slice_off = r->block.raw_size;
+    for (const auto& eb : r->extra_blocks) {
+        PACKER_TRY_ASSIGN(const std::uint64_t sid, w_.add_block(eb, {}));
+        map_entries.emplace_back(slice_off, sid);
+        slice_off += eb.raw_size;
+    }
+    const double wrote = seconds_since(t1);
+    pr_.add_stage_time("write blocks", wrote);
+    blocked_seconds += wrote;
+    if (first_id != expected_real_block_)
+        return make_error(ErrorCode::internal, "block written out of order");
+    expected_real_block_ += 1 + r->extra_blocks.size();
+    if (p.id >= logical_to_real_.size())
+        logical_to_real_.resize(static_cast<std::size_t>(p.id) + 1);
+    logical_to_real_[static_cast<std::size_t>(p.id)] = std::move(map_entries);
+    auto is_store_block = [](const EncodedBlock& eb) {
+        return eb.stages.size() == 1 && eb.stages[0].method.id == 0;
     };
-    void drop(const Item& it, std::uint64_t id) {
-        for (const auto f : it.sketch) {
-            auto& v = inv_[f];
-            std::erase(v, id);
-            if (v.empty())
-                inv_.erase(f);
-        }
-        held_ -= it.content->size();
-        pr_.memory_in_use -= it.content->size();
+    record_block(p, describe_stages(r->block.stages), r->decision.candidates.size(), w_.position() - before,
+                 r->extra_blocks);
+    blocks += 1 + r->extra_blocks.size();
+    if (!r->dependencies.empty())
+        ++(p.delta ? delta_reading_base : dictionary_blocks);
+    if (r->extra_blocks.empty()) {
+        if (r->stored_raw)
+            ++stored_blocks;
+    } else {
+        if (is_store_block(r->block))
+            ++stored_blocks;
+        for (const auto& eb : r->extra_blocks)
+            if (is_store_block(eb))
+                ++stored_blocks;
     }
-    bool on_, group_;
-    std::uint32_t threshold_;
-    std::uint64_t budget_;
-    Progress& pr_;
-    std::uint64_t held_ = 0, first_ = 0;
-    std::deque<Item> items_;
-    std::unordered_map<std::uint64_t, std::vector<std::uint64_t>> inv_;
-};
+    if (!r->fallback_note.empty())
+        notes.push_back(std::format("block {}: {}", first_id, r->fallback_note));
+    for (auto& s : r->skipped_candidates) {
+        s.block = first_id;
+        skipped_candidates.push_back(std::move(s));
+    }
+    ++methods[describe_stages(r->block.stages)];
+    for (const auto& eb : r->extra_blocks)
+        ++methods[describe_stages(eb.stages)];
+    r->decision.block = first_id;
+    decisions.push_back(std::move(r->decision));
+    pr_.output_bytes = w_.position();
+    pr_.temp_bytes = w_.position();
+    if (temp_limit_ && w_.position() > temp_limit_)
+        return make_error(ErrorCode::limit_exceeded,
+                          std::format("the archive's temporary file reached the {} MiB storage limit "
+                                      "(resources.max_temp_storage_mib); no archive was written",
+                                      temp_limit_ >> 20));
+    return {};
+}
+
+void Builder::record_block(const Pending& p, const std::string& method, std::size_t candidates,
+                           std::uint64_t stored, const std::vector<EncodedBlock>& extra) {
+    pr_.update_stats([&](LiveStats& st) {
+        st.blocks_done += 1 + extra.size();
+        ++st.methods[method];
+        for (const auto& eb : extra)
+            ++st.methods[describe_stages(eb.stages)];
+        st.candidates += candidates;
+        std::uint64_t total = 0;
+        for (const auto& [f, n] : p.formats)
+            total += n;
+        if (total == 0) {
+            auto& sv = st.formats["unidentified"];
+            sv.in += p.raw_size;
+            sv.out += stored;
+            return;
+        }
+        std::uint64_t given = 0, seen = 0;
+        for (const auto& [f, n] : p.formats) {
+            seen += n;
+            const auto upto =
+                static_cast<std::uint64_t>(static_cast<long double>(stored) * static_cast<long double>(seen) /
+                                           static_cast<long double>(total));
+            auto& sv = st.formats[f];
+            sv.in += n;
+            sv.out += upto - given;
+            given = upto;
+        }
+    });
+}
+
+std::optional<std::uint64_t> SharedStreams::find(const Digest256& d, std::uint64_t size,
+                                                 std::string_view lane) {
+    if (!on_)
+        return std::nullopt;
+    const auto it = map_.find(key(d, size, lane));
+    if (it == map_.end())
+        return std::nullopt;
+    ++shared;
+    shared_bytes += size;
+    pr_.update_stats([&](LiveStats& st) {
+        ++st.duplicate_streams;
+        st.duplicate_bytes += size;
+    });
+    return it->second;
+}
+
+void SharedStreams::add(const Digest256& d, std::uint64_t size, std::string_view lane, std::uint64_t stream) {
+    if (!on_)
+        return;
+    map_.try_emplace(key(d, size, lane), stream);
+    sizes_.insert(size);
+}
+
+void SharedStreams::forget(std::uint64_t stream) {
+    std::erase_if(map_, [&](const auto& kv) { return kv.second == stream; });
+}
+
+void SimilarStreams::add(Sketch s, std::uint64_t stream, std::shared_ptr<const Bytes> content,
+                         std::string_view lane) {
+    const std::uint64_t id = first_ + items_.size();
+    for (const auto f : s)
+        inv_[f].push_back(id);
+    held_ += content->size();
+    pr_.memory_in_use += content->size();
+    items_.push_back({std::move(s), stream, std::move(content), std::string(lane)});
+    while (held_ > budget_) {
+        drop(items_.front(), first_++);
+        items_.pop_front();
+        ++dropped;
+    }
+}
+
+void SimilarStreams::forget(std::uint64_t stream) {
+    if (items_.empty() || items_.back().stream != stream)
+        return;
+    drop(items_.back(), first_ + items_.size() - 1);
+    items_.pop_back();
+}
+
+void SimilarStreams::drop(const Item& it, std::uint64_t id) {
+    for (const auto f : it.sketch) {
+        auto& v = inv_[f];
+        std::erase(v, id);
+        if (v.empty())
+            inv_.erase(f);
+    }
+    held_ -= it.content->size();
+    pr_.memory_in_use -= it.content->size();
+}
 
 // Appends `bytes` as one stored stream in the lane its classification and
 // name route it to; returns the stream id.
@@ -1525,6 +1328,113 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
     return make_error(ErrorCode::changed_during_read, "file kept changing while it was read; not archived");
 }
 
+Result<ReadOutcome> copy_stream_reencode(ArchiveReader& reader, std::uint64_t old_stream,
+                                         std::uint64_t expected_size, const Digest256& expected_digest,
+                                         Builder& b, SharedStreams& shared, SimilarStreams& similar,
+                                         Index& index, std::string_view name, const config::Profile& profile,
+                                         bool deterministic, Progress& pr, const std::stop_token& stop,
+                                         unsigned threads) {
+    if (shared.active() && !shared.group_scoped()) {
+        if (const auto id = shared.find(expected_digest, expected_size, "")) {
+            pr.done_bytes += expected_size;
+            return ReadOutcome{*id, expected_size, expected_digest, false};
+        }
+    }
+    const auto item_start = std::chrono::steady_clock::now();
+    const auto item_paused0 = pr.paused_duration();
+    bool begun = false;
+    analysis::Classification cls;
+    BlockHint route;
+    const StreamTransform* tf = nullptr;
+    bool sim = false;
+    Bytes whole;
+    auto begin = [&](ByteSpan head) {
+        cls = analysis::classify(head, expected_size, name);
+        route = route_for(profile, cls, name);
+        tf = stream_transform_for(profile, cls, name, expected_size);
+        sim = !tf && similar.eligible(expected_size) && b.delta_lane(route);
+        if (tf || sim)
+            whole.reserve(static_cast<std::size_t>(expected_size));
+        else
+            b.begin_stream(route, cls);
+        begun = true;
+    };
+    Blake3 h;
+    std::uint64_t got_total = 0;
+    PACKER_TRY_STATUS(reader.read_stream(
+        old_stream,
+        [&](ByteSpan part) -> Status {
+            pr.pause_point(stop);
+            if (stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
+            if (part.empty())
+                return {};
+            if (!begun)
+                begin(part);
+            h.update(part);
+            if (tf || sim)
+                whole.insert(whole.end(), part.begin(), part.end());
+            else
+                PACKER_TRY_STATUS(b.append(part));
+            got_total += part.size();
+            pr.done_bytes += part.size();
+            return {};
+        },
+        stop));
+    if (!begun)
+        begin({});
+    std::vector<ChunkRange> ranges;
+    if (begun && !tf && !sim) {
+        PACKER_TRY_ASSIGN(ranges, b.end_stream());
+    }
+    const Digest256 digest = h.finalize();
+    if (got_total != expected_size || digest != expected_digest)
+        return make_error(ErrorCode::verification_failed,
+                          "old archive stream " + std::to_string(old_stream) + " digest mismatch");
+    if (const auto id = shared.find(digest, expected_size, route.lane))
+        return ReadOutcome{*id, expected_size, digest, false};
+    std::uint64_t id = 0;
+    if (tf) {
+        std::optional<std::chrono::steady_clock::time_point> deadline;
+        if (!deterministic && profile.resources.item_deadline_seconds)
+            deadline = item_start + (pr.paused_duration() - item_paused0) +
+                       std::chrono::seconds(profile.resources.item_deadline_seconds);
+        BuilderSink sink(b, shared, index, profile, name);
+        Decomposer d(sink, b.transforms, profile, name, deadline, stop, expected_size, threads,
+                     profile.optimization.transform_guard ? &b.cfg() : nullptr, &b.skipped_candidates);
+        PACKER_TRY_ASSIGN(id, d.put(whole, cls, &digest, 0, {}));
+    } else {
+        std::shared_ptr<const Bytes> content;
+        Sketch sketch;
+        if (sim) {
+            content = std::make_shared<const Bytes>(std::move(whole));
+            sketch = similarity_sketch(*content);
+            std::optional<std::vector<ChunkRange>> delta;
+            if (auto base = similar.find(sketch, route.lane,
+                                         [&](std::uint64_t s) { return b.delta_base_usable(s); })) {
+                PACKER_TRY_ASSIGN(delta,
+                                  b.try_delta(content, route, cls, base->stream, std::move(base->content)));
+            }
+            if (delta) {
+                ranges = std::move(*delta);
+            } else {
+                b.begin_stream(route, cls);
+                PACKER_TRY_STATUS(b.append(*content));
+                PACKER_TRY_ASSIGN(ranges, b.end_stream());
+            }
+        }
+        StreamDesc s;
+        s.size = expected_size;
+        s.chunks = std::move(ranges);
+        index.streams.push_back(std::move(s));
+        id = index.streams.size() - 1;
+        if (sim)
+            similar.add(std::move(sketch), id, std::move(content), route.lane);
+    }
+    shared.add(digest, expected_size, route.lane, id);
+    return ReadOutcome{id, expected_size, digest};
+}
+
 bool same_path(const std::filesystem::path& a, const std::filesystem::path& b) {
 #if defined(_WIN32)
     const std::wstring& x = a.native();
@@ -1535,6 +1445,51 @@ bool same_path(const std::filesystem::path& a, const std::filesystem::path& b) {
     return a == b;
 #endif
 }
+
+void append_skip_summaries(const std::filesystem::path& output, const Builder& b,
+                           std::vector<ItemIssue>& issues) {
+    struct SkipSummary {
+        std::string item;
+        std::optional<std::uint64_t> first_block;
+        std::string reason;
+        std::size_t count = 0;
+    };
+    std::map<std::pair<std::string, std::string>, std::size_t> skip_index;
+    std::vector<SkipSummary> skip_summaries;
+    for (const auto& s : b.skipped_candidates) {
+        const auto k = std::make_pair(s.kind, std::string(skipped_method_key(s)));
+        auto [it, inserted] = skip_index.emplace(k, skip_summaries.size());
+        if (inserted) {
+            skip_summaries.push_back(
+                {!s.item.empty() ? s.item : fs::os::display(output), s.block, s.reason, 1});
+        } else {
+            ++skip_summaries[it->second].count;
+        }
+    }
+    for (auto& sm : skip_summaries) {
+        std::string msg;
+        if (sm.count == 1) {
+            msg = sm.first_block ? std::format("block {}: {}", *sm.first_block, sm.reason) : sm.reason;
+        } else {
+            msg = sm.first_block
+                      ? std::format("{} ({} times, first on block {})", sm.reason, sm.count, *sm.first_block)
+                      : std::format("{} ({} times)", sm.reason, sm.count);
+        }
+        issues.push_back({std::move(sm.item), std::move(msg), false});
+    }
+}
+
+} // namespace detail
+
+namespace {
+
+using namespace archive;
+using detail::Builder;
+using detail::read_stream_into;
+using detail::ReadOutcome;
+using detail::same_path;
+using detail::SharedStreams;
+using detail::SimilarStreams;
 
 std::array<std::uint8_t, 16> derive_uuid(const fs::ScanResult& scan, const config::Profile& p) {
     Blake3 h;
@@ -2151,67 +2106,17 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(o.output, wo));
 
     const unsigned threads = effective_threads(o.profile, o.threads);
-    const std::uint64_t capped_budget = effective_memory_budget(o.profile);
-    std::size_t block_size = o.profile.solid.enabled
-                                 ? static_cast<std::size_t>(o.profile.solid.block_mib) << 20
-                                 : (std::size_t{1} << 20);
-    // Memory budget partition: reserve shares for the chunk digest index and
-    // similarity bases first so total tracked state stays within `budget`, then
-    // cap open solid lanes and give the remainder to in-flight encoders.
-    const std::uint64_t budget =
-        capped_budget ? capped_budget
-                      : (o.profile.resources.max_memory_mib ? o.profile.resources.max_memory_mib << 20
-                                                            : std::uint64_t{2} << 30);
-    const std::uint64_t temp_limit = o.profile.resources.max_temp_storage_mib << 20;
+    const detail::BuilderBudgets bb = detail::compute_builder_budgets(o.profile, cfg);
+    const std::uint64_t capped_budget = bb.capped_budget;
+    const std::size_t block_size = bb.block_size;
+    const std::uint64_t budget = bb.budget;
+    const std::uint64_t temp_limit = bb.temp_limit;
     pr.temp_limit = temp_limit;
-    DedupSettings dedup = dedup_settings(o.profile);
-    const std::uint64_t dedup_budget = dedup.chunked() ? budget / 16 : 0;
-    const std::uint64_t similar_budget = dedup.similarity ? budget / 8 : 0;
-    const std::uint64_t block_budget =
-        budget > dedup_budget + similar_budget ? budget - dedup_budget - similar_budget : 0;
-    if (capped_budget && o.profile.solid.enabled) {
-        auto block_size_fits = [&](std::size_t bs) {
-            if (std::uint64_t{bs} * 4 > block_budget)
-                return false;
-            const std::uint64_t open_b = std::max<std::uint64_t>(bs, block_budget / 4);
-            const std::uint64_t cb = block_budget > open_b ? block_budget - open_b : 0;
-            const std::uint64_t eff_cb = cfg.max_task_memory ? std::min(cb, cfg.max_task_memory) : cb;
-            if (eff_cb == 0)
-                return false;
-            for (const auto& c : cfg.candidates)
-                if (c.method && c.method->block && !c.method->block->fit_memory(c.params, bs, eff_cb))
-                    return false;
-            return true;
-        };
-        constexpr std::size_t kMinBlock = std::size_t{1} << 20;
-        while (block_size > kMinBlock && !block_size_fits(block_size)) {
-            const std::size_t half = (block_size / 2) & ~(kMinBlock - 1);
-            block_size = std::max(kMinBlock, half);
-        }
-    }
-    dedup.codec_reach = codec_reach(cfg, block_size);
-    dedup.longest_reach = codec_reach(cfg, block_size, true);
-    if (o.profile.solid.enabled && block_size > kSlowDecodeBlockCap) {
-        bool any_slow = false;
-        for (const auto& c : cfg.candidates)
-            if (c.method && is_slow_decode_codec(c.method->info.key, c.params))
-                any_slow = true;
-        for (const auto& [k, p] : cfg.rule_codecs)
-            if (is_slow_decode_codec(k, p))
-                any_slow = true;
-        if (any_slow)
-            cfg.slow_decode_block_cap = kSlowDecodeBlockCap;
-    }
-    const std::uint64_t open_budget =
-        capped_budget
-            ? std::max<std::uint64_t>(block_size, block_budget / 4)
-            : std::max<std::uint64_t>(
-                  block_size, std::min(block_budget / 3,
-                                       std::max<std::uint64_t>(std::uint64_t{block_size} * 2, 256ull << 20)));
-    const std::uint64_t inflight_budget = block_budget > open_budget ? block_budget - open_budget : 0;
-    if (capped_budget)
-        cfg.codec_memory_budget =
-            cfg.max_task_memory ? std::min(inflight_budget, cfg.max_task_memory) : inflight_budget;
+    const DedupSettings& dedup = bb.dedup;
+    const std::uint64_t dedup_budget = bb.dedup_budget;
+    const std::uint64_t similar_budget = bb.similar_budget;
+    const std::uint64_t open_budget = bb.open_budget;
+    const std::uint64_t inflight_budget = bb.inflight_budget;
     Builder b(w, cfg, block_size, threads, inflight_budget, open_budget, temp_limit, dedup,
               static_cast<std::size_t>(dedup_budget / 128), pr, stop);
     SharedStreams shared(dedup, pr);
@@ -2226,35 +2131,7 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     }
     for (auto& n : b.notes)
         rep.issues.push_back({fs::os::display(o.output), n, false});
-    struct SkipSummary {
-        std::string item;
-        std::optional<std::uint64_t> first_block;
-        std::string reason;
-        std::size_t count = 0;
-    };
-    std::map<std::pair<std::string, std::string>, std::size_t> skip_index;
-    std::vector<SkipSummary> skip_summaries;
-    for (const auto& s : b.skipped_candidates) {
-        const auto k = std::make_pair(s.kind, std::string(skipped_method_key(s)));
-        auto [it, inserted] = skip_index.emplace(k, skip_summaries.size());
-        if (inserted) {
-            skip_summaries.push_back(
-                {!s.item.empty() ? s.item : fs::os::display(o.output), s.block, s.reason, 1});
-        } else {
-            ++skip_summaries[it->second].count;
-        }
-    }
-    for (auto& sm : skip_summaries) {
-        std::string msg;
-        if (sm.count == 1) {
-            msg = sm.first_block ? std::format("block {}: {}", *sm.first_block, sm.reason) : sm.reason;
-        } else {
-            msg = sm.first_block
-                      ? std::format("{} ({} times, first on block {})", sm.reason, sm.count, *sm.first_block)
-                      : std::format("{} ({} times)", sm.reason, sm.count);
-        }
-        rep.issues.push_back({std::move(sm.item), std::move(msg), false});
-    }
+    detail::append_skip_summaries(o.output, b, rep.issues);
     rep.skipped_candidates = std::move(b.skipped_candidates);
     if (soft_deadline_passed(cfg))
         rep.notes.push_back(
