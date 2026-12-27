@@ -333,7 +333,7 @@ Status write_recovery_record(const fs::InputFile& in, const RecoveryLayout& layo
             Grid batch(batch_sectors(coder), kSectorWords);
             for (std::uint64_t at = 0; at < s.data; at += batch.rows()) {
                 const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(batch.rows(), s.data - at));
-                PACKER_TRY_STATUS(
+                const Status taken =
                     in_shares(n, threads, pool, [&](std::size_t first, std::span<Word> sectors) -> Status {
                         const auto number = static_cast<std::size_t>(at) + first;
                         PACKER_TRY_STATUS(
@@ -344,7 +344,8 @@ Status write_recovery_record(const fs::InputFile& in, const RecoveryLayout& layo
                         shares[number / kShareSectors] = Blake3::hash(bytes_of(sectors));
                         batch.put(first, sectors);
                         return Status{};
-                    }));
+                    });
+                PACKER_TRY_STATUS(taken);
                 const auto groups = static_cast<std::size_t>(div_up(n, coder.rows()));
                 batch.clear(n, groups * coder.rows() - n);
                 coder.add(batch, at / coder.rows(), groups);

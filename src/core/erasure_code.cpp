@@ -7,7 +7,7 @@
 
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
-#if defined(_MSC_VER) && !defined(__clang__)
+#if defined(_MSC_VER)
 #include <intrin.h>
 #endif
 #define PACKER_CLMUL_X86 1
@@ -163,13 +163,8 @@ PACKER_TARGET inline V product(V a, const Factor& f) noexcept {
 #undef PACKER_TARGET
 } // namespace wide
 
-Products best_products() noexcept {
-#if defined(__GNUC__) || defined(__clang__)
-    if (!__builtin_cpu_supports("pclmul") || !__builtin_cpu_supports("ssse3"))
-        return Products::tables;
-    return __builtin_cpu_supports("vpclmulqdq") && __builtin_cpu_supports("avx2") ? Products::wide
-                                                                                  : Products::narrow;
-#else
+#if defined(_MSC_VER)
+PACKER_TARGET_FOR("xsave") Products best_products() noexcept {
     int r[4];
     __cpuid(r, 0);
     const int leaves = r[0];
@@ -181,8 +176,15 @@ Products best_products() noexcept {
         return Products::narrow;
     __cpuidex(r, 7, 0);
     return (r[1] & (1 << 5)) && (r[2] & (1 << 10)) ? Products::wide : Products::narrow;
-#endif
 }
+#else
+Products best_products() noexcept {
+    if (!__builtin_cpu_supports("pclmul") || !__builtin_cpu_supports("ssse3"))
+        return Products::tables;
+    return __builtin_cpu_supports("vpclmulqdq") && __builtin_cpu_supports("avx2") ? Products::wide
+                                                                                  : Products::narrow;
+}
+#endif
 #elif defined(PACKER_CLMUL_NEON)
 namespace narrow {
 #define PACKER_TARGET
