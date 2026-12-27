@@ -12,7 +12,7 @@ the archive format is versioned independently (docs/format/).
 
 ### Added
 - **An archive can carry a recovery record, and `packer repair` restores a damaged archive from it.** `packer create photos.pkra D:\Photos --recovery 3%` adds parity. Later, `packer repair photos.pkra` writes the archive as it was created, byte for byte, to `photos.repaired.pkra`, as long as no more than 3% of its sectors (4096 bytes each) are damaged. It does not matter where the damage lies, or whether it hits the record itself. The damaged file is only read, and an encrypted archive needs no password.
-  - **What it costs:** the percentage you choose (1 to 50) and about 0.6% more for checksums, at least 16 KiB.
+  - **What it costs:** the percentage you choose (1 to 50) and about 0.6% more for checksums, at least 16 KiB. An archive of 1 GiB with 3% became 3.62% larger, its creation took 8.29 instead of 7.83 s, and repairing it took 6.7 s (Linux runner, medians, run `52046291437`).
   - **What it does not repair:** damage to more sectors than that: `repair` then says so, writes nothing, and exits with `4`. Bytes that were inserted or cut out in the middle: `packer salvage` rescues files from such an archive. Above about 2 GiB (at 3%) an archive is divided into parts, and each part has its own 3%.
   - **In the desktop program:** "Recovery record" in the Create panel, and File > Repair archive...
 - **Archive format 1.2 is 1.1 with this record.** An archive without one is still format 1.1, byte for byte as before. `0.2.5` and `0.4.0` verify and extract archives with a record; they ignore it. CI checks this with the released programs ([format-v1.md](docs/format/format-v1.md), Section 14).

@@ -4798,7 +4798,13 @@ decision gets a new entry that supersedes the old one.
 - **Cost accepted:** 0.6% for checksums besides the parity, one more pass over the
   finished archive during creation, and memory that `resources.max_memory_mib`
   does not limit (L-039). Inserted or removed bytes are not repaired.
-- **Measured:** the figures follow with the first CI run of this change.
+- **Measured** (run `52046291437`, an archive of 1 GiB with 3%, Linux runner):
+  creation takes 8.29 instead of 7.83 s, 0.944 times the speed without a record,
+  where 0.9 was the least allowed. The archive grows by 3.62%, and 7,865 sectors
+  can be repaired. 100 random patterns of damage up to that number, also in the
+  record itself, were all repaired to identical bytes, in 6.7 s each (median); one
+  sector more was refused. A first version reached 0.707 (run `52018583616`): it
+  read the archive back from the disk and multiplied one word at a time.
 - **Verification:** `ErasureCode.*`, `Recovery.*`,
   `GuiModel.ADamagedArchiveWithARecoveryRecordIsRepaired`,
   `full.RoundTrip.CliContract`, `fast.Compat.ReferenceArchivesRestoreBitExactly`,
