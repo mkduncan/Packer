@@ -103,7 +103,8 @@ Result<std::uint64_t> ArchiveWriter::add_block(const EncodedBlock& block,
     if (options_.flush_interval_bytes && out_.position() >= flushed_pos_ &&
         out_.position() - flushed_pos_ >= options_.flush_interval_bytes) {
         // finish() reads all of it once more for a recovery record.
-        PACKER_TRY_STATUS(out_.flush_written(flushed_pos_, out_.position(), options_.recovery_percent != 0));
+        PACKER_TRY_STATUS(options_.recovery_percent != 0 ? out_.flush_before(flushed_pos_, out_.position())
+                                                         : out_.flush_written(flushed_pos_, out_.position()));
         flushed_pos_ = out_.position();
         ++flush_count_;
     }

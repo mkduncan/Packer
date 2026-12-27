@@ -4730,9 +4730,12 @@ decision gets a new entry that supersedes the old one.
      layout and the trailer, so any one of them is enough to begin.
   5. The record covers the stored bytes, the header included. It needs no
      password and does not know what the archive holds.
-  6. The finished archive is read once more for the record. The writer flushes
-     every 64 MiB and then has Linux drop these pages; with a record it leaves them
-     in the page cache, where they are clean and can be dropped at any time.
+  6. The finished archive is read once more for the record. Without a record
+     the writer waits every 64 MiB until all of it is written, and then has Linux
+     drop these pages. With one it leaves them in the page cache and waits only for
+     what came before the last 64 MiB, so that the disk works while the parity is
+     computed. Up to 128 MiB are then not written yet; Linux can drop the others at
+     any time. Before the archive gets its name all of it is flushed, as before.
 - **Compatibility:** the record is announced by an optional feature bit, and
   readers since 0.2.0 accept bytes between the index and the trailer. An archive
   with a record is format 1.2 with `min_reader` 1.1, one without is written as

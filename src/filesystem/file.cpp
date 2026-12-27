@@ -500,11 +500,10 @@ Status OutputFile::sync() {
     return {};
 }
 
-Status OutputFile::flush_written(std::uint64_t from, std::uint64_t to, bool keep_cached) {
+Status OutputFile::flush_written(std::uint64_t from, std::uint64_t to) {
     if (handle_ == kInvalidHandle || to <= from)
         return {};
 #if defined(PACKER_OS_WINDOWS)
-    (void)keep_cached;
     if (!FlushFileBuffers(handle_))
         return os::last_error("flush failed", temp_);
 #elif defined(__linux__)
@@ -512,16 +511,32 @@ Status OutputFile::flush_written(std::uint64_t from, std::uint64_t to, bool keep
     if (::fdatasync(fd) != 0)
         return os::last_error("fdatasync failed", temp_);
 #if defined(POSIX_FADV_DONTNEED)
-    if (!keep_cached)
-        (void)::posix_fadvise(fd, static_cast<off_t>(from), static_cast<off_t>(to - from),
-                              POSIX_FADV_DONTNEED);
+    (void)::posix_fadvise(fd, static_cast<off_t>(from), static_cast<off_t>(to - from), POSIX_FADV_DONTNEED);
 #endif
 #else
-    (void)keep_cached;
     if (::fsync(handle_) != 0)
         return os::last_error("fsync failed", temp_);
 #endif
     return {};
+}
+
+Status OutputFile::flush_before(std::uint64_t from, std::uint64_t to) {
+#if defined(__linux__)
+    if (handle_ == kInvalidHandle || to <= from)
+        return {};
+    // A length of 0 would mean the whole file.
+    if ((from == 0 || ::sync_file_range(handle_, 0, static_cast<off_t>(from),
+                                        SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE |
+                                            SYNC_FILE_RANGE_WAIT_AFTER) == 0) &&
+        ::sync_file_range(handle_, static_cast<off_t>(from), static_cast<off_t>(to - from),
+                          SYNC_FILE_RANGE_WRITE) == 0)
+        return {};
+    // A failed write is reported once only; anything else means that the file
+    // system or the kernel does not offer the call.
+    if (errno == EIO || errno == ENOSPC || errno == EDQUOT)
+        return os::last_error("sync_file_range failed", temp_);
+#endif
+    return flush_written(from, to);
 }
 
 Status OutputFile::sync_and_close() {
