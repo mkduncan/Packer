@@ -4780,7 +4780,9 @@ decision gets a new entry that supersedes the old one.
      deviation).
   4. The checksums are kept in control sectors at both ends of a segment's parity,
      with twice as many control sectors of parity for them. Each repeats the
-     layout and the trailer, so any one of them is enough to begin.
+     layout and the trailer, so any one of them is enough to begin. A third of them
+     must be left for a repair, however little else is damaged. A run of damage
+     within the budget reaches only one of the two ends, which is half of them.
   5. The record covers the stored bytes, the header included. It needs no
      password and does not know what the archive holds.
   6. The finished archive is read once more for the record. Without a record

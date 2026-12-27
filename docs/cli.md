@@ -118,7 +118,7 @@ running Packer process is still writing is kept and reported as a warning
 | `--exclude <glob>` | skip items whose name matches (repeatable); each is listed with the profile's `exclude` rules under "excluded" in the report (`excluded` in `--json`: `path`, `rule`, `directory`); an excluded directory is listed once and nothing below it is read |
 | `--deterministic` | byte-identical output for identical input bytes, paths, non-timestamp/non-host-identity metadata, settings, and effective memory limit, independent of filesystem timestamps, host identity (uid/gid/owner/group, Windows security descriptors, and extended attributes are omitted), thread count, and timing (`D-0088`, `D-0090`). When an active memory limit (`resources.max_memory_mib`, an OS process memory cap, or a Linux container cgroup limit) fits codec parameters or solid block sizes (`D-0092`), archive bytes differ from an uncapped run and remain byte-identical across runs under the same effective memory limit |
 | `--encrypt` | encrypt contents, names, metadata, and index with Argon2id + XChaCha20-Poly1305; password typed twice on the console without echo, or read from stdin with `--password-stdin` |
-| `--recovery <n>%` | add a recovery record, from which `repair` restores the archive while no more than n percent of it are damaged (whole numbers from 1 to 50; default: none). It adds n percent to the size and about 0.6 percent for checksums, and at least 16 KiB. The report states its size (`recovery_bytes` in `--json`) |
+| `--recovery <n>%` | add a recovery record, from which `repair` restores the archive while no more than n percent of it are damaged and a third of the record's checksums is left ([details](#recovery-record-and-repair); whole numbers from 1 to 50; default: none). It adds n percent to the size and about 0.6 percent for checksums, and at least 16 KiB. The report states its size (`recovery_bytes` in `--json`) |
 | `--on-unreadable skip\|abort` | unreadable inputs are skipped and reported (default) or abort the job |
 | `--no-security`, `--no-alt-streams`, `--atime` | metadata capture switches: by default Windows captures timestamps (`mtime`, `btime`), file attributes, file & directory alternate data streams, sparse ranges, and security descriptors; POSIX captures timestamps (`mtime`, `btime` where supported), mode, `uid`/`gid`/owner/group, sparse ranges, and (on Linux) extended attributes. `--no-security` disables Windows security descriptors, POSIX ownership, and Linux extended attributes; `--no-alt-streams` skips Windows ADS; `--atime` opts into access-time capture |
 | `--no-verify` | skip the post-write verification pass (blocks are always verified before they are written) |
@@ -288,12 +288,15 @@ packer repair photos.pkra
 
 `create --recovery` adds parity for the finished archive. `repair` compares
 every sector (4096 bytes) with its checksum, computes the damaged ones, and
-writes the archive as it was created, byte for byte, to a new file. Any damaged
-sectors can be repaired, wherever they lie, the record included, while there are
-no more of them than the record has parity sectors: 3% of the archive with
-`--recovery 3%`. `repair --dry-run` shows both numbers. An archive with more
-than 64 MiB of parity (about 2 GiB at 3%) is divided into parts of equal size,
-and each part must keep to its share. Not repaired: bytes inserted or removed in
+writes the archive as it was created, byte for byte, to a new file. It can do so
+under two conditions. No more sectors of the archive and of its parity may be
+damaged than the record has parity sectors: 3% of the archive with
+`--recovery 3%`. And of the record's sectors with checksums, which lie in two
+groups before and behind the parity, a third must be left. No single run of
+damage within the first limit can break the second, and random damage hardly
+ever does. `repair --dry-run` shows what is damaged. An archive with more than
+64 MiB of parity (about 2 GiB at 3%) is divided into parts of equal size, and
+both conditions hold for each part. Not repaired: bytes inserted or removed in
 the middle of the file. For that, and for an archive without a record, there is
 `salvage`, which restores the files that are intact.
 

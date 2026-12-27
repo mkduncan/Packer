@@ -1933,7 +1933,8 @@ Commands:
                                XChaCha20-Poly1305); the password is typed twice on the
                                console without echo, or given with --password-stdin
       --recovery <n>%          add a recovery record: 'repair' can restore the archive when up
-                               to n% of it (1 to 50) are damaged; it grows by a little more
+                               to n% of it (1 to 50) are damaged and a third of the record's
+                               checksums is left; it grows by a little more than n%
       --on-unreadable skip|abort   unreadable inputs (default: skip, reported)
       --no-security --no-alt-streams --atime   metadata capture switches
       --no-verify              skip the post-write archive verification pass

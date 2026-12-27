@@ -377,7 +377,7 @@ packer create media.pkra ./images --profile Maximum --set optimization.fidelity=
 # Verify archive integrity (full decode + BLAKE3 checks, or --structure for fast header/checksum check)
 packer verify release.pkra
 
-# Add 3% of parity, and repair the archive later while no more than that is damaged
+# Add 3% of parity, and repair the archive later while no more than that is damaged (limits: docs/cli.md)
 packer create backup.pkra ./my-project --recovery 3%
 packer repair backup.pkra
 

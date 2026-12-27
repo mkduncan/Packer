@@ -193,8 +193,8 @@ TEST(Recovery, TheRecordDoesNotDependOnThreadsOrProcessor) {
     }
 }
 
-// Whatever sectors are hit, also those of the record itself: as many as there is
-// parity are repaired to the byte.
+// Sectors hit at random, also those of the record itself: as many as there is parity
+// are repaired to the byte.
 TEST(Recovery, DamageUpToTheParityIsRepaired) {
     const TempDir t;
     std::mt19937 g(11);
@@ -251,6 +251,33 @@ TEST(Recovery, OneSectorMoreFailsAndWritesNothing) {
     // Nor is a temporary file left behind.
     for (const auto& e : stdfs::directory_iterator(t.path()))
         EXPECT_EQ(e.path().string().find(fs::kTempMarker), std::string::npos) << e.path();
+}
+
+// The sectors with checksums have parity of their own. Lost ones do not count against
+// the rest, but when too few are left, nothing can be repaired.
+TEST(Recovery, AThirdOfTheChecksumsMustBeLeft) {
+    const TempDir t;
+    std::mt19937 g(13);
+    const Bytes whole = make_archive(t, 3'000'000, 7);
+    const auto l = layout_of(t);
+    ASSERT_EQ(l.segments.size(), 1U);
+    const auto& s = l.segments[0];
+    ASSERT_GT(s.parity, s.control_parity + 1);
+    ASSERT_LE(3 * s.control, s.controls());
+    Bytes bad = whole;
+    for (std::uint64_t i = 0; i < s.control_parity; ++i)
+        damage_sector(bad, s.control_offset(i) / kSector, g);
+    Bytes both = bad;
+    for (std::uint64_t i = 0; i < s.parity; ++i)
+        damage_sector(both, 3 * i, g);
+    EXPECT_EQ(repair(t, both).bytes, whole);
+    damage_sector(bad, s.control_offset(s.control_parity) / kSector, g);
+    const auto r = repair(t, bad);
+    ASSERT_TRUE(r.report);
+    EXPECT_EQ(r.report->unrepairable,
+              std::to_string(s.control_parity + 1) + " of the " + std::to_string(s.controls()) +
+                  " sectors with checksums are damaged, and " + std::to_string(s.control_parity) + " can be");
+    EXPECT_TRUE(r.bytes.empty());
 }
 
 TEST(Recovery, RunsOfDamageAndMissingEndsAreRepaired) {

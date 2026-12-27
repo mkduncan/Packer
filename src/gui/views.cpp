@@ -828,9 +828,9 @@ void create_panel(Model& m, UiState& ui, Platform& platform) {
     if (ImGui::SliderInt(T("Recovery record"), &recovery, 0, most, recovery == 0 ? T("none") : "%d%%",
                          ImGuiSliderFlags_AlwaysClamp))
         m.recovery_percent = static_cast<unsigned>(recovery);
-    help_marker(T(
-        "Adds this much parity to the archive. While no more than that is damaged, File > Repair archive... "
-        "restores the whole archive."));
+    help_marker(
+        T("Adds this much parity to the archive. While no more than that is damaged, and a third of the "
+          "record's own checksums is left, File > Repair archive... restores the whole archive."));
     path_input(T("Output archive"), m.output);
     ImGui::SameLine();
     if (ImGui::Button(T("Browse...##out")))
