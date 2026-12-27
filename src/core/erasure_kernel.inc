@@ -1,10 +1,10 @@
 // The transforms of the erasure code for one way to multiply. erasure_code.cpp
 // includes this file once for each, inside a namespace that defines
-//   V        a few neighbouring words of a line, with load, store and sum,
+//   V        kLanes neighbouring words of a line, with load, store and sum,
 //   Factor   what they are multiplied by, made from a Word, and product(V, Factor);
 // PACKER_TARGET names the instructions that the functions may use.
 
-constexpr std::size_t kLanes = sizeof(V) / sizeof(Word);
+static_assert(sizeof(V) == kLanes * sizeof(Word));
 
 // Four rows of blocks `h` rows apart, through two steps at once.
 PACKER_TARGET void quad_to_coefficients(Line* rows, std::size_t h, Word low, Word high, Word top) noexcept {

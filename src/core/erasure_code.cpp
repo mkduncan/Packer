@@ -57,6 +57,7 @@ Word next_point(std::size_t n, unsigned shift) noexcept {
 namespace tables {
 #define PACKER_TARGET
 using V = Word;
+constexpr std::size_t kLanes = 1;
 V load(const Word* p) noexcept {
     return *p;
 }
@@ -110,6 +111,7 @@ V product(V a, const Factor& f) noexcept {
 namespace narrow {
 #define PACKER_TARGET PACKER_TARGET_FOR("pclmul,ssse3")
 using V = __m128i;
+constexpr std::size_t kLanes = 2;
 PACKER_TARGET inline V load(const Word* p) noexcept {
     return _mm_load_si128(reinterpret_cast<const V*>(p));
 }
@@ -138,6 +140,7 @@ PACKER_TARGET inline V product(V a, const Factor& f) noexcept {
 namespace wide {
 #define PACKER_TARGET PACKER_TARGET_FOR("vpclmulqdq,avx2")
 using V = __m256i;
+constexpr std::size_t kLanes = 4;
 PACKER_TARGET inline V load(const Word* p) noexcept {
     return _mm256_load_si256(reinterpret_cast<const V*>(p));
 }
@@ -189,6 +192,7 @@ Products best_products() noexcept {
 namespace narrow {
 #define PACKER_TARGET
 using V = uint64x2_t;
+constexpr std::size_t kLanes = 2;
 inline V load(const Word* p) noexcept {
     return vld1q_u64(p);
 }
