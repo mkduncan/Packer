@@ -28,24 +28,25 @@ Word inverse(Word a) noexcept; // of a non-zero element
 // The element a position stands for: the sum of the basis elements at its set bits.
 Word point(std::uint64_t position) noexcept;
 
-// 2^log rows of a buffer, `stride` words apart, of which `words` are worked on.
-// Threads may work on different columns of the same rows.
-struct Rows {
-    Word* first = nullptr;
-    std::size_t stride = 0;
-    std::size_t words = 0;
-    unsigned log = 0;
+// Eight neighbouring words of a row, a cache line. The transforms work on the
+// same line of many rows, which lie one after the other.
+inline constexpr std::size_t kLineWords = 8;
+struct alignas(64) Line {
+    std::array<Word, kLineWords> w{};
 };
 
-// Between the values of polynomials of degree below 2^log at the positions
-// [position, position + 2^log) and their coefficients. `position` is a multiple of 2^log.
-void to_coefficients(const Rows& rows, std::uint64_t position) noexcept;
-void to_values(const Rows& rows, std::uint64_t position) noexcept;
+// Between the values of polynomials of degree below rows.size(), a power of two,
+// at the positions [position, position + rows.size()) and their coefficients.
+// `position` is a multiple of rows.size().
+void to_coefficients(std::span<Line> rows, std::uint64_t position) noexcept;
+void to_values(std::span<Line> rows, std::uint64_t position) noexcept;
+// The same for a single column of words.
+void to_coefficients(std::span<Word> column, std::uint64_t position);
+void to_values(std::span<Word> column, std::uint64_t position);
 
-// row[i] *= factor
-void scale(std::span<Word> row, Word factor) noexcept;
+void scale(Line& line, Word factor) noexcept;
 // to[i] ^= from[i]
-void add(std::span<Word> to, std::span<const Word> from) noexcept;
+void add(std::span<Line> to, std::span<const Line> from) noexcept;
 
 // What the rows are multiplied by while lost ones are computed.
 struct ErasureFactors {
@@ -55,10 +56,12 @@ struct ErasureFactors {
 // `lost` holds different positions, at most 2^log: parity positions (below 2^log) first.
 ErasureFactors erasure_factors(unsigned log, std::span<const std::uint64_t> lost);
 
-// Whether products use the processor's carry-less multiplication.
-bool uses_carryless_multiply() noexcept;
+// How products are computed: from tables, or with the processor's carry-less
+// multiplication of one word or of two words at a time.
+enum class Products : std::uint8_t { tables, narrow, wide };
 namespace testing {
-void use_tables(bool on) noexcept; // the code for processors without it
+// Uses nothing better than `most`, and returns what is used.
+Products limit_products(Products most) noexcept;
 } // namespace testing
 
 } // namespace packer::erasure

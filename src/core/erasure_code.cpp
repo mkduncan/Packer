@@ -6,26 +6,19 @@
 #include <utility>
 
 #if defined(__x86_64__) || defined(_M_X64)
-#include <emmintrin.h>
-#include <wmmintrin.h>
-#if defined(_MSC_VER)
+#include <immintrin.h>
+#if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 #endif
 #define PACKER_CLMUL_X86 1
-#if defined(__GNUC__) || defined(__clang__)
-#define PACKER_CLMUL_TARGET __attribute__((target("pclmul,sse2")))
-#else
-#define PACKER_CLMUL_TARGET
-#endif
 #elif defined(__aarch64__) && defined(__ARM_FEATURE_AES)
 #include <arm_neon.h>
 #define PACKER_CLMUL_NEON 1
-#define PACKER_CLMUL_TARGET
 #endif
 
 namespace packer::erasure {
 
-const std::array<Word, 32> kBasis = {
+constexpr std::array<Word, 32> kBasis = {
     0x0000000000000001, 0x19C9369F278ADC02, 0xA181E7D66F5FF794, 0x5DB84357CE785D08, 0xB973D466F5C9D0CA,
     0x521AC889831A075E, 0x033CE8BEDDC8A656, 0xB5846C4E07B91010, 0x4087B8CBB37A32EC, 0x00D0D3888C0AE17C,
     0xAFD5AC70237F2222, 0xE3F5AF99CC3AAAF8, 0x5A1DB3B16A0B58B8, 0x09947C54FE7EE248, 0x0E8EAF0E0068F544,
@@ -41,24 +34,49 @@ Word times_x(Word a) noexcept {
     return (a << 1) ^ ((a >> 63) * 0x1B);
 }
 
-Word multiply_bits(Word a, Word b) noexcept {
-    Word r = 0;
-    for (; b; b >>= 1, a = times_x(a))
-        r ^= a & (0 - (b & 1));
+enum class Step : std::uint8_t { values, coefficients };
+
+struct Kernel {
+    void (*transform)(Line* rows, unsigned log, std::uint64_t position, Step step) noexcept;
+    void (*scale)(Line* rows, std::size_t count, Word factor) noexcept;
+};
+
+// kRuns[k] is the sum of the first k + 1 basis elements.
+constexpr std::array<Word, 32> kRuns = [] {
+    std::array<Word, 32> r = kBasis;
+    for (std::size_t i = 1; i < r.size(); ++i)
+        r[i] ^= r[i - 1];
     return r;
+}();
+
+// point(n << shift) + point((n + 1) << shift), for shift 1 and 2.
+Word next_point(std::size_t n, unsigned shift) noexcept {
+    return kRuns[static_cast<std::size_t>(std::countr_one(n)) + shift] ^ kRuns[shift - 1];
 }
 
-// Products with one factor, from a table for each four bits of the other.
-class Table {
+namespace tables {
+#define PACKER_TARGET
+using V = Word;
+V load(const Word* p) noexcept {
+    return *p;
+}
+void store(Word* p, V v) noexcept {
+    *p = v;
+}
+V sum(V a, V b) noexcept {
+    return a ^ b;
+}
+// The products of the factor with every value of each four bits.
+class Factor {
 public:
-    explicit Table(Word factor) noexcept {
+    explicit Factor(Word factor) noexcept {
         for (auto& t : products_) {
             for (std::size_t bit = 1; bit < 16; bit *= 2, factor = times_x(factor))
                 for (std::size_t low = 0; low < bit; ++low)
                     t[bit + low] = t[low] ^ factor;
         }
     }
-    Word operator()(Word a) const noexcept {
+    [[nodiscard]] Word times(Word a) const noexcept {
         Word r = 0;
         for (const auto& t : products_) {
             r ^= t[a & 15];
@@ -70,196 +88,190 @@ public:
 private:
     std::array<std::array<Word, 16>, 16> products_{};
 };
+V product(V a, const Factor& f) noexcept {
+    return f.times(a);
+}
+#include "core/erasure_kernel.inc"
+#undef PACKER_TARGET
+} // namespace tables
 
-// What a pair of rows goes through in one step of a transform.
-enum class Step : std::uint8_t { values, coefficients };
+// A product has 128 bits. Those above the lower 64 stand for multiples of x^64,
+// which is x^4 + x^3 + x + 1 = (x + 1)(x^3 + 1); its own bits above 63 fold back once more.
 
-void step_tables(Word* a, Word* b, Word factor, std::size_t words, Step step) noexcept {
-    const auto run = [&](const auto& product) {
-        for (std::size_t i = 0; i < words; ++i) {
-            if (step == Step::values) {
-                a[i] ^= product(b[i]);
-                b[i] ^= a[i];
-            } else {
-                b[i] ^= a[i];
-                a[i] ^= product(b[i]);
+#if defined(PACKER_CLMUL_X86)
+// For the upper four bits of a word: that word times (x^4 + x^3 + x + 1), above bit 63.
+#define PACKER_FOLDS 0, 1, 3, 2, 6, 7, 5, 4, 13, 12, 14, 15, 11, 10, 8, 9
+#if defined(__GNUC__) || defined(__clang__)
+#define PACKER_TARGET_FOR(instructions) __attribute__((target(instructions)))
+#else
+#define PACKER_TARGET_FOR(instructions)
+#endif
+
+namespace narrow {
+#define PACKER_TARGET PACKER_TARGET_FOR("pclmul,ssse3")
+using V = __m128i;
+PACKER_TARGET inline V load(const Word* p) noexcept {
+    return _mm_load_si128(reinterpret_cast<const V*>(p));
+}
+PACKER_TARGET inline void store(Word* p, V v) noexcept {
+    _mm_store_si128(reinterpret_cast<V*>(p), v);
+}
+PACKER_TARGET inline V sum(V a, V b) noexcept {
+    return _mm_xor_si128(a, b);
+}
+struct Factor {
+    PACKER_TARGET explicit Factor(Word w) noexcept : v(_mm_set1_epi64x(static_cast<long long>(w))) {}
+    V v;
+};
+PACKER_TARGET inline V product(V a, const Factor& f) noexcept {
+    const V p = _mm_clmulepi64_si128(a, f.v, 0x00), q = _mm_clmulepi64_si128(a, f.v, 0x11);
+    V high = _mm_unpackhi_epi64(p, q);
+    const V folds = _mm_setr_epi8(PACKER_FOLDS);
+    high = sum(high, _mm_shuffle_epi8(folds, _mm_srli_epi64(high, 60)));
+    high = sum(high, _mm_slli_epi64(high, 1));
+    return sum(_mm_unpacklo_epi64(p, q), sum(high, _mm_slli_epi64(high, 3)));
+}
+#include "core/erasure_kernel.inc"
+#undef PACKER_TARGET
+} // namespace narrow
+
+namespace wide {
+#define PACKER_TARGET PACKER_TARGET_FOR("vpclmulqdq,avx2")
+using V = __m256i;
+PACKER_TARGET inline V load(const Word* p) noexcept {
+    return _mm256_load_si256(reinterpret_cast<const V*>(p));
+}
+PACKER_TARGET inline void store(Word* p, V v) noexcept {
+    _mm256_store_si256(reinterpret_cast<V*>(p), v);
+}
+PACKER_TARGET inline V sum(V a, V b) noexcept {
+    return _mm256_xor_si256(a, b);
+}
+struct Factor {
+    PACKER_TARGET explicit Factor(Word w) noexcept : v(_mm256_set1_epi64x(static_cast<long long>(w))) {}
+    V v;
+};
+PACKER_TARGET inline V product(V a, const Factor& f) noexcept {
+    const V p = _mm256_clmulepi64_epi128(a, f.v, 0x00), q = _mm256_clmulepi64_epi128(a, f.v, 0x11);
+    V high = _mm256_unpackhi_epi64(p, q);
+    const V folds = _mm256_setr_epi8(PACKER_FOLDS, PACKER_FOLDS);
+    high = sum(high, _mm256_shuffle_epi8(folds, _mm256_srli_epi64(high, 60)));
+    high = sum(high, _mm256_slli_epi64(high, 1));
+    return sum(_mm256_unpacklo_epi64(p, q), sum(high, _mm256_slli_epi64(high, 3)));
+}
+#include "core/erasure_kernel.inc"
+#undef PACKER_TARGET
+} // namespace wide
+
+Products best_products() noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+    if (!__builtin_cpu_supports("pclmul") || !__builtin_cpu_supports("ssse3"))
+        return Products::tables;
+    return __builtin_cpu_supports("vpclmulqdq") && __builtin_cpu_supports("avx2") ? Products::wide
+                                                                                  : Products::narrow;
+#else
+    int r[4];
+    __cpuid(r, 0);
+    const int leaves = r[0];
+    __cpuid(r, 1);
+    if (!(r[2] & (1 << 1)) || !(r[2] & (1 << 9)))
+        return Products::tables;
+    // The system has to save the wider registers (OSXSAVE, XCR0).
+    if (leaves < 7 || !(r[2] & (1 << 27)) || (_xgetbv(0) & 6) != 6)
+        return Products::narrow;
+    __cpuidex(r, 7, 0);
+    return (r[1] & (1 << 5)) && (r[2] & (1 << 10)) ? Products::wide : Products::narrow;
+#endif
+}
+#elif defined(PACKER_CLMUL_NEON)
+namespace narrow {
+#define PACKER_TARGET
+using V = uint64x2_t;
+inline V load(const Word* p) noexcept {
+    return vld1q_u64(p);
+}
+inline void store(Word* p, V v) noexcept {
+    vst1q_u64(p, v);
+}
+inline V sum(V a, V b) noexcept {
+    return veorq_u64(a, b);
+}
+struct Factor {
+    explicit Factor(Word w) noexcept : v(vdupq_n_u64(w)) {}
+    V v;
+};
+inline V product(V a, const Factor& f) noexcept {
+    const poly64x2_t x = vreinterpretq_p64_u64(a), y = vreinterpretq_p64_u64(f.v);
+    const V p = vreinterpretq_u64_p128(vmull_p64(vgetq_lane_p64(x, 0), vgetq_lane_p64(y, 0)));
+    const V q = vreinterpretq_u64_p128(vmull_high_p64(x, y));
+    V high = vtrn2q_u64(p, q);
+    high = sum(sum(high, vshrq_n_u64(high, 63)), sum(vshrq_n_u64(high, 61), vshrq_n_u64(high, 60)));
+    high = sum(high, vshlq_n_u64(high, 1));
+    return sum(vtrn1q_u64(p, q), sum(high, vshlq_n_u64(high, 3)));
+}
+#include "core/erasure_kernel.inc"
+#undef PACKER_TARGET
+} // namespace narrow
+
+Products best_products() noexcept {
+    return Products::narrow;
+}
+#else
+Products best_products() noexcept {
+    return Products::tables;
+}
+#endif
+
+const Kernel& kernel_of(Products p) noexcept {
+#if defined(PACKER_CLMUL_X86)
+    if (p == Products::wide)
+        return wide::kKernel;
+#endif
+#if defined(PACKER_CLMUL_X86) || defined(PACKER_CLMUL_NEON)
+    if (p != Products::tables)
+        return narrow::kKernel;
+#endif
+    return tables::kKernel;
+}
+
+std::atomic<const Kernel*> g_kernel{&kernel_of(best_products())};
+
+const Kernel& kernel() noexcept {
+    return *g_kernel.load(std::memory_order_relaxed);
+}
+
+// A column as lines of eight of its rows: every step between rows eight or more
+// apart is one between lines, and the other three stay within a line.
+void transform_column(std::span<Word> column, std::uint64_t position, Step step) {
+    constexpr unsigned kInLine = std::countr_zero(kLineWords);
+    const unsigned log = static_cast<unsigned>(std::countr_zero(column.size()));
+    const auto within = [&](unsigned l) {
+        const std::size_t h = std::size_t{1} << l;
+        for (std::size_t first = 0; first < column.size(); first += 2 * h) {
+            const Word factor = point((position + first) >> l);
+            for (std::size_t r = first; r < first + h; ++r) {
+                if (step == Step::coefficients)
+                    column[r + h] ^= column[r];
+                column[r] ^= multiply(column[r + h], factor);
+                if (step == Step::values)
+                    column[r + h] ^= column[r];
             }
         }
     };
-    if (words < 32) // a table costs 256 products of its own
-        run([factor](Word w) { return multiply_bits(w, factor); });
-    else
-        run(Table(factor));
-}
-
-#if defined(PACKER_CLMUL_X86)
-using Pair = __m128i; // two words
-
-bool have_clmul() noexcept {
-#if defined(_MSC_VER)
-    int r[4];
-    __cpuid(r, 1);
-    return (r[2] & 2) != 0;
-#else
-    return __builtin_cpu_supports("pclmul") != 0;
-#endif
-}
-PACKER_CLMUL_TARGET inline Pair load(const Word* p) noexcept {
-    return _mm_loadu_si128(reinterpret_cast<const Pair*>(p));
-}
-PACKER_CLMUL_TARGET inline void store(Word* p, Pair v) noexcept {
-    _mm_storeu_si128(reinterpret_cast<Pair*>(p), v);
-}
-PACKER_CLMUL_TARGET inline Pair both(Word w) noexcept {
-    return _mm_set1_epi64x(static_cast<long long>(w));
-}
-PACKER_CLMUL_TARGET inline Pair sum(Pair a, Pair b) noexcept {
-    return _mm_xor_si128(a, b);
-}
-template <int N>
-PACKER_CLMUL_TARGET inline Pair left(Pair a) noexcept {
-    return _mm_slli_epi64(a, N);
-}
-template <int N>
-PACKER_CLMUL_TARGET inline Pair right(Pair a) noexcept {
-    return _mm_srli_epi64(a, N);
-}
-PACKER_CLMUL_TARGET inline void products(Pair a, Pair factor, Pair& low, Pair& high) noexcept {
-    const Pair p = _mm_clmulepi64_si128(a, factor, 0x00), q = _mm_clmulepi64_si128(a, factor, 0x11);
-    low = _mm_unpacklo_epi64(p, q);
-    high = _mm_unpackhi_epi64(p, q);
-}
-#elif defined(PACKER_CLMUL_NEON)
-using Pair = uint64x2_t;
-
-bool have_clmul() noexcept {
-    return true;
-}
-inline Pair load(const Word* p) noexcept {
-    return vld1q_u64(p);
-}
-inline void store(Word* p, Pair v) noexcept {
-    vst1q_u64(p, v);
-}
-inline Pair both(Word w) noexcept {
-    return vdupq_n_u64(w);
-}
-inline Pair sum(Pair a, Pair b) noexcept {
-    return veorq_u64(a, b);
-}
-template <int N>
-inline Pair left(Pair a) noexcept {
-    return vshlq_n_u64(a, N);
-}
-template <int N>
-inline Pair right(Pair a) noexcept {
-    return vshrq_n_u64(a, N);
-}
-inline void products(Pair a, Pair factor, Pair& low, Pair& high) noexcept {
-    const poly64x2_t x = vreinterpretq_p64_u64(a), y = vreinterpretq_p64_u64(factor);
-    const Pair p = vreinterpretq_u64_p128(vmull_p64(vgetq_lane_p64(x, 0), vgetq_lane_p64(y, 0)));
-    const Pair q = vreinterpretq_u64_p128(vmull_high_p64(x, y));
-    low = vtrn1q_u64(p, q);
-    high = vtrn2q_u64(p, q);
-}
-#endif
-
-#if defined(PACKER_CLMUL_TARGET)
-PACKER_CLMUL_TARGET inline Pair product(Pair a, Pair factor) noexcept {
-    Pair low, high;
-    products(a, factor, low, high);
-    // high * x^64 is high * (x^4 + x^3 + x + 1), whose bits above 63 fold back once more.
-    high = sum(sum(high, right<63>(high)), sum(right<61>(high), right<60>(high)));
-    return sum(sum(low, high), sum(left<1>(high), sum(left<3>(high), left<4>(high))));
-}
-
-PACKER_CLMUL_TARGET void step_clmul(Word* a, Word* b, Word factor, std::size_t words, Step step) noexcept {
-    const Pair f = both(factor);
-    std::size_t i = 0;
-    for (; i + 2 <= words; i += 2) {
-        Pair x = load(a + i), y = load(b + i);
-        if (step == Step::values) {
-            x = sum(x, product(y, f));
-            y = sum(y, x);
-        } else {
-            y = sum(y, x);
-            x = sum(x, product(y, f));
-        }
-        store(a + i, x);
-        store(b + i, y);
-    }
-    if (i < words) {
-        Word last[2] = {a[i], 0}, other[2] = {b[i], 0};
-        Pair x = load(last), y = load(other);
-        if (step == Step::values) {
-            x = sum(x, product(y, f));
-            y = sum(y, x);
-        } else {
-            y = sum(y, x);
-            x = sum(x, product(y, f));
-        }
-        store(last, x);
-        store(other, y);
-        a[i] = last[0];
-        b[i] = other[0];
-    }
-}
-
-PACKER_CLMUL_TARGET void scale_clmul(Word* a, Word factor, std::size_t words) noexcept {
-    const Pair f = both(factor);
-    std::size_t i = 0;
-    for (; i + 2 <= words; i += 2)
-        store(a + i, product(load(a + i), f));
-    if (i < words) {
-        Word last[2] = {a[i], 0};
-        store(last, product(load(last), f));
-        a[i] = last[0];
-    }
-}
-#else
-bool have_clmul() noexcept {
-    return false;
-}
-#endif
-
-std::atomic<bool> g_clmul{have_clmul()};
-
-void step_pair(Word* a, Word* b, Word factor, std::size_t words, Step step) noexcept {
-    if (factor == 0) {
-        for (std::size_t i = 0; i < words; ++i)
-            b[i] ^= a[i];
-        return;
-    }
-#if defined(PACKER_CLMUL_TARGET)
-    if (g_clmul.load(std::memory_order_relaxed))
-        return step_clmul(a, b, factor, words, step);
-#endif
-    step_tables(a, b, factor, words, step);
-}
-
-// Works through one half after the other, so that the rows of the lower steps
-// are still in the cache.
-void transform(Word* rows, std::size_t stride, std::size_t words, unsigned log, std::uint64_t position,
-               Step step) noexcept {
-    if (log == 0)
-        return;
-    const std::size_t half = std::size_t{1} << (log - 1);
-    Word* const upper = rows + half * stride;
-    if (step == Step::coefficients) {
-        transform(rows, stride, words, log - 1, position, step);
-        transform(upper, stride, words, log - 1, position + half, step);
-    }
-    const Word factor = point(position >> (log - 1));
-    for (std::size_t r = 0; r < half; ++r)
-        step_pair(rows + r * stride, upper + r * stride, factor, words, step);
-    if (step == Step::values) {
-        transform(rows, stride, words, log - 1, position, step);
-        transform(upper, stride, words, log - 1, position + half, step);
-    }
-}
-
-Rows column(std::vector<Word>& values) noexcept {
-    return {values.data(), 1, 1, static_cast<unsigned>(std::countr_zero(values.size()))};
+    const auto between = [&] {
+        std::vector<Line> lines(column.size() / kLineWords);
+        for (std::size_t r = 0; r < column.size(); ++r)
+            lines[r / kLineWords].w[r % kLineWords] = column[r];
+        kernel().transform(lines.data(), log - kInLine, position >> kInLine, step);
+        for (std::size_t r = 0; r < column.size(); ++r)
+            column[r] = lines[r / kLineWords].w[r % kLineWords];
+    };
+    if (step == Step::values && log > kInLine)
+        between();
+    for (unsigned l = 0; l < std::min(log, kInLine); ++l)
+        within(step == Step::values ? std::min(log, kInLine) - 1 - l : l);
+    if (step == Step::coefficients && log > kInLine)
+        between();
 }
 
 // The product of (x + point(p)) over the positions: coefficients below degree
@@ -285,11 +297,11 @@ Locator locator(std::span<const std::uint64_t> positions, unsigned log) {
         return a;
     }
     Locator b = wider(locator(positions.subspan(half), log - 1));
-    to_values(column(a.low), 0);
-    to_values(column(b.low), 0);
+    to_values(a.low, 0);
+    to_values(b.low, 0);
     for (std::size_t i = 0; i < a.low.size(); ++i)
         a.low[i] = multiply(a.low[i], b.low[i]);
-    to_coefficients(column(a.low), 0);
+    to_coefficients(a.low, 0);
     a.lead = multiply(a.lead, b.lead);
     return a;
 }
@@ -297,13 +309,10 @@ Locator locator(std::span<const std::uint64_t> positions, unsigned log) {
 } // namespace
 
 Word multiply(Word a, Word b) noexcept {
-#if defined(PACKER_CLMUL_TARGET)
-    if (g_clmul.load(std::memory_order_relaxed)) {
-        scale_clmul(&a, b, 1);
-        return a;
-    }
-#endif
-    return multiply_bits(a, b);
+    Line line;
+    line.w[0] = a;
+    kernel().scale(&line, 1, b);
+    return line.w[0];
 }
 
 Word inverse(Word a) noexcept {
@@ -323,27 +332,32 @@ Word point(std::uint64_t position) noexcept {
     return r;
 }
 
-void to_coefficients(const Rows& rows, std::uint64_t position) noexcept {
-    transform(rows.first, rows.stride, rows.words, rows.log, position, Step::coefficients);
+void to_coefficients(std::span<Line> rows, std::uint64_t position) noexcept {
+    kernel().transform(rows.data(), static_cast<unsigned>(std::countr_zero(rows.size())), position,
+                       Step::coefficients);
 }
 
-void to_values(const Rows& rows, std::uint64_t position) noexcept {
-    transform(rows.first, rows.stride, rows.words, rows.log, position, Step::values);
+void to_values(std::span<Line> rows, std::uint64_t position) noexcept {
+    kernel().transform(rows.data(), static_cast<unsigned>(std::countr_zero(rows.size())), position,
+                       Step::values);
 }
 
-void scale(std::span<Word> row, Word factor) noexcept {
-#if defined(PACKER_CLMUL_TARGET)
-    if (g_clmul.load(std::memory_order_relaxed))
-        return scale_clmul(row.data(), factor, row.size());
-#endif
-    const Table product(factor);
-    for (Word& w : row)
-        w = product(w);
+void to_coefficients(std::span<Word> column, std::uint64_t position) {
+    transform_column(column, position, Step::coefficients);
 }
 
-void add(std::span<Word> to, std::span<const Word> from) noexcept {
-    for (std::size_t i = 0; i < to.size(); ++i)
-        to[i] ^= from[i];
+void to_values(std::span<Word> column, std::uint64_t position) {
+    transform_column(column, position, Step::values);
+}
+
+void scale(Line& line, Word factor) noexcept {
+    kernel().scale(&line, 1, factor);
+}
+
+void add(std::span<Line> to, std::span<const Line> from) noexcept {
+    for (std::size_t r = 0; r < to.size(); ++r)
+        for (std::size_t i = 0; i < kLineWords; ++i)
+            to[r].w[i] ^= from[r].w[i];
 }
 
 ErasureFactors erasure_factors(unsigned log, std::span<const std::uint64_t> lost) {
@@ -358,7 +372,7 @@ ErasureFactors erasure_factors(unsigned log, std::span<const std::uint64_t> lost
             derivative[i ^ (bits & (0 - bits))] ^= l.low[i];
     ErasureFactors f;
     f.parity = std::move(l.low);
-    to_values(column(f.parity), 0);
+    to_values(f.parity, 0);
     std::vector<Word> values;
     std::uint64_t group = 0; // the 2^log positions that `values` belongs to; 0 at first
     for (const std::uint64_t p : lost) {
@@ -369,19 +383,17 @@ ErasureFactors erasure_factors(unsigned log, std::span<const std::uint64_t> lost
         if (p >> log != group) {
             group = p >> log;
             values = derivative;
-            to_values(column(values), group << log);
+            to_values(values, group << log);
         }
         f.data.push_back(inverse(multiply(values[static_cast<std::size_t>(p & (parity - 1))], point(group))));
     }
     return f;
 }
 
-bool uses_carryless_multiply() noexcept {
-    return g_clmul.load(std::memory_order_relaxed);
-}
-
-void testing::use_tables(bool on) noexcept {
-    g_clmul.store(!on && have_clmul(), std::memory_order_relaxed);
+Products testing::limit_products(Products most) noexcept {
+    const Products p = std::min(most, best_products());
+    g_kernel.store(&kernel_of(p), std::memory_order_relaxed);
+    return p;
 }
 
 } // namespace packer::erasure
