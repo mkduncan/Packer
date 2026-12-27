@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [20c982977dd7baae6850f0005debaa328333fcd7, v0.4.0]
+        ref: [d6079953b102943fd8dda006f5163fad5f5fad32]
         n: [1, 2]
     name: windows ${{ matrix.ref }} ${{ matrix.n }}
     runs-on: windows-2025
@@ -44,29 +44,28 @@ jobs:
             }
             $jobs | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
           }
-  linux:
+  tests:
     strategy:
       fail-fast: false
       matrix:
-        ref: [20c982977dd7baae6850f0005debaa328333fcd7, v0.4.0]
-    name: linux ${{ matrix.ref }}
+        without: [no, yes]
+    name: tests, without the repair ${{ matrix.without }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with: { path: proofsrc }
-      - uses: actions/checkout@v4
-        with: { ref: "${{ matrix.ref }}", path: src }
+        with: { ref: d6079953b102943fd8dda006f5163fad5f5fad32 }
       - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev pkg-config
-      - working-directory: src
-        run: |
+      - run: |
           set -euo pipefail
-          python3 ../proofsrc/proof/patch_timing.py
-          cmake --preset linux-fuzz -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19
-          cmake --build --preset linux-fuzz --target fuzz_transform
-          exe=$(find build/linux-fuzz -name fuzz_transform -type f | head -1)
-          lscpu | grep "Model name"
-          for i in 1 2 3 4 5; do
-            s=$(date +%s%3N); "$exe" -timeout=120 ../proofsrc/proof/gzip-zopfli.bin 2>&1 | grep "TIMING\|ERROR" | sed 's/^/  /' || true
-            echo "UNIT run=$i total_ms=$(( $(date +%s%3N) - s ))"
-          done
+          if [ "${{ matrix.without }}" = "yes" ] || [ "${{ matrix.without }}" = "true" ]; then
+            grep -c "give_up ? &asks_to_stop : nullptr" src/transforms/deflate_rebuild.cpp
+            sed -i 's/give_up ? &asks_to_stop : nullptr/nullptr/' src/transforms/deflate_rebuild.cpp
+            sed -i 's/^int asks_to_stop/[[maybe_unused]] int asks_to_stop/' src/transforms/deflate_rebuild.cpp
+          fi
+          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DPACKER_BUILD_GUI=OFF
+          cmake --build --preset linux-clang --target packer_unit_tests
+          exe=$(find build/linux-clang -name packer_unit_tests -type f | head -1)
+          "$exe" --gtest_filter='*CanBeStoppedWhileItEncodes:*StopsWithinAZopfliEncoding' --gtest_repeat=20 > out.txt 2>&1 || true
+          echo "RESULT without=${{ matrix.without }} encodes ok=$(grep -c "OK.*CanBeStopped" out.txt) failed=$(grep -c "FAILED.*CanBeStopped.*ms)" out.txt) search ok=$(grep -c "OK.*StopsWithin" out.txt) failed=$(grep -c "FAILED.*StopsWithin.*ms)" out.txt)"
+          grep "StopsWithin.*ms)" out.txt | head -4
