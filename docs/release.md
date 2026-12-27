@@ -69,7 +69,11 @@ CHANGELOG.md becomes `[x.y.z] - <date>`.
    Balanced and Maximum; the packaged Windows, Linux and static Linux programs
    verify and extract them, and every file's BLAKE3 must be equal
    (`scripts/smoke-package.py --exchange-out` and `--exchange-in`).
-6. **Release publication & provenance:** emits GitHub build-provenance
+6. **Damaged archives:** each packaged command-line program damages an archive
+   and rescues its files with `salvage`, then damages as many sectors of an
+   archive with a recovery record as it can repair, and `repair` must write it as
+   it was. The packaged desktop programs repair a damaged archive as well.
+7. **Release publication & provenance:** emits GitHub build-provenance
    attestations (`actions/attest-build-provenance`), creates the GitHub Release
    as a draft with notes extracted from `CHANGELOG.md`, uploads all release
    bundles, `.sha256` files, standalone `THIRD_PARTY_NOTICES.txt`, per-platform

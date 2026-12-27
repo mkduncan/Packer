@@ -8,7 +8,9 @@ Steps:
      version, create, verify, extract, and byte-for-byte compare of a 6-file
      deterministic fixture within `--timeout` seconds. Then damage one block of
      an archive of several blocks: `verify` must refuse it, and `salvage` must
-     restore every other file and name the lost ones.
+     restore every other file and name the lost ones. Then damage as many sectors
+     of an archive with a recovery record as it can repair: `verify` must refuse
+     it, and `repair` must write the archive as it was.
   3. With `--expect-gui`, drive the packaged `packer-gui` with real input
      (no `--config-dir`, no `--smoke-test`, no `SDL_VIDEO_DRIVER`):
        a. Launch `packer-gui <fixture-dir>`, wait for a visible OS window
@@ -22,6 +24,9 @@ Steps:
           files, wait for the extract job to succeed in history, capture
           `gui-extract-finished.png`, close cleanly, and verify all 6 of 6
           extracted files match byte-for-byte.
+     Then run the program's own `--smoke-test`, without a window: among other
+     things it damages an archive with a recovery record and repairs it, and the
+     result must be the archive byte for byte.
   4. On macOS, check that the CLI is an ARM64 program for the documented macOS
      version with a valid signature, and install the package with the commands
      of its own README, from an archive marked the way a browser marks it.
@@ -71,6 +76,8 @@ EXCHANGE_PROFILES = ("Balanced", "Maximum")
 EXCHANGE_LIST = "exchange.json"
 MACOS_MIN_VERSION = "14.0"
 BLOCK_HEADER_SIZE = 48  # docs/format/format-v1.md, "Block"
+SECTOR_SIZE = 4096  # docs/format/format-v1.md, "Recovery record"
+GUI_SMOKE_TEST_TIMEOUT_S = 300
 
 
 def sha256_file(path: pathlib.Path) -> str:
@@ -245,6 +252,15 @@ def check_salvage(report: dict, block: int, in_dir: pathlib.Path, out_dir: pathl
     return len(restored), len(lost)
 
 
+def damage_sectors(whole: bytes, count: int) -> bytes:
+    """Inverts 16 bytes in each of `count` sectors, wherever they lie: the recovery record is part of the file."""
+    data = bytearray(whole)
+    for sector in random.Random(2).sample(range(len(data) // SECTOR_SIZE), count):
+        at = sector * SECTOR_SIZE + 1000
+        data[at:at + 16] = bytes(b ^ 0xFF for b in data[at:at + 16])
+    return bytes(data)
+
+
 def run_cli_smoke(pkg_dir: pathlib.Path, version: str, timeout_s: float, work: pathlib.Path) -> None:
     cli_bin = packaged_cli(pkg_dir)
     in_dir = work / "in"
@@ -281,6 +297,19 @@ def run_cli_smoke(pkg_dir: pathlib.Path, version: str, timeout_s: float, work: p
     )
     restored, lost = check_salvage(report, block, salvage_dir, rescue_dir / salvage_dir.name)
 
+    record = work / "record.pkra"
+    run_step([str(cli_bin), "create", str(record), str(salvage_dir), "--recovery", "10%", "--quiet"])
+    whole = record.read_bytes()
+    budget = json.loads(run_step([str(cli_bin), "repair", str(record), "--dry-run", "--json"]).stdout)["repairable_sectors"]
+    if budget < 2:
+        raise RuntimeError(f"a record of 10% for {len(whole)} bytes can repair only {budget} sectors")
+    record.write_bytes(damage_sectors(whole, budget))
+    run_step([str(cli_bin), "verify", str(record), "--quiet"], expect=4)
+    repaired = work / "repaired.pkra"
+    run_step([str(cli_bin), "repair", str(record), "--output", str(repaired), "--quiet"])
+    if repaired.read_bytes() != whole:
+        raise RuntimeError(f"the archive with {budget} damaged sectors was not repaired to what it was")
+
     elapsed = time.monotonic() - t0
     if elapsed > timeout_s:
         raise RuntimeError(f"packaged CLI smoke took {elapsed:.2f}s (> {timeout_s:.1f}s limit)")
@@ -290,6 +319,8 @@ def run_cli_smoke(pkg_dir: pathlib.Path, version: str, timeout_s: float, work: p
         flush=True,
     )
     print(f"[smoke] salvage PASS: with block {block} damaged, {restored} files restored, {lost} named as lost", flush=True)
+    print(f"[smoke] repair PASS: {budget} damaged sectors of {len(whole) // SECTOR_SIZE} repaired, archive byte-identical",
+          flush=True)
 
 
 def write_exchange(pkg_dir: pathlib.Path, out: pathlib.Path, data_dirs: list[pathlib.Path], timeout_s: float,
@@ -1044,6 +1075,25 @@ def run_gui_smoke(
     )
 
 
+def run_gui_repair(pkg_dir: pathlib.Path, work: pathlib.Path) -> None:
+    gui_bin = pkg_dir / ("packer-gui.exe" if sys.platform == "win32" else "packer-gui")
+    out = work / "gui-smoke-test"
+    env = {k: v for k, v in os.environ.items() if k != "SDL_VIDEO_DRIVER"}
+    t0 = time.monotonic()
+    res = subprocess.run(
+        [str(gui_bin), "--config-dir", str(work / "gui-smoke-config"), "--smoke-test", str(out)],
+        cwd=str(work), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=GUI_SMOKE_TEST_TIMEOUT_S, check=False,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"the packaged GUI's smoke test ended with {res.returncode}:\n{res.stdout}\n{res.stderr}")
+    whole = (out / "smoke.pkra").read_bytes()
+    if (out / "smoke-damaged.pkra").read_bytes() == whole or (out / "smoke-damaged.repaired.pkra").read_bytes() != whole:
+        raise RuntimeError("the packaged GUI did not repair a damaged archive to what it was")
+    print(f"[smoke] GUI repair PASS: damaged archive repaired, {len(whole)} B byte-identical, "
+          f"elapsed={time.monotonic() - t0:.2f}s", flush=True)
+
+
 def smoke_package(
     archive: pathlib.Path,
     version: str,
@@ -1076,6 +1126,7 @@ def smoke_package(
     if expect_gui:
         shots = screenshot_dir if screenshot_dir is not None else (work / "screenshots")
         run_gui_smoke(pkg_dir, version, timeout_s, work, shots)
+        run_gui_repair(pkg_dir, work)
 
 
 def _make_mock_archive(dst_dir: pathlib.Path, fmt: str, include_cli: bool, include_gui: bool) -> pathlib.Path:
@@ -1233,7 +1284,14 @@ def run_self_test() -> int:
         (rescued / "small.cfg").write_bytes(b"other")
         expect_fail("salvage_restored_other_bytes", lambda: check_salvage(report, 1, fa, rescued))
 
-        # 10. Exchange between platforms: a differing digest, a missing file, an empty list.
+        # 10. Damage to an archive with a recovery record: so many sectors, each once.
+        plain = bytes(100 * SECTOR_SIZE + 7)
+        hit = damage_sectors(plain, 10)
+        assert len(hit) == len(plain)
+        assert sum(any(hit[i:i + SECTOR_SIZE]) for i in range(0, len(hit), SECTOR_SIZE)) == 10
+        expect_fail("more_sectors_than_the_file_has", lambda: damage_sectors(plain, 101))
+
+        # 11. Exchange between platforms: a differing digest, a missing file, an empty list.
         want = {"a": {"sha256": "1", "blake3": "2"}, "b": {"sha256": "3", "blake3": "4"}}
         compare_exchange(want, copy.deepcopy(want), "equal")
         other = copy.deepcopy(want)
@@ -1242,12 +1300,12 @@ def run_self_test() -> int:
         expect_fail("exchange_file_missing", lambda: compare_exchange(want, {"a": want["a"]}, "missing"))
         expect_fail("exchange_empty", lambda: compare_exchange({}, {}, "empty"))
 
-        # 11. The README's installation commands for macOS name this package.
+        # 12. The README's installation commands for macOS name this package.
         readme = (pathlib.Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
         assert "packer-9.8.7-macos-arm64.tar.gz" in readme_commands(readme, "9.8.7")
         expect_fail("readme_without_macos_commands", lambda: readme_commands("# Packer\n", "9.8.7"))
 
-    print("smoke-package self-test PASSED (9 passing + 23 failing cases).", flush=True)
+    print("smoke-package self-test PASSED (10 passing + 24 failing cases).", flush=True)
     return 0
 
 
