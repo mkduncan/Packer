@@ -70,7 +70,8 @@ public:
         unsigned char* out = nullptr;
         std::size_t size = 0;
         static constexpr unsigned char kEmpty = 0;
-        if (!packer_zopfli_deflate(&o, 2, 1, in.empty() ? &kEmpty : in.data(), in.size(), &bp, &out, &size))
+        if (packer_zopfli_deflate(&o, 2, 1, in.empty() ? &kEmpty : in.data(), in.size(), &bp, &out, &size,
+                                  nullptr, nullptr) != 1)
             return make_error(ErrorCode::out_of_memory, "zopfli: out of memory");
         const std::unique_ptr<unsigned char, decltype(&std::free)> owned(out, &std::free);
         if (!out)

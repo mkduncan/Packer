@@ -56,6 +56,9 @@ typedef struct PackerZopfliOomState {
     int active;
     size_t fail_remaining;
     PackerZopfliAllocHdr* head;
+    int (*give_up)(void*);
+    void* give_up_arg;
+    int gave_up;
 } PackerZopfliOomState;
 
 static PACKER_ZOPFLI_TLS PackerZopfliOomState g_zopfli_oom = {0};
@@ -124,7 +127,16 @@ PACKER_ZOPFLI_NORETURN void packer_zopfli_oom_abort(void) {
     abort();
 }
 
+static void check_give_up(void) {
+    if (g_zopfli_oom.active && g_zopfli_oom.give_up != NULL &&
+        g_zopfli_oom.give_up(g_zopfli_oom.give_up_arg)) {
+        g_zopfli_oom.gave_up = 1;
+        packer_zopfli_oom_abort();
+    }
+}
+
 void* packer_zopfli_malloc(size_t n) {
+    check_give_up();
     if (g_zopfli_oom.active && g_zopfli_oom.fail_remaining > 0) {
         if (--g_zopfli_oom.fail_remaining == 0) {
             packer_zopfli_oom_abort();
@@ -157,6 +169,7 @@ void* packer_zopfli_realloc(void* ptr, size_t n) {
         free(hdr);
         return NULL;
     }
+    check_give_up();
     PackerZopfliAllocHdr* old_hdr = ((PackerZopfliAllocHdr*)ptr) - 1;
     const int was_linked = old_hdr->node.linked;
     if (g_zopfli_oom.active && g_zopfli_oom.fail_remaining > 0) {
@@ -202,7 +215,8 @@ static void invoke_zopfli_deflate(const ZopfliOptions* options, int btype, int f
 }
 
 int packer_zopfli_deflate(const ZopfliOptions* options, int btype, int final, const unsigned char* in,
-                          size_t insize, unsigned char* bp, unsigned char** out, size_t* outsize) {
+                          size_t insize, unsigned char* bp, unsigned char** out, size_t* outsize,
+                          int (*give_up)(void*), void* give_up_arg) {
     if (options == NULL || bp == NULL || out == NULL || outsize == NULL || *out != NULL || *outsize != 0) {
         return 0;
     }
@@ -212,6 +226,9 @@ int packer_zopfli_deflate(const ZopfliOptions* options, int btype, int final, co
 
     g_zopfli_oom.head = NULL;
     g_zopfli_oom.fail_remaining = zopfli_load_inject_after();
+    g_zopfli_oom.give_up = give_up;
+    g_zopfli_oom.give_up_arg = give_up_arg;
+    g_zopfli_oom.gave_up = 0;
     g_zopfli_oom.active = 1;
     if (setjmp(g_zopfli_oom.env) != 0) {
         g_zopfli_oom.active = 0;
@@ -222,7 +239,7 @@ int packer_zopfli_deflate(const ZopfliOptions* options, int btype, int final, co
 #endif
         *out = NULL;
         *outsize = 0;
-        return 0;
+        return g_zopfli_oom.gave_up ? -1 : 0;
     }
     invoke_zopfli_deflate(options, btype, final, in, insize, &tmp_bp, &tmp_out, &tmp_size);
     g_zopfli_oom.active = 0;

@@ -893,13 +893,18 @@ bool run_zlib(std::uint64_t size, const ZParams& p, Input&& input, Sink&& sink, 
     return ok;
 }
 
+int asks_to_stop(void* give_up) {
+    return (*static_cast<const std::function<bool()>*>(give_up))() ? 1 : 0;
+}
+
 // Runs the pinned encoder over `data`, handing each output chunk to `sink`,
 // which returns false to stop. True when the stream completed with every
-// chunk accepted.
+// chunk accepted. Zopfli hands over its output only at the end, so it asks
+// `give_up` while it encodes.
 template <typename Sink>
 bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_body = ~std::size_t{0},
                  bool* oom = nullptr, LibdeflateCache* ld_cache = nullptr,
-                 ZlibDeflateCache* z_cache = nullptr) {
+                 ZlibDeflateCache* z_cache = nullptr, const std::function<bool()>& give_up = {}) {
     if (p.strategy == 0x10) {
         libdeflate_compressor* c = ld_cache ? ld_cache->get(p.level) : libdeflate_alloc_compressor(p.level);
         if (!c) {
@@ -933,8 +938,11 @@ bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_b
         unsigned char bp = 0;
         unsigned char* out = nullptr;
         std::size_t size = 0;
-        if (!packer_zopfli_deflate(&zo, 2, 1, data.data(), data.size(), &bp, &out, &size)) {
-            if (oom)
+        const int made = packer_zopfli_deflate(&zo, 2, 1, data.data(), data.size(), &bp, &out, &size,
+                                               give_up ? &asks_to_stop : nullptr,
+                                               const_cast<std::function<bool()>*>(&give_up));
+        if (made != 1) {
+            if (oom && made == 0)
                 *oom = true;
             return false;
         }
@@ -954,7 +962,8 @@ bool run_deflate(ByteSpan data, const ZParams& p, Sink&& sink, std::size_t max_b
         sink, oom, z_cache);
 }
 
-// `give_up` is polled between output chunks: a try stops once it returns true.
+// `give_up` is polled between output chunks, and during a Zopfli encoding: a
+// try stops once it returns true.
 bool reproduces(ByteSpan inflated, ByteSpan body, const ZParams& p, const std::function<bool()>& give_up = {},
                 bool* oom = nullptr, LibdeflateCache* ld_cache = nullptr,
                 ZlibDeflateCache* z_cache = nullptr) {
@@ -971,7 +980,7 @@ bool reproduces(ByteSpan inflated, ByteSpan body, const ZParams& p, const std::f
             pos += out.size();
             return true;
         },
-        body.size(), oom, ld_cache, z_cache);
+        body.size(), oom, ld_cache, z_cache, give_up);
     return done && pos == body.size();
 }
 
@@ -1217,8 +1226,8 @@ private:
         if (inflated.size() > kMaxZopfliTotal - zopfli_matched_bytes_)
             return false;
         // Block-splitting Zopfli (0x21) runs ZopfliBlockSplit (O(N^2) below
-        // 1,024 LZ77 symbols; D-0059) before the uninterruptible encode pass
-        // and therefore needs wider deadline headroom than single-block 0x20.
+        // 1,024 LZ77 symbols; D-0059) before the encode pass and therefore
+        // needs wider deadline headroom than single-block 0x20.
         const auto margin = p.strategy == 0x21 ? std::chrono::seconds(8) : std::chrono::seconds(3);
         if (ctx_.deadline && std::chrono::steady_clock::now() + margin >= *ctx_.deadline)
             return false;

@@ -4,10 +4,13 @@
 // (LZVN under 4 KiB, LZFSE above, raw when nothing is gained), and the
 // decoder takes streams of several blocks but nothing after the end marker.
 #include "codecs/codecs.hpp"
+#include "codecs/zopfli_oom.h"
 #include "registry/method_ids.hpp"
 #include "registry/registry.hpp"
 
+#include <cstdlib>
 #include <gtest/gtest.h>
+#include <memory>
 #include <optional>
 #include <random>
 #include <string>
@@ -131,6 +134,52 @@ TEST(Zopfli, InputsUpTo16KiBAreOneDeflateBlock) {
         EXPECT_EQ(((*z)[0] & 1) != 0, n <= (16u << 10)) << n << " bytes";
         EXPECT_EQ(zlib_inflate(*z, in.size()), in);
     }
+}
+
+// The encoder has no time limit of its own. Its caller is asked several times
+// per iteration whether to go on, and can stop it at any of them.
+TEST(Zopfli, CanBeStoppedWhileItEncodes) {
+    struct Asked {
+        int count = 0;
+        int stop_at = 0;
+    };
+    struct Run {
+        int made = 0;
+        Bytes out;
+    };
+    const Bytes in = text_bytes(20000, 6);
+    ZopfliOptions o;
+    ZopfliInitOptions(&o);
+    o.numiterations = 15;
+    o.blocksplitting = 0;
+    auto run = [&](Asked* asked) {
+        unsigned char bp = 0;
+        unsigned char* out = nullptr;
+        std::size_t size = 0;
+        const int made = packer_zopfli_deflate(
+            &o, 2, 1, in.data(), in.size(), &bp, &out, &size,
+            asked ? +[](void* p) {
+                auto& a = *static_cast<Asked*>(p);
+                return ++a.count == a.stop_at ? 1 : 0;
+            } : nullptr,
+            asked);
+        const std::unique_ptr<unsigned char, decltype(&std::free)> owned(out, &std::free);
+        EXPECT_EQ(out != nullptr, made == 1);
+        return Run{made, out ? Bytes(out, out + size) : Bytes()};
+    };
+    const Run plain = run(nullptr);
+    ASSERT_EQ(plain.made, 1);
+    Asked never;
+    const Run asked = run(&never);
+    EXPECT_EQ(asked.made, 1);
+    EXPECT_EQ(asked.out, plain.out);
+    EXPECT_GE(never.count, 2 * o.numiterations);
+    for (const int at : {1, 2, never.count / 3, never.count / 2, never.count}) {
+        Asked once{0, at};
+        EXPECT_EQ(run(&once).made, -1) << at;
+        EXPECT_EQ(once.count, at);
+    }
+    EXPECT_EQ(run(nullptr).out, plain.out);
 }
 
 TEST(Lzfse, IsRegisteredWithoutAStablePublicFormat) {

@@ -28,8 +28,10 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 DOCS_RE = re.compile(r"^(docs/.*|.*\.md)$")
 MEMCAP_DRAFT_RE = re.compile(
@@ -71,6 +73,24 @@ def _load_check_ci_jobs():
     return mod
 
 
+def repo_sources_of_deps(root: pathlib.Path) -> list[pathlib.Path]:
+    """Files of this repository that a third-party library is built from: those cmake/deps names, and what
+    they or the patches there include from the same folders."""
+    texts = [p.read_text(encoding="utf-8", errors="replace")
+             for p in sorted((root / "cmake" / "deps").rglob("*")) if p.is_file()]
+    named = {root / m for t in texts for m in re.findall(r'\$\{PROJECT_SOURCE_DIR\}/([^"\s;)]+)', t)}
+    found = {p for p in named if p.is_file()}
+    dirs = {p if p.is_dir() else p.parent for p in named}
+    texts += [p.read_text(encoding="utf-8", errors="replace") for p in sorted(found)]
+    while texts:
+        for name in re.findall(r'#include "([^"]+)"', texts.pop()):
+            for p in (d / name for d in dirs):
+                if p.is_file() and p not in found:
+                    found.add(p)
+                    texts.append(p.read_text(encoding="utf-8", errors="replace"))
+    return sorted(found)
+
+
 def compute_dep_hash(root: pathlib.Path = pathlib.Path(".")) -> str:
     """Compute a 24-hex-char SHA-256 over CMake dependency & toolchain files (LF-normalized)."""
     h = hashlib.sha256()
@@ -83,6 +103,7 @@ def compute_dep_hash(root: pathlib.Path = pathlib.Path(".")) -> str:
     deps_dir = root / "cmake" / "deps"
     if deps_dir.is_dir():
         files.extend(sorted(p for p in deps_dir.rglob("*") if p.is_file()))
+        files.extend(repo_sources_of_deps(root))
     for p in files:
         if p.is_file():
             rel = p.relative_to(root).as_posix()
@@ -227,7 +248,25 @@ def self_test() -> int:
     assert len(dh) == 24 and re.fullmatch(r"[0-9a-f]{24}", dh), f"bad dep_hash: {dh!r}"
     assert dh == compute_dep_hash(pathlib.Path(__file__).resolve().parent.parent)
 
-    print("check-ci-tree-reuse self-test PASSED (8 docs-only + 4 tree-reuse + dep-hash cases).")
+    # 4. A change to any file of src/ that a third-party library is built from changes the hash.
+    repo = pathlib.Path(__file__).resolve().parent.parent
+    own = [p.relative_to(repo).as_posix() for p in repo_sources_of_deps(repo)]
+    assert own == ["src/codecs/zopfli_oom.c", "src/codecs/zopfli_oom.h", "src/codecs/zopfli_oom_wrap.h"], own
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = pathlib.Path(tmp)
+        shutil.copytree(repo / "cmake", copy / "cmake")
+        shutil.copytree(repo / "dependencies", copy / "dependencies")
+        for f in own:
+            (copy / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(repo / f, copy / f)
+        assert compute_dep_hash(copy) == dh
+        for f in own:
+            before = (copy / f).read_bytes()
+            (copy / f).write_bytes(before + b"\n")
+            assert compute_dep_hash(copy) != dh, f"{f} is not part of dep_hash"
+            (copy / f).write_bytes(before)
+
+    print("check-ci-tree-reuse self-test PASSED (8 docs-only + 4 tree-reuse + dep-hash + 3 source-file cases).")
     return 0
 
 
