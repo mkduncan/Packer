@@ -301,6 +301,11 @@ SystemInfo system_info() {
 
 void return_large_buffers() noexcept {
 #if defined(__GLIBC__)
+    // Called once, by extract_archive() for `packer extract`, before the threads
+    // that decode are started. The progress display may run by then: mallopt() holds
+    // the lock of its heap, and an allocation at the same moment sees the old
+    // threshold or the new one, which are both valid.
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): harmless beside an allocation, see above
     (void)mallopt(M_MMAP_THRESHOLD, 128 << 10);
 #endif
 }
