@@ -825,7 +825,7 @@ TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
         for (int step = 0; step < 10; ++step) {
             SCOPED_TRACE("step=" + std::to_string(step));
             for (int op = 0; op < 10; ++op) {
-                const unsigned kind = g() % 5;
+                const auto kind = static_cast<unsigned>(g() % 5);
                 if (kind == 0 || live_files.size() <= 3) {
                     // Add a new file (possibly inside a nested subdir).
                     const std::string dir = (g() % 2 == 0) ? "d" + std::to_string(g() % 4) + "/" : "";
@@ -883,8 +883,9 @@ TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
             const auto ur = update_archive(uo, pr);
             ASSERT_TRUE(ur) << ur.error().message;
             EXPECT_TRUE(ur->post_write_verified);
-            if (with_recovery)
+            if (with_recovery) {
                 EXPECT_GT(ur->recovery_bytes, 0u);
+            }
             verify_and_extract_matches(arc, src, t / "extract_check", pw, true);
         }
     }
