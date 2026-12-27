@@ -11,6 +11,7 @@
 #include <format>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <set>
 
 namespace packer::engine {
@@ -68,10 +69,10 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
     s.encryption_overhead_bytes = r.encryption_overhead();
     if (r.header().optional_features & optional_feature::recovery_record)
         if (const auto file = fs::InputFile::open(r.path()))
-            if (const auto found =
-                    find_recovery_record(*file, s.archive_size, [](std::uint64_t) { return Status{}; });
-                found && *found) {
-                const RecoveryLayout& l = (*found)->layout;
+            if (const auto record = find_recovery_record(*file, s.archive_size, [](std::uint64_t) {
+                                        return Status{};
+                                    }).value_or(std::nullopt)) {
+                const RecoveryLayout& l = record->layout;
                 s.recovery_bytes = l.archive_size - kTrailerSize - l.record_offset;
                 s.recovery_data_sectors = l.record_offset / kSectorSize;
                 s.recovery_parity_sectors = l.parity;

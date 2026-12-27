@@ -1825,9 +1825,9 @@ public:
     void work(EncoderCaches& caches) {
         std::unique_lock lock(m_);
         while (!failed_) {
-            if (can_read()) {
-                read(lock);
-            } else if (!jobs_.empty()) {
+            if (try_read(lock))
+                continue;
+            if (!jobs_.empty()) {
                 encode_first(lock, caches);
             } else if (!next_loads_) {
                 return;
@@ -1851,9 +1851,7 @@ public:
             pop(job);
         job.encoding = false;
         while (!failed_ && job.pieces.empty()) {
-            if (can_read())
-                read(lock);
-            else
+            if (!try_read(lock))
                 cv_.wait(lock);
         }
         if (failed_)
@@ -1865,10 +1863,10 @@ public:
 private:
     static constexpr std::uint64_t kMaxCopied = 8u << 20;
 
-    bool can_read() const {
-        return next_loads_ && !reading_ && copied_ < kMaxCopied && (!*next_loads_ || older_ == 0);
-    }
-    void read(std::unique_lock<std::mutex>& lock) {
+    // False when nothing may be read now.
+    bool try_read(std::unique_lock<std::mutex>& lock) {
+        if (!next_loads_ || reading_ || copied_ >= kMaxCopied || (*next_loads_ && older_ != 0))
+            return false;
         reading_ = true;
         if (*next_loads_) {
             older_ = std::exchange(newer_, 0);
@@ -1889,6 +1887,7 @@ private:
             failed_ = true;
         }
         cv_.notify_all();
+        return true;
     }
     void encode_first(std::unique_lock<std::mutex>& lock, EncoderCaches& caches) {
         const std::shared_ptr<Job> job = std::move(jobs_.front());
