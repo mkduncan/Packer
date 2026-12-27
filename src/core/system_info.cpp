@@ -24,6 +24,9 @@
 #if defined(__APPLE__)
 #include <mach/mach.h>
 #endif
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #endif
 
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
@@ -294,6 +297,12 @@ SystemInfo system_info() {
     s.os = uname(&u) == 0 ? std::format("{} {}", u.sysname, u.release) : "unknown";
 #endif
     return s;
+}
+
+void return_large_buffers() noexcept {
+#if defined(__GLIBC__)
+    (void)mallopt(M_MMAP_THRESHOLD, 128 << 10);
+#endif
 }
 
 std::uint64_t process_resident_bytes() {

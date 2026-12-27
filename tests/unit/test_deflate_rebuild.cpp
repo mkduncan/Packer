@@ -7,6 +7,7 @@
 #include "archive/reader.hpp"
 #include "archive_builders.hpp"
 #include "config/profile.hpp"
+#include "core/serialize.hpp"
 #include "engine/create.hpp"
 #include "engine/extract.hpp"
 #include "engine/inspect.hpp"
@@ -22,11 +23,17 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <gtest/gtest.h>
 #include <libdeflate.h>
+#include <memory>
+#include <optional>
 #include <random>
 #include <set>
+#include <stop_token>
 #include <string>
+#include <utility>
+#include <vector>
 #include <zlib.h>
 
 using namespace packer;
@@ -116,6 +123,108 @@ std::optional<Applied> round_trip(const Bytes& in, std::uint64_t max_expansion =
 std::size_t rebuilt(const TransformOutput& o) {
     return static_cast<std::size_t>(std::stoul(o.note));
 }
+
+// Streams and what the inverse makes them from, without a residual.
+struct Encoded {
+    Bytes params, inflated, file;
+};
+struct Setting {
+    int level, mem, wbits, strategy; // strategy 0x10: libdeflate
+};
+
+Encoded encode(const std::vector<std::pair<Setting, Bytes>>& streams) {
+    Encoded e;
+    Writer w;
+    w.varint(streams.size());
+    for (const auto& [set, data] : streams) {
+        Bytes body;
+        if (set.strategy == 0x10) {
+            libdeflate_compressor* c = libdeflate_alloc_compressor(set.level);
+            body.resize(libdeflate_deflate_compress_bound(c, data.size()));
+            body.resize(libdeflate_deflate_compress(c, data.data(), data.size(), body.data(), body.size()));
+            libdeflate_free_compressor(c);
+        } else {
+            auto z = transforms::pinned_deflate(data, set.level, set.mem, set.wbits, set.strategy);
+            EXPECT_TRUE(z) << z.error().message;
+            body = std::move(*z);
+        }
+        for (const int v : {set.level, set.mem, set.wbits, set.strategy})
+            w.u8(static_cast<std::uint8_t>(v));
+        w.varint(data.size());
+        w.varint(1); // one segment, right after the last
+        w.varint(0);
+        w.varint(body.size());
+        e.inflated.insert(e.inflated.end(), data.begin(), data.end());
+        e.file.insert(e.file.end(), body.begin(), body.end());
+    }
+    e.params = w.take();
+    return e;
+}
+
+// The inflated data in blocks that are made when they are read and are gone
+// when nothing views them, like the decoded blocks of an archive. The first one
+// is `shorter` bytes shorter than the others.
+struct BlockParts final : PartSource {
+    const Bytes& inflated;
+    std::uint64_t block, shorter;
+    std::uint64_t fail_from = ~std::uint64_t{0};
+    std::function<void()> on_load;
+    std::size_t most = 0; // blocks in memory at once
+
+    BlockParts(const Bytes& data, std::uint64_t block_size, std::uint64_t first_shorter = 0)
+        : inflated(data), block(block_size), shorter(first_shorter) {}
+    std::size_t count() const override { return 2; }
+    std::uint64_t size(std::size_t part) const override { return part == 1 ? inflated.size() : 0; }
+    Result<PartView> read(std::size_t part, std::uint64_t offset, std::uint64_t length) override {
+        PartView v;
+        for (std::uint64_t done = 0; part == 1 && done < length;) {
+            const std::uint64_t at = offset + done;
+            if (at >= fail_from)
+                return make_error(ErrorCode::verification_failed, "part is damaged");
+            load(index(at));
+            const ByteSpan rest = ByteSpan(*held_).subspan(static_cast<std::size_t>(at - start(*at_)));
+            const ByteSpan piece =
+                rest.first(static_cast<std::size_t>(std::min<std::uint64_t>(rest.size(), length - done)));
+            if (piece.size() == length) {
+                v.owner = held_;
+                v.bytes = piece;
+                return v;
+            }
+            v.copy.insert(v.copy.end(), piece.begin(), piece.end());
+            v.bytes = v.copy;
+            done += piece.size();
+        }
+        return v;
+    }
+    PartRun run(std::size_t part, std::uint64_t offset, std::uint64_t limit) override {
+        if (part != 1 || limit == 0)
+            return {limit, false};
+        return {std::min(limit, start(index(offset) + 1) - offset), at_ != index(offset)};
+    }
+
+private:
+    std::uint64_t index(std::uint64_t offset) const { return (offset + shorter) / block; }
+    std::uint64_t start(std::uint64_t i) const { return i == 0 ? 0 : i * block - shorter; }
+    void load(std::uint64_t i) {
+        if (at_ == i)
+            return;
+        held_.reset(); // the reader keeps nothing of a block it is done with
+        const auto in_memory = std::ranges::count_if(made_, [](const auto& b) { return !b.expired(); });
+        most = std::max(most, static_cast<std::size_t>(in_memory) + 1);
+        if (on_load)
+            on_load();
+        const auto from = inflated.begin() + static_cast<std::ptrdiff_t>(start(i));
+        const auto to = inflated.begin() +
+                        static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(start(i + 1), inflated.size()));
+        held_ = std::make_shared<const Bytes>(from, to);
+        made_.emplace_back(held_);
+        at_ = i;
+    }
+
+    std::shared_ptr<const Bytes> held_;
+    std::optional<std::uint64_t> at_;
+    std::vector<std::weak_ptr<const Bytes>> made_;
+};
 
 } // namespace
 
@@ -214,6 +323,81 @@ TEST(DeflateRebuild, InverseReadsOneStreamAtATime) {
     ASSERT_FALSE(damaged);
     EXPECT_EQ(damaged.error().code, ErrorCode::verification_failed);
     EXPECT_EQ(damaged.error().message, "part is damaged");
+}
+
+// zlib gets its input in pieces where a stream crosses blocks, and must write
+// the same bytes as from one buffer. When a piece ends less than 262 bytes before
+// a multiple of the window size, as the blocks of two layouts do, the window
+// slides earlier, and a match over the largest distance that starts 262 bytes
+// before the multiple is lost. The data repeats at that distance, with a break in
+// front of each of these places so that a match starts there.
+TEST(DeflateRebuild, InputInPiecesGivesTheSameStreams) {
+    std::vector<std::pair<Setting, Bytes>> streams;
+    std::mt19937 g(20261226);
+    for (int wbits = 9; wbits <= 15; ++wbits) {
+        Bytes data(3u << 15);
+        const std::size_t window = std::size_t{1} << wbits, distance = window - 262;
+        for (std::size_t i = 0; i < data.size(); ++i)
+            data[i] = i < distance                 ? static_cast<std::uint8_t>(g())
+                      : i % window == distance - 1 ? static_cast<std::uint8_t>(~data[i - distance])
+                                                   : data[i - distance];
+        for (int strategy = 0; strategy <= 4; ++strategy)
+            for (const int level : {1, 4, 6, 9})
+                streams.push_back({{level, 1 + static_cast<int>(streams.size()) % 9, wbits, strategy}, data});
+        streams.push_back({{6, 15, 15, 0x10}, data});
+    }
+    const Encoded e = encode(streams);
+    for (const auto& [block, shorter] :
+         {std::pair{1u << 15, 1u}, std::pair{1u << 16, 1u}, std::pair{99991u, 0u}})
+        for (const unsigned threads : {1u, 4u}) {
+            BlockParts parts(e.inflated, block, shorter);
+            TransformContext ctx;
+            ctx.threads = threads;
+            const auto back = tf().inverse_from(parts, e.params, e.file.size(), ctx);
+            ASSERT_TRUE(back) << back.error().message << ", blocks of " << block << ", " << threads
+                              << " threads";
+            EXPECT_TRUE(*back == e.file) << "blocks of " << block << ", " << threads << " threads";
+        }
+}
+
+// However many threads encode, the next block is read only when the views of
+// all but one are gone. Errors and cancelling end the threads.
+TEST(DeflateRebuild, InverseHoldsTwoBlocksAtMost) {
+    std::vector<std::pair<Setting, Bytes>> streams;
+    std::mt19937 g(1);
+    for (std::size_t i = 0; i < 60; ++i) { // some of several blocks, some of a few bytes, one empty
+        Bytes data(i == 7 ? 0 : i % 10 == 3 ? 700000 : 1 + g() % 60000);
+        for (std::size_t k = 0; k < data.size(); ++k)
+            data[k] = static_cast<std::uint8_t>(k % 1000 < 990 ? i : g());
+        streams.push_back({{i % 3 == 0 ? 9 : 1, 8, 15, 0}, std::move(data)});
+    }
+    const Encoded e = encode(streams);
+    for (const unsigned threads : {1u, 2u, 3u, 8u}) {
+        TransformContext ctx;
+        ctx.threads = threads;
+        BlockParts parts(e.inflated, 256u << 10);
+        const auto back = tf().inverse_from(parts, e.params, e.file.size(), ctx);
+        ASSERT_TRUE(back) << back.error().message;
+        EXPECT_TRUE(*back == e.file) << threads << " threads";
+        EXPECT_LE(parts.most, threads == 1 ? 1u : 2u) << threads << " threads";
+
+        BlockParts damaged(e.inflated, 256u << 10);
+        damaged.fail_from = e.inflated.size() / 2;
+        const auto failed = tf().inverse_from(damaged, e.params, e.file.size(), ctx);
+        ASSERT_FALSE(failed);
+        EXPECT_EQ(failed.error().message, "part is damaged") << threads << " threads";
+
+        BlockParts stopped(e.inflated, 256u << 10);
+        std::stop_source stop;
+        stopped.on_load = [&, loads = 0]() mutable {
+            if (++loads == 3)
+                stop.request_stop();
+        };
+        ctx.stop = stop.get_token();
+        const auto cancelled = tf().inverse_from(stopped, e.params, e.file.size(), ctx);
+        ASSERT_FALSE(cancelled);
+        EXPECT_EQ(cancelled.error().code, ErrorCode::cancelled) << threads << " threads";
+    }
 }
 
 // Reference values computed with Python 3.12's zlib 1.3.1 (an independent

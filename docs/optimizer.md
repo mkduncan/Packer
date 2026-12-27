@@ -485,16 +485,20 @@ Three more rules keep the memory of both directions low:
   most the block limit (16 MiB) and need at most four times that much to be
   decoded, which excludes `bsc`. A profile with a single codec, or a format rule
   that names one, is not limited.
-- **Extraction reads one block at a time.** This applies to every file rebuilt
+- **Extraction holds two blocks at most.** This applies to every file rebuilt
   from more than 16 MiB and more than four times its own size. Its blocks are not
   decoded ahead, unless their codec is slow (`bsc`, `ppmd`, `zpaq`, `kanzi`,
-  `bzip2`), and each is released after its last use. These files are extracted
-  after all others, so nothing decoded ahead for another file is in memory
-  beside them.
-- **Files with pictures inside are rebuilt ahead on one thread.** A picture takes
-  ten times its size and more while it is rebuilt. This includes newer Office
-  files and ZIP archives. All other files, single pictures among them, are
-  rebuilt ahead on all threads.
+  `bzip2`), and each is released after its last use. All threads compress the
+  streams again; the next block is decoded when only the last one is still in
+  use (`D-0095`). With one thread, only one block is held. These files are
+  extracted after all others, so nothing decoded ahead for another file is in
+  memory beside them.
+- **Pictures inside files share 24 MiB.** A picture takes ten times its size and
+  more while it is rebuilt. Those inside a document, a newer Office file or a ZIP
+  archive are rebuilt on all threads, as many at a time as fit into 24 MiB with
+  their coefficients; a larger one is rebuilt alone, and so is one repacked with
+  `jpeg-jxl`, which does not tell its size (`D-0095`). Single pictures are not
+  limited.
 
 The guard above measures documents a second time on up to 8 MiB when the first
 sample speaks against splitting them narrowly. This second measurement leaves

@@ -80,6 +80,10 @@ std::optional<std::size_t> param_index(const MethodInfo& info, std::string_view 
     return std::nullopt;
 }
 
+PartRun PartSource::run(std::size_t, std::uint64_t, std::uint64_t limit) {
+    return {limit, false};
+}
+
 Result<Bytes> StreamTransform::inverse_from(PartSource& parts, ByteSpan params, std::uint64_t expected_size,
                                             const TransformContext& ctx) const {
     std::vector<PartView> views;
@@ -98,6 +102,10 @@ Result<Bytes> StreamTransform::inverse_from(PartSource& parts, ByteSpan params, 
         spans.push_back(views.back().bytes);
     }
     return inverse(spans, params, expected_size, ctx);
+}
+
+std::optional<std::uint64_t> StreamTransform::working_memory(std::span<const ByteSpan>) const {
+    return 0;
 }
 
 std::uint64_t BlockMethod::decode_memory(const ParamValues&, std::uint64_t raw_size) const {

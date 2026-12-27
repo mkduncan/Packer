@@ -8,9 +8,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <gtest/gtest.h>
+#include <latch>
 #include <limits>
 #include <thread>
+#include <vector>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -194,6 +197,35 @@ TEST(SystemInfo, DescribesTheHostAndThisProcess) {
     }
     EXPECT_GT(sysinfo::process_cpu_seconds(), before);
 }
+
+#if defined(__GLIBC__)
+// glibc keeps the memory a thread has freed for that thread's next buffers. After
+// the call, large buffers go back to the system.
+TEST(SystemInfo, LargeBuffersAreReturned) {
+    sysinfo::return_large_buffers();
+    const std::uint64_t before = sysinfo::process_resident_bytes();
+    std::latch freed(5), looked(1);
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 4; ++i)
+        threads.emplace_back([&] {
+            std::vector<std::vector<char>> kept; // small ones that lie behind the large ones
+            for (int round = 0; round < 3; ++round) {
+                std::vector<std::vector<char>> buffers;
+                for (int k = 0; k < 32; ++k)
+                    buffers.emplace_back(std::size_t{1} << 20, 'x');
+                kept.emplace_back(2000, 'x');
+            }
+            freed.count_down();
+            looked.wait();
+        });
+    freed.arrive_and_wait();
+    const std::uint64_t after = sysinfo::process_resident_bytes();
+    looked.count_down();
+    for (auto& t : threads)
+        t.join();
+    EXPECT_LT(after, before + (16u << 20)); // the threads had 128 MiB together
+}
+#endif
 
 // The background-priority modes, and the processor features the
 // dispatching libraries choose among.

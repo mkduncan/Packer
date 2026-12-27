@@ -188,15 +188,23 @@ struct PartView {
     Bytes copy{};
 };
 
-// The parts of a derived stream, read range by range.
+// Bytes of a part that one view can cover without a copy.
+struct PartRun {
+    std::uint64_t length = 0;
+    bool loads = false; // reading them brings another block into memory
+};
+
+// The parts of a derived stream, read range by range, by one thread at a time.
 class PartSource {
 public:
     virtual ~PartSource() = default;
     [[nodiscard]] virtual std::size_t count() const = 0;
     [[nodiscard]] virtual std::uint64_t size(std::size_t part) const = 0;
-    // The range must lie within the part. Called from several threads when
-    // TransformContext::threads is above 1.
+    // The range must lie within the part.
     virtual Result<PartView> read(std::size_t part, std::uint64_t offset, std::uint64_t length) = 0;
+    // Of the `limit` bytes from `offset` on, those that read() returns as a
+    // view of what it holds anyway. By default all of them.
+    virtual PartRun run(std::size_t part, std::uint64_t offset, std::uint64_t limit);
 };
 
 class StreamTransform {
@@ -214,6 +222,10 @@ public:
     // are read whole, and no more than their sizes is held.
     virtual Result<Bytes> inverse_from(PartSource& parts, ByteSpan params, std::uint64_t expected_size,
                                        const TransformContext& ctx) const;
+    // What inverse() needs besides the parts and its output, where that can be
+    // many times both, as for the coefficients of a picture. Nothing when the
+    // parts do not say.
+    [[nodiscard]] virtual std::optional<std::uint64_t> working_memory(std::span<const ByteSpan> parts) const;
 };
 
 } // namespace packer

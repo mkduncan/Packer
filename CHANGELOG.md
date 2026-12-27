@@ -17,6 +17,9 @@ the archive format is versioned independently (docs/format/).
   - **In the desktop program:** "Recovery record" in the Create panel, and File > Repair archive...
 - **Archive format 1.2 is 1.1 with this record.** An archive without one is still format 1.1, byte for byte as before. `0.2.5` and `0.4.0` verify and extract archives with a record; they ignore it. CI checks this with the released programs ([format-v1.md](docs/format/format-v1.md), Section 14).
 
+### Changed
+- **Extracting PDF and old Office files is faster and needs less memory than with `0.4.0`** (`D-0095`). On `docs-office` extraction takes 0.41 instead of 0.56 s at Balanced and 0.46 instead of 0.65 s at Maximum, with at most 55 and 78 MiB instead of 81 and 104 (Linux runner, 4 threads, 5 rounds, run `52007824584`). That is still slower than `0.3.0`, which does not repack these files. The aim was twice the speed of `0.4.0`; it is 1.38 and 1.40 times. None of the other eight corpora became more than 3% slower: `mixed` at Balanced was 8% slower in that run, but not in a second one with 25 rounds (0.215 and 0.214 s, run `52038556493`). The pictures inside a document are rebuilt at the same time, the largest documents use all threads, and on Linux `packer extract` gives memory back as soon as it is free. The archives and the extracted files are the same, byte for byte.
+
 ### Fixed
 - **Reading an archive of very many tiny blocks no longer takes time that grows with the square of their number.** For each part of a file the reader searched the rest of the file for another use of the same block, and for each block that left a full cache it could walk all the others. A crafted archive could keep a processor busy that way. Every release up to `0.4.0` has both searches. What is extracted, and which blocks are decoded again, has not changed.
 
