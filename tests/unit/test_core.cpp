@@ -204,7 +204,7 @@ TEST(SystemInfo, DescribesTheHostAndThisProcess) {
 // glibc keeps the memory a thread has freed for that thread's next buffers. After
 // the call, large buffers go back to the system.
 TEST(SystemInfo, LargeBuffersAreReturned) {
-    if (std::string_view(build_info::sanitizer) == "address")
+    if (std::string_view(build_info::sanitizer).starts_with("address"))
         GTEST_SKIP() << "AddressSanitizer brings its own allocator, which keeps freed memory back";
     sysinfo::return_large_buffers();
     const std::uint64_t before = sysinfo::process_resident_bytes();
