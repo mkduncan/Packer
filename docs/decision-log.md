@@ -4737,6 +4737,10 @@ decision gets a new entry that supersedes the old one.
   Balanced took 0.222 instead of 0.205 s in this run, but 0.214 instead of 0.215 s
   in run `52038556493` with 25 rounds. The change was accepted with the one missed
   threshold.
+- **Measured on the release's code** (run `52053663638`, another processor): 0.43
+  instead of 0.55 s and 0.49 instead of 0.64 s, 1.28 and 1.30 times as fast, with
+  peaks of 55 and 77 MiB instead of 81 and 106. Every corpus is in
+  [release-0.5.0-against-0.4.0.md](reports/release-0.5.0-against-0.4.0.md).
 - **Why not faster:** the work takes 0.88 instead of 0.68 s of processor time at
   Balanced and 1.26 instead of 0.98 s at Maximum. Half the time of `0.4.0` would
   need 3.1 and 3.9 busy processors out of four from start to end; the run had 2.2

@@ -18,7 +18,7 @@ on:
         default: ''
         type: string
       corpora:
-        description: 'Space-separated corpora for compare mode (empty = all)'
+        description: 'Space-separated corpora for compare mode (empty = silesia sources mixed docs-office)'
         required: false
         default: 'silesia sources mixed docs-office'
         type: string
