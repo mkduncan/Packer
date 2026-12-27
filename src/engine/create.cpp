@@ -1361,7 +1361,7 @@ Result<ReadOutcome> copy_stream_reencode(ArchiveReader& reader, std::uint64_t ol
     };
     Blake3 h;
     std::uint64_t got_total = 0;
-    PACKER_TRY_STATUS(reader.read_stream(
+    const Status read_st = reader.read_stream(
         old_stream,
         [&](ByteSpan part) -> Status {
             pr.pause_point(stop);
@@ -1380,7 +1380,8 @@ Result<ReadOutcome> copy_stream_reencode(ArchiveReader& reader, std::uint64_t ol
             pr.done_bytes += part.size();
             return {};
         },
-        stop));
+        stop);
+    PACKER_TRY_STATUS(read_st);
     if (!begun)
         begin({});
     std::vector<ChunkRange> ranges;

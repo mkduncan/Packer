@@ -459,10 +459,22 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 return std::unexpected(
                     damaged_archive_error(Error{ErrorCode::corrupt, "the recovery record is damaged"}));
         }
-        const std::uint64_t data_sectors = rec->layout.record_offset / kSectorSize;
-        const std::uint64_t pct = data_sectors ? (rec->layout.parity * 100ull) / data_sectors : 0ull;
-        eff_recovery =
-            static_cast<unsigned>(std::clamp<std::uint64_t>(pct, kMinRecoveryPercent, kMaxRecoveryPercent));
+        unsigned lo = 0, hi = 0;
+        for (unsigned p = kMinRecoveryPercent; p <= kMaxRecoveryPercent; ++p) {
+            if (recovery_parity(rec->layout.record_offset, p) == rec->layout.parity) {
+                if (lo == 0)
+                    lo = p;
+                hi = p;
+            }
+        }
+        if (lo != 0) {
+            eff_recovery = (lo + hi) / 2;
+        } else {
+            const std::uint64_t data_sectors = rec->layout.record_offset / kSectorSize;
+            const std::uint64_t pct = data_sectors ? (rec->layout.parity * 100ull) / data_sectors : 0ull;
+            eff_recovery = static_cast<unsigned>(
+                std::clamp<std::uint64_t>(pct, kMinRecoveryPercent, kMaxRecoveryPercent));
+        }
     }
     if (o.recovery_percent.has_value())
         eff_recovery = *o.recovery_percent;

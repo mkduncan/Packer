@@ -691,7 +691,7 @@ TEST(Update, RecoveryRecordIsInheritedAndCanBeOverridden) {
     TempDir t("update-recovery");
     const stdfs::path src = t / "folder";
     std::mt19937 g(505);
-    write_bytes(src / "noise.bin", random_bytes(120'000, g));
+    write_bytes(src / "noise.bin", random_bytes(450'000, g));
 
     const stdfs::path arc = t / "rec.pkra";
     ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick", {}, 5));

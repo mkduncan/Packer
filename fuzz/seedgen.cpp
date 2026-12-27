@@ -803,8 +803,9 @@ int main(int argc, char** argv) {
     const stdfs::path out = argv[1];
     std::error_code ec;
     // Emptied first, so seeds an earlier version wrote elsewhere do not stay.
-    for (const char* d : {"index", "archive", "profile", "codec", "identify", "identify-signatures",
-                          "transform", "extract", "salvage", "recovery", "repair", "cli", "gui_files"}) {
+    for (const char* d :
+         {"index", "archive", "profile", "codec", "identify", "identify-signatures", "transform", "extract",
+          "salvage", "recovery", "repair", "update", "cli", "gui_files"}) {
         stdfs::remove_all(out / d, ec);
         stdfs::create_directories(out / d, ec);
     }
