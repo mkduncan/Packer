@@ -730,10 +730,14 @@ reach only one of the two groups of control sectors.
 | 8 | u64 | record_offset | |
 | 16 | u32 | parity_sectors | `m`, of all segments |
 | 20 | u32 | segment | `g` |
-| 24 | digest | segment_digest | BLAKE3-256 of the segment's data sectors |
+| 24 | digest | segment_digest | see below |
 | 56 | u8[64] | trailer | the archive's trailer (Section 11) |
 | 120 | u64[496] | payload | |
 | 4088 | u64 | checksum | `xxh3(bytes[0..4088), 0)` |
+
+For `segment_digest` the segment's data sectors are taken in shares of 64, the
+last of which may be smaller. It is the BLAKE3-256 of the BLAKE3-256 digests of
+the shares, one after the other.
 
 The payloads of the control sectors 0 to K - 1, one after the other, are the
 `xxh3(sector, seed)` of the segment's data sectors and then of its parity

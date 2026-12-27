@@ -185,10 +185,12 @@ TEST(Recovery, TheRecordDoesNotDependOnThreadsOrProcessor) {
     const Bytes one = make_archive(t, 900'000, 20, 1);
     EXPECT_EQ(make_archive(t, 900'000, 20, 2), one);
     EXPECT_EQ(make_archive(t, 900'000, 20, 8), one);
-    erasure::testing::use_tables(true);
-    const Bytes tables = make_archive(t, 900'000, 20, 2);
-    erasure::testing::use_tables(false);
-    EXPECT_EQ(tables, one);
+    for (const auto most : {erasure::Products::tables, erasure::Products::narrow}) {
+        erasure::testing::limit_products(most);
+        const Bytes other = make_archive(t, 900'000, 20, 2);
+        erasure::testing::limit_products(erasure::Products::wide);
+        EXPECT_EQ(other, one) << static_cast<int>(most);
+    }
 }
 
 // Whatever sectors are hit, also those of the record itself: as many as there is

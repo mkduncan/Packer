@@ -6,15 +6,18 @@
 #include "transforms/batch_pool.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
-#include <cstring>
 #include <format>
+#include <mutex>
+#include <optional>
 #include <span>
 #include <utility>
 
 namespace packer::archive {
 namespace {
 
+using erasure::Line;
 using erasure::Word;
 using transforms::BatchPool;
 
@@ -26,8 +29,11 @@ constexpr std::size_t kControlFields = 24;
 constexpr std::size_t kControlPayload = kControlFields + sizeof(Digest256) + kTrailerSize;
 constexpr std::size_t kControlWords = 496;
 static_assert(kControlPayload + (kControlWords + 1) * sizeof(Word) == kSectorSize);
-// Sectors read at once, at least.
+// Sectors read before the next progress report, at least.
 constexpr std::size_t kBatchSectors = 512;
+// Sectors that one thread reads and works on at once. The segment digest is
+// made of the digests of as many sectors, so this is part of the format.
+constexpr std::size_t kShareSectors = 64;
 // Segments that sectors which only look like control sectors may make the
 // search lay out before it ends.
 constexpr std::uint64_t kMaxSearchSegments = 1u << 20;
@@ -49,41 +55,74 @@ std::uint64_t seed_of(const TrailerBytes& trailer) noexcept {
     return uuid_seed(uuid);
 }
 
+// Rows of `words` words. The same eight words of all rows lie one after the
+// other, because the code works on each column of words by itself.
+class Grid {
+public:
+    Grid(std::size_t rows, std::size_t words)
+        : rows_(rows), columns_(words / erasure::kLineWords), lines_(rows_ * columns_) {}
+
+    [[nodiscard]] std::size_t rows() const noexcept { return rows_; }
+    [[nodiscard]] std::size_t columns() const noexcept { return columns_; }
+    [[nodiscard]] std::span<Line> column(std::size_t c) noexcept {
+        return std::span(lines_).subspan(c * rows_, rows_);
+    }
+    // Stores rows that lie one after the other in `words`, from row `first` on.
+    void put(std::size_t first, std::span<const Word> words) noexcept {
+        const std::size_t count = words.size() / (columns_ * erasure::kLineWords);
+        for (std::size_t c = 0; c < columns_; ++c)
+            for (std::size_t r = 0; r < count; ++r)
+                std::copy_n(words.data() + (r * columns_ + c) * erasure::kLineWords, erasure::kLineWords,
+                            lines_[c * rows_ + first + r].w.data());
+    }
+    void get(std::size_t first, std::span<Word> words) const noexcept {
+        const std::size_t count = words.size() / (columns_ * erasure::kLineWords);
+        for (std::size_t c = 0; c < columns_; ++c)
+            for (std::size_t r = 0; r < count; ++r)
+                std::copy_n(lines_[c * rows_ + first + r].w.data(), erasure::kLineWords,
+                            words.data() + (r * columns_ + c) * erasure::kLineWords);
+    }
+    void clear(std::size_t first, std::size_t count) noexcept {
+        for (std::size_t c = 0; c < columns_; ++c)
+            std::ranges::fill(column(c).subspan(first, count), Line{});
+    }
+
+private:
+    std::size_t rows_, columns_;
+    std::vector<Line> lines_;
+};
+
 // The code over rows of `words` words: `parity` rows for the rows of data that
 // are handed over in groups of rows(). It holds rows() rows.
 class Coder {
 public:
     Coder(std::uint64_t parity, std::size_t words, BatchPool& pool)
-        : log_(static_cast<unsigned>(std::bit_width(parity - 1))), words_(words), parity_(parity),
-          sum_((std::size_t{1} << log_) * words), pool_(pool) {}
+        : log_(static_cast<unsigned>(std::bit_width(parity - 1))), parity_(parity),
+          sum_(std::size_t{1} << log_, words), pool_(pool) {}
 
-    [[nodiscard]] std::size_t rows() const noexcept { return std::size_t{1} << log_; }
-    [[nodiscard]] std::span<Word> row(std::size_t r) noexcept {
-        return std::span(sum_).subspan(r * words_, words_);
-    }
+    [[nodiscard]] std::size_t rows() const noexcept { return sum_.rows(); }
+    // After finish(): the parity rows.
+    [[nodiscard]] const Grid& parity() const noexcept { return sum_; }
 
-    // Adds `groups` groups that lie in `data` one after the other; overwrites them.
-    void add(std::span<Word> data, std::uint64_t first_group, std::size_t groups) {
-        columns([&](std::size_t from, std::size_t n) {
+    // Adds the first `groups` groups of rows in `data`; overwrites them.
+    void add(Grid& data, std::uint64_t first_group, std::size_t groups) {
+        pool_.run(sum_.columns(), [&](std::size_t c) {
             for (std::size_t g = 0; g < groups; ++g) {
-                Word* const group = data.data() + g * rows() * words_ + from;
-                erasure::to_coefficients({group, words_, n, log_}, (first_group + g + 1) << log_);
-                for (std::size_t r = 0; r < rows(); ++r)
-                    erasure::add({sum_.data() + r * words_ + from, n}, {group + r * words_, n});
+                const auto group = data.column(c).subspan(g * rows(), rows());
+                erasure::to_coefficients(group, (first_group + g + 1) << log_);
+                erasure::add(sum_.column(c), group);
             }
         });
     }
 
     // Turns the sum of all groups into the parity rows.
     void finish() {
-        columns([&](std::size_t from, std::size_t n) {
-            erasure::to_values({sum_.data() + from, words_, n, log_}, 0);
-        });
+        pool_.run(sum_.columns(), [&](std::size_t c) { erasure::to_values(sum_.column(c), 0); });
     }
 
     // After finish() on data whose lost rows were zero: takes the stored parity
-    // (rows() rows, the lost ones zero) and what is lost, in ascending order.
-    void prepare(std::span<const Word> stored, std::span<const std::uint64_t> lost_parity,
+    // (the first rows() rows, the lost ones zero) and what is lost, in ascending order.
+    void prepare(Grid& stored, std::span<const std::uint64_t> lost_parity,
                  std::span<const std::uint64_t> lost_data) {
         std::vector<std::uint64_t> lost(lost_parity.begin(), lost_parity.end());
         for (std::uint64_t p = parity_; p < rows(); ++p)
@@ -92,33 +131,36 @@ public:
             lost.push_back(rows() + d);
         lost_ = {lost_data.begin(), lost_data.end()};
         factors_ = erasure::erasure_factors(log_, lost);
-        columns([&](std::size_t from, std::size_t n) {
-            for (std::size_t r = 0; r < rows(); ++r) {
-                const std::span<Word> part(sum_.data() + r * words_ + from, n);
-                erasure::add(part, stored.subspan(r * words_ + from, n));
-                erasure::scale(part, factors_.parity[r]);
-            }
-            erasure::to_coefficients({sum_.data() + from, words_, n, log_}, 0);
+        pool_.run(sum_.columns(), [&](std::size_t c) {
+            const auto column = sum_.column(c);
+            erasure::add(column, stored.column(c).first(rows()));
+            for (std::size_t r = 0; r < rows(); ++r)
+                erasure::scale(column[r], factors_.parity[r]);
+            erasure::to_coefficients(column, 0);
         });
     }
 
-    // Calls take(row of data, its words) for each lost row; `work` has rows() rows.
+    // Calls take(row of data, its words) for each lost row; overwrites the first
+    // rows() rows of `work`.
     template <typename Take>
-    Status rebuild(std::span<Word> work, Take&& take) {
+    Status rebuild(Grid& work, Take&& take) {
+        std::vector<Word> row(sum_.columns() * erasure::kLineWords);
         for (std::size_t k = 0; k < lost_.size();) {
             const std::uint64_t group = lost_[k] >> log_;
             std::size_t end = k;
             while (end < lost_.size() && lost_[end] >> log_ == group)
                 ++end;
-            columns([&](std::size_t from, std::size_t n) {
-                for (std::size_t r = 0; r < rows(); ++r)
-                    std::copy_n(sum_.data() + r * words_ + from, n, work.data() + r * words_ + from);
-                erasure::to_values({work.data() + from, words_, n, log_}, (group + 1) << log_);
+            pool_.run(sum_.columns(), [&](std::size_t c) {
+                const auto column = work.column(c).first(rows());
+                std::ranges::copy(sum_.column(c), column.begin());
+                erasure::to_values(column, (group + 1) << log_);
                 for (std::size_t i = k; i < end; ++i)
-                    erasure::scale({work.data() + in_group(lost_[i]) * words_ + from, n}, factors_.data[i]);
+                    erasure::scale(column[in_group(lost_[i])], factors_.data[i]);
             });
-            for (; k < end; ++k)
-                PACKER_TRY_STATUS(take(lost_[k], work.subspan(in_group(lost_[k]) * words_, words_)));
+            for (; k < end; ++k) {
+                work.get(in_group(lost_[k]), row);
+                PACKER_TRY_STATUS(take(lost_[k], std::span<const Word>(row)));
+            }
         }
         return {};
     }
@@ -127,18 +169,10 @@ private:
     [[nodiscard]] std::size_t in_group(std::uint64_t row) const noexcept {
         return static_cast<std::size_t>(row & (rows() - 1));
     }
-    // Runs fn(first column, columns) over all columns, in cache lines of 8 words.
-    template <typename Fn>
-    void columns(Fn&& fn) {
-        constexpr std::size_t kColumns = 64;
-        pool_.run(static_cast<std::size_t>(div_up(words_, kColumns)),
-                  [&](std::size_t t) { fn(t * kColumns, std::min(kColumns, words_ - t * kColumns)); });
-    }
 
     unsigned log_;
-    std::size_t words_;
     std::uint64_t parity_;
-    std::vector<Word> sum_;
+    Grid sum_;
     BatchPool& pool_;
     std::vector<std::uint64_t> lost_;
     erasure::ErasureFactors factors_;
@@ -149,18 +183,39 @@ std::size_t batch_sectors(const Coder& coder) noexcept {
     return std::max(coder.rows(), kBatchSectors);
 }
 
-void checksum_sectors(std::span<const Word> sectors, std::span<Word> checksums, std::uint64_t seed,
-                      BatchPool& pool, Blake3* digest) {
-    constexpr std::size_t kShare = 64;
-    const std::size_t shares = static_cast<std::size_t>(div_up(checksums.size(), kShare));
-    pool.run(shares + (digest ? 1 : 0), [&](std::size_t t) {
-        if (digest && t-- == 0) {
-            digest->update(bytes_of(sectors));
-            return;
+// Calls fn(first, sectors) on the threads of the pool for each share of `count`
+// sectors: the number of its first one, and room for the words of them all.
+template <typename Fn>
+Status in_shares(std::size_t count, unsigned threads, BatchPool& pool, Fn&& fn) {
+    const auto shares = static_cast<std::size_t>(div_up(count, kShareSectors));
+    std::atomic<std::size_t> next{0};
+    std::mutex mu;
+    Status result;
+    pool.run(std::min<std::size_t>(shares, threads), [&](std::size_t) {
+        std::vector<Word> room(kShareSectors * kSectorWords);
+        for (std::size_t i = next++; i < shares; i = next++) {
+            const std::size_t first = i * kShareSectors, n = std::min(kShareSectors, count - first);
+            if (const Status st = fn(first, std::span(room).first(n * kSectorWords)); !st) {
+                const std::lock_guard lock(mu);
+                result = st;
+                next = shares;
+            }
         }
-        for (std::size_t i = t * kShare; i < std::min(checksums.size(), (t + 1) * kShare); ++i)
-            checksums[i] = xxh3_64(bytes_of(sectors.subspan(i * kSectorWords, kSectorWords)), seed);
     });
+    return result;
+}
+
+void checksum_sectors(std::span<const Word> sectors, std::span<Word> checksums, std::uint64_t seed) noexcept {
+    for (std::size_t i = 0; i < checksums.size(); ++i)
+        checksums[i] = xxh3_64(bytes_of(sectors.subspan(i * kSectorWords, kSectorWords)), seed);
+}
+
+// Clears the sectors of `sectors`, the first of which has the number `first`, that are lost.
+void clear_lost(std::span<Word> sectors, std::uint64_t first, const std::vector<std::uint64_t>& lost) {
+    const std::uint64_t end = first + sectors.size() / kSectorWords;
+    for (auto l = std::ranges::lower_bound(lost, first); l != lost.end() && *l < end; ++l)
+        std::ranges::fill(sectors.subspan(static_cast<std::size_t>(*l - first) * kSectorWords, kSectorWords),
+                          Word{0});
 }
 
 struct Control {
@@ -274,50 +329,64 @@ Status write_recovery_record(const fs::InputFile& in, const RecoveryLayout& layo
         c.segment = static_cast<std::uint32_t>(g);
         c.trailer = trailer;
         {
-            Blake3 digest;
-            const std::size_t batch = batch_sectors(coder);
-            std::vector<Word> sectors(batch * kSectorWords);
-            for (std::uint64_t at = 0; at < s.data; at += batch) {
-                const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(batch, s.data - at));
-                const auto filled = std::span(sectors).first(n * kSectorWords);
-                PACKER_TRY_STATUS(in.read_exact_at((s.first + at) * kSectorSize, bytes_of(filled)));
-                checksum_sectors(filled, std::span(checksums).subspan(static_cast<std::size_t>(at), n), seed,
-                                 pool, &digest);
-                const std::size_t groups = static_cast<std::size_t>(div_up(n, coder.rows()));
-                std::ranges::fill(
-                    std::span(sectors).first(groups * coder.rows() * kSectorWords).subspan(filled.size()),
-                    Word{0});
-                coder.add(sectors, at / coder.rows(), groups);
-                PACKER_TRY_STATUS(step(filled.size_bytes()));
+            std::vector<Digest256> shares(static_cast<std::size_t>(div_up(s.data, kShareSectors)));
+            Grid batch(batch_sectors(coder), kSectorWords);
+            for (std::uint64_t at = 0; at < s.data; at += batch.rows()) {
+                const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(batch.rows(), s.data - at));
+                PACKER_TRY_STATUS(
+                    in_shares(n, threads, pool, [&](std::size_t first, std::span<Word> sectors) {
+                        const auto number = static_cast<std::size_t>(at) + first;
+                        PACKER_TRY_STATUS(
+                            in.read_exact_at((s.first + number) * kSectorSize, bytes_of(sectors)));
+                        checksum_sectors(sectors,
+                                         std::span(checksums).subspan(number, sectors.size() / kSectorWords),
+                                         seed);
+                        shares[number / kShareSectors] = Blake3::hash(bytes_of(sectors));
+                        batch.put(first, sectors);
+                        return Status{};
+                    }));
+                const auto groups = static_cast<std::size_t>(div_up(n, coder.rows()));
+                batch.clear(n, groups * coder.rows() - n);
+                coder.add(batch, at / coder.rows(), groups);
+                PACKER_TRY_STATUS(step(n * kSectorSize));
             }
+            Blake3 digest;
+            for (const Digest256& share : shares)
+                digest.update(share);
             c.digest = digest.finalize();
         }
         if (digests)
             digests->push_back(c.digest);
         coder.finish();
-        const auto parity =
-            std::span<const Word>(coder.row(0).data(), static_cast<std::size_t>(s.parity) * kSectorWords);
-        checksum_sectors(parity,
-                         std::span(checksums).subspan(static_cast<std::size_t>(s.data),
-                                                      static_cast<std::size_t>(s.parity)),
-                         seed, pool, nullptr);
+        std::vector<Word> parity(static_cast<std::size_t>(s.parity) * kSectorWords);
+        pool.run(static_cast<std::size_t>(div_up(s.parity, kShareSectors)), [&](std::size_t i) {
+            const std::size_t first = i * kShareSectors;
+            const std::size_t n = std::min(kShareSectors, static_cast<std::size_t>(s.parity) - first);
+            const auto sectors = std::span(parity).subspan(first * kSectorWords, n * kSectorWords);
+            coder.parity().get(first, sectors);
+            checksum_sectors(sectors,
+                             std::span(checksums).subspan(static_cast<std::size_t>(s.data) + first, n), seed);
+        });
 
         Coder controls(s.control_parity, kControlWords, pool);
         {
             const auto groups = static_cast<std::size_t>(div_up(s.control, controls.rows()));
-            std::vector<Word> copy = checksums;
-            copy.resize(groups * controls.rows() * kControlWords);
+            Grid copy(groups * controls.rows(), kControlWords);
+            copy.put(0, checksums);
             controls.add(copy, 0, groups);
             controls.finish();
         }
+        std::vector<Word> payload(kControlWords);
         for (std::uint64_t i = 0; i < s.controls(); ++i) {
             if (i == s.controls_before())
-                PACKER_TRY_STATUS(write(bytes_of(parity)));
+                PACKER_TRY_STATUS(write(bytes_of(std::span<const Word>(parity))));
             c.index = static_cast<std::uint32_t>(i);
-            const auto r = static_cast<std::size_t>(i < s.control ? i : i - s.control);
-            PACKER_TRY_STATUS(write(encode_control(
-                c, i < s.control ? std::span<const Word>(checksums).subspan(r * kControlWords, kControlWords)
-                                 : std::span<const Word>(controls.row(r)))));
+            if (i < s.control)
+                std::copy_n(checksums.begin() + static_cast<std::ptrdiff_t>(i * kControlWords), kControlWords,
+                            payload.begin());
+            else
+                controls.parity().get(static_cast<std::size_t>(i - s.control), payload);
+            PACKER_TRY_STATUS(write(encode_control(c, payload)));
         }
     }
     return {};
@@ -400,13 +469,12 @@ Result<SegmentState> examine_segment(const fs::InputFile& in, const RecoveryReco
     if (!lost_control.empty()) {
         Coder coder(s.control_parity, kControlWords, pool);
         const auto groups = static_cast<std::size_t>(div_up(s.control, coder.rows()));
-        std::vector<Word> work(groups * coder.rows() * kControlWords);
-        std::copy_n(controls.begin(), table, work.begin());
+        Grid work(groups * coder.rows(), kControlWords);
+        work.put(0, std::span<const Word>(controls).first(table));
         coder.add(work, 0, groups);
         coder.finish();
-        std::ranges::fill(work, Word{0});
-        work.resize(coder.rows() * kControlWords);
-        std::copy(controls.begin() + static_cast<std::ptrdiff_t>(table), controls.end(), work.begin());
+        work.clear(0, coder.rows());
+        work.put(0, std::span<const Word>(controls).subspan(table));
         coder.prepare(work, lost_control_parity, lost_control);
         PACKER_TRY_STATUS(coder.rebuild(work, [&](std::uint64_t r, std::span<const Word> words) -> Status {
             std::ranges::copy(words, controls.begin() + static_cast<std::ptrdiff_t>(r * kControlWords));
@@ -416,18 +484,21 @@ Result<SegmentState> examine_segment(const fs::InputFile& in, const RecoveryReco
     state.readable = true;
 
     const std::uint64_t seed = seed_of(record.trailer);
-    std::vector<Word> sectors(kBatchSectors * kSectorWords), found(kBatchSectors);
+    std::vector<Word> found(kBatchSectors);
     const auto compare = [&](std::uint64_t offset, std::uint64_t count, std::uint64_t first_checksum,
                              std::vector<std::uint64_t>& lost) -> Status {
         for (std::uint64_t at = 0; at < count; at += kBatchSectors) {
             const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(kBatchSectors, count - at));
-            const auto read = std::span(sectors).first(n * kSectorWords);
-            read_what_is_there(in, offset + at * kSectorSize, read);
-            checksum_sectors(read, std::span(found).first(n), seed, pool, nullptr);
+            PACKER_TRY_STATUS(in_shares(n, threads, pool, [&](std::size_t first, std::span<Word> sectors) {
+                read_what_is_there(in, offset + (at + first) * kSectorSize, sectors);
+                checksum_sectors(sectors, std::span(found).subspan(first, sectors.size() / kSectorWords),
+                                 seed);
+                return Status{};
+            }));
             for (std::size_t i = 0; i < n; ++i)
                 if (found[i] != controls[static_cast<std::size_t>(first_checksum + at) + i])
                     lost.push_back(at + i);
-            PACKER_TRY_STATUS(step(read.size_bytes()));
+            PACKER_TRY_STATUS(step(n * kSectorSize));
         }
         return {};
     };
@@ -444,37 +515,37 @@ Status restore_segment(const fs::InputFile& in, const RecoverySegment& s, const 
     BatchPool pool(threads);
     const bool rebuild = !state.lost_data.empty();
     Coder coder(rebuild ? s.parity : 1, kSectorWords, pool);
-    const std::size_t batch = batch_sectors(coder);
-    std::vector<Word> sectors(batch * kSectorWords);
-    auto lost = state.lost_data.begin();
-    for (std::uint64_t at = 0; at < s.data; at += batch) {
-        const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(batch, s.data - at));
-        const auto filled = std::span(sectors).first(n * kSectorWords);
-        read_what_is_there(in, (s.first + at) * kSectorSize, filled);
-        for (; lost != state.lost_data.end() && *lost < at + n; ++lost)
-            std::ranges::fill(
-                filled.subspan(static_cast<std::size_t>(*lost - at) * kSectorWords, kSectorWords), Word{0});
-        PACKER_TRY_STATUS(out.write_at((s.first + at) * kSectorSize, bytes_of(filled)));
+    Grid batch(batch_sectors(coder), kSectorWords);
+    for (std::uint64_t at = 0; at < s.data; at += batch.rows()) {
+        const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(batch.rows(), s.data - at));
+        PACKER_TRY_STATUS(in_shares(n, threads, pool, [&](std::size_t first, std::span<Word> sectors) {
+            const std::uint64_t offset = (s.first + at + first) * kSectorSize;
+            read_what_is_there(in, offset, sectors);
+            clear_lost(sectors, at + first, state.lost_data);
+            if (rebuild)
+                batch.put(first, sectors);
+            return out.write_at(offset, bytes_of(sectors));
+        }));
         if (rebuild) {
             const auto groups = static_cast<std::size_t>(div_up(n, coder.rows()));
-            std::ranges::fill(
-                std::span(sectors).first(groups * coder.rows() * kSectorWords).subspan(filled.size()),
-                Word{0});
-            coder.add(sectors, at / coder.rows(), groups);
+            batch.clear(n, groups * coder.rows() - n);
+            coder.add(batch, at / coder.rows(), groups);
         }
-        PACKER_TRY_STATUS(step(filled.size_bytes()));
+        PACKER_TRY_STATUS(step(n * kSectorSize));
     }
     if (!rebuild)
         return {};
     coder.finish();
-    const auto stored = std::span(sectors).first(coder.rows() * kSectorWords);
-    std::ranges::fill(stored, Word{0});
-    read_what_is_there(in, s.parity_offset(),
-                       stored.first(static_cast<std::size_t>(s.parity) * kSectorWords));
-    for (const std::uint64_t p : state.lost_parity)
-        std::ranges::fill(stored.subspan(static_cast<std::size_t>(p) * kSectorWords, kSectorWords), Word{0});
-    coder.prepare(stored, state.lost_parity, state.lost_data);
-    return coder.rebuild(stored, [&](std::uint64_t r, std::span<const Word> words) -> Status {
+    batch.clear(0, coder.rows());
+    PACKER_TRY_STATUS(in_shares(static_cast<std::size_t>(s.parity), threads, pool,
+                                [&](std::size_t first, std::span<Word> sectors) {
+                                    read_what_is_there(in, s.parity_offset() + first * kSectorSize, sectors);
+                                    clear_lost(sectors, first, state.lost_parity);
+                                    batch.put(first, sectors);
+                                    return Status{};
+                                }));
+    coder.prepare(batch, state.lost_parity, state.lost_data);
+    return coder.rebuild(batch, [&](std::uint64_t r, std::span<const Word> words) -> Status {
         PACKER_TRY_STATUS(out.write_at((s.first + r) * kSectorSize, bytes_of(words)));
         return step(0);
     });

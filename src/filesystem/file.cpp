@@ -500,12 +500,11 @@ Status OutputFile::sync() {
     return {};
 }
 
-Status OutputFile::flush_written(std::uint64_t from, std::uint64_t to) {
+Status OutputFile::flush_written(std::uint64_t from, std::uint64_t to, bool keep_cached) {
     if (handle_ == kInvalidHandle || to <= from)
         return {};
 #if defined(PACKER_OS_WINDOWS)
-    (void)from;
-    (void)to;
+    (void)keep_cached;
     if (!FlushFileBuffers(handle_))
         return os::last_error("flush failed", temp_);
 #elif defined(__linux__)
@@ -513,11 +512,12 @@ Status OutputFile::flush_written(std::uint64_t from, std::uint64_t to) {
     if (::fdatasync(fd) != 0)
         return os::last_error("fdatasync failed", temp_);
 #if defined(POSIX_FADV_DONTNEED)
-    (void)::posix_fadvise(fd, static_cast<off_t>(from), static_cast<off_t>(to - from), POSIX_FADV_DONTNEED);
+    if (!keep_cached)
+        (void)::posix_fadvise(fd, static_cast<off_t>(from), static_cast<off_t>(to - from),
+                              POSIX_FADV_DONTNEED);
 #endif
 #else
-    (void)from;
-    (void)to;
+    (void)keep_cached;
     if (::fsync(handle_) != 0)
         return os::last_error("fsync failed", temp_);
 #endif

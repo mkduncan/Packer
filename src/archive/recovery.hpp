@@ -62,7 +62,7 @@ std::uint64_t recovery_parity(std::uint64_t record_offset, unsigned percent) noe
 using RecoveryStep = std::function<Status(std::uint64_t bytes)>;
 
 // Computes the record from the bytes before `layout.record_offset` and hands it
-// to `write` in order. Appends the BLAKE3-256 of each segment's data to `digests`.
+// to `write` in order. Appends the digest of each segment to `digests`.
 Status write_recovery_record(const fs::InputFile& in, const RecoveryLayout& layout,
                              const TrailerBytes& trailer, unsigned threads,
                              const std::function<Status(ByteSpan)>& write, const RecoveryStep& step,
