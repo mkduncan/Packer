@@ -5,15 +5,17 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-27
+
+### Changed behaviour
+- **`packer verify` exits with `1` when an archive is whole but its recovery record is damaged.** Its JSON report has the new key `recovery_warning`, the report of `create` has `recovery_bytes`, and that of `inspect` has `recovery_record` when there is one. `packer capabilities` names `1.2` as the archive format.
+
 ### Added
 - **An archive can carry a recovery record, and `packer repair` restores a damaged archive from it.** `packer create photos.pkra D:\Photos --recovery 3%` adds parity. Later, `packer repair photos.pkra` writes the archive as it was created, byte for byte, to `photos.repaired.pkra`, as long as no more than 3% of its sectors (4096 bytes each) are damaged. It does not matter where the damage lies, or whether it hits the record itself. The damaged file is only read, and an encrypted archive needs no password.
   - **What it costs:** the percentage you choose (1 to 50) and about 0.6% more for checksums, at least 16 KiB.
   - **What it does not repair:** damage to more sectors than that: `repair` then says so, writes nothing, and exits with `4`. Bytes that were inserted or cut out in the middle: `packer salvage` rescues files from such an archive. Above about 2 GiB (at 3%) an archive is divided into parts, and each part has its own 3%.
   - **In the desktop program:** "Recovery record" in the Create panel, and File > Repair archive...
 - **Archive format 1.2 is 1.1 with this record.** An archive without one is still format 1.1, byte for byte as before. `0.2.5` and `0.4.0` verify and extract archives with a record; they ignore it. CI checks this with the released programs ([format-v1.md](docs/format/format-v1.md), Section 14).
-
-### Changed behaviour
-- **`packer verify` exits with `1` when an archive is whole but its recovery record is damaged.** Its JSON report has the new key `recovery_warning`, the report of `create` has `recovery_bytes`, and that of `inspect` has `recovery_record` when there is one. `packer capabilities` names `1.2` as the archive format.
 
 ### Fixed
 - **Reading an archive of very many tiny blocks no longer takes time that grows with the square of their number.** For each part of a file the reader searched the rest of the file for another use of the same block, and for each block that left a full cache it could walk all the others. A crafted archive could keep a processor busy that way. Every release up to `0.4.0` has both searches. What is extracted, and which blocks are decoded again, has not changed.
