@@ -777,6 +777,7 @@ TEST(Update, SmallBlocksFromEarlierUpdatesAreJoined) {
         ASSERT_TRUE(ur) << ur.error().message;
         EXPECT_FALSE(ur->rebuilt_fresh);
         EXPECT_GE(ur->blocks_copied, initial_blocks); // main text + untouched binary blocks stay copied
+        EXPECT_LE(ur->dead_bytes_kept * 100u, ur->raw_bytes_kept * 3u);
         if (step == 0) {
             EXPECT_EQ(ur->blocks_joined, 0u); // unrelated small binary block not touched
         } else {

@@ -1293,85 +1293,89 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         return {total_b, encode_b};
     };
 
-    for (;;) {
-        std::uint64_t kept_raw = 0;
-        std::uint64_t kept_dead_raw = 0;
-        std::uint64_t kept_packed = 0;
-        std::uint64_t kept_dead_packed = 0;
-        std::vector<std::size_t> dead_candidates;
-        for (std::size_t b = 0; b < old_blocks; ++b) {
-            if (!block_used[b])
-                continue;
-            const std::uint64_t raw = old_idx.blocks[b].raw_size;
-            const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
-            kept_raw += raw;
-            kept_dead_raw += dead;
-            kept_packed += old_idx.blocks[b].stored_size;
-            kept_dead_packed += est_block_dead_packed(b);
-            if (dead > 0 && raw > 0)
-                dead_candidates.push_back(b);
-        }
-        const bool raw_over = exceeds_pct(kept_dead_raw, kept_raw, kWholeArchiveDeadPct);
-        const bool packed_over = exceeds_pct(kept_dead_packed, kept_packed, kWholeArchiveDeadPct);
-        if ((!raw_over && !packed_over) || dead_candidates.empty())
-            break;
-
-        const auto [total_plan_b, cur_enc_b] = plan_byte_totals();
-        if (total_plan_b > 0 && cur_enc_b * 2 > total_plan_b)
-            break; // Pass 4 will rebuild fresh; skip further partial drops
-
-        const bool by_packed = packed_over && !raw_over;
-        auto block_score = [&](std::size_t b) noexcept -> std::pair<double, std::uint64_t> {
-            const std::uint64_t raw = old_idx.blocks[b].raw_size;
-            const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
-            const std::uint64_t metric = by_packed ? est_block_dead_packed(b) : dead;
-            const double denom = by_packed
-                                     ? static_cast<double>(std::max<std::uint64_t>(block_live_bytes[b], 1))
-                                     : static_cast<double>(raw);
-            return {static_cast<double>(metric) / denom, metric};
-        };
-        std::sort(dead_candidates.begin(), dead_candidates.end(), [&](std::size_t a, std::size_t c) {
-            const auto sa = block_score(a);
-            const auto sc = block_score(c);
-            if (sa.first != sc.first)
-                return sa.first > sc.first;
-            if (sa.second != sc.second)
-                return sa.second > sc.second;
-            return a > c;
-        });
-
-        std::uint64_t rem_raw = kept_raw;
-        std::uint64_t rem_dead_raw = kept_dead_raw;
-        std::uint64_t rem_packed = kept_packed;
-        std::uint64_t rem_dead_packed = kept_dead_packed;
-        std::uint64_t extra_enc = 0;
-        std::size_t dropped_now = 0;
-        for (const std::size_t b : dead_candidates) {
-            const std::uint64_t raw = old_idx.blocks[b].raw_size;
-            const std::uint64_t live = block_live_bytes[b];
-            const std::uint64_t dead = raw > live ? raw - live : 0;
-            const std::uint64_t packed = old_idx.blocks[b].stored_size;
-            const std::uint64_t est_dp = est_block_dead_packed(b);
-            if (by_packed && est_dp == 0)
-                continue;
-            drop_block[b] = true;
-            ++dropped_now;
-            rem_raw -= raw;
-            rem_dead_raw -= dead;
-            rem_packed -= packed;
-            rem_dead_packed -= est_dp;
-            extra_enc += live;
-            if (!exceeds_pct(rem_dead_raw, rem_raw, kWholeArchiveDeadPct) &&
-                !exceeds_pct(rem_dead_packed, rem_packed, kWholeArchiveDeadPct))
+    auto enforce_whole_archive_dead_limit = [&]() {
+        for (;;) {
+            std::uint64_t kept_raw = 0;
+            std::uint64_t kept_dead_raw = 0;
+            std::uint64_t kept_packed = 0;
+            std::uint64_t kept_dead_packed = 0;
+            std::vector<std::size_t> dead_candidates;
+            for (std::size_t b = 0; b < old_blocks; ++b) {
+                if (!block_used[b])
+                    continue;
+                const std::uint64_t raw = old_idx.blocks[b].raw_size;
+                const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
+                kept_raw += raw;
+                kept_dead_raw += dead;
+                kept_packed += old_idx.blocks[b].stored_size;
+                kept_dead_packed += est_block_dead_packed(b);
+                if (dead > 0 && raw > 0)
+                    dead_candidates.push_back(b);
+            }
+            const bool raw_over = exceeds_pct(kept_dead_raw, kept_raw, kWholeArchiveDeadPct);
+            const bool packed_over = exceeds_pct(kept_dead_packed, kept_packed, kWholeArchiveDeadPct);
+            if ((!raw_over && !packed_over) || dead_candidates.empty())
                 break;
-            if (total_plan_b > 0 && (cur_enc_b + extra_enc) * 2 > total_plan_b)
+
+            const auto [total_plan_b, cur_enc_b] = plan_byte_totals();
+            if (total_plan_b > 0 && cur_enc_b * 2 > total_plan_b)
+                break; // Pass 4 will rebuild fresh; skip further partial drops
+
+            const bool by_packed = packed_over && !raw_over;
+            auto block_score = [&](std::size_t b) noexcept -> std::pair<double, std::uint64_t> {
+                const std::uint64_t raw = old_idx.blocks[b].raw_size;
+                const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
+                const std::uint64_t metric = by_packed ? est_block_dead_packed(b) : dead;
+                const double denom =
+                    by_packed ? static_cast<double>(std::max<std::uint64_t>(block_live_bytes[b], 1))
+                              : static_cast<double>(raw);
+                return {static_cast<double>(metric) / denom, metric};
+            };
+            std::sort(dead_candidates.begin(), dead_candidates.end(), [&](std::size_t a, std::size_t c) {
+                const auto sa = block_score(a);
+                const auto sc = block_score(c);
+                if (sa.first != sc.first)
+                    return sa.first > sc.first;
+                if (sa.second != sc.second)
+                    return sa.second > sc.second;
+                return a > c;
+            });
+
+            std::uint64_t rem_raw = kept_raw;
+            std::uint64_t rem_dead_raw = kept_dead_raw;
+            std::uint64_t rem_packed = kept_packed;
+            std::uint64_t rem_dead_packed = kept_dead_packed;
+            std::uint64_t extra_enc = 0;
+            std::size_t dropped_now = 0;
+            for (const std::size_t b : dead_candidates) {
+                const std::uint64_t raw = old_idx.blocks[b].raw_size;
+                const std::uint64_t live = block_live_bytes[b];
+                const std::uint64_t dead = raw > live ? raw - live : 0;
+                const std::uint64_t packed = old_idx.blocks[b].stored_size;
+                const std::uint64_t est_dp = est_block_dead_packed(b);
+                if (by_packed && est_dp == 0)
+                    continue;
+                drop_block[b] = true;
+                ++dropped_now;
+                rem_raw -= raw;
+                rem_dead_raw -= dead;
+                rem_packed -= packed;
+                rem_dead_packed -= est_dp;
+                extra_enc += live;
+                if (!exceeds_pct(rem_dead_raw, rem_raw, kWholeArchiveDeadPct) &&
+                    !exceeds_pct(rem_dead_packed, rem_packed, kWholeArchiveDeadPct))
+                    break;
+                if (total_plan_b > 0 && (cur_enc_b + extra_enc) * 2 > total_plan_b)
+                    break;
+            }
+            if (dropped_now == 0)
                 break;
+            propagate_drops();
+            drop_over_quarter_dead();
         }
-        if (dropped_now == 0)
-            break;
-        propagate_drops();
-        drop_over_quarter_dead();
-    }
+    };
+
+    enforce_whole_archive_dead_limit();
 
     // Pass 3: join small kept blocks left by earlier updates within the same solid lane.
     if (o.profile.solid.enabled && old_blocks > 0) {
@@ -1525,6 +1529,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                     rep.blocks_joined = to_join.size();
                     propagate_drops();
                     drop_over_quarter_dead();
+                    enforce_whole_archive_dead_limit();
                 }
             }
         }
