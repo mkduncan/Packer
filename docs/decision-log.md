@@ -4838,11 +4838,18 @@ decision gets a new entry that supersedes the old one.
      archive UUID, fresh Argon2id salt, and fresh data key, keeping the original
      Argon2id `opslimit`/`memlimit`; copied blocks are opened and re-sealed
      under the new data key so no XChaCha20-Poly1305 nonce repeats.
-  4. **Dead-byte and rebuild thresholds:** Blocks with more than 25% dead raw
-     bytes (computing union of live chunk intervals plus live dependent-block
-     references to fixed point) are dropped and their surviving files are
-     re-encoded; if more than 50% of total content bytes must be encoded, the
-     entire archive is rebuilt fresh.
+  4. **Dead-byte limits, small-block joining, and rebuild thresholds:** Blocks
+     with more than 25% dead raw bytes (computing union of live chunk intervals
+     plus live dependent-block references to fixed point) are dropped and their
+     surviving files are re-encoded. A whole-archive pass then batches drops of
+     the deadest remaining blocks until kept dead bytes are at most 3% (both
+     raw and estimated packed bytes) or the >50% fresh-rebuild threshold is
+     reached. For solid profiles, small non-store, non-derived kept blocks left
+     by earlier updates (below `min(solid_block / 8, total_raw / 8, 4 MiB)` and
+     not depended on by a larger, store, or derived kept block) are joined
+     strictly within their matching solid lane (`route_for`) so untouched lanes
+     from the initial `create` are not re-encoded. If more than 50% of total
+     content bytes must be encoded, the entire archive is rebuilt fresh.
   5. **Crash safety and verification:** The new archive is written to a
      temporary file, verified in full (`verify_archive`, no `--no-verify`),
      checked that the old archive's identity/size/mtime did not change during

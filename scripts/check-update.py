@@ -33,6 +33,7 @@ Modes:
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import importlib.util
 import json
@@ -45,6 +46,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
+import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 V040_VERSION = "0.4.0"
@@ -209,6 +212,60 @@ def check_speed_ratio(t_create: float, t_update: float, max_ratio: float) -> tup
         raise ValueError(f"invalid create time {t_create}")
     ratio = t_update / t_create
     return ratio, ratio <= max_ratio
+
+
+def check_growth_ratio(fresh_bytes: int, updated_bytes: int, max_ratio: float) -> tuple[float, bool]:
+    if fresh_bytes <= 0:
+        raise ValueError(f"invalid fresh archive size {fresh_bytes}")
+    ratio = updated_bytes / fresh_bytes
+    return ratio, ratio <= max_ratio
+
+
+def mutate_corpus_file(path: pathlib.Path, step: int, rng: random.Random) -> None:
+    """Apply a realistic deterministic edit to a file in a benchmark corpus while preserving
+    container validity for valid .zip and .gz files so stream transforms stay active."""
+    suffix = path.suffix.lower()
+    st = path.stat()
+    handled = False
+    if suffix == ".zip":
+        try:
+            with zipfile.ZipFile(path, "a", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+                info = zipfile.ZipInfo(f"update_note_{step}.txt", (2026, 12, 28, 0, step % 60, 0))
+                info.create_system = 3
+                info.external_attr = 0o644 << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                payload = (f"/* zip update step {step} token={rng.randrange(100000)} */\n" * 16).encode("ascii")
+                z.writestr(info, payload, compresslevel=6)
+            handled = True
+        except (zipfile.BadZipFile, OSError, EOFError, zlib.error):
+            handled = False
+    elif suffix == ".gz":
+        try:
+            raw = gzip.decompress(path.read_bytes())
+            extra = (
+                f"2026-12-28T00:00:{step:02d}Z INFO update-step={step} tok={rng.randrange(100000)}\n" * 16
+            ).encode("ascii")
+            buf = bytearray(gzip.compress(raw + extra, compresslevel=6, mtime=0))
+            buf[9] = 3
+            path.write_bytes(bytes(buf))
+            handled = True
+        except (gzip.BadGzipFile, OSError, EOFError, zlib.error):
+            handled = False
+    if not handled:
+        raw = path.read_bytes()
+        sample = raw[:4096]
+        is_text = b"\x00" not in sample
+        if is_text:
+            patch = (
+                f"\n/* packer update growth check step={step} id={rng.randrange(100000)} */\n"
+                f"static const int packer_update_rev_{step} = {step * 17 + rng.randrange(100)};\n"
+            ).encode("ascii")
+            path.write_bytes(raw + patch)
+        else:
+            patch = f"PKR-UPD-{step:02d}-".encode("ascii") + rng.randbytes(128)
+            path.write_bytes(raw + patch)
+    new_mtime = max(st.st_mtime_ns + 2_000_000_000, time.time_ns() + step * 1_000_000_000)
+    os.utime(path, ns=(st.st_atime_ns, new_mtime))
 
 
 def verify_and_extract(
@@ -382,6 +439,8 @@ def run_kill_safety(
     # spends ~200-800 ms copying blocks, encoding new data, writing index, and verifying.
     for i in range(12):
         write_tree_file(old_src, f"text/t{i:02d}.txt", make_compressible(rng, 2_000_000), rng)
+    for i in range(2):
+        write_tree_file(old_src, f"text/small{i}.txt", make_compressible(rng, 350_000), rng)
     for i in range(6):
         write_tree_file(old_src, f"bin/b{i:02d}.bin", rng.randbytes(2_000_000), rng)
 
@@ -390,11 +449,11 @@ def run_kill_safety(
     old_sha = sha256_file(base_arc)
 
     shutil.copytree(old_src, new_src)
-    # Modify 2 files and add 1 file (~5.8 MiB) under the same root basename ("dataset")
-    # so update performs an actual incremental replacement rather than appending a second root.
-    write_tree_file(new_src, "text/t00.txt", make_compressible(rng, 2_200_000), rng)
-    write_tree_file(new_src, "text/t01.txt", make_compressible(rng, 2_100_000), rng)
-    write_tree_file(new_src, "bin/new_added.bin", rng.randbytes(1_500_000), rng)
+    # Modify 2 small files (~700 KiB, ~1.9% dead <= 3% whole-archive limit) and add 4 MiB
+    # under the same root basename ("dataset") so update copies existing blocks while encoding new data.
+    write_tree_file(new_src, "text/small0.txt", make_compressible(rng, 360_000), rng)
+    write_tree_file(new_src, "text/small1.txt", make_compressible(rng, 360_000), rng)
+    write_tree_file(new_src, "bin/new_added.bin", rng.randbytes(4_000_000), rng)
 
     # Calibration run to learn actual update duration and verify incremental update counts.
     cal_arc = kdir / "cal.pkra"
@@ -607,6 +666,110 @@ def run_speed_check(
     return summary
 
 
+def run_growth_check(
+    packer: pathlib.Path,
+    testtool: pathlib.Path,
+    work: pathlib.Path,
+    corpus_dir: pathlib.Path,
+    *,
+    updates: int,
+    changes_per_update: int,
+    profile: str,
+    max_ratio: float,
+    seed: int,
+) -> dict:
+    src_data = corpus_dir / "data" if (corpus_dir / "data").is_dir() else corpus_dir
+    gdir = work / f"growth-{corpus_dir.name}"
+    if gdir.exists():
+        shutil.rmtree(gdir)
+    tree = gdir / corpus_dir.name
+    shutil.copytree(src_data, tree)
+    arc = gdir / f"{corpus_dir.name}-updated.pkra"
+    fresh = gdir / f"{corpus_dir.name}-fresh.pkra"
+
+    create_res = run_cmd([str(packer), "create", str(arc), str(tree), "--profile", profile, "--overwrite", "--quiet", "--json"])
+    create_rep = json.loads(create_res.stdout)
+    initial_size = arc.stat().st_size
+
+    all_files = sorted(
+        (p for p in tree.rglob("*") if p.is_file()),
+        key=lambda p: p.relative_to(tree).as_posix(),
+    )
+    if len(all_files) < changes_per_update:
+        raise RuntimeError(f"corpus {corpus_dir.name} has {len(all_files)} files (< {changes_per_update})")
+
+    rng = random.Random(seed)
+    print(
+        f"[growth] {corpus_dir.name} ({profile}, seed={seed}, {updates} updates x {changes_per_update} files): "
+        f"initial={initial_size} B blocks={create_rep.get('blocks')}",
+        flush=True,
+    )
+    steps = []
+    for step in range(1, updates + 1):
+        picked = rng.sample(all_files, changes_per_update)
+        for fp in picked:
+            mutate_corpus_file(fp, step, rng)
+        ures = run_cmd([str(packer), "update", str(arc), str(tree), "--profile", profile, "--quiet", "--json"])
+        urep = json.loads(ures.stdout)
+        if not urep.get("post_write_verified"):
+            raise RuntimeError(f"growth {corpus_dir.name} step {step}: post_write_verified false: {urep}")
+        step_info = {
+            "step": step,
+            "archive_bytes": arc.stat().st_size,
+            "blocks": urep.get("blocks"),
+            "blocks_copied": urep.get("blocks_copied"),
+            "blocks_encoded": urep.get("blocks_encoded"),
+            "blocks_joined": urep.get("blocks_joined"),
+            "dead_bytes_kept": urep.get("dead_bytes_kept"),
+            "raw_bytes_kept": urep.get("raw_bytes_kept"),
+            "rebuilt_fresh": urep.get("rebuilt_fresh"),
+        }
+        steps.append(step_info)
+        print(
+            f"[growth]   step {step:2d}/{updates}: size={step_info['archive_bytes']} B "
+            f"blocks={step_info['blocks']} (copied={step_info['blocks_copied']} encoded={step_info['blocks_encoded']} "
+            f"joined={step_info['blocks_joined']}) dead={step_info['dead_bytes_kept']}/{step_info['raw_bytes_kept']} "
+            f"fresh={step_info['rebuilt_fresh']}",
+            flush=True,
+        )
+
+    verify_and_extract(packer, testtool, arc, tree, gdir / "extracted")
+    run_cmd([str(packer), "create", str(fresh), str(tree), "--profile", profile, "--overwrite", "--quiet", "--json"])
+    updated_bytes = arc.stat().st_size
+    fresh_bytes = fresh.stat().st_size
+    ratio, passed = check_growth_ratio(fresh_bytes, updated_bytes, max_ratio)
+    growth_pct = (ratio - 1.0) * 100.0
+
+    summary = {
+        "corpus": corpus_dir.name,
+        "profile": profile,
+        "seed": seed,
+        "updates": updates,
+        "changes_per_update": changes_per_update,
+        "initial_bytes": initial_size,
+        "updated_bytes": updated_bytes,
+        "fresh_bytes": fresh_bytes,
+        "ratio": round(ratio, 5),
+        "growth_pct": round(growth_pct, 3),
+        "max_ratio": max_ratio,
+        "passed": passed,
+        "steps": steps,
+    }
+    print(
+        f"[growth] {corpus_dir.name} ({profile}): updated={updated_bytes} B fresh={fresh_bytes} B "
+        f"ratio={ratio:.5f} ({growth_pct:+.2f}%, limit +{(max_ratio - 1.0) * 100.0:.1f}%)",
+        flush=True,
+    )
+    shutil.rmtree(gdir)
+    if not passed:
+        raise RuntimeError(
+            f"{corpus_dir.name} after {updates} updates grew by {growth_pct:+.2f}% "
+            f"(updated={updated_bytes} B vs fresh={fresh_bytes} B, limit {max_ratio:.3f}x)"
+        )
+    print(f"[growth] PASS: {corpus_dir.name} ({profile}) stayed within {growth_pct:+.2f}% of fresh create", flush=True)
+    return summary
+
+
 def self_test() -> int:
     with tempfile.TemporaryDirectory(prefix="packer-check-update-selftest-") as td:
         root = pathlib.Path(td)
@@ -637,18 +800,42 @@ def self_test() -> int:
         arc.write_bytes(b"new-archive-bytes")
         assert classify_kill_outcome(arc, orig_sha, []) == ("after_rename", False)
 
-        # 3. Speed ratio gate.
+        # 3. Speed & growth ratio gates.
         assert check_speed_ratio(100.0, 9.5, 0.10) == (0.095, True)
         assert check_speed_ratio(100.0, 10.5, 0.10) == (0.105, False)
+        assert check_growth_ratio(1000, 1049, 1.05) == (1.049, True)
+        assert check_growth_ratio(1000, 1051, 1.05) == (1.051, False)
 
-        # 4. Change-file selection.
+        # 4. Change-file selection and corpus file mutation (.txt, .bin, .zip, .gz).
         big = tree / "subdir" / "target.xml"
         big.parent.mkdir(parents=True, exist_ok=True)
         big.write_bytes(b"<root/>" * 4096)
         assert pick_change_file(tree, "target.xml") == big
         assert pick_change_file(tree, None).is_file()
 
-    print("check-update self-test PASSED (mutation, kill classification, speed ratio, file selection).")
+        zfile = root / "sample.zip"
+        with zipfile.ZipFile(zfile, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("a.txt", b"hello zip")
+        mutate_corpus_file(zfile, 1, rng)
+        with zipfile.ZipFile(zfile, "r") as zf:
+            assert "update_note_1.txt" in zf.namelist()
+
+        gfile = root / "sample.gz"
+        gfile.write_bytes(gzip.compress(b"hello gz\n", mtime=0))
+        mutate_corpus_file(gfile, 2, rng)
+        assert b"update-step=2" in gzip.decompress(gfile.read_bytes())
+
+        tfile = root / "sample.c"
+        tfile.write_bytes(b"int x = 1;\n")
+        mutate_corpus_file(tfile, 3, rng)
+        assert b"packer_update_rev_3" in tfile.read_bytes()
+
+        bfile = root / "sample.bin"
+        bfile.write_bytes(b"\x00\x01\x02\x03" * 8)
+        mutate_corpus_file(bfile, 4, rng)
+        assert b"PKR-UPD-04-" in bfile.read_bytes()
+
+    print("check-update self-test PASSED (mutation, kill classification, speed/growth ratio, file selection).")
     return 0
 
 
@@ -661,11 +848,13 @@ def main() -> int:
     ap.add_argument("--work-dir", type=pathlib.Path, help="temporary working directory")
     ap.add_argument("--prev-cache", type=pathlib.Path, help="cache directory for released v0.4.0 tarball")
     ap.add_argument("--deps-cache", type=pathlib.Path, default=ROOT / ".deps" / "dl", help=".deps/dl cache")
+    ap.add_argument("--corpus-cache", type=pathlib.Path, default=None, help="cache directory for scripted corpus downloads")
     ap.add_argument("--chains", type=int, default=20)
     ap.add_argument("--updates-per-chain", type=int, default=10)
     ap.add_argument("--changes-per-update", type=int, default=10)
     ap.add_argument("--kills-before-rename", type=int, default=50)
     ap.add_argument("--sources-max-ratio", type=float, default=0.10)
+    ap.add_argument("--growth-max-ratio", type=float, default=1.05)
     ap.add_argument("--only-speed-corpus", type=pathlib.Path, help="run only speed check on this materialized corpus")
     ap.add_argument("--change-file", default=None, help="file to modify in speed check")
     ap.add_argument("--profile", default="Maximum", help="profile for speed check")
@@ -719,8 +908,12 @@ def main() -> int:
     )
     run_kill_safety(packer, testtool, work, a.kills_before_rename)
 
-    # Materialize `sources` corpus from .deps/dl and verify Maximum single-file update <= 0.10x create.
+    # Materialize `sources` and `mixed` corpora from .deps/dl and verify:
+    #  1) `sources` Maximum single-file update <= 0.10x create time
+    #  2) `sources` Balanced 10 updates x 10 changed files <= 1.05x fresh create size
+    #  3) `mixed` Balanced 10 updates x 1 changed file <= 1.05x fresh create size
     corpora_out = work / "corpora"
+    corpus_cache = a.corpus_cache.resolve() if a.corpus_cache else (work / "corpus-cache")
     run_cmd([
         sys.executable,
         str(ROOT / "scripts" / "bench-corpus.py"),
@@ -729,11 +922,12 @@ def main() -> int:
         "--external-manifest",
         str(ROOT / "scripts" / "bench-corpora.json"),
         "--cache",
-        str(work / "corpus-cache"),
+        str(corpus_cache),
         "--deps-cache",
         str(a.deps_cache.resolve()),
         "--only",
         "sources",
+        "mixed",
     ])
     run_speed_check(
         packer,
@@ -744,6 +938,28 @@ def main() -> int:
         profile="Maximum",
         max_ratio=a.sources_max_ratio,
         json_out=a.json_out,
+    )
+    run_growth_check(
+        packer,
+        testtool,
+        work,
+        corpora_out / "sources",
+        updates=10,
+        changes_per_update=10,
+        profile="Balanced",
+        max_ratio=a.growth_max_ratio,
+        seed=20260650,
+    )
+    run_growth_check(
+        packer,
+        testtool,
+        work,
+        corpora_out / "mixed",
+        updates=10,
+        changes_per_update=1,
+        profile="Balanced",
+        max_ratio=a.growth_max_ratio,
+        seed=20260651,
     )
     shutil.rmtree(work, ignore_errors=True)
     return 0

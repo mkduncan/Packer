@@ -177,9 +177,11 @@ archive is written (exit 5).
 
 `update <archive> <input>...` writes a new archive from the old one, copying
 blocks whose files did not change without decoding them, and encoding only
-what was added, changed, or left in a block with more than a quarter dead
-bytes. The new archive is written to a temporary file, verified in full before
-renaming, and then moved onto `<archive>` (there is no `--no-verify`).
+what was added, changed, left in a block with more than a quarter dead bytes,
+needed to keep whole-archive dead bytes within 3%, or joined from small blocks
+left by earlier updates. The new archive is written to a temporary file,
+verified in full before renaming, and then moved onto `<archive>` (there is no
+`--no-verify`).
 
 | Option | Meaning |
 |---|---|
@@ -205,11 +207,11 @@ than half of the archive's bytes would be encoded, `update` rebuilds the whole
 archive fresh. A changed large file is stored whole again rather than diffed
 inside an old block.
 
-**Deleted files and kept blocks.** When a file is deleted or changed and at
-most a quarter of its solid block became dead, that block is copied as it is;
-the deleted file disappears from the archive index, but its bytes can still
-sit inside the kept block. If deleted content must be gone for certain, write
-a fresh archive with `create`.
+**Deleted files and kept blocks.** When a file is deleted or changed and its
+solid block stays within the per-block (25%) and whole-archive (3%) dead-byte
+limits, that block is copied as it is; the deleted file disappears from the
+archive index, but its bytes can still sit inside the kept block. If deleted
+content must be gone for certain, write a fresh archive with `create`.
 
 **Refused inputs.** `update` refuses deterministic archives (created with
 `create --deterministic`; exit 2, use `create`), damaged archives (exit 3,

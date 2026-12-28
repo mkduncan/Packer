@@ -15,6 +15,7 @@
 #include "filesystem/scan.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -1160,7 +1161,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         plan.push_back(std::move(pe));
     }
 
-    // Phase D: block liveness, dependencies, 25% dead-byte threshold, and >50% fresh rebuild check.
+    // Phase D: block liveness, dependencies, >25% per-block dead threshold, ~3% whole-archive
+    // dead-byte limit, small-block joining, and >50% fresh rebuild check.
     const std::size_t old_blocks = old_idx.blocks.size();
     const std::size_t old_streams = old_idx.streams.size();
     std::vector<bool> drop_block(old_blocks, false);
@@ -1168,7 +1170,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
     std::vector<bool> stream_used(old_streams, false);
     std::vector<std::uint64_t> block_live_bytes(old_blocks, 0);
 
-    for (;;) {
+    auto recompute_liveness = [&]() {
         std::fill(block_used.begin(), block_used.end(), false);
         std::fill(stream_used.begin(), stream_used.end(), false);
         std::vector<std::vector<std::pair<std::uint64_t, std::uint64_t>>> used_ranges(old_blocks);
@@ -1187,25 +1189,11 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
             for (const auto dep : old_idx.blocks[b].dependencies)
                 mark_stream_recursive(old_idx, dep, stream_used, block_used, used_ranges);
         }
+        for (std::size_t b = 0; b < old_blocks; ++b)
+            block_live_bytes[b] = block_used[b] ? interval_union_bytes(used_ranges[b]) : 0;
+    };
 
-        bool newly_dropped = false;
-        for (std::size_t b = 0; b < old_blocks; ++b) {
-            if (!block_used[b]) {
-                block_live_bytes[b] = 0;
-                continue;
-            }
-            const std::uint64_t live = interval_union_bytes(used_ranges[b]);
-            block_live_bytes[b] = live;
-            const std::uint64_t raw = old_idx.blocks[b].raw_size;
-            const std::uint64_t dead = raw > live ? raw - live : 0;
-            if (dead * 4 > raw) {
-                drop_block[b] = true;
-                newly_dropped = true;
-            }
-        }
-        if (!newly_dropped)
-            break;
-
+    auto propagate_drops = [&]() {
         // Forward-propagate dropped blocks through block dependencies.
         std::vector<std::int8_t> memo(old_streams, -1);
         for (std::size_t b = 0; b < old_blocks; ++b) {
@@ -1218,7 +1206,6 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 }
             }
         }
-
         // Move items referencing any dropped block to re-encoding.
         for (auto& pe : plan) {
             if (pe.source == ContentSource::keep_old_stream &&
@@ -1236,36 +1223,359 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 }
             }
         }
+    };
+
+    // Pass 1: drop any kept block with >25% dead raw bytes (to fixed point).
+    auto drop_over_quarter_dead = [&]() {
+        for (;;) {
+            recompute_liveness();
+            bool newly_dropped = false;
+            for (std::size_t b = 0; b < old_blocks; ++b) {
+                if (!block_used[b])
+                    continue;
+                const std::uint64_t raw = old_idx.blocks[b].raw_size;
+                const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
+                if (dead * 4 > raw) {
+                    drop_block[b] = true;
+                    newly_dropped = true;
+                }
+            }
+            if (!newly_dropped)
+                break;
+            propagate_drops();
+        }
+    };
+
+    drop_over_quarter_dead();
+
+    // Pass 2: whole-archive dead-byte limit (~3% of kept raw bytes and ~3% of estimated
+    // kept packed bytes). Batch drops of the deadest kept blocks per iteration to keep
+    // planning O(B log B + N) even on archives with thousands of partially dead blocks.
+    constexpr std::uint64_t kWholeArchiveDeadPct = 3;
+    auto exceeds_pct = [](std::uint64_t part, std::uint64_t whole, std::uint64_t pct) noexcept -> bool {
+        if (whole == 0 || part == 0)
+            return false;
+        const std::uint64_t q = whole / 100;
+        const std::uint64_t r = whole % 100;
+        return part > q * pct + (r * pct) / 100;
+    };
+    auto est_block_dead_packed = [&](std::size_t b) noexcept -> std::uint64_t {
+        const std::uint64_t raw = old_idx.blocks[b].raw_size;
+        const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
+        if (raw == 0 || dead == 0)
+            return 0;
+        const double est = (static_cast<double>(dead) * static_cast<double>(old_idx.blocks[b].stored_size)) /
+                           static_cast<double>(raw);
+        return static_cast<std::uint64_t>(est);
+    };
+    auto plan_byte_totals = [&]() -> std::pair<std::uint64_t, std::uint64_t> {
+        std::uint64_t total_b = 0;
+        std::uint64_t encode_b = 0;
+        for (const auto& pe : plan) {
+            if (pe.source == ContentSource::keep_old_stream) {
+                const std::uint64_t sz = pe.old_origin ? pe.old_origin->size : pe.old_size;
+                total_b += sz;
+            } else if (pe.source == ContentSource::encode_disk_file) {
+                const std::uint64_t sz = pe.scan_idx ? scan.entries[*pe.scan_idx].entry.size : pe.entry.size;
+                total_b += sz;
+                encode_b += sz;
+            } else if (pe.source == ContentSource::reencode_old_stream) {
+                const std::uint64_t sz = pe.old_origin ? pe.old_origin->size : pe.old_size;
+                total_b += sz;
+                encode_b += sz;
+            }
+            for (const auto& a : pe.alts) {
+                total_b += a.size;
+                if (!a.keep_old)
+                    encode_b += a.size;
+            }
+        }
+        return {total_b, encode_b};
+    };
+
+    auto enforce_whole_archive_dead_limit = [&]() {
+        for (;;) {
+            std::uint64_t kept_raw = 0;
+            std::uint64_t kept_dead_raw = 0;
+            std::uint64_t kept_packed = 0;
+            std::uint64_t kept_dead_packed = 0;
+            std::vector<std::size_t> dead_candidates;
+            for (std::size_t b = 0; b < old_blocks; ++b) {
+                if (!block_used[b])
+                    continue;
+                const std::uint64_t raw = old_idx.blocks[b].raw_size;
+                const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
+                kept_raw += raw;
+                kept_dead_raw += dead;
+                kept_packed += old_idx.blocks[b].stored_size;
+                kept_dead_packed += est_block_dead_packed(b);
+                if (dead > 0 && raw > 0)
+                    dead_candidates.push_back(b);
+            }
+            const bool raw_over = exceeds_pct(kept_dead_raw, kept_raw, kWholeArchiveDeadPct);
+            const bool packed_over = exceeds_pct(kept_dead_packed, kept_packed, kWholeArchiveDeadPct);
+            if ((!raw_over && !packed_over) || dead_candidates.empty())
+                break;
+
+            const auto [total_plan_b, cur_enc_b] = plan_byte_totals();
+            if (total_plan_b > 0 && cur_enc_b * 2 > total_plan_b)
+                break; // Pass 4 will rebuild fresh; skip further partial drops
+
+            const bool by_packed = packed_over && !raw_over;
+            auto block_score = [&](std::size_t b) noexcept -> std::pair<double, std::uint64_t> {
+                const std::uint64_t raw = old_idx.blocks[b].raw_size;
+                const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
+                const std::uint64_t metric = by_packed ? est_block_dead_packed(b) : dead;
+                const double denom =
+                    by_packed ? static_cast<double>(std::max<std::uint64_t>(block_live_bytes[b], 1))
+                              : static_cast<double>(raw);
+                return {static_cast<double>(metric) / denom, metric};
+            };
+            std::sort(dead_candidates.begin(), dead_candidates.end(), [&](std::size_t a, std::size_t c) {
+                const auto sa = block_score(a);
+                const auto sc = block_score(c);
+                if (sa.first != sc.first)
+                    return sa.first > sc.first;
+                if (sa.second != sc.second)
+                    return sa.second > sc.second;
+                return a > c;
+            });
+
+            std::uint64_t rem_raw = kept_raw;
+            std::uint64_t rem_dead_raw = kept_dead_raw;
+            std::uint64_t rem_packed = kept_packed;
+            std::uint64_t rem_dead_packed = kept_dead_packed;
+            std::uint64_t extra_enc = 0;
+            std::size_t dropped_now = 0;
+            for (const std::size_t b : dead_candidates) {
+                const std::uint64_t raw = old_idx.blocks[b].raw_size;
+                const std::uint64_t live = block_live_bytes[b];
+                const std::uint64_t dead = raw > live ? raw - live : 0;
+                const std::uint64_t packed = old_idx.blocks[b].stored_size;
+                const std::uint64_t est_dp = est_block_dead_packed(b);
+                if (by_packed && est_dp == 0)
+                    continue;
+                drop_block[b] = true;
+                ++dropped_now;
+                rem_raw -= raw;
+                rem_dead_raw -= dead;
+                rem_packed -= packed;
+                rem_dead_packed -= est_dp;
+                extra_enc += live;
+                if (!exceeds_pct(rem_dead_raw, rem_raw, kWholeArchiveDeadPct) &&
+                    !exceeds_pct(rem_dead_packed, rem_packed, kWholeArchiveDeadPct))
+                    break;
+                if (total_plan_b > 0 && (cur_enc_b + extra_enc) * 2 > total_plan_b)
+                    break;
+            }
+            if (dropped_now == 0)
+                break;
+            propagate_drops();
+            drop_over_quarter_dead();
+        }
+    };
+
+    enforce_whole_archive_dead_limit();
+
+    // Pass 3: join small kept blocks left by earlier updates within the same solid lane.
+    if (o.profile.solid.enabled && old_blocks > 0) {
+        const auto [total_plan_raw, current_encode_bytes] = plan_byte_totals();
+        const std::uint64_t solid_bytes =
+            static_cast<std::uint64_t>(o.profile.solid.block_mib) * (1024ull * 1024ull);
+        const std::uint64_t small_limit =
+            std::min<std::uint64_t>({solid_bytes / 8, total_plan_raw / 8, std::uint64_t{4} << 20});
+
+        if (current_encode_bytes > 0 && current_encode_bytes * 2 <= total_plan_raw && small_limit > 0) {
+            // Pin large blocks, store-only blocks, blocks backing derived (transformed) streams,
+            // blocks shared with large or multi-block stored streams, and every block they
+            // transitively depend on so small-block consolidation never cascades into a large
+            // kept file or re-runs expensive stream rebuilds on untouched files.
+            std::vector<bool> pinned(old_blocks, false);
+            for (std::size_t b = 0; b < old_blocks; ++b) {
+                if (!block_used[b])
+                    continue;
+                const BlockDesc& ob = old_idx.blocks[b];
+                const bool is_store = (ob.stages.size() == 1 && ob.stages[0].method.id == 0);
+                if (is_store || ob.raw_size >= small_limit)
+                    pinned[b] = true;
+            }
+            std::vector<bool> pin_stream_seen(old_streams, false);
+            auto mark_stream_pinned = [&](auto& self, std::uint64_t sid) -> void {
+                if (sid >= old_streams || pin_stream_seen[static_cast<std::size_t>(sid)])
+                    return;
+                pin_stream_seen[static_cast<std::size_t>(sid)] = true;
+                const StreamDesc& sd = old_idx.streams[static_cast<std::size_t>(sid)];
+                if (sd.kind == StreamKind::stored) {
+                    for (const auto& r : sd.chunks)
+                        for (std::uint64_t c = r.first; c < r.first + r.count; ++c)
+                            pinned[static_cast<std::size_t>(
+                                old_idx.chunks[static_cast<std::size_t>(c)].block)] = true;
+                } else {
+                    for (const auto in : sd.inputs)
+                        self(self, in);
+                }
+            };
+            bool pin_changed = true;
+            while (pin_changed) {
+                pin_changed = false;
+                for (std::size_t s = 0; s < old_streams; ++s) {
+                    if (!stream_used[s] || pin_stream_seen[s])
+                        continue;
+                    const StreamDesc& sd = old_idx.streams[s];
+                    bool should_pin = (sd.kind == StreamKind::derived) || (sd.size >= small_limit);
+                    if (!should_pin && sd.kind == StreamKind::stored) {
+                        std::uint64_t first_blk = std::numeric_limits<std::uint64_t>::max();
+                        for (const auto& r : sd.chunks) {
+                            for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+                                const std::uint64_t blk = old_idx.chunks[static_cast<std::size_t>(c)].block;
+                                if (pinned[static_cast<std::size_t>(blk)] ||
+                                    (first_blk != std::numeric_limits<std::uint64_t>::max() &&
+                                     blk != first_blk)) {
+                                    should_pin = true;
+                                    break;
+                                }
+                                first_blk = blk;
+                            }
+                            if (should_pin)
+                                break;
+                        }
+                    }
+                    if (should_pin) {
+                        mark_stream_pinned(mark_stream_pinned, s);
+                        pin_changed = true;
+                    }
+                }
+                for (std::size_t b = old_blocks; b-- > 0;) {
+                    if (!pinned[b])
+                        continue;
+                    for (const auto dep : old_idx.blocks[b].dependencies) {
+                        if (dep < old_streams && !pin_stream_seen[static_cast<std::size_t>(dep)]) {
+                            mark_stream_pinned(mark_stream_pinned, dep);
+                            pin_changed = true;
+                        }
+                    }
+                }
+            }
+
+            std::vector<std::size_t> small_blocks;
+            for (std::size_t b = 0; b < old_blocks; ++b) {
+                if (block_used[b] && !pinned[b] && old_idx.blocks[b].raw_size > 0 &&
+                    old_idx.blocks[b].raw_size < small_limit)
+                    small_blocks.push_back(b);
+            }
+
+            if (!small_blocks.empty()) {
+                auto peek_lane = [&](const PlannedEntry& pe) -> std::optional<std::string> {
+                    if (!pe.scan_idx)
+                        return std::nullopt;
+                    const fs::ScanEntry& se = scan.entries[*pe.scan_idx];
+                    if (se.entry.type != EntryType::file)
+                        return std::nullopt;
+                    std::array<std::uint8_t, 4096> buf{};
+                    std::size_t got = 0;
+                    if (se.entry.size > 0) {
+                        auto f = fs::InputFile::open_source(se.source);
+                        if (!f)
+                            return std::nullopt;
+                        const std::size_t want =
+                            static_cast<std::size_t>(std::min<std::uint64_t>(se.entry.size, buf.size()));
+                        auto rd = f->read_at(0, MutableByteSpan(buf.data(), want));
+                        if (!rd)
+                            return std::nullopt;
+                        got = *rd;
+                    }
+                    const auto cls =
+                        analysis::classify(ByteSpan(buf.data(), got), se.entry.size, pe.display_path);
+                    return route_for(o.profile, cls, pe.display_path).key();
+                };
+
+                // Map each small kept block to the solid lane of its first on-disk representative.
+                std::vector<std::size_t> block_rep_plan(old_blocks, std::numeric_limits<std::size_t>::max());
+                for (std::size_t p = 0; p < plan.size(); ++p) {
+                    const PlannedEntry& pe = plan[p];
+                    if (pe.source != ContentSource::keep_old_stream || !pe.scan_idx)
+                        continue;
+                    if (pe.old_stream >= old_streams)
+                        continue;
+                    const StreamDesc& sd = old_idx.streams[static_cast<std::size_t>(pe.old_stream)];
+                    if (sd.kind != StreamKind::stored || sd.chunks.empty())
+                        continue;
+                    const std::size_t blk = static_cast<std::size_t>(
+                        old_idx.chunks[static_cast<std::size_t>(sd.chunks.front().first)].block);
+                    if (blk < old_blocks && block_used[blk] && !pinned[blk] &&
+                        block_rep_plan[blk] == std::numeric_limits<std::size_t>::max())
+                        block_rep_plan[blk] = p;
+                }
+
+                std::map<std::string, std::vector<std::size_t>> small_by_lane;
+                for (const std::size_t b : small_blocks) {
+                    if (block_rep_plan[b] == std::numeric_limits<std::size_t>::max())
+                        continue;
+                    if (auto lane = peek_lane(plan[block_rep_plan[b]]))
+                        small_by_lane[*lane].push_back(b);
+                }
+
+                // Measure newly encoded bytes per lane (only when small kept blocks exist).
+                std::map<std::string, std::uint64_t> encode_by_lane;
+                if (!small_by_lane.empty()) {
+                    for (const auto& pe : plan) {
+                        if (pe.source != ContentSource::encode_disk_file || !pe.scan_idx)
+                            continue;
+                        if (auto lane = peek_lane(pe))
+                            encode_by_lane[*lane] += scan.entries[*pe.scan_idx].entry.size;
+                    }
+                }
+
+                // Join small blocks strictly within the same solid lane so untouched lanes
+                // from an earlier create are never pointlessly re-encoded.
+                std::vector<std::size_t> to_join;
+                for (auto& [lane, blks] : small_by_lane) {
+                    std::sort(blks.begin(), blks.end(), [&](std::size_t a, std::size_t c) {
+                        if (old_idx.blocks[a].raw_size != old_idx.blocks[c].raw_size)
+                            return old_idx.blocks[a].raw_size < old_idx.blocks[c].raw_size;
+                        return a > c; // prefer newer update blocks on ties
+                    });
+                    const auto it = encode_by_lane.find(lane);
+                    const std::uint64_t lane_enc = (it != encode_by_lane.end()) ? it->second : 0;
+                    const bool join_with_new = (lane_enc > 0 && lane_enc < small_limit);
+                    if (!join_with_new && blks.size() < 2)
+                        continue;
+                    std::vector<std::size_t> lane_pick;
+                    std::uint64_t lane_joined_live = 0;
+                    for (const std::size_t b : blks) {
+                        const std::uint64_t live = block_live_bytes[b];
+                        if (lane_joined_live + live > small_limit)
+                            continue;
+                        if (lane_enc + lane_joined_live + live > solid_bytes)
+                            continue;
+                        lane_pick.push_back(b);
+                        lane_joined_live += live;
+                    }
+                    if (join_with_new ? !lane_pick.empty() : lane_pick.size() >= 2)
+                        to_join.insert(to_join.end(), lane_pick.begin(), lane_pick.end());
+                }
+
+                if (!to_join.empty()) {
+                    for (const std::size_t b : to_join)
+                        drop_block[b] = true;
+                    rep.blocks_joined = to_join.size();
+                    propagate_drops();
+                    drop_over_quarter_dead();
+                    enforce_whole_archive_dead_limit();
+                }
+            }
+        }
     }
 
-    // Check >50% fresh rebuild threshold.
-    std::uint64_t total_content_bytes = 0;
-    std::uint64_t encode_content_bytes = 0;
+    // Pass 4: check >50% fresh rebuild threshold.
+    const auto [total_content_bytes, encode_content_bytes] = plan_byte_totals();
     std::uint64_t kept_block_count = 0;
     for (std::size_t b = 0; b < old_blocks; ++b)
         if (block_used[b])
             ++kept_block_count;
-    for (const auto& pe : plan) {
-        if (pe.source == ContentSource::keep_old_stream) {
-            const std::uint64_t sz = pe.old_origin ? pe.old_origin->size : pe.old_size;
-            total_content_bytes += sz;
-        } else if (pe.source == ContentSource::encode_disk_file) {
-            const std::uint64_t sz = pe.scan_idx ? scan.entries[*pe.scan_idx].entry.size : pe.entry.size;
-            total_content_bytes += sz;
-            encode_content_bytes += sz;
-        } else if (pe.source == ContentSource::reencode_old_stream) {
-            const std::uint64_t sz = pe.old_origin ? pe.old_origin->size : pe.old_size;
-            total_content_bytes += sz;
-            encode_content_bytes += sz;
-        }
-        for (const auto& a : pe.alts) {
-            total_content_bytes += a.size;
-            if (!a.keep_old)
-                encode_content_bytes += a.size;
-        }
-    }
     if (kept_block_count > 0 && total_content_bytes > 0 && encode_content_bytes * 2 > total_content_bytes) {
         rep.rebuilt_fresh = true;
+        rep.blocks_joined = 0;
         rep.notes.push_back("rebuilt archive from scratch: more than half of content bytes needed encoding");
         std::fill(block_used.begin(), block_used.end(), false);
         std::fill(stream_used.begin(), stream_used.end(), false);
