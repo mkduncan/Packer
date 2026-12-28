@@ -44,6 +44,7 @@
 #include <windows.h>
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 using namespace packer;
@@ -1027,3 +1028,144 @@ TEST(Update, BlockDependenciesArePreservedAndPropagateWhenDropped) {
     ASSERT_TRUE(r3) << r3.error().message;
     verify_and_extract_matches(arc, src, t / "out3");
 }
+
+TEST(Update, MovedFileFallbackPreservesDestinationName) {
+    TempDir t("update-move-fallback");
+    const stdfs::path src = t / "folder";
+    std::mt19937 g(707);
+    const Bytes moved_bytes = compressible_bytes(10'000, g);
+    write_bytes(src / "a.txt", moved_bytes);
+    write_bytes(src / "junk.txt", compressible_bytes(50'000, g));
+
+    const stdfs::path arc = t / "move_fb.pkra";
+    ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick"));
+
+    // Rename a.txt -> b.txt and delete junk.txt (>25% dead -> block drops -> b.txt must be encoded).
+    stdfs::rename(src / "a.txt", src / "b.txt");
+    stdfs::remove(src / "junk.txt");
+
+    const auto denied_code = [] {
+#if defined(_WIN32)
+        return static_cast<int>(ERROR_ACCESS_DENIED);
+#else
+        return EACCES;
+#endif
+    }();
+    int open_count = 0;
+    {
+        // Let move-detection hash b.txt on the first open, then deny the second open during encoding.
+        const ScopedFaultHook hook(
+            [&](fs::testing::IoOp op, const stdfs::path& p, std::uint64_t, std::size_t) {
+                if (op == fs::testing::IoOp::open && p.filename() == "b.txt") {
+                    if (++open_count >= 2)
+                        return denied_code;
+                }
+                return 0;
+            });
+        UpdateOptions uo;
+        uo.archive = arc;
+        uo.inputs = {src};
+        uo.profile = *config::find_builtin("Quick");
+        uo.threads = 2;
+        Progress pr;
+        const auto ur = update_archive(uo, pr);
+        ASSERT_TRUE(ur) << ur.error().message;
+        EXPECT_EQ(ur->moved, 1u);
+        EXPECT_FALSE(ur->issues.empty());
+    }
+    EXPECT_GE(open_count, 2);
+
+    ExtractOptions eo;
+    eo.archive = arc;
+    eo.destination = t / "out";
+    eo.existing = ExistingPolicy::overwrite;
+    Progress ep;
+    ASSERT_TRUE(extract_archive(eo, ep));
+    EXPECT_FALSE(stdfs::exists(t / "out" / "folder" / "a.txt"));
+    ASSERT_TRUE(stdfs::is_regular_file(t / "out" / "folder" / "b.txt"));
+    EXPECT_EQ(read_bytes(t / "out" / "folder" / "b.txt"), moved_bytes);
+}
+
+#if defined(_WIN32)
+TEST(Update, UnreadableAlternateStreamRetainsArchivedVersion) {
+    TempDir t("update-ads-fallback");
+    const stdfs::path src = t / "folder";
+    const stdfs::path f = src / "doc.txt";
+    write_text(f, "stable main file content");
+    write_text(f.native() + L":keep", "original ads content v1");
+
+    const stdfs::path arc = t / "ads_fb.pkra";
+    ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick"));
+
+    // Modify ADS size so update attempts to re-encode :keep from disk, then fail opening :keep.
+    write_text(f.native() + L":keep", "modified ads content v2 longer");
+    {
+        const ScopedFaultHook hook(
+            [&](fs::testing::IoOp op, const stdfs::path& p, std::uint64_t, std::size_t) {
+                if (op == fs::testing::IoOp::open && p.native().ends_with(L":keep"))
+                    return static_cast<int>(ERROR_ACCESS_DENIED);
+                return 0;
+            });
+        UpdateOptions uo;
+        uo.archive = arc;
+        uo.inputs = {src};
+        uo.profile = *config::find_builtin("Quick");
+        uo.threads = 2;
+        Progress pr;
+        const auto ur = update_archive(uo, pr);
+        ASSERT_TRUE(ur) << ur.error().message;
+        EXPECT_FALSE(ur->issues.empty());
+    }
+
+    ExtractOptions eo;
+    eo.archive = arc;
+    eo.destination = t / "out";
+    eo.existing = ExistingPolicy::overwrite;
+    Progress ep;
+    ASSERT_TRUE(extract_archive(eo, ep));
+    const Bytes got_ads = read_bytes((t / "out" / "folder" / "doc.txt").native() + L":keep");
+    EXPECT_EQ(std::string(got_ads.begin(), got_ads.end()), "original ads content v1");
+}
+#else
+TEST(Update, FileLevelScanErrorPreservesArchivedEntry) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "root bypasses directory search permission restrictions";
+    }
+    TempDir t("update-file-scan-err");
+    const stdfs::path src = t / "folder";
+    const stdfs::path sub = src / "sub";
+    write_text(sub / "inside.txt", "must not be deleted on lstat error");
+    write_text(src / "top.txt", "top level file");
+
+    const stdfs::path arc = t / "scan_err.pkra";
+    ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick"));
+
+    // Read-only without execute (0444): opendir/readdir succeeds on sub, but lstat(sub/inside.txt) fails!
+    ASSERT_EQ(::chmod(sub.c_str(), 0444), 0);
+    struct RestoreMode {
+        stdfs::path p;
+        ~RestoreMode() { (void)::chmod(p.c_str(), 0755); }
+    } restore{sub};
+
+    UpdateOptions uo;
+    uo.archive = arc;
+    uo.inputs = {src};
+    uo.profile = *config::find_builtin("Quick");
+    uo.threads = 2;
+    Progress pr;
+    const auto ur = update_archive(uo, pr);
+    ASSERT_TRUE(ur) << ur.error().message;
+    EXPECT_EQ(ur->deleted, 0u);
+    EXPECT_FALSE(ur->issues.empty());
+
+    ASSERT_EQ(::chmod(sub.c_str(), 0755), 0);
+    ExtractOptions eo;
+    eo.archive = arc;
+    eo.destination = t / "out";
+    eo.existing = ExistingPolicy::overwrite;
+    Progress ep;
+    ASSERT_TRUE(extract_archive(eo, ep));
+    const Bytes got = read_bytes(t / "out" / "folder" / "sub" / "inside.txt");
+    EXPECT_EQ(std::string(got.begin(), got.end()), "must not be deleted on lstat error");
+}
+#endif

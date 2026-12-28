@@ -242,6 +242,9 @@ def verify_and_extract(
         stdin_text = password + "\n"
     run_cmd(vcmd, stdin_text=stdin_text)
     run_cmd(ecmd, stdin_text=stdin_text)
+    roots = sorted(p.name for p in extract_dir.iterdir())
+    if roots != [expected_src.name]:
+        raise RuntimeError(f"extracted roots {roots!r} != [{expected_src.name!r}]")
     compare_trees(testtool, expected_src, extract_dir / expected_src.name)
 
 
@@ -371,8 +374,8 @@ def run_kill_safety(
     kdir = work / "kill-safety"
     if kdir.exists():
         shutil.rmtree(kdir)
-    old_src = kdir / "old_src"
-    new_src = kdir / "new_src"
+    old_src = kdir / "old" / "dataset"
+    new_src = kdir / "new" / "dataset"
     old_src.mkdir(parents=True)
     rng = random.Random(20260699)
     # Build ~36 MiB tree across multiple compressible and incompressible files so Balanced update
@@ -387,17 +390,26 @@ def run_kill_safety(
     old_sha = sha256_file(base_arc)
 
     shutil.copytree(old_src, new_src)
-    # Modify 3 files (~6 MiB) so update has real encoding + block-copy + verify work.
+    # Modify 2 files and add 1 file (~5.8 MiB) under the same root basename ("dataset")
+    # so update performs an actual incremental replacement rather than appending a second root.
     write_tree_file(new_src, "text/t00.txt", make_compressible(rng, 2_200_000), rng)
     write_tree_file(new_src, "text/t01.txt", make_compressible(rng, 2_100_000), rng)
     write_tree_file(new_src, "bin/new_added.bin", rng.randbytes(1_500_000), rng)
 
-    # Calibration run to learn actual update duration on this runner.
+    # Calibration run to learn actual update duration and verify incremental update counts.
     cal_arc = kdir / "cal.pkra"
     shutil.copyfile(base_arc, cal_arc)
     t0 = time.perf_counter()
-    run_cmd([str(packer), "update", str(cal_arc), str(new_src), "--profile", "Balanced", "--quiet"])
+    cal_res = run_cmd([str(packer), "update", str(cal_arc), str(new_src), "--profile", "Balanced", "--json", "--quiet"])
     t_cal = max(0.05, time.perf_counter() - t0)
+    cal_rep = json.loads(cal_res.stdout)
+    if (
+        cal_rep.get("changed") != 2
+        or cal_rep.get("added") != 1
+        or cal_rep.get("untouched_roots")
+        or cal_rep.get("blocks_copied", 0) < 1
+    ):
+        raise RuntimeError(f"SIGKILL calibration did not perform expected incremental update: {cal_rep}")
     verify_and_extract(packer, testtool, cal_arc, new_src, kdir / "cal_out")
     cal_arc.unlink()
     shutil.rmtree(kdir / "cal_out")

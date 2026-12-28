@@ -537,10 +537,16 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
     std::vector<std::size_t> root_child_count(scan_n, 0);
     std::vector<std::size_t> scan_root_idx(scan_n, 0);
 
-    std::unordered_set<std::string> scan_issue_paths;
-    for (const auto& iss : scan.issues)
-        scan_issue_paths.insert(iss.path);
+    std::unordered_set<std::string> scan_dir_list_issue_paths;
+    std::unordered_set<std::string> scan_skipped_issue_paths;
+    for (const auto& iss : scan.issues) {
+        if (iss.message.find("cannot list directory") != std::string::npos || iss.skipped)
+            scan_dir_list_issue_paths.insert(iss.path);
+        if (iss.skipped)
+            scan_skipped_issue_paths.insert(iss.path);
+    }
     std::unordered_set<std::string> unreadable_dir_keys;
+    std::unordered_map<std::string, stdfs::path> touched_root_sources;
 
     for (std::size_t i = 0; i < scan_n; ++i) {
         const fs::ScanEntry& se = scan.entries[i];
@@ -552,6 +558,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
             scan_display[i] = dn;
             scan_root_idx[i] = i;
             touched_root_keys.insert(ck);
+            touched_root_sources.emplace(ck, se.source);
         } else {
             const auto p = static_cast<std::size_t>(e.parent - 1);
             scan_keys[i] = scan_keys[p] + '\0' + ck;
@@ -561,7 +568,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         }
         if (e.type == EntryType::file && same_path(se.source, archive_abs))
             scan_is_archive[i] = true;
-        if (e.type == EntryType::directory && scan_issue_paths.contains(fs::os::display(se.source)))
+        if (e.type == EntryType::directory && scan_dir_list_issue_paths.contains(fs::os::display(se.source)))
             unreadable_dir_keys.insert(scan_keys[i]);
     }
 
@@ -574,6 +581,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
             if (root_child_count[i] != 0)
                 continue;
             const std::string& root_disp = scan_display[i];
+            const std::string root_src = fs::os::display(se.source);
             bool has_excl = false;
             for (const auto& ex : rep.excluded) {
                 if (ex.path == root_disp || ex.path.starts_with(root_disp + "/")) {
@@ -581,7 +589,17 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                     break;
                 }
             }
-            if (has_excl || unreadable_dir_keys.contains(scan_keys[i]))
+            bool has_scan_issue = unreadable_dir_keys.contains(scan_keys[i]);
+            if (!has_scan_issue) {
+                for (const auto& iss : scan.issues) {
+                    if (iss.path == root_src || iss.path.starts_with(root_src + "/") ||
+                        iss.path.starts_with(root_src + "\\")) {
+                        has_scan_issue = true;
+                        break;
+                    }
+                }
+            }
+            if (has_excl || has_scan_issue)
                 continue;
             return make_error(ErrorCode::invalid_argument,
                               "input folder '" + fs::os::display(se.source) +
@@ -607,15 +625,33 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         rep.notes.push_back("untouched top-level archive entries kept as they were: " + names);
     }
 
-    // Check which old entries lie under an unreadable directory during scan.
-    std::vector<bool> old_under_unreadable_dir(old_n, false);
-    if (!unreadable_dir_keys.empty()) {
+    // Check which old entries lie under an unreadable directory or were skipped by a file-level scan error.
+    std::vector<bool> old_preserved_by_scan_issue(old_n, false);
+    if (!unreadable_dir_keys.empty() || !scan_skipped_issue_paths.empty()) {
+        std::vector<stdfs::path> old_source_paths(old_n);
         for (std::size_t i = 0; i < old_n; ++i) {
-            if (old_untouched[i] || old_idx.entries[i].parent == 0)
+            if (old_untouched[i])
                 continue;
-            const auto p = static_cast<std::size_t>(old_idx.entries[i].parent - 1);
-            if (old_under_unreadable_dir[p] || unreadable_dir_keys.contains(old_keys[p]))
-                old_under_unreadable_dir[i] = true;
+            const Entry& oe = old_idx.entries[i];
+            if (oe.parent == 0) {
+                if (const auto it = touched_root_sources.find(old_keys[i]); it != touched_root_sources.end())
+                    old_source_paths[i] = it->second;
+            } else {
+                const auto p = static_cast<std::size_t>(oe.parent - 1);
+                if (!old_source_paths[p].empty()) {
+#if defined(_WIN32)
+                    old_source_paths[i] = old_source_paths[p] / stdfs::path(unicode::wtf8_to_wide(oe.name));
+#else
+                    old_source_paths[i] = old_source_paths[p] / stdfs::path(oe.name);
+#endif
+                }
+                if (old_preserved_by_scan_issue[p] || unreadable_dir_keys.contains(old_keys[p]))
+                    old_preserved_by_scan_issue[i] = true;
+            }
+            if (!old_preserved_by_scan_issue[i] && !old_source_paths[i].empty() &&
+                scan_skipped_issue_paths.contains(fs::os::display(old_source_paths[i]))) {
+                old_preserved_by_scan_issue[i] = true;
+            }
         }
     }
 
@@ -630,7 +666,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
     // Collect gone file-like entries under touched roots for move detection.
     std::unordered_map<std::uint64_t, std::vector<std::size_t>> gone_by_size;
     for (std::size_t i = 0; i < old_n; ++i) {
-        if (old_untouched[i] || old_under_unreadable_dir[i])
+        if (old_untouched[i] || old_preserved_by_scan_issue[i])
             continue;
         const OldFileContent oc = resolve_old_content(old_idx, i);
         if (!oc.file_like)
@@ -981,7 +1017,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
             continue;
         }
         const Entry& oe = old_idx.entries[i];
-        const bool keep_reason = o.keep_deleted || old_under_unreadable_dir[i];
+        const bool keep_reason = o.keep_deleted || old_preserved_by_scan_issue[i];
         if (!keep_reason) {
             if ((oe.type == EntryType::file || oe.type == EntryType::hardlink) && !old_moved_consumed[i]) {
                 const OldFileContent oc = resolve_old_content(old_idx, i);
@@ -1024,7 +1060,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
             pe.old_size = oe.size;
             pe.old_digest = oe.digest;
             pe.old_origin = oe.meta.content_origin;
-            if (!old_under_unreadable_dir[i]) {
+            if (!old_preserved_by_scan_issue[i]) {
                 ++rep.kept_deleted;
                 const OldFileContent oc = resolve_old_content(old_idx, i);
                 rep.changes.push_back({old_display[i], {}, UpdateAction::kept_deleted, oc.orig_size});
@@ -1052,7 +1088,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 pe.old_digest = oc.stored_digest;
                 pe.old_origin = oc.content_origin;
             }
-            if (!old_under_unreadable_dir[i]) {
+            if (!old_preserved_by_scan_issue[i]) {
                 ++rep.kept_deleted;
                 const OldFileContent oc = resolve_old_content(old_idx, i);
                 rep.changes.push_back({old_display[i], {}, UpdateAction::kept_deleted, oc.orig_size});
@@ -1492,7 +1528,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
             }
             er.alt_streams.clear();
             er.alt_bytes = 0;
-            for (const auto& a : oe.meta.alt_streams) {
+            const Entry& oe_content = old_idx.entries[oc.target_entry];
+            for (const auto& a : oe_content.meta.alt_streams) {
                 if (stream_map[static_cast<std::size_t>(a.stream)] !=
                     std::numeric_limits<std::size_t>::max()) {
                     er.alt_streams.push_back(
@@ -1510,7 +1547,12 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 }
                 er.alt_bytes += a.size;
             }
+            // Preserve the planned destination name/encoding in case this entry was a detected move.
+            const NameEncoding dest_enc = pe.entry.name_encoding;
+            const std::string dest_name = pe.entry.name;
             pe.entry = oe;
+            pe.entry.name_encoding = dest_enc;
+            pe.entry.name = dest_name;
             pe.entry.type = EntryType::file;
             pe.entry.hardlink_target = 0;
             pe.entry.meta.alt_streams.clear();
@@ -1569,6 +1611,45 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                     return std::unexpected(Error{err.code, shown + ": alternate stream '" +
                                                                unicode::to_display_utf8(a.name) +
                                                                "': " + err.message});
+                }
+                // If the old archive already held an alternate stream with this name, retain it
+                // rather than silently dropping previously backed-up data.
+                const AltStream* prev_alt = nullptr;
+                if (pe.old_entry_idx) {
+                    const OldFileContent oc = resolve_old_content(old_idx, *pe.old_entry_idx);
+                    const Entry& oe_target =
+                        old_idx.entries[oc.file_like ? oc.target_entry : *pe.old_entry_idx];
+                    for (const auto& oa : oe_target.meta.alt_streams) {
+                        if (oa.name == a.name) {
+                            prev_alt = &oa;
+                            break;
+                        }
+                    }
+                }
+                if (prev_alt) {
+                    rep.issues.push_back({shown,
+                                          "alternate stream '" + unicode::to_display_utf8(a.name) +
+                                              "': " + err.message + " (kept previous archived version)",
+                                          false});
+                    ++pr.warnings;
+                    if (stream_map[static_cast<std::size_t>(prev_alt->stream)] !=
+                        std::numeric_limits<std::size_t>::max()) {
+                        out_alts.push_back({prev_alt->name, prev_alt->size,
+                                            stream_map[static_cast<std::size_t>(prev_alt->stream)],
+                                            prev_alt->digest});
+                    } else {
+                        auto are = copy_stream_reencode(
+                            *reader, prev_alt->stream, prev_alt->size, prev_alt->digest, b, shared, similar,
+                            out_idx, pe.display_path + ":" + unicode::to_display_utf8(prev_alt->name),
+                            o.profile, false, pr, stop, threads);
+                        if (!are) {
+                            w.abandon();
+                            return std::unexpected(failed(damaged_archive_error(are.error())));
+                        }
+                        out_alts.push_back({prev_alt->name, are->size, are->stream, are->digest});
+                    }
+                    out_alt_bytes += prev_alt->size;
+                    continue;
                 }
                 rep.issues.push_back(
                     {shown, "alternate stream '" + unicode::to_display_utf8(a.name) + "': " + err.message,
