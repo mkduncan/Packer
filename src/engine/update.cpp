@@ -702,7 +702,9 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 if (const auto oit = old_by_key.find(scan_keys[i]);
                     oit != old_by_key.end() && old_idx.entries[oit->second].type == EntryType::directory) {
                     scan_matched_old[i] = oit->second;
-                    if (!se.alt_streams.empty()) {
+                    if (se.alt_streams_failed) {
+                        scan_alts_reused[i] = true;
+                    } else if (!se.alt_streams.empty()) {
                         auto ar =
                             alt_streams_reusable(old_idx.entries[oit->second], se, o.check_content, pr, stop);
                         if (ar && *ar)
@@ -712,19 +714,12 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
             }
             continue;
         }
+        bool is_non_canon_hardlink = false;
         if (se.stamp && se.stamp->link_count > 1) {
             const InodeKey key{se.stamp->volume, se.stamp->file_id_lo, se.stamp->file_id_hi};
             if (auto [it, inserted] = scan_inodes.emplace(key, i); !inserted) {
                 scan_hardlink_canon[i] = it->second;
-                // Count non-canonical hardlinks as unchanged if path matched, else added.
-                const auto oit = old_by_key.find(scan_keys[i]);
-                if (oit != old_by_key.end() && resolve_old_content(old_idx, oit->second).file_like) {
-                    scan_match[i] = ScanMatch::unchanged;
-                    scan_matched_old[i] = oit->second;
-                } else {
-                    scan_match[i] = ScanMatch::added;
-                }
-                continue;
+                is_non_canon_hardlink = true;
             }
         }
         const auto oit = old_by_key.find(scan_keys[i]);
@@ -768,13 +763,19 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 } else if (same) {
                     scan_match[i] = ScanMatch::unchanged;
                     scan_matched_old[i] = oit->second;
-                    auto ar = alt_streams_reusable(oe_content, se, o.check_content, pr, stop);
-                    if (ar && *ar)
-                        scan_alts_reused[i] = true;
-                    else if (!ar) {
-                        const Error& err = ar.error();
-                        if (err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory)
-                            return std::unexpected(failed(err));
+                    if (!is_non_canon_hardlink) {
+                        if (se.alt_streams_failed) {
+                            scan_alts_reused[i] = true;
+                        } else {
+                            auto ar = alt_streams_reusable(oe_content, se, o.check_content, pr, stop);
+                            if (ar && *ar)
+                                scan_alts_reused[i] = true;
+                            else if (!ar) {
+                                const Error& err = ar.error();
+                                if (err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory)
+                                    return std::unexpected(failed(err));
+                            }
+                        }
                     }
                 } else {
                     scan_match[i] = ScanMatch::changed;
@@ -809,10 +810,16 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                             old_moved_consumed[gi] = true;
                             scan_match[i] = ScanMatch::moved;
                             scan_matched_old[i] = gi;
-                            auto ar =
-                                alt_streams_reusable(old_idx.entries[gi], se, o.check_content, pr, stop);
-                            if (ar && *ar)
-                                scan_alts_reused[i] = true;
+                            if (!is_non_canon_hardlink) {
+                                if (se.alt_streams_failed) {
+                                    scan_alts_reused[i] = true;
+                                } else {
+                                    auto ar = alt_streams_reusable(old_idx.entries[oc.target_entry], se,
+                                                                   o.check_content, pr, stop);
+                                    if (ar && *ar)
+                                        scan_alts_reused[i] = true;
+                                }
+                            }
                             matched_move = true;
                             break;
                         }
@@ -876,6 +883,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
     std::unordered_map<std::string, std::size_t> plan_dir_by_key;
     std::unordered_set<std::string> scan_occupied_keys;
     std::unordered_map<std::size_t, std::size_t> unchanged_old_to_plan;
+    std::unordered_set<std::string> preserved_alt_issue_paths;
 
     for (std::size_t i = 0; i < scan_n; ++i) {
         if (scan_is_archive[i])
@@ -912,19 +920,34 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         pe.display_path = scan_display[i];
 
         if (se.entry.type == EntryType::file) {
-            if (const auto canon_opt = scan_hardlink_canon[i]; canon_opt.has_value()) {
+            const ScanMatch m = scan_match[i];
+            if (const auto canon_opt = scan_hardlink_canon[i];
+                canon_opt.has_value() && m != ScanMatch::unreadable_keep_old) {
                 pe.source = ContentSource::hardlink_to_plan;
                 pe.hardlink_plan_idx = scan_to_plan[*canon_opt];
                 pe.entry.type = EntryType::hardlink;
                 pe.entry.size = 0;
                 if (scan_matched_old[i] < old_n)
                     pe.old_entry_idx = scan_matched_old[i];
+                if (m == ScanMatch::unchanged) {
+                    ++rep.unchanged;
+                } else if (m == ScanMatch::moved) {
+                    ++rep.moved;
+                    rep.changes.push_back({scan_display[i], old_display[scan_matched_old[i]],
+                                           UpdateAction::moved, se.entry.size});
+                } else if (m == ScanMatch::changed) {
+                    ++rep.changed;
+                    rep.changes.push_back({scan_display[i], {}, UpdateAction::changed, se.entry.size});
+                } else {
+                    ++rep.added;
+                    rep.changes.push_back({scan_display[i], {}, UpdateAction::added, se.entry.size});
+                }
             } else {
-                const ScanMatch m = scan_match[i];
                 if (m == ScanMatch::unreadable_keep_old) {
                     const std::size_t oi = scan_matched_old[i];
                     const Entry& oe = old_idx.entries[oi];
                     const OldFileContent oc = resolve_old_content(old_idx, oi);
+                    const Entry& oe_content = old_idx.entries[oc.target_entry];
                     pe.entry = oe;
                     pe.entry.type = EntryType::file;
                     pe.entry.hardlink_target = 0;
@@ -935,8 +958,10 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                     pe.old_size = oc.stored_size;
                     pe.old_digest = oc.stored_digest;
                     pe.old_origin = oc.content_origin;
-                    for (const auto& a : oe.meta.alt_streams)
+                    for (const auto& a : oe_content.meta.alt_streams)
                         pe.alts.push_back({a.name, true, true, a.stream, a.size, a.digest});
+                    if (se.alt_streams_failed && !oe_content.meta.alt_streams.empty())
+                        preserved_alt_issue_paths.insert(fs::os::display(se.source));
                     ++rep.unchanged;
                 } else if (m == ScanMatch::unchanged || m == ScanMatch::moved) {
                     const std::size_t oi = scan_matched_old[i];
@@ -949,9 +974,12 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                     pe.old_digest = oc.stored_digest;
                     pe.old_origin = oc.content_origin;
                     pe.entry.meta.content_origin = oc.content_origin;
-                    if (scan_alts_reused[i]) {
+                    if (scan_alts_reused[i] || se.alt_streams_failed) {
                         for (const auto& a : oe_content.meta.alt_streams)
-                            pe.alts.push_back({a.name, true, false, a.stream, a.size, a.digest});
+                            pe.alts.push_back(
+                                {a.name, true, se.alt_streams_failed, a.stream, a.size, a.digest});
+                        if (se.alt_streams_failed && !oe_content.meta.alt_streams.empty())
+                            preserved_alt_issue_paths.insert(fs::os::display(se.source));
                     } else {
                         for (const auto& a : se.alt_streams)
                             pe.alts.push_back({a.name, false, false, 0, a.size, {}});
@@ -967,14 +995,22 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 } else if (m == ScanMatch::changed) {
                     const std::size_t oi = scan_matched_old[i];
                     const OldFileContent oc = resolve_old_content(old_idx, oi);
+                    const Entry& oe_content = old_idx.entries[oc.target_entry];
                     pe.old_entry_idx = oi;
                     pe.old_stream = oc.stream;
                     pe.old_size = oc.stored_size;
                     pe.old_digest = oc.stored_digest;
                     pe.old_origin = oc.content_origin;
                     pe.source = ContentSource::encode_disk_file;
-                    for (const auto& a : se.alt_streams)
-                        pe.alts.push_back({a.name, false, false, 0, a.size, {}});
+                    if (se.alt_streams_failed) {
+                        for (const auto& a : oe_content.meta.alt_streams)
+                            pe.alts.push_back({a.name, true, true, a.stream, a.size, a.digest});
+                        if (!oe_content.meta.alt_streams.empty())
+                            preserved_alt_issue_paths.insert(fs::os::display(se.source));
+                    } else {
+                        for (const auto& a : se.alt_streams)
+                            pe.alts.push_back({a.name, false, false, 0, a.size, {}});
+                    }
                     ++rep.changed;
                     rep.changes.push_back({scan_display[i], {}, UpdateAction::changed, se.entry.size});
                 } else {
@@ -990,9 +1026,12 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 plan_dir_by_key.emplace(scan_keys[i], plan.size());
             if (scan_matched_old[i] < old_n)
                 pe.old_entry_idx = scan_matched_old[i];
-            if (scan_alts_reused[i] && scan_matched_old[i] < old_n) {
-                for (const auto& a : old_idx.entries[scan_matched_old[i]].meta.alt_streams)
-                    pe.alts.push_back({a.name, true, false, a.stream, a.size, a.digest});
+            if ((scan_alts_reused[i] || se.alt_streams_failed) && scan_matched_old[i] < old_n) {
+                const auto& old_alts = old_idx.entries[scan_matched_old[i]].meta.alt_streams;
+                for (const auto& a : old_alts)
+                    pe.alts.push_back({a.name, true, se.alt_streams_failed, a.stream, a.size, a.digest});
+                if (se.alt_streams_failed && !old_alts.empty())
+                    preserved_alt_issue_paths.insert(fs::os::display(se.source));
             } else {
                 for (const auto& a : se.alt_streams)
                     pe.alts.push_back({a.name, false, false, 0, a.size, {}});
@@ -1000,6 +1039,16 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         }
         scan_to_plan[i] = plan.size();
         plan.push_back(std::move(pe));
+    }
+
+    if (!preserved_alt_issue_paths.empty()) {
+        constexpr std::string_view kOmitSuffix = "; archived without its alternate streams";
+        for (auto& iss : rep.issues) {
+            if (preserved_alt_issue_paths.contains(iss.path) && iss.message.ends_with(kOmitSuffix)) {
+                iss.message.replace(iss.message.size() - kOmitSuffix.size(), kOmitSuffix.size(),
+                                    "; kept previous archived alternate streams");
+            }
+        }
     }
 
     // Phase C: gone entries from touched roots (deleted, --keep-deleted, or under unreadable dir).

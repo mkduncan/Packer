@@ -48,7 +48,8 @@ struct ScanEntry {
     std::filesystem::path source; // full native path
     archive::Entry entry;         // name, parent, type, link data, metadata; size for files
     std::vector<AltStreamSource> alt_streams;
-    std::optional<FileStamp> stamp; // captured file identity for regular files
+    bool alt_streams_failed = false; // alternate-stream enumeration failed; list is incomplete
+    std::optional<FileStamp> stamp;  // captured file identity for regular files
 };
 
 struct ScanIssue {
@@ -75,5 +76,14 @@ Result<ScanResult> scan(std::span<const std::filesystem::path> roots, const Scan
 
 // Case-insensitive glob ('*', '?') used for exclusions and selections.
 bool glob_match(std::string_view pattern, std::string_view name) noexcept;
+
+#if defined(_WIN32)
+namespace testing {
+// Test-only fault hook for alternate-stream enumeration (returns a Win32 error
+// code to fail read_alt_streams with, or 0 to run normally).
+using AltStreamFaultHook = std::function<int(const std::filesystem::path&)>;
+void set_alt_streams_fault_hook(AltStreamFaultHook hook);
+} // namespace testing
+#endif
 
 } // namespace packer::fs

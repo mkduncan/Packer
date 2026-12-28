@@ -11,6 +11,8 @@
 #include <set>
 
 #if defined(_WIN32)
+#include <atomic>
+#include <mutex>
 #include <windows.h>
 #include <winioctl.h>
 #else
@@ -183,9 +185,28 @@ std::optional<Bytes> read_security(const std::filesystem::path& p) {
     return sd;
 }
 
+std::atomic<bool> g_alt_stream_fault_enabled{false};
+std::mutex g_alt_stream_fault_mutex;
+testing::AltStreamFaultHook& alt_stream_fault_hook() {
+    static testing::AltStreamFaultHook hook;
+    return hook;
+}
+
 // A listing that fails part way is an error, not a shorter list: the streams
 // not listed would be left out of the archive without a word.
 Result<std::vector<AltStreamSource>> read_alt_streams(const std::filesystem::path& p) {
+    if (g_alt_stream_fault_enabled.load(std::memory_order_acquire)) {
+        int code = 0;
+        {
+            std::lock_guard lock(g_alt_stream_fault_mutex);
+            if (alt_stream_fault_hook())
+                code = alt_stream_fault_hook()(p);
+        }
+        if (code != 0) {
+            SetLastError(static_cast<DWORD>(code));
+            return os::last_error("cannot list alternate streams", p);
+        }
+    }
     std::vector<AltStreamSource> out;
     WIN32_FIND_STREAM_DATA d;
     HANDLE h = FindFirstStreamW(to_native_long_path(p).c_str(), FindStreamInfoStandard, &d, 0);
@@ -305,10 +326,12 @@ private:
     // The item is archived without the streams that could not be listed.
     void alt_streams(const std::filesystem::path& p, ScanEntry& se) {
         auto s = read_alt_streams(p);
-        if (s)
+        if (s) {
             se.alt_streams = std::move(*s);
-        else
+        } else {
+            se.alt_streams_failed = true;
             issue(p, s.error().message + "; archived without its alternate streams", false);
+        }
     }
 
     // Records one item; returns the parent reference of a directory whose
@@ -896,6 +919,14 @@ private:
 #endif
 
 } // namespace
+
+#if defined(_WIN32)
+void testing::set_alt_streams_fault_hook(AltStreamFaultHook hook) {
+    std::lock_guard lock(g_alt_stream_fault_mutex);
+    alt_stream_fault_hook() = std::move(hook);
+    g_alt_stream_fault_enabled.store(static_cast<bool>(alt_stream_fault_hook()), std::memory_order_release);
+}
+#endif
 
 Result<ScanResult> scan(std::span<const std::filesystem::path> roots, const ScanOptions& options,
                         const std::stop_token& stop, const ScanProgress& progress) {

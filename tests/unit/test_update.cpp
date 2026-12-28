@@ -1166,6 +1166,60 @@ TEST(Update, UnreadableDirectoryAlternateStreamRetainsArchivedVersion) {
     const Bytes got_ads = read_bytes((t / "out" / "folder" / "sub").native() + L":dnote");
     EXPECT_EQ(std::string(got_ads.begin(), got_ads.end()), "original dir ads v1");
 }
+
+TEST(Update, AdsEnumerationFailurePreservesArchivedStreams) {
+    struct ScopedAltFault {
+        explicit ScopedAltFault(fs::testing::AltStreamFaultHook h) {
+            fs::testing::set_alt_streams_fault_hook(std::move(h));
+        }
+        ~ScopedAltFault() { fs::testing::set_alt_streams_fault_hook({}); }
+    };
+
+    TempDir t("update-ads-enum-fail");
+    const stdfs::path src = t / "folder";
+    const stdfs::path f = src / "doc.txt";
+    const stdfs::path sub = src / "sub";
+    write_text(f, "main file v1");
+    write_text(f.native() + L":keep", "archived file ads v1");
+    write_text(sub / "child.txt", "child content");
+    write_text(sub.native() + L":dkeep", "archived dir ads v1");
+
+    const stdfs::path arc = t / "ads_enum.pkra";
+    ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick"));
+
+    // Modify main file content so doc.txt takes the changed/re-encode path while ADS listing fails
+    // on both doc.txt (file) and sub (directory).
+    write_text(f, "main file v2 modified content");
+    {
+        const ScopedAltFault hook([&](const stdfs::path& p) {
+            if (p.filename() == L"doc.txt" || p.filename() == L"sub")
+                return static_cast<int>(ERROR_ACCESS_DENIED);
+            return 0;
+        });
+        UpdateOptions uo;
+        uo.archive = arc;
+        uo.inputs = {src};
+        uo.profile = *config::find_builtin("Quick");
+        uo.threads = 2;
+        Progress pr;
+        const auto ur = update_archive(uo, pr);
+        ASSERT_TRUE(ur) << ur.error().message;
+        EXPECT_FALSE(ur->issues.empty());
+    }
+
+    ExtractOptions eo;
+    eo.archive = arc;
+    eo.destination = t / "out";
+    eo.existing = ExistingPolicy::overwrite;
+    Progress ep;
+    ASSERT_TRUE(extract_archive(eo, ep));
+    const Bytes got_main = read_bytes(t / "out" / "folder" / "doc.txt");
+    EXPECT_EQ(std::string(got_main.begin(), got_main.end()), "main file v2 modified content");
+    const Bytes got_file_ads = read_bytes((t / "out" / "folder" / "doc.txt").native() + L":keep");
+    EXPECT_EQ(std::string(got_file_ads.begin(), got_file_ads.end()), "archived file ads v1");
+    const Bytes got_dir_ads = read_bytes((t / "out" / "folder" / "sub").native() + L":dkeep");
+    EXPECT_EQ(std::string(got_dir_ads.begin(), got_dir_ads.end()), "archived dir ads v1");
+}
 #else
 TEST(Update, FileLevelScanErrorPreservesArchivedEntry) {
     if (::geteuid() == 0) {
@@ -1264,6 +1318,55 @@ TEST(Update, UnreadableHardlinkPreservesArchivedEntry) {
     EXPECT_EQ(std::string(b2.begin(), b2.end()), "shared hardlinked file bytes");
 }
 
+TEST(Update, HardlinkChangesAppearInReportAndDryRun) {
+    TempDir t("update-hardlink-report");
+    const stdfs::path src = t / "folder";
+    const stdfs::path a = src / "a.txt";
+    write_text(a, "shared hardlinked bytes");
+    const stdfs::path arc = t / "hl_report.pkra";
+    ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick"));
+
+    // Add a new hardlink z.txt pointing to existing unchanged a.txt.
+    const stdfs::path z = src / "z.txt";
+    const auto hl_st = fs::create_hard_link(z, a);
+    ASSERT_TRUE(hl_st) << hl_st.error().message;
+
+    UpdateOptions uo;
+    uo.archive = arc;
+    uo.inputs = {src};
+    uo.profile = *config::find_builtin("Quick");
+    uo.threads = 2;
+    uo.dry_run = true;
+    Progress pr;
+    const auto dr = update_archive(uo, pr);
+    ASSERT_TRUE(dr) << dr.error().message;
+    EXPECT_EQ(dr->unchanged, 1u);
+    EXPECT_EQ(dr->added, 1u);
+    ASSERT_EQ(dr->changes.size(), 1u);
+    EXPECT_EQ(dr->changes[0].action, UpdateAction::added);
+    EXPECT_EQ(dr->changes[0].path, "folder/z.txt");
+
+    uo.dry_run = false;
+    const auto ur = update_archive(uo, pr);
+    ASSERT_TRUE(ur) << ur.error().message;
+    EXPECT_EQ(ur->unchanged, 1u);
+    EXPECT_EQ(ur->added, 1u);
+    EXPECT_EQ(ur->hardlinks, 1u);
+    ASSERT_EQ(ur->changes.size(), 1u);
+    EXPECT_EQ(ur->changes[0].action, UpdateAction::added);
+    EXPECT_EQ(ur->changes[0].path, "folder/z.txt");
+
+    // A subsequent no-op dry-run counts both a.txt and z.txt as unchanged.
+    uo.dry_run = true;
+    const auto dr2 = update_archive(uo, pr);
+    ASSERT_TRUE(dr2) << dr2.error().message;
+    EXPECT_EQ(dr2->unchanged, 2u);
+    EXPECT_EQ(dr2->added, 0u);
+    EXPECT_TRUE(dr2->changes.empty());
+
+    verify_and_extract_matches(arc, src, t / "out");
+}
+
 TEST(Update, PostWriteVerificationHonorsConfiguredReaderLimits) {
     TempDir t("update-verify-limits");
     const stdfs::path src = t / "folder";
@@ -1284,8 +1387,21 @@ TEST(Update, PostWriteVerificationHonorsConfiguredReaderLimits) {
     uo.threads = 2;
     uo.limits.max_block_memory = 64u << 10;
     Progress pr;
-    const auto ur = update_archive(uo, pr);
-    ASSERT_FALSE(ur);
-    EXPECT_EQ(ur.error().code, ErrorCode::limit_exceeded);
+    const auto ur_mem = update_archive(uo, pr);
+    ASSERT_FALSE(ur_mem);
+    EXPECT_EQ(ur_mem.error().code, ErrorCode::verification_failed);
     EXPECT_EQ(read_bytes(arc), before);
+
+    // Also verify chunk-reference limit rejects opening the written archive (1 ref in old, 2 in new).
+    uo.limits = {};
+    uo.limits.max_chunk_references = 1;
+    const auto ur_ref = update_archive(uo, pr);
+    ASSERT_FALSE(ur_ref);
+    EXPECT_EQ(ur_ref.error().code, ErrorCode::limit_exceeded);
+    EXPECT_EQ(read_bytes(arc), before);
+
+    // With default limits, the exact same update succeeds.
+    uo.limits = {};
+    const auto ur_ok = update_archive(uo, pr);
+    ASSERT_TRUE(ur_ok) << ur_ok.error().message;
 }
