@@ -1577,3 +1577,109 @@ TEST(Update, PostWriteVerificationHonorsConfiguredReaderLimits) {
     const auto ur_ok = update_archive(uo, pr);
     ASSERT_TRUE(ur_ok) << ur_ok.error().message;
 }
+
+TEST(Update, SmallTailBlockSharedWithLargeStreamIsPinned) {
+    TempDir t("update-pin-tail");
+    const stdfs::path src = t / "folder";
+    std::mt19937 g(909);
+    const std::size_t head_len = 1u << 20;
+    const std::size_t tail_len = 16u << 10;
+    const Bytes big_head = compressible_bytes(head_len, g);
+    const Bytes big_tail = compressible_bytes(tail_len, g);
+    Bytes big_bytes = big_head;
+    big_bytes.insert(big_bytes.end(), big_tail.begin(), big_tail.end());
+    const Bytes small1_bytes = compressible_bytes(4u << 10, g);
+    write_bytes(src / "big.txt", big_bytes);
+    write_bytes(src / "small1.txt", small1_bytes);
+
+    fs::ScanOptions so;
+    so.capture_security = false;
+    so.capture_ownership = false;
+    so.capture_xattrs = false;
+    const auto scanned = fs::scan(std::array{src}, so);
+    ASSERT_TRUE(scanned) << scanned.error().message;
+    std::map<std::string, archive::Metadata> metas;
+    for (const auto& se : scanned->entries)
+        metas[unicode::to_display_utf8(se.entry.name)] = se.entry.meta;
+
+    const auto* zstd = Registry::instance().block_method(method_id::zstd);
+    ASSERT_NE(zstd, nullptr);
+    const auto zstd_params = default_params(zstd->info());
+    const archive::StageSpec spec{zstd, zstd_params};
+
+    // Build a 2-block archive where big.txt spans full block 0 (1 MiB) plus a 16 KiB tail in
+    // block 1 shared with small1.txt (4 KiB), making block 1 smaller than small_limit (128 KiB).
+    const stdfs::path arc = t / "tail.pkra";
+    {
+        archive::WriterOptions wo;
+        wo.overwrite = true;
+        auto wr = archive::ArchiveWriter::create(arc, wo);
+        ASSERT_TRUE(wr) << wr.error().message;
+
+        const auto enc0 = archive::encode_block(big_head, std::span(&spec, 1), BlockContext{});
+        ASSERT_TRUE(enc0) << enc0.error().message;
+        const auto b0 = wr->add_block(*enc0);
+        ASSERT_TRUE(b0);
+
+        Bytes raw1 = big_tail;
+        raw1.insert(raw1.end(), small1_bytes.begin(), small1_bytes.end());
+        const auto enc1 = archive::encode_block(raw1, std::span(&spec, 1), BlockContext{});
+        ASSERT_TRUE(enc1) << enc1.error().message;
+        const auto b1 = wr->add_block(*enc1);
+        ASSERT_TRUE(b1);
+
+        auto& idx = wr->index();
+        idx.chunks.push_back({*b0, 0, big_head.size(), Blake3::hash(big_head)});
+        idx.chunks.push_back({*b1, 0, big_tail.size(), Blake3::hash(big_tail)});
+        idx.chunks.push_back({*b1, big_tail.size(), small1_bytes.size(), Blake3::hash(small1_bytes)});
+
+        archive::StreamDesc s_big;
+        s_big.size = big_bytes.size();
+        s_big.chunks = {{0, 2}};
+        archive::StreamDesc s_small1;
+        s_small1.size = small1_bytes.size();
+        s_small1.chunks = {{2, 1}};
+        idx.streams = {s_big, s_small1};
+
+        archive::Entry e_dir;
+        e_dir.type = archive::EntryType::directory;
+        e_dir.name = "folder";
+        e_dir.meta = metas["folder"];
+        archive::Entry e_big;
+        e_big.type = archive::EntryType::file;
+        e_big.parent = 1;
+        e_big.name = "big.txt";
+        e_big.size = big_bytes.size();
+        e_big.stream = 0;
+        e_big.digest = Blake3::hash(big_bytes);
+        e_big.meta = metas["big.txt"];
+        archive::Entry e_small1;
+        e_small1.type = archive::EntryType::file;
+        e_small1.parent = 1;
+        e_small1.name = "small1.txt";
+        e_small1.size = small1_bytes.size();
+        e_small1.stream = 1;
+        e_small1.digest = Blake3::hash(small1_bytes);
+        e_small1.meta = metas["small1.txt"];
+        idx.entries = {e_dir, e_big, e_small1};
+        ASSERT_TRUE(wr->finish());
+    }
+
+    // Adding a tiny file in the same text lane must NOT join block 1 and cascade into re-encoding big.txt.
+    write_bytes(src / "small2.txt", compressible_bytes(4u << 10, g));
+    UpdateOptions uo;
+    uo.archive = arc;
+    uo.inputs = {src};
+    uo.profile = *config::find_builtin("Quick");
+    uo.profile.solid.enabled = true;
+    uo.profile.solid.block_mib = 1;
+    uo.threads = 2;
+    Progress pr;
+    const auto ur = update_archive(uo, pr);
+    ASSERT_TRUE(ur) << ur.error().message;
+    EXPECT_FALSE(ur->rebuilt_fresh);
+    EXPECT_EQ(ur->blocks_copied, 2u);
+    EXPECT_EQ(ur->blocks_joined, 0u);
+    EXPECT_EQ(ur->blocks_encoded, 1u);
+    verify_and_extract_matches(arc, src, t / "out");
+}

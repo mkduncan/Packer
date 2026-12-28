@@ -1387,8 +1387,9 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
 
         if (current_encode_bytes > 0 && current_encode_bytes * 2 <= total_plan_raw && small_limit > 0) {
             // Pin large blocks, store-only blocks, blocks backing derived (transformed) streams,
-            // and every block they depend on so small-block consolidation never cascades into a
-            // large kept block or re-runs expensive stream rebuilds on untouched files.
+            // blocks shared with large or multi-block stored streams, and every block they
+            // transitively depend on so small-block consolidation never cascades into a large
+            // kept file or re-runs expensive stream rebuilds on untouched files.
             std::vector<bool> pinned(old_blocks, false);
             for (std::size_t b = 0; b < old_blocks; ++b) {
                 if (!block_used[b])
@@ -1414,15 +1415,46 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                         self(self, in);
                 }
             };
-            for (std::size_t s = 0; s < old_streams; ++s) {
-                if (stream_used[s] && old_idx.streams[s].kind == StreamKind::derived)
-                    mark_stream_pinned(mark_stream_pinned, s);
-            }
-            for (std::size_t b = old_blocks; b-- > 0;) {
-                if (!pinned[b])
-                    continue;
-                for (const auto dep : old_idx.blocks[b].dependencies)
-                    mark_stream_pinned(mark_stream_pinned, dep);
+            bool pin_changed = true;
+            while (pin_changed) {
+                pin_changed = false;
+                for (std::size_t s = 0; s < old_streams; ++s) {
+                    if (!stream_used[s] || pin_stream_seen[s])
+                        continue;
+                    const StreamDesc& sd = old_idx.streams[s];
+                    bool should_pin = (sd.kind == StreamKind::derived) || (sd.size >= small_limit);
+                    if (!should_pin && sd.kind == StreamKind::stored) {
+                        std::uint64_t first_blk = std::numeric_limits<std::uint64_t>::max();
+                        for (const auto& r : sd.chunks) {
+                            for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+                                const std::uint64_t blk = old_idx.chunks[static_cast<std::size_t>(c)].block;
+                                if (pinned[static_cast<std::size_t>(blk)] ||
+                                    (first_blk != std::numeric_limits<std::uint64_t>::max() &&
+                                     blk != first_blk)) {
+                                    should_pin = true;
+                                    break;
+                                }
+                                first_blk = blk;
+                            }
+                            if (should_pin)
+                                break;
+                        }
+                    }
+                    if (should_pin) {
+                        mark_stream_pinned(mark_stream_pinned, s);
+                        pin_changed = true;
+                    }
+                }
+                for (std::size_t b = old_blocks; b-- > 0;) {
+                    if (!pinned[b])
+                        continue;
+                    for (const auto dep : old_idx.blocks[b].dependencies) {
+                        if (dep < old_streams && !pin_stream_seen[static_cast<std::size_t>(dep)]) {
+                            mark_stream_pinned(mark_stream_pinned, dep);
+                            pin_changed = true;
+                        }
+                    }
+                }
             }
 
             std::vector<std::size_t> small_blocks;
