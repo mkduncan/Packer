@@ -3729,18 +3729,20 @@ void update_window(Model& m, UiState& ui, Platform& platform) {
 
     if (ui.update_inputs.empty()) {
         ImGui::TextDisabled("%s", T("Add one or more folders or files to match against the archive."));
-    } else if (ImGui::BeginChild("##update-inputs", ImVec2(0, 90), ImGuiChildFlags_Borders)) {
-        for (std::size_t i = 0; i < ui.update_inputs.size(); ++i) {
-            ImGui::PushID(static_cast<int>(i));
-            if (ImGui::SmallButton("X")) {
-                ui.update_inputs.erase(ui.update_inputs.begin() + static_cast<std::ptrdiff_t>(i));
-                m.clear_update_preview();
+    } else {
+        if (ImGui::BeginChild("##update-inputs", ImVec2(0, 90), ImGuiChildFlags_Borders)) {
+            for (std::size_t i = 0; i < ui.update_inputs.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::SmallButton("X")) {
+                    ui.update_inputs.erase(ui.update_inputs.begin() + static_cast<std::ptrdiff_t>(i));
+                    m.clear_update_preview();
+                    ImGui::PopID();
+                    break;
+                }
+                ImGui::SameLine();
+                ImGui::TextUnformatted(utf8_from_path(ui.update_inputs[i]).c_str());
                 ImGui::PopID();
-                break;
             }
-            ImGui::SameLine();
-            ImGui::TextUnformatted(utf8_from_path(ui.update_inputs[i]).c_str());
-            ImGui::PopID();
         }
         ImGui::EndChild();
     }
