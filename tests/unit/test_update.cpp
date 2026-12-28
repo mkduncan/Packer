@@ -1126,6 +1126,46 @@ TEST(Update, UnreadableAlternateStreamRetainsArchivedVersion) {
     const Bytes got_ads = read_bytes((t / "out" / "folder" / "doc.txt").native() + L":keep");
     EXPECT_EQ(std::string(got_ads.begin(), got_ads.end()), "original ads content v1");
 }
+
+TEST(Update, UnreadableDirectoryAlternateStreamRetainsArchivedVersion) {
+    TempDir t("update-dir-ads-fallback");
+    const stdfs::path src = t / "folder";
+    const stdfs::path sub = src / "sub";
+    write_text(sub / "a.txt", "file inside subdir");
+    write_text(sub.native() + L":dnote", "original dir ads v1");
+
+    const stdfs::path arc = t / "dir_ads_fb.pkra";
+    ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick"));
+
+    // Modify directory ADS so update must re-read :dnote from disk, then fail opening :dnote.
+    write_text(sub.native() + L":dnote", "modified dir ads v2 longer");
+    {
+        const ScopedFaultHook hook(
+            [&](fs::testing::IoOp op, const stdfs::path& p, std::uint64_t, std::size_t) {
+                if (op == fs::testing::IoOp::open && p.native().ends_with(L":dnote"))
+                    return static_cast<int>(ERROR_ACCESS_DENIED);
+                return 0;
+            });
+        UpdateOptions uo;
+        uo.archive = arc;
+        uo.inputs = {src};
+        uo.profile = *config::find_builtin("Quick");
+        uo.threads = 2;
+        Progress pr;
+        const auto ur = update_archive(uo, pr);
+        ASSERT_TRUE(ur) << ur.error().message;
+        EXPECT_FALSE(ur->issues.empty());
+    }
+
+    ExtractOptions eo;
+    eo.archive = arc;
+    eo.destination = t / "out";
+    eo.existing = ExistingPolicy::overwrite;
+    Progress ep;
+    ASSERT_TRUE(extract_archive(eo, ep));
+    const Bytes got_ads = read_bytes((t / "out" / "folder" / "sub").native() + L":dnote");
+    EXPECT_EQ(std::string(got_ads.begin(), got_ads.end()), "original dir ads v1");
+}
 #else
 TEST(Update, FileLevelScanErrorPreservesArchivedEntry) {
     if (::geteuid() == 0) {
@@ -1163,9 +1203,89 @@ TEST(Update, FileLevelScanErrorPreservesArchivedEntry) {
     eo.archive = arc;
     eo.destination = t / "out";
     eo.existing = ExistingPolicy::overwrite;
+    eo.metadata.attributes = false; // sub was scanned as 0444; keep extracted dir traversable
     Progress ep;
     ASSERT_TRUE(extract_archive(eo, ep));
+    ASSERT_TRUE(stdfs::is_regular_file(t / "out" / "folder" / "sub" / "inside.txt"));
     const Bytes got = read_bytes(t / "out" / "folder" / "sub" / "inside.txt");
     EXPECT_EQ(std::string(got.begin(), got.end()), "must not be deleted on lstat error");
 }
 #endif
+
+TEST(Update, UnreadableHardlinkPreservesArchivedEntry) {
+    TempDir t("update-hardlink-fallback");
+    const stdfs::path src = t / "folder";
+    const stdfs::path h1 = src / "h1.txt";
+    const stdfs::path h2 = src / "h2.txt";
+    write_text(h1, "shared hardlinked file bytes");
+    const auto hl_st = fs::create_hard_link(h2, h1);
+    ASSERT_TRUE(hl_st) << hl_st.error().message;
+
+    const stdfs::path arc = t / "hl_fb.pkra";
+    ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick"));
+
+    const auto denied_code = [] {
+#if defined(_WIN32)
+        return static_cast<int>(ERROR_ACCESS_DENIED);
+#else
+        return EACCES;
+#endif
+    }();
+    {
+        const ScopedFaultHook hook(
+            [&](fs::testing::IoOp op, const stdfs::path& p, std::uint64_t, std::size_t) {
+                if (op == fs::testing::IoOp::open && p.filename() == "h2.txt")
+                    return denied_code;
+                return 0;
+            });
+        UpdateOptions uo;
+        uo.archive = arc;
+        uo.inputs = {src};
+        uo.profile = *config::find_builtin("Quick");
+        uo.threads = 2;
+        Progress pr;
+        const auto ur = update_archive(uo, pr);
+        ASSERT_TRUE(ur) << ur.error().message;
+        EXPECT_FALSE(ur->issues.empty());
+    }
+
+    ExtractOptions eo;
+    eo.archive = arc;
+    eo.destination = t / "out";
+    eo.existing = ExistingPolicy::overwrite;
+    eo.links = LinkPolicy::restore;
+    Progress ep;
+    ASSERT_TRUE(extract_archive(eo, ep));
+    ASSERT_TRUE(stdfs::is_regular_file(t / "out" / "folder" / "h1.txt"));
+    ASSERT_TRUE(stdfs::is_regular_file(t / "out" / "folder" / "h2.txt"));
+    const Bytes b1 = read_bytes(t / "out" / "folder" / "h1.txt");
+    const Bytes b2 = read_bytes(t / "out" / "folder" / "h2.txt");
+    EXPECT_EQ(std::string(b1.begin(), b1.end()), "shared hardlinked file bytes");
+    EXPECT_EQ(std::string(b2.begin(), b2.end()), "shared hardlinked file bytes");
+}
+
+TEST(Update, PostWriteVerificationHonorsConfiguredReaderLimits) {
+    TempDir t("update-verify-limits");
+    const stdfs::path src = t / "folder";
+    write_text(src / "tiny.txt", "tiny");
+    const stdfs::path arc = t / "limits.pkra";
+    ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick"));
+
+    // Add a 2 MiB file whose block decode memory exceeds a tight 64 KiB reader limit;
+    // opening the tiny old archive succeeds, so post-write verification must reject it using o.limits.
+    std::mt19937 g(808);
+    write_bytes(src / "big.bin", random_bytes(2u << 20, g));
+    const Bytes before = read_bytes(arc);
+
+    UpdateOptions uo;
+    uo.archive = arc;
+    uo.inputs = {src};
+    uo.profile = *config::find_builtin("Quick");
+    uo.threads = 2;
+    uo.limits.max_block_memory = 64u << 10;
+    Progress pr;
+    const auto ur = update_archive(uo, pr);
+    ASSERT_FALSE(ur);
+    EXPECT_EQ(ur.error().code, ErrorCode::limit_exceeded);
+    EXPECT_EQ(read_bytes(arc), before);
+}

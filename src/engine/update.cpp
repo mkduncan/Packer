@@ -697,15 +697,16 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
             continue;
         const fs::ScanEntry& se = scan.entries[i];
         if (se.entry.type != EntryType::file) {
-            // Check directory alternate stream reuse.
-            if (se.entry.type == EntryType::directory && !se.alt_streams.empty()) {
+            // Match existing directories (for alternate-stream reuse and unreadable-ADS fallback).
+            if (se.entry.type == EntryType::directory) {
                 if (const auto oit = old_by_key.find(scan_keys[i]);
                     oit != old_by_key.end() && old_idx.entries[oit->second].type == EntryType::directory) {
-                    auto ar =
-                        alt_streams_reusable(old_idx.entries[oit->second], se, o.check_content, pr, stop);
-                    if (ar && *ar) {
-                        scan_alts_reused[i] = true;
-                        scan_matched_old[i] = oit->second;
+                    scan_matched_old[i] = oit->second;
+                    if (!se.alt_streams.empty()) {
+                        auto ar =
+                            alt_streams_reusable(old_idx.entries[oit->second], se, o.check_content, pr, stop);
+                        if (ar && *ar)
+                            scan_alts_reused[i] = true;
                     }
                 }
             }
@@ -717,10 +718,12 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 scan_hardlink_canon[i] = it->second;
                 // Count non-canonical hardlinks as unchanged if path matched, else added.
                 const auto oit = old_by_key.find(scan_keys[i]);
-                if (oit != old_by_key.end() && resolve_old_content(old_idx, oit->second).file_like)
+                if (oit != old_by_key.end() && resolve_old_content(old_idx, oit->second).file_like) {
                     scan_match[i] = ScanMatch::unchanged;
-                else
+                    scan_matched_old[i] = oit->second;
+                } else {
                     scan_match[i] = ScanMatch::added;
+                }
                 continue;
             }
         }
@@ -914,6 +917,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 pe.hardlink_plan_idx = scan_to_plan[*canon_opt];
                 pe.entry.type = EntryType::hardlink;
                 pe.entry.size = 0;
+                if (scan_matched_old[i] < old_n)
+                    pe.old_entry_idx = scan_matched_old[i];
             } else {
                 const ScanMatch m = scan_match[i];
                 if (m == ScanMatch::unreadable_keep_old) {
@@ -983,6 +988,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         } else {
             if (se.entry.type == EntryType::directory)
                 plan_dir_by_key.emplace(scan_keys[i], plan.size());
+            if (scan_matched_old[i] < old_n)
+                pe.old_entry_idx = scan_matched_old[i];
             if (scan_alts_reused[i] && scan_matched_old[i] < old_n) {
                 for (const auto& a : old_idx.entries[scan_matched_old[i]].meta.alt_streams)
                     pe.alts.push_back({a.name, true, false, a.stream, a.size, a.digest});
@@ -1755,38 +1762,46 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         } else if (pe.source == ContentSource::hardlink_to_plan) {
             const std::uint64_t target_ref = plan_to_final_ref[pe.hardlink_plan_idx];
             if (target_ref != 0) {
+                bool preserved_old = false;
                 if (pe.scan_idx) {
                     const fs::ScanEntry& se = scan.entries[*pe.scan_idx];
+                    std::optional<Error> hl_err;
                     auto f = fs::InputFile::open_source(se.source);
                     if (!f) {
-                        const Error& err = f.error();
-                        if (o.unreadable == UnreadablePolicy::abort) {
-                            w.abandon();
-                            return std::unexpected(
-                                Error{err.code, fs::os::display(se.source) + ": " + err.message});
-                        }
-                        rep.issues.push_back({fs::os::display(se.source), err.message, true});
-                        ++pr.warnings;
-                        continue;
+                        hl_err = f.error();
+                    } else {
+                        auto st = f->stamp();
+                        if (!st || (se.stamp && !st->same_identity(*se.stamp)))
+                            hl_err = Error{ErrorCode::changed_during_read,
+                                           "source file identity changed since scanning"};
                     }
-                    auto st = f->stamp();
-                    if (!st || (se.stamp && !st->same_identity(*se.stamp))) {
-                        const Error err{ErrorCode::changed_during_read,
-                                        "source file identity changed since scanning"};
-                        if (o.unreadable == UnreadablePolicy::abort) {
-                            w.abandon();
-                            return std::unexpected(
-                                Error{err.code, fs::os::display(se.source) + ": " + err.message});
-                        }
-                        rep.issues.push_back({fs::os::display(se.source), err.message, true});
-                        ++pr.warnings;
-                        continue;
+                    if (hl_err) {
+                        PACKER_TRY_STATUS(fallback_to_old_entry(p, *hl_err));
+                        if (!encoded[p].ok)
+                            continue;
+                        e = pe.entry;
+                        e.parent = pe.parent_plan_idx != std::numeric_limits<std::size_t>::max()
+                                       ? plan_to_final_ref[pe.parent_plan_idx]
+                                       : 0;
+                        e.size = encoded[p].outcome.size;
+                        e.stream = encoded[p].outcome.stream;
+                        e.digest = encoded[p].outcome.digest;
+                        e.meta.content_origin = encoded[p].outcome.origin;
+                        e.meta.alt_streams = std::move(encoded[p].alt_streams);
+                        rep.input_bytes += (e.meta.content_origin ? e.meta.content_origin->size : e.size) +
+                                           encoded[p].alt_bytes;
+                        if (e.meta.content_origin)
+                            ++rep.reencoded_files;
+                        ++rep.files;
+                        preserved_old = true;
                     }
                 }
-                e.type = EntryType::hardlink;
-                e.hardlink_target = target_ref - 1;
-                e.size = 0;
-                ++rep.hardlinks;
+                if (!preserved_old) {
+                    e.type = EntryType::hardlink;
+                    e.hardlink_target = target_ref - 1;
+                    e.size = 0;
+                    ++rep.hardlinks;
+                }
             } else if (pe.scan_idx) {
                 // Canonical hardlink target was skipped; fall back to reading this link directly.
                 const fs::ScanEntry& se = scan.entries[*pe.scan_idx];
@@ -1892,6 +1907,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         vp.pause_from = &pr;
         VerifyOptions vo;
         vo.threads = threads;
+        vo.limits = o.limits;
         if (wo.encryption)
             vo.password = [&] { return SecretBytes::copy(wo.encryption->password); };
         if (bb.capped_budget)
