@@ -148,9 +148,14 @@ asks for the password again).
 
 Keyboard shortcuts (also in the File menu): `Ctrl+O` opens an archive, `F6`
 creates an archive when the Create panel is ready, and `F7` extracts all
-entries from the opened archive when a destination is set. File > Repair
-archive... writes a whole copy of a damaged archive that was created with a
-recovery record, `<name>.repaired.pkra` beside it.
+entries from the opened archive when a destination is set. File > Add files to
+the list... and File > Add folder to the list... add inputs to a new archive's
+list. File > Update archive... opens a dialog where you pick an existing
+archive and one or more folders or files, preview what will be added, changed,
+moved, or deleted, and then confirm to update the archive in place (verifying
+the new file before replacing the old one). File > Repair archive... writes a
+whole copy of a damaged archive that was created with a recovery record,
+`<name>.repaired.pkra` beside it.
 
 Help > Self-test runs the same known-answer checks as `packer selftest`;
 Help > About shows the version, the build, and the license notices.

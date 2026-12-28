@@ -159,7 +159,7 @@ public:
 
     // Returns false while still running; sets `ok` when finished.
     bool step(Model& m, packer::gui::UiState& ui, int frame, SDL_Window* window) {
-        if (stage_ == 23) {
+        if (stage_ == 26) {
             // App7-A6 busy-quit & App7-B15 file drop while Model::busy() is true.
             // Note: `frame` increments before smoke.step(), so the first tick here sees d == 1.
             const int d = frame - busy_start_frame_;
@@ -205,7 +205,7 @@ public:
             }
             return false;
         }
-        if (stage_ == 24) {
+        if (stage_ == 27) {
             ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
             if (m.busy())
                 return false;
@@ -218,14 +218,7 @@ public:
         case 0: {
             std::error_code ec;
             stdfs::remove_all(dir_, ec);
-            stdfs::create_directories(dir_ / "input" / "sub", ec);
-            for (int i = 0; i < 40; ++i) {
-                const auto p = (i % 2 != 0 ? dir_ / "input" / "sub" : dir_ / "input") /
-                               ("file" + std::to_string(i) + ".txt");
-                std::ofstream f(p, std::ios::binary);
-                for (int k = 0; k < 2000 + i * 37; ++k)
-                    f << "line " << k << " of file " << i << '\n';
-            }
+            write_smoke_input(dir_ / "input");
             m.add_inputs({dir_ / "input"});
             m.output = dir_ / "smoke.pkra";
             m.recovery_percent = 10;
@@ -687,7 +680,72 @@ public:
             }
             return false;
         }
-        case 22:
+        case 22: {
+            // Update archive preview + confirmed update (Item 3).
+            std::error_code ec;
+            const auto upd_arc = dir_ / "smoke-updated.pkra";
+            const auto upd_src = dir_ / "update-src" / "input";
+            stdfs::remove_all(dir_ / "update-src", ec);
+            stdfs::copy_file(dir_ / "smoke.pkra", upd_arc, stdfs::copy_options::overwrite_existing, ec);
+            if (ec)
+                return fail("cannot copy smoke archive for update: " + ec.message());
+            write_smoke_input(upd_src);
+            {
+                std::ofstream f(upd_src / "file0.txt", std::ios::binary | std::ios::app);
+                f << "updated by gui smoke\n";
+            }
+            {
+                std::ofstream f(upd_src / "added.txt", std::ios::binary);
+                f << "added by gui smoke\n";
+            }
+            stdfs::remove(upd_src / "file2.txt", ec);
+            if (ec)
+                return fail("cannot remove file2.txt for update smoke: " + ec.message());
+            ui.show_update = true;
+            ui.update_archive = upd_arc;
+            ui.update_inputs = {upd_src};
+            ui.update_check_content = true;
+            ui.update_keep_deleted = false;
+            if (!m.start_update(upd_arc, ui.update_inputs, true, true))
+                return fail("start_update dry-run refused");
+            update_preview_frame_ = 0;
+            ++stage_;
+            return false;
+        }
+        case 23: {
+            const auto& prev = m.last_update_preview();
+            if (!prev)
+                return fail("update preview failed (see messages)");
+            if (!prev->report.dry_run || prev->report.added != 1 || prev->report.changed != 1 ||
+                prev->report.deleted != 1 || prev->report.unchanged != 38)
+                return fail("unexpected update preview counts");
+            if (file_bytes(dir_ / "smoke-updated.pkra") != file_bytes(dir_ / "smoke.pkra"))
+                return fail("update dry-run modified the archive");
+            if (update_preview_frame_ == 0) {
+                update_preview_frame_ = frame;
+                return false;
+            }
+            if (frame - update_preview_frame_ < 4)
+                return false;
+            if (!m.start_update(ui.update_archive, ui.update_inputs, false, ui.update_check_content))
+                return fail("start_update refused");
+            ++stage_;
+            return false;
+        }
+        case 24: {
+            const auto& lu = m.last_update();
+            if (!lu)
+                return fail("archive update failed (see messages)");
+            if (!lu->post_write_verified || lu->added != 1 || lu->changed != 1 || lu->deleted != 1 ||
+                lu->unchanged != 38)
+                return fail("unexpected update report counts");
+            if (file_bytes(dir_ / "smoke-updated.pkra") == file_bytes(dir_ / "smoke.pkra"))
+                return fail("archive update left the archive identical");
+            ui.show_update = false;
+            ++stage_;
+            return false;
+        }
+        case 25:
             m.pause_queue(true);
             m.output = dir_ / "smoke-busy.pkra";
             if (!m.start_create(true) || !m.busy())
@@ -747,7 +805,7 @@ public:
         }
     }
 
-    [[nodiscard]] bool intercept_busy_quit() const noexcept { return stage_ == 23; }
+    [[nodiscard]] bool intercept_busy_quit() const noexcept { return stage_ == 26; }
 
     bool ok = false;
     std::string error;
@@ -767,6 +825,16 @@ private:
         std::ifstream f(p, std::ios::binary);
         return {std::istreambuf_iterator<char>(f), {}};
     }
+    static void write_smoke_input(const stdfs::path& root) {
+        std::error_code ec;
+        stdfs::create_directories(root / "sub", ec);
+        for (int i = 0; i < 40; ++i) {
+            const auto p = (i % 2 != 0 ? root / "sub" : root) / ("file" + std::to_string(i) + ".txt");
+            std::ofstream f(p, std::ios::binary);
+            for (int k = 0; k < 2000 + i * 37; ++k)
+                f << "line " << k << " of file " << i << '\n';
+        }
+    }
     static void set_notify_after(Model& m, std::uint32_t seconds) {
         if (m.settings().gui.notify_after_seconds == seconds)
             return;
@@ -783,6 +851,7 @@ private:
     int extract_frame_ = 0;
     int nav_start_frame_ = 0;
     int confirm_start_frame_ = 0;
+    int update_preview_frame_ = 0;
     int busy_start_frame_ = 0;
     std::size_t history_before_ = 0;
     stdfs::path drop_path_;

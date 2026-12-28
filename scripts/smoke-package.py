@@ -282,6 +282,28 @@ def run_cli_smoke(pkg_dir: pathlib.Path, version: str, timeout_s: float, work: p
     run_step([str(cli_bin), "extract", str(arc), "--output", str(out_dir), "--quiet"])
     compare_trees(in_dir, out_dir / in_dir.name, EXPECTED_FIXTURE_COUNT)
 
+    # Incremental update via packaged CLI: modify, add, and delete in place, preview, update, and compare every file.
+    upd_arc = work / "updated.pkra"
+    shutil.copy2(arc, upd_arc)
+    upd_before = upd_arc.read_bytes()
+    (in_dir / "hello.txt").write_bytes((in_dir / "hello.txt").read_bytes() + b"updated by smoke\n")
+    (in_dir / "nested" / "added.txt").write_bytes(b"added by cli smoke\n")
+    (in_dir / "small.cfg").unlink()
+    dry = json.loads(
+        run_step([str(cli_bin), "update", str(upd_arc), str(in_dir), "--dry-run", "--json"]).stdout
+    )
+    if (dry.get("added"), dry.get("changed"), dry.get("deleted")) != (1, 1, 1):
+        raise RuntimeError(f"unexpected packaged CLI update dry-run counts: {dry}")
+    if upd_arc.read_bytes() != upd_before:
+        raise RuntimeError("packaged CLI update --dry-run modified the archive")
+    run_step([str(cli_bin), "update", str(upd_arc), str(in_dir), "--quiet"])
+    if upd_arc.read_bytes() == upd_before:
+        raise RuntimeError("packaged CLI update left the archive unchanged")
+    upd_out = work / "out-updated"
+    run_step([str(cli_bin), "verify", str(upd_arc), "--quiet"])
+    run_step([str(cli_bin), "extract", str(upd_arc), "--output", str(upd_out), "--quiet"])
+    compare_trees(in_dir, upd_out / in_dir.name, EXPECTED_FIXTURE_COUNT)
+
     # 3 MiB of noise beside the fixture in blocks of 1 MiB: one damaged block leaves files to rescue.
     salvage_dir = work / "salvage"
     write_fixture(salvage_dir)
@@ -321,6 +343,8 @@ def run_cli_smoke(pkg_dir: pathlib.Path, version: str, timeout_s: float, work: p
     print(f"[smoke] salvage PASS: with block {block} damaged, {restored} files restored, {lost} named as lost", flush=True)
     print(f"[smoke] repair PASS: {budget} damaged sectors of {len(whole) // SECTOR_SIZE} repaired, archive byte-identical",
           flush=True)
+    print(f"[smoke] update PASS: {EXPECTED_FIXTURE_COUNT}/{EXPECTED_FIXTURE_COUNT} files byte-identical, "
+          f"archive={upd_arc.stat().st_size} B", flush=True)
 
 
 def write_exchange(pkg_dir: pathlib.Path, out: pathlib.Path, data_dirs: list[pathlib.Path], timeout_s: float,
@@ -1094,6 +1118,27 @@ def run_gui_repair(pkg_dir: pathlib.Path, work: pathlib.Path) -> None:
           f"elapsed={time.monotonic() - t0:.2f}s", flush=True)
 
 
+def run_gui_update(pkg_dir: pathlib.Path, work: pathlib.Path, timeout_s: float) -> None:
+    """Verify the archive updated by the packaged GUI's smoke test by extracting and comparing every file."""
+    cli_bin = packaged_cli(pkg_dir)
+    out = work / "gui-smoke-test"
+    orig = out / "smoke.pkra"
+    updated = out / "smoke-updated.pkra"
+    src_dir = out / "update-src" / "input"
+    if not updated.is_file():
+        raise RuntimeError(f"packaged GUI smoke test did not write {updated}")
+    if updated.read_bytes() == orig.read_bytes():
+        raise RuntimeError("packaged GUI smoke test left smoke-updated.pkra identical to smoke.pkra")
+    t0 = time.monotonic()
+    run_step = step_runner(work / "cwd-gui-update", timeout_s)
+    extract_dir = work / "gui-update-extracted"
+    run_step([str(cli_bin), "verify", str(updated), "--quiet"])
+    run_step([str(cli_bin), "extract", str(updated), "--output", str(extract_dir), "--quiet"])
+    compare_trees(src_dir, extract_dir / src_dir.name, 40)
+    print(f"[smoke] GUI update PASS: 40/40 files byte-identical, archive={updated.stat().st_size} B, "
+          f"elapsed={time.monotonic() - t0:.2f}s", flush=True)
+
+
 def smoke_package(
     archive: pathlib.Path,
     version: str,
@@ -1127,6 +1172,7 @@ def smoke_package(
         shots = screenshot_dir if screenshot_dir is not None else (work / "screenshots")
         run_gui_smoke(pkg_dir, version, timeout_s, work, shots)
         run_gui_repair(pkg_dir, work)
+        run_gui_update(pkg_dir, work, timeout_s)
 
 
 def _make_mock_archive(dst_dir: pathlib.Path, fmt: str, include_cli: bool, include_gui: bool) -> pathlib.Path:

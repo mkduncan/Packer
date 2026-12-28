@@ -5,8 +5,12 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+### Changed behaviour
+- **In the desktop program, File > Add files to archive... (and Add folder to archive...) are renamed to File > Add files to the list... (and Add folder to the list...)** so they are not confused with **File > Update archive...**, which updates an existing archive on disk.
+
 ### Added
 - **Incremental archive updates (`packer update <archive> <input>...`, `D-0097`):** writes a new archive from an existing one by copying intact blocks without decoding them and encoding only added, changed, or overly dead blocks (dropping blocks >25% dead, re-encoding the deadest blocks whenever whole-archive dead bytes exceed 3%, joining small solid blocks from earlier updates, and rebuilding fresh if >50% of content bytes must be encoded). Supports `--check-content`, `--keep-deleted`, `--dry-run`, inherited or overridden `--recovery`, and re-sealing encrypted archives under a fresh UUID, salt, and data key while keeping Argon2id parameters. Always verifies the new archive in full before replacing the old file; refuses `--deterministic` archives (use `create`) and damaged archives (use `repair`). Deleted file bytes can remain inside kept blocks (use `create` if deleted content must be removed for certain), and changed large files are stored whole again. Archive format 1.1/1.2 is unchanged (`v0.4.0` verifies and extracts updated archives).
+  - **In the desktop program:** **File > Update archive...** previews what will be added, changed, moved, or deleted, asks for confirmation, and then updates the archive.
 
 ## [0.5.0] - 2026-12-27
 

@@ -6,6 +6,7 @@
 #include "gui/platform.hpp"
 
 #include <cstddef>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -36,6 +37,8 @@ struct UiState {
     std::string report_text;
     std::vector<bool> explorer_open; // per entry: folder expanded in the tree
     std::optional<engine::EntryDetails> explorer_details;
+    std::filesystem::path update_archive;
+    std::vector<std::filesystem::path> update_inputs;
     int name_action = 0; // pending name prompt: 1 save as, 2 duplicate, 3 rename
     int rule_action = 0; // index of the action kind
     int rule_priority = 0;
@@ -45,6 +48,9 @@ struct UiState {
     int bench_sort_column = 2; // BenchColumn
     bool show_about = false;
     bool show_settings = false;
+    bool show_update = false;
+    bool update_check_content = false;
+    bool update_keep_deleted = false;
     bool show_log = true;
     bool confirm_overwrite_archive = false;
     bool confirm_overwrite_extract = false;

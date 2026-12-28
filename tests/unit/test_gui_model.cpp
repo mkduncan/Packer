@@ -121,6 +121,80 @@ TEST(GuiModel, ADamagedArchiveWithARecoveryRecordIsRepaired) {
     EXPECT_EQ(again.history()[1].kind, JobKind::repair);
 }
 
+TEST(GuiModel, AnExistingArchiveIsPreviewedAndUpdated) {
+    TempDir t;
+    make_tree(t / "data");
+    {
+        Model m(t / "cfg");
+        m.add_inputs({t / "data"});
+        m.output = t / "a.pkra";
+        ASSERT_TRUE(m.start_create(false));
+        m.wait_idle();
+        const std::string before = get(t / "a.pkra");
+        ASSERT_FALSE(before.empty());
+
+        // Mutate the source folder: change a.txt, add d.txt, delete sub/c.bin.
+        put(t / "data" / "a.txt", std::string(5200, 'x'));
+        put(t / "data" / "d.txt", "newly added file");
+        std::error_code ec;
+        ASSERT_TRUE(stdfs::remove(t / "data" / "sub" / "c.bin", ec));
+
+        // Dry-run preview reports the changes without touching the archive.
+        ASSERT_TRUE(m.start_update(t / "a.pkra", {t / "data"}, true));
+        m.wait_idle();
+        ASSERT_EQ(m.history().back().kind, JobKind::update);
+        ASSERT_EQ(m.history().back().state, JobState::done);
+        ASSERT_TRUE(m.last_update_preview().has_value());
+        EXPECT_TRUE(m.last_update_preview()->report.dry_run);
+        EXPECT_EQ(m.last_update_preview()->report.added, 1u);
+        EXPECT_EQ(m.last_update_preview()->report.changed, 1u);
+        EXPECT_EQ(m.last_update_preview()->report.deleted, 1u);
+        EXPECT_EQ(m.last_update_preview()->report.unchanged, 1u);
+        EXPECT_EQ(get(t / "a.pkra"), before);
+
+        // Confirmed update writes and verifies the new archive.
+        ASSERT_TRUE(m.start_update(t / "a.pkra", {t / "data"}, false));
+        m.wait_idle();
+        ASSERT_EQ(m.history().back().kind, JobKind::update);
+        ASSERT_EQ(m.history().back().state, JobState::done);
+        ASSERT_TRUE(m.last_update().has_value());
+        EXPECT_TRUE(m.last_update()->post_write_verified);
+        EXPECT_EQ(m.last_update()->added, 1u);
+        EXPECT_EQ(m.last_update()->changed, 1u);
+        EXPECT_EQ(m.last_update()->deleted, 1u);
+        EXPECT_EQ(m.last_update()->unchanged, 1u);
+        EXPECT_FALSE(m.last_update_preview().has_value());
+        EXPECT_NE(get(t / "a.pkra"), before);
+        EXPECT_TRUE(has_message(m, "Updated", Level::info));
+
+        // Open and extract the updated archive via Model and compare every file.
+        m.open_archive(t / "a.pkra");
+        m.wait_idle();
+        ASSERT_TRUE(m.summary().has_value());
+        m.extract_options.destination = t / "out";
+        ASSERT_TRUE(m.start_extract(false));
+        m.wait_idle();
+        ASSERT_TRUE(m.last_extract().has_value());
+        EXPECT_TRUE(m.last_extract()->ok());
+        EXPECT_EQ(get(t / "out" / "data" / "a.txt"), std::string(5200, 'x'));
+        EXPECT_EQ(get(t / "out" / "data" / "b.TXT"), std::string(3000, 'b'));
+        EXPECT_EQ(get(t / "out" / "data" / "d.txt"), "newly added file");
+        EXPECT_FALSE(stdfs::exists(t / "out" / "data" / "sub" / "c.bin"));
+
+        // Missing folder is refused without altering the archive.
+        const std::string after_ok = get(t / "a.pkra");
+        ASSERT_TRUE(m.start_update(t / "a.pkra", {t / "missing-folder"}, false));
+        m.wait_idle();
+        EXPECT_EQ(m.history().back().kind, JobKind::update);
+        EXPECT_EQ(m.history().back().state, JobState::failed);
+        EXPECT_EQ(get(t / "a.pkra"), after_ok);
+    }
+    const Model again(t / "cfg");
+    ASSERT_GE(again.history().size(), 4u);
+    EXPECT_EQ(again.history()[1].kind, JobKind::update);
+    EXPECT_EQ(again.history()[2].kind, JobKind::update);
+}
+
 TEST(GuiModel, TotalsAreComputedInTheBackgroundAndGroupedByType) {
     TempDir t;
     make_tree(t / "data");
