@@ -16,6 +16,7 @@
 #include "engine/inspect.hpp"
 #include "engine/progress.hpp"
 #include "engine/selftest.hpp"
+#include "engine/update.hpp"
 #include "engine/verify.hpp"
 #include "gui/diagnostic_log.hpp"
 #include "registry/registry.hpp"
@@ -46,7 +47,8 @@ enum class JobKind : std::uint8_t {
     analyze,
     selftest,
     bench,
-    repair
+    repair,
+    update
 };
 const char* job_kind_name(JobKind k) noexcept;
 
@@ -522,6 +524,31 @@ public:
     // Writes a whole copy of a damaged archive beside it, from its recovery
     // record. The archive need not be open: too much may be damaged for that.
     bool start_repair(const std::filesystem::path& archive);
+    struct UpdatePreview {
+        std::filesystem::path archive;
+        std::vector<std::filesystem::path> inputs;
+        bool check_content = false;
+        bool keep_deleted = false;
+        std::string profile_key;
+        engine::UpdateReport report;
+    };
+    // Updates an existing archive from current files/folders. `dry_run` previews
+    // what will change without modifying the archive on disk.
+    bool start_update(const std::filesystem::path& archive, const std::vector<std::filesystem::path>& inputs,
+                      bool dry_run = false, bool check_content = false, bool keep_deleted = false,
+                      const std::shared_ptr<const archive::SecretBytes>& secret = {});
+    [[nodiscard]] const std::optional<UpdatePreview>& last_update_preview() const noexcept {
+        return last_update_preview_;
+    }
+    [[nodiscard]] std::string update_profile_key() const;
+    [[nodiscard]] std::uint64_t update_preview_generation() const noexcept {
+        return update_preview_generation_;
+    }
+    void clear_update_preview() { last_update_preview_.reset(); }
+    [[nodiscard]] const std::optional<engine::UpdateReport>& last_update() const noexcept {
+        return last_update_;
+    }
+    [[nodiscard]] std::uint64_t update_generation() const noexcept { return update_generation_; }
     [[nodiscard]] const std::optional<engine::ExtractReport>& last_extract() const noexcept {
         return last_extract_;
     }
@@ -666,6 +693,18 @@ private:
     std::vector<std::string> extract_notes_;
     std::uint64_t extract_generation_ = 0;
     std::optional<engine::VerifyReport> last_verify_;
+    std::optional<UpdatePreview> last_update_preview_;
+    std::uint64_t update_preview_generation_ = 0;
+    std::optional<engine::UpdateReport> last_update_;
+    std::uint64_t update_generation_ = 0;
+    struct PendingUpdate {
+        std::filesystem::path archive;
+        std::vector<std::filesystem::path> inputs;
+        bool dry_run = false;
+        bool check_content = false;
+        bool keep_deleted = false;
+    };
+    std::optional<PendingUpdate> pending_update_;
     std::deque<Message> messages_;
     DiagnosticLog log_;
     bool log_failed_ = false; // a write failed; reported once

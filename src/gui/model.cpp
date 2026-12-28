@@ -138,6 +138,8 @@ const char* job_kind_name(JobKind k) noexcept {
         return "benchmark";
     case JobKind::repair:
         return "repair";
+    case JobKind::update:
+        return "update";
     }
     return "?";
 }
@@ -1715,6 +1717,151 @@ bool Model::start_repair(const std::filesystem::path& archive) {
                    }) != 0;
 }
 
+std::string Model::update_profile_key() const {
+    std::vector<config::Issue> issues;
+    auto prof = job_profile(&issues);
+    if (!prof || config::has_errors(issues))
+        return {};
+    return config::profile_to_json(*prof);
+}
+
+bool Model::start_update(const std::filesystem::path& archive,
+                         const std::vector<std::filesystem::path>& inputs, bool dry_run, bool check_content,
+                         bool keep_deleted, const std::shared_ptr<const archive::SecretBytes>& secret) {
+    if (archive.empty()) {
+        message(Level::error, "Choose an archive to update.");
+        return false;
+    }
+    if (inputs.empty()) {
+        message(Level::error, "Choose at least one folder or file to update from.");
+        return false;
+    }
+    std::vector<config::Issue> issues;
+    auto prof = job_profile(&issues);
+    if (!prof) {
+        message(Level::error, prof.error().message);
+        return false;
+    }
+    if (config::has_errors(issues)) {
+        message(Level::error, "The working profile is invalid:\n" + config::format_issues(issues));
+        return false;
+    }
+    std::error_code ec;
+    const auto norm_archive = std::filesystem::absolute(archive, ec).lexically_normal();
+    if (!dry_run) {
+        for (const auto& j : jobs_) {
+            if (!j->writes.empty() && j->writes == norm_archive) {
+                message(Level::error, "A queued or running job already writes this archive.");
+                return false;
+            }
+        }
+    }
+    auto op = std::make_shared<engine::UpdateOptions>();
+    op->archive = archive;
+    op->inputs = inputs;
+    op->profile = *prof;
+    op->limits = extract_options.limits;
+    op->check_content = check_content;
+    op->keep_deleted = keep_deleted;
+    op->dry_run = dry_run;
+    op->threads = job_threads();
+    std::shared_ptr<const archive::SecretBytes> pw = secret;
+    if (!pw && archive == archive_path_ && archive_password_)
+        pw = archive_password_;
+    const bool is_secret = static_cast<bool>(pw);
+    if (pw)
+        op->password = password_source(pw);
+    const std::string profile = op->profile.name + (codec.empty() ? "" : " (codec " + codec + ")");
+    const std::string title = (dry_run ? "Preview update of " : "Update ") + display_of(archive);
+    std::filesystem::path writes = dry_run ? std::filesystem::path{} : norm_archive;
+    SecretRetry retry_factory;
+    std::filesystem::path retry_target;
+    if (is_secret) {
+        retry_target = archive;
+        auto pending = std::make_shared<const PendingUpdate>(
+            PendingUpdate{archive, inputs, dry_run, check_content, keep_deleted});
+        retry_factory = [pending = std::move(pending)](
+                            Model& m, const std::shared_ptr<const archive::SecretBytes>& fresh_pw) {
+            m.start_update(pending->archive, pending->inputs, pending->dry_run, pending->check_content,
+                           pending->keep_deleted, fresh_pw);
+        };
+    }
+    return enqueue(
+               JobKind::update, title, profile,
+               [op = std::move(op)](engine::Progress& pr, const std::stop_token& st) {
+                   const engine::UpdateOptions& o = *op;
+                   auto r = engine::update_archive(o, pr, st);
+                   JobOutcome out;
+                   if (!r) {
+                       out.state = failed_or_cancelled(r.error());
+                       out.summary = (o.dry_run ? "Update preview failed: " : "Archive not updated: ") +
+                                     r.error().message;
+                       if (r.error().code == ErrorCode::authentication_failed) {
+                           auto pending = std::make_shared<const PendingUpdate>(PendingUpdate{
+                               o.archive, o.inputs, o.dry_run, o.check_content, o.keep_deleted});
+                           out.apply = [pending = std::move(pending), summary = out.summary](Model& m) {
+                               m.message(Level::error, summary);
+                               m.pending_update_ = *pending;
+                               m.password_wanted_ = pending->archive;
+                               m.pending_password_action_ =
+                                   [](Model& mm,
+                                      const std::shared_ptr<const archive::SecretBytes>& fresh_pw) {
+                                       if (auto p = std::exchange(mm.pending_update_, std::nullopt))
+                                           mm.start_update(p->archive, p->inputs, p->dry_run,
+                                                           p->check_content, p->keep_deleted, fresh_pw);
+                                   };
+                           };
+                       }
+                       return out;
+                   }
+                   if (o.dry_run) {
+                       out.summary = std::format(
+                           "Update preview of {}: {} added, {} changed, {} moved, {} deleted, {} unchanged",
+                           display_of(o.archive), r->added, r->changed, r->moved, r->deleted, r->unchanged);
+                   } else {
+                       out.summary = std::format(
+                           "Updated {} ({} -> {}, {} added, {} changed, {} moved, {} deleted, {} "
+                           "unchanged){}",
+                           display_of(o.archive), format_bytes(r->old_archive_bytes),
+                           format_bytes(r->archive_bytes), r->added, r->changed, r->moved, r->deleted,
+                           r->unchanged,
+                           r->issues.empty() ? "" : std::format(" ({} warnings)", r->issues.size()));
+                   }
+                   out.report = engine::update_report_json(*r);
+                   if (o.dry_run) {
+                       auto prev_ptr = std::make_shared<UpdatePreview>(
+                           UpdatePreview{o.archive, o.inputs, o.check_content, o.keep_deleted,
+                                         config::profile_to_json(o.profile), std::move(*r)});
+                       out.apply = [prev_ptr = std::move(prev_ptr), summary = out.summary](Model& m) mutable {
+                           leftover_messages(m, prev_ptr->report.leftovers);
+                           for (const auto& i : prev_ptr->report.issues)
+                               m.message(Level::warning, i.path + ": " + i.message);
+                           m.message(prev_ptr->report.issues.empty() ? Level::info : Level::warning, summary);
+                           m.last_update_preview_ = std::move(*prev_ptr);
+                           ++m.update_preview_generation_;
+                       };
+                   } else {
+                       auto rep_ptr = std::make_shared<engine::UpdateReport>(std::move(*r));
+                       out.apply = [rep_ptr = std::move(rep_ptr), archive = o.archive,
+                                    summary = out.summary](Model& m) mutable {
+                           engine::UpdateReport rep = std::move(*rep_ptr);
+                           leftover_messages(m, rep.leftovers);
+                           for (const auto& i : rep.issues)
+                               m.message(Level::warning, i.path + ": " + i.message);
+                           m.message(rep.issues.empty() ? Level::info : Level::warning, summary);
+                           m.last_update_ = std::move(rep);
+                           ++m.update_generation_;
+                           m.last_update_preview_.reset();
+                           if (m.archive_path_ == archive)
+                               m.open_archive(archive, m.archive_password_);
+                       };
+                   }
+                   return out;
+               },
+               {}, false, std::move(writes), is_secret, std::move(retry_factory),
+               std::move(retry_target)) != 0;
+}
+
 Status Model::export_extract_report(const std::filesystem::path& file) const {
     if (!last_extract_)
         return make_error(ErrorCode::not_found, "no extraction report");
@@ -2239,7 +2386,7 @@ void Model::load_history() {
         return;
     }
     constexpr JobKind kinds[] = {JobKind::create,   JobKind::extract, JobKind::verify, JobKind::analyze,
-                                 JobKind::selftest, JobKind::bench,   JobKind::repair};
+                                 JobKind::selftest, JobKind::bench,   JobKind::repair, JobKind::update};
     constexpr JobState states[] = {JobState::done, JobState::failed, JobState::cancelled};
     constexpr std::uint64_t kMaxJobId = 1'000'000'000'000ull;
     auto cap = [](std::string s, std::size_t max_len) {

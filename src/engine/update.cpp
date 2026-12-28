@@ -848,6 +848,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         pe.entry = oe;
         pe.old_entry_idx = i;
         pe.display_path = old_display[i];
+        const Entry* alt_src = &oe;
         if (oe.type == EntryType::file) {
             pe.source = ContentSource::keep_old_stream;
             pe.old_stream = oe.stream;
@@ -869,11 +870,13 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 pe.old_size = oc.stored_size;
                 pe.old_digest = oc.stored_digest;
                 pe.old_origin = oc.content_origin;
+                if (oc.file_like)
+                    alt_src = &old_idx.entries[oc.target_entry];
                 ++rep.untouched_files;
             }
         }
         pe.entry.meta.alt_streams.clear();
-        for (const auto& a : oe.meta.alt_streams)
+        for (const auto& a : alt_src->meta.alt_streams)
             pe.alts.push_back({a.name, true, true, a.stream, a.size, a.digest});
         old_untouched_to_plan[i] = plan.size();
         plan.push_back(std::move(pe));
@@ -1111,6 +1114,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         pe.entry.meta.alt_streams.clear();
         pe.old_entry_idx = i;
         pe.display_path = old_display[i];
+        const Entry* alt_src = &oe;
         if (oe.type == EntryType::file) {
             pe.source = ContentSource::keep_old_stream;
             pe.old_stream = oe.stream;
@@ -1144,6 +1148,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 pe.old_size = oc.stored_size;
                 pe.old_digest = oc.stored_digest;
                 pe.old_origin = oc.content_origin;
+                if (oc.file_like)
+                    alt_src = &old_idx.entries[oc.target_entry];
             }
             if (!old_preserved_by_scan_issue[i]) {
                 ++rep.kept_deleted;
@@ -1153,7 +1159,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 ++rep.unchanged;
             }
         }
-        for (const auto& a : oe.meta.alt_streams)
+        for (const auto& a : alt_src->meta.alt_streams)
             pe.alts.push_back({a.name, true, true, a.stream, a.size, a.digest});
         old_kept_to_plan[i] = plan.size();
         if (oe.type == EntryType::directory)

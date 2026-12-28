@@ -514,6 +514,26 @@ void transforms_panel(Model& m, UiState& ui) {
     ImGui::End();
 }
 
+void pick_files_ui(Model& m, UiState& ui, Platform& platform, bool archive_only,
+                   void (*use)(Model&, UiState&, const std::vector<std::filesystem::path>&)) {
+    platform.open_files(
+        [&m, &ui, use](const auto& p) {
+            if (!p.empty())
+                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
+                m.post([p, &ui, use](Model& mm) { use(mm, ui, p); });
+        },
+        archive_only);
+}
+
+void pick_folders_ui(Model& m, UiState& ui, Platform& platform,
+                     void (*use)(Model&, UiState&, const std::vector<std::filesystem::path>&)) {
+    platform.open_folders([&m, &ui, use](const auto& p) {
+        if (!p.empty())
+            // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
+            m.post([p, &ui, use](Model& mm) { use(mm, ui, p); });
+    });
+}
+
 // The main dashboard.
 void dashboard_panel(Model& m, UiState& ui, Platform& platform) {
     if (ui.focus_dashboard) {
@@ -532,12 +552,10 @@ void dashboard_panel(Model& m, UiState& ui, Platform& platform) {
     };
     ImGui::SeparatorText(T("Inputs"));
     if (ImGui::Button(T("Add files...")))
-        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
-        platform.open_files([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); }, false);
+        pick_files_ui(m, ui, platform, false, [](Model& mm, UiState&, const auto& p) { mm.add_inputs(p); });
     ImGui::SameLine();
     if (ImGui::Button(T("Add folder...")))
-        // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
-        platform.open_folders([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
+        pick_folders_ui(m, ui, platform, [](Model& mm, UiState&, const auto& p) { mm.add_inputs(p); });
     ImGui::SameLine();
     if (ImGui::Button(T("Edit inputs")))
         ui.focus_create = true;
@@ -3661,6 +3679,172 @@ void settings_window(Model& m, UiState& ui, Platform& platform) {
     ImGui::End();
 }
 
+void append_unique_update_inputs(UiState& ui, const std::vector<std::filesystem::path>& paths) {
+    for (const auto& p : paths) {
+        if (std::find(ui.update_inputs.begin(), ui.update_inputs.end(), p) == ui.update_inputs.end())
+            ui.update_inputs.push_back(p);
+    }
+}
+
+void update_window(Model& m, UiState& ui, Platform& platform) {
+    if (!ui.show_update)
+        return;
+    ImGui::SetNextWindowSize(ImVec2(640, 520), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(T("Update archive"), &ui.show_update)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::TextWrapped("%s", T("Write a new archive from an existing one by keeping intact blocks and "
+                               "encoding only added, changed, or overly dead blocks. Preview changes first, "
+                               "then confirm."));
+
+    ImGui::SeparatorText(T("Archive"));
+    ImGui::TextWrapped("%s", ui.update_archive.empty() ? T("(none chosen)")
+                                                       : utf8_from_path(ui.update_archive).c_str());
+    if (ImGui::Button(T("Choose archive...")))
+        pick_files_ui(m, ui, platform, true, [](Model& mm, UiState& u, const auto& p) {
+            u.update_archive = p.front();
+            mm.clear_update_preview();
+        });
+
+    ImGui::SeparatorText(T("Folders and files to update from"));
+    if (ImGui::Button(T("Add folder...##upd")))
+        pick_folders_ui(m, ui, platform, [](Model& mm, UiState& u, const auto& p) {
+            append_unique_update_inputs(u, p);
+            mm.clear_update_preview();
+        });
+    ImGui::SameLine();
+    if (ImGui::Button(T("Add files...##upd")))
+        pick_files_ui(m, ui, platform, false, [](Model& mm, UiState& u, const auto& p) {
+            append_unique_update_inputs(u, p);
+            mm.clear_update_preview();
+        });
+    ImGui::SameLine();
+    ImGui::BeginDisabled(ui.update_inputs.empty());
+    if (ImGui::Button(T("Clear##upd"))) {
+        ui.update_inputs.clear();
+        m.clear_update_preview();
+    }
+    ImGui::EndDisabled();
+
+    if (ui.update_inputs.empty()) {
+        ImGui::TextDisabled("%s", T("Add one or more folders or files to match against the archive."));
+    } else {
+        if (ImGui::BeginChild("##update-inputs", ImVec2(0, 90), ImGuiChildFlags_Borders)) {
+            for (std::size_t i = 0; i < ui.update_inputs.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::SmallButton("X")) {
+                    ui.update_inputs.erase(ui.update_inputs.begin() + static_cast<std::ptrdiff_t>(i));
+                    m.clear_update_preview();
+                    ImGui::PopID();
+                    break;
+                }
+                ImGui::SameLine();
+                ImGui::TextUnformatted(utf8_from_path(ui.update_inputs[i]).c_str());
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndChild();
+    }
+
+    ImGui::SeparatorText(T("Options"));
+    if (ImGui::Checkbox(T("Compare file contents (--check-content)"), &ui.update_check_content))
+        m.clear_update_preview();
+    if (ImGui::Checkbox(T("Keep deleted files in the archive (--keep-deleted)"), &ui.update_keep_deleted))
+        m.clear_update_preview();
+    ImGui::TextDisabled("%s: %s", T("Profile for new blocks"), m.profile_name().c_str());
+
+    const bool update_running = m.status(JobKind::update).kind == JobKind::update;
+    const bool inputs_ready = !ui.update_archive.empty() && !ui.update_inputs.empty();
+    ImGui::BeginDisabled(!inputs_ready || update_running);
+    if (ImGui::Button(T("Preview changes"))) {
+        m.clear_update_preview();
+        m.start_update(ui.update_archive, ui.update_inputs, true, ui.update_check_content,
+                       ui.update_keep_deleted);
+    }
+    ImGui::EndDisabled();
+    progress_panel(m, JobKind::update);
+
+    const auto& prev = m.last_update_preview();
+    const bool preview_matches =
+        prev.has_value() && prev->archive == ui.update_archive && prev->inputs == ui.update_inputs &&
+        prev->check_content == ui.update_check_content && prev->keep_deleted == ui.update_keep_deleted &&
+        !prev->profile_key.empty() && prev->profile_key == m.update_profile_key();
+    if (preview_matches) {
+        const auto& r = prev->report;
+        ImGui::SeparatorText(T("Preview"));
+        ImGui::Text("%s: %llu   %s: %llu   %s: %llu   %s: %llu   %s: %llu", T("Added"),
+                    static_cast<unsigned long long>(r.added), T("Changed"),
+                    static_cast<unsigned long long>(r.changed), T("Moved"),
+                    static_cast<unsigned long long>(r.moved), T("Deleted"),
+                    static_cast<unsigned long long>(r.deleted), T("Unchanged"),
+                    static_cast<unsigned long long>(r.unchanged));
+        if (r.kept_deleted > 0)
+            ImGui::TextDisabled("%s: %llu", T("Kept deleted"),
+                                static_cast<unsigned long long>(r.kept_deleted));
+        if (!r.untouched_roots.empty()) {
+            std::string roots;
+            for (std::size_t i = 0; i < r.untouched_roots.size(); ++i)
+                roots += (i ? ", " : "") + r.untouched_roots[i];
+            ImGui::TextDisabled("%s: %s", T("Untouched folders kept as-is"), roots.c_str());
+        }
+        if (r.rebuilt_fresh)
+            ImGui::TextColored(
+                col_warning(), "%s",
+                T("More than half of content bytes need encoding; the archive will be rebuilt fresh."));
+        if (r.deleted > 0 || r.changed > 0)
+            ImGui::TextWrapped(
+                "%s", T("Note: bytes of deleted or replaced files can remain inside kept blocks. Create a "
+                        "fresh archive if deleted content must be removed for certain."));
+        if (r.changes.empty()) {
+            ImGui::TextDisabled("%s", T("No file content changes detected."));
+        } else if (ImGui::BeginTable("##update-preview-table", 3,
+                                     ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                                         ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable,
+                                     ImVec2(0, 150))) {
+            ImGui::TableSetupColumn(T("Change"), ImGuiTableColumnFlags_WidthFixed, 90);
+            ImGui::TableSetupColumn(T("Path"), ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn(T("Size"), ImGuiTableColumnFlags_WidthFixed, 90);
+            ImGui::TableHeadersRow();
+            constexpr std::size_t kMaxShown = 200;
+            const std::size_t shown = std::min(r.changes.size(), kMaxShown);
+            for (std::size_t i = 0; i < shown; ++i) {
+                const auto& item = r.changes[i];
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextUnformatted(engine::update_action_name(item.action));
+                ImGui::TableSetColumnIndex(1);
+                if (!item.from_path.empty())
+                    ImGui::Text("%s -> %s", item.from_path.c_str(), item.path.c_str());
+                else
+                    ImGui::TextUnformatted(item.path.c_str());
+                ImGui::TableSetColumnIndex(2);
+                ImGui::TextUnformatted(format_bytes(item.size).c_str());
+            }
+            ImGui::EndTable();
+            if (r.changes.size() > kMaxShown)
+                ImGui::TextDisabled("%s %zu %s", T("... and"), r.changes.size() - kMaxShown, T("more"));
+        }
+
+        ImGui::Separator();
+        ImGui::BeginDisabled(update_running);
+        if (ImGui::Button(T("Update archive"))) {
+            if (m.start_update(ui.update_archive, ui.update_inputs, false, ui.update_check_content,
+                               ui.update_keep_deleted)) {
+                ui.show_update = false;
+                ui.focus_jobs = true;
+            }
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button(T("Cancel"))) {
+            m.clear_update_preview();
+            ui.show_update = false;
+        }
+    }
+    ImGui::End();
+}
+
 } // namespace
 
 void explorer_show(const Model& m, UiState& ui, std::size_t entry) {
@@ -3727,15 +3911,23 @@ void draw(Model& m, UiState& ui, Platform& platform) {
     }
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu(T("File"))) {
-            if (ImGui::MenuItem(T("Add files to archive...")))
-                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
-                platform.open_files([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); },
-                                    false);
-            if (ImGui::MenuItem(T("Add folder to archive...")))
-                // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
-                platform.open_folders([&m](const auto& p) { m.post([p](Model& mm) { mm.add_inputs(p); }); });
+            if (ImGui::MenuItem(T("Add files to the list...")))
+                pick_files_ui(m, ui, platform, false,
+                              [](Model& mm, UiState&, const auto& p) { mm.add_inputs(p); });
+            if (ImGui::MenuItem(T("Add folder to the list...")))
+                pick_folders_ui(m, ui, platform,
+                                [](Model& mm, UiState&, const auto& p) { mm.add_inputs(p); });
             if (ImGui::MenuItem(T("Open archive..."), "Ctrl+O"))
                 pick_archive(m, platform, [](Model& mm, const auto& p) { mm.open_archive(p); });
+            if (ImGui::MenuItem(T("Update archive..."))) {
+                ui.show_update = true;
+                if (ui.update_archive.empty() && !m.archive_path().empty())
+                    ui.update_archive = m.archive_path();
+                if (ui.update_inputs.empty()) {
+                    for (const auto& it : m.inputs())
+                        ui.update_inputs.push_back(it.path);
+                }
+            }
             if (ImGui::MenuItem(T("Repair archive...")))
                 pick_archive(m, platform, [](Model& mm, const auto& p) { mm.start_repair(p); });
             if (ImGui::MenuItem(T("Create archive"), "F6", false, m.create_readiness().ready()))
@@ -3863,6 +4055,7 @@ void draw(Model& m, UiState& ui, Platform& platform) {
     selftest_window(m, ui);
     about_window(ui);
     settings_window(m, ui, platform);
+    update_window(m, ui, platform);
     if (ui.confirm_overwrite_archive) {
         ImGui::OpenPopup(T("Replace archive?"));
         ui.confirm_overwrite_archive = false;

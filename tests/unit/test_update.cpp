@@ -1683,3 +1683,130 @@ TEST(Update, SmallTailBlockSharedWithLargeStreamIsPinned) {
     EXPECT_EQ(ur->blocks_encoded, 1u);
     verify_and_extract_matches(arc, src, t / "out");
 }
+
+TEST(Update, MaterializedArchivedHardlinkPreservesTargetAltStreams) {
+    TempDir t("update-hardlink-ads-materialize");
+    const stdfs::path root_a = t / "rootA";
+    const Bytes file_bytes{'p', 'a', 'y', 'l', 'o', 'a', 'd', '!'};
+    const Bytes ads_bytes{'a', 'd', 's', '-', 'd', 'a', 't', 'a'};
+    write_bytes(root_a / "orig.txt", file_bytes);
+
+    fs::ScanOptions so;
+    so.capture_security = false;
+    so.capture_ownership = false;
+    so.capture_xattrs = false;
+    const auto scanned = fs::scan(std::array{root_a}, so);
+    ASSERT_TRUE(scanned) << scanned.error().message;
+    std::map<std::string, archive::Metadata> metas;
+    for (const auto& se : scanned->entries)
+        metas[unicode::to_display_utf8(se.entry.name)] = se.entry.meta;
+
+    const auto* zstd = Registry::instance().block_method(method_id::zstd);
+    ASSERT_NE(zstd, nullptr);
+    const archive::StageSpec spec{zstd, default_params(zstd->info())};
+
+    // Build an archive with:
+    //   0: rootA (dir)
+    //   1: rootA/orig.txt (file, has alt stream "note")
+    //   2: rootA/kept_link.txt (hardlink -> 1, empty alt_streams as create writes)
+    //   3: rootB (dir, untouched during update of rootA)
+    //   4: rootB/untouched_link.txt (hardlink -> 1, empty alt_streams)
+    const stdfs::path arc = t / "hl_ads.pkra";
+    {
+        archive::WriterOptions wo;
+        wo.overwrite = true;
+        auto wr = archive::ArchiveWriter::create(arc, wo);
+        ASSERT_TRUE(wr) << wr.error().message;
+
+        Bytes raw = file_bytes;
+        raw.insert(raw.end(), ads_bytes.begin(), ads_bytes.end());
+        const auto enc = archive::encode_block(raw, std::span(&spec, 1), BlockContext{});
+        ASSERT_TRUE(enc) << enc.error().message;
+        const auto b0 = wr->add_block(*enc);
+        ASSERT_TRUE(b0);
+
+        auto& idx = wr->index();
+        idx.chunks.push_back({*b0, 0, file_bytes.size(), Blake3::hash(file_bytes)});
+        idx.chunks.push_back({*b0, file_bytes.size(), ads_bytes.size(), Blake3::hash(ads_bytes)});
+
+        archive::StreamDesc s_file;
+        s_file.size = file_bytes.size();
+        s_file.chunks = {{0, 1}};
+        archive::StreamDesc s_ads;
+        s_ads.size = ads_bytes.size();
+        s_ads.chunks = {{1, 1}};
+        idx.streams = {s_file, s_ads};
+
+        archive::Entry e_root_a;
+        e_root_a.type = archive::EntryType::directory;
+        e_root_a.name = "rootA";
+        e_root_a.meta = metas["rootA"];
+
+        archive::Entry e_orig;
+        e_orig.type = archive::EntryType::file;
+        e_orig.parent = 1;
+        e_orig.name = "orig.txt";
+        e_orig.size = file_bytes.size();
+        e_orig.stream = 0;
+        e_orig.digest = Blake3::hash(file_bytes);
+        e_orig.meta = metas["orig.txt"];
+        e_orig.meta.alt_streams.push_back({"note", ads_bytes.size(), 1u, Blake3::hash(ads_bytes)});
+
+        archive::Entry e_kept_link;
+        e_kept_link.type = archive::EntryType::hardlink;
+        e_kept_link.parent = 1;
+        e_kept_link.name = "kept_link.txt";
+        e_kept_link.hardlink_target = 1;
+
+        archive::Entry e_root_b;
+        e_root_b.type = archive::EntryType::directory;
+        e_root_b.name = "rootB";
+        e_root_b.meta = metas["rootA"];
+
+        archive::Entry e_untouched_link;
+        e_untouched_link.type = archive::EntryType::hardlink;
+        e_untouched_link.parent = 4;
+        e_untouched_link.name = "untouched_link.txt";
+        e_untouched_link.hardlink_target = 1;
+
+        idx.entries = {e_root_a, e_orig, e_kept_link, e_root_b, e_untouched_link};
+        ASSERT_TRUE(wr->finish());
+    }
+
+    // Modify rootA/orig.txt (so its old entry is no longer unchanged) and keep rootA/kept_link.txt deleted
+    // with --keep-deleted while leaving rootB untouched. Both hardlinks must materialize as files with
+    // the original target's "note" alternate stream intact.
+    write_text(root_a / "orig.txt", "modified orig content");
+    UpdateOptions uo;
+    uo.archive = arc;
+    uo.inputs = {root_a};
+    uo.profile = *config::find_builtin("Quick");
+    uo.keep_deleted = true;
+    uo.threads = 2;
+    Progress pr;
+    const auto ur = update_archive(uo, pr);
+    ASSERT_TRUE(ur) << ur.error().message;
+    EXPECT_TRUE(ur->post_write_verified);
+
+    const auto rd = archive::ArchiveReader::open(arc);
+    ASSERT_TRUE(rd) << rd.error().message;
+    bool saw_untouched = false;
+    bool saw_kept = false;
+    const Digest256 want_ads = Blake3::hash(ads_bytes);
+    for (const auto& e : rd->index().entries) {
+        if (e.name == "untouched_link.txt" || e.name == "kept_link.txt") {
+            EXPECT_EQ(e.type, archive::EntryType::file) << e.name;
+            EXPECT_EQ(e.digest, Blake3::hash(file_bytes)) << e.name;
+            ASSERT_EQ(e.meta.alt_streams.size(), 1u) << e.name;
+            EXPECT_EQ(e.meta.alt_streams[0].name, "note");
+            EXPECT_EQ(e.meta.alt_streams[0].size, ads_bytes.size());
+            EXPECT_EQ(e.meta.alt_streams[0].digest, want_ads);
+            if (e.name == "untouched_link.txt")
+                saw_untouched = true;
+            else
+                saw_kept = true;
+        }
+    }
+    EXPECT_TRUE(saw_untouched);
+    EXPECT_TRUE(saw_kept);
+}
