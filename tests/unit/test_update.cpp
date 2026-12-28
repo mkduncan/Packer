@@ -677,6 +677,7 @@ TEST(Update, QuarterDeadBlockIsReencodedAndHalfBytesTriggersFreshRebuild) {
     uo.archive = arc;
     uo.inputs = {src};
     uo.profile = *config::find_builtin("Quick");
+    uo.profile.solid.enabled = false; // isolate per-block 25% and fresh-rebuild thresholds
     uo.threads = 2;
     Progress pr;
     const auto r1 = update_archive(uo, pr);
@@ -727,6 +728,7 @@ TEST(Update, WholeArchiveThreePercentDeadLimitReencodesDeadestBlocks) {
     uo.archive = arc;
     uo.inputs = {src};
     uo.profile = *config::find_builtin("Quick");
+    uo.profile.solid.enabled = false; // isolate 3% whole-archive dead limit from small-block joining
     uo.threads = 2;
     Progress pr;
     const auto ur = update_archive(uo, pr);
