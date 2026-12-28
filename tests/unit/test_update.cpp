@@ -744,12 +744,23 @@ TEST(Update, SmallBlocksFromEarlierUpdatesAreJoined) {
     TempDir t("update-join-small");
     const stdfs::path src = t / "folder";
     std::mt19937 g(406);
-    // Main solid block (~1.6 MiB raw) across 8 compressible files.
+    // Main solid text block (~1.6 MiB raw) across 8 compressible files, plus one small
+    // unrelated-lane binary block (~60 KiB) that text-only updates must leave untouched.
     for (int i = 0; i < 8; ++i)
         write_bytes(src / ("base_" + std::to_string(i) + ".txt"), compressible_bytes(200'000, g));
+    Bytes bin_data(60'000, std::uint8_t{0});
+    for (std::size_t i = 0; i < bin_data.size(); i += 8)
+        bin_data[i] = static_cast<std::uint8_t>(i & 0xFFu);
+    write_bytes(src / "table.bin", bin_data);
 
     const stdfs::path arc = t / "join.pkra";
     ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick"));
+    std::size_t initial_blocks = 0;
+    {
+        const auto rd = archive::ArchiveReader::open(arc);
+        ASSERT_TRUE(rd);
+        initial_blocks = rd->index().blocks.size();
+    }
 
     UpdateOptions uo;
     uo.archive = arc;
@@ -765,16 +776,18 @@ TEST(Update, SmallBlocksFromEarlierUpdatesAreJoined) {
         const auto ur = update_archive(uo, pr);
         ASSERT_TRUE(ur) << ur.error().message;
         EXPECT_FALSE(ur->rebuilt_fresh);
-        EXPECT_GE(ur->blocks_copied, 1u); // main ~1.6 MiB block stays copied
-        if (step >= 1) {
+        EXPECT_GE(ur->blocks_copied, initial_blocks); // main text + untouched binary blocks stay copied
+        if (step == 0) {
+            EXPECT_EQ(ur->blocks_joined, 0u); // unrelated small binary block not touched
+        } else {
             EXPECT_GE(ur->blocks_joined, 1u);
         }
         joined_total += ur->blocks_joined;
         final_blocks = ur->blocks;
     }
     EXPECT_GE(joined_total, 5u);
-    // Instead of accumulating 1 + 6 = 7 blocks, earlier small blocks stay consolidated.
-    EXPECT_LE(final_blocks, 2u);
+    // Instead of accumulating initial_blocks + 6 blocks, earlier small text blocks stay consolidated.
+    EXPECT_LE(final_blocks, initial_blocks + 1u);
     verify_and_extract_matches(arc, src, t / "out");
 }
 
