@@ -303,6 +303,7 @@ def self_test() -> int:
         "linux-container-memcap",
         "linux-prev-release-compat",
         "linux-recovery",
+        "linux-update",
         "linux-asan-ubsan",
         "linux-tsan",
         "linux-clang",
@@ -360,8 +361,8 @@ jobs:
 
     good_jobs = [{"name": n, "status": "completed", "conclusion": "success"} for n in expected_jobs]
     ok, msg = verify_ci_jobs(expected_jobs, good_jobs, "123")
-    if not ok or msg != "21/21":
-        print(f"SELF-TEST FAIL: good 21/21 rejected: {ok} {msg}", file=sys.stderr)
+    if not ok or msg != "22/22":
+        print(f"SELF-TEST FAIL: good 22/22 rejected: {ok} {msg}", file=sys.stderr)
         return 1
 
     # Negative cases: missing, skipped, failure, cancelled, in_progress.
@@ -412,13 +413,13 @@ jobs:
     concat = json.dumps(good_jobs[:10]) + "\n" + json.dumps(good_jobs[10:])
     loaded = load_jobs_json(concat)
     ok, msg = verify_ci_jobs(expected_jobs, loaded, "456")
-    if not ok or msg != "21/21":
+    if not ok or msg != "22/22":
         print(f"SELF-TEST FAIL: paginated load failed: {ok} {msg}", file=sys.stderr)
         return 1
 
     print(
         "check-ci-jobs self-test PASSED "
-        "(21/21 current + 18/18 pre-split parsed, 5 negative job cases rejected, 1- and 2-attempt durations exact)."
+        "(22/22 current + 18/18 pre-split parsed, 5 negative job cases rejected, 1- and 2-attempt durations exact)."
     )
     return 0
 

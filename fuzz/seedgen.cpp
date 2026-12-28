@@ -803,8 +803,9 @@ int main(int argc, char** argv) {
     const stdfs::path out = argv[1];
     std::error_code ec;
     // Emptied first, so seeds an earlier version wrote elsewhere do not stay.
-    for (const char* d : {"index", "archive", "profile", "codec", "identify", "identify-signatures",
-                          "transform", "extract", "salvage", "recovery", "repair", "cli", "gui_files"}) {
+    for (const char* d :
+         {"index", "archive", "profile", "codec", "identify", "identify-signatures", "transform", "extract",
+          "salvage", "recovery", "repair", "update", "cli", "gui_files"}) {
         stdfs::remove_all(out / d, ec);
         stdfs::create_directories(out / d, ec);
     }
@@ -1301,6 +1302,61 @@ int main(int argc, char** argv) {
         put(out / "repair" / "cut", Bytes{0, 16, 5, 1});
     }
 
+    // update: non-deterministic, encrypted, recovery-record, and damaged archives prefixed with mode byte.
+    {
+        const stdfs::path in = out / "update-input";
+        const stdfs::path a = out / "update-input.pkra";
+        stdfs::create_directories(in, ec);
+        put(in / "a.txt", Bytes{'a', 'l', 'p', 'h', 'a', '\n'});
+        put(in / "old.txt", Bytes{'o', 'l', 'd', ' ', 'c', 'o', 'n', 't', 'e', 'n', 't', '\n'});
+        auto write_seed = [&](const std::string& name, std::uint8_t mode, const Bytes& raw) {
+            Bytes b;
+            b.reserve(1 + raw.size());
+            b.push_back(mode);
+            b.insert(b.end(), raw.begin(), raw.end());
+            put(out / "update" / name, b);
+        };
+        engine::CreateOptions o;
+        o.inputs = {in};
+        o.output = a;
+        o.profile = *config::find_builtin("Quick");
+        o.deterministic = false;
+        o.overwrite = true;
+        o.threads = 1;
+        engine::Progress pr;
+        Bytes bytes;
+        if (engine::create_archive(o, pr) && fs::read_whole_file(a, bytes, 1u << 20)) {
+            write_seed("plain.update", 0, bytes);
+            write_seed("check-content.update", 1, bytes);
+            write_seed("keep-deleted.update", 2, bytes);
+            write_seed("dry-run.update", 4, bytes);
+            Bytes damaged = bytes;
+            if (damaged.size() > 80)
+                damaged[70] ^= 0xFF;
+            write_seed("damaged-block.update", 0, damaged);
+        } else {
+            std::fprintf(stderr, "seed update plain failed\n");
+            ++failures;
+        }
+        o.encryption = archive::EncryptOptions{"fuzz-password", 1, 8192};
+        if (engine::create_archive(o, pr) && fs::read_whole_file(a, bytes, 1u << 20)) {
+            write_seed("encrypted.update", 8, bytes);
+        } else {
+            std::fprintf(stderr, "seed update encrypted failed\n");
+            ++failures;
+        }
+        o.encryption.reset();
+        o.recovery_percent = 5;
+        if (engine::create_archive(o, pr) && fs::read_whole_file(a, bytes, 1u << 20)) {
+            write_seed("recovery.update", 0, bytes);
+        } else {
+            std::fprintf(stderr, "seed update recovery failed\n");
+            ++failures;
+        }
+        stdfs::remove_all(in, ec);
+        stdfs::remove(a, ec);
+    }
+
     // cli: NUL-separated argv lists exercising commands, flags, --set overrides, and limits.
     {
         auto put_cli = [&](const std::string& name, const std::vector<std::string>& cli_args) {
@@ -1314,6 +1370,8 @@ int main(int argc, char** argv) {
         };
         put_cli("recovery", {"create", "out.pkra", "in", "--recovery", "3%"});
         put_cli("repair", {"repair", "in.pkra", "--output", "out.pkra", "--dry-run"});
+        put_cli("update", {"update", "out.pkra", "in", "--profile", "Balanced", "--check-content",
+                           "--keep-deleted", "--dry-run", "--recovery", "3%"});
         put_cli("create", {"create", "out.pkra", "in", "--profile", "Balanced", "--set", "solid.block_mib=16",
                            "--deterministic", "--threads", "2"});
         put_cli("extract", {"extract", "a.pkra", "--output", "out", "--existing", "resume", "--names", "map",

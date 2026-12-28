@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'sizes (full matrix vs external tools) or compare (interleaved ratio vs baseline release)'
+        description: 'sizes (full matrix vs external tools), compare (interleaved ratio vs baseline release), or update (silesia Maximum update speed)'
         required: false
         default: 'sizes'
         type: choice
-        options: [sizes, compare]
+        options: [sizes, compare, update]
       baseline_tag:
         description: 'Release tag for compare mode (e.g. v0.2.4)'
         required: false
@@ -76,7 +76,7 @@ jobs:
       - name: Build Packer CLI and test binaries
         run: |
           cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
-          if [ "${{ inputs.mode || 'sizes' }}" = "sizes" ]; then
+          if [ "${{ inputs.mode || 'sizes' }}" = "sizes" ] || [ "${{ inputs.mode || 'sizes' }}" = "update" ]; then
             cmake --build --preset linux-static-core --target packer_cli packer_testtool
           else
             cmake --build --preset linux-static-core --target packer_cli
@@ -430,4 +430,66 @@ jobs:
           path: |
             compare-windows.json
             compare-windows.txt
+          retention-days: 14
+
+  update-linux:
+    needs: build-tools
+    if: inputs.mode == 'update'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .bench-cache
+          key: bench-ext-silesia-${{ hashFiles('scripts/bench-corpora.json') }}-${{ github.run_id }}
+          restore-keys: |
+            bench-ext-silesia-${{ hashFiles('scripts/bench-corpora.json') }}
+            bench-ext-all-${{ hashFiles('scripts/bench-corpora.json') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bench-tools-linux
+          path: stage-bin
+      - name: Materialize silesia corpus
+        id: corpora
+        run: |
+          set -euo pipefail
+          chmod +x stage-bin/packer stage-bin/packer_testtool
+          mkdir -p .bench-cache
+          files() { find .bench-cache -type f ! -name '*.tmp' | wc -l; }
+          had=$(files)
+          trap '[ "$(files)" = "$had" ] || echo new_files=true >> "$GITHUB_OUTPUT"' EXIT
+          sudo apt-get update && sudo apt-get install -y 7zip
+          python3 scripts/bench-corpus.py --out /tmp/corpora \
+            --external-manifest scripts/bench-corpora.json --cache .bench-cache \
+            --deps-cache .deps/dl --only silesia
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.corpora.outputs.new_files == 'true'
+        with:
+          path: .bench-cache
+          key: bench-ext-silesia-${{ hashFiles('scripts/bench-corpora.json') }}-${{ github.run_id }}
+      - name: Measure silesia Maximum update time (changed xml <= 0.10x create)
+        run: |
+          set -euo pipefail
+          python3 scripts/check-update.py \
+            --packer stage-bin/packer \
+            --testtool stage-bin/packer_testtool \
+            --work-dir "$RUNNER_TEMP" \
+            --only-speed-corpus /tmp/corpora/silesia \
+            --change-file xml \
+            --profile Maximum \
+            --max-ratio 0.10 \
+            --json-out update-silesia.json | tee update-silesia.txt
+          cat update-silesia.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bench-update-linux
+          path: |
+            update-silesia.json
+            update-silesia.txt
           retention-days: 14

@@ -1,0 +1,2051 @@
+#include "engine/update.hpp"
+
+#include "archive/codec.hpp"
+#include "archive/pipeline.hpp"
+#include "archive/recovery.hpp"
+#include "archive/writer.hpp"
+#include "core/async.hpp"
+#include "core/unicode.hpp"
+#include "engine/create_internal.hpp"
+#include "engine/policy.hpp"
+#include "engine/report_json.hpp"
+#include "engine/verify.hpp"
+#include "filesystem/file.hpp"
+#include "filesystem/os.hpp"
+#include "filesystem/scan.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <format>
+#include <limits>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <tuple>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace packer::engine {
+
+const char* update_action_name(UpdateAction a) noexcept {
+    switch (a) {
+    case UpdateAction::added:
+        return "added";
+    case UpdateAction::changed:
+        return "changed";
+    case UpdateAction::moved:
+        return "moved";
+    case UpdateAction::deleted:
+        return "deleted";
+    case UpdateAction::kept_deleted:
+        return "kept_deleted";
+    case UpdateAction::unchanged:
+        return "unchanged";
+    case UpdateAction::untouched:
+        return "untouched";
+    }
+    return "unknown";
+}
+
+namespace {
+
+using namespace archive;
+using detail::Builder;
+using detail::BuilderBudgets;
+using detail::copy_stream_reencode;
+using detail::read_stream_into;
+using detail::ReadOutcome;
+using detail::same_path;
+using detail::SharedStreams;
+using detail::SimilarStreams;
+namespace stdfs = std::filesystem;
+
+Error damaged_archive_error(const Error& err) {
+    if (err.code == ErrorCode::corrupt || err.code == ErrorCode::verification_failed) {
+        if (err.message.find("repair") == std::string::npos)
+            return Error{err.code,
+                         err.message + "; archive is damaged (use 'repair' if it has a recovery record)"};
+    }
+    return err;
+}
+
+std::string component_key(NameEncoding enc, std::string_view name) {
+    std::string k;
+    k.reserve(name.size() + 1);
+    k.push_back(static_cast<char>(static_cast<std::uint8_t>(enc) + 1));
+    k.append(name);
+    return k;
+}
+
+// Effective content of a file or hardlink entry in the old index.
+struct OldFileContent {
+    bool file_like = false;
+    std::size_t target_entry = 0;
+    std::uint64_t stored_size = 0;
+    std::uint64_t stream = 0;
+    Digest256 stored_digest{};
+    std::optional<ContentOrigin> content_origin;
+    std::uint64_t orig_size = 0;
+    Digest256 orig_digest{};
+};
+
+OldFileContent resolve_old_content(const Index& x, std::size_t idx) {
+    OldFileContent out;
+    const Entry& e = x.entries[idx];
+    std::size_t target = idx;
+    if (e.type == EntryType::hardlink) {
+        if (e.hardlink_target >= x.entries.size())
+            return out;
+        target = static_cast<std::size_t>(e.hardlink_target);
+    } else if (e.type != EntryType::file) {
+        return out;
+    }
+    const Entry& fe = x.entries[target];
+    if (fe.type != EntryType::file)
+        return out;
+    out.file_like = true;
+    out.target_entry = target;
+    out.stored_size = fe.size;
+    out.stream = fe.stream;
+    out.stored_digest = fe.digest;
+    out.content_origin = fe.meta.content_origin;
+    out.orig_size = fe.meta.content_origin ? fe.meta.content_origin->size : fe.size;
+    out.orig_digest = fe.meta.content_origin ? fe.meta.content_origin->digest : fe.digest;
+    return out;
+}
+
+Result<Digest256> hash_disk_file(const stdfs::path& path, const std::optional<fs::FileStamp>& expected_id,
+                                 std::uint64_t expected_size, Progress& pr, const std::stop_token& stop) {
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        PACKER_TRY_ASSIGN(fs::InputFile f,
+                          expected_id ? fs::InputFile::open_source(path) : fs::InputFile::open(path));
+        PACKER_TRY_ASSIGN(const fs::FileStamp before, f.stamp());
+        if (expected_id && !before.same_identity(*expected_id))
+            return make_error(ErrorCode::changed_during_read,
+                              "source file identity changed since scanning (replaced with another file or "
+                              "link)");
+        if (before.size != expected_size)
+            return make_error(ErrorCode::changed_during_read, "source file size changed since scanning");
+        auto stamp_unchanged = [&]() -> Result<bool> {
+            PACKER_TRY_ASSIGN(const fs::FileStamp cur, f.stamp());
+            return cur.same_identity(before) && cur.size == before.size && cur.mtime_ns == before.mtime_ns &&
+                   cur.change_ns == before.change_ns;
+        };
+        Bytes buf(static_cast<std::size_t>(std::min<std::uint64_t>(before.size, 4u << 20)));
+        Blake3 h;
+        std::uint64_t off = 0;
+        bool changed = false;
+        while (off < before.size) {
+            pr.pause_point(stop);
+            if (stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
+            const std::size_t want =
+                static_cast<std::size_t>(std::min<std::uint64_t>(buf.size(), before.size - off));
+            PACKER_TRY_ASSIGN(const std::size_t got, f.read_at(off, MutableByteSpan(buf).first(want)));
+            if (got == 0) {
+                changed = true;
+                break;
+            }
+            h.update(ByteSpan(buf).first(got));
+            off += got;
+            if (off < before.size) {
+                PACKER_TRY_ASSIGN(const bool ok, stamp_unchanged());
+                if (!ok) {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        PACKER_TRY_ASSIGN(const bool same, stamp_unchanged());
+        std::uint8_t extra = 0;
+        const auto more = f.read_at(before.size, MutableByteSpan(&extra, 1));
+        if (changed || !same || (more && *more != 0))
+            continue;
+        return h.finalize();
+    }
+    return make_error(ErrorCode::changed_during_read, "file kept changing while it was hashed");
+}
+
+Result<bool> alt_streams_reusable(const Entry& old_e, const fs::ScanEntry& new_se, bool check_content,
+                                  Progress& pr, const std::stop_token& stop) {
+    if (old_e.meta.alt_streams.empty() && new_se.alt_streams.empty())
+        return true;
+    if (old_e.meta.alt_streams.size() != new_se.alt_streams.size())
+        return false;
+    if (!old_e.meta.mtime_ns.has_value() || !new_se.entry.meta.mtime_ns.has_value() ||
+        *old_e.meta.mtime_ns != *new_se.entry.meta.mtime_ns)
+        return false;
+    std::vector<const AltStream*> old_sorted;
+    old_sorted.reserve(old_e.meta.alt_streams.size());
+    for (const auto& a : old_e.meta.alt_streams)
+        old_sorted.push_back(&a);
+    std::sort(old_sorted.begin(), old_sorted.end(),
+              [](const AltStream* a, const AltStream* b) { return a->name < b->name; });
+    std::vector<const fs::AltStreamSource*> new_sorted;
+    new_sorted.reserve(new_se.alt_streams.size());
+    for (const auto& a : new_se.alt_streams)
+        new_sorted.push_back(&a);
+    std::sort(new_sorted.begin(), new_sorted.end(),
+              [](const fs::AltStreamSource* a, const fs::AltStreamSource* b) { return a->name < b->name; });
+    for (std::size_t i = 0; i < old_sorted.size(); ++i) {
+        if (old_sorted[i]->name != new_sorted[i]->name || old_sorted[i]->size != new_sorted[i]->size)
+            return false;
+        if (check_content) {
+#if defined(_WIN32)
+            const stdfs::path ap = new_se.source.native() + L":" + unicode::wtf8_to_wide(new_sorted[i]->name);
+#else
+            const stdfs::path ap = new_se.source;
+#endif
+            auto dh = hash_disk_file(ap, std::nullopt, new_sorted[i]->size, pr, stop);
+            if (!dh)
+                return std::unexpected(dh.error());
+            if (*dh != old_sorted[i]->digest)
+                return false;
+        }
+    }
+    return true;
+}
+
+std::uint64_t interval_union_bytes(std::vector<std::pair<std::uint64_t, std::uint64_t>>& intervals) {
+    if (intervals.empty())
+        return 0;
+    std::sort(intervals.begin(), intervals.end());
+    std::uint64_t total = 0;
+    std::uint64_t cur_lo = intervals[0].first;
+    std::uint64_t cur_hi = intervals[0].second;
+    for (std::size_t i = 1; i < intervals.size(); ++i) {
+        const auto [lo, hi] = intervals[i];
+        if (lo <= cur_hi) {
+            cur_hi = std::max(cur_hi, hi);
+        } else {
+            total += cur_hi - cur_lo;
+            cur_lo = lo;
+            cur_hi = hi;
+        }
+    }
+    total += cur_hi - cur_lo;
+    return total;
+}
+
+enum class ContentSource : std::uint8_t {
+    none,
+    keep_old_stream,
+    encode_disk_file,
+    reencode_old_stream,
+    hardlink_to_plan,
+};
+
+struct PlannedAlt {
+    std::string name;
+    bool keep_old = false;
+    bool from_old_archive = false; // re-encode from reader when !keep_old
+    std::uint64_t old_stream = 0;
+    std::uint64_t size = 0;
+    Digest256 old_digest{};
+};
+
+struct PlannedEntry {
+    std::size_t parent_plan_idx = std::numeric_limits<std::size_t>::max();
+    Entry entry;
+    ContentSource source = ContentSource::none;
+    std::optional<std::size_t> old_entry_idx;
+    std::optional<std::size_t> scan_idx;
+    std::size_t hardlink_plan_idx = std::numeric_limits<std::size_t>::max();
+    std::uint64_t old_stream = 0;
+    std::uint64_t old_size = 0;
+    Digest256 old_digest{};
+    std::optional<ContentOrigin> old_origin;
+    std::vector<PlannedAlt> alts;
+    std::string display_path;
+};
+
+void mark_stream_recursive(const Index& old_idx, std::uint64_t stream_id, std::vector<bool>& stream_used,
+                           std::vector<bool>& block_used,
+                           std::vector<std::vector<std::pair<std::uint64_t, std::uint64_t>>>& used_ranges) {
+    std::vector<std::uint64_t> stack;
+    stack.push_back(stream_id);
+    while (!stack.empty()) {
+        const std::uint64_t sid = stack.back();
+        stack.pop_back();
+        if (sid >= old_idx.streams.size() || stream_used[static_cast<std::size_t>(sid)])
+            continue;
+        stream_used[static_cast<std::size_t>(sid)] = true;
+        const StreamDesc& s = old_idx.streams[static_cast<std::size_t>(sid)];
+        if (s.kind == StreamKind::derived) {
+            for (const auto in : s.inputs)
+                stack.push_back(in);
+            continue;
+        }
+        for (const auto& r : s.chunks) {
+            for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+                const ChunkDesc& ch = old_idx.chunks[static_cast<std::size_t>(c)];
+                const auto bi = static_cast<std::size_t>(ch.block);
+                block_used[bi] = true;
+                if (ch.length > 0)
+                    used_ranges[bi].emplace_back(ch.offset, ch.offset + ch.length);
+            }
+        }
+    }
+}
+
+bool stream_touches_dropped(const Index& old_idx, std::uint64_t stream_id,
+                            const std::vector<bool>& drop_block, std::vector<std::int8_t>& memo) {
+    const auto si = static_cast<std::size_t>(stream_id);
+    if (memo[si] >= 0)
+        return memo[si] != 0;
+    const StreamDesc& s = old_idx.streams[si];
+    bool hit = false;
+    if (s.kind == StreamKind::derived) {
+        for (const auto in : s.inputs) {
+            if (stream_touches_dropped(old_idx, in, drop_block, memo)) {
+                hit = true;
+                break;
+            }
+        }
+    } else {
+        for (const auto& r : s.chunks) {
+            for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+                if (drop_block[static_cast<std::size_t>(old_idx.chunks[static_cast<std::size_t>(c)].block)]) {
+                    hit = true;
+                    break;
+                }
+            }
+            if (hit)
+                break;
+        }
+    }
+    memo[si] = hit ? 1 : 0;
+    return hit;
+}
+
+} // namespace
+
+Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
+                                    const std::stop_token& external_stop) {
+    UpdateReport rep;
+    rep.archive = o.archive;
+    rep.profile = o.profile.name;
+    rep.dry_run = o.dry_run;
+    if (o.inputs.empty())
+        return make_error(ErrorCode::invalid_argument, "no inputs given");
+    const auto prof_issues = config::validate_profile(o.profile);
+    if (config::has_errors(prof_issues))
+        return make_error(ErrorCode::invalid_argument, "profile '" + o.profile.name + "' is invalid:\n" +
+                                                           config::format_issues(prof_issues));
+    if (o.recovery_percent && *o.recovery_percent != 0 &&
+        (*o.recovery_percent < kMinRecoveryPercent || *o.recovery_percent > kMaxRecoveryPercent))
+        return make_error(ErrorCode::invalid_argument,
+                          std::format("a recovery record takes {} to {} percent (or 0 to remove it)",
+                                      kMinRecoveryPercent, kMaxRecoveryPercent));
+    for (const auto& inp : o.inputs) {
+        if (fs::probe(inp) == fs::PathKind::none)
+            return make_error(ErrorCode::not_found, "input '" + fs::os::display(inp) + "' does not exist");
+    }
+
+    pr.reset(JobPhase::scanning);
+    std::stop_source internal;
+    std::stop_callback forward(external_stop, [&] { internal.request_stop(); });
+    const std::stop_token stop = internal.get_token();
+    const auto& opt = o.profile.optimization;
+    std::atomic<bool> hard_expired{false};
+    auto check_hard_limit = [&]() -> bool {
+        if (!opt.hard_time_limit || !opt.time_budget_seconds)
+            return false;
+        if (pr.elapsed_seconds() >= static_cast<double>(opt.time_budget_seconds)) {
+            hard_expired = true;
+            internal.request_stop();
+            return true;
+        }
+        return false;
+    };
+    std::mutex watchdog_mutex;
+    std::condition_variable watchdog_cv;
+    StopThread watchdog;
+    if (opt.hard_time_limit && opt.time_budget_seconds) {
+        watchdog = start_stop_thread([&](std::stop_token st) {
+            std::stop_callback wake(st, [&] {
+                {
+                    std::lock_guard lock(watchdog_mutex);
+                }
+                watchdog_cv.notify_all();
+            });
+            std::unique_lock lock(watchdog_mutex);
+            while (!st.stop_requested()) {
+                if (check_hard_limit())
+                    return;
+                watchdog_cv.wait_for(lock, std::chrono::milliseconds(20),
+                                     [&] { return st.stop_requested(); });
+            }
+        });
+    }
+    auto failed = [&](const Error& e) -> Error {
+        if (hard_expired && e.code == ErrorCode::cancelled)
+            return Error{ErrorCode::cancelled,
+                         std::format("hard time limit of {} s reached; archive was not replaced",
+                                     opt.time_budget_seconds)};
+        return e;
+    };
+
+    // Capture the password once when opening an encrypted archive so we can
+    // re-seal under a new identifier/salt/key and verify without prompting again.
+    std::optional<SecretBytes> held_password;
+    auto wrapped_password = [&]() -> Result<SecretBytes> {
+        if (held_password)
+            return SecretBytes::copy(held_password->view());
+        if (o.password) {
+            PACKER_TRY_ASSIGN(SecretBytes pw, o.password());
+            PACKER_TRY_ASSIGN(SecretBytes copy, SecretBytes::copy(pw.view()));
+            held_password.emplace(std::move(copy));
+            return pw;
+        }
+        if (o.encryption) {
+            PACKER_TRY_ASSIGN(SecretBytes copy, SecretBytes::copy(o.encryption->password));
+            held_password.emplace(std::move(copy));
+            return SecretBytes::copy(held_password->view());
+        }
+        return make_error(ErrorCode::authentication_failed, "the archive is encrypted; a password is needed");
+    };
+
+    auto opened = ArchiveReader::open(o.archive, o.limits, wrapped_password);
+    if (!opened)
+        return std::unexpected(failed(damaged_archive_error(opened.error())));
+    std::optional<ArchiveReader> reader(std::move(*opened));
+    PACKER_TRY_ASSIGN(const fs::FileStamp initial_stamp, reader->file_stamp());
+    rep.old_archive_bytes = initial_stamp.size;
+
+    if (!reader->index_warning().empty())
+        return std::unexpected(damaged_archive_error(Error{ErrorCode::corrupt, reader->index_warning()}));
+    if (auto copy_st = reader->check_index_copy(); !copy_st)
+        return std::unexpected(damaged_archive_error(copy_st.error()));
+    if (const auto missing = reader->missing_methods(); !missing.empty())
+        return make_error(ErrorCode::unsupported, "archive requires methods unavailable in this build (" +
+                                                      method_list(missing) + ")");
+    if ((reader->header().optional_features & optional_feature::deterministic) != 0)
+        return make_error(ErrorCode::invalid_argument,
+                          "archive was created with --deterministic and holds no timestamps; use 'create' "
+                          "to build a new archive");
+
+    const unsigned threads = effective_threads(o.profile, o.threads);
+
+    // Check existing recovery record (if any) and infer recovery percentage.
+    unsigned eff_recovery = 0;
+    if ((reader->header().optional_features & optional_feature::recovery_record) != 0) {
+        const RecoveryStep step = [&](std::uint64_t) -> Status {
+            pr.pause_point(stop);
+            if (stop.stop_requested())
+                return make_error(ErrorCode::cancelled, "cancelled");
+            return {};
+        };
+        PACKER_TRY_ASSIGN(const fs::InputFile rf, fs::InputFile::open(o.archive));
+        PACKER_TRY_ASSIGN(const std::optional<RecoveryRecord> rec,
+                          find_recovery_record(rf, reader->archive_size(), step));
+        if (!rec)
+            return std::unexpected(damaged_archive_error(
+                Error{ErrorCode::corrupt, "the recovery record is damaged beyond use"}));
+        for (std::size_t g = 0; g < rec->layout.segments.size(); ++g) {
+            PACKER_TRY_ASSIGN(const SegmentState seg, examine_segment(rf, *rec, g, false, threads, step));
+            if (seg.lost() != 0 || seg.lost_controls != 0 || !seg.readable)
+                return std::unexpected(
+                    damaged_archive_error(Error{ErrorCode::corrupt, "the recovery record is damaged"}));
+        }
+        unsigned lo = 0, hi = 0;
+        for (unsigned p = kMinRecoveryPercent; p <= kMaxRecoveryPercent; ++p) {
+            if (recovery_parity(rec->layout.record_offset, p) == rec->layout.parity) {
+                if (lo == 0)
+                    lo = p;
+                hi = p;
+            }
+        }
+        if (lo != 0) {
+            eff_recovery = (lo + hi) / 2;
+        } else {
+            const std::uint64_t data_sectors = rec->layout.record_offset / kSectorSize;
+            const std::uint64_t pct = data_sectors ? (rec->layout.parity * 100ull) / data_sectors : 0ull;
+            eff_recovery = static_cast<unsigned>(
+                std::clamp<std::uint64_t>(pct, kMinRecoveryPercent, kMaxRecoveryPercent));
+        }
+    }
+    if (o.recovery_percent.has_value())
+        eff_recovery = *o.recovery_percent;
+    rep.recovery_percent = eff_recovery;
+
+    const Index& old_idx = reader->index();
+
+    // Build path keys, display paths, and root indices for the old archive.
+    const std::size_t old_n = old_idx.entries.size();
+    std::vector<std::string> old_keys(old_n);
+    std::vector<std::string> old_display(old_n);
+    std::vector<std::size_t> old_root(old_n, 0);
+    std::unordered_map<std::string, std::size_t> old_by_key;
+    old_by_key.reserve(old_n);
+    bool old_non_empty = false;
+    for (std::size_t i = 0; i < old_n; ++i) {
+        const Entry& e = old_idx.entries[i];
+        if (e.parent != 0 || e.type != EntryType::directory)
+            old_non_empty = true;
+        const std::string ck = component_key(e.name_encoding, e.name);
+        const std::string dn = unicode::to_display_utf8(e.name);
+        if (e.parent == 0) {
+            old_keys[i] = ck;
+            old_display[i] = dn;
+            old_root[i] = i;
+        } else {
+            const auto p = static_cast<std::size_t>(e.parent - 1);
+            old_keys[i] = old_keys[p] + '\0' + ck;
+            old_display[i] = old_display[p] + "/" + dn;
+            old_root[i] = old_root[p];
+        }
+        old_by_key.try_emplace(old_keys[i], i);
+    }
+
+    // Scan current inputs.
+    const auto scan_start = std::chrono::steady_clock::now();
+    fs::ScanOptions scan_options = o.scan;
+    scan_options.exclude_rule = exclusion_rule(o.profile);
+    auto scanned = fs::scan(o.inputs, scan_options, stop, [&](std::uint64_t n, std::uint64_t bytes) {
+        pr.total_items = n;
+        pr.total_bytes = bytes;
+    });
+    if (!scanned)
+        return std::unexpected(failed(scanned.error()));
+    fs::ScanResult scan = std::move(*scanned);
+    for (const auto& iss : scan.issues) {
+        if (o.unreadable == UnreadablePolicy::abort)
+            return make_error(ErrorCode::io, iss.path + ": " + iss.message);
+        rep.issues.push_back({iss.path, iss.message, iss.skipped});
+    }
+    rep.excluded = std::move(scan.excluded);
+    pr.add_stage_time("scan", seconds_since(scan_start));
+
+    const stdfs::path archive_abs = stdfs::absolute(o.archive).lexically_normal();
+    const std::size_t scan_n = scan.entries.size();
+    std::vector<std::string> scan_keys(scan_n);
+    std::vector<std::string> scan_display(scan_n);
+    std::vector<bool> scan_is_archive(scan_n, false);
+    std::unordered_set<std::string> touched_root_keys;
+    std::vector<std::size_t> root_child_count(scan_n, 0);
+    std::vector<std::size_t> scan_root_idx(scan_n, 0);
+
+    std::unordered_set<std::string> scan_dir_list_issue_paths;
+    std::unordered_set<std::string> scan_skipped_issue_paths;
+    for (const auto& iss : scan.issues) {
+        if (iss.message.find("cannot list directory") != std::string::npos || iss.skipped)
+            scan_dir_list_issue_paths.insert(iss.path);
+        if (iss.skipped)
+            scan_skipped_issue_paths.insert(iss.path);
+    }
+    std::unordered_set<std::string> unreadable_dir_keys;
+    std::unordered_map<std::string, stdfs::path> touched_root_sources;
+
+    for (std::size_t i = 0; i < scan_n; ++i) {
+        const fs::ScanEntry& se = scan.entries[i];
+        const Entry& e = se.entry;
+        const std::string ck = component_key(e.name_encoding, e.name);
+        const std::string dn = unicode::to_display_utf8(e.name);
+        if (e.parent == 0) {
+            scan_keys[i] = ck;
+            scan_display[i] = dn;
+            scan_root_idx[i] = i;
+            touched_root_keys.insert(ck);
+            touched_root_sources.emplace(ck, se.source);
+        } else {
+            const auto p = static_cast<std::size_t>(e.parent - 1);
+            scan_keys[i] = scan_keys[p] + '\0' + ck;
+            scan_display[i] = scan_display[p] + "/" + dn;
+            scan_root_idx[i] = scan_root_idx[p];
+            ++root_child_count[scan_root_idx[i]];
+        }
+        if (e.type == EntryType::file && same_path(se.source, archive_abs))
+            scan_is_archive[i] = true;
+        if (e.type == EntryType::directory && scan_dir_list_issue_paths.contains(fs::os::display(se.source)))
+            unreadable_dir_keys.insert(scan_keys[i]);
+    }
+
+    // Refuse an empty input folder when the old archive is not empty.
+    if (old_non_empty) {
+        for (std::size_t i = 0; i < scan_n; ++i) {
+            const fs::ScanEntry& se = scan.entries[i];
+            if (se.entry.parent != 0 || se.entry.type != EntryType::directory)
+                continue;
+            if (root_child_count[i] != 0)
+                continue;
+            const std::string& root_disp = scan_display[i];
+            const std::string root_src = fs::os::display(se.source);
+            bool has_excl = false;
+            for (const auto& ex : rep.excluded) {
+                if (ex.path == root_disp || ex.path.starts_with(root_disp + "/")) {
+                    has_excl = true;
+                    break;
+                }
+            }
+            bool has_scan_issue = unreadable_dir_keys.contains(scan_keys[i]);
+            if (!has_scan_issue) {
+                for (const auto& iss : scan.issues) {
+                    if (iss.path == root_src || iss.path.starts_with(root_src + "/") ||
+                        iss.path.starts_with(root_src + "\\")) {
+                        has_scan_issue = true;
+                        break;
+                    }
+                }
+            }
+            if (has_excl || has_scan_issue)
+                continue;
+            return make_error(ErrorCode::invalid_argument,
+                              "input folder '" + fs::os::display(se.source) +
+                                  "' is empty while the archive is not; refusing to update (use 'create' to "
+                                  "make an empty archive)");
+        }
+    }
+
+    // Identify touched vs untouched old entries.
+    std::vector<bool> old_untouched(old_n, false);
+    for (std::size_t i = 0; i < old_n; ++i) {
+        const std::size_t r = old_root[i];
+        if (!touched_root_keys.contains(old_keys[r])) {
+            old_untouched[i] = true;
+            if (i == r)
+                rep.untouched_roots.push_back(old_display[i]);
+        }
+    }
+    if (!rep.untouched_roots.empty()) {
+        std::string names;
+        for (const auto& rn : rep.untouched_roots)
+            names += (names.empty() ? "" : ", ") + rn;
+        rep.notes.push_back("untouched top-level archive entries kept as they were: " + names);
+    }
+
+    // Check which old entries lie under an unreadable directory or were skipped by a file-level scan error.
+    std::vector<bool> old_preserved_by_scan_issue(old_n, false);
+    if (!unreadable_dir_keys.empty() || !scan_skipped_issue_paths.empty()) {
+        std::vector<stdfs::path> old_source_paths(old_n);
+        for (std::size_t i = 0; i < old_n; ++i) {
+            if (old_untouched[i])
+                continue;
+            const Entry& oe = old_idx.entries[i];
+            if (oe.parent == 0) {
+                if (const auto it = touched_root_sources.find(old_keys[i]); it != touched_root_sources.end())
+                    old_source_paths[i] = it->second;
+            } else {
+                const auto p = static_cast<std::size_t>(oe.parent - 1);
+                if (!old_source_paths[p].empty()) {
+#if defined(_WIN32)
+                    old_source_paths[i] = old_source_paths[p] / stdfs::path(unicode::wtf8_to_wide(oe.name));
+#else
+                    old_source_paths[i] = old_source_paths[p] / stdfs::path(oe.name);
+#endif
+                }
+                if (old_preserved_by_scan_issue[p] || unreadable_dir_keys.contains(old_keys[p]))
+                    old_preserved_by_scan_issue[i] = true;
+            }
+            if (!old_preserved_by_scan_issue[i] && !old_source_paths[i].empty() &&
+                scan_skipped_issue_paths.contains(fs::os::display(old_source_paths[i]))) {
+                old_preserved_by_scan_issue[i] = true;
+            }
+        }
+    }
+
+    // Map scanned keys for fast lookup.
+    std::unordered_map<std::string, std::size_t> scan_by_key;
+    scan_by_key.reserve(scan_n);
+    for (std::size_t i = 0; i < scan_n; ++i) {
+        if (!scan_is_archive[i])
+            scan_by_key.try_emplace(scan_keys[i], i);
+    }
+
+    // Collect gone file-like entries under touched roots for move detection.
+    std::unordered_map<std::uint64_t, std::vector<std::size_t>> gone_by_size;
+    for (std::size_t i = 0; i < old_n; ++i) {
+        if (old_untouched[i] || old_preserved_by_scan_issue[i])
+            continue;
+        const OldFileContent oc = resolve_old_content(old_idx, i);
+        if (!oc.file_like)
+            continue;
+        const auto sit = scan_by_key.find(old_keys[i]);
+        if (sit != scan_by_key.end() && scan.entries[sit->second].entry.type == EntryType::file)
+            continue; // path still holds a regular file
+        gone_by_size[oc.orig_size].push_back(i);
+    }
+
+    // Match scanned files against old archive: unchanged, changed, moved, or added.
+    enum class ScanMatch : std::uint8_t { none, unchanged, changed, moved, added, unreadable_keep_old };
+    std::vector<ScanMatch> scan_match(scan_n, ScanMatch::none);
+    std::vector<std::size_t> scan_matched_old(scan_n, std::numeric_limits<std::size_t>::max());
+    std::vector<bool> old_moved_consumed(old_n, false);
+    std::vector<bool> scan_alts_reused(scan_n, false);
+
+    using InodeKey = std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>;
+    std::map<InodeKey, std::size_t> scan_inodes;
+    std::vector<std::optional<std::size_t>> scan_hardlink_canon(scan_n);
+
+    for (std::size_t i = 0; i < scan_n; ++i) {
+        pr.pause_point(stop);
+        (void)check_hard_limit();
+        if (stop.stop_requested())
+            return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+        if (scan_is_archive[i])
+            continue;
+        const fs::ScanEntry& se = scan.entries[i];
+        if (se.entry.type != EntryType::file) {
+            // Match existing directories (for alternate-stream reuse and unreadable-ADS fallback).
+            if (se.entry.type == EntryType::directory) {
+                if (const auto oit = old_by_key.find(scan_keys[i]);
+                    oit != old_by_key.end() && old_idx.entries[oit->second].type == EntryType::directory) {
+                    scan_matched_old[i] = oit->second;
+                    if (se.alt_streams_failed) {
+                        scan_alts_reused[i] = true;
+                    } else if (!se.alt_streams.empty()) {
+                        auto ar =
+                            alt_streams_reusable(old_idx.entries[oit->second], se, o.check_content, pr, stop);
+                        if (ar && *ar)
+                            scan_alts_reused[i] = true;
+                    }
+                }
+            }
+            continue;
+        }
+        bool is_non_canon_hardlink = false;
+        if (se.stamp && se.stamp->link_count > 1) {
+            const InodeKey key{se.stamp->volume, se.stamp->file_id_lo, se.stamp->file_id_hi};
+            if (auto [it, inserted] = scan_inodes.emplace(key, i); !inserted) {
+                scan_hardlink_canon[i] = it->second;
+                is_non_canon_hardlink = true;
+            }
+        }
+        const auto oit = old_by_key.find(scan_keys[i]);
+        if (oit != old_by_key.end()) {
+            const OldFileContent oc = resolve_old_content(old_idx, oit->second);
+            if (oc.file_like) {
+                const Entry& oe = old_idx.entries[oit->second];
+                const Entry& oe_content = old_idx.entries[oc.target_entry];
+                bool same = false;
+                bool hash_failed = false;
+                if (se.entry.size == oc.orig_size) {
+                    const bool mtime_matches = oe.meta.mtime_ns.has_value() &&
+                                               se.entry.meta.mtime_ns.has_value() &&
+                                               *oe.meta.mtime_ns == *se.entry.meta.mtime_ns;
+                    if (!o.check_content && mtime_matches) {
+                        same = true;
+                    } else if (o.check_content || !oe.meta.mtime_ns.has_value() ||
+                               !se.entry.meta.mtime_ns.has_value()) {
+                        auto dh = hash_disk_file(se.source, se.stamp, se.entry.size, pr, stop);
+                        if (!dh) {
+                            const Error& err = dh.error();
+                            const bool fatal =
+                                err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||
+                                err.code == ErrorCode::limit_exceeded || err.code == ErrorCode::internal;
+                            if (fatal || o.unreadable == UnreadablePolicy::abort)
+                                return std::unexpected(failed(err));
+                            rep.issues.push_back({fs::os::display(se.source),
+                                                  "kept previous version from archive (" + err.message + ")",
+                                                  false});
+                            ++pr.warnings;
+                            hash_failed = true;
+                        } else {
+                            same = (*dh == oc.orig_digest);
+                        }
+                    }
+                }
+                if (hash_failed) {
+                    scan_match[i] = ScanMatch::unreadable_keep_old;
+                    scan_matched_old[i] = oit->second;
+                    scan_alts_reused[i] = true;
+                } else if (same) {
+                    scan_match[i] = ScanMatch::unchanged;
+                    scan_matched_old[i] = oit->second;
+                    if (!is_non_canon_hardlink) {
+                        if (se.alt_streams_failed) {
+                            scan_alts_reused[i] = true;
+                        } else {
+                            auto ar = alt_streams_reusable(oe_content, se, o.check_content, pr, stop);
+                            if (ar && *ar)
+                                scan_alts_reused[i] = true;
+                            else if (!ar) {
+                                const Error& err = ar.error();
+                                if (err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory)
+                                    return std::unexpected(failed(err));
+                            }
+                        }
+                    }
+                } else {
+                    scan_match[i] = ScanMatch::changed;
+                    scan_matched_old[i] = oit->second;
+                }
+                continue;
+            }
+        }
+        // New file path: check move detection ONLY when a gone file has the same size.
+        bool matched_move = false;
+        if (const auto git = gone_by_size.find(se.entry.size); git != gone_by_size.end()) {
+            bool any_avail = false;
+            for (const std::size_t gi : git->second) {
+                if (!old_moved_consumed[gi]) {
+                    any_avail = true;
+                    break;
+                }
+            }
+            if (any_avail) {
+                auto dh = hash_disk_file(se.source, se.stamp, se.entry.size, pr, stop);
+                if (!dh) {
+                    const Error& err = dh.error();
+                    if (err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||
+                        err.code == ErrorCode::limit_exceeded || err.code == ErrorCode::internal)
+                        return std::unexpected(failed(err));
+                } else {
+                    for (const std::size_t gi : git->second) {
+                        if (old_moved_consumed[gi])
+                            continue;
+                        const OldFileContent oc = resolve_old_content(old_idx, gi);
+                        if (*dh == oc.orig_digest) {
+                            old_moved_consumed[gi] = true;
+                            scan_match[i] = ScanMatch::moved;
+                            scan_matched_old[i] = gi;
+                            if (!is_non_canon_hardlink) {
+                                if (se.alt_streams_failed) {
+                                    scan_alts_reused[i] = true;
+                                } else {
+                                    auto ar = alt_streams_reusable(old_idx.entries[oc.target_entry], se,
+                                                                   o.check_content, pr, stop);
+                                    if (ar && *ar)
+                                        scan_alts_reused[i] = true;
+                                }
+                            }
+                            matched_move = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (!matched_move)
+            scan_match[i] = ScanMatch::added;
+    }
+
+    // Assemble the pre-order output entry plan.
+    std::vector<PlannedEntry> plan;
+    plan.reserve(scan_n + old_n);
+
+    // Phase A: untouched top-level subtrees from the old archive.
+    std::vector<std::size_t> old_untouched_to_plan(old_n, std::numeric_limits<std::size_t>::max());
+    for (std::size_t i = 0; i < old_n; ++i) {
+        if (!old_untouched[i])
+            continue;
+        const Entry& oe = old_idx.entries[i];
+        PlannedEntry pe;
+        pe.parent_plan_idx = oe.parent == 0 ? std::numeric_limits<std::size_t>::max()
+                                            : old_untouched_to_plan[static_cast<std::size_t>(oe.parent - 1)];
+        pe.entry = oe;
+        pe.old_entry_idx = i;
+        pe.display_path = old_display[i];
+        if (oe.type == EntryType::file) {
+            pe.source = ContentSource::keep_old_stream;
+            pe.old_stream = oe.stream;
+            pe.old_size = oe.size;
+            pe.old_digest = oe.digest;
+            pe.old_origin = oe.meta.content_origin;
+            ++rep.untouched_files;
+        } else if (oe.type == EntryType::hardlink) {
+            const auto t = static_cast<std::size_t>(oe.hardlink_target);
+            if (old_untouched_to_plan[t] != std::numeric_limits<std::size_t>::max()) {
+                pe.source = ContentSource::hardlink_to_plan;
+                pe.hardlink_plan_idx = old_untouched_to_plan[t];
+            } else {
+                const OldFileContent oc = resolve_old_content(old_idx, i);
+                pe.entry.type = EntryType::file;
+                pe.entry.hardlink_target = 0;
+                pe.source = ContentSource::keep_old_stream;
+                pe.old_stream = oc.stream;
+                pe.old_size = oc.stored_size;
+                pe.old_digest = oc.stored_digest;
+                pe.old_origin = oc.content_origin;
+                ++rep.untouched_files;
+            }
+        }
+        pe.entry.meta.alt_streams.clear();
+        for (const auto& a : oe.meta.alt_streams)
+            pe.alts.push_back({a.name, true, true, a.stream, a.size, a.digest});
+        old_untouched_to_plan[i] = plan.size();
+        plan.push_back(std::move(pe));
+    }
+
+    // Phase B: scanned entries from current inputs.
+    std::vector<std::size_t> scan_to_plan(scan_n, std::numeric_limits<std::size_t>::max());
+    std::unordered_map<std::string, std::size_t> plan_dir_by_key;
+    std::unordered_set<std::string> scan_occupied_keys;
+    std::unordered_map<std::size_t, std::size_t> unchanged_old_to_plan;
+    std::unordered_set<std::string> preserved_alt_issue_paths;
+
+    for (std::size_t i = 0; i < scan_n; ++i) {
+        if (scan_is_archive[i])
+            continue;
+        const fs::ScanEntry& se = scan.entries[i];
+        std::size_t parent_pi = std::numeric_limits<std::size_t>::max();
+        if (se.entry.parent != 0) {
+            parent_pi = scan_to_plan[static_cast<std::size_t>(se.entry.parent - 1)];
+            if (parent_pi == std::numeric_limits<std::size_t>::max())
+                continue;
+        }
+        scan_occupied_keys.insert(scan_keys[i]);
+
+        // Report when --keep-deleted encounters a different item type at the same path.
+        if (o.keep_deleted) {
+            if (const auto oit = old_by_key.find(scan_keys[i]);
+                oit != old_by_key.end() && !old_untouched[oit->second]) {
+                const EntryType ot = old_idx.entries[oit->second].type;
+                const bool old_fileish = (ot == EntryType::file || ot == EntryType::hardlink);
+                const bool new_fileish = (se.entry.type == EntryType::file);
+                if (ot != se.entry.type && !(old_fileish && new_fileish)) {
+                    rep.notes.push_back(std::format(
+                        "--keep-deleted: '{}' changed type and replaced the previous archive entry",
+                        scan_display[i]));
+                }
+            }
+        }
+
+        PlannedEntry pe;
+        pe.parent_plan_idx = parent_pi;
+        pe.entry = se.entry;
+        pe.entry.meta.alt_streams.clear();
+        pe.scan_idx = i;
+        pe.display_path = scan_display[i];
+
+        if (se.entry.type == EntryType::file) {
+            const ScanMatch m = scan_match[i];
+            if (const auto canon_opt = scan_hardlink_canon[i];
+                canon_opt.has_value() && m != ScanMatch::unreadable_keep_old) {
+                pe.source = ContentSource::hardlink_to_plan;
+                pe.hardlink_plan_idx = scan_to_plan[*canon_opt];
+                pe.entry.type = EntryType::hardlink;
+                pe.entry.size = 0;
+                if (scan_matched_old[i] < old_n)
+                    pe.old_entry_idx = scan_matched_old[i];
+                if (m == ScanMatch::unchanged) {
+                    ++rep.unchanged;
+                } else if (m == ScanMatch::moved) {
+                    ++rep.moved;
+                    rep.changes.push_back({scan_display[i], old_display[scan_matched_old[i]],
+                                           UpdateAction::moved, se.entry.size});
+                } else if (m == ScanMatch::changed) {
+                    ++rep.changed;
+                    rep.changes.push_back({scan_display[i], {}, UpdateAction::changed, se.entry.size});
+                } else {
+                    ++rep.added;
+                    rep.changes.push_back({scan_display[i], {}, UpdateAction::added, se.entry.size});
+                }
+            } else {
+                if (m == ScanMatch::unreadable_keep_old) {
+                    const std::size_t oi = scan_matched_old[i];
+                    const Entry& oe = old_idx.entries[oi];
+                    const OldFileContent oc = resolve_old_content(old_idx, oi);
+                    const Entry& oe_content = old_idx.entries[oc.target_entry];
+                    pe.entry = oe;
+                    pe.entry.type = EntryType::file;
+                    pe.entry.hardlink_target = 0;
+                    pe.entry.meta.alt_streams.clear();
+                    pe.old_entry_idx = oi;
+                    pe.source = ContentSource::keep_old_stream;
+                    pe.old_stream = oc.stream;
+                    pe.old_size = oc.stored_size;
+                    pe.old_digest = oc.stored_digest;
+                    pe.old_origin = oc.content_origin;
+                    for (const auto& a : oe_content.meta.alt_streams)
+                        pe.alts.push_back({a.name, true, true, a.stream, a.size, a.digest});
+                    if (se.alt_streams_failed && !oe_content.meta.alt_streams.empty())
+                        preserved_alt_issue_paths.insert(fs::os::display(se.source));
+                    ++rep.unchanged;
+                } else if (m == ScanMatch::unchanged || m == ScanMatch::moved) {
+                    const std::size_t oi = scan_matched_old[i];
+                    const OldFileContent oc = resolve_old_content(old_idx, oi);
+                    const Entry& oe_content = old_idx.entries[oc.target_entry];
+                    pe.old_entry_idx = oi;
+                    pe.source = ContentSource::keep_old_stream;
+                    pe.old_stream = oc.stream;
+                    pe.old_size = oc.stored_size;
+                    pe.old_digest = oc.stored_digest;
+                    pe.old_origin = oc.content_origin;
+                    pe.entry.meta.content_origin = oc.content_origin;
+                    if (scan_alts_reused[i] || se.alt_streams_failed) {
+                        for (const auto& a : oe_content.meta.alt_streams)
+                            pe.alts.push_back(
+                                {a.name, true, se.alt_streams_failed, a.stream, a.size, a.digest});
+                        if (se.alt_streams_failed && !oe_content.meta.alt_streams.empty())
+                            preserved_alt_issue_paths.insert(fs::os::display(se.source));
+                    } else {
+                        for (const auto& a : se.alt_streams)
+                            pe.alts.push_back({a.name, false, false, 0, a.size, {}});
+                    }
+                    if (m == ScanMatch::unchanged) {
+                        ++rep.unchanged;
+                        unchanged_old_to_plan.emplace(oi, plan.size());
+                    } else {
+                        ++rep.moved;
+                        rep.changes.push_back(
+                            {scan_display[i], old_display[oi], UpdateAction::moved, se.entry.size});
+                    }
+                } else if (m == ScanMatch::changed) {
+                    const std::size_t oi = scan_matched_old[i];
+                    const OldFileContent oc = resolve_old_content(old_idx, oi);
+                    const Entry& oe_content = old_idx.entries[oc.target_entry];
+                    pe.old_entry_idx = oi;
+                    pe.old_stream = oc.stream;
+                    pe.old_size = oc.stored_size;
+                    pe.old_digest = oc.stored_digest;
+                    pe.old_origin = oc.content_origin;
+                    pe.source = ContentSource::encode_disk_file;
+                    if (se.alt_streams_failed) {
+                        for (const auto& a : oe_content.meta.alt_streams)
+                            pe.alts.push_back({a.name, true, true, a.stream, a.size, a.digest});
+                        if (!oe_content.meta.alt_streams.empty())
+                            preserved_alt_issue_paths.insert(fs::os::display(se.source));
+                    } else {
+                        for (const auto& a : se.alt_streams)
+                            pe.alts.push_back({a.name, false, false, 0, a.size, {}});
+                    }
+                    ++rep.changed;
+                    rep.changes.push_back({scan_display[i], {}, UpdateAction::changed, se.entry.size});
+                } else {
+                    pe.source = ContentSource::encode_disk_file;
+                    for (const auto& a : se.alt_streams)
+                        pe.alts.push_back({a.name, false, false, 0, a.size, {}});
+                    ++rep.added;
+                    rep.changes.push_back({scan_display[i], {}, UpdateAction::added, se.entry.size});
+                }
+            }
+        } else {
+            if (se.entry.type == EntryType::directory)
+                plan_dir_by_key.emplace(scan_keys[i], plan.size());
+            if (scan_matched_old[i] < old_n)
+                pe.old_entry_idx = scan_matched_old[i];
+            if ((scan_alts_reused[i] || se.alt_streams_failed) && scan_matched_old[i] < old_n) {
+                const auto& old_alts = old_idx.entries[scan_matched_old[i]].meta.alt_streams;
+                for (const auto& a : old_alts)
+                    pe.alts.push_back({a.name, true, se.alt_streams_failed, a.stream, a.size, a.digest});
+                if (se.alt_streams_failed && !old_alts.empty())
+                    preserved_alt_issue_paths.insert(fs::os::display(se.source));
+            } else {
+                for (const auto& a : se.alt_streams)
+                    pe.alts.push_back({a.name, false, false, 0, a.size, {}});
+            }
+        }
+        scan_to_plan[i] = plan.size();
+        plan.push_back(std::move(pe));
+    }
+
+    if (!preserved_alt_issue_paths.empty()) {
+        constexpr std::string_view kOmitSuffix = "; archived without its alternate streams";
+        for (auto& iss : rep.issues) {
+            if (preserved_alt_issue_paths.contains(iss.path) && iss.message.ends_with(kOmitSuffix)) {
+                iss.message.replace(iss.message.size() - kOmitSuffix.size(), kOmitSuffix.size(),
+                                    "; kept previous archived alternate streams");
+            }
+        }
+    }
+
+    // Phase C: gone entries from touched roots (deleted, --keep-deleted, or under unreadable dir).
+    std::vector<std::size_t> old_kept_to_plan(old_n, std::numeric_limits<std::size_t>::max());
+    for (std::size_t i = 0; i < old_n; ++i) {
+        if (old_untouched[i])
+            continue;
+        if (scan_occupied_keys.contains(old_keys[i])) {
+            // Same path exists in new scan (possibly replaced with a different type).
+            const auto sit = scan_by_key.find(old_keys[i]);
+            if (sit != scan_by_key.end()) {
+                const EntryType nt = scan.entries[sit->second].entry.type;
+                const EntryType ot = old_idx.entries[i].type;
+                const bool old_fileish = (ot == EntryType::file || ot == EntryType::hardlink);
+                const bool new_fileish = (nt == EntryType::file);
+                if (old_fileish && !new_fileish && !(old_moved_consumed[i] && !o.keep_deleted)) {
+                    const OldFileContent oc = resolve_old_content(old_idx, i);
+                    ++rep.deleted;
+                    rep.changes.push_back({old_display[i], {}, UpdateAction::deleted, oc.orig_size});
+                }
+            }
+            continue;
+        }
+        const Entry& oe = old_idx.entries[i];
+        const bool keep_reason = o.keep_deleted || old_preserved_by_scan_issue[i];
+        if (!keep_reason) {
+            if ((oe.type == EntryType::file || oe.type == EntryType::hardlink) && !old_moved_consumed[i]) {
+                const OldFileContent oc = resolve_old_content(old_idx, i);
+                ++rep.deleted;
+                rep.changes.push_back({old_display[i], {}, UpdateAction::deleted, oc.orig_size});
+            }
+            continue;
+        }
+        // Locate parent directory in plan (either in scan or already kept-deleted).
+        std::size_t parent_pi = std::numeric_limits<std::size_t>::max();
+        if (oe.parent != 0) {
+            const auto p = static_cast<std::size_t>(oe.parent - 1);
+            if (old_kept_to_plan[p] != std::numeric_limits<std::size_t>::max()) {
+                parent_pi = old_kept_to_plan[p];
+            } else if (const auto dit = plan_dir_by_key.find(old_keys[p]); dit != plan_dir_by_key.end()) {
+                parent_pi = dit->second;
+            } else {
+                // Ancestor directory was replaced by a non-directory: new item wins.
+                if (oe.type == EntryType::file || oe.type == EntryType::hardlink) {
+                    const OldFileContent oc = resolve_old_content(old_idx, i);
+                    ++rep.deleted;
+                    rep.changes.push_back({old_display[i], {}, UpdateAction::deleted, oc.orig_size});
+                    if (o.keep_deleted)
+                        rep.notes.push_back(std::format(
+                            "--keep-deleted: '{}' removed because an ancestor folder was replaced",
+                            old_display[i]));
+                }
+                continue;
+            }
+        }
+        PlannedEntry pe;
+        pe.parent_plan_idx = parent_pi;
+        pe.entry = oe;
+        pe.entry.meta.alt_streams.clear();
+        pe.old_entry_idx = i;
+        pe.display_path = old_display[i];
+        if (oe.type == EntryType::file) {
+            pe.source = ContentSource::keep_old_stream;
+            pe.old_stream = oe.stream;
+            pe.old_size = oe.size;
+            pe.old_digest = oe.digest;
+            pe.old_origin = oe.meta.content_origin;
+            if (!old_preserved_by_scan_issue[i]) {
+                ++rep.kept_deleted;
+                const OldFileContent oc = resolve_old_content(old_idx, i);
+                rep.changes.push_back({old_display[i], {}, UpdateAction::kept_deleted, oc.orig_size});
+            } else {
+                ++rep.unchanged;
+            }
+        } else if (oe.type == EntryType::hardlink) {
+            const auto t = static_cast<std::size_t>(oe.hardlink_target);
+            std::size_t target_pi = std::numeric_limits<std::size_t>::max();
+            if (old_kept_to_plan[t] != std::numeric_limits<std::size_t>::max())
+                target_pi = old_kept_to_plan[t];
+            else if (const auto uit = unchanged_old_to_plan.find(t); uit != unchanged_old_to_plan.end())
+                target_pi = uit->second;
+            if (target_pi != std::numeric_limits<std::size_t>::max() && target_pi < plan.size() &&
+                plan[target_pi].entry.type == EntryType::file) {
+                pe.source = ContentSource::hardlink_to_plan;
+                pe.hardlink_plan_idx = target_pi;
+            } else {
+                const OldFileContent oc = resolve_old_content(old_idx, i);
+                pe.entry.type = EntryType::file;
+                pe.entry.hardlink_target = 0;
+                pe.source = ContentSource::keep_old_stream;
+                pe.old_stream = oc.stream;
+                pe.old_size = oc.stored_size;
+                pe.old_digest = oc.stored_digest;
+                pe.old_origin = oc.content_origin;
+            }
+            if (!old_preserved_by_scan_issue[i]) {
+                ++rep.kept_deleted;
+                const OldFileContent oc = resolve_old_content(old_idx, i);
+                rep.changes.push_back({old_display[i], {}, UpdateAction::kept_deleted, oc.orig_size});
+            } else {
+                ++rep.unchanged;
+            }
+        }
+        for (const auto& a : oe.meta.alt_streams)
+            pe.alts.push_back({a.name, true, true, a.stream, a.size, a.digest});
+        old_kept_to_plan[i] = plan.size();
+        if (oe.type == EntryType::directory)
+            plan_dir_by_key.emplace(old_keys[i], plan.size());
+        plan.push_back(std::move(pe));
+    }
+
+    // Phase D: block liveness, dependencies, 25% dead-byte threshold, and >50% fresh rebuild check.
+    const std::size_t old_blocks = old_idx.blocks.size();
+    const std::size_t old_streams = old_idx.streams.size();
+    std::vector<bool> drop_block(old_blocks, false);
+    std::vector<bool> block_used(old_blocks, false);
+    std::vector<bool> stream_used(old_streams, false);
+    std::vector<std::uint64_t> block_live_bytes(old_blocks, 0);
+
+    for (;;) {
+        std::fill(block_used.begin(), block_used.end(), false);
+        std::fill(stream_used.begin(), stream_used.end(), false);
+        std::vector<std::vector<std::pair<std::uint64_t, std::uint64_t>>> used_ranges(old_blocks);
+
+        for (const auto& pe : plan) {
+            if (pe.source == ContentSource::keep_old_stream)
+                mark_stream_recursive(old_idx, pe.old_stream, stream_used, block_used, used_ranges);
+            for (const auto& a : pe.alts)
+                if (a.keep_old)
+                    mark_stream_recursive(old_idx, a.old_stream, stream_used, block_used, used_ranges);
+        }
+        // Dependencies of a kept block count as used (reverse order: deps use blocks < b).
+        for (std::size_t b = old_blocks; b-- > 0;) {
+            if (!block_used[b])
+                continue;
+            for (const auto dep : old_idx.blocks[b].dependencies)
+                mark_stream_recursive(old_idx, dep, stream_used, block_used, used_ranges);
+        }
+
+        bool newly_dropped = false;
+        for (std::size_t b = 0; b < old_blocks; ++b) {
+            if (!block_used[b]) {
+                block_live_bytes[b] = 0;
+                continue;
+            }
+            const std::uint64_t live = interval_union_bytes(used_ranges[b]);
+            block_live_bytes[b] = live;
+            const std::uint64_t raw = old_idx.blocks[b].raw_size;
+            const std::uint64_t dead = raw > live ? raw - live : 0;
+            if (dead * 4 > raw) {
+                drop_block[b] = true;
+                newly_dropped = true;
+            }
+        }
+        if (!newly_dropped)
+            break;
+
+        // Forward-propagate dropped blocks through block dependencies.
+        std::vector<std::int8_t> memo(old_streams, -1);
+        for (std::size_t b = 0; b < old_blocks; ++b) {
+            if (drop_block[b])
+                continue;
+            for (const auto dep : old_idx.blocks[b].dependencies) {
+                if (stream_touches_dropped(old_idx, dep, drop_block, memo)) {
+                    drop_block[b] = true;
+                    break;
+                }
+            }
+        }
+
+        // Move items referencing any dropped block to re-encoding.
+        for (auto& pe : plan) {
+            if (pe.source == ContentSource::keep_old_stream &&
+                stream_touches_dropped(old_idx, pe.old_stream, drop_block, memo)) {
+                const bool disk_ok =
+                    pe.scan_idx.has_value() && scan_match[*pe.scan_idx] != ScanMatch::unreadable_keep_old;
+                pe.source = disk_ok ? ContentSource::encode_disk_file : ContentSource::reencode_old_stream;
+            }
+            for (auto& a : pe.alts) {
+                if (a.keep_old && stream_touches_dropped(old_idx, a.old_stream, drop_block, memo)) {
+                    a.keep_old = false;
+                    const bool disk_ok = pe.scan_idx.has_value() && !a.from_old_archive &&
+                                         scan_match[*pe.scan_idx] != ScanMatch::unreadable_keep_old;
+                    a.from_old_archive = !disk_ok;
+                }
+            }
+        }
+    }
+
+    // Check >50% fresh rebuild threshold.
+    std::uint64_t total_content_bytes = 0;
+    std::uint64_t encode_content_bytes = 0;
+    std::uint64_t kept_block_count = 0;
+    for (std::size_t b = 0; b < old_blocks; ++b)
+        if (block_used[b])
+            ++kept_block_count;
+    for (const auto& pe : plan) {
+        if (pe.source == ContentSource::keep_old_stream) {
+            const std::uint64_t sz = pe.old_origin ? pe.old_origin->size : pe.old_size;
+            total_content_bytes += sz;
+        } else if (pe.source == ContentSource::encode_disk_file) {
+            const std::uint64_t sz = pe.scan_idx ? scan.entries[*pe.scan_idx].entry.size : pe.entry.size;
+            total_content_bytes += sz;
+            encode_content_bytes += sz;
+        } else if (pe.source == ContentSource::reencode_old_stream) {
+            const std::uint64_t sz = pe.old_origin ? pe.old_origin->size : pe.old_size;
+            total_content_bytes += sz;
+            encode_content_bytes += sz;
+        }
+        for (const auto& a : pe.alts) {
+            total_content_bytes += a.size;
+            if (!a.keep_old)
+                encode_content_bytes += a.size;
+        }
+    }
+    if (kept_block_count > 0 && total_content_bytes > 0 && encode_content_bytes * 2 > total_content_bytes) {
+        rep.rebuilt_fresh = true;
+        rep.notes.push_back("rebuilt archive from scratch: more than half of content bytes needed encoding");
+        std::fill(block_used.begin(), block_used.end(), false);
+        std::fill(stream_used.begin(), stream_used.end(), false);
+        std::fill(block_live_bytes.begin(), block_live_bytes.end(), 0);
+        kept_block_count = 0;
+        for (auto& pe : plan) {
+            if (pe.source == ContentSource::keep_old_stream) {
+                const bool disk_ok =
+                    pe.scan_idx.has_value() && scan_match[*pe.scan_idx] != ScanMatch::unreadable_keep_old;
+                pe.source = disk_ok ? ContentSource::encode_disk_file : ContentSource::reencode_old_stream;
+            }
+            for (auto& a : pe.alts) {
+                if (a.keep_old) {
+                    a.keep_old = false;
+                    const bool disk_ok = pe.scan_idx.has_value() && !a.from_old_archive &&
+                                         scan_match[*pe.scan_idx] != ScanMatch::unreadable_keep_old;
+                    a.from_old_archive = !disk_ok;
+                }
+            }
+        }
+    }
+
+    rep.blocks_copied = kept_block_count;
+    rep.blocks_reencoded = old_blocks - kept_block_count;
+    for (std::size_t b = 0; b < old_blocks; ++b) {
+        if (!block_used[b])
+            continue;
+        rep.raw_bytes_kept += old_idx.blocks[b].raw_size;
+        rep.dead_bytes_kept += old_idx.blocks[b].raw_size > block_live_bytes[b]
+                                   ? old_idx.blocks[b].raw_size - block_live_bytes[b]
+                                   : 0;
+    }
+
+    // Dry run: verify structure checksums of the old archive and return the plan.
+    if (o.dry_run) {
+        for (std::uint64_t b = 0; b < old_blocks; ++b) {
+            pr.pause_point(stop);
+            if (stop.stop_requested())
+                return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+            if (auto st = reader->check_block_payload(b); !st)
+                return std::unexpected(failed(damaged_archive_error(st.error())));
+        }
+        for (const auto& pe : plan) {
+            if (pe.entry.type == EntryType::file)
+                ++rep.files;
+            else if (pe.entry.type == EntryType::directory)
+                ++rep.directories;
+            else if (pe.entry.type == EntryType::symlink)
+                ++rep.links;
+            else if (pe.entry.type == EntryType::hardlink)
+                ++rep.hardlinks;
+            else if (pe.entry.type == EntryType::special)
+                ++rep.specials;
+        }
+        rep.input_bytes = total_content_bytes;
+        rep.seconds = pr.elapsed_seconds();
+        pr.phase = JobPhase::finished;
+        return rep;
+    }
+
+    // Check dropped old blocks' headers and payload checksums up front so any
+    // damaged archive is refused before writing a new one.
+    for (std::uint64_t b = 0; b < old_blocks; ++b) {
+        if (block_used[static_cast<std::size_t>(b)])
+            continue;
+        pr.pause_point(stop);
+        if (stop.stop_requested())
+            return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+        if (auto st = reader->check_block_payload(b); !st)
+            return std::unexpected(failed(damaged_archive_error(st.error())));
+    }
+
+    pr.phase = JobPhase::compressing;
+    pr.total_items = plan.size();
+    pr.total_bytes = encode_content_bytes;
+
+    OptimizerConfig cfg = make_optimizer_config(o.profile, false, pr.started_at());
+    cfg.progress = &pr;
+    rep.objective = std::string(config::objective_name(opt.objective)) + ": " + objective_formula(cfg);
+    rep.target_ratio = opt.target_archive_ratio;
+
+    WriterOptions wo;
+    wo.overwrite = true;
+    wo.redundant_index = o.profile.verification.redundant_index;
+    wo.deterministic = false;
+    if (reader->encrypted()) {
+        const auto& rec = reader->encryption_record();
+        EncryptOptions eo;
+        eo.password = held_password->view();
+        if (rec) {
+            eo.opslimit = rec->opslimit;
+            eo.memlimit = rec->memlimit;
+        }
+        wo.encryption = eo;
+    } else if (o.encryption) {
+        wo.encryption = o.encryption;
+    }
+    wo.recovery_percent = eff_recovery;
+    wo.recovery_threads = threads;
+    wo.recovery_step = [&pr, &stop](std::uint64_t) -> Status {
+        pr.pause_point(stop);
+        if (stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
+        return {};
+    };
+
+    rep.leftovers = fs::remove_leftover_temporaries(
+        o.archive.has_parent_path() ? o.archive.parent_path() : ".", {o.archive.filename()});
+    PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(o.archive, wo));
+
+    const BuilderBudgets bb = detail::compute_builder_budgets(o.profile, cfg);
+    pr.temp_limit = bb.temp_limit;
+
+    // Remap kept blocks, chunks, and streams in strictly increasing order.
+    std::vector<std::uint64_t> kept_old_blocks;
+    kept_old_blocks.reserve(static_cast<std::size_t>(kept_block_count));
+    std::vector<std::uint64_t> block_map(old_blocks, std::numeric_limits<std::uint64_t>::max());
+    for (std::size_t b = 0; b < old_blocks; ++b) {
+        if (block_used[b]) {
+            block_map[b] = kept_old_blocks.size();
+            kept_old_blocks.push_back(b);
+        }
+    }
+    std::vector<std::uint64_t> kept_old_streams;
+    std::vector<std::uint64_t> stream_map(old_streams, std::numeric_limits<std::uint64_t>::max());
+    for (std::size_t s = 0; s < old_streams; ++s) {
+        if (stream_used[s]) {
+            stream_map[s] = kept_old_streams.size();
+            kept_old_streams.push_back(s);
+        }
+    }
+    std::vector<bool> chunk_used(old_idx.chunks.size(), false);
+    for (const auto s : kept_old_streams) {
+        const StreamDesc& sd = old_idx.streams[static_cast<std::size_t>(s)];
+        if (sd.kind != StreamKind::stored)
+            continue;
+        for (const auto& r : sd.chunks)
+            for (std::uint64_t c = r.first; c < r.first + r.count; ++c)
+                chunk_used[static_cast<std::size_t>(c)] = true;
+    }
+    std::vector<std::uint64_t> chunk_map(old_idx.chunks.size(), std::numeric_limits<std::uint64_t>::max());
+    std::vector<ChunkDesc> kept_chunks;
+    for (std::size_t c = 0; c < old_idx.chunks.size(); ++c) {
+        if (!chunk_used[c])
+            continue;
+        chunk_map[c] = kept_chunks.size();
+        ChunkDesc nc = old_idx.chunks[c];
+        nc.block = block_map[static_cast<std::size_t>(nc.block)];
+        kept_chunks.push_back(nc);
+    }
+
+    // Write kept blocks first (checked payload copied without decoding, re-sealed if encrypted).
+    std::map<std::string, std::uint64_t> copied_methods;
+    std::uint64_t copied_stored_blocks = 0;
+    for (std::size_t i = 0; i < kept_old_blocks.size(); ++i) {
+        pr.pause_point(stop);
+        (void)check_hard_limit();
+        if (stop.stop_requested()) {
+            w.abandon();
+            return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+        }
+        const std::uint64_t old_b = kept_old_blocks[i];
+        auto payload = reader->read_block_payload(old_b);
+        if (!payload) {
+            w.abandon();
+            return std::unexpected(failed(damaged_archive_error(payload.error())));
+        }
+        const BlockDesc& ob = old_idx.blocks[static_cast<std::size_t>(old_b)];
+        EncodedBlock eb;
+        eb.raw_size = ob.raw_size;
+        eb.decode_memory = ob.decode_memory;
+        eb.stages = ob.stages;
+        eb.payload = std::move(*payload);
+        std::vector<std::uint64_t> deps;
+        deps.reserve(ob.dependencies.size());
+        for (const auto dep : ob.dependencies)
+            deps.push_back(stream_map[static_cast<std::size_t>(dep)]);
+        auto added_id = w.add_block(eb, std::move(deps));
+        if (!added_id) {
+            w.abandon();
+            return std::unexpected(failed(added_id.error()));
+        }
+        if (*added_id != i) {
+            w.abandon();
+            return make_error(ErrorCode::internal, "copied block written out of order");
+        }
+        ++copied_methods[describe_stages(ob.stages)];
+        if (ob.stages.size() == 1 && ob.stages[0].method.id == 0)
+            ++copied_stored_blocks;
+        pr.output_bytes = w.position();
+        pr.temp_bytes = w.position();
+        if (bb.temp_limit && w.position() > bb.temp_limit) {
+            w.abandon();
+            return make_error(ErrorCode::limit_exceeded,
+                              std::format("the archive's temporary file reached the {} MiB storage limit "
+                                          "(resources.max_temp_storage_mib); archive was not replaced",
+                                          bb.temp_limit >> 20));
+        }
+    }
+
+    Index& out_idx = w.index();
+    out_idx.chunks = std::move(kept_chunks);
+    out_idx.streams.reserve(kept_old_streams.size());
+    for (const auto s : kept_old_streams) {
+        const StreamDesc& os = old_idx.streams[static_cast<std::size_t>(s)];
+        StreamDesc ns;
+        ns.kind = os.kind;
+        ns.size = os.size;
+        if (os.kind == StreamKind::stored) {
+            for (const auto& r : os.chunks) {
+                for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+                    const std::uint64_t nc = chunk_map[static_cast<std::size_t>(c)];
+                    if (!ns.chunks.empty() && ns.chunks.back().first + ns.chunks.back().count == nc)
+                        ++ns.chunks.back().count;
+                    else
+                        ns.chunks.push_back({nc, 1});
+                }
+            }
+        } else {
+            ns.method = os.method;
+            ns.params = os.params;
+            ns.digest = os.digest;
+            ns.inputs.reserve(os.inputs.size());
+            for (const auto in : os.inputs)
+                ns.inputs.push_back(stream_map[static_cast<std::size_t>(in)]);
+        }
+        out_idx.streams.push_back(std::move(ns));
+    }
+
+    // Initialize Builder, SharedStreams, and SimilarStreams on top of the kept blocks/chunks/streams.
+    Builder b(w, cfg, bb.block_size, threads, bb.inflight_budget, bb.open_budget, bb.temp_limit, bb.dedup,
+              static_cast<std::size_t>(bb.dedup_budget / 128), pr, stop);
+    SharedStreams shared(bb.dedup, pr);
+    SimilarStreams similar(bb.dedup, bb.similar_budget, pr);
+
+    if (shared.active() && !shared.group_scoped()) {
+        for (const auto& pe : plan) {
+            if (pe.source == ContentSource::keep_old_stream)
+                shared.add(pe.old_digest, pe.old_size, "",
+                           stream_map[static_cast<std::size_t>(pe.old_stream)]);
+            for (const auto& a : pe.alts)
+                if (a.keep_old)
+                    shared.add(a.old_digest, a.size, "", stream_map[static_cast<std::size_t>(a.old_stream)]);
+        }
+    }
+
+    // Order files that need encoding (solid lane ordering for disk files).
+    std::vector<std::size_t> encode_indices;
+    for (std::size_t p = 0; p < plan.size(); ++p) {
+        if (plan[p].source == ContentSource::encode_disk_file ||
+            plan[p].source == ContentSource::reencode_old_stream)
+            encode_indices.push_back(p);
+    }
+    if (o.profile.solid.enabled && encode_indices.size() >= 2) {
+        std::vector<std::string> enc_paths;
+        std::vector<std::uint64_t> enc_sizes;
+        enc_paths.reserve(encode_indices.size());
+        enc_sizes.reserve(encode_indices.size());
+        for (const std::size_t p : encode_indices) {
+            enc_paths.push_back(plan[p].display_path);
+            enc_sizes.push_back(plan[p].source == ContentSource::encode_disk_file && plan[p].scan_idx
+                                    ? scan.entries[*plan[p].scan_idx].entry.size
+                                    : plan[p].old_size);
+        }
+        const std::uint64_t solid_bytes =
+            static_cast<std::uint64_t>(o.profile.solid.block_mib) * (1024ull * 1024ull);
+        const auto perm = order_lane_entries(enc_paths, enc_sizes, solid_bytes);
+        std::vector<std::size_t> ordered;
+        ordered.reserve(encode_indices.size());
+        for (const std::size_t idx : perm)
+            ordered.push_back(encode_indices[idx]);
+        encode_indices = std::move(ordered);
+    }
+
+    struct EncodedResult {
+        bool done = false;
+        bool ok = false;
+        bool kept_old_fallback = false;
+        ReadOutcome outcome;
+        std::vector<AltStream> alt_streams;
+        std::uint64_t alt_bytes = 0;
+    };
+    std::vector<EncodedResult> encoded(plan.size());
+
+    auto fallback_to_old_entry = [&](std::size_t p, const Error& err) -> Status {
+        PlannedEntry& pe = plan[p];
+        EncodedResult& er = encoded[p];
+        const std::string shown =
+            pe.scan_idx ? fs::os::display(scan.entries[*pe.scan_idx].source) : pe.display_path;
+        const bool fatal = err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||
+                           err.code == ErrorCode::limit_exceeded || err.code == ErrorCode::internal;
+        if (fatal || o.unreadable == UnreadablePolicy::abort) {
+            w.abandon();
+            if (fatal)
+                return std::unexpected(failed(err));
+            return std::unexpected(Error{err.code, shown + ": " + err.message});
+        }
+        if (pe.old_entry_idx.has_value()) {
+            const Entry& oe = old_idx.entries[*pe.old_entry_idx];
+            const OldFileContent oc = resolve_old_content(old_idx, *pe.old_entry_idx);
+            rep.issues.push_back({shown, "kept previous version from archive (" + err.message + ")", false});
+            ++pr.warnings;
+            if (stream_map[static_cast<std::size_t>(oc.stream)] != std::numeric_limits<std::size_t>::max()) {
+                er.outcome = {stream_map[static_cast<std::size_t>(oc.stream)], oc.stored_size,
+                              oc.stored_digest, false, oc.content_origin};
+            } else {
+                auto re = copy_stream_reencode(*reader, oc.stream, oc.stored_size, oc.stored_digest, b,
+                                               shared, similar, out_idx, pe.display_path, o.profile, false,
+                                               pr, stop, threads);
+                if (!re) {
+                    w.abandon();
+                    return std::unexpected(failed(damaged_archive_error(re.error())));
+                }
+                er.outcome = *re;
+                er.outcome.origin = oc.content_origin;
+            }
+            er.alt_streams.clear();
+            er.alt_bytes = 0;
+            const Entry& oe_content = old_idx.entries[oc.target_entry];
+            for (const auto& a : oe_content.meta.alt_streams) {
+                if (stream_map[static_cast<std::size_t>(a.stream)] !=
+                    std::numeric_limits<std::size_t>::max()) {
+                    er.alt_streams.push_back(
+                        {a.name, a.size, stream_map[static_cast<std::size_t>(a.stream)], a.digest});
+                } else {
+                    auto are =
+                        copy_stream_reencode(*reader, a.stream, a.size, a.digest, b, shared, similar, out_idx,
+                                             pe.display_path + ":" + unicode::to_display_utf8(a.name),
+                                             o.profile, false, pr, stop, threads);
+                    if (!are) {
+                        w.abandon();
+                        return std::unexpected(failed(damaged_archive_error(are.error())));
+                    }
+                    er.alt_streams.push_back({a.name, are->size, are->stream, are->digest});
+                }
+                er.alt_bytes += a.size;
+            }
+            // Preserve the planned destination name/encoding in case this entry was a detected move.
+            const NameEncoding dest_enc = pe.entry.name_encoding;
+            const std::string dest_name = pe.entry.name;
+            pe.entry = oe;
+            pe.entry.name_encoding = dest_enc;
+            pe.entry.name = dest_name;
+            pe.entry.type = EntryType::file;
+            pe.entry.hardlink_target = 0;
+            pe.entry.meta.alt_streams.clear();
+            er.kept_old_fallback = true;
+            er.ok = true;
+            return {};
+        }
+        rep.issues.push_back({shown, err.message, true});
+        ++pr.warnings;
+        er.ok = false;
+        return {};
+    };
+
+    auto encode_alts_for = [&](std::size_t p, std::vector<AltStream>& out_alts,
+                               std::uint64_t& out_alt_bytes) -> Status {
+        const PlannedEntry& pe = plan[p];
+        const std::string shown =
+            pe.scan_idx ? fs::os::display(scan.entries[*pe.scan_idx].source) : pe.display_path;
+        for (const auto& a : pe.alts) {
+            if (a.keep_old) {
+                out_alts.push_back(
+                    {a.name, a.size, stream_map[static_cast<std::size_t>(a.old_stream)], a.old_digest});
+                out_alt_bytes += a.size;
+                continue;
+            }
+            if (a.from_old_archive) {
+                auto ar =
+                    copy_stream_reencode(*reader, a.old_stream, a.size, a.old_digest, b, shared, similar,
+                                         out_idx, pe.display_path + ":" + unicode::to_display_utf8(a.name),
+                                         o.profile, false, pr, stop, threads);
+                if (!ar) {
+                    w.abandon();
+                    return std::unexpected(failed(damaged_archive_error(ar.error())));
+                }
+                out_alts.push_back({a.name, ar->size, ar->stream, ar->digest});
+                out_alt_bytes += ar->size;
+                continue;
+            }
+            const fs::ScanEntry& se = scan.entries[*pe.scan_idx];
+#if defined(_WIN32)
+            const stdfs::path ap = se.source.native() + L":" + unicode::wtf8_to_wide(a.name);
+#else
+            const stdfs::path ap = se.source;
+#endif
+            auto ar = read_stream_into(b, shared, similar, out_idx, ap,
+                                       pe.display_path + ":" + unicode::to_display_utf8(a.name), o.profile,
+                                       false, false, std::nullopt, nullptr, pr, stop, threads);
+            if (!ar) {
+                const Error& err = ar.error();
+                const bool fatal = err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||
+                                   err.code == ErrorCode::limit_exceeded || err.code == ErrorCode::internal;
+                if (fatal || o.unreadable == UnreadablePolicy::abort) {
+                    w.abandon();
+                    if (fatal)
+                        return std::unexpected(failed(err));
+                    return std::unexpected(Error{err.code, shown + ": alternate stream '" +
+                                                               unicode::to_display_utf8(a.name) +
+                                                               "': " + err.message});
+                }
+                // If the old archive already held an alternate stream with this name, retain it
+                // rather than silently dropping previously backed-up data.
+                const AltStream* prev_alt = nullptr;
+                if (pe.old_entry_idx) {
+                    const OldFileContent oc = resolve_old_content(old_idx, *pe.old_entry_idx);
+                    const Entry& oe_target =
+                        old_idx.entries[oc.file_like ? oc.target_entry : *pe.old_entry_idx];
+                    for (const auto& oa : oe_target.meta.alt_streams) {
+                        if (oa.name == a.name) {
+                            prev_alt = &oa;
+                            break;
+                        }
+                    }
+                }
+                if (prev_alt) {
+                    rep.issues.push_back({shown,
+                                          "alternate stream '" + unicode::to_display_utf8(a.name) +
+                                              "': " + err.message + " (kept previous archived version)",
+                                          false});
+                    ++pr.warnings;
+                    if (stream_map[static_cast<std::size_t>(prev_alt->stream)] !=
+                        std::numeric_limits<std::size_t>::max()) {
+                        out_alts.push_back({prev_alt->name, prev_alt->size,
+                                            stream_map[static_cast<std::size_t>(prev_alt->stream)],
+                                            prev_alt->digest});
+                    } else {
+                        auto are = copy_stream_reencode(
+                            *reader, prev_alt->stream, prev_alt->size, prev_alt->digest, b, shared, similar,
+                            out_idx, pe.display_path + ":" + unicode::to_display_utf8(prev_alt->name),
+                            o.profile, false, pr, stop, threads);
+                        if (!are) {
+                            w.abandon();
+                            return std::unexpected(failed(damaged_archive_error(are.error())));
+                        }
+                        out_alts.push_back({prev_alt->name, are->size, are->stream, are->digest});
+                    }
+                    out_alt_bytes += prev_alt->size;
+                    continue;
+                }
+                rep.issues.push_back(
+                    {shown, "alternate stream '" + unicode::to_display_utf8(a.name) + "': " + err.message,
+                     true});
+                ++pr.warnings;
+                continue;
+            }
+            out_alts.push_back({a.name, ar->size, ar->stream, ar->digest});
+            out_alt_bytes += ar->size;
+        }
+        return {};
+    };
+
+    for (const std::size_t p : encode_indices) {
+        pr.pause_point(stop);
+        (void)check_hard_limit();
+        if (stop.stop_requested()) {
+            w.abandon();
+            return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+        }
+        PlannedEntry& pe = plan[p];
+        EncodedResult& er = encoded[p];
+        er.done = true;
+        pr.set_item(pe.display_path);
+        if (pe.source == ContentSource::encode_disk_file) {
+            const fs::ScanEntry& se = scan.entries[*pe.scan_idx];
+            auto r = read_stream_into(b, shared, similar, out_idx, se.source, pe.display_path, o.profile,
+                                      false, o.profile.optimization.fidelity == config::Fidelity::content,
+                                      se.stamp, nullptr, pr, stop, threads);
+            if (!r) {
+                PACKER_TRY_STATUS(fallback_to_old_entry(p, r.error()));
+                continue;
+            }
+            er.outcome = *r;
+            PACKER_TRY_STATUS(encode_alts_for(p, er.alt_streams, er.alt_bytes));
+            er.ok = true;
+        } else {
+            auto r =
+                copy_stream_reencode(*reader, pe.old_stream, pe.old_size, pe.old_digest, b, shared, similar,
+                                     out_idx, pe.display_path, o.profile, false, pr, stop, threads);
+            if (!r) {
+                w.abandon();
+                return std::unexpected(failed(damaged_archive_error(r.error())));
+            }
+            er.outcome = *r;
+            er.outcome.origin = pe.old_origin;
+            PACKER_TRY_STATUS(encode_alts_for(p, er.alt_streams, er.alt_bytes));
+            er.ok = true;
+        }
+    }
+
+    // Build final index entries in pre-order (and encode any remaining non-kept alt streams).
+    std::vector<std::uint64_t> plan_to_final_ref(plan.size(), 0); // 1-based entry index; 0 = skipped
+    for (std::size_t p = 0; p < plan.size(); ++p) {
+        pr.pause_point(stop);
+        (void)check_hard_limit();
+        if (stop.stop_requested()) {
+            w.abandon();
+            return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+        }
+        PlannedEntry& pe = plan[p];
+        Entry e = pe.entry;
+        if (pe.parent_plan_idx != std::numeric_limits<std::size_t>::max()) {
+            e.parent = plan_to_final_ref[pe.parent_plan_idx];
+            if (e.parent == 0)
+                continue;
+        } else {
+            e.parent = 0;
+        }
+
+        if (pe.source == ContentSource::keep_old_stream) {
+            e.type = EntryType::file;
+            e.size = pe.old_size;
+            e.stream = stream_map[static_cast<std::size_t>(pe.old_stream)];
+            e.digest = pe.old_digest;
+            e.meta.content_origin = pe.old_origin;
+            std::uint64_t alt_bytes = 0;
+            PACKER_TRY_STATUS(encode_alts_for(p, e.meta.alt_streams, alt_bytes));
+            rep.input_bytes += (e.meta.content_origin ? e.meta.content_origin->size : e.size) + alt_bytes;
+            if (e.meta.content_origin)
+                ++rep.reencoded_files;
+            ++rep.files;
+        } else if (pe.source == ContentSource::encode_disk_file ||
+                   pe.source == ContentSource::reencode_old_stream) {
+            EncodedResult& er = encoded[p];
+            if (!er.ok)
+                continue;
+            if (er.kept_old_fallback)
+                e = pe.entry;
+            e.parent = pe.parent_plan_idx != std::numeric_limits<std::size_t>::max()
+                           ? plan_to_final_ref[pe.parent_plan_idx]
+                           : 0;
+            e.type = EntryType::file;
+            e.size = er.outcome.size;
+            e.stream = er.outcome.stream;
+            e.digest = er.outcome.digest;
+            e.meta.content_origin = er.outcome.origin;
+            e.meta.alt_streams = std::move(er.alt_streams);
+            rep.input_bytes += (e.meta.content_origin ? e.meta.content_origin->size : e.size) + er.alt_bytes;
+            if (e.meta.content_origin)
+                ++rep.reencoded_files;
+            ++rep.files;
+        } else if (pe.source == ContentSource::hardlink_to_plan) {
+            const std::uint64_t target_ref = plan_to_final_ref[pe.hardlink_plan_idx];
+            if (target_ref != 0) {
+                bool preserved_old = false;
+                if (pe.scan_idx) {
+                    const fs::ScanEntry& se = scan.entries[*pe.scan_idx];
+                    std::optional<Error> hl_err;
+                    auto f = fs::InputFile::open_source(se.source);
+                    if (!f) {
+                        hl_err = f.error();
+                    } else {
+                        auto st = f->stamp();
+                        if (!st || (se.stamp && !st->same_identity(*se.stamp)))
+                            hl_err = Error{ErrorCode::changed_during_read,
+                                           "source file identity changed since scanning"};
+                    }
+                    if (hl_err) {
+                        PACKER_TRY_STATUS(fallback_to_old_entry(p, *hl_err));
+                        if (!encoded[p].ok)
+                            continue;
+                        e = pe.entry;
+                        e.parent = pe.parent_plan_idx != std::numeric_limits<std::size_t>::max()
+                                       ? plan_to_final_ref[pe.parent_plan_idx]
+                                       : 0;
+                        e.size = encoded[p].outcome.size;
+                        e.stream = encoded[p].outcome.stream;
+                        e.digest = encoded[p].outcome.digest;
+                        e.meta.content_origin = encoded[p].outcome.origin;
+                        e.meta.alt_streams = std::move(encoded[p].alt_streams);
+                        rep.input_bytes += (e.meta.content_origin ? e.meta.content_origin->size : e.size) +
+                                           encoded[p].alt_bytes;
+                        if (e.meta.content_origin)
+                            ++rep.reencoded_files;
+                        ++rep.files;
+                        preserved_old = true;
+                    }
+                }
+                if (!preserved_old) {
+                    e.type = EntryType::hardlink;
+                    e.hardlink_target = target_ref - 1;
+                    e.size = 0;
+                    ++rep.hardlinks;
+                }
+            } else if (pe.scan_idx) {
+                // Canonical hardlink target was skipped; fall back to reading this link directly.
+                const fs::ScanEntry& se = scan.entries[*pe.scan_idx];
+                auto r = read_stream_into(b, shared, similar, out_idx, se.source, pe.display_path, o.profile,
+                                          false, o.profile.optimization.fidelity == config::Fidelity::content,
+                                          se.stamp, nullptr, pr, stop, threads);
+                if (!r) {
+                    PACKER_TRY_STATUS(fallback_to_old_entry(p, r.error()));
+                    if (!encoded[p].ok)
+                        continue;
+                    e = pe.entry;
+                    e.parent = pe.parent_plan_idx != std::numeric_limits<std::size_t>::max()
+                                   ? plan_to_final_ref[pe.parent_plan_idx]
+                                   : 0;
+                    e.size = encoded[p].outcome.size;
+                    e.stream = encoded[p].outcome.stream;
+                    e.digest = encoded[p].outcome.digest;
+                    e.meta.content_origin = encoded[p].outcome.origin;
+                    e.meta.alt_streams = std::move(encoded[p].alt_streams);
+                    rep.input_bytes +=
+                        (e.meta.content_origin ? e.meta.content_origin->size : e.size) + encoded[p].alt_bytes;
+                    ++rep.files;
+                } else {
+                    e.type = EntryType::file;
+                    e.hardlink_target = 0;
+                    e.size = r->size;
+                    e.stream = r->stream;
+                    e.digest = r->digest;
+                    e.meta.content_origin = r->origin;
+                    std::uint64_t alt_bytes = 0;
+                    PACKER_TRY_STATUS(encode_alts_for(p, e.meta.alt_streams, alt_bytes));
+                    rep.input_bytes +=
+                        (e.meta.content_origin ? e.meta.content_origin->size : e.size) + alt_bytes;
+                    if (e.meta.content_origin)
+                        ++rep.reencoded_files;
+                    ++rep.files;
+                }
+            } else {
+                continue;
+            }
+        } else {
+            std::uint64_t alt_bytes = 0;
+            PACKER_TRY_STATUS(encode_alts_for(p, e.meta.alt_streams, alt_bytes));
+            rep.input_bytes += alt_bytes;
+            if (e.type == EntryType::directory)
+                ++rep.directories;
+            else if (e.type == EntryType::symlink)
+                ++rep.links;
+            else if (e.type == EntryType::special)
+                ++rep.specials;
+        }
+        out_idx.entries.push_back(std::move(e));
+        plan_to_final_ref[p] = out_idx.entries.size();
+        ++pr.done_items;
+    }
+
+    auto fin = b.finish();
+    if (!fin) {
+        w.abandon();
+        return std::unexpected(failed(fin.error()));
+    }
+    for (auto& n : b.notes)
+        rep.issues.push_back({fs::os::display(o.archive), n, false});
+    detail::append_skip_summaries(o.archive, b, rep.issues);
+    rep.skipped_candidates = std::move(b.skipped_candidates);
+    if (soft_deadline_passed(cfg))
+        rep.notes.push_back(
+            std::format("soft time budget: 80% of {} s passed during compression; later blocks "
+                        "evaluated fewer candidates",
+                        opt.time_budget_seconds));
+
+    pr.phase = JobPhase::writing;
+    if (stop.stop_requested()) {
+        w.abandon();
+        return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+    }
+
+    const auto finish_start = std::chrono::steady_clock::now();
+    double verify_seconds = 0.0;
+    auto size = w.finish([&](std::uint64_t archive_size, const stdfs::path& temp_path) -> Status {
+        if (bb.temp_limit && archive_size > bb.temp_limit)
+            return make_error(
+                ErrorCode::limit_exceeded,
+                std::format("the archive needs {} bytes, above the {} MiB temporary storage limit; "
+                            "archive was not replaced",
+                            archive_size, bb.temp_limit >> 20));
+        if (opt.target_archive_ratio && !opt.target_is_best_effort && rep.input_bytes &&
+            static_cast<double>(archive_size) >
+                *opt.target_archive_ratio * static_cast<double>(rep.input_bytes))
+            return make_error(
+                ErrorCode::limit_exceeded,
+                std::format("the archive would be {} bytes (ratio {:.3f}), above the required target "
+                            "ratio {:.3f}; archive was not replaced",
+                            archive_size,
+                            static_cast<double>(archive_size) / static_cast<double>(rep.input_bytes),
+                            *opt.target_archive_ratio));
+        watchdog = {};
+
+        // Always verify the written temporary archive in full before replacing the old one.
+        pr.phase = JobPhase::verifying;
+        const auto verify_start = std::chrono::steady_clock::now();
+        Progress vp;
+        vp.pause_from = &pr;
+        VerifyOptions vo;
+        vo.threads = threads;
+        vo.limits = o.limits;
+        if (wo.encryption)
+            vo.password = [&] { return SecretBytes::copy(wo.encryption->password); };
+        if (bb.capped_budget)
+            vo.decode_ahead_bytes = std::min(vo.decode_ahead_bytes, bb.inflight_budget);
+        else if (o.profile.resources.max_memory_mib)
+            vo.decode_ahead_bytes =
+                std::min(vo.decode_ahead_bytes, std::uint64_t{o.profile.resources.max_memory_mib} << 20);
+        auto vr = verify_archive(temp_path, vo, vp, external_stop);
+        verify_seconds = seconds_since(verify_start);
+        pr.add_stage_time("verify", verify_seconds);
+        if (!vr)
+            return std::unexpected(vr.error());
+        if (!vr->ok() || !vr->recovery_warning.empty()) {
+            std::string why = vr->recovery_warning.empty() ? "" : "\n  " + vr->recovery_warning;
+            for (const auto& prob : vr->problems)
+                why += "\n  " + prob.path + ": " + prob.message;
+            return make_error(ErrorCode::verification_failed,
+                              "the updated archive failed post-write verification:" + why);
+        }
+        rep.post_write_verified = true;
+
+        // Verify the old archive did not change while updating, then close it
+        // before commit() renames over it (required on Windows).
+        PACKER_TRY_ASSIGN(const fs::FileStamp open_now, reader->file_stamp());
+        if (!open_now.same_identity(initial_stamp) || open_now.size != initial_stamp.size ||
+            open_now.mtime_ns != initial_stamp.mtime_ns)
+            return make_error(ErrorCode::changed_during_read,
+                              "the archive changed while it was being updated; nothing was replaced");
+        {
+            PACKER_TRY_ASSIGN(const fs::InputFile probe_old, fs::InputFile::open(o.archive));
+            PACKER_TRY_ASSIGN(const fs::FileStamp path_now, probe_old.stamp());
+            if (!path_now.same_identity(initial_stamp) || path_now.size != initial_stamp.size ||
+                path_now.mtime_ns != initial_stamp.mtime_ns)
+                return make_error(
+                    ErrorCode::changed_during_read,
+                    "the archive was replaced while it was being updated; nothing was replaced");
+        }
+        reader.reset();
+        return {};
+    });
+    watchdog = {};
+    if (!size) {
+        w.abandon();
+        return std::unexpected(failed(size.error()));
+    }
+    pr.add_stage_time("index and finish", std::max(0.0, seconds_since(finish_start) - verify_seconds));
+    pr.temp_bytes = 0;
+
+    rep.written = true;
+    rep.archive_bytes = *size;
+    rep.encryption_overhead_bytes = w.encryption_overhead();
+    rep.recovery_bytes = w.recovery_bytes();
+    rep.blocks_encoded = b.blocks;
+    rep.blocks = rep.blocks_copied + rep.blocks_encoded;
+    rep.stored_blocks = copied_stored_blocks + b.stored_blocks;
+    for (const auto& [m, n] : b.methods)
+        copied_methods[m] += n;
+    for (const auto& [m, n] : copied_methods)
+        rep.methods.push_back(std::format("{} x{}", m, n));
+    rep.decisions = std::move(b.decisions);
+    rep.transforms = std::move(b.transforms);
+    if (bb.dedup.enabled) {
+        rep.dedup.strategy = std::string(chunking_name(bb.dedup.chunking));
+        if (bb.dedup.chunked())
+            rep.dedup.strategy += std::format(", {} KiB average", bb.dedup.sizes.avg >> 10);
+        rep.dedup.strategy += std::format(", {} scope", scope_name(bb.dedup.scope));
+        if (bb.dedup.chunked() && bb.dedup.codec_reach)
+            rep.dedup.strategy += std::format(", repeats within {} KiB of a block left to its codec",
+                                              bb.dedup.codec_reach >> 10);
+    }
+    rep.dedup.duplicate_chunks = b.duplicate_chunks;
+    rep.dedup.duplicate_chunk_bytes = b.duplicate_chunk_bytes;
+    rep.dedup.shared_streams = shared.shared;
+    rep.dedup.shared_stream_bytes = shared.shared_bytes;
+    rep.dedup.index_full = b.dedup_index_full;
+    rep.dictionaries = {b.dictionaries_trained, b.dictionaries, b.dictionary_bytes, b.dictionary_blocks,
+                        std::move(b.dictionary_notes)};
+    rep.deltas = {b.similar_streams, b.delta_blocks, b.delta_bytes, b.delta_reading_base, {}};
+    if (b.dedup_index_full)
+        rep.notes.push_back(
+            "deduplication: the chunk digest index reached its share of resources.max_memory_mib; "
+            "later chunks were stored without being indexed");
+    if (rep.target_ratio && rep.input_bytes)
+        rep.target_met =
+            static_cast<double>(*size) <= *rep.target_ratio * static_cast<double>(rep.input_bytes);
+    pr.output_bytes = *size;
+    rep.seconds = pr.elapsed_seconds();
+    pr.phase = JobPhase::finished;
+    return rep;
+}
+
+} // namespace packer::engine

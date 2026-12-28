@@ -17,7 +17,7 @@ The CLI is a stable contract (docs/cli.md lists every command and option):
   configuration error, 3 input or archive error, 4 verification failure,
   5 resource limit or cancelled, 6 internal error.
 - **Reports:** `--json` prints one JSON document on standard output for
-  `create`, `extract`, `verify`, `list`, `inspect`, `analyze`, `bench`,
+  `create`, `update`, `extract`, `verify`, `list`, `inspect`, `analyze`, `bench`,
   `selftest`, `profiles show`/`diff`, `codecs`, `transforms`, and
   `version`; `capabilities` always prints JSON. Diagnostics go to standard
   error. `--no-names` replaces file and folder names in a report with
@@ -64,6 +64,7 @@ codes.
 | Function (src/engine/) | Does |
 |---|---|
 | `create_archive(CreateOptions, Progress&, std::stop_token)` | scan, analyze, encode, verify each block, write, commit atomically, re-verify |
+| `update_archive(UpdateOptions, Progress&, std::stop_token)` | open an existing archive, copy intact blocks without decoding, encode changed/new/re-encoded files, verify in full, and replace atomically |
 | `verify_archive(path, VerifyOptions, Progress&, std::stop_token)` | decode every block and check every digest (or the structure only) |
 | `extract_archive(ExtractOptions, Progress&, std::stop_token)` | restore all or selected entries with the safety policies of docs/threat-model.md |
 | `repair_archive(RepairOptions, Progress&, std::stop_token)` | write a whole copy of a damaged archive that has a recovery record (`CreateOptions::recovery_percent`); damage beyond the record is reported in `RepairReport::unrepairable`, not as an error |

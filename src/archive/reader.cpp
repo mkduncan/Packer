@@ -867,6 +867,7 @@ Result<ArchiveReader> ArchiveReader::open(const std::filesystem::path& path, con
         PACKER_TRY_ASSIGN(ArchiveKeys k,
                           ArchiveKeys::open(pw.view(), rec, r.header_.uuid, limits.max_kdf_memory));
         r.keys_ = std::make_shared<const ArchiveKeys>(std::move(k));
+        r.encryption_record_ = rec;
         segment_log = rec.segment_log;
     }
     const std::uint64_t index_area_end = size - kTrailerSize;
@@ -980,6 +981,26 @@ std::vector<MethodRef> ArchiveReader::missing_methods() const {
         if (!reg.can_decode(m.id, m.version))
             out.push_back(m);
     return out;
+}
+
+Result<Bytes> ArchiveReader::read_block_payload(std::uint64_t id) const {
+    if (id >= index_.blocks.size())
+        return make_error(ErrorCode::invalid_argument, "block id out of range");
+    const BlockDesc& d = index_.blocks[static_cast<std::size_t>(id)];
+    PACKER_TRY_STATUS(check_header(file_, seed_, keys_ != nullptr, id, d));
+    const std::uint64_t need =
+        keys_ ? checked_add(d.stored_size, d.stored_size).value_or(UINT64_MAX) : d.stored_size;
+    if (need > limits_.max_block_memory)
+        return make_error(ErrorCode::limit_exceeded, "block " + std::to_string(id) + " payload needs " +
+                                                         std::to_string(need) +
+                                                         " bytes, above the configured limit");
+    PACKER_TRY_ASSIGN(Bytes payload, read_range(file_, d.offset + kBlockHeaderSize, d.stored_size));
+    if (xxh3_64(payload, seed_) != d.payload_checksum)
+        return make_error(ErrorCode::corrupt, "block " + std::to_string(id) + ": payload checksum mismatch");
+    if (keys_) {
+        PACKER_TRY_ASSIGN(payload, keys_->open_block(id, payload));
+    }
+    return payload;
 }
 
 Status ArchiveReader::check_block(std::uint64_t id) {

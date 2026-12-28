@@ -393,6 +393,106 @@ std::string repair_report_json(const RepairReport& rep, bool dry_run) {
                  {"seconds", rep.seconds}});
 }
 
+std::string update_report_json(const UpdateReport& rep) {
+    const double ratio =
+        rep.input_bytes ? static_cast<double>(rep.archive_bytes) / static_cast<double>(rep.input_bytes) : 0.0;
+    json changes = json::array();
+    for (const auto& c : rep.changes) {
+        json entry = {{"path", c.path}, {"action", update_action_name(c.action)}, {"size", c.size}};
+        if (!c.from_path.empty())
+            entry["from_path"] = c.from_path;
+        changes.push_back(std::move(entry));
+    }
+    json j = {{"archive", path_text(rep.archive)},
+              {"profile", rep.profile},
+              {"dry_run", rep.dry_run},
+              {"rebuilt_fresh", rep.rebuilt_fresh},
+              {"written", rep.written},
+              {"post_write_verified", rep.post_write_verified},
+              {"added", rep.added},
+              {"changed", rep.changed},
+              {"moved", rep.moved},
+              {"deleted", rep.deleted},
+              {"kept_deleted", rep.kept_deleted},
+              {"unchanged", rep.unchanged},
+              {"untouched_files", rep.untouched_files},
+              {"untouched_roots", rep.untouched_roots},
+              {"files", rep.files},
+              {"directories", rep.directories},
+              {"links", rep.links},
+              {"hardlinks", rep.hardlinks},
+              {"specials", rep.specials},
+              {"input_bytes", rep.input_bytes},
+              {"old_archive_bytes", rep.old_archive_bytes},
+              {"archive_bytes", rep.archive_bytes},
+              {"encryption_overhead_bytes", rep.encryption_overhead_bytes},
+              {"recovery_bytes", rep.recovery_bytes},
+              {"recovery_percent", rep.recovery_percent},
+              {"reencoded_files", rep.reencoded_files},
+              {"ratio", ratio},
+              {"blocks", rep.blocks},
+              {"blocks_copied", rep.blocks_copied},
+              {"blocks_encoded", rep.blocks_encoded},
+              {"blocks_reencoded", rep.blocks_reencoded},
+              {"stored_blocks", rep.stored_blocks},
+              {"raw_bytes_kept", rep.raw_bytes_kept},
+              {"dead_bytes_kept", rep.dead_bytes_kept},
+              {"methods", rep.methods},
+              {"seconds", rep.seconds},
+              {"objective", rep.objective},
+              {"changes", std::move(changes)},
+              {"notes", rep.notes},
+              {"issues", issues_json(rep.issues)},
+              {"leftovers", leftovers_json(rep.leftovers)},
+              {"excluded", exclusions_json(rep.excluded)}};
+    if (rep.target_ratio) {
+        j["target_ratio"] = *rep.target_ratio;
+        j["target_met"] = rep.target_met;
+    }
+    json ds = json::array();
+    for (const auto& d : rep.decisions)
+        ds.push_back(decision_json(d));
+    j["decisions"] = std::move(ds);
+    json ts = json::array();
+    for (const auto& t : rep.transforms)
+        ts.push_back({{"item", t.item},
+                      {"part", t.part},
+                      {"depth", t.depth},
+                      {"method", t.method},
+                      {"applied", t.applied},
+                      {"note", t.note}});
+    j["transforms"] = std::move(ts);
+    json skipped = json::array();
+    for (const auto& s : rep.skipped_candidates) {
+        json entry = {{"kind", s.kind}, {"candidate", s.candidate}, {"reason", s.reason}};
+        if (!s.cap.empty())
+            entry["cap"] = s.cap;
+        if (s.block)
+            entry["block"] = *s.block;
+        if (!s.item.empty())
+            entry["item"] = s.item;
+        skipped.push_back(std::move(entry));
+    }
+    j["skipped_candidates"] = std::move(skipped);
+    j["deduplication"] = {{"strategy", rep.dedup.strategy},
+                          {"duplicate_chunks", rep.dedup.duplicate_chunks},
+                          {"duplicate_chunk_bytes", rep.dedup.duplicate_chunk_bytes},
+                          {"shared_streams", rep.dedup.shared_streams},
+                          {"shared_stream_bytes", rep.dedup.shared_stream_bytes},
+                          {"index_full", rep.dedup.index_full}};
+    j["dictionaries"] = {{"trained", rep.dictionaries.trained},
+                         {"stored", rep.dictionaries.stored},
+                         {"stored_bytes", rep.dictionaries.stored_bytes},
+                         {"blocks_using", rep.dictionaries.blocks_using},
+                         {"notes", rep.dictionaries.notes}};
+    j["deltas"] = {{"similar", rep.deltas.similar},
+                   {"stored", rep.deltas.stored},
+                   {"stored_bytes", rep.deltas.stored_bytes},
+                   {"blocks_using", rep.deltas.blocks_using},
+                   {"notes", rep.deltas.notes}};
+    return dump(j);
+}
+
 namespace {
 json stat_json(const BenchStat& s) {
     return {{"mean", s.mean}, {"min", s.min}, {"max", s.max}, {"stddev", s.stddev}};
@@ -465,8 +565,8 @@ namespace {
 
 // Keys whose values (a string, or an array of strings) are file or folder names.
 bool is_name_key(std::string_view k) {
-    return k == "archive" || k == "destination" || k == "item" || k == "output" || k == "path" ||
-           k == "paths";
+    return k == "archive" || k == "destination" || k == "from_path" || k == "item" || k == "output" ||
+           k == "path" || k == "paths" || k == "untouched_roots";
 }
 
 bool before_name(char c) {
