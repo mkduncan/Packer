@@ -580,19 +580,99 @@ TEST(Update, RefusesMissingEmptyDeterministicAndDamagedArchives) {
     }
 }
 
+namespace {
+// Build a deterministic multi-block archive where each block holds `files_per_block`
+// files of `file_bytes` each (with real disk metadata so unmodified files match).
+Status make_multiblock_archive(const stdfs::path& arc, const stdfs::path& src, int num_blocks,
+                               int files_per_block, std::size_t file_bytes, std::mt19937& g) {
+    const auto* zstd = Registry::instance().block_method(method_id::zstd);
+    if (!zstd)
+        return make_error(ErrorCode::internal, "zstd missing");
+    const auto zstd_params = default_params(zstd->info());
+    const archive::StageSpec spec{zstd, zstd_params};
+
+    std::vector<std::vector<std::pair<std::string, Bytes>>> blocks_data(static_cast<std::size_t>(num_blocks));
+    for (int b = 0; b < num_blocks; ++b) {
+        for (int f = 0; f < files_per_block; ++f) {
+            const std::string name = "b" + std::to_string(b) + "_f" + std::to_string(f) + ".txt";
+            Bytes data = compressible_bytes(file_bytes, g);
+            write_bytes(src / name, data);
+            blocks_data[static_cast<std::size_t>(b)].emplace_back(name, std::move(data));
+        }
+    }
+
+    const auto scan = fs::scan(std::array<stdfs::path, 1>{src}, {});
+    if (!scan)
+        return std::unexpected(scan.error());
+    std::map<std::string, archive::Metadata> metas;
+    for (const auto& se : scan->entries)
+        metas[se.entry.name] = se.entry.meta;
+
+    archive::WriterOptions wo;
+    wo.overwrite = true;
+    auto wr = archive::ArchiveWriter::create(arc, wo);
+    if (!wr)
+        return std::unexpected(wr.error());
+
+    auto& idx = wr->index();
+    archive::Entry e_dir;
+    e_dir.type = archive::EntryType::directory;
+    e_dir.name = src.filename().string();
+    e_dir.meta = metas[e_dir.name];
+    idx.entries.push_back(std::move(e_dir));
+
+    for (int b = 0; b < num_blocks; ++b) {
+        Bytes raw;
+        raw.reserve(static_cast<std::size_t>(files_per_block) * file_bytes);
+        for (const auto& [name, data] : blocks_data[static_cast<std::size_t>(b)])
+            raw.insert(raw.end(), data.begin(), data.end());
+        const auto enc = archive::encode_block(raw, std::span(&spec, 1), BlockContext{});
+        if (!enc)
+            return std::unexpected(enc.error());
+        const auto bid = wr->add_block(*enc);
+        if (!bid)
+            return std::unexpected(bid.error());
+        std::uint64_t off = 0;
+        for (const auto& [name, data] : blocks_data[static_cast<std::size_t>(b)]) {
+            const Digest256 dig = Blake3::hash(data);
+            const std::uint64_t cid = idx.chunks.size();
+            idx.chunks.push_back({*bid, off, data.size(), dig});
+            off += data.size();
+            const std::uint64_t sid = idx.streams.size();
+            archive::StreamDesc sd;
+            sd.size = data.size();
+            sd.chunks = {{cid, 1}};
+            idx.streams.push_back(std::move(sd));
+            archive::Entry e;
+            e.type = archive::EntryType::file;
+            e.parent = 1;
+            e.name = name;
+            e.size = data.size();
+            e.stream = sid;
+            e.digest = dig;
+            e.meta = metas[name];
+            idx.entries.push_back(std::move(e));
+        }
+    }
+    const auto fin = wr->finish();
+    if (!fin)
+        return std::unexpected(fin.error());
+    return {};
+}
+} // namespace
+
 TEST(Update, QuarterDeadBlockIsReencodedAndHalfBytesTriggersFreshRebuild) {
     TempDir t("update-thresholds");
     const stdfs::path src = t / "folder";
     std::mt19937 g(404);
-    // Four equal 20 KiB text files packed into one solid block.
-    for (int i = 0; i < 4; ++i)
-        write_bytes(src / ("f" + std::to_string(i) + ".txt"), compressible_bytes(20'000, g));
-
+    // 10 blocks x (4 files x 10 KiB = 40 KiB/block) = 400 KiB total.
     const stdfs::path arc = t / "backup.pkra";
-    ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick"));
+    const auto mk = make_multiblock_archive(arc, src, 10, 4, 10'000, g);
+    ASSERT_TRUE(mk) << mk.error().message;
 
-    // Delete 1 of 4 files -> exactly 25% dead (not > 25%) -> block kept!
-    stdfs::remove(src / "f0.txt");
+    // Delete 1 of 4 files in block 0 -> 25% dead in block 0 (<= 25%) and 2.5% whole archive (<= 3%)
+    // -> all 10 blocks kept without re-encoding!
+    stdfs::remove(src / "b0_f0.txt");
     UpdateOptions uo;
     uo.archive = arc;
     uo.inputs = {src};
@@ -601,26 +681,99 @@ TEST(Update, QuarterDeadBlockIsReencodedAndHalfBytesTriggersFreshRebuild) {
     Progress pr;
     const auto r1 = update_archive(uo, pr);
     ASSERT_TRUE(r1) << r1.error().message;
-    EXPECT_EQ(r1->blocks_copied, 1u);
+    EXPECT_EQ(r1->blocks_copied, 10u);
     EXPECT_EQ(r1->blocks_encoded, 0u);
     EXPECT_FALSE(r1->rebuilt_fresh);
     verify_and_extract_matches(arc, src, t / "out1");
 
-    // Delete 2nd of 4 files -> 50% dead (> 25%) -> block dropped and surviving files re-encoded!
-    stdfs::remove(src / "f1.txt");
+    // Delete 2nd of 4 files in block 0 -> 50% dead in block 0 (> 25%) -> only block 0 dropped!
+    stdfs::remove(src / "b0_f1.txt");
     const auto r2 = update_archive(uo, pr);
     ASSERT_TRUE(r2) << r2.error().message;
-    EXPECT_EQ(r2->blocks_copied, 0u);
+    EXPECT_EQ(r2->blocks_copied, 9u);
     EXPECT_GE(r2->blocks_encoded, 1u);
+    EXPECT_FALSE(r2->rebuilt_fresh);
     verify_and_extract_matches(arc, src, t / "out2");
 
-    // Add a 100 KiB file (> 50% of total content) -> fresh rebuild!
-    write_bytes(src / "big.txt", compressible_bytes(100'000, g));
+    // Add a 500 KiB file (> 50% of total content) -> fresh rebuild!
+    write_bytes(src / "big.txt", compressible_bytes(500'000, g));
     const auto r3 = update_archive(uo, pr);
     ASSERT_TRUE(r3) << r3.error().message;
     EXPECT_TRUE(r3->rebuilt_fresh);
     EXPECT_EQ(r3->blocks_copied, 0u);
     verify_and_extract_matches(arc, src, t / "out3");
+}
+
+TEST(Update, WholeArchiveThreePercentDeadLimitReencodesDeadestBlocks) {
+    TempDir t("update-whole-dead-limit");
+    const stdfs::path src = t / "folder";
+    std::mt19937 g(405);
+    // 10 blocks x (10 files x 4 KiB = 40 KiB/block) = 400 KiB total.
+    const stdfs::path arc = t / "whole_dead.pkra";
+    const auto mk = make_multiblock_archive(arc, src, 10, 10, 4'000, g);
+    ASSERT_TRUE(mk) << mk.error().message;
+
+    // Delete 2 files (20% <= 25%) from block 0, 2 files (20% <= 25%) from block 1, and
+    // 1 file (10% <= 25%) from block 2. Every block stays <= 25% dead, but whole-archive
+    // dead is 20 KiB / 400 KiB = 5.0% > 3%. The two deadest blocks (0 and 1) must be
+    // re-encoded, bringing remaining kept dead bytes to 4 KiB / 320 KiB = 1.25% <= 3%.
+    stdfs::remove(src / "b0_f0.txt");
+    stdfs::remove(src / "b0_f1.txt");
+    stdfs::remove(src / "b1_f0.txt");
+    stdfs::remove(src / "b1_f1.txt");
+    stdfs::remove(src / "b2_f0.txt");
+
+    UpdateOptions uo;
+    uo.archive = arc;
+    uo.inputs = {src};
+    uo.profile = *config::find_builtin("Quick");
+    uo.threads = 2;
+    Progress pr;
+    const auto ur = update_archive(uo, pr);
+    ASSERT_TRUE(ur) << ur.error().message;
+    EXPECT_FALSE(ur->rebuilt_fresh);
+    EXPECT_EQ(ur->blocks_copied, 8u);
+    EXPECT_GE(ur->blocks_encoded, 1u);
+    EXPECT_LE(ur->dead_bytes_kept * 100u, ur->raw_bytes_kept * 3u);
+    verify_and_extract_matches(arc, src, t / "out");
+}
+
+TEST(Update, SmallBlocksFromEarlierUpdatesAreJoined) {
+    TempDir t("update-join-small");
+    const stdfs::path src = t / "folder";
+    std::mt19937 g(406);
+    // Main solid block (~1.6 MiB raw) across 8 compressible files.
+    for (int i = 0; i < 8; ++i)
+        write_bytes(src / ("base_" + std::to_string(i) + ".txt"), compressible_bytes(200'000, g));
+
+    const stdfs::path arc = t / "join.pkra";
+    ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick"));
+
+    UpdateOptions uo;
+    uo.archive = arc;
+    uo.inputs = {src};
+    uo.profile = *config::find_builtin("Quick");
+    uo.threads = 2;
+    Progress pr;
+
+    std::uint64_t joined_total = 0;
+    std::uint64_t final_blocks = 0;
+    for (int step = 0; step < 6; ++step) {
+        write_bytes(src / ("add_" + std::to_string(step) + ".txt"), compressible_bytes(35'000, g));
+        const auto ur = update_archive(uo, pr);
+        ASSERT_TRUE(ur) << ur.error().message;
+        EXPECT_FALSE(ur->rebuilt_fresh);
+        EXPECT_GE(ur->blocks_copied, 1u); // main ~1.6 MiB block stays copied
+        if (step >= 1) {
+            EXPECT_GE(ur->blocks_joined, 1u);
+        }
+        joined_total += ur->blocks_joined;
+        final_blocks = ur->blocks;
+    }
+    EXPECT_GE(joined_total, 5u);
+    // Instead of accumulating 1 + 6 = 7 blocks, earlier small blocks stay consolidated.
+    EXPECT_LE(final_blocks, 2u);
+    verify_and_extract_matches(arc, src, t / "out");
 }
 
 TEST(Update, EncryptedArchiveResealsWithFreshKeySaltAndPreservedKdfCost) {

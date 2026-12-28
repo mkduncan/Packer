@@ -212,9 +212,9 @@ fails the operation with an error rather than continuing.
   folder other users cannot write to.
 - Third-party decoders run in-process (L-029).
 - Deleted or replaced file bytes can remain inside solid blocks copied by
-  `packer update` when at most 25% of a block is dead (L-040); users who need
-  deleted content removed for certain must write a fresh archive with
-  `packer create`.
+  `packer update` while kept blocks stay within the 25% per-block and 3%
+  whole-archive dead-byte limits (L-040); users who need deleted content
+  removed for certain must write a fresh archive with `packer create`.
 - Undefined behavior that the libraries rely on by design: the LZMA SDK's
   branch converters access memory at unaligned
   addresses, which x86, x64, and ARM64 support, and Brotli's encoder forms

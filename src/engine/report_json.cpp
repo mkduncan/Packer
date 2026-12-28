@@ -434,6 +434,7 @@ std::string update_report_json(const UpdateReport& rep) {
               {"blocks_copied", rep.blocks_copied},
               {"blocks_encoded", rep.blocks_encoded},
               {"blocks_reencoded", rep.blocks_reencoded},
+              {"blocks_joined", rep.blocks_joined},
               {"stored_blocks", rep.stored_blocks},
               {"raw_bytes_kept", rep.raw_bytes_kept},
               {"dead_bytes_kept", rep.dead_bytes_kept},

@@ -87,7 +87,8 @@ struct UpdateReport {
     unsigned recovery_percent = 0;
     std::uint64_t blocks_copied = 0;
     std::uint64_t blocks_encoded = 0;
-    std::uint64_t blocks_reencoded = 0; // old blocks dropped (>25% dead or fresh rebuild)
+    std::uint64_t blocks_reencoded = 0; // old blocks dropped (>25% dead, >3% whole-archive, joined, or fresh)
+    std::uint64_t blocks_joined = 0;    // small kept blocks consolidated with new or other small blocks
     std::uint64_t blocks = 0;
     std::uint64_t stored_blocks = 0;
     std::uint64_t raw_bytes_kept = 0;

@@ -202,10 +202,13 @@ removes file and folder names from a report you want to share.
 
 `packer update` writes a new archive from the old one without decoding
 unchanged blocks, verifies the new archive in full, and only then replaces
-the old file. If a deleted or replaced file sat in a solid block with at most
-a quarter dead bytes, that block is kept as it is, so deleted bytes can still
-sit inside the kept block; write a fresh archive with `create` when deleted
-content must be gone for certain. A changed large file is stored whole again.
+the old file. To keep repeatedly updated archives compact, it re-encodes
+blocks over 25% dead, drops the deadest blocks whenever whole-archive dead
+bytes exceed 3%, and joins small solid blocks from earlier updates. If a
+deleted or replaced file sat in a kept block within those limits, its bytes
+can still sit inside the kept block; write a fresh archive with `create` when
+deleted content must be gone for certain. A changed large file is stored whole
+again.
 
 ## 5. Profiles
 
