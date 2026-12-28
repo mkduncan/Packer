@@ -529,6 +529,7 @@ public:
         std::vector<std::filesystem::path> inputs;
         bool check_content = false;
         bool keep_deleted = false;
+        std::string profile_key;
         engine::UpdateReport report;
     };
     // Updates an existing archive from current files/folders. `dry_run` previews
@@ -539,6 +540,7 @@ public:
     [[nodiscard]] const std::optional<UpdatePreview>& last_update_preview() const noexcept {
         return last_update_preview_;
     }
+    [[nodiscard]] std::string update_profile_key() const;
     [[nodiscard]] std::uint64_t update_preview_generation() const noexcept {
         return update_preview_generation_;
     }

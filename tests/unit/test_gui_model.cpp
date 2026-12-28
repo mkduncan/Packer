@@ -150,6 +150,13 @@ TEST(GuiModel, AnExistingArchiveIsPreviewedAndUpdated) {
         EXPECT_EQ(m.last_update_preview()->report.changed, 1u);
         EXPECT_EQ(m.last_update_preview()->report.deleted, 1u);
         EXPECT_EQ(m.last_update_preview()->report.unchanged, 1u);
+        EXPECT_FALSE(m.last_update_preview()->profile_key.empty());
+        EXPECT_EQ(m.last_update_preview()->profile_key, m.update_profile_key());
+        // Editing format policies (e.g. adding an exclusion rule) invalidates the preview match.
+        m.tuning.format_rules.push_back({"*.txt", "exclude"});
+        EXPECT_NE(m.last_update_preview()->profile_key, m.update_profile_key());
+        m.tuning.format_rules.clear();
+        EXPECT_EQ(m.last_update_preview()->profile_key, m.update_profile_key());
         EXPECT_EQ(get(t / "a.pkra"), before);
 
         // Confirmed update writes and verifies the new archive.

@@ -3768,7 +3768,8 @@ void update_window(Model& m, UiState& ui, Platform& platform) {
     const auto& prev = m.last_update_preview();
     const bool preview_matches =
         prev.has_value() && prev->archive == ui.update_archive && prev->inputs == ui.update_inputs &&
-        prev->check_content == ui.update_check_content && prev->keep_deleted == ui.update_keep_deleted;
+        prev->check_content == ui.update_check_content && prev->keep_deleted == ui.update_keep_deleted &&
+        !prev->profile_key.empty() && prev->profile_key == m.update_profile_key();
     if (preview_matches) {
         const auto& r = prev->report;
         ImGui::SeparatorText(T("Preview"));

@@ -1717,6 +1717,14 @@ bool Model::start_repair(const std::filesystem::path& archive) {
                    }) != 0;
 }
 
+std::string Model::update_profile_key() const {
+    std::vector<config::Issue> issues;
+    auto prof = job_profile(&issues);
+    if (!prof || config::has_errors(issues))
+        return {};
+    return config::profile_to_json(*prof);
+}
+
 bool Model::start_update(const std::filesystem::path& archive,
                          const std::vector<std::filesystem::path>& inputs, bool dry_run, bool check_content,
                          bool keep_deleted, const std::shared_ptr<const archive::SecretBytes>& secret) {
@@ -1820,31 +1828,34 @@ bool Model::start_update(const std::filesystem::path& archive,
                            r->issues.empty() ? "" : std::format(" ({} warnings)", r->issues.size()));
                    }
                    out.report = engine::update_report_json(*r);
-                   auto preview_arc = o.archive;
-                   auto preview_inputs = std::make_shared<std::vector<std::filesystem::path>>(o.inputs);
-                   auto rep_ptr = std::make_shared<engine::UpdateReport>(std::move(*r));
-                   out.apply = [rep_ptr = std::move(rep_ptr), archive = std::move(preview_arc),
-                                inputs_ptr = std::move(preview_inputs), check_content = o.check_content,
-                                keep_deleted = o.keep_deleted, dry_run = o.dry_run,
-                                summary = out.summary](Model& m) mutable {
-                       engine::UpdateReport rep = std::move(*rep_ptr);
-                       leftover_messages(m, rep.leftovers);
-                       for (const auto& i : rep.issues)
-                           m.message(Level::warning, i.path + ": " + i.message);
-                       m.message(rep.issues.empty() ? Level::info : Level::warning, summary);
-                       if (dry_run) {
-                           m.last_update_preview_ =
-                               UpdatePreview{std::move(archive), std::move(*inputs_ptr), check_content,
-                                             keep_deleted, std::move(rep)};
+                   if (o.dry_run) {
+                       auto prev_ptr = std::make_shared<UpdatePreview>(
+                           UpdatePreview{o.archive, o.inputs, o.check_content, o.keep_deleted,
+                                         config::profile_to_json(o.profile), std::move(*r)});
+                       out.apply = [prev_ptr = std::move(prev_ptr), summary = out.summary](Model& m) mutable {
+                           leftover_messages(m, prev_ptr->report.leftovers);
+                           for (const auto& i : prev_ptr->report.issues)
+                               m.message(Level::warning, i.path + ": " + i.message);
+                           m.message(prev_ptr->report.issues.empty() ? Level::info : Level::warning, summary);
+                           m.last_update_preview_ = std::move(*prev_ptr);
                            ++m.update_preview_generation_;
-                       } else {
+                       };
+                   } else {
+                       auto rep_ptr = std::make_shared<engine::UpdateReport>(std::move(*r));
+                       out.apply = [rep_ptr = std::move(rep_ptr), archive = o.archive,
+                                    summary = out.summary](Model& m) mutable {
+                           engine::UpdateReport rep = std::move(*rep_ptr);
+                           leftover_messages(m, rep.leftovers);
+                           for (const auto& i : rep.issues)
+                               m.message(Level::warning, i.path + ": " + i.message);
+                           m.message(rep.issues.empty() ? Level::info : Level::warning, summary);
                            m.last_update_ = std::move(rep);
                            ++m.update_generation_;
                            m.last_update_preview_.reset();
                            if (m.archive_path_ == archive)
                                m.open_archive(archive, m.archive_password_);
-                       }
-                   };
+                       };
+                   }
                    return out;
                },
                {}, false, std::move(writes), is_secret, std::move(retry_factory),
