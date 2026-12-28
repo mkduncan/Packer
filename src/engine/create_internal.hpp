@@ -19,10 +19,12 @@
 #include "engine/progress.hpp"
 #include "filesystem/file.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
