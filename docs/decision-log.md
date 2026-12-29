@@ -4903,3 +4903,36 @@ decision gets a new entry that supersedes the old one.
   section of the index (older releases would skip it, but nothing needs it).
 - **Cost accepted:** up to 30 bytes for each copy of the index before it is
   compressed.
+
+<a id="d-0099"></a>
+## D-0099 WAVE audio through TAK-X at Maximum and Extreme (0.7.0)
+
+- **Method:** stream transform `wav-takx` (`0x0094` v1, extended tier). It takes
+  the files that `wav-flac` takes and cuts them in the same way; the samples are
+  a TAK-X stream instead of a FLAC stream. Both share `pcm_file.cpp`.
+- **Library:** TAK-X 2.16.0 (MIT), by the author of Packer. Only the library with
+  its C interface is built, not the compatibility code for TAK 2.3.3 (LGPL).
+- **Measured** on `wav-cc0` (32,482,096 bytes, Linux, four threads, five rounds
+  with the released 0.6.0 in turns, run
+  [`52422359106`](https://github.com/mkduncan/Packer/actions/runs/52422359106)):
+
+  | | Balanced | Maximum | Creation | Extraction |
+  |---|---:|---:|---:|---:|
+  | `wav-flac` (0.6.0) | 16,738,004 | 16,738,034 | 1 | 1 |
+  | `wav-takx`, preset 1 | 16,228,904 | 16,228,932 | 0.48 to 0.49 times as fast | 0.53 to 0.54 |
+  | `wav-takx`, preset 2 | 16,099,181 | 16,099,211 | 0.15 times as fast | 0.42 to 0.43 |
+
+  The archives are the same with 1, 2, 4, and 7 threads.
+- **Decision:** preset 1, in Maximum and Extreme. For Balanced the limit was half
+  the speed. Creation misses it, so Balanced keeps `wav-flac`. Preset 2 gains
+  another 0.8% and takes three times as long again.
+- **Not in a preservation profile:** the stream's format is documented and no
+  encoder is bound, but TAK-X has a single implementation, while a FLAC stream
+  can be decoded by many.
+- **Compatibility:** 0.6.0 and older name the unknown method and refuse the files
+  that use it; the rest of the archive extracts. `--set transforms.wav-takx=false`
+  makes archives that they read whole.
+- **Rejected:** choosing between the two methods for each file, which would add the
+  time of `wav-flac` to that of TAK-X, and TAK-X's seek table and MD5 (the archive decodes whole
+  streams and has a digest of the file).
+

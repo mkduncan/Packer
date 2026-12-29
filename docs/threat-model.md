@@ -92,7 +92,7 @@ evaluated (`D-0049`) and not adopted for format v1:
 
 - Every decoder that sees archive bytes (zstd, LZ4, Brotli, liblzma,
   libdeflate, zlib, Snappy, libbsc, bzip2, PPMd, libzpaq, Brunsli, LZFSE,
-  Kanzi, libFLAC, CharLS, libwebp, libjxl with Highway/skcms, and the
+  Kanzi, libFLAC, TAK-X, CharLS, libwebp, libjxl with Highway/skcms, and the
   first-party filters and transforms) is built from pinned source, runs
   under the checks and allocation caps above, and is exercised by the fuzz
   targets under AddressSanitizer. libzpaq's interpreter, the one decoder

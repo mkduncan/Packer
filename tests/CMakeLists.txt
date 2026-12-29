@@ -44,6 +44,7 @@ packer_add_test_executable(packer_unit_tests fast
   unit/test_stream_rebuilders.cpp
   unit/test_webp_jxl.cpp
   unit/test_wav_flac.cpp
+  unit/test_wav_takx.cpp
   unit/test_transform_guard.cpp
   unit/test_bombs.cpp
   unit/test_core.cpp
@@ -89,6 +90,8 @@ target_link_libraries(packer_unit_tests PRIVATE packer_libdeflate)
 target_link_libraries(packer_unit_tests PRIVATE packer_zstd)
 # test_wav_flac: libFLAC decodes the stored stream independently of the transform.
 target_link_libraries(packer_unit_tests PRIVATE packer_flac)
+# test_wav_takx: TAK-X decodes the stored stream independently of the transform.
+target_link_libraries(packer_unit_tests PRIVATE packer_takx)
 # test_codecs: Brotli's encoder with a failing allocator.
 target_link_libraries(packer_unit_tests PRIVATE packer_brotli)
 # test_stream_rebuilders: Snappy raw block encoding for custom-flush framed tests.
@@ -106,7 +109,7 @@ add_dependencies(packer_unit_tests packer_cli)
 add_executable(packer_dep_link_probe tools/dep_link_probe.cpp)
 target_link_libraries(packer_dep_link_probe PRIVATE packer::options packer_zstd packer_lz4 packer_brotli
   packer_lzma packer_libdeflate packer_zlib packer_snappy packer_libbsc packer_bzip2 packer_ppmd packer_zpaq
-  packer_blake3 packer_xxhash packer_json packer_brunsli packer_zopfli packer_lzfse packer_kanzi packer_flac
+  packer_blake3 packer_xxhash packer_json packer_brunsli packer_zopfli packer_lzfse packer_kanzi packer_flac packer_takx
   packer_libsodium packer_charls packer_webp packer_jxl)
 add_test(NAME full.Deps.StaticLinkProbe COMMAND packer_dep_link_probe)
 set_tests_properties(full.Deps.StaticLinkProbe PROPERTIES LABELS full)
@@ -177,7 +180,7 @@ if(WIN32 AND MSVC)
   if(PACKER_LLVM_NM)
     set(_libs packer_engine packer_zstd packer_lz4 packer_brotli liblzma packer_libdeflate packer_zlib
               packer_snappy packer_libbsc packer_bzip2 packer_ppmd packer_lzma_filters packer_lzma_enc packer_zpaq
-              packer_blake3 packer_brunsli packer_zopfli packer_lzfse packer_kanzi packer_flac packer_libsodium
+              packer_blake3 packer_brunsli packer_zopfli packer_lzfse packer_kanzi packer_flac packer_takx packer_libsodium
               packer_charls packer_webp packer_highway packer_skcms packer_jxl)
     if(TARGET packer_imgui)
       list(APPEND _libs packer_imgui SDL3-static)

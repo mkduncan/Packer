@@ -1116,7 +1116,8 @@ Result<std::string> generate_transform_known_answers(ByteSpan jpeg) {
                             {"lzma-rebuild", lm, {}},
                             {"image-filter", image_filter_v2_kat_input(), {}},
                             {"webp-rebuild", wp, {}},
-                            {"jxl-rebuild", jx, {}}};
+                            {"jxl-rebuild", jx, {}},
+                            {"wav-takx", wav_flac_aiff_kat_input(), {}}};
     for (const auto& [key, original, hint] : inputs) {
         const MethodEntry* e = reg.find(key);
         if (!e || !e->transform)

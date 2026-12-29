@@ -19,6 +19,7 @@
 #include <lzma.h>
 #include <snappy.h>
 #include <sodium.h>
+#include <takx/takx.h>
 #include <webp/decode.h>
 #include <webp/encode.h>
 #include <zlib.h>
@@ -73,6 +74,9 @@ int main() {
     FLAC__StreamEncoder* flac = FLAC__stream_encoder_new();
     ok += flac != nullptr;
     FLAC__stream_encoder_delete(flac);
+    takx_encoder_config takx;
+    takx_encoder_config_init(&takx);
+    ok += takx.struct_size > 0;
     ok += sodium_init() >= 0 && sodium_library_version_major() > 0;
     int32_t jls_major = 0, jls_minor = 0, jls_patch = 0;
     charls_get_version_number(&jls_major, &jls_minor, &jls_patch);

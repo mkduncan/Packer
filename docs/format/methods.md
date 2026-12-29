@@ -1136,6 +1136,36 @@ the rate does not affect decoding). libFLAC is built without assembly or
 intrinsics, without floating-point contraction, and with portable `cosf` and
 `log`, so its stream is the same on every platform (D-0060).
 
+## wav-takx (`0x0094`, version 1, public)
+
+WAVE and AIFF/AIFC PCM audio as TAK-X (D-0099). It stores the same files in the
+same way as version 2 of [wav-flac](#wav-flac-0x008a-version-2-public), with a
+TAK-X stream (`TKX2`) in the place of the FLAC stream. The stream's format is
+specified in
+[`TAKX_FORMAT.md`](https://github.com/mkduncan/TAKX-Audio-Codec/blob/v2.16.0/docs/TAKX_FORMAT.md)
+of TAK-X 2.16.0. TAK-X is lossless, so any encoder's stream rebuilds the file:
+the method is bound to no encoder.
+
+Inputs: exactly two, the file without its sample frames and a TAK-X stream.
+Parameters, and the checks on them, are those of version 2 of `wav-flac`,
+the flag bits `0x40` and `0x80` included.
+
+Decoding: the output is the first `data_offset` bytes of the first input,
+then `frames x channels x bytes` bytes of samples, then the rest of the first
+input. The TAK-X stream must be a lossless one with `channels` channels, integer
+samples of `bytes` bytes, and `frames` sample frames, and it must end with its
+footer at the end of the second input; an error of the decoder, including a
+CRC mismatch, is corruption. TAK-X gives 8-bit samples unsigned and longer ones
+as little-endian two's complement. Bit 6 (`0x40`) inverts the top bit of each
+sample, and bit 7 (`0x80`) reverses the bytes of each sample.
+
+Encoder (informative): applies to the files that `wav-flac` applies to, and only
+when the TAK-X stream is smaller than the samples. TAK-X 2.16.0 encodes with
+preset 1, with the file's sample rate where it can record it (1 to 768000 Hz,
+otherwise 44100 Hz; the rate does not affect decoding), and without a seek table
+or MD5. Its stream is the same on every platform, with every number of threads,
+and with or without SIMD.
+
 ## container-split (`0x0086`, version 1, public)
 
 Structural decomposition. The original stream is cut into a skeleton and

@@ -39,6 +39,10 @@ const StreamTransform& bzip2_rebuild();
 // without its samples and the FLAC stream.
 const StreamTransform& wav_flac();
 
+// WAVE PCM samples as a TAK-X stream (wav_takx.cpp): two parts, the file
+// without its samples and the TKX2 stream.
+const StreamTransform& wav_takx();
+
 // Zstandard frame reconstruction on the pinned zstd 1.6.0 (zstd_rebuild.cpp).
 const StreamTransform& zstd_rebuild();
 
