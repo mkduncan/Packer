@@ -207,6 +207,21 @@ than half of the archive's bytes would be encoded, `update` rebuilds the whole
 archive fresh. A changed large file is stored whole again rather than diffed
 inside an old block.
 
+**Files that cannot be read.** A file that is in the archive under the same
+name keeps its archived version. A file that was renamed since the last update
+and cannot be read now is not recognized, so `update` drops nothing that it
+may be: every archived file that is gone from the folder, has the same size,
+and was not found elsewhere stays in the archive under its old name. When a
+folder that is new, or had files in it at the last update, cannot be listed,
+every archived file that is gone stays. A warning names what could not be read
+and what was kept, and the exit code is 1; `--dry-run` reports the same. When
+something else has taken the old place, or the file can no longer be read
+after planning, `update` stops with exit code 3 and leaves the archive as it
+was. Not recognized is a file that was renamed, changed in size, and is
+unreadable, all since the last update, and one that was moved into a folder
+that was empty then and cannot be listed now: its archived version is deleted
+unless `--keep-deleted` is given.
+
 **Deleted files and kept blocks.** When a file is deleted or changed and its
 solid block stays within the per-block (25%) and whole-archive (3%) dead-byte
 limits, that block is copied as it is; the deleted file disappears from the

@@ -483,6 +483,206 @@ TEST(Update, UnreadableFileKeepsOldVersionWithWarningOrAborts) {
     EXPECT_EQ(std::string(got.begin(), got.end()), "original secret content");
 }
 
+namespace {
+
+// Updates `arc` from `src` while every item called `name` refuses to be opened or listed, from the open
+// number `first` on.
+Result<UpdateReport> update_while_denied(const stdfs::path& arc, const stdfs::path& src,
+                                         std::string_view name, bool dry_run = false,
+                                         UnreadablePolicy unreadable = UnreadablePolicy::skip,
+                                         int first = 1) {
+    int opened = 0;
+    const ScopedFaultHook hook([&](fs::testing::IoOp op, const stdfs::path& p, std::uint64_t, std::size_t) {
+        const bool denied =
+            p.filename() == stdfs::path(name) &&
+            (op == fs::testing::IoOp::list || (op == fs::testing::IoOp::open && ++opened >= first));
+#if defined(_WIN32)
+        return denied ? static_cast<int>(ERROR_ACCESS_DENIED) : 0;
+#else
+        return denied ? EACCES : 0;
+#endif
+    });
+    UpdateOptions uo;
+    uo.archive = arc;
+    uo.inputs = {src};
+    uo.profile = *config::find_builtin("Quick");
+    uo.threads = 2;
+    uo.dry_run = dry_run;
+    uo.unreadable = unreadable;
+    Progress pr;
+    return update_archive(uo, pr);
+}
+
+// The archived files below the folder `root`, by their path in it.
+std::map<std::string, std::string> archived_texts(const stdfs::path& arc, const stdfs::path& root,
+                                                  const stdfs::path& out) {
+    stdfs::remove_all(out);
+    ExtractOptions eo;
+    eo.archive = arc;
+    eo.destination = out;
+    Progress ep;
+    const auto x = extract_archive(eo, ep);
+    EXPECT_TRUE(x) << (x ? "" : x.error().message);
+    std::map<std::string, std::string> texts;
+    const stdfs::path top = out / root.filename();
+    for (const auto& e : stdfs::recursive_directory_iterator(top)) {
+        if (!e.is_regular_file())
+            continue;
+        const Bytes b = read_bytes(e.path());
+        texts[e.path().lexically_relative(top).generic_string()] = std::string(b.begin(), b.end());
+    }
+    return texts;
+}
+
+bool any_issue_names(const UpdateReport& r, std::string_view text) {
+    return std::ranges::any_of(r.issues, [&](const auto& i) { return i.message.contains(text); });
+}
+
+} // namespace
+
+TEST(Update, RenamedFileThatCannotBeReadKeepsItsOldEntry) {
+    using Texts = std::map<std::string, std::string>;
+    struct Case {
+        const char* what;
+        std::function<void(const stdfs::path&)> rename;
+        const char* denied;
+        const char* kept;
+        Texts during; // archived while it cannot be read
+        Texts after;  // and once it can
+    };
+    const std::string text = "the only copy of this text";
+    const std::array cases{
+        Case{"to a new name", [](const stdfs::path& s) { stdfs::rename(s / "a" / "old.txt", s / "new.txt"); },
+             "new.txt", "folder/a/old.txt", Texts{{"a/old.txt", text}, {"other.txt", "other"}},
+             Texts{{"new.txt", text}, {"other.txt", "other"}}},
+        Case{"over an existing name",
+             [](const stdfs::path& s) { stdfs::rename(s / "a" / "old.txt", s / "other.txt"); }, "other.txt",
+             "folder/a/old.txt", Texts{{"a/old.txt", text}, {"other.txt", "other"}},
+             Texts{{"other.txt", text}}},
+        Case{"with its folder, which cannot be listed",
+             [](const stdfs::path& s) { stdfs::rename(s / "a", s / "b"); }, "b", "folder/a/old.txt",
+             Texts{{"a/old.txt", text}, {"other.txt", "other"}},
+             Texts{{"b/old.txt", text}, {"other.txt", "other"}}},
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.what);
+        TempDir t("update-renamed-unreadable");
+        const stdfs::path src = t / "folder";
+        const stdfs::path arc = t / "backup.pkra";
+        write_text(src / "a" / "old.txt", text);
+        write_text(src / "other.txt", "other");
+        ASSERT_TRUE(make_initial_archive(arc, {src}));
+        const Bytes before = read_bytes(arc);
+        c.rename(src);
+
+        const auto dry = update_while_denied(arc, src, c.denied, true);
+        ASSERT_TRUE(dry) << dry.error().message;
+        EXPECT_EQ(dry->kept_deleted, 1u);
+        EXPECT_EQ(dry->deleted, 0u);
+        EXPECT_TRUE(any_issue_names(*dry, c.kept));
+        EXPECT_FALSE(update_while_denied(arc, src, c.denied, true, UnreadablePolicy::abort));
+        EXPECT_FALSE(update_while_denied(arc, src, c.denied, false, UnreadablePolicy::abort));
+        EXPECT_EQ(read_bytes(arc), before);
+
+        const auto ur = update_while_denied(arc, src, c.denied);
+        ASSERT_TRUE(ur) << ur.error().message;
+        EXPECT_EQ(ur->kept_deleted, 1u);
+        EXPECT_EQ(ur->deleted, 0u);
+        EXPECT_TRUE(any_issue_names(*ur, c.kept));
+        EXPECT_EQ(archived_texts(arc, src, t / "out"), c.during);
+
+        const auto again = update_while_denied(arc, src, "nothing");
+        ASSERT_TRUE(again) << again.error().message;
+        EXPECT_TRUE(again->issues.empty());
+        EXPECT_EQ(archived_texts(arc, src, t / "out"), c.after);
+    }
+}
+
+TEST(Update, OnlyWhatNoOtherFileClaimsIsKeptForAnUnreadableFile) {
+    TempDir t("update-unreadable-claims");
+    const stdfs::path src = t / "folder";
+    const stdfs::path arc = t / "backup.pkra";
+    write_text(src / "one.txt", "text number 1");
+    write_text(src / "two.txt", "text number 2");
+    write_text(src / "three.txt", "a longer text number 3");
+    ASSERT_TRUE(make_initial_archive(arc, {src}));
+
+    // "moved-1.txt" comes first in the folder and cannot be read; "moved-2.txt" then claims "two.txt".
+    stdfs::rename(src / "one.txt", src / "moved-1.txt");
+    stdfs::rename(src / "two.txt", src / "moved-2.txt");
+    stdfs::remove(src / "three.txt");
+    const auto ur = update_while_denied(arc, src, "moved-1.txt");
+    ASSERT_TRUE(ur) << ur.error().message;
+    EXPECT_EQ(ur->moved, 1u);
+    EXPECT_EQ(ur->deleted, 1u);
+    EXPECT_EQ(ur->kept_deleted, 1u);
+    EXPECT_EQ(
+        archived_texts(arc, src, t / "out"),
+        (std::map<std::string, std::string>{{"moved-2.txt", "text number 2"}, {"one.txt", "text number 1"}}));
+}
+
+TEST(Update, RefusesWhenTheOldPlaceOfAnUnreadableFileIsTaken) {
+    for (const bool parent_taken : {false, true}) {
+        SCOPED_TRACE(parent_taken);
+        TempDir t("update-unreadable-taken");
+        const stdfs::path src = t / "folder";
+        const stdfs::path arc = t / "backup.pkra";
+        write_text(src / "a" / "old.txt", "the only copy of this text");
+        ASSERT_TRUE(make_initial_archive(arc, {src}));
+        const Bytes before = read_bytes(arc);
+        stdfs::rename(src / "a" / "old.txt", src / "new.txt");
+        if (parent_taken) {
+            stdfs::remove(src / "a");
+            write_text(src / "a", "a file now");
+        } else {
+            stdfs::create_directory(src / "a" / "old.txt");
+        }
+        const auto refused = update_while_denied(arc, src, "new.txt");
+        ASSERT_FALSE(refused);
+        EXPECT_TRUE(refused.error().message.contains("folder/a/old.txt")) << refused.error().message;
+        EXPECT_EQ(read_bytes(arc), before);
+        const auto ur = update_while_denied(arc, src, "nothing");
+        ASSERT_TRUE(ur) << ur.error().message;
+        EXPECT_EQ(archived_texts(arc, src, t / "out").at("new.txt"), "the only copy of this text");
+    }
+}
+
+TEST(Update, RefusesWhenAFileCannotBeReadAnyMoreAfterPlanning) {
+    TempDir t("update-unreadable-later");
+    const stdfs::path src = t / "folder";
+    const stdfs::path arc = t / "backup.pkra";
+    write_text(src / "gone.txt", "text number 1");
+    write_text(src / "stays.txt", "stays");
+    ASSERT_TRUE(make_initial_archive(arc, {src}));
+    const Bytes before = read_bytes(arc);
+    stdfs::remove(src / "gone.txt");
+    write_text(src / "new.txt", "text number 2"); // of the same size, so it is read while planning
+    const auto refused = update_while_denied(arc, src, "new.txt", false, UnreadablePolicy::skip, 2);
+    ASSERT_FALSE(refused);
+    EXPECT_TRUE(refused.error().message.contains("folder/gone.txt")) << refused.error().message;
+    EXPECT_EQ(read_bytes(arc), before);
+    const auto ur = update_while_denied(arc, src, "nothing");
+    ASSERT_TRUE(ur) << ur.error().message;
+    EXPECT_EQ(archived_texts(arc, src, t / "out"),
+              (std::map<std::string, std::string>{{"new.txt", "text number 2"}, {"stays.txt", "stays"}}));
+}
+
+TEST(Update, UnlistableFolderThatWasEmptyDoesNotKeepDeletedFiles) {
+    TempDir t("update-unlistable-empty");
+    const stdfs::path src = t / "folder";
+    const stdfs::path arc = t / "backup.pkra";
+    write_text(src / "gone.txt", "deleted on purpose");
+    write_text(src / "stays.txt", "stays");
+    stdfs::create_directory(src / "System Volume Information");
+    ASSERT_TRUE(make_initial_archive(arc, {src}));
+    stdfs::remove(src / "gone.txt");
+    const auto ur = update_while_denied(arc, src, "System Volume Information");
+    ASSERT_TRUE(ur) << ur.error().message;
+    EXPECT_EQ(ur->deleted, 1u);
+    EXPECT_EQ(ur->kept_deleted, 0u);
+    EXPECT_FALSE(ur->issues.empty());
+}
+
 TEST(Update, RefusesMissingEmptyDeterministicAndDamagedArchives) {
     TempDir t("update-refuse");
     const stdfs::path src = t / "folder";

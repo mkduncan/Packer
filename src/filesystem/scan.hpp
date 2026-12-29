@@ -56,6 +56,7 @@ struct ScanIssue {
     std::string path;
     std::string message;
     bool skipped = true; // the item is not in the archive
+    bool unseen = false; // there may be files that the scan does not know about
 };
 
 struct ScanResult {

@@ -69,14 +69,6 @@ testing::FaultHook& fault_hook() {
     return hook;
 }
 
-// The error code a test's fault hook chooses for this operation (0: none).
-int injected(testing::IoOp op, const std::filesystem::path& p, std::uint64_t offset, std::size_t size) {
-    if (!g_fault_enabled.load(std::memory_order_acquire))
-        return 0;
-    std::lock_guard lock(g_fault_mutex);
-    return fault_hook() ? fault_hook()(op, p, offset, size) : 0;
-}
-
 std::unexpected<Error> fail_with(int code, std::string_view what, const std::filesystem::path& p) {
 #if defined(PACKER_OS_WINDOWS)
     SetLastError(static_cast<DWORD>(code));
@@ -102,6 +94,13 @@ void testing::set_fault_hook(FaultHook hook) {
     std::lock_guard lock(g_fault_mutex);
     fault_hook() = std::move(hook);
     g_fault_enabled.store(static_cast<bool>(fault_hook()), std::memory_order_release);
+}
+
+int testing::injected(IoOp op, const std::filesystem::path& file, std::uint64_t offset, std::size_t size) {
+    if (!g_fault_enabled.load(std::memory_order_acquire))
+        return 0;
+    std::lock_guard lock(g_fault_mutex);
+    return fault_hook() ? fault_hook()(op, file, offset, size) : 0;
 }
 
 std::wstring to_native_long_path(const std::filesystem::path& p) {
@@ -204,7 +203,7 @@ void InputFile::close() noexcept {
 Result<InputFile> InputFile::open(const std::filesystem::path& path) {
     InputFile f;
     f.path_ = path;
-    if (const int e = injected(testing::IoOp::open, path, 0, 0))
+    if (const int e = testing::injected(testing::IoOp::open, path))
         return fail_with(e, "cannot open", path);
 #if defined(PACKER_OS_WINDOWS)
     // Read-only; other processes may keep reading and writing (changes are
@@ -236,7 +235,7 @@ bool is_same_file(const std::filesystem::path& p, const FileStamp& stamp) {
 Result<InputFile> InputFile::open_source(const std::filesystem::path& path) {
     InputFile f;
     f.path_ = path;
-    if (const int e = injected(testing::IoOp::open, path, 0, 0))
+    if (const int e = testing::injected(testing::IoOp::open, path))
         return fail_with(e, "cannot open", path);
 #if defined(PACKER_OS_WINDOWS)
     const std::wstring native = to_native_long_path(path);
@@ -286,7 +285,7 @@ Result<InputFile> InputFile::open_source(const std::filesystem::path& path) {
 }
 
 Result<std::size_t> InputFile::read_at(std::uint64_t offset, MutableByteSpan out) const {
-    if (const int e = injected(testing::IoOp::read, path_, offset, out.size()))
+    if (const int e = testing::injected(testing::IoOp::read, path_, offset, out.size()))
         return fail_with(e, "read failed", path_);
     std::size_t done = 0;
     while (done < out.size()) {
@@ -413,7 +412,7 @@ Result<OutputFile> OutputFile::create_temp_for(const std::filesystem::path& fina
         const std::string suffix = random_suffix();
         std::filesystem::path tmp = final_path;
         tmp += "." + suffix + std::string(kTempMarker);
-        if (const int e = injected(testing::IoOp::create, final_path, 0, 0))
+        if (const int e = testing::injected(testing::IoOp::create, final_path))
             return fail_with(e, "cannot create temporary file", tmp);
 #if defined(PACKER_OS_WINDOWS)
         std::wstring tmp_w;
@@ -454,7 +453,7 @@ Result<OutputFile> OutputFile::create_temp_for(const std::filesystem::path& fina
 }
 
 Status OutputFile::write_at(std::uint64_t offset, ByteSpan data) {
-    if (const int e = injected(testing::IoOp::write, final_, offset, data.size()))
+    if (const int e = testing::injected(testing::IoOp::write, final_, offset, data.size()))
         return fail_with(e, "write failed", temp_);
     std::size_t done = 0;
     while (done < data.size()) {

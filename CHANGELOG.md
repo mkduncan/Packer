@@ -5,6 +5,9 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+### Fixed
+- **`packer update` no longer loses a file that was renamed and cannot be read at that moment.** 0.6.0 counted it as new, failed to read it, removed the old name, and replaced the archive: the file was in neither place, with only a warning about the new name. Now every archived file that is gone from the folder, has the size of the unreadable one, and was not found elsewhere stays under its old name. When a folder cannot be listed, every archived file that is gone stays, unless that folder was empty at the last update. The warning names what was kept, `--dry-run` reports it too, and `--on-unreadable abort` refuses. When the old place is taken, or the file can no longer be read after planning, the update stops and leaves the archive as it was. A file that was renamed, changed in size, and is unreadable, all at once, still cannot be recognized ([cli.md](docs/cli.md#update)).
+
 ## [0.6.0] - 2026-12-28
 
 ### Changed behaviour
