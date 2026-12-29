@@ -339,18 +339,14 @@ bool stream_touches_dropped(const Index& old_idx, std::uint64_t stream_id,
 
 } // namespace
 
-Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
+Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
                                     const std::stop_token& external_stop) {
+    UpdateOptions o = options;
     UpdateReport rep;
     rep.archive = o.archive;
-    rep.profile = o.profile.name;
     rep.dry_run = o.dry_run;
     if (o.inputs.empty())
         return make_error(ErrorCode::invalid_argument, "no inputs given");
-    const auto prof_issues = config::validate_profile(o.profile);
-    if (config::has_errors(prof_issues))
-        return make_error(ErrorCode::invalid_argument, "profile '" + o.profile.name + "' is invalid:\n" +
-                                                           config::format_issues(prof_issues));
     if (o.recovery_percent && *o.recovery_percent != 0 &&
         (*o.recovery_percent < kMinRecoveryPercent || *o.recovery_percent > kMaxRecoveryPercent))
         return make_error(ErrorCode::invalid_argument,
@@ -362,6 +358,48 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
     }
 
     pr.reset(JobPhase::scanning);
+    // Capture the password once when opening an encrypted archive so we can
+    // re-seal under a new identifier/salt/key and verify without prompting again.
+    std::optional<SecretBytes> held_password;
+    auto wrapped_password = [&]() -> Result<SecretBytes> {
+        if (held_password)
+            return SecretBytes::copy(held_password->view());
+        if (o.password) {
+            PACKER_TRY_ASSIGN(SecretBytes pw, o.password());
+            PACKER_TRY_ASSIGN(SecretBytes copy, SecretBytes::copy(pw.view()));
+            held_password.emplace(std::move(copy));
+            return pw;
+        }
+        if (o.encryption) {
+            PACKER_TRY_ASSIGN(SecretBytes copy, SecretBytes::copy(o.encryption->password));
+            held_password.emplace(std::move(copy));
+            return SecretBytes::copy(held_password->view());
+        }
+        return make_error(ErrorCode::authentication_failed, "the archive is encrypted; a password is needed");
+    };
+
+    auto opened = ArchiveReader::open(o.archive, o.limits, wrapped_password);
+    if (!opened)
+        return std::unexpected(damaged_archive_error(opened.error()));
+    std::optional<ArchiveReader> reader(std::move(*opened));
+
+    // What the archive's writer text says is not trusted: only the name of a built-in profile counts.
+    const std::string named = profile_in_writer(reader->index().writer);
+    if (o.archive_profile) {
+        PACKER_TRY_ASSIGN(o.profile, o.archive_profile(named.empty() ? "Balanced" : named));
+        rep.profile_from_archive = !named.empty();
+        if (named.empty())
+            rep.notes.push_back(
+                "the archive names no built-in profile (it was made by an earlier version or with changed "
+                "settings), so new content is compressed with " +
+                o.profile.name + "; choose a profile to have the archive remember it");
+    }
+    rep.profile = o.profile.name;
+    const auto prof_issues = config::validate_profile(o.profile);
+    if (config::has_errors(prof_issues))
+        return make_error(ErrorCode::invalid_argument, "profile '" + o.profile.name + "' is invalid:\n" +
+                                                           config::format_issues(prof_issues));
+
     std::stop_source internal;
     std::stop_callback forward(external_stop, [&] { internal.request_stop(); });
     const std::stop_token stop = internal.get_token();
@@ -405,30 +443,6 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         return e;
     };
 
-    // Capture the password once when opening an encrypted archive so we can
-    // re-seal under a new identifier/salt/key and verify without prompting again.
-    std::optional<SecretBytes> held_password;
-    auto wrapped_password = [&]() -> Result<SecretBytes> {
-        if (held_password)
-            return SecretBytes::copy(held_password->view());
-        if (o.password) {
-            PACKER_TRY_ASSIGN(SecretBytes pw, o.password());
-            PACKER_TRY_ASSIGN(SecretBytes copy, SecretBytes::copy(pw.view()));
-            held_password.emplace(std::move(copy));
-            return pw;
-        }
-        if (o.encryption) {
-            PACKER_TRY_ASSIGN(SecretBytes copy, SecretBytes::copy(o.encryption->password));
-            held_password.emplace(std::move(copy));
-            return SecretBytes::copy(held_password->view());
-        }
-        return make_error(ErrorCode::authentication_failed, "the archive is encrypted; a password is needed");
-    };
-
-    auto opened = ArchiveReader::open(o.archive, o.limits, wrapped_password);
-    if (!opened)
-        return std::unexpected(failed(damaged_archive_error(opened.error())));
-    std::optional<ArchiveReader> reader(std::move(*opened));
     PACKER_TRY_ASSIGN(const fs::FileStamp initial_stamp, reader->file_stamp());
     rep.old_archive_bytes = initial_stamp.size;
 
@@ -1765,6 +1779,9 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
     wo.overwrite = true;
     wo.redundant_index = o.profile.verification.redundant_index;
     wo.deterministic = false;
+    // An archive without a profile gets one only when the caller chose it.
+    wo.writer_name =
+        writer_text(o.archive_profile && named.empty() ? "" : config::same_as_builtin(o.profile));
     if (reader->encrypted()) {
         const auto& rec = reader->encryption_record();
         EncryptOptions eo;

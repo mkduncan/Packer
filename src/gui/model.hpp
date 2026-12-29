@@ -533,14 +533,17 @@ public:
         engine::UpdateReport report;
     };
     // Updates an existing archive from current files/folders. `dry_run` previews
-    // what will change without modifying the archive on disk.
+    // what will change without modifying the archive on disk. New content is
+    // compressed with the profile that the archive names, or, without
+    // `archive_profile`, with the working profile.
     bool start_update(const std::filesystem::path& archive, const std::vector<std::filesystem::path>& inputs,
                       bool dry_run = false, bool check_content = false, bool keep_deleted = false,
+                      bool archive_profile = true,
                       const std::shared_ptr<const archive::SecretBytes>& secret = {});
     [[nodiscard]] const std::optional<UpdatePreview>& last_update_preview() const noexcept {
         return last_update_preview_;
     }
-    [[nodiscard]] std::string update_profile_key() const;
+    [[nodiscard]] std::string update_profile_key(bool archive_profile) const;
     [[nodiscard]] std::uint64_t update_preview_generation() const noexcept {
         return update_preview_generation_;
     }
@@ -703,6 +706,7 @@ private:
         bool dry_run = false;
         bool check_content = false;
         bool keep_deleted = false;
+        bool archive_profile = true;
     };
     std::optional<PendingUpdate> pending_update_;
     std::deque<Message> messages_;

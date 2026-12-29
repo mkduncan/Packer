@@ -221,6 +221,10 @@ std::string format_issues(const std::vector<Issue>& issues);
 // registry so that each is valid in every distribution.
 std::vector<Profile> builtin_profiles();
 std::optional<Profile> find_builtin(std::string_view name);
+// The name of the built-in profile that compresses as `p` does: all settings
+// are equal but for threads, memory and temporary storage, and verification.
+// Empty when there is none. The name `p` gives itself does not count.
+std::string same_as_builtin(const Profile& p);
 
 // Effective parameter values of a method under a profile (registry defaults
 // overridden by the profile's settings).

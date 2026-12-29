@@ -2047,3 +2047,87 @@ TEST(Update, MaterializedArchivedHardlinkPreservesTargetAltStreams) {
     EXPECT_TRUE(saw_untouched);
     EXPECT_TRUE(saw_kept);
 }
+
+TEST(Update, OnlyTheNameOfABuiltinProfileCountsInTheWriterText) {
+    EXPECT_EQ(profile_in_writer(writer_text("Maximum")), "Maximum");
+    EXPECT_EQ(profile_in_writer(writer_text("Archive Preservation")), "Archive Preservation");
+    EXPECT_EQ(profile_in_writer(writer_text("")), "");
+    EXPECT_EQ(profile_in_writer("Packer 0.6.0"), "");
+    EXPECT_EQ(profile_in_writer("Another program; profile Quick"), "Quick");
+    for (const char* text : {"", "; profile ", "Packer; profile maximum", "Packer; profile Maximum ",
+                             "Packer; profile Maximum; more", "Packer; profile ../Maximum", "Maximum"})
+        EXPECT_EQ(profile_in_writer(text), "") << text;
+}
+
+TEST(Update, TheArchivesProfileIsUsedAndKept) {
+    for (const std::string_view password : {std::string_view{}, std::string_view{"pw"}}) {
+        TempDir t("update-profile");
+        const stdfs::path src = t / "folder";
+        std::mt19937 g(909);
+        write_bytes(src / "a.txt", compressible_bytes(64'000, g));
+        write_bytes(src / "b.txt", compressible_bytes(64'000, g));
+        const stdfs::path arc = t / "backup.pkra";
+        ASSERT_TRUE(make_initial_archive(arc, {src}, "Maximum", password));
+        const auto written = [&] {
+            const auto rd =
+                archive::ArchiveReader::open(arc, {}, [&] { return archive::SecretBytes::copy(password); });
+            return rd ? rd->index().writer : rd.error().message;
+        };
+        EXPECT_EQ(written(), writer_text("Maximum"));
+
+        std::vector<std::string> asked;
+        UpdateOptions uo;
+        uo.archive = arc;
+        uo.inputs = {src};
+        uo.threads = 2;
+        uo.password = [&] { return archive::SecretBytes::copy(password); };
+        uo.archive_profile = [&](const std::string& name) -> Result<config::Profile> {
+            asked.push_back(name);
+            return *config::find_builtin(name);
+        };
+        Progress pr;
+        write_bytes(src / "c.txt", compressible_bytes(30'000, g));
+        const auto kept = update_archive(uo, pr);
+        ASSERT_TRUE(kept) << kept.error().message;
+        EXPECT_EQ(kept->profile, "Maximum");
+        EXPECT_TRUE(kept->profile_from_archive);
+        EXPECT_EQ(written(), writer_text("Maximum"));
+
+        // One update with changed settings, and the archive has no profile any more; the next one says so.
+        uo.archive_profile = [&](const std::string& name) -> Result<config::Profile> {
+            asked.push_back(name);
+            config::Profile p = *config::find_builtin(name);
+            p.solid.block_mib = 1;
+            return p;
+        };
+        write_bytes(src / "d.txt", compressible_bytes(30'000, g));
+        const auto changed = update_archive(uo, pr);
+        ASSERT_TRUE(changed) << changed.error().message;
+        EXPECT_TRUE(changed->profile_from_archive);
+        EXPECT_EQ(written(), writer_text(""));
+
+        uo.archive_profile = [&](const std::string& name) -> Result<config::Profile> {
+            asked.push_back(name);
+            return *config::find_builtin(name);
+        };
+        write_bytes(src / "e.txt", compressible_bytes(30'000, g));
+        const auto none = update_archive(uo, pr);
+        ASSERT_TRUE(none) << none.error().message;
+        EXPECT_EQ(none->profile, "Balanced");
+        EXPECT_FALSE(none->profile_from_archive);
+        EXPECT_TRUE(std::any_of(none->notes.begin(), none->notes.end(),
+                                [](const auto& n) { return n.contains("names no built-in profile"); }));
+        EXPECT_EQ(written(), writer_text(""));
+        EXPECT_EQ(asked, (std::vector<std::string>{"Maximum", "Maximum", "Balanced"}));
+
+        // A profile that the caller chooses is remembered.
+        uo.archive_profile = {};
+        uo.profile = *config::find_builtin("Quick");
+        write_bytes(src / "f.txt", compressible_bytes(30'000, g));
+        const auto chosen = update_archive(uo, pr);
+        ASSERT_TRUE(chosen) << chosen.error().message;
+        EXPECT_EQ(chosen->profile, "Quick");
+        EXPECT_EQ(written(), writer_text("Quick"));
+        verify_and_extract_matches(arc, src, t / "out", password);
+    }
+}

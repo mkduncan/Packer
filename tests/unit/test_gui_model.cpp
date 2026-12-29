@@ -140,7 +140,7 @@ TEST(GuiModel, AnExistingArchiveIsPreviewedAndUpdated) {
         ASSERT_TRUE(stdfs::remove(t / "data" / "sub" / "c.bin", ec));
 
         // Dry-run preview reports the changes without touching the archive.
-        ASSERT_TRUE(m.start_update(t / "a.pkra", {t / "data"}, true));
+        ASSERT_TRUE(m.start_update(t / "a.pkra", {t / "data"}, true, false, false, false));
         m.wait_idle();
         ASSERT_EQ(m.history().back().kind, JobKind::update);
         ASSERT_EQ(m.history().back().state, JobState::done);
@@ -151,12 +151,13 @@ TEST(GuiModel, AnExistingArchiveIsPreviewedAndUpdated) {
         EXPECT_EQ(m.last_update_preview()->report.deleted, 1u);
         EXPECT_EQ(m.last_update_preview()->report.unchanged, 1u);
         EXPECT_FALSE(m.last_update_preview()->profile_key.empty());
-        EXPECT_EQ(m.last_update_preview()->profile_key, m.update_profile_key());
+        EXPECT_EQ(m.last_update_preview()->profile_key, m.update_profile_key(false));
+        EXPECT_NE(m.last_update_preview()->profile_key, m.update_profile_key(true));
         // Editing format policies (e.g. adding an exclusion rule) invalidates the preview match.
         m.tuning.format_rules.push_back({"*.txt", "exclude"});
-        EXPECT_NE(m.last_update_preview()->profile_key, m.update_profile_key());
+        EXPECT_NE(m.last_update_preview()->profile_key, m.update_profile_key(false));
         m.tuning.format_rules.clear();
-        EXPECT_EQ(m.last_update_preview()->profile_key, m.update_profile_key());
+        EXPECT_EQ(m.last_update_preview()->profile_key, m.update_profile_key(false));
         EXPECT_EQ(get(t / "a.pkra"), before);
 
         // Confirmed update writes and verifies the new archive.
@@ -200,6 +201,37 @@ TEST(GuiModel, AnExistingArchiveIsPreviewedAndUpdated) {
     ASSERT_GE(again.history().size(), 4u);
     EXPECT_EQ(again.history()[1].kind, JobKind::update);
     EXPECT_EQ(again.history()[2].kind, JobKind::update);
+}
+
+TEST(GuiModel, AnUpdateKeepsTheArchivesProfileUnlessTheWorkingProfileIsChosen) {
+    TempDir t;
+    make_tree(t / "data");
+    Model m(t / "cfg");
+    m.select_profile("Quick");
+    m.add_inputs({t / "data"});
+    m.output = t / "a.pkra";
+    ASSERT_TRUE(m.start_create(false));
+    m.wait_idle();
+    m.select_profile("Archive Preservation");
+
+    put(t / "data" / "a.txt", std::string(5200, 'x'));
+    ASSERT_TRUE(m.start_update(t / "a.pkra", {t / "data"}, true));
+    m.wait_idle();
+    ASSERT_TRUE(m.last_update_preview().has_value());
+    EXPECT_EQ(m.last_update_preview()->report.profile, "Quick");
+    EXPECT_EQ(m.last_update_preview()->profile_key, m.update_profile_key(true));
+    ASSERT_TRUE(m.start_update(t / "a.pkra", {t / "data"}));
+    m.wait_idle();
+    ASSERT_TRUE(m.last_update().has_value());
+    EXPECT_EQ(m.last_update()->profile, "Quick");
+    EXPECT_TRUE(m.last_update()->profile_from_archive);
+
+    put(t / "data" / "a.txt", std::string(5300, 'y'));
+    ASSERT_TRUE(m.start_update(t / "a.pkra", {t / "data"}, false, false, false, false));
+    m.wait_idle();
+    ASSERT_TRUE(m.last_update().has_value());
+    EXPECT_EQ(m.last_update()->profile, "Archive Preservation");
+    EXPECT_FALSE(m.last_update()->profile_from_archive);
 }
 
 TEST(GuiModel, TotalsAreComputedInTheBackgroundAndGroupedByType) {

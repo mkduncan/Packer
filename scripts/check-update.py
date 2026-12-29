@@ -24,6 +24,8 @@ Modes:
          and the next update cleans up leftover .packer-tmp files.
        - Lasting speed check on `sources` at Maximum: changing 1 file must take
          <= 0.10x the time of a fresh `create`.
+       - An archive of `sources` made at Maximum and updated without options must
+         stay within 64 bytes of one updated with `--profile Maximum`.
 
   2. Single-corpus speed benchmark (`bench.yml` mode=update):
        python3 scripts/check-update.py --packer path/to/packer \\
@@ -876,6 +878,48 @@ def run_growth_check(
     return summary
 
 
+def run_profile_check(
+    packer: pathlib.Path,
+    work: pathlib.Path,
+    corpus_dir: pathlib.Path,
+    *,
+    updates: int,
+    max_bytes: int,
+    seed: int,
+) -> None:
+    """An archive made at Maximum and updated without options must be as small as with `--profile Maximum`."""
+    src_data = corpus_dir / "data" if (corpus_dir / "data").is_dir() else corpus_dir
+    for password in (None, "profile-pw"):
+        mode = "encrypted" if password else "plain"
+        pdir = work / f"profile-{mode}"
+        tree = pdir / corpus_dir.name
+        shutil.copytree(src_data, tree)
+        kept, given = pdir / "kept.pkra", pdir / "given.pkra"
+        secret = ["--password-stdin"] if password else []
+        stdin_text = f"{password}\n" if password else None
+        encrypt = ["--encrypt"] if password else []
+        run_cmd([str(packer), "create", str(kept), str(tree), "--profile", "Maximum", "--quiet", *encrypt, *secret],
+                stdin_text=stdin_text)
+        shutil.copyfile(kept, given)
+        files = sorted((p for p in tree.rglob("*") if p.is_file()), key=lambda p: p.relative_to(tree).as_posix())
+        rng = random.Random(seed)
+        for step in range(1, updates + 1):
+            for fp in rng.sample(files, 10):
+                mutate_corpus_file(fp, step, rng)
+            for arc, options in ((kept, []), (given, ["--profile", "Maximum"])):
+                res = run_cmd([str(packer), "update", str(arc), str(tree), *options, "--quiet", "--json", *secret],
+                              stdin_text=stdin_text)
+                rep = json.loads(res.stdout)
+                if rep["profile"] != "Maximum" or rep["profile_from_archive"] != (not options):
+                    raise RuntimeError(f"profile check ({mode}), step {step}: updated with {rep['profile']}")
+            print(f"[profile] {mode} step {step}/{updates}: without options={kept.stat().st_size} B, "
+                  f"with --profile Maximum={given.stat().st_size} B", flush=True)
+            if abs(kept.stat().st_size - given.stat().st_size) > max_bytes:
+                raise RuntimeError(f"profile check ({mode}), step {step}: more than {max_bytes} B apart")
+        shutil.rmtree(pdir)
+    print("[profile] PASS: updates without options keep the archive's profile", flush=True)
+
+
 def self_test() -> int:
     with tempfile.TemporaryDirectory(prefix="packer-check-update-selftest-") as td:
         root = pathlib.Path(td)
@@ -1034,8 +1078,9 @@ def main() -> int:
 
     # Materialize `sources` and `mixed` corpora from .deps/dl and verify:
     #  1) `sources` Maximum single-file update <= 0.10x create time
-    #  2) `sources` Balanced 10 updates x 10 changed files <= 1.05x fresh create size
-    #  3) `mixed` Balanced 10 updates x 1 changed file <= 1.05x fresh create size
+    #  2) `sources` Maximum 3 updates without options within 64 B of --profile Maximum, plain and encrypted
+    #  3) `sources` Balanced 10 updates x 10 changed files <= 1.05x fresh create size
+    #  4) `mixed` Balanced 10 updates x 1 changed file <= 1.05x fresh create size
     corpora_out = work / "corpora"
     corpus_cache = a.corpus_cache.resolve() if a.corpus_cache else (work / "corpus-cache")
     run_cmd([
@@ -1063,6 +1108,7 @@ def main() -> int:
         max_ratio=a.sources_max_ratio,
         json_out=a.json_out,
     )
+    run_profile_check(packer, work, corpora_out / "sources", updates=3, max_bytes=64, seed=20260652)
     run_growth_check(
         packer,
         testtool,

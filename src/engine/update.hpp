@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -26,6 +27,9 @@ struct UpdateOptions {
     std::filesystem::path archive;
     std::vector<std::filesystem::path> inputs;
     config::Profile profile;
+    // Set to compress new content as the archive was made: called once after the archive is open, with the
+    // built-in profile that it names (Balanced when it names none), and `profile` is not read.
+    std::function<Result<config::Profile>(const std::string& builtin)> archive_profile;
     fs::ScanOptions scan;
     archive::ReadLimits limits;
     // Password callback for an encrypted archive (called once when opening).
@@ -65,6 +69,7 @@ struct UpdateItem {
 struct UpdateReport {
     std::filesystem::path archive;
     std::string profile;
+    bool profile_from_archive = false; // the archive names it
     bool dry_run = false;
     bool rebuilt_fresh = false;
     bool written = false;

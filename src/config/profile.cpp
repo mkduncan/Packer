@@ -870,6 +870,22 @@ std::optional<Profile> find_builtin(std::string_view name) {
     return std::nullopt;
 }
 
+std::string same_as_builtin(const Profile& p) {
+    for (const Profile& b : builtin_profiles()) {
+        Profile q = p;
+        q.name = b.name;
+        q.description = b.description;
+        q.resources.max_threads = b.resources.max_threads;
+        q.resources.max_memory_mib = b.resources.max_memory_mib;
+        q.resources.max_temp_storage_mib = b.resources.max_temp_storage_mib;
+        q.resources.max_task_memory_mib = b.resources.max_task_memory_mib;
+        q.verification = b.verification;
+        if (diff_profiles(q, b).empty())
+            return b.name;
+    }
+    return {};
+}
+
 std::vector<std::int64_t> effective_params(const Profile& p, std::string_view key) {
     const MethodEntry* e = Registry::instance().find(key);
     if (!e)

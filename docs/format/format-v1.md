@@ -378,6 +378,11 @@ str     writer               (<= 256 bytes; diagnostics only)
 section*
 ```
 
+The reference writer puts its name and version into `writer` and, since 0.7.0,
+`; profile <name>` when the archive has the settings of a built-in profile. No
+reader needs it to read the archive. `packer update` takes the name as its
+default and accepts only the exact name of a built-in profile there.
+
 Each section is `varint tag` + `bytes payload` (payload at most 4 GiB), where
 `tag = (section_number << 1) | optional_bit`. Section numbers must be
 strictly increasing. Known section numbers (1–5) are dispatched by number

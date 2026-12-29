@@ -405,6 +405,7 @@ std::string update_report_json(const UpdateReport& rep) {
     }
     json j = {{"archive", path_text(rep.archive)},
               {"profile", rep.profile},
+              {"profile_from_archive", rep.profile_from_archive},
               {"dry_run", rep.dry_run},
               {"rebuilt_fresh", rep.rebuilt_fresh},
               {"written", rep.written},

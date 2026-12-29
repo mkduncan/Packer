@@ -4873,3 +4873,32 @@ decision gets a new entry that supersedes the old one.
   `SIGKILL` runs before rename, `v0.4.0` compatibility, and `sources` `Maximum`
   <= 0.10x create time), and `bench.yml` `mode=update` (`silesia` `Maximum`
   changed `xml` <= 0.10x create time).
+
+## D-0098 An archive names the built-in profile it was made with (0.7.0)
+
+- **Problem:** `packer update` compressed new content at `Balanced` unless
+  `--profile` was given. An archive made at `Maximum` got `Balanced` blocks that
+  way, and became a `Balanced` archive when an update made it anew, with only a
+  line in the report.
+- **Decision:** The `writer` text of the index, which was the program and its
+  version, ends with `; profile <name>` when the settings are those of a
+  built-in profile. `update` and the desktop program read it and use that
+  profile by default.
+  1. **No format change.** The text is limited to 256 bytes and no reader
+     interprets it, so 0.4.0 to 0.6.0 read these archives. It is read after
+     the archive is open, because the index of an encrypted archive is sealed.
+  2. **The settings count, not the name a profile gives itself:** an exported
+     and edited profile keeps the name "Balanced". `same_as_builtin` compares
+     all settings but threads, memory and temporary storage, and verification.
+     A limit on the decoder's memory or on the dictionary counts, because it
+     decides which codecs may be used.
+  3. **The text is not trusted.** Only the exact name of a built-in profile
+     counts; everything else is the same as no name.
+  4. **An archive without a name** is updated at `Balanced` with a note and
+     stays without one, because most of it may have been made otherwise.
+     `--profile` gives it one. An update with changed settings takes it away.
+- **Rejected:** storing the whole profile (kilobytes in every archive, and
+  settings from an untrusted file would decide memory and time), and a new
+  section of the index (older releases would skip it, but nothing needs it).
+- **Cost accepted:** up to 30 bytes for each copy of the index before it is
+  compressed.
