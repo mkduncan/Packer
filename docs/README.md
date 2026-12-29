@@ -7,7 +7,7 @@ Complete user, format, developer, security, and verification documentation for *
 - [User Manual](user-manual.md) — Portable installation, concepts, GUI walkthrough, CLI workflows, profiles, safe extraction, and troubleshooting.
 - [CLI Reference](cli.md) — Every command, option, JSON output schema, and exit code.
 - [Profiles](profiles.md) — Built-in profiles (`Quick`, `Balanced`, `Maximum`, `Extreme`, `Archive Preservation`, `Fast Extraction`, `Custom`), JSON schema v7, and format policy rules.
-- [Supported Formats](formats.md) — Full catalog of the 1,980 file formats recognized by content identification (about 94 select format-specific processing).
+- [Supported Formats](formats.md) — Full catalog of the 1,979 file formats recognized by content identification (about 94 select format-specific processing).
 
 ## Compression Engine & Benchmarks
 
@@ -17,8 +17,8 @@ Complete user, format, developer, security, and verification documentation for *
 ## Archive Format Specification
 
 - [Archive Format v1 (`format-1.0` to `format-1.2`)](format/format-v1.md) — Byte-level `.pkra` container layout, compact index, encryption envelope, metadata records, and recovery record.
-- [Compression & Transform Methods](format/methods.md) — Permanent method IDs, bitstream specifications, parameter schemas, and decode-memory rules for all 16 codecs, 16 block filters, and 20 stream transforms.
-- [Compatibility & Reference Archives](format/compatibility.md) — Forward/backward compatibility policy and the 173 permanent reference archives (`38` `format-1.0`, `53` `format-1.1`, `6` `compat-regressions`, `69` `format-1.1b`, `3` `format-1.1c`, `4` `format-1.2`).
+- [Compression & Transform Methods](format/methods.md) — Permanent method IDs, bitstream specifications, parameter schemas, and decode-memory rules for all 16 codecs, 16 block filters, and 19 stream transforms.
+- [Compatibility & Reference Archives](format/compatibility.md) — Forward/backward compatibility policy and the 172 permanent reference archives (`38` `format-1.0`, `53` `format-1.1`, `6` `compat-regressions`, `69` `format-1.1b`, `2` `format-1.1c`, `4` `format-1.2`).
 
 ## Building, Extending & Releasing
 
@@ -35,7 +35,7 @@ Complete user, format, developer, security, and verification documentation for *
 ## Security & Verification Reports
 
 - [Threat Model](threat-model.md) — Untrusted archive controls, extraction safety, archive-bomb protection, encryption, and offline guarantees.
-- [Dependency Audit](dependency-audit.md) — License and static-link audit of all 30 pinned third-party libraries (29 shipped + 1 test-only).
+- [Dependency Audit](dependency-audit.md) — License and static-link audit of all 29 pinned third-party libraries (28 shipped + 1 test-only).
 - [Dependency Vulnerabilities](dependency-vulnerabilities.md) — Advisory tracking and pinned update workflow.
 - [Security Assessment Report](reports/security-assessment.md) — Fuzzing, ASan, UBSan, leak checks, static analysis, and corruption-sweep evidence.
 - [Static-Link & Hardening Report](reports/static-link.md) — PE DLL import allowlist and exploit mitigation verification.

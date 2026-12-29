@@ -118,7 +118,7 @@ Measured 2026-12-05T15:39:50-0500 (standard corpora) and 2026-12-05T17:44:55-050
 
 Programs: packer: Packer 0.2.0 (Clang 22.1.3 release, C++23, permissive distribution, Windows-AMD64); 7z: 7-Zip 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-11-06; tar: tar (GNU tar) 1.35; xz: xz (XZ Utils) 5.8.4; brotli: brotli 1.2.1; bzip2: bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.; zstd: *** Zstandard CLI (64-bit) v1.6.0, by Yann Collet ***.
 
-Packer's libraries: brotli (Google) 1.2.1, Brunsli c18b962 (2026-09-10), CharLS 2.4.5, Kanzi (kanzi-cpp) 2.6.0, libbsc 3.4.1, libbzip2 1.0.8, libdeflate 1.24, libFLAC 1.5.0, libjxl 0.13.0, liblzma (XZ Utils) 5.8.4, libwebp 1.6.0, libzpaq (Matt Mahoney) 7.15, lz4 (reference implementation) 1.10.0, lzfse (Apple) 1.0, LZMA SDK (Igor Pavlov) 25.01, snappy 1.3.1, TAK-X 2.17.0, zlib 1.3.1, Zopfli 1.0.3, zstd (reference implementation) 1.6.0.
+Packer's libraries: brotli (Google) 1.2.1, Brunsli c18b962 (2026-09-10), CharLS 2.4.5, Kanzi (kanzi-cpp) 2.6.0, libbsc 3.4.1, libbzip2 1.0.8, libdeflate 1.24, libFLAC 1.5.0, libjxl 0.13.0, liblzma (XZ Utils) 5.8.4, libwebp 1.6.0, libzpaq (Matt Mahoney) 7.15, lz4 (reference implementation) 1.10.0, lzfse (Apple) 1.0, LZMA SDK (Igor Pavlov) 25.01, snappy 1.3.1, zlib 1.3.1, Zopfli 1.0.3, zstd (reference implementation) 1.6.0.
 
 #### silesia (12 files, 211,938,580 bytes)
 

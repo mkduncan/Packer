@@ -32,7 +32,6 @@
 
 using namespace packer;
 using namespace packer::archive;
-using packer::fuzz::crc32_ieee;
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -242,6 +241,16 @@ std::uint32_t adler32(ByteSpan d) {
         b = (b + a) % 65521;
     }
     return (b << 16) | a;
+}
+
+std::uint32_t crc32_ieee(ByteSpan d) {
+    std::uint32_t c = 0xFFFFFFFFu;
+    for (const std::uint8_t x : d) {
+        c ^= x;
+        for (int b = 0; b < 8; ++b)
+            c = (c >> 1) ^ ((c & 1u) ? 0xEDB88320u : 0u);
+    }
+    return ~c;
 }
 
 void append_png_chunk(Bytes& png, const char* type, ByteSpan c) {
@@ -608,8 +617,8 @@ Bytes rpm_of(const Bytes& payload) {
 // hold it (container-split; nested in gzip for deflate-rebuild), x86
 // branches (the bcj2-x86 known-answer input), PNG image data (png-unfilter:
 // one image it stores as JPEG-LS, one it codes with the median predictor),
-// bzip2 streams (bzip2-rebuild), WAVE and AIFF files (wav-flac, wav-takx), and
-// the known-answer inputs of gif-rebuild and base64-split.
+// bzip2 streams (bzip2-rebuild), a WAVE file (wav-flac), and the known-answer
+// inputs of gif-rebuild and base64-split.
 std::vector<std::pair<std::string, Bytes>> transform_samples() {
     std::vector<std::pair<std::string, Bytes>> v;
     const Bytes plain = engine::selftest_plaintext();
@@ -1073,8 +1082,7 @@ int main(int argc, char** argv) {
         {"wav-flac", "wav-audio"},   {"zstd-rebuild", "zstd"},      {"lz4-rebuild", "lz4"},
         {"xz-rebuild", "xz"},        {"brotli-rebuild", "brotli"},  {"snappy-rebuild", "snappy"},
         {"lzma-rebuild", "lzip"},    {"image-filter", "tga-rgba"},  {"webp-rebuild", "webp"},
-        {"jxl-rebuild", "jxl"},      {"wav-takx", "aiff-audio"},    {"gif-rebuild", "gif"},
-        {"base64-split", "base64"}};
+        {"jxl-rebuild", "jxl"},      {"gif-rebuild", "gif"},        {"base64-split", "base64"}};
     for (const auto& [key, sample_name] : derived)
         for (const auto& [name, data] : samples) {
             if (name != sample_name)

@@ -134,7 +134,6 @@ const Registry& Registry::instance() {
         add_transform(r, transforms::jpeg_jxl());
         add_transform(r, transforms::webp_rebuild());
         add_transform(r, transforms::jxl_rebuild());
-        add_transform(r, transforms::wav_takx());
         add_transform(r, transforms::gif_rebuild());
         add_transform(r, transforms::base64_split());
         // ---- known, not compiled into this build ----

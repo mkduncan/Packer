@@ -1316,7 +1316,7 @@ TEST(Decomposition, PicturesAndSoundInPdfAndOleFilesAreSplitAndRoundTrip) {
         EXPECT_TRUE(has_step(r->report, "container-split")) << notes(r->report);
         EXPECT_TRUE(has_step(r->report, "png-unfilter") || has_step(r->report, "deflate-rebuild"))
             << notes(r->report);
-        EXPECT_TRUE(has_step(r->report, "wav-takx")) << notes(r->report);
+        EXPECT_TRUE(has_step(r->report, "wav-flac")) << notes(r->report);
     }
 }
 

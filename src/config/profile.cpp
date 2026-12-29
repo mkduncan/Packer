@@ -798,9 +798,6 @@ std::vector<Profile> builtin_profiles() {
     // filter alone (D-0056).
     v.back().transforms["bcj2-x86"] = false;
     v.back().transforms["jpeg-jxl"] = false;
-    // 3% smaller than wav-flac, but creation takes twice as long and extraction
-    // 1.9 times (D-0099).
-    v.back().transforms["wav-takx"] = false;
     // A window as large as the block: level 9 alone picks 4 MiB for a 32 MiB
     // block. 2^27 is the largest window a zstd decoder accepts by default
     // (D-0076).

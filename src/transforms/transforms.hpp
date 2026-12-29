@@ -39,10 +39,6 @@ const StreamTransform& bzip2_rebuild();
 // without its samples and the FLAC stream.
 const StreamTransform& wav_flac();
 
-// WAVE PCM samples as a TAK-X stream (wav_takx.cpp): two parts, the file
-// without its samples and the TKX2 stream.
-const StreamTransform& wav_takx();
-
 // GIF image data as pixels (gif_rebuild.cpp): two parts, the file without the
 // LZW codes of its images and one byte per pixel.
 const StreamTransform& gif_rebuild();

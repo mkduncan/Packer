@@ -4905,13 +4905,11 @@ decision gets a new entry that supersedes the old one.
   compressed.
 
 <a id="d-0099"></a>
-## D-0099 WAVE audio through TAK-X at Maximum and Extreme (0.7.0)
+## D-0099 WAVE audio through TAK-X (measured, not in 0.7.0)
 
-- **Method:** stream transform `wav-takx` (`0x0094` v1, extended tier). It takes
-  the files that `wav-flac` takes and cuts them in the same way; the samples are
-  a TAK-X stream instead of a FLAC stream. Both share `pcm_file.cpp`.
-- **Library:** TAK-X 2.17.0 (MIT), by the author of Packer. Only the library with
-  its C interface is built, not the compatibility code for TAK 2.3.3 (LGPL).
+- **Method:** a stream transform `wav-takx` that takes the files that `wav-flac`
+  takes and stores their samples as a TAK-X stream (TAK-X 2.16.0, MIT, by the
+  author of Packer) instead of a FLAC stream.
 - **Measured** on `wav-cc0` (32,482,096 bytes, Linux, four threads, five rounds
   with the released 0.6.0 in turns, run
   [`52422359106`](https://github.com/mkduncan/Packer/actions/runs/52422359106)):
@@ -4922,19 +4920,18 @@ decision gets a new entry that supersedes the old one.
   | `wav-takx`, preset 1 | 16,228,904 | 16,228,932 | 0.48 to 0.49 times as fast | 0.53 to 0.54 |
   | `wav-takx`, preset 2 | 16,099,181 | 16,099,211 | 0.15 times as fast | 0.42 to 0.43 |
 
-  The archives are the same with 1, 2, 4, and 7 threads.
-- **Decision:** preset 1, in Maximum and Extreme. For Balanced the limit was half
-  the speed. Creation misses it, so Balanced keeps `wav-flac`. Preset 2 gains
-  another 0.8% and takes three times as long again.
-- **Not in a preservation profile:** the stream's format is documented and no
-  encoder is bound, but TAK-X has a single implementation, while a FLAC stream
-  can be decoded by many.
-- **Compatibility:** 0.6.0 and older name the unknown method and refuse the files
-  that use it; the rest of the archive extracts. `--set transforms.wav-takx=false`
-  makes archives that they read whole.
-- **Rejected:** choosing between the two methods for each file, which would add the
-  time of `wav-flac` to that of TAK-X, and TAK-X's seek table and MD5 (the archive decodes whole
-  streams and has a digest of the file).
+- **Decision:** not in 0.7.0. On Windows the library's tables lie in writable
+  static memory, so every start of the program takes 2.6 MiB more, whether
+  there is audio or not. Under the 12 MiB of the memory tests the debug build
+  ended with the wrong exit code and the coverage build no longer started (runs
+  [`52496905205`](https://github.com/mkduncan/Packer/actions/runs/52496905205),
+  [`52523196504`](https://github.com/mkduncan/Packer/actions/runs/52523196504)).
+  The limit of the tests stays. 3% for one kind of file does not justify more
+  memory for all.
+- **When it is tried again:** the tables have to be made when they are first
+  used. The code is at `refs/pull/79/head`, commit `d810c9f`: preset 1, in
+  Maximum and Extreme only, because creation misses the limit of half the speed
+  that Balanced has. The number `0x0094` stays reserved for it.
 
 <a id="d-0100"></a>
 ## D-0100 GIF images as pixels (0.7.0)
@@ -4972,8 +4969,8 @@ decision gets a new entry that supersedes the old one.
   compressed.
 - **Rejected:** a list of corrections for images whose encoder does not take the
   longest string. None of the 115 files needs one; such an image stays as it is.
-- **Compatibility:** as for `wav-takx`: 0.6.0 and older refuse the files that use
-  it. `--set transforms.gif-rebuild=false` makes archives that they read whole.
+- **Compatibility:** 0.6.0 and older name the unknown method and refuse the files
+  that use it; the rest of the archive extracts. `--set transforms.gif-rebuild=false` makes archives that they read whole.
 
 <a id="d-0101"></a>
 ## D-0101 Base64 in texts, decoded (0.7.0)

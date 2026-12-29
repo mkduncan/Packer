@@ -65,7 +65,7 @@ function(packer_setup_prebuilt_deps_export)
     packer_zstd packer_lz4 packer_brotli packer_brunsli liblzma
     packer_libdeflate packer_zlib packer_snappy packer_libbsc packer_bzip2
     packer_ppmd packer_lzma_filters packer_lzma_enc packer_zpaq packer_zopfli
-    packer_lzfse packer_kanzi packer_flac packer_takx packer_charls packer_webp
+    packer_lzfse packer_kanzi packer_flac packer_charls packer_webp
     packer_highway packer_skcms packer_jxl packer_blake3 packer_libsodium)
   set(_core_iface packer_lzma packer_xxhash packer_json)
   set(_gui_static SDL3-static packer_imgui)

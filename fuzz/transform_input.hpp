@@ -39,47 +39,6 @@ inline const std::vector<const MethodEntry*>& transform_list() {
     return list;
 }
 
-inline std::uint32_t crc32_ieee(ByteSpan d) {
-    std::uint32_t c = 0xFFFFFFFFu;
-    for (const std::uint8_t x : d) {
-        c ^= x;
-        for (int b = 0; b < 8; ++b)
-            c = (c >> 1) ^ ((c & 1u) ? 0xEDB88320u : 0u);
-    }
-    return ~c;
-}
-
-// TAK-X checks a CRC-32 over its header, each chunk, and its footer, which a
-// mutated stream does not pass. With these repaired, what the decoder does
-// with the values behind them is tested too.
-inline Bytes with_right_takx_checksums(ByteSpan stream) {
-    Bytes b(stream.begin(), stream.end());
-    const auto put = [&](std::size_t begin, std::size_t end) {
-        const std::uint32_t crc = crc32_ieee(ByteSpan(b).subspan(begin, end - begin));
-        for (int i = 0; i < 4; ++i)
-            b[end + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(crc >> (8 * i));
-    };
-    constexpr std::size_t kHeader = 34, kFooter = 49, kChunkHead = 9;
-    if (b.size() < kHeader)
-        return b;
-    put(0, 30);
-    for (std::size_t at = kHeader; b.size() - at >= kChunkHead + 4;) {
-        if (b.size() - at == kFooter) {
-            put(at, at + 41);
-            break;
-        }
-        std::uint64_t n = 0;
-        for (int i = 0; i < 8; ++i)
-            n |= std::uint64_t{b[at + 1 + static_cast<std::size_t>(i)]} << (8 * i);
-        if (n > b.size() - at - kChunkHead - 4)
-            break;
-        const std::size_t end = at + kChunkHead + static_cast<std::size_t>(n);
-        put(at, end);
-        at = end + 4;
-    }
-    return b;
-}
-
 inline Bytes make_inverse_input(std::size_t index, std::uint32_t expected, ByteSpan params,
                                 const std::vector<Bytes>& parts) {
     Bytes b;

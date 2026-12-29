@@ -11,8 +11,8 @@
   are COMDAT by construction are excluded by name: C++ mangled names (inline
   functions, templates, RTTI), compiler-generated constants and exception
   descriptors, and UCRT header inline functions (printf/scanf family
-  including the _s_l variants, fabsf, fabsl, frexpl, gmtime_s, localtime_s
-  and wmemset, emitted by unoptimized builds and by C++ sources), and
+  including the _s_l variants, fabsf, fabsl, frexpl, gmtime_s and
+  localtime_s, emitted by unoptimized clang-cl builds and by C++ sources), and
   the STL's extern "C" inline _Check_memory_order (<atomic>, emitted by
   unoptimized builds).
   Real collisions between libraries -- C-linkage functions or data such as
@@ -29,7 +29,7 @@ if (-not (Get-Command $Nm -ErrorAction SilentlyContinue)) {
     $vsLlvm = Join-Path $env:VCINSTALLDIR "Tools\Llvm\x64\bin\llvm-nm.exe"
     if ($env:VCINSTALLDIR -and (Test-Path $vsLlvm)) { $Nm = $vsLlvm } else { Write-Error "llvm-nm not found"; exit 2 }
 }
-$comdatByConstruction = '^(\?|_CT|_TI\d|_CTA\d|__ymm@|__xmm@|__real@|__isa_available_default$|__local_stdio_(printf|scanf)_options$|_Avx2WmemEnabledWeakValue$|_*v?[fs]?n?w?(printf|scanf)(_s)?(_l)?$|fabs[fl]$|frexpl$|(gmtime|localtime)(32|64)?_s$|wmemset$|_Check_memory_order$)'
+$comdatByConstruction = '^(\?|_CT|_TI\d|_CTA\d|__ymm@|__xmm@|__real@|__isa_available_default$|__local_stdio_(printf|scanf)_options$|_Avx2WmemEnabledWeakValue$|_*v?[fs]?n?w?(printf|scanf)(_s)?(_l)?$|fabs[fl]$|frexpl$|(gmtime|localtime)(32|64)?_s$|_Check_memory_order$)'
 $owners = @{}
 foreach ($lib in $libs) {
     if (-not (Test-Path $lib)) { Write-Error "missing library $lib"; exit 2 }
