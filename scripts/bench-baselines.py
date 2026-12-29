@@ -1021,7 +1021,8 @@ def main() -> None:
             print(
                 f"   {row['tool']:<15} {row['setting']:<34} {row['size']:>13,} {100*row['ratio']:6.2f}%  "
                 f"c {row['compress_s']['median']:7.2f}s  x {row['extract_s']['median']:6.2f}s  "
-                f"{'bit-exact' if row['bit_exact'] else 'MISMATCH'}",
+                f"{'bit-exact' if row['bit_exact'] else 'MISMATCH'}  "
+                f"peak {row['compress_peak_bytes'] >> 20} / {row['extract_peak_bytes'] >> 20} MiB",
                 flush=True,
             )
             Path(a.out).write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8", newline="\n")
