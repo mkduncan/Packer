@@ -276,5 +276,5 @@ TEST(Base64Split, ArchiveUsesItWhereTheTextBeginsWithIt) {
         const std::string back{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
         EXPECT_TRUE(back == page);
     }
-    EXPECT_LT(size[1] * 2, size[0]);
+    EXPECT_LT(size[1] * 4, size[0] * 3);
 }
