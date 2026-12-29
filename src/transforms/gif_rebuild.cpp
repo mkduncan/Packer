@@ -161,8 +161,12 @@ bool encode(ByteSpan pixels, unsigned min_bits, const Habits& how, Dictionary& d
         }
         if (!put(code))
             return false;
-        if (since++ != 0 && decoded < kTableSize && ++decoded == 1u << bits && bits < kMaxCodeBits)
-            ++bits;
+        if (since != 0 && decoded < kTableSize) {
+            ++decoded;
+            if (decoded == 1u << bits && bits < kMaxCodeBits)
+                ++bits;
+        }
+        ++since;
         if (i < pixels.size() && next < kTableSize)
             dict.insert(code, pixels[i], next++);
     }

@@ -196,8 +196,8 @@ std::optional<Run> next_run(ByteSpan in, std::size_t from) {
         return k == kProbe;
     };
     for (std::size_t p = from; p + kProbe <= in.size(); p += kStride) {
-        std::size_t at = p;
-        if (!probe(at) && !probe(at = p + kSecond))
+        const std::size_t at = probe(p) ? p : p + kSecond;
+        if (at != p && !probe(at))
             continue;
         std::size_t end = at;
         if (auto r = run_around(in, from, at, end))
