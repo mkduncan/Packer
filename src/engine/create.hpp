@@ -101,6 +101,13 @@ struct CreateReport {
 Result<CreateReport> create_archive(const CreateOptions& options, Progress& progress,
                                     const std::stop_token& stop = {});
 
+// The text that an archive's index has as its writer: the program, its version
+// and the name of a built-in profile, if one is given.
+std::string writer_text(std::string_view builtin);
+// The built-in profile that such a text names; empty when it names none. The
+// text comes from the archive, so nothing else in it counts.
+std::string profile_in_writer(std::string_view writer);
+
 // Effective worker count for a profile (resources.max_threads, 0 = hardware).
 unsigned effective_threads(const config::Profile& p, unsigned requested) noexcept;
 

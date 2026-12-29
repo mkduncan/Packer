@@ -1,6 +1,7 @@
 #include "config/profile.hpp"
 #include "config/settings.hpp"
 #include "filesystem/file.hpp"
+#include "registry/registry.hpp"
 
 #include <filesystem>
 #include <gtest/gtest.h>
@@ -47,6 +48,49 @@ TEST(Profiles, BuiltinsExistAndValidateInThisBuild) {
     EXPECT_TRUE(find_builtin("archive-preservation").has_value());
     EXPECT_TRUE(find_builtin("fast extraction").has_value());
     EXPECT_FALSE(find_builtin("nope").has_value());
+}
+
+TEST(Profiles, SameAsBuiltinComparesWhatIsCompressedAndNotTheName) {
+    for (const auto& b : builtin_profiles()) {
+        // Custom begins with the settings of Balanced.
+        const std::string want = b.name == "Custom" ? "Balanced" : b.name;
+        Profile p = b;
+        EXPECT_EQ(same_as_builtin(p), want);
+        p.name = "Mine";
+        p.description = "text";
+        p.builtin = false;
+        p.resources.max_threads = 3;
+        p.resources.max_memory_mib = 1024;
+        p.resources.max_temp_storage_mib = 4096;
+        p.resources.max_task_memory_mib = 900;
+        p.verification.post_write_archive_verification = false;
+        p.verification.redundant_index = false;
+        EXPECT_EQ(same_as_builtin(p), want);
+        EXPECT_EQ(same_as_builtin(parse_profile(profile_to_json(p))->profile), want);
+        // The desktop program writes out every codec with all its parameters, defaults too.
+        for (const auto& m : Registry::instance().methods()) {
+            const std::string key(m.info.key);
+            if (m.info.kind != MethodKind::codec)
+                continue;
+            const auto values = effective_params(b, key);
+            p.codecs[key].enabled = method_enabled(b, key);
+            for (std::size_t i = 0; i < values.size(); ++i)
+                p.codecs[key].params[std::string(m.info.params[i].key)] = values[i];
+        }
+        EXPECT_EQ(same_as_builtin(p), want);
+        p.codecs["zstd"].enabled = !p.codecs["zstd"].enabled;
+        EXPECT_NE(same_as_builtin(p), want);
+    }
+    // An exported and edited profile keeps its name but not its settings.
+    Profile level = *find_builtin("Maximum");
+    level.codecs["zstd"].params["level"] = 18;
+    EXPECT_EQ(same_as_builtin(level), "");
+    Profile rule = *find_builtin("Balanced");
+    rule.format_rules.push_back({"*.txt", "exclude"});
+    EXPECT_EQ(same_as_builtin(rule), "");
+    Profile decoder = *find_builtin("Balanced");
+    decoder.resources.max_decode_memory_mib = 64;
+    EXPECT_EQ(same_as_builtin(decoder), "");
 }
 
 TEST(Profiles, StoreAloneTurnsCodecsFiltersAndStreamTransformsOff) {

@@ -13,7 +13,7 @@ within your time and memory limits. Every archive it writes is read back and
 checked before it is kept, and every file it extracts is checked against the
 digest stored for it.
 
-This manual covers Packer version 0.6.0 (MIT License).
+This manual covers Packer version 0.7.0 (MIT License).
 
 ## Contents
 
@@ -49,8 +49,8 @@ Published release binaries are currently unsigned (no Authenticode or
 notarization certificate is configured; see `docs/release.md` and
 `SECURITY.md`). Check the download against the published checksum before use,
 for example in PowerShell:
-`Get-FileHash packer-0.6.0-windows-x64.zip -Algorithm SHA256`
-(or `sha256sum packer-0.6.0-linux-x64.tar.gz` / `sha256sum -c SHA256SUMS.txt` on
+`Get-FileHash packer-0.7.0-windows-x64.zip -Algorithm SHA256`
+(or `sha256sum packer-0.7.0-linux-x64.tar.gz` / `sha256sum -c SHA256SUMS.txt` on
 Linux, `shasum -a 256 -c --ignore-missing SHA256SUMS.txt` on macOS), and compare
 it with the `.sha256` file or `SHA256SUMS.txt` published next to the release
 archive. macOS refuses to start a program that was downloaded with a browser and
@@ -153,7 +153,9 @@ the list... and File > Add folder to the list... add inputs to a new archive's
 list. File > Update archive... opens a dialog where you pick an existing
 archive and one or more folders or files, preview what will be added, changed,
 moved, or deleted, and then confirm to update the archive in place (verifying
-the new file before replacing the old one). File > Repair archive... writes a
+the new file before replacing the old one). New content is compressed with the
+archive's own profile; clear that box to use the profile of the Create panel.
+File > Repair archive... writes a
 whole copy of a damaged archive that was created with a recovery record,
 `<name>.repaired.pkra` beside it.
 
@@ -213,7 +215,9 @@ bytes exceed 3%, and joins small solid blocks from earlier updates. If a
 deleted or replaced file sat in a kept block within those limits, its bytes
 can still sit inside the kept block; write a fresh archive with `create` when
 deleted content must be gone for certain. A changed large file is stored whole
-again.
+again. New content is compressed with the built-in profile that the archive was
+made with; an archive that names none (from 0.6.0 or earlier, or made with
+changed settings) gets Balanced, unless `--profile` is given.
 
 ## 5. Profiles
 

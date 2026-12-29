@@ -77,6 +77,8 @@ add_library(packer_engine STATIC
   transforms/reencode.cpp
   transforms/bzip2_rebuild.cpp
   transforms/wav_flac.cpp
+  transforms/gif_rebuild.cpp
+  transforms/base64_split.cpp
   transforms/zstd_rebuild.cpp
   transforms/lz4_rebuild.cpp
   transforms/xz_rebuild.cpp

@@ -3752,7 +3752,13 @@ void update_window(Model& m, UiState& ui, Platform& platform) {
         m.clear_update_preview();
     if (ImGui::Checkbox(T("Keep deleted files in the archive (--keep-deleted)"), &ui.update_keep_deleted))
         m.clear_update_preview();
-    ImGui::TextDisabled("%s: %s", T("Profile for new blocks"), m.profile_name().c_str());
+    if (ImGui::Checkbox(T("Compress new content with the archive's own profile"), &ui.update_archive_profile))
+        m.clear_update_preview();
+    if (ui.update_archive_profile)
+        ImGui::TextDisabled("%s", T("Archives made with changed settings or before version 0.7.0 name no "
+                                    "profile and get Balanced."));
+    else
+        ImGui::TextDisabled("%s: %s", T("Profile for new blocks"), m.profile_name().c_str());
 
     const bool update_running = m.status(JobKind::update).kind == JobKind::update;
     const bool inputs_ready = !ui.update_archive.empty() && !ui.update_inputs.empty();
@@ -3760,7 +3766,7 @@ void update_window(Model& m, UiState& ui, Platform& platform) {
     if (ImGui::Button(T("Preview changes"))) {
         m.clear_update_preview();
         m.start_update(ui.update_archive, ui.update_inputs, true, ui.update_check_content,
-                       ui.update_keep_deleted);
+                       ui.update_keep_deleted, ui.update_archive_profile);
     }
     ImGui::EndDisabled();
     progress_panel(m, JobKind::update);
@@ -3769,7 +3775,7 @@ void update_window(Model& m, UiState& ui, Platform& platform) {
     const bool preview_matches =
         prev.has_value() && prev->archive == ui.update_archive && prev->inputs == ui.update_inputs &&
         prev->check_content == ui.update_check_content && prev->keep_deleted == ui.update_keep_deleted &&
-        !prev->profile_key.empty() && prev->profile_key == m.update_profile_key();
+        !prev->profile_key.empty() && prev->profile_key == m.update_profile_key(ui.update_archive_profile);
     if (preview_matches) {
         const auto& r = prev->report;
         ImGui::SeparatorText(T("Preview"));
@@ -3779,6 +3785,7 @@ void update_window(Model& m, UiState& ui, Platform& platform) {
                     static_cast<unsigned long long>(r.moved), T("Deleted"),
                     static_cast<unsigned long long>(r.deleted), T("Unchanged"),
                     static_cast<unsigned long long>(r.unchanged));
+        ImGui::TextDisabled("%s: %s", T("Profile for new blocks"), r.profile.c_str());
         if (r.kept_deleted > 0)
             ImGui::TextDisabled("%s: %llu", T("Kept deleted"),
                                 static_cast<unsigned long long>(r.kept_deleted));
@@ -3830,7 +3837,7 @@ void update_window(Model& m, UiState& ui, Platform& platform) {
         ImGui::BeginDisabled(update_running);
         if (ImGui::Button(T("Update archive"))) {
             if (m.start_update(ui.update_archive, ui.update_inputs, false, ui.update_check_content,
-                               ui.update_keep_deleted)) {
+                               ui.update_keep_deleted, ui.update_archive_profile)) {
                 ui.show_update = false;
                 ui.focus_jobs = true;
             }

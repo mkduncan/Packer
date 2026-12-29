@@ -142,7 +142,7 @@ jobs:
           $checks = @(
             @("scripts/check-docs-counts.py", "--source", ".", "--check"),
             @("scripts/check-docs-counts.py", "--self-test"),
-            @("scripts/check-release-gate.py", "--self-test"),
+            @("scripts/check-release-gate.py", "--self-test", "--check-readme", "README.md"),
             @("scripts/check-ci-jobs.py", "--self-test"),
             @("scripts/check-ci-tree-reuse.py", "--self-test"),
             @("scripts/thirdparty-cache.py", "--self-test"),
@@ -482,7 +482,9 @@ jobs:
       matrix:
         include:
           - { preset: win-debug, tier: full, verify: false, package: false }
-          - { preset: win-asan, tier: full, verify: false, package: false }
+          # Together win-asan-full: one job needed 60 minutes on a slow machine.
+          - { preset: win-asan, tier: without-roundtrip, verify: false, package: false }
+          - { preset: win-asan, tier: roundtrip, verify: false, package: false }
           - { preset: win-clangcl-ubsan, tier: full, verify: false, package: false }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -556,7 +558,7 @@ jobs:
             ccache -s
           }
       - name: Stress-verify BenchAblationJson determinism (200 runs)
-        if: matrix.preset == 'win-clangcl-ubsan' || matrix.preset == 'win-asan'
+        if: matrix.preset == 'win-clangcl-ubsan' || (matrix.preset == 'win-asan' && matrix.tier == 'roundtrip')
         shell: pwsh
         run: >
           & cmd /c "scripts\msvc-env.cmd ctest --preset ${{ matrix.preset }}-full

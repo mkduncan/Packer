@@ -296,13 +296,14 @@ jpeg_packjpg (reserved) `0x0085`, container_split `0x0086`, bcj2_x86 `0x0087`,
 png_unfilter `0x0088`, bzip2_rebuild `0x0089`, wav_flac `0x008A`, zstd_rebuild
 `0x008B`, lz4_rebuild `0x008C`, xz_rebuild `0x008D`, brotli_rebuild `0x008E`,
 snappy_rebuild `0x008F`, lzma_rebuild `0x0090`, image_filter `0x0091`,
-webp_rebuild `0x0092`, jxl_rebuild `0x0093`. Each method's bitstream and
+webp_rebuild `0x0092`, jxl_rebuild `0x0093`, wav_takx (reserved) `0x0094`,
+gif_rebuild `0x0095`, base64_split `0x0096`. Each method's bitstream and
 parameters are specified in `docs/format/methods.md` as the method is
 implemented. deflate64, zopfli, lzfse, kanzi, lzma, xor_delta..endian_swap,
 bcj2_x86, png_unfilter, bzip2_rebuild, wav_flac, zstd_rebuild, lz4_rebuild,
 xz_rebuild, brotli_rebuild, snappy_rebuild, lzma_rebuild, image_filter,
-jpeg_jxl, webp_rebuild, and jxl_rebuild were
-assigned or activated after the untagged 0.1.0 commit (`2e66478`) (D-0056 to D-0060, D-0085, D-0086, D-0087); new identifiers do not change the format version, and a
+jpeg_jxl, webp_rebuild, jxl_rebuild, gif_rebuild, and base64_split were
+assigned or activated after the untagged 0.1.0 commit (`2e66478`) (D-0056 to D-0060, D-0085, D-0086, D-0087, D-0100, D-0101); new identifiers do not change the format version, and a
 reader without a method names it when it meets a block or stream that uses
 it (Section 13).
 
@@ -377,6 +378,11 @@ varint  optional_features
 str     writer               (<= 256 bytes; diagnostics only)
 section*
 ```
+
+The reference writer puts its name and version into `writer` and, since 0.7.0,
+`; profile <name>` when the archive has the settings of a built-in profile. No
+reader needs it to read the archive. `packer update` takes the name as its
+default and accepts only the exact name of a built-in profile there.
 
 Each section is `varint tag` + `bytes payload` (payload at most 4 GiB), where
 `tag = (section_number << 1) | optional_bit`. Section numbers must be

@@ -5,6 +5,7 @@
 #include "core/hash.hpp"
 #include "core/unicode.hpp"
 #include "registry/registry.hpp"
+#include "transforms/transforms.hpp"
 
 #include <algorithm>
 #include <array>
@@ -529,6 +530,7 @@ std::optional<Match> detect_image(ByteSpan h, std::uint64_t size) {
                        "GIF signature with non-zero screen size", "LZW", "GIF blocks");
         if (le16(h, 6) == 0 || le16(h, 8) == 0)
             return damaged(m, "zero logical screen size");
+        m.transforms = {"gif-recompress"};
         return m;
     }
     if (has(h, 0, "BM") && h.size() >= 34) {
@@ -1692,6 +1694,9 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
         !(m && (m->damaged || m->encrypted))) {
         append_embedded_streams(h, c.category, c.recommended_transforms);
     }
+    if (c.text_content && !(m && (m->damaged || m->encrypted)) &&
+        transforms::has_base64_run(head.first(std::min(head.size(), kBase64HeadBytes))))
+        append_unique(c.recommended_transforms, "base64-decode");
     if (hint && m && m->confidence != Confidence::hint && hint->category != c.category &&
         !(textual(hint->category) && (textual(c.category) || c.text_content)) && c.format != "empty") {
         c.extension_mismatch = true;
@@ -1811,6 +1816,10 @@ std::string_view transform_method(std::string_view t) noexcept {
         return "webp-rebuild";
     if (t == "jxl-recompress")
         return "jxl-rebuild";
+    if (t == "gif-recompress")
+        return "gif-rebuild";
+    if (t == "base64-decode")
+        return "base64-split";
     if (t == "image-recompress")
         return "image-filter";
     if (t == "jpeg-recompress")

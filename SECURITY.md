@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| `0.6.x` | Yes |
-| `0.5.x`, `0.4.x`, `0.3.x`, `0.2.x` | No; update to `0.6.x`, which reads every archive they wrote |
+| `0.7.x` | Yes |
+| `0.6.x`, `0.5.x`, `0.4.x`, `0.3.x`, `0.2.x` | No; update to `0.7.x`, which reads every archive they wrote |
 
 ## Security Architecture
 
@@ -26,7 +26,7 @@ Before running a downloaded release archive, verify its SHA-256 digest against t
 
 ```powershell
 # Windows (PowerShell): compare output with packer-<version>-windows-x64.zip.sha256 or SHA256SUMS.txt
-Get-FileHash packer-0.6.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash packer-0.7.0-windows-x64.zip -Algorithm SHA256
 ```
 
 ```bash

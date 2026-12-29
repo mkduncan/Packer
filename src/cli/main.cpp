@@ -2,6 +2,8 @@
 #include "core/unicode.hpp"
 
 #include <cstdio>
+#include <cstdlib>
+#include <exception>
 #include <new>
 #include <string>
 #include <system_error>
@@ -33,6 +35,21 @@ int __cdecl crt_report_hook(int report_type, wchar_t* message, int* /*return_val
     TerminateProcess(GetCurrentProcess(), 3);
     return TRUE;
 }
+
+// The containers of the debug library allocate in noexcept functions, such as
+// the move constructor of a vector. Without memory that ends here.
+[[noreturn]] void __cdecl terminate_without_memory() noexcept {
+    try {
+        if (const std::exception_ptr e = std::current_exception())
+            std::rethrow_exception(e);
+    } catch (const std::bad_alloc&) {
+        (void)std::fwrite("error: out of memory\n", 1, 21, stderr);
+        TerminateProcess(GetCurrentProcess(), packer::cli::exit_resource);
+    } catch (...) {
+        std::abort();
+    }
+    std::abort();
+}
 } // namespace
 #endif
 
@@ -48,6 +65,7 @@ int wmain(int argc, wchar_t** argv) {
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
     _CrtSetReportHookW2(_CRT_RPTHOOK_INSTALL, &crt_report_hook);
+    std::set_terminate(&terminate_without_memory);
 #endif
     try {
         SetConsoleOutputCP(CP_UTF8);

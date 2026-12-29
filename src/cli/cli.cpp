@@ -1103,22 +1103,32 @@ int cmd_update(const Args& a) {
         return usage_error("update <archive> <input>...");
     const stdfs::path cfg = config_dir(a);
     std::vector<config::Issue> issues;
-    auto base = resolve_profile(a.value("profile").value_or("Balanced"), cfg, issues);
-    if (!base)
-        return fail_config(base.error());
-    if (auto s = inherit_rules(*base, cfg); !s)
-        return fail_config(s.error());
-    auto prof = apply_overrides(*base, a);
+    auto prof = [&]() -> Result<config::Profile> {
+        PACKER_TRY_ASSIGN(config::Profile base,
+                          resolve_profile(a.value("profile").value_or("Balanced"), cfg, issues));
+        PACKER_TRY_STATUS(inherit_rules(base, cfg));
+        return apply_overrides(base, a);
+    }();
     if (!prof)
         return fail_config(prof.error());
-    auto v = config::validate_profile(*prof);
-    issues.insert(issues.end(), v.begin(), v.end());
-    if (!issues.empty())
-        err(config::format_issues(issues));
-    if (config::has_errors(issues))
-        return exit_usage;
-
     engine::UpdateOptions o;
+    if (a.value("profile")) {
+        auto v = config::validate_profile(*prof);
+        issues.insert(issues.end(), v.begin(), v.end());
+        if (!issues.empty())
+            err(config::format_issues(issues));
+        if (config::has_errors(issues))
+            return exit_usage;
+    } else {
+        // Only the archive says which profile the options must fit.
+        o.archive_profile = [&a](const std::string& builtin) -> Result<config::Profile> {
+            PACKER_TRY_ASSIGN(config::Profile own, apply_overrides(*config::find_builtin(builtin), a));
+            const auto v = config::validate_profile(own);
+            if (!v.empty() && !config::has_errors(v)) // update_archive reports errors
+                err(config::format_issues(v));
+            return own;
+        };
+    }
     o.archive = to_path(a.positional[0]);
     for (std::size_t i = 1; i < a.positional.size(); ++i)
         o.inputs.push_back(to_path(a.positional[i]));
@@ -1188,14 +1198,15 @@ int cmd_update(const Args& a) {
     if (a.has("json")) {
         out(report(a, engine::update_report_json(rep)));
     } else {
+        const std::string profile = rep.profile + (rep.profile_from_archive ? ", the archive's" : "");
         leftovers_text(rep.leftovers);
         for (const auto& i : rep.issues)
             err(std::format("warning: {}: {}{}\n", i.path, i.message, i.skipped ? " (skipped)" : ""));
         if (rep.dry_run) {
             out(std::format("dry run for {} (profile: {})\n"
                             "  new: {}, changed: {}, moved: {}, deleted: {}, unchanged: {}",
-                            path_text(rep.archive), rep.profile, rep.added, rep.changed, rep.moved,
-                            rep.deleted, rep.unchanged));
+                            path_text(rep.archive), profile, rep.added, rep.changed, rep.moved, rep.deleted,
+                            rep.unchanged));
             if (rep.kept_deleted)
                 out(std::format(", kept deleted: {}", rep.kept_deleted));
             if (rep.untouched_files)
@@ -1220,8 +1231,8 @@ int cmd_update(const Args& a) {
                 methods += (methods.empty() ? "" : ", ") + m;
             out(std::format("updated {} (profile: {})\n"
                             "  new: {}, changed: {}, moved: {}, deleted: {}, unchanged: {}",
-                            path_text(rep.archive), rep.profile, rep.added, rep.changed, rep.moved,
-                            rep.deleted, rep.unchanged));
+                            path_text(rep.archive), profile, rep.added, rep.changed, rep.moved, rep.deleted,
+                            rep.unchanged));
             if (rep.kept_deleted)
                 out(std::format(", kept deleted: {}", rep.kept_deleted));
             if (rep.untouched_files)
@@ -1851,7 +1862,7 @@ int cmd_rules(const Args& a) {
         std::optional<analysis::Classification> c;
         if (found && stdfs::is_regular_file(st)) {
             std::ifstream f(fp, std::ios::binary);
-            Bytes head(64u << 10);
+            Bytes head(analysis::kBase64HeadBytes);
             f.read(reinterpret_cast<char*>(head.data()), static_cast<std::streamsize>(head.size()));
             head.resize(static_cast<std::size_t>(f.gcount()));
             c = analysis::classify(head, stdfs::file_size(fp, ec), path);

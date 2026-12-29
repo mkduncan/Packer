@@ -82,7 +82,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/check-release-gate.py --self-test
+          python3 scripts/check-release-gate.py --self-test --check-readme README.md
           python3 scripts/smoke-package.py --self-test
           python3 scripts/check-ci-jobs.py --self-test
       - name: Verify version, changelog, push CI, fuzz run, coverage, and timing on exact commit

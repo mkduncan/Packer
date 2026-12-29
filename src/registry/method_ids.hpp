@@ -73,6 +73,9 @@ inline constexpr std::uint16_t lzma_rebuild = 0x0090; // liblzma exact .lz / .lz
 inline constexpr std::uint16_t image_filter = 0x0091; // BMP/TGA/PNM/hinted raster spatial decorrelation
 inline constexpr std::uint16_t webp_rebuild = 0x0092; // libwebp exact lossless VP8L stream reconstruction
 inline constexpr std::uint16_t jxl_rebuild = 0x0093;  // libjxl exact lossless JPEG XL stream reconstruction
+inline constexpr std::uint16_t wav_takx_reserved = 0x0094; // not in a release (D-0099)
+inline constexpr std::uint16_t gif_rebuild = 0x0095;       // GIF image data as pixels
+inline constexpr std::uint16_t base64_split = 0x0096;      // Base64 runs in a text, decoded
 
 inline constexpr std::uint16_t experimental_first = 0x4000;
 inline constexpr std::uint16_t private_first = 0x8000;

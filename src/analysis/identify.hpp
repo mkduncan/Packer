@@ -4,8 +4,9 @@
 // validators where the format allows it, text is recognized by its byte
 // statistics, and the filename extension is used only as a hint when the
 // content is inconclusive (a disagreement is recorded). The classifier reads
-// at most kHeadBytes from the start of the file and does work linear in
-// that amount, so both bytes read and time are bounded per file.
+// at most kHeadBytes from the start of the file (in a text it looks for Base64
+// up to kBase64HeadBytes) and does work linear in that amount, so both bytes
+// read and time are bounded per file.
 //
 // Identification is advisory: it orders and filters compression candidates
 // and groups similar content into blocks. Every representation chosen from it
@@ -24,6 +25,8 @@ namespace packer::analysis {
 
 // Bytes from the start of a file that classify() may inspect.
 inline constexpr std::size_t kHeadBytes = std::size_t{64} * 1024;
+// Base64 is looked for in so much of a text.
+inline constexpr std::size_t kBase64HeadBytes = std::size_t{1} << 20;
 
 enum class Category : std::uint8_t {
     text,        // plain text in any common encoding
@@ -81,8 +84,9 @@ struct Classification {
     bool bulk = false;               // inflated to many times its document's size (set by Decomposer)
 };
 
-// Classifies a file from its first bytes (at most kHeadBytes are used), its
-// total size, and its name (used only for extension hints).
+// Classifies a file from its first bytes (at most kHeadBytes are used, and in a
+// text at most kBase64HeadBytes to find Base64), its total size, and its name
+// (used only for extension hints).
 Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view name);
 
 // Order-0 Shannon entropy in bits per byte (0 for empty input).

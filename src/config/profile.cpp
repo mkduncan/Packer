@@ -870,6 +870,44 @@ std::optional<Profile> find_builtin(std::string_view name) {
     return std::nullopt;
 }
 
+namespace {
+// `p` with the switch and all parameters of every method. A profile may leave out what has its default value.
+Profile spelled_out(const Profile& p) {
+    Profile q = p;
+    for (const MethodEntry& m : Registry::instance().methods()) {
+        const std::string key(m.info.key);
+        const bool enabled = method_enabled(p, key);
+        if (m.info.kind == MethodKind::transform) {
+            q.transforms[key] = enabled;
+            continue;
+        }
+        auto& settings = q.codecs[key];
+        settings.enabled = enabled;
+        const auto values = effective_params(p, key);
+        for (std::size_t i = 0; i < values.size(); ++i)
+            settings.params[std::string(m.info.params[i].key)] = values[i];
+    }
+    return q;
+}
+} // namespace
+
+std::string same_as_builtin(const Profile& p) {
+    const Profile all = spelled_out(p);
+    for (const Profile& b : builtin_profiles()) {
+        Profile q = all;
+        q.name = b.name;
+        q.description = b.description;
+        q.resources.max_threads = b.resources.max_threads;
+        q.resources.max_memory_mib = b.resources.max_memory_mib;
+        q.resources.max_temp_storage_mib = b.resources.max_temp_storage_mib;
+        q.resources.max_task_memory_mib = b.resources.max_task_memory_mib;
+        q.verification = b.verification;
+        if (diff_profiles(q, spelled_out(b)).empty())
+            return b.name;
+    }
+    return {};
+}
+
 std::vector<std::int64_t> effective_params(const Profile& p, std::string_view key) {
     const MethodEntry* e = Registry::instance().find(key);
     if (!e)

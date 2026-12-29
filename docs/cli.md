@@ -185,9 +185,9 @@ verified in full before renaming, and then moved onto `<archive>` (there is no
 
 | Option | Meaning |
 |---|---|
-| `--profile <name\|file>` | profile for newly encoded blocks (default `Balanced`) |
+| `--profile <name\|file>` | profile for newly encoded blocks (default: the archive's own, see below) |
 | `--codec <key> [--level <n>]` | use one codec for newly encoded blocks (`store` for none) |
-| `--set <key>=<value>` | override a profile key for newly encoded blocks (repeatable) |
+| `--set <key>=<value>` | override a key of that profile for newly encoded blocks (repeatable) |
 | `--threads <n>` | worker threads (default: profile, then all logical processors) |
 | `--exclude <glob>` | skip matching input names (repeatable) |
 | `--check-content` | compare BLAKE3-256 digests instead of file size and modification time |
@@ -206,6 +206,32 @@ new and missing files of the same size and reuse their old blocks. When more
 than half of the archive's bytes would be encoded, `update` rebuilds the whole
 archive fresh. A changed large file is stored whole again rather than diffed
 inside an old block.
+
+**The archive's profile.** Since 0.7.0 an archive names the built-in profile
+that it was made with, and `update` compresses new content with it. The report
+says `profile: Maximum, the archive's`, and `--json` has
+`profile_from_archive`. An archive names no profile when 0.6.0 or an earlier
+version wrote it, or when its settings are not those of a built-in profile
+(`--set`, `--codec`, a changed profile from a file). `update` then uses
+`Balanced`, says so in a note, and leaves the archive without a name.
+`--profile` overrides all of this, and the archive names that profile from then
+on. An update with `--set` or `--codec` takes the name away. Threads, memory
+limits and verification settings do not count as changes.
+
+**Files that cannot be read.** A file that is in the archive under the same
+name keeps its archived version. A file that was renamed since the last update
+and cannot be read now is not recognized, so `update` drops nothing that it
+may be: every archived file that is gone from the folder, has the same size,
+and was not found elsewhere stays in the archive under its old name. When a
+folder that is new, or had files in it at the last update, cannot be listed,
+every archived file that is gone stays. A warning names what could not be read
+and what was kept, and the exit code is 1; `--dry-run` reports the same. When
+something else has taken the old place, or the file can no longer be read
+after planning, `update` stops with exit code 3 and leaves the archive as it
+was. Not recognized is a file that was renamed, changed in size, and is
+unreadable, all since the last update, and one that was moved into a folder
+that was empty then and cannot be listed now: its archived version is deleted
+unless `--keep-deleted` is given.
 
 **Deleted files and kept blocks.** When a file is deleted or changed and its
 solid block stays within the per-block (25%) and whole-archive (3%) dead-byte
@@ -347,6 +373,14 @@ ever does. `repair --dry-run` shows what is damaged. An archive with more than
 both conditions hold for each part. Not repaired: bytes inserted or removed in
 the middle of the file. For that, and for an archive without a record, there is
 `salvage`, which restores the files that are intact.
+
+What a record costs: with `--recovery 3%`, creating an archive of 1 GiB that
+does not compress took 21% to 25% more processor time in ten runs of 0.6.0,
+each on another machine of GitHub (run `52416316437`). The share is smaller
+for data that compresses, because compression then takes longer and the archive
+is smaller. The time that passed was between 8% longer and 12% shorter: there
+the disk decides. The archive grew by 3.6%, which is the parity and the
+checksums of the sectors.
 
 | Option of `repair` | Meaning |
 |---|---|

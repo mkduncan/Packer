@@ -306,6 +306,10 @@ std::vector<Bytes> computed_parts(std::string_view transform) {
         const Bytes p = selftest_plaintext();
         return {p, Bytes(p.begin(), p.begin() + 1000)};
     }
+    if (transform == "base64-split") {
+        const Bytes p = selftest_plaintext();
+        return {Bytes(p.begin(), p.begin() + 1600), Bytes(p.begin() + 1600, p.begin() + 3136)};
+    }
     if (transform == "webp-rebuild")
         return {webp_rebuild_kat_pixels()};
     if (transform == "jxl-rebuild")
@@ -419,6 +423,9 @@ void transform_checks(Runner& r, std::stop_token stop) {
         samples.push_back(std::move(*jpg));
     if (auto jj = transform_known_answer_input("jpeg-jxl"))
         samples.push_back(std::move(*jj));
+    for (const char* key : {"gif-rebuild", "base64-split"})
+        if (auto s = transform_known_answer_input(key))
+            samples.push_back(std::move(*s));
     if (auto wp = webp_rebuild_kat_input())
         samples.push_back(std::move(*wp));
     if (auto jx = jxl_rebuild_kat_input())
@@ -1096,6 +1103,9 @@ Result<std::string> generate_transform_known_answers(ByteSpan jpeg) {
     PACKER_TRY_ASSIGN(const Bytes lm, lzma_rebuild_kat_input());
     PACKER_TRY_ASSIGN(const Bytes wp, webp_rebuild_kat_input());
     PACKER_TRY_ASSIGN(const Bytes jx, jxl_rebuild_kat_input());
+    // Written once by the encoders of the unit tests, which are not Packer's.
+    PACKER_TRY_ASSIGN(const Bytes gif, transform_known_answer_input("gif-rebuild"));
+    PACKER_TRY_ASSIGN(const Bytes b64, transform_known_answer_input("base64-split"));
     struct Input {
         std::string_view key;
         Bytes original, hint;
@@ -1116,7 +1126,9 @@ Result<std::string> generate_transform_known_answers(ByteSpan jpeg) {
                             {"lzma-rebuild", lm, {}},
                             {"image-filter", image_filter_v2_kat_input(), {}},
                             {"webp-rebuild", wp, {}},
-                            {"jxl-rebuild", jx, {}}};
+                            {"jxl-rebuild", jx, {}},
+                            {"gif-rebuild", gif, {}},
+                            {"base64-split", b64, {}}};
     for (const auto& [key, original, hint] : inputs) {
         const MethodEntry* e = reg.find(key);
         if (!e || !e->transform)

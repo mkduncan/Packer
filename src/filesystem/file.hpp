@@ -179,13 +179,15 @@ std::vector<Leftover> remove_leftover_temporaries(const std::filesystem::path& d
 // disk, or a denied permission would. Nothing in the CLI or the GUI installs
 // one; without a hook every operation runs normally.
 namespace testing {
-enum class IoOp : std::uint8_t { open, read, create, write };
+enum class IoOp : std::uint8_t { open, read, create, write, list };
 // Returns the error code (Windows: a system error; POSIX: an errno value) to
 // fail the operation with, or 0 to run it. `offset` and `size` are 0 for
-// open and create.
+// open, create, and list.
 using FaultHook =
     std::function<int(IoOp op, const std::filesystem::path& file, std::uint64_t offset, std::size_t size)>;
 void set_fault_hook(FaultHook hook); // an empty hook removes it
+// The error code that the hook chooses for this operation (0: none).
+int injected(IoOp op, const std::filesystem::path& file, std::uint64_t offset = 0, std::size_t size = 0);
 } // namespace testing
 
 Status read_whole_file(const std::filesystem::path& path, Bytes& out, std::uint64_t max_size);

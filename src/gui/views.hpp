@@ -51,6 +51,7 @@ struct UiState {
     bool show_update = false;
     bool update_check_content = false;
     bool update_keep_deleted = false;
+    bool update_archive_profile = true;
     bool show_log = true;
     bool confirm_overwrite_archive = false;
     bool confirm_overwrite_extract = false;

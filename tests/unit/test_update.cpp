@@ -10,6 +10,7 @@
 #include "archive/reader.hpp"
 #include "archive/recovery.hpp"
 #include "archive/writer.hpp"
+#include "cli/cli.hpp"
 #include "config/profile.hpp"
 #include "core/hash.hpp"
 #include "core/unicode.hpp"
@@ -213,13 +214,12 @@ void verify_and_extract_matches(const stdfs::path& archive_path, const stdfs::pa
 }
 
 Result<CreateReport> make_initial_archive(const stdfs::path& archive_path, std::vector<stdfs::path> inputs,
-                                          std::string_view profile_name = "Quick",
-                                          std::string_view password = {}, unsigned recovery_pct = 0,
-                                          bool deterministic = false) {
+                                          const config::Profile& profile, std::string_view password = {},
+                                          unsigned recovery_pct = 0, bool deterministic = false) {
     CreateOptions co;
     co.inputs = std::move(inputs);
     co.output = archive_path;
-    co.profile = *config::find_builtin(profile_name);
+    co.profile = profile;
     co.overwrite = true;
     co.deterministic = deterministic;
     co.threads = 2;
@@ -228,6 +228,14 @@ Result<CreateReport> make_initial_archive(const stdfs::path& archive_path, std::
         co.encryption = archive::EncryptOptions{password, 1, 8192};
     Progress pr;
     return create_archive(co, pr);
+}
+
+Result<CreateReport> make_initial_archive(const stdfs::path& archive_path, std::vector<stdfs::path> inputs,
+                                          std::string_view profile_name = "Quick",
+                                          std::string_view password = {}, unsigned recovery_pct = 0,
+                                          bool deterministic = false) {
+    return make_initial_archive(archive_path, std::move(inputs), *config::find_builtin(profile_name),
+                                password, recovery_pct, deterministic);
 }
 
 } // namespace
@@ -481,6 +489,206 @@ TEST(Update, UnreadableFileKeepsOldVersionWithWarningOrAborts) {
     ASSERT_TRUE(extract_archive(eo, ep));
     const Bytes got = read_bytes(t / "out" / "folder" / "secret.txt");
     EXPECT_EQ(std::string(got.begin(), got.end()), "original secret content");
+}
+
+namespace {
+
+// Updates `arc` from `src` while every item called `name` refuses to be opened or listed, from the open
+// number `first` on.
+Result<UpdateReport> update_while_denied(const stdfs::path& arc, const stdfs::path& src,
+                                         std::string_view name, bool dry_run = false,
+                                         UnreadablePolicy unreadable = UnreadablePolicy::skip,
+                                         int first = 1) {
+    int opened = 0;
+    const ScopedFaultHook hook([&](fs::testing::IoOp op, const stdfs::path& p, std::uint64_t, std::size_t) {
+        const bool denied =
+            p.filename() == stdfs::path(name) &&
+            (op == fs::testing::IoOp::list || (op == fs::testing::IoOp::open && ++opened >= first));
+#if defined(_WIN32)
+        return denied ? static_cast<int>(ERROR_ACCESS_DENIED) : 0;
+#else
+        return denied ? EACCES : 0;
+#endif
+    });
+    UpdateOptions uo;
+    uo.archive = arc;
+    uo.inputs = {src};
+    uo.profile = *config::find_builtin("Quick");
+    uo.threads = 2;
+    uo.dry_run = dry_run;
+    uo.unreadable = unreadable;
+    Progress pr;
+    return update_archive(uo, pr);
+}
+
+// The archived files below the folder `root`, by their path in it.
+std::map<std::string, std::string> archived_texts(const stdfs::path& arc, const stdfs::path& root,
+                                                  const stdfs::path& out) {
+    stdfs::remove_all(out);
+    ExtractOptions eo;
+    eo.archive = arc;
+    eo.destination = out;
+    Progress ep;
+    const auto x = extract_archive(eo, ep);
+    EXPECT_TRUE(x) << (x ? "" : x.error().message);
+    std::map<std::string, std::string> texts;
+    const stdfs::path top = out / root.filename();
+    for (const auto& e : stdfs::recursive_directory_iterator(top)) {
+        if (!e.is_regular_file())
+            continue;
+        const Bytes b = read_bytes(e.path());
+        texts[e.path().lexically_relative(top).generic_string()] = std::string(b.begin(), b.end());
+    }
+    return texts;
+}
+
+bool any_issue_names(const UpdateReport& r, std::string_view text) {
+    return std::ranges::any_of(r.issues, [&](const auto& i) { return i.message.contains(text); });
+}
+
+} // namespace
+
+TEST(Update, RenamedFileThatCannotBeReadKeepsItsOldEntry) {
+    using Texts = std::map<std::string, std::string>;
+    struct Case {
+        const char* what;
+        std::function<void(const stdfs::path&)> rename;
+        const char* denied;
+        const char* kept;
+        Texts during; // archived while it cannot be read
+        Texts after;  // and once it can
+    };
+    const std::string text = "the only copy of this text";
+    const std::array cases{
+        Case{"to a new name", [](const stdfs::path& s) { stdfs::rename(s / "a" / "old.txt", s / "new.txt"); },
+             "new.txt", "folder/a/old.txt", Texts{{"a/old.txt", text}, {"other.txt", "other"}},
+             Texts{{"new.txt", text}, {"other.txt", "other"}}},
+        Case{"over an existing name",
+             [](const stdfs::path& s) { stdfs::rename(s / "a" / "old.txt", s / "other.txt"); }, "other.txt",
+             "folder/a/old.txt", Texts{{"a/old.txt", text}, {"other.txt", "other"}},
+             Texts{{"other.txt", text}}},
+        Case{"with its folder, which cannot be listed",
+             [](const stdfs::path& s) { stdfs::rename(s / "a", s / "b"); }, "b", "folder/a/old.txt",
+             Texts{{"a/old.txt", text}, {"other.txt", "other"}},
+             Texts{{"b/old.txt", text}, {"other.txt", "other"}}},
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.what);
+        TempDir t("update-renamed-unreadable");
+        const stdfs::path src = t / "folder";
+        const stdfs::path arc = t / "backup.pkra";
+        write_text(src / "a" / "old.txt", text);
+        write_text(src / "other.txt", "other");
+        ASSERT_TRUE(make_initial_archive(arc, {src}));
+        const Bytes before = read_bytes(arc);
+        c.rename(src);
+
+        const auto dry = update_while_denied(arc, src, c.denied, true);
+        ASSERT_TRUE(dry) << dry.error().message;
+        EXPECT_EQ(dry->kept_deleted, 1u);
+        EXPECT_EQ(dry->deleted, 0u);
+        EXPECT_TRUE(any_issue_names(*dry, c.kept));
+        EXPECT_FALSE(update_while_denied(arc, src, c.denied, true, UnreadablePolicy::abort));
+        EXPECT_FALSE(update_while_denied(arc, src, c.denied, false, UnreadablePolicy::abort));
+        EXPECT_EQ(read_bytes(arc), before);
+
+        const auto ur = update_while_denied(arc, src, c.denied);
+        ASSERT_TRUE(ur) << ur.error().message;
+        EXPECT_EQ(ur->kept_deleted, 1u);
+        EXPECT_EQ(ur->deleted, 0u);
+        EXPECT_TRUE(any_issue_names(*ur, c.kept));
+        EXPECT_EQ(archived_texts(arc, src, t / "out"), c.during);
+
+        const auto again = update_while_denied(arc, src, "nothing");
+        ASSERT_TRUE(again) << again.error().message;
+        EXPECT_TRUE(again->issues.empty());
+        EXPECT_EQ(archived_texts(arc, src, t / "out"), c.after);
+    }
+}
+
+TEST(Update, OnlyWhatNoOtherFileClaimsIsKeptForAnUnreadableFile) {
+    TempDir t("update-unreadable-claims");
+    const stdfs::path src = t / "folder";
+    const stdfs::path arc = t / "backup.pkra";
+    write_text(src / "one.txt", "text number 1");
+    write_text(src / "two.txt", "text number 2");
+    write_text(src / "three.txt", "a longer text number 3");
+    ASSERT_TRUE(make_initial_archive(arc, {src}));
+
+    // "moved-1.txt" comes first in the folder and cannot be read; "moved-2.txt" then claims "two.txt".
+    stdfs::rename(src / "one.txt", src / "moved-1.txt");
+    stdfs::rename(src / "two.txt", src / "moved-2.txt");
+    stdfs::remove(src / "three.txt");
+    const auto ur = update_while_denied(arc, src, "moved-1.txt");
+    ASSERT_TRUE(ur) << ur.error().message;
+    EXPECT_EQ(ur->moved, 1u);
+    EXPECT_EQ(ur->deleted, 1u);
+    EXPECT_EQ(ur->kept_deleted, 1u);
+    EXPECT_EQ(
+        archived_texts(arc, src, t / "out"),
+        (std::map<std::string, std::string>{{"moved-2.txt", "text number 2"}, {"one.txt", "text number 1"}}));
+}
+
+TEST(Update, RefusesWhenTheOldPlaceOfAnUnreadableFileIsTaken) {
+    for (const bool parent_taken : {false, true}) {
+        SCOPED_TRACE(parent_taken);
+        TempDir t("update-unreadable-taken");
+        const stdfs::path src = t / "folder";
+        const stdfs::path arc = t / "backup.pkra";
+        write_text(src / "a" / "old.txt", "the only copy of this text");
+        ASSERT_TRUE(make_initial_archive(arc, {src}));
+        const Bytes before = read_bytes(arc);
+        stdfs::rename(src / "a" / "old.txt", src / "new.txt");
+        if (parent_taken) {
+            stdfs::remove(src / "a");
+            write_text(src / "a", "a file now");
+        } else {
+            stdfs::create_directory(src / "a" / "old.txt");
+        }
+        const auto refused = update_while_denied(arc, src, "new.txt");
+        ASSERT_FALSE(refused);
+        EXPECT_TRUE(refused.error().message.contains("folder/a/old.txt")) << refused.error().message;
+        EXPECT_EQ(read_bytes(arc), before);
+        const auto ur = update_while_denied(arc, src, "nothing");
+        ASSERT_TRUE(ur) << ur.error().message;
+        EXPECT_EQ(archived_texts(arc, src, t / "out").at("new.txt"), "the only copy of this text");
+    }
+}
+
+TEST(Update, RefusesWhenAFileCannotBeReadAnyMoreAfterPlanning) {
+    TempDir t("update-unreadable-later");
+    const stdfs::path src = t / "folder";
+    const stdfs::path arc = t / "backup.pkra";
+    write_text(src / "gone.txt", "text number 1");
+    write_text(src / "stays.txt", "stays");
+    ASSERT_TRUE(make_initial_archive(arc, {src}));
+    const Bytes before = read_bytes(arc);
+    stdfs::remove(src / "gone.txt");
+    write_text(src / "new.txt", "text number 2"); // of the same size, so it is read while planning
+    const auto refused = update_while_denied(arc, src, "new.txt", false, UnreadablePolicy::skip, 2);
+    ASSERT_FALSE(refused);
+    EXPECT_TRUE(refused.error().message.contains("folder/gone.txt")) << refused.error().message;
+    EXPECT_EQ(read_bytes(arc), before);
+    const auto ur = update_while_denied(arc, src, "nothing");
+    ASSERT_TRUE(ur) << ur.error().message;
+    EXPECT_EQ(archived_texts(arc, src, t / "out"),
+              (std::map<std::string, std::string>{{"new.txt", "text number 2"}, {"stays.txt", "stays"}}));
+}
+
+TEST(Update, UnlistableFolderThatWasEmptyDoesNotKeepDeletedFiles) {
+    TempDir t("update-unlistable-empty");
+    const stdfs::path src = t / "folder";
+    const stdfs::path arc = t / "backup.pkra";
+    write_text(src / "gone.txt", "deleted on purpose");
+    write_text(src / "stays.txt", "stays");
+    stdfs::create_directory(src / "System Volume Information");
+    ASSERT_TRUE(make_initial_archive(arc, {src}));
+    stdfs::remove(src / "gone.txt");
+    const auto ur = update_while_denied(arc, src, "System Volume Information");
+    ASSERT_TRUE(ur) << ur.error().message;
+    EXPECT_EQ(ur->deleted, 1u);
+    EXPECT_EQ(ur->kept_deleted, 0u);
+    EXPECT_FALSE(ur->issues.empty());
 }
 
 TEST(Update, RefusesMissingEmptyDeterministicAndDamagedArchives) {
@@ -964,8 +1172,14 @@ TEST(Update, JsonReportAndNoNamesRedactionWork) {
     EXPECT_EQ(redacted->find("new_secret.txt"), std::string::npos);
 }
 
-TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
-    TempDir t("update-chains");
+namespace {
+
+/// Ten updates of a folder with random changes; every state is extracted and compared. With `many_blocks` the
+/// folder has 40 larger files and one or two changes per update, so that updates keep blocks; else they are
+/// mostly made anew. Returns how many of the updates copied a block.
+unsigned run_random_chains(const TempDir& t, bool many_blocks) {
+    unsigned keeping = 0;
+    const std::size_t scale = many_blocks ? 12 : 1;
     for (std::uint32_t chain = 0; chain < 10; ++chain) {
         const std::uint32_t seed = 20260600u + chain;
         SCOPED_TRACE("chain=" + std::to_string(chain) + " seed=" + std::to_string(seed));
@@ -977,7 +1191,7 @@ TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
         std::vector<std::string> live_files;
         int next_id = 0;
         auto make_file = [&](const std::string& rel) {
-            const std::size_t sz = 500 + (g() % 4000);
+            const std::size_t sz = scale * (500 + (g() % 4000));
             write_bytes(src / rel, (g() % 2 == 0) ? compressible_bytes(sz, g) : random_bytes(sz, g));
 #if defined(_WIN32)
             if (g() % 4 == 0)
@@ -987,17 +1201,25 @@ TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
 #endif
             live_files.push_back(rel);
         };
-        for (int i = 0; i < 12; ++i)
+        for (int i = 0; i < (many_blocks ? 40 : 12); ++i)
             make_file("init_" + std::to_string(next_id++) + ".dat");
 
         const bool encrypted = (chain == 6 || chain == 7);
         const bool with_recovery = (chain == 8 || chain == 9);
         const std::string pw = encrypted ? "chain-pw-" + std::to_string(chain) : "";
-        ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick", pw, with_recovery ? 5u : 0u));
+        config::Profile profile = *config::find_builtin("Quick");
+        if (many_blocks && chain % 2 == 0)
+            profile.solid.block_mib = 1;
+        else if (many_blocks)
+            profile.solid.enabled = false;
+        const auto created = make_initial_archive(arc, {src}, profile, pw, with_recovery ? 5u : 0u);
+        EXPECT_TRUE(created) << created.error().message;
+        if (!created)
+            return keeping;
 
         for (int step = 0; step < 10; ++step) {
             SCOPED_TRACE("step=" + std::to_string(step));
-            for (int op = 0; op < 10; ++op) {
+            for (int op = 0; op < (many_blocks ? 1 + static_cast<int>(chain / 2 % 2) : 10); ++op) {
                 const auto kind = static_cast<unsigned>(g() % 5);
                 if (kind == 0 || live_files.size() <= 3) {
                     // Add a new file (possibly inside a nested subdir).
@@ -1014,7 +1236,7 @@ TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
                     const std::size_t idx = g() % live_files.size();
                     const stdfs::path p = src / live_files[idx];
                     if (stdfs::is_regular_file(p)) {
-                        const std::size_t sz = 400 + (g() % 5000);
+                        const std::size_t sz = scale * (400 + (g() % 5000));
                         write_bytes(p, (g() % 2 == 0) ? compressible_bytes(sz, g) : random_bytes(sz, g));
                     }
                 } else if (kind == 2) {
@@ -1047,21 +1269,37 @@ TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
             UpdateOptions uo;
             uo.archive = arc;
             uo.inputs = {src};
-            uo.profile = *config::find_builtin("Quick");
+            uo.profile = profile;
             uo.check_content = (step % 3 == 0);
             uo.threads = 2;
             if (encrypted)
                 uo.password = [&pw] { return archive::SecretBytes::copy(pw); };
             Progress pr;
             const auto ur = update_archive(uo, pr);
-            ASSERT_TRUE(ur) << ur.error().message;
+            EXPECT_TRUE(ur) << ur.error().message;
+            if (!ur)
+                return keeping;
             EXPECT_TRUE(ur->post_write_verified);
+            keeping += ur->blocks_copied > 0;
             if (with_recovery) {
                 EXPECT_GT(ur->recovery_bytes, 0u);
             }
             verify_and_extract_matches(arc, src, t / "extract_check", pw, true);
         }
     }
+    return keeping;
+}
+
+} // namespace
+
+TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
+    TempDir t("update-chains");
+    run_random_chains(t, false);
+}
+
+TEST(Update, TenChainsThatKeepBlocksExtractExactly) {
+    TempDir t("update-chains-many-blocks");
+    EXPECT_GE(run_random_chains(t, true), 70u) << "of 100 updates copied a block";
 }
 
 TEST(Update, BlockDependenciesArePreservedAndPropagateWhenDropped) {
@@ -1809,4 +2047,116 @@ TEST(Update, MaterializedArchivedHardlinkPreservesTargetAltStreams) {
     }
     EXPECT_TRUE(saw_untouched);
     EXPECT_TRUE(saw_kept);
+}
+
+TEST(Update, OnlyTheNameOfABuiltinProfileCountsInTheWriterText) {
+    EXPECT_EQ(profile_in_writer(writer_text("Maximum")), "Maximum");
+    EXPECT_EQ(profile_in_writer(writer_text("Archive Preservation")), "Archive Preservation");
+    EXPECT_EQ(profile_in_writer(writer_text("")), "");
+    EXPECT_EQ(profile_in_writer("Packer 0.6.0"), "");
+    EXPECT_EQ(profile_in_writer("Another program; profile Quick"), "Quick");
+    for (const char* text : {"", "; profile ", "Packer; profile maximum", "Packer; profile Maximum ",
+                             "Packer; profile Maximum; more", "Packer; profile ../Maximum", "Maximum"})
+        EXPECT_EQ(profile_in_writer(text), "") << text;
+}
+
+TEST(Update, TheArchivesProfileIsUsedAndKept) {
+    for (const std::string_view password : {std::string_view{}, std::string_view{"pw"}}) {
+        TempDir t("update-profile");
+        const stdfs::path src = t / "folder";
+        std::mt19937 g(909);
+        write_bytes(src / "a.txt", compressible_bytes(64'000, g));
+        write_bytes(src / "b.txt", compressible_bytes(64'000, g));
+        const stdfs::path arc = t / "backup.pkra";
+        ASSERT_TRUE(make_initial_archive(arc, {src}, "Maximum", password));
+        const auto written = [&] {
+            const auto rd =
+                archive::ArchiveReader::open(arc, {}, [&] { return archive::SecretBytes::copy(password); });
+            return rd ? rd->index().writer : rd.error().message;
+        };
+        EXPECT_EQ(written(), writer_text("Maximum"));
+
+        std::vector<std::string> asked;
+        UpdateOptions uo;
+        uo.archive = arc;
+        uo.inputs = {src};
+        uo.threads = 2;
+        uo.password = [&] { return archive::SecretBytes::copy(password); };
+        uo.archive_profile = [&](const std::string& name) -> Result<config::Profile> {
+            asked.push_back(name);
+            return *config::find_builtin(name);
+        };
+        Progress pr;
+        write_bytes(src / "c.txt", compressible_bytes(30'000, g));
+        const auto kept = update_archive(uo, pr);
+        ASSERT_TRUE(kept) << kept.error().message;
+        EXPECT_EQ(kept->profile, "Maximum");
+        EXPECT_TRUE(kept->profile_from_archive);
+        EXPECT_EQ(written(), writer_text("Maximum"));
+
+        // One update with changed settings, and the archive has no profile any more; the next one says so.
+        uo.archive_profile = [&](const std::string& name) -> Result<config::Profile> {
+            asked.push_back(name);
+            config::Profile p = *config::find_builtin(name);
+            p.solid.block_mib = 1;
+            return p;
+        };
+        write_bytes(src / "d.txt", compressible_bytes(30'000, g));
+        const auto changed = update_archive(uo, pr);
+        ASSERT_TRUE(changed) << changed.error().message;
+        EXPECT_TRUE(changed->profile_from_archive);
+        EXPECT_EQ(written(), writer_text(""));
+
+        uo.archive_profile = [&](const std::string& name) -> Result<config::Profile> {
+            asked.push_back(name);
+            return *config::find_builtin(name);
+        };
+        write_bytes(src / "e.txt", compressible_bytes(30'000, g));
+        const auto none = update_archive(uo, pr);
+        ASSERT_TRUE(none) << none.error().message;
+        EXPECT_EQ(none->profile, "Balanced");
+        EXPECT_FALSE(none->profile_from_archive);
+        EXPECT_TRUE(std::any_of(none->notes.begin(), none->notes.end(),
+                                [](const auto& n) { return n.contains("names no built-in profile"); }));
+        EXPECT_EQ(written(), writer_text(""));
+        EXPECT_EQ(asked, (std::vector<std::string>{"Maximum", "Maximum", "Balanced"}));
+
+        // A profile that the caller chooses is remembered.
+        uo.archive_profile = {};
+        uo.profile = *config::find_builtin("Quick");
+        write_bytes(src / "f.txt", compressible_bytes(30'000, g));
+        const auto chosen = update_archive(uo, pr);
+        ASSERT_TRUE(chosen) << chosen.error().message;
+        EXPECT_EQ(chosen->profile, "Quick");
+        EXPECT_EQ(written(), writer_text("Quick"));
+        verify_and_extract_matches(arc, src, t / "out", password);
+    }
+}
+
+TEST(Update, TheProfileOptionOverridesTheArchivesProfile) {
+    TempDir t("update-profile-option");
+    const stdfs::path src = t / "folder";
+    std::mt19937 g(910);
+    write_bytes(src / "a.txt", compressible_bytes(64'000, g));
+    const stdfs::path arc = t / "backup.pkra";
+    const auto run = [&](const std::string& command, const std::vector<std::string>& options,
+                         int expected = cli::exit_success) {
+        std::vector<std::string> args{"packer",    command, arc.string(),   src.string(),        "--quiet",
+                                      "--threads", "2",     "--config-dir", (t / "cfg").string()};
+        args.insert(args.end(), options.begin(), options.end());
+        EXPECT_EQ(cli::run(args), expected) << command;
+        const auto rd = archive::ArchiveReader::open(arc);
+        return rd ? profile_in_writer(rd->index().writer) : rd.error().message;
+    };
+    EXPECT_EQ(run("create", {"--profile", "Quick"}), "Quick");
+    write_bytes(src / "b.txt", compressible_bytes(30'000, g));
+    EXPECT_EQ(run("update", {}), "Quick");
+    // This limit fits the 16 MiB blocks of Quick, and not the larger ones of Balanced and Maximum.
+    write_bytes(src / "limit.txt", compressible_bytes(30'000, g));
+    EXPECT_EQ(run("update", {"--dry-run", "--set", "resources.max_decode_memory_mib=16"}), "Quick");
+    write_bytes(src / "c.txt", compressible_bytes(30'000, g));
+    EXPECT_EQ(run("update", {"--profile", "Maximum"}), "Maximum");
+    EXPECT_EQ(run("update", {"--set", "resources.max_decode_memory_mib=16"}, cli::exit_usage), "Maximum");
+    write_bytes(src / "d.txt", compressible_bytes(30'000, g));
+    EXPECT_EQ(run("update", {}), "Maximum");
 }

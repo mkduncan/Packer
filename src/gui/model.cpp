@@ -518,7 +518,7 @@ const std::vector<TransformCategory>& transform_categories() {
     static const std::vector<TransformCategory> c = {
         {"Compressed-stream rebuilders",
          {"deflate-rebuild", "bzip2-rebuild", "zstd-rebuild", "lz4-rebuild", "xz-rebuild", "brotli-rebuild",
-          "snappy-rebuild", "lzma-rebuild", "webp-rebuild", "jxl-rebuild"},
+          "snappy-rebuild", "lzma-rebuild", "webp-rebuild", "jxl-rebuild", "gif-rebuild"},
          ""},
         {"Preflate reconstruction",
          {"preflate"},
@@ -540,17 +540,15 @@ const std::vector<TransformCategory>& transform_categories() {
          {},
          "deduplication.similarity_detection (D-0036): similar files are coded "
          "against an earlier one with Zstandard or Brotli; Resources panel"},
-        {"Structural decomposition", {"container-split"}, ""},
+        {"Structural decomposition", {"container-split", "base64-split"}, ""},
         {"Nested archive processing",
          {"container-split", "deflate-rebuild", "bzip2-rebuild", "zstd-rebuild", "lz4-rebuild", "xz-rebuild",
           "brotli-rebuild", "snappy-rebuild", "lzma-rebuild", "webp-rebuild", "jxl-rebuild"},
          ""},
-        {"Format-aware text processing",
-         {},
-         "not implemented; text is routed to text-suited codecs (ppmd, brotli, lzma2)"},
+        {"Format-aware text processing", {"base64-split"}, ""},
         {"Image-specific processing",
          {"deflate-rebuild", "png-unfilter", "image-filter", "webp-rebuild", "jxl-rebuild", "jpeg-brunsli",
-          "jpeg-jxl", "delta"},
+          "jpeg-jxl", "gif-rebuild", "delta"},
          ""},
         {"Numerical-data preprocessing",
          {"delta", "delta-of-delta", "int-delta", "xor-delta", "byte-shuffle", "bit-shuffle", "endian-swap"},
@@ -1717,7 +1715,9 @@ bool Model::start_repair(const std::filesystem::path& archive) {
                    }) != 0;
 }
 
-std::string Model::update_profile_key() const {
+std::string Model::update_profile_key(bool archive_profile) const {
+    if (archive_profile)
+        return "the archive's";
     std::vector<config::Issue> issues;
     auto prof = job_profile(&issues);
     if (!prof || config::has_errors(issues))
@@ -1727,7 +1727,8 @@ std::string Model::update_profile_key() const {
 
 bool Model::start_update(const std::filesystem::path& archive,
                          const std::vector<std::filesystem::path>& inputs, bool dry_run, bool check_content,
-                         bool keep_deleted, const std::shared_ptr<const archive::SecretBytes>& secret) {
+                         bool keep_deleted, bool archive_profile,
+                         const std::shared_ptr<const archive::SecretBytes>& secret) {
     if (archive.empty()) {
         message(Level::error, "Choose an archive to update.");
         return false;
@@ -1736,15 +1737,28 @@ bool Model::start_update(const std::filesystem::path& archive,
         message(Level::error, "Choose at least one folder or file to update from.");
         return false;
     }
-    std::vector<config::Issue> issues;
-    auto prof = job_profile(&issues);
-    if (!prof) {
-        message(Level::error, prof.error().message);
-        return false;
-    }
-    if (config::has_errors(issues)) {
-        message(Level::error, "The working profile is invalid:\n" + config::format_issues(issues));
-        return false;
+    auto op = std::make_shared<engine::UpdateOptions>();
+    if (archive_profile) {
+        op->archive_profile =
+            [ceilings = settings_.resources](const std::string& builtin) -> Result<config::Profile> {
+            auto p = config::find_builtin(builtin);
+            if (!p)
+                return make_error(ErrorCode::internal, "no built-in profile '" + builtin + "'");
+            config::apply_resource_ceilings(p->resources, ceilings, std::thread::hardware_concurrency());
+            return std::move(*p);
+        };
+    } else {
+        std::vector<config::Issue> issues;
+        auto prof = job_profile(&issues);
+        if (!prof) {
+            message(Level::error, prof.error().message);
+            return false;
+        }
+        if (config::has_errors(issues)) {
+            message(Level::error, "The working profile is invalid:\n" + config::format_issues(issues));
+            return false;
+        }
+        op->profile = std::move(*prof);
     }
     std::error_code ec;
     const auto norm_archive = std::filesystem::absolute(archive, ec).lexically_normal();
@@ -1756,10 +1770,8 @@ bool Model::start_update(const std::filesystem::path& archive,
             }
         }
     }
-    auto op = std::make_shared<engine::UpdateOptions>();
     op->archive = archive;
     op->inputs = inputs;
-    op->profile = *prof;
     op->limits = extract_options.limits;
     op->check_content = check_content;
     op->keep_deleted = keep_deleted;
@@ -1771,7 +1783,9 @@ bool Model::start_update(const std::filesystem::path& archive,
     const bool is_secret = static_cast<bool>(pw);
     if (pw)
         op->password = password_source(pw);
-    const std::string profile = op->profile.name + (codec.empty() ? "" : " (codec " + codec + ")");
+    std::string key = update_profile_key(archive_profile);
+    const std::string profile =
+        archive_profile ? key : op->profile.name + (codec.empty() ? "" : " (codec " + codec + ")");
     const std::string title = (dry_run ? "Preview update of " : "Update ") + display_of(archive);
     std::filesystem::path writes = dry_run ? std::filesystem::path{} : norm_archive;
     SecretRetry retry_factory;
@@ -1779,16 +1793,16 @@ bool Model::start_update(const std::filesystem::path& archive,
     if (is_secret) {
         retry_target = archive;
         auto pending = std::make_shared<const PendingUpdate>(
-            PendingUpdate{archive, inputs, dry_run, check_content, keep_deleted});
+            PendingUpdate{archive, inputs, dry_run, check_content, keep_deleted, archive_profile});
         retry_factory = [pending = std::move(pending)](
                             Model& m, const std::shared_ptr<const archive::SecretBytes>& fresh_pw) {
             m.start_update(pending->archive, pending->inputs, pending->dry_run, pending->check_content,
-                           pending->keep_deleted, fresh_pw);
+                           pending->keep_deleted, pending->archive_profile, fresh_pw);
         };
     }
     return enqueue(
                JobKind::update, title, profile,
-               [op = std::move(op)](engine::Progress& pr, const std::stop_token& st) {
+               [op = std::move(op), key = std::move(key)](engine::Progress& pr, const std::stop_token& st) {
                    const engine::UpdateOptions& o = *op;
                    auto r = engine::update_archive(o, pr, st);
                    JobOutcome out;
@@ -1797,8 +1811,9 @@ bool Model::start_update(const std::filesystem::path& archive,
                        out.summary = (o.dry_run ? "Update preview failed: " : "Archive not updated: ") +
                                      r.error().message;
                        if (r.error().code == ErrorCode::authentication_failed) {
-                           auto pending = std::make_shared<const PendingUpdate>(PendingUpdate{
-                               o.archive, o.inputs, o.dry_run, o.check_content, o.keep_deleted});
+                           auto pending = std::make_shared<const PendingUpdate>(
+                               PendingUpdate{o.archive, o.inputs, o.dry_run, o.check_content, o.keep_deleted,
+                                             static_cast<bool>(o.archive_profile)});
                            out.apply = [pending = std::move(pending), summary = out.summary](Model& m) {
                                m.message(Level::error, summary);
                                m.pending_update_ = *pending;
@@ -1808,7 +1823,8 @@ bool Model::start_update(const std::filesystem::path& archive,
                                       const std::shared_ptr<const archive::SecretBytes>& fresh_pw) {
                                        if (auto p = std::exchange(mm.pending_update_, std::nullopt))
                                            mm.start_update(p->archive, p->inputs, p->dry_run,
-                                                           p->check_content, p->keep_deleted, fresh_pw);
+                                                           p->check_content, p->keep_deleted,
+                                                           p->archive_profile, fresh_pw);
                                    };
                            };
                        }
@@ -1829,9 +1845,8 @@ bool Model::start_update(const std::filesystem::path& archive,
                    }
                    out.report = engine::update_report_json(*r);
                    if (o.dry_run) {
-                       auto prev_ptr = std::make_shared<UpdatePreview>(
-                           UpdatePreview{o.archive, o.inputs, o.check_content, o.keep_deleted,
-                                         config::profile_to_json(o.profile), std::move(*r)});
+                       auto prev_ptr = std::make_shared<UpdatePreview>(UpdatePreview{
+                           o.archive, o.inputs, o.check_content, o.keep_deleted, key, std::move(*r)});
                        out.apply = [prev_ptr = std::move(prev_ptr), summary = out.summary](Model& m) mutable {
                            leftover_messages(m, prev_ptr->report.leftovers);
                            for (const auto& i : prev_ptr->report.issues)

@@ -319,8 +319,8 @@ public:
     ScanResult take() { return std::move(r_); }
 
 private:
-    void issue(const std::filesystem::path& p, std::string msg, bool skipped = true) {
-        r_.issues.push_back({os::display(p), std::move(msg), skipped});
+    void issue(const std::filesystem::path& p, std::string msg, bool skipped = true, bool unseen = false) {
+        r_.issues.push_back({os::display(p), std::move(msg), skipped, unseen});
     }
 
     // The item is archived without the streams that could not be listed.
@@ -434,12 +434,16 @@ private:
     Children list(const std::filesystem::path& dir) {
         const std::wstring pattern = to_native_long_path(dir) + L"\\*";
         WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
-                                    FIND_FIRST_EX_LARGE_FETCH);
+        const int fault = testing::injected(testing::IoOp::list, dir);
+        HANDLE h = fault != 0 ? INVALID_HANDLE_VALUE
+                              : FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch,
+                                                 nullptr, FIND_FIRST_EX_LARGE_FETCH);
         if (h == INVALID_HANDLE_VALUE) {
+            if (fault != 0)
+                SetLastError(static_cast<DWORD>(fault));
             const DWORD err = GetLastError();
             if (err != ERROR_FILE_NOT_FOUND)
-                issue(dir, os::last_error("cannot list directory", dir).error().message, false);
+                issue(dir, os::last_error("cannot list directory", dir).error().message, false, true);
             return {};
         }
         Children children;
@@ -453,7 +457,7 @@ private:
         // left out without a word.
         if (GetLastError() != ERROR_NO_MORE_FILES)
             issue(dir, os::last_error("cannot list directory", dir).error().message + "; listing incomplete",
-                  false);
+                  false, true);
         FindClose(h);
         // Deterministic order: by UTF-16 code units.
         std::sort(children.begin(), children.end(),
@@ -634,8 +638,8 @@ public:
     ScanResult take() { return std::move(r_); }
 
 private:
-    void issue(const std::filesystem::path& p, std::string msg, bool skipped = true) {
-        r_.issues.push_back({os::display(p), std::move(msg), skipped});
+    void issue(const std::filesystem::path& p, std::string msg, bool skipped = true, bool unseen = false) {
+        r_.issues.push_back({os::display(p), std::move(msg), skipped, unseen});
     }
 
     static std::int64_t ns(const struct timespec& t) {
@@ -827,9 +831,12 @@ private:
 
     // The directory's child names, sorted.
     std::vector<std::string> list(const std::filesystem::path& dir) {
-        DIR* d = opendir(dir.c_str());
+        const int fault = testing::injected(testing::IoOp::list, dir);
+        DIR* d = fault != 0 ? nullptr : opendir(dir.c_str());
         if (!d) {
-            issue(dir, os::last_error("cannot list directory", dir).error().message, false);
+            if (fault != 0)
+                errno = fault;
+            issue(dir, os::last_error("cannot list directory", dir).error().message, false, true);
             return {};
         }
         std::vector<std::string> names;
@@ -844,7 +851,7 @@ private:
         // readdir also returns null on failure, with errno set.
         if (errno != 0)
             issue(dir, os::last_error("cannot list directory", dir).error().message + "; listing incomplete",
-                  false);
+                  false, true);
         closedir(d);
         std::sort(names.begin(), names.end());
         return names;
@@ -878,7 +885,7 @@ private:
             if (lstat(child.c_str(), &st) != 0) {
                 if (excluded(o_, r_, self, n, false))
                     continue;
-                issue(child, os::last_error("cannot read", child).error().message);
+                issue(child, os::last_error("cannot read", child).error().message, true, true);
                 continue;
             }
             if (excluded(o_, r_, self, n, S_ISDIR(st.st_mode)))

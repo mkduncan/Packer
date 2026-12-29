@@ -41,6 +41,26 @@
 
 namespace packer::engine {
 
+namespace {
+constexpr std::string_view kProfileMark = "; profile ";
+}
+
+std::string writer_text(std::string_view builtin) {
+    std::string s = std::string(build_info::product_name) + " " + build_info::version;
+    if (!builtin.empty())
+        s.append(kProfileMark).append(builtin);
+    return s;
+}
+
+std::string profile_in_writer(std::string_view writer) {
+    const auto at = writer.rfind(kProfileMark);
+    if (at == std::string_view::npos)
+        return {};
+    const std::string_view name = writer.substr(at + kProfileMark.size());
+    const auto b = config::find_builtin(name);
+    return b && b->name == name ? b->name : std::string{};
+}
+
 unsigned effective_threads(const config::Profile& p, unsigned requested) noexcept {
     unsigned n = requested ? requested : p.resources.max_threads;
     if (n == 0)
@@ -2086,6 +2106,7 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     wo.overwrite = o.overwrite;
     wo.redundant_index = o.profile.verification.redundant_index;
     wo.deterministic = o.deterministic;
+    wo.writer_name = writer_text(config::same_as_builtin(o.profile));
     if (o.deterministic)
         apply_deterministic_stripping(scan, o, rep, wo);
     wo.encryption = o.encryption;

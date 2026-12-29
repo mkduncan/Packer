@@ -56,8 +56,8 @@ Every work item has its own row (Rule 17). No row is closed on compile-only or s
 | App1-B10 | `codec.cpp`, `crypto.cpp` | Writer enforces all reader limits (`entry_name`, `link_target`, `writer_name`, `sparse_ranges`, `meta_records`, `xattr_value`) before commit + finish->open invariant | verified | `14fec0c`, `01578dc` | `ConformanceFormat.WriterEnforcesReaderLimitsBeforeCommit` |
 | App1-B11 | `writer.cpp` | Generate non-deterministic archive UUID via libsodium `randombytes_buf` (`sodium_init()` checked at `writer.cpp:48-49`) | verified | `fd5a88a`, `cbcd307` | `Archive.*` & `ConformanceFormat.*` |
 | App1-B12 | `cli.cpp`, `views.cpp` | Expose `max_index_raw`, `max_chunk_references`, `max_kdf_memory` on CLI (`--index-limit`, `--chunk-ref-limit`, `--kdf-memory-limit`) and GUI (Decision `4b-A`) | verified | `fd5a88a`, `1d5a446`, `a0b7de8` | `full.Cli.VerifyChunkRefLimitEnforced`, `full.Cli.VerifyIndexAndKdfLimitsAccepted`, `GuiModel.ReadLimitsEnforcedOnOpenAndVerify` |
-| App1-E | `test_conformance_format.cpp`, `reference-archives` | Format negative tests + permanent reference archives (`170` archives total, covering all `49/49` compiled methods + multi-segment encryption) | verified | `4cdf4b7`, `01578dc`, `6d8b0dd` | `fast.Compat.ReferenceArchivesRestoreBitExactly` (170 archives, 751 items bit-exact) + `ConformanceFormat.*` (10/10) |
-| App1-F | `docs/format/format-v1.md`, `compatibility.md` | Bring container/index/compatibility docs into exact agreement with code and reference archives | closed-doc | `39f0fb2`, `4cdf4b7`, `cbcd307`, `3c099d8` | Backed by 170 permanent reference archives (`format-1.0`, `format-1.1`, `compat-regressions`, `format-1.1b`, `format-1.2`) |
+| App1-E | `test_conformance_format.cpp`, `reference-archives` | Format negative tests + permanent reference archives (`172` archives total, covering all `51/51` compiled methods + multi-segment encryption) | verified | `4cdf4b7`, `01578dc`, `6d8b0dd` | `fast.Compat.ReferenceArchivesRestoreBitExactly` (172 archives, 753 items bit-exact) + `ConformanceFormat.*` (10/10) |
+| App1-F | `docs/format/format-v1.md`, `compatibility.md` | Bring container/index/compatibility docs into exact agreement with code and reference archives | closed-doc | `39f0fb2`, `4cdf4b7`, `cbcd307`, `3c099d8` | Backed by 172 permanent reference archives (`format-1.0`, `format-1.1`, `compat-regressions`, `format-1.1b`, `format-1.1c`, `format-1.2`) |
 
 ---
 
@@ -227,6 +227,25 @@ Every work item has its own row (Rule 17). No row is closed on compile-only or s
 | App7-F1–F6 | `docs/`, `views.cpp` | Format docs & GUI internal planning-label cleanup | closed-doc | `39f0fb2`, `54930c3` | Verified by `scripts/check-docs-counts.py --check` |
 
 ---
+
+## Updates of an Archive (`packer update`, D-0097)
+
+| ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
+|---|---|---|---|---|---|
+| UPD-01 | `update.cpp` | Every state of a folder is in the archive after an update, over chains of ten random updates | verified | `a800b61` | `Update.TenRandomizedUpdateChainsExtractExactly`; `linux-update` in run `52287145655`: 20 chains |
+| UPD-02 | `update.cpp` | The old archive stays whole until the new one is written and verified | verified | `a800b61` | 50 kills before the rename in `linux-update`, run `52287145655`; `Update.RefusesMissingEmptyDeterministicAndDamagedArchives` |
+| UPD-03 | `update.cpp` | Repeated updates do not let an archive grow without limit (25% of a block, 3% of the archive) | verified | `b2f5c05` | `Update.WholeArchiveThreePercentDeadLimitReencodesDeadestBlocks`; growth over ten updates in run `52287145655` |
+| UPD-04 | `update.cpp` | An encrypted archive gets a new identifier, salt and data key with each update | verified | `a800b61` | `Update.EncryptedArchiveResealsWithFreshKeySaltAndPreservedKdfCost` |
+| UPD-05 | `update.cpp` | A file that was renamed and cannot be read keeps its old entry (lost by 0.6.0) | verified | `2cc0369` | `Update.RenamedFileThatCannotBeReadKeepsItsOldEntry`, `Update.OnlyWhatNoOtherFileClaimsIsKeptForAnUnreadableFile`, `Update.RefusesWhenTheOldPlaceOfAnUnreadableFileIsTaken`; run `52484869091` |
+| UPD-06 | `check-update.py` | The chains copy blocks instead of making the archive anew (at least 100 of 200 updates) | verified | `74feb5f` | `linux-update`; `Update.TenChainsThatKeepBlocksExtractExactly`; run `52484869091` |
+| UPD-07 | `update.cpp`, `create.cpp` | An update without options uses the built-in profile that the archive names, and keeps it (D-0098) | verified | `31ec3ad` | `Update.TheArchivesProfileIsUsedAndKept`, `Update.TheProfileOptionOverridesTheArchivesProfile`, `Update.OnlyTheNameOfABuiltinProfileCountsInTheWriterText`, `Profiles.SameAsBuiltinComparesWhatIsCompressedAndNotTheName`, `GuiModel.AnUpdateKeepsTheArchivesProfileUnlessTheWorkingProfileIsChosen`; `linux-update` compares sizes on `sources`; run `52484869091` |
+
+## Transforms of 0.7.0
+
+| ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
+|---|---|---|---|---|---|
+| TRF-02 | `gif_rebuild.cpp` | GIF images are stored as pixels and written again byte for byte; another encoder's image stays as it is (D-0100) | verified | `ebd9375` | `GifRebuild.*`; reference archive in `format-1.1c`; run `52484869091` |
+| TRF-03 | `base64_split.cpp` | Base64 in a text is stored decoded and comes back byte for byte (D-0101) | verified | `ebd9375` | `Base64Split.*`; reference archive in `format-1.1c`; run `52484869091` |
 
 ## First- & Second-Pass Review Defects Tracking
 

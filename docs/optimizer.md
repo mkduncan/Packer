@@ -404,8 +404,8 @@ offered transforms when:
   and `.xz` streams, ZIP methods 93/95, Parquet, Arrow, SquashFS, RPM, U-Boot
   and Android boot images, and non-text binary/archive/firmware/scientific
   containers whose first 64 KiB contain valid embedded Zstandard, LZ4, XZ,
-  bzip2, or gzip frame headers. `wav-flac` is recommended for PCM WAVE files,
-  before the `delta` filter (D-0060).
+  bzip2, or gzip frame headers. `wav-flac` is
+  recommended for PCM WAVE and AIFF files before the `delta` filter (D-0060).
 - Or a parent transform hints the transform for this part: deflate-rebuild
   hints `png-unfilter` for the PNG image data it inflated and passes the
   image header with it (D-0058). A hinted sub-stream of a part is separated
@@ -451,7 +451,7 @@ reaches total more than the file and a 64th, the file is measured:
   with both estimates (`create --json`, `--explain`).
 
 Parts that do not inflate the file (bcj2-x86, container-split, jpeg-brunsli,
-wav-flac) are kept without a measurement: a block its codecs do not shrink
+wav-flac) are kept without a measurement (but not base64-split, whose parts are smaller only because Base64 is wasteful): a block its codecs do not shrink
 is stored raw, so they take little more than the file at worst, and their
 gains across files in a solid block (the main streams of programs linked
 from the same libraries match each other after BCJ2, the x86-filtered files
@@ -552,12 +552,13 @@ way. The modeled index uses the parts' real digests, so repeated content
 (the same image in several documents) is modeled as create writes it.
 
 Profiles: the built-in profiles with transformations on (Balanced, Maximum,
-Extreme, Custom) enable all 17 stream transforms listed in
+Extreme, Custom) enable the 19 stream transforms listed in
 [docs/profiles.md](profiles.md) (`deflate-rebuild`, `jpeg-brunsli`,
 `container-split`, `png-unfilter`, `bzip2-rebuild`, `wav-flac`,
 `zstd-rebuild`, `lz4-rebuild`, `xz-rebuild`, `brotli-rebuild`,
 `snappy-rebuild`, `lzma-rebuild`, `image-filter`, `webp-rebuild`,
-`jxl-rebuild`, plus `bcj2-x86` and `jpeg-jxl` in Maximum and Extreme;
+`jxl-rebuild`, `gif-rebuild`, `base64-split`, plus `bcj2-x86` and `jpeg-jxl`
+in Maximum and Extreme;
 Quick, Fast Extraction, and Archive Preservation leave stream transforms off
 by default). `bcj2-x86` is on in Maximum and Extreme only: its call and jump
 streams suit their LZMA-family and BWT codecs, while with Balanced's zstd it
@@ -567,7 +568,7 @@ Pinned-encoder transforms (`deflate-rebuild`, `bzip2-rebuild`, `zstd-rebuild`,
 `lzma-rebuild`, `webp-rebuild`, `jxl-rebuild`, and `jpeg-brunsli`) are not
 stable public formats and may not be enabled in a preservation profile;
 `container-split`, `png-unfilter`, `image-filter`, `bcj2-x86`, `wav-flac`,
-and `jpeg-jxl` (ISO/IEC 18181) are public. When opt-in
+`gif-rebuild`, `base64-split`, and `jpeg-jxl` (ISO/IEC 18181) are public. When opt-in
 `optimization.fidelity = "content"` is set, PNG, single-member `.gz`,
 single-frame `.zst`, single-stream `.bz2`, single-stream `.xz`, single-volume
 ZIP/JAR/APK/OOXML/EPUB/ODF containers (matched via `base_format` as well as
@@ -579,8 +580,8 @@ D-0086, D-0087).
 
 Transforms that do not expand the stream (`bcj2-x86`, `container-split`,
 `jpeg-brunsli`, `jpeg-jxl`, `wav-flac`) are kept whenever they reproduce the
-stream without a per-file benefit test, while expanding transforms are
-controlled by `optimization.transform_guard` (above); inverse time during
+stream without a per-file benefit test, while expanding transforms
+and `base64-split` are controlled by `optimization.transform_guard` (above); inverse time during
 extraction is not charged to the block objective (known-limitations.md L-014).
 
 ## Objectives

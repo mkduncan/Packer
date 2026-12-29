@@ -1,6 +1,6 @@
 # 0.6.0 against 0.5.0: speed and memory
 
-Generated from the `compare-linux.json` artifacts of the `bench.yml` compare runs listed in the tables: the released `0.5.0` program against commit `1e98cf5`, whose engine and codec code is that of `0.6.0`; only the version number and release documents changed after it. `ubuntu-24.04` runners, interleaved rounds, medians, 4 threads. Every archive was extracted and compared byte for byte. Speed is 0.5.0's time divided by the new time, so above 1 is faster. A peak is the highest of all rounds. No archive has a recovery record.
+Generated from the `compare-linux.json` artifacts of the `bench.yml` compare runs listed in the tables: the released `0.5.0` program against commit `1e98cf5`. After it, `src/engine/update.cpp`, files of the desktop program and tests still changed, beside the version number and documents (*corrected on 29 December 2026: this sentence said that only documents did*); `create` and `extract`, which the tables measure, do not use that code. `ubuntu-24.04` runners, interleaved rounds, medians, 4 threads. Every archive was extracted and compared byte for byte. Speed is 0.5.0's time divided by the new time, so above 1 is faster. A peak is the highest of all rounds. No archive has a recovery record.
 
 Because commit `1e98cf5` still carried `VERSION 0.5.0` in `CMakeLists.txt`, all 18 archives across Balanced and Maximum are byte-for-byte identical (same SHA-256) to those written by the released `0.5.0` binary.
 

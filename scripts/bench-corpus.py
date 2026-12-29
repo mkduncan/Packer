@@ -89,6 +89,9 @@ def fetch_verified(url: str, expected_sha256: str, cache_path: Path) -> Path:
         try:
             with urllib.request.urlopen(req, timeout=180) as r, tmp.open("wb") as f:
                 shutil.copyfileobj(r, f, length=1 << 20)
+                size = int(r.headers.get("Content-Length") or f.tell())
+                if f.tell() != size:  # the connection ended early, and urllib does not say so
+                    raise http.client.IncompleteRead(b"", size - f.tell())
             break
         except (OSError, http.client.HTTPException) as e:
             # A busy server; a 4xx answer will not change.

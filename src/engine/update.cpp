@@ -28,6 +28,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -124,6 +125,12 @@ OldFileContent resolve_old_content(const Index& x, std::size_t idx) {
     out.orig_size = fe.meta.content_origin ? fe.meta.content_origin->size : fe.size;
     out.orig_digest = fe.meta.content_origin ? fe.meta.content_origin->digest : fe.digest;
     return out;
+}
+
+// Whether an error is about the job and not about the file that was being read.
+bool is_fatal(const Error& e) {
+    return e.code == ErrorCode::cancelled || e.code == ErrorCode::out_of_memory ||
+           e.code == ErrorCode::limit_exceeded || e.code == ErrorCode::internal;
 }
 
 Result<Digest256> hash_disk_file(const stdfs::path& path, const std::optional<fs::FileStamp>& expected_id,
@@ -332,18 +339,14 @@ bool stream_touches_dropped(const Index& old_idx, std::uint64_t stream_id,
 
 } // namespace
 
-Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
+Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
                                     const std::stop_token& external_stop) {
+    UpdateOptions o = options;
     UpdateReport rep;
     rep.archive = o.archive;
-    rep.profile = o.profile.name;
     rep.dry_run = o.dry_run;
     if (o.inputs.empty())
         return make_error(ErrorCode::invalid_argument, "no inputs given");
-    const auto prof_issues = config::validate_profile(o.profile);
-    if (config::has_errors(prof_issues))
-        return make_error(ErrorCode::invalid_argument, "profile '" + o.profile.name + "' is invalid:\n" +
-                                                           config::format_issues(prof_issues));
     if (o.recovery_percent && *o.recovery_percent != 0 &&
         (*o.recovery_percent < kMinRecoveryPercent || *o.recovery_percent > kMaxRecoveryPercent))
         return make_error(ErrorCode::invalid_argument,
@@ -355,6 +358,48 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
     }
 
     pr.reset(JobPhase::scanning);
+    // Capture the password once when opening an encrypted archive so we can
+    // re-seal under a new identifier/salt/key and verify without prompting again.
+    std::optional<SecretBytes> held_password;
+    auto wrapped_password = [&]() -> Result<SecretBytes> {
+        if (held_password)
+            return SecretBytes::copy(held_password->view());
+        if (o.password) {
+            PACKER_TRY_ASSIGN(SecretBytes pw, o.password());
+            PACKER_TRY_ASSIGN(SecretBytes copy, SecretBytes::copy(pw.view()));
+            held_password.emplace(std::move(copy));
+            return pw;
+        }
+        if (o.encryption) {
+            PACKER_TRY_ASSIGN(SecretBytes copy, SecretBytes::copy(o.encryption->password));
+            held_password.emplace(std::move(copy));
+            return SecretBytes::copy(held_password->view());
+        }
+        return make_error(ErrorCode::authentication_failed, "the archive is encrypted; a password is needed");
+    };
+
+    auto opened = ArchiveReader::open(o.archive, o.limits, wrapped_password);
+    if (!opened)
+        return std::unexpected(damaged_archive_error(opened.error()));
+    std::optional<ArchiveReader> reader(std::move(*opened));
+
+    // What the archive's writer text says is not trusted: only the name of a built-in profile counts.
+    const std::string named = profile_in_writer(reader->index().writer);
+    if (o.archive_profile) {
+        PACKER_TRY_ASSIGN(o.profile, o.archive_profile(named.empty() ? "Balanced" : named));
+        rep.profile_from_archive = !named.empty();
+        if (named.empty())
+            rep.notes.push_back(
+                "the archive names no built-in profile (it was made by an earlier version or with changed "
+                "settings), so new content is compressed with " +
+                o.profile.name + "; choose a profile to have the archive remember it");
+    }
+    rep.profile = o.profile.name;
+    const auto prof_issues = config::validate_profile(o.profile);
+    if (config::has_errors(prof_issues))
+        return make_error(ErrorCode::invalid_argument, "profile '" + o.profile.name + "' is invalid:\n" +
+                                                           config::format_issues(prof_issues));
+
     std::stop_source internal;
     std::stop_callback forward(external_stop, [&] { internal.request_stop(); });
     const std::stop_token stop = internal.get_token();
@@ -398,30 +443,6 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         return e;
     };
 
-    // Capture the password once when opening an encrypted archive so we can
-    // re-seal under a new identifier/salt/key and verify without prompting again.
-    std::optional<SecretBytes> held_password;
-    auto wrapped_password = [&]() -> Result<SecretBytes> {
-        if (held_password)
-            return SecretBytes::copy(held_password->view());
-        if (o.password) {
-            PACKER_TRY_ASSIGN(SecretBytes pw, o.password());
-            PACKER_TRY_ASSIGN(SecretBytes copy, SecretBytes::copy(pw.view()));
-            held_password.emplace(std::move(copy));
-            return pw;
-        }
-        if (o.encryption) {
-            PACKER_TRY_ASSIGN(SecretBytes copy, SecretBytes::copy(o.encryption->password));
-            held_password.emplace(std::move(copy));
-            return SecretBytes::copy(held_password->view());
-        }
-        return make_error(ErrorCode::authentication_failed, "the archive is encrypted; a password is needed");
-    };
-
-    auto opened = ArchiveReader::open(o.archive, o.limits, wrapped_password);
-    if (!opened)
-        return std::unexpected(failed(damaged_archive_error(opened.error())));
-    std::optional<ArchiveReader> reader(std::move(*opened));
     PACKER_TRY_ASSIGN(const fs::FileStamp initial_stamp, reader->file_stamp());
     rep.old_archive_bytes = initial_stamp.size;
 
@@ -628,6 +649,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
 
     // Check which old entries lie under an unreadable directory or were skipped by a file-level scan error.
     std::vector<bool> old_preserved_by_scan_issue(old_n, false);
+    std::unordered_set<std::string> archived_skipped_paths;
     if (!unreadable_dir_keys.empty() || !scan_skipped_issue_paths.empty()) {
         std::vector<stdfs::path> old_source_paths(old_n);
         for (std::size_t i = 0; i < old_n; ++i) {
@@ -652,6 +674,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
             if (!old_preserved_by_scan_issue[i] && !old_source_paths[i].empty() &&
                 scan_skipped_issue_paths.contains(fs::os::display(old_source_paths[i]))) {
                 old_preserved_by_scan_issue[i] = true;
+                archived_skipped_paths.insert(fs::os::display(old_source_paths[i]));
             }
         }
     }
@@ -684,6 +707,16 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
     std::vector<std::size_t> scan_matched_old(scan_n, std::numeric_limits<std::size_t>::max());
     std::vector<bool> old_moved_consumed(old_n, false);
     std::vector<bool> scan_alts_reused(scan_n, false);
+    struct UnreadableFile {
+        std::size_t scan_idx;
+        std::string reason;
+    };
+    std::vector<UnreadableFile> unreadable_files; // that may be renamed ones
+    const auto has_unclaimed_gone = [&](std::uint64_t size) {
+        const auto it = gone_by_size.find(size);
+        return it != gone_by_size.end() &&
+               std::ranges::any_of(it->second, [&](std::size_t gi) { return !old_moved_consumed[gi]; });
+    };
 
     using InodeKey = std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>;
     std::map<InodeKey, std::size_t> scan_inodes;
@@ -742,16 +775,14 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                         auto dh = hash_disk_file(se.source, se.stamp, se.entry.size, pr, stop);
                         if (!dh) {
                             const Error& err = dh.error();
-                            const bool fatal =
-                                err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||
-                                err.code == ErrorCode::limit_exceeded || err.code == ErrorCode::internal;
-                            if (fatal || o.unreadable == UnreadablePolicy::abort)
+                            if (is_fatal(err) || o.unreadable == UnreadablePolicy::abort)
                                 return std::unexpected(failed(err));
                             rep.issues.push_back({fs::os::display(se.source),
                                                   "kept previous version from archive (" + err.message + ")",
                                                   false});
                             ++pr.warnings;
                             hash_failed = true;
+                            unreadable_files.push_back({i, err.message});
                         } else {
                             same = (*dh == oc.orig_digest);
                         }
@@ -787,49 +818,117 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         }
         // New file path: check move detection ONLY when a gone file has the same size.
         bool matched_move = false;
-        if (const auto git = gone_by_size.find(se.entry.size); git != gone_by_size.end()) {
-            bool any_avail = false;
-            for (const std::size_t gi : git->second) {
-                if (!old_moved_consumed[gi]) {
-                    any_avail = true;
-                    break;
-                }
-            }
-            if (any_avail) {
-                auto dh = hash_disk_file(se.source, se.stamp, se.entry.size, pr, stop);
-                if (!dh) {
-                    const Error& err = dh.error();
-                    if (err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||
-                        err.code == ErrorCode::limit_exceeded || err.code == ErrorCode::internal)
-                        return std::unexpected(failed(err));
-                } else {
-                    for (const std::size_t gi : git->second) {
-                        if (old_moved_consumed[gi])
-                            continue;
-                        const OldFileContent oc = resolve_old_content(old_idx, gi);
-                        if (*dh == oc.orig_digest) {
-                            old_moved_consumed[gi] = true;
-                            scan_match[i] = ScanMatch::moved;
-                            scan_matched_old[i] = gi;
-                            if (!is_non_canon_hardlink) {
-                                if (se.alt_streams_failed) {
+        if (has_unclaimed_gone(se.entry.size)) {
+            auto dh = hash_disk_file(se.source, se.stamp, se.entry.size, pr, stop);
+            if (!dh) {
+                const Error& err = dh.error();
+                if (is_fatal(err) || o.unreadable == UnreadablePolicy::abort)
+                    return std::unexpected(failed(err));
+                unreadable_files.push_back({i, err.message});
+            } else {
+                for (const std::size_t gi : gone_by_size.at(se.entry.size)) {
+                    if (old_moved_consumed[gi])
+                        continue;
+                    const OldFileContent oc = resolve_old_content(old_idx, gi);
+                    if (*dh == oc.orig_digest) {
+                        old_moved_consumed[gi] = true;
+                        scan_match[i] = ScanMatch::moved;
+                        scan_matched_old[i] = gi;
+                        if (!is_non_canon_hardlink) {
+                            if (se.alt_streams_failed) {
+                                scan_alts_reused[i] = true;
+                            } else {
+                                auto ar = alt_streams_reusable(old_idx.entries[oc.target_entry], se,
+                                                               o.check_content, pr, stop);
+                                if (ar && *ar)
                                     scan_alts_reused[i] = true;
-                                } else {
-                                    auto ar = alt_streams_reusable(old_idx.entries[oc.target_entry], se,
-                                                                   o.check_content, pr, stop);
-                                    if (ar && *ar)
-                                        scan_alts_reused[i] = true;
-                                }
                             }
-                            matched_move = true;
-                            break;
                         }
+                        matched_move = true;
+                        break;
                     }
                 }
             }
         }
         if (!matched_move)
             scan_match[i] = ScanMatch::added;
+    }
+
+    // A file that was renamed over another one, and cannot be read, is found nowhere either.
+    for (std::size_t i = 0; i < scan_n; ++i) {
+        const fs::ScanEntry& se = scan.entries[i];
+        if (scan_match[i] != ScanMatch::changed || !has_unclaimed_gone(se.entry.size))
+            continue;
+        if (auto dh = hash_disk_file(se.source, se.stamp, se.entry.size, pr, stop); !dh) {
+            if (is_fatal(dh.error()) || o.unreadable == UnreadablePolicy::abort)
+                return std::unexpected(failed(dh.error()));
+            unreadable_files.push_back({i, dh.error().message});
+        }
+    }
+
+    // Entries that are gone and may be such a file keep their place: those of its size, or all when the scan
+    // did not see everything.
+    std::vector<bool> old_kept_unidentified(old_n, false);
+    const auto keep_unclaimed = [&](std::span<const std::size_t> gone) {
+        constexpr std::size_t kNamed = 5;
+        std::string names;
+        std::size_t kept = 0;
+        for (const std::size_t gi : gone) {
+            if (old_moved_consumed[gi])
+                continue;
+            old_kept_unidentified[gi] = true;
+            for (auto p = old_idx.entries[gi].parent; p != 0; p = old_idx.entries[p - 1].parent)
+                old_kept_unidentified[static_cast<std::size_t>(p - 1)] = true;
+            if (++kept <= kNamed)
+                names += (names.empty() ? "'" : ", '") + old_display[gi] + "'";
+        }
+        if (kept > kNamed)
+            names += std::format(" and {} more", kept - kNamed);
+        return names;
+    };
+    for (const auto& u : unreadable_files) {
+        const fs::ScanEntry& se = scan.entries[u.scan_idx];
+        const auto git = gone_by_size.find(se.entry.size);
+        if (git == gone_by_size.end())
+            continue;
+        if (const std::string names = keep_unclaimed(git->second); !names.empty()) {
+            rep.issues.push_back({fs::os::display(se.source),
+                                  "may be a renamed file but cannot be read (" + u.reason +
+                                      "); kept what is gone from the folder and has its size: " + names,
+                                  false});
+            ++pr.warnings;
+        }
+    }
+    std::vector<bool> old_has_children(old_n, false);
+    for (const Entry& oe : old_idx.entries)
+        if (oe.parent != 0)
+            old_has_children[static_cast<std::size_t>(oe.parent - 1)] = true;
+    for (const auto& iss : scan.issues) {
+        if (!iss.unseen || archived_skipped_paths.contains(iss.path))
+            continue;
+        if (!iss.skipped) {
+            // A folder that had nothing in it at the last update either says nothing new.
+            const auto dir = std::ranges::find_if(scan.entries, [&](const fs::ScanEntry& se) {
+                return se.entry.type == EntryType::directory && fs::os::display(se.source) == iss.path;
+            });
+            if (dir != scan.entries.end()) {
+                const auto key = scan_keys[static_cast<std::size_t>(dir - scan.entries.begin())];
+                const auto oit = old_by_key.find(key);
+                if (oit != old_by_key.end() && old_idx.entries[oit->second].type == EntryType::directory &&
+                    !old_has_children[oit->second])
+                    continue;
+            }
+        }
+        std::vector<std::size_t> gone;
+        for (const auto& [size, entries] : gone_by_size)
+            gone.insert(gone.end(), entries.begin(), entries.end());
+        std::ranges::sort(gone);
+        if (const std::string names = keep_unclaimed(gone); !names.empty()) {
+            rep.issues.push_back(
+                {iss.path, "a renamed file may be here; kept what is gone from the folder: " + names, false});
+            ++pr.warnings;
+        }
+        break;
     }
 
     // Assemble the pre-order output entry plan.
@@ -1055,7 +1154,16 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
         }
     }
 
-    // Phase C: gone entries from touched roots (deleted, --keep-deleted, or under unreadable dir).
+    // Phase C: gone entries from touched roots (deleted, --keep-deleted, under unreadable dir, or perhaps
+    // renamed).
+    const auto place_is_taken = [&](std::size_t i) {
+        return Error{
+            ErrorCode::io,
+            std::format("'{}' is gone from the folder and may be a file that cannot be read now, but "
+                        "something else has taken its place; the archive was not changed. Make the "
+                        "file readable or exclude it, and run the update again",
+                        old_display[i])};
+    };
     std::vector<std::size_t> old_kept_to_plan(old_n, std::numeric_limits<std::size_t>::max());
     for (std::size_t i = 0; i < old_n; ++i) {
         if (old_untouched[i])
@@ -1068,6 +1176,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                 const EntryType ot = old_idx.entries[i].type;
                 const bool old_fileish = (ot == EntryType::file || ot == EntryType::hardlink);
                 const bool new_fileish = (nt == EntryType::file);
+                if (old_fileish && !new_fileish && old_kept_unidentified[i])
+                    return std::unexpected(failed(place_is_taken(i)));
                 if (old_fileish && !new_fileish && !(old_moved_consumed[i] && !o.keep_deleted)) {
                     const OldFileContent oc = resolve_old_content(old_idx, i);
                     ++rep.deleted;
@@ -1077,7 +1187,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
             continue;
         }
         const Entry& oe = old_idx.entries[i];
-        const bool keep_reason = o.keep_deleted || old_preserved_by_scan_issue[i];
+        const bool keep_reason = o.keep_deleted || old_preserved_by_scan_issue[i] || old_kept_unidentified[i];
         if (!keep_reason) {
             if ((oe.type == EntryType::file || oe.type == EntryType::hardlink) && !old_moved_consumed[i]) {
                 const OldFileContent oc = resolve_old_content(old_idx, i);
@@ -1095,6 +1205,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
             } else if (const auto dit = plan_dir_by_key.find(old_keys[p]); dit != plan_dir_by_key.end()) {
                 parent_pi = dit->second;
             } else {
+                if (old_kept_unidentified[i])
+                    return std::unexpected(failed(place_is_taken(i)));
                 // Ancestor directory was replaced by a non-directory: new item wins.
                 if (oe.type == EntryType::file || oe.type == EntryType::hardlink) {
                     const OldFileContent oc = resolve_old_content(old_idx, i);
@@ -1667,6 +1779,9 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
     wo.overwrite = true;
     wo.redundant_index = o.profile.verification.redundant_index;
     wo.deterministic = false;
+    // An archive without a profile gets one only when the caller chose it.
+    wo.writer_name =
+        writer_text(o.archive_profile && named.empty() ? "" : config::same_as_builtin(o.profile));
     if (reader->encrypted()) {
         const auto& rec = reader->encryption_record();
         EncryptOptions eo;
@@ -1866,18 +1981,34 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
     };
     std::vector<EncodedResult> encoded(plan.size());
 
+    std::unordered_map<std::uint64_t, std::size_t> dropped_by_size;
+    for (const auto& [size, entries] : gone_by_size)
+        for (const std::size_t gi : entries)
+            if (!old_moved_consumed[gi] && old_kept_to_plan[gi] == std::numeric_limits<std::size_t>::max())
+                dropped_by_size.try_emplace(size, gi);
+
     auto fallback_to_old_entry = [&](std::size_t p, const Error& err) -> Status {
         PlannedEntry& pe = plan[p];
         EncodedResult& er = encoded[p];
         const std::string shown =
             pe.scan_idx ? fs::os::display(scan.entries[*pe.scan_idx].source) : pe.display_path;
-        const bool fatal = err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||
-                           err.code == ErrorCode::limit_exceeded || err.code == ErrorCode::internal;
+        const bool fatal = is_fatal(err);
         if (fatal || o.unreadable == UnreadablePolicy::abort) {
             w.abandon();
             if (fatal)
                 return std::unexpected(failed(err));
             return std::unexpected(Error{err.code, shown + ": " + err.message});
+        }
+        // It could be read when the update was planned, so nothing was kept for it.
+        if (pe.scan_idx) {
+            if (const auto d = dropped_by_size.find(scan.entries[*pe.scan_idx].entry.size);
+                d != dropped_by_size.end()) {
+                w.abandon();
+                return std::unexpected(Error{
+                    err.code, std::format("{}: {}; it may be '{}' under a new name, which would be lost. "
+                                          "The archive was not changed; run the update again",
+                                          shown, err.message, old_display[d->second])});
+            }
         }
         if (pe.old_entry_idx.has_value()) {
             const Entry& oe = old_idx.entries[*pe.old_entry_idx];
@@ -1974,8 +2105,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& o, Progress& pr,
                                        false, false, std::nullopt, nullptr, pr, stop, threads);
             if (!ar) {
                 const Error& err = ar.error();
-                const bool fatal = err.code == ErrorCode::cancelled || err.code == ErrorCode::out_of_memory ||
-                                   err.code == ErrorCode::limit_exceeded || err.code == ErrorCode::internal;
+                const bool fatal = is_fatal(err);
                 if (fatal || o.unreadable == UnreadablePolicy::abort) {
                     w.abandon();
                     if (fatal)

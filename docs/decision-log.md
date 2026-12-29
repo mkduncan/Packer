@@ -4873,3 +4873,133 @@ decision gets a new entry that supersedes the old one.
   `SIGKILL` runs before rename, `v0.4.0` compatibility, and `sources` `Maximum`
   <= 0.10x create time), and `bench.yml` `mode=update` (`silesia` `Maximum`
   changed `xml` <= 0.10x create time).
+
+<a id="d-0098"></a>
+## D-0098 An archive names the built-in profile it was made with (0.7.0)
+
+- **Problem:** `packer update` compressed new content at `Balanced` unless
+  `--profile` was given. An archive made at `Maximum` got `Balanced` blocks that
+  way, and became a `Balanced` archive when an update made it anew, with only a
+  line in the report.
+- **Decision:** The `writer` text of the index, which was the program and its
+  version, ends with `; profile <name>` when the settings are those of a
+  built-in profile. `update` and the desktop program read it and use that
+  profile by default.
+  1. **No format change.** The text is limited to 256 bytes and no reader
+     interprets it, so 0.4.0 to 0.6.0 read these archives. It is read after
+     the archive is open, because the index of an encrypted archive is sealed.
+  2. **The settings count, not the name a profile gives itself:** an exported
+     and edited profile keeps the name "Balanced". `same_as_builtin` compares
+     all settings but threads, memory and temporary storage, and verification.
+     A limit on the decoder's memory or on the dictionary counts, because it
+     decides which codecs may be used.
+  3. **The text is not trusted.** Only the exact name of a built-in profile
+     counts; everything else is the same as no name.
+  4. **An archive without a name** is updated at `Balanced` with a note and
+     stays without one, because most of it may have been made otherwise.
+     `--profile` gives it one. An update with changed settings takes it away.
+- **Rejected:** storing the whole profile (kilobytes in every archive, and
+  settings from an untrusted file would decide memory and time), and a new
+  section of the index (older releases would skip it, but nothing needs it).
+- **Cost accepted:** up to 30 bytes for each copy of the index before it is
+  compressed.
+
+<a id="d-0099"></a>
+## D-0099 WAVE audio through TAK-X (measured, not in 0.7.0)
+
+- **Method:** a stream transform `wav-takx` that takes the files that `wav-flac`
+  takes and stores their samples as a TAK-X stream (TAK-X 2.16.0, MIT, by the
+  author of Packer) instead of a FLAC stream.
+- **Measured** on `wav-cc0` (32,482,096 bytes, Linux, four threads, five rounds
+  with the released 0.6.0 in turns, run
+  [`52422359106`](https://github.com/mkduncan/Packer/actions/runs/52422359106)):
+
+  | | Balanced | Maximum | Creation | Extraction |
+  |---|---:|---:|---:|---:|
+  | `wav-flac` (0.6.0) | 16,738,004 | 16,738,034 | 1 | 1 |
+  | `wav-takx`, preset 1 | 16,228,904 | 16,228,932 | 0.48 to 0.49 times as fast | 0.53 to 0.54 |
+  | `wav-takx`, preset 2 | 16,099,181 | 16,099,211 | 0.15 times as fast | 0.42 to 0.43 |
+
+- **Decision:** not in 0.7.0. On Windows the library's tables lie in writable
+  static memory, so every start of the program takes 2.5 MiB more, whether
+  there is audio or not. Under the 12 MiB of the memory tests the debug build
+  and the coverage build ended with the wrong exit code because of it (runs
+  [`52496905205`](https://github.com/mkduncan/Packer/actions/runs/52496905205),
+  [`52523196504`](https://github.com/mkduncan/Packer/actions/runs/52523196504)).
+  The limit of the tests stays. 3% for one kind of file does not justify more
+  memory for all.
+- **When it is tried again:** the tables have to be made when they are first
+  used. The code is at `refs/pull/79/head`, commit `d810c9f`: preset 1, in
+  Maximum and Extreme only, because creation misses the limit of half the speed
+  that Balanced has. The number `0x0094` stays reserved for it.
+
+<a id="d-0100"></a>
+## D-0100 GIF images as pixels (0.7.0)
+
+- **Problem:** GIF packs its images with LZW, so Packer stored a GIF file nearly
+  as large as it is.
+- **Method:** stream transform `gif-rebuild` (`0x0095` v1, core tier). The pixels
+  are a stream of their own, and the LZW codes are written again on extraction.
+- **No encoder is bound.** LZW gives an encoder three choices: which string a
+  code stands for, where the table is cleared, and how the bytes are divided into
+  blocks. All images of the 115 files of `gif-docs` take the longest string each
+  time. The other two choices are parameters, 5 to 12 bytes for most images and
+  one byte when an image makes the choices of the image before.
+- **Decision:** on in every profile with transformations. The transform guard
+  measures each file.
+- **Measured** against 0.6.0 on `gif-docs` (115 files, 24,272,407 bytes, all of
+  them rebuilt; run
+  [`52453898656`](https://github.com/mkduncan/Packer/actions/runs/52453898656)):
+
+  | Profile | 0.6.0, bytes | 0.7.0, bytes | Creation | Extraction |
+  |---|---|---|---|---|
+  | Balanced | 24,140,421 | 19,844,481 (-17.8%) | 0.20 s to 6.01 s | 0.04 s to 0.72 s |
+  | Maximum | 24,140,567 | 16,746,274 (-30.6%) | 0.17 s to 180.97 s | 0.04 s to 2.95 s |
+
+- **GIFs inside other files:** in `silesia`, `mozilla` holds 714 of them and `samba`
+  81, and Packer opens both files. Maximum makes `mozilla` 10.9% and `samba` 8.9%
+  smaller, and the corpus 3.29% (Balanced: 0.43%). Alone, `mozilla` takes as long
+  as before. The whole corpus takes 199.4 s instead of 133.5 s at Maximum (257.9 s
+  instead of 166.8 s on another processor). Probably
+  the pixels fill one more block, which is packed when the other threads have
+  nothing left to do; that was not measured (runs
+  [`52453908882`](https://github.com/mkduncan/Packer/actions/runs/52453908882),
+  [`52463564135`](https://github.com/mkduncan/Packer/actions/runs/52463564135)).
+- **Cost accepted:** 0.6.0 only copied these files; now their pixels are
+  compressed.
+- **Rejected:** a list of corrections for images whose encoder does not take the
+  longest string. None of the 115 files needs one; such an image stays as it is.
+- **Compatibility:** 0.6.0 and older name the unknown method and refuse the files
+  that use it; the rest of the archive extracts. `--set transforms.gif-rebuild=false` makes archives that they read whole.
+
+<a id="d-0101"></a>
+## D-0101 Base64 in texts, decoded (0.7.0)
+
+- **Problem:** Base64 writes three bytes as four characters. A codec gets most of
+  that back, but a picture in it is never seen as a picture, and the repeated
+  parts of two attachments do not look alike.
+- **Method:** stream transform `base64-split` (`0x0096` v1, core tier). Each run is
+  decoded and becomes a stream, so that a JPEG in an e-mail goes through
+  `jpeg-brunsli` and equal attachments are stored once.
+- **What counts as a run:** at least 2048 characters in one line, or in lines of one
+  length. Its index entries cost more than a shorter one gives. At least 40
+  different characters keep out hexadecimal digits, DNA, and numbers, which are
+  easier to compress as they are.
+- **Decision:** on in every profile with transformations. The parts are always
+  smaller than the text, so the transform guard measures them (`measure_parts`);
+  otherwise a text could grow, because its Base64 is no longer beside text like
+  it.
+- **Cost accepted:** the classifier reads up to 1 MiB of a text instead of 64 KiB,
+  because the attachment of an e-mail or the first picture of a notebook often
+  lies behind that. Base64 that begins later in a file is not found.
+- **Measured** against 0.6.0 on `base64-text` (19 files, 48,095,273 bytes; run
+  [`52453898656`](https://github.com/mkduncan/Packer/actions/runs/52453898656)):
+
+  | Profile | 0.6.0, bytes | 0.7.0, bytes | Creation | Extraction |
+  |---|---|---|---|---|
+  | Balanced | 25,687,995 | 19,537,980 (-23.9%) | 0.80 s to 16.95 s | 0.09 s to 4.04 s |
+  | Maximum | 25,092,587 | 17,744,083 (-29.3%) | 91.31 s to 101.72 s | 0.31 s to 14.36 s |
+
+- **Rejected:** the alphabet of URLs (`-` and `_`), lines shorter than 24
+  characters, and Base64 inside binary files.
+- **Compatibility:** as for `gif-rebuild`, with `--set transforms.base64-split=false`.

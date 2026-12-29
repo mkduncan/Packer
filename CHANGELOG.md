@@ -5,7 +5,36 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-29
+
+### Fixed
+- **`packer update` no longer loses a file that was renamed and cannot be read at that moment.** 0.6.0 counted it as new, failed to read it, removed the old name, and replaced the archive: the file was in neither place, with only a warning about the new name. Now every archived file that is gone from the folder, has the size of the unreadable one, and was not found elsewhere stays under its old name. When a folder cannot be listed, every archived file that is gone stays, unless that folder was empty at the last update. The warning names what was kept, `--dry-run` reports it too, and `--on-unreadable abort` refuses. When the old place is taken, or the file can no longer be read after planning, the update stops and leaves the archive as it was. A file that was renamed, changed in size, and is unreadable, all at once, still cannot be recognized ([cli.md](docs/cli.md#update)).
+
+### Changed behaviour
+- **Archives with GIF images, or with longer Base64 in texts, need `0.7.0` or later to extract these files, in every profile that transforms files.** Balanced is one of them. The files are stored with the new methods `gif-rebuild` and `base64-split`; `0.6.0` still extracts the rest of such an archive. *What you must do:* nothing if you extract with `0.7.0`. For archives that `0.6.0` or earlier must read whole, create with `--set transforms.gif-rebuild=false --set transforms.base64-split=false` ([D-0100](docs/decision-log.md#d-0100), [D-0101](docs/decision-log.md#d-0101)).
+- **`packer update` keeps the archive's profile.** An archive made at Maximum and updated without options got Balanced blocks until now, and turned into a larger Balanced archive when an update made it anew. Archives now name the built-in profile they were made with, and `update` uses it; the desktop program does too, unless you clear the box in its update window. *What you must do:* nothing for new archives. Archives from `0.6.0` or earlier name no profile and are still updated at Balanced, with a note: give `--profile` once, and the archive remembers it. `--set` and `--codec` now change the archive's profile instead of Balanced ([cli.md](docs/cli.md#update)).
+
+### Added
+- **GIF images take 18% less space at Balanced and 31% less at Maximum.** Until now they were stored nearly as large as they are. Packer unpacks their pixels and writes the same file again on extraction, byte for byte. The 115 files of `gif-docs` (24,272,407 bytes) take 19,844,481 bytes at Balanced instead of 24,140,421, and 16,746,270 at Maximum instead of 24,140,567. All 115 can be rebuilt; a GIF whose encoder did not always take the longest string is stored as before. GIFs inside other archives are found too: `silesia`, where two of the files hold 795 of them, is 3.3% smaller at Maximum (43,156,466 bytes instead of 44,614,036).
+- **Files that stand in a text as Base64 are compressed as what they are:** pictures in web pages and notebooks, attachments of e-mails. The 19 files of `base64-text` (48,095,273 bytes) take 19,537,972 bytes at Balanced instead of 25,687,995 (24% less), and 17,744,077 at Maximum instead of 25,092,587 (29% less). It needs at least 2,048 characters in one piece, and finds only what begins in the first 1 MiB of a text.
+
+### Slower than before, and more memory
+- **Files of these two kinds take longer to pack and to extract, some of them many times as long, and need more memory:** `0.6.0` only copied GIF images and packed Base64 as text. Medians of five runs with four threads, `0.6.0` first; the memory is the highest of all runs ([every data set](docs/reports/release-0.7.0-against-0.6.0.md)):
+
+  | Files | Profile | Create, s | Extract, s | Memory to create, MiB | Memory to extract, MiB |
+  | :--- | :--- | ---: | ---: | ---: | ---: |
+  | `gif-docs`, 24 MB | Balanced | 0.14 to 8.56 | 0.06 to 1.05 | 86 to 199 | 56 to 157 |
+  | | Maximum | 0.14 to 282.80 | 0.06 to 4.07 | 86 to 938 | 56 to 323 |
+  | `base64-text`, 48 MB | Balanced | 1.08 to 27.48 | 0.15 to 6.71 | 233 to 396 | 70 to 358 |
+  | | Maximum | 122.12 to 160.55 | 0.44 to 22.30 | 625 to 1,115 | 143 to 438 |
+  | `silesia`, 212 MB, with 795 GIF images in two files | Balanced | 6.56 to 7.46 | 0.78 to 0.89 | 535 to 487 | 319 to 327 |
+  | | Maximum | 151.76 to 252.18 | 3.27 to 3.90 | 1,098 to 1,193 | 409 to 436 |
+
+  The other eight data sets keep their speed and memory. The two options under "Changed behaviour" give the old times and sizes.
+
 ## [0.6.0] - 2026-12-28
+
+> **Corrected on 29 December 2026:** the text below says that 0.4.0 verifies and extracts each result of the 20 chains; it did so for the last state of 3 of them. In each of the two growth tests one of the ten updates made the archive anew; just before it, `sources` was 2.2% larger than a new archive. And `packer update` can lose a file that was renamed and cannot be read at that moment; this is repaired in 0.7.0.
 
 ### Changed behaviour
 - **In the desktop program, File > Add files to archive... (and Add folder to archive...) are renamed to File > Add files to the list... (and Add folder to the list...)** so they are not confused with **File > Update archive...**, which updates an existing archive on disk.

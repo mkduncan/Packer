@@ -3,7 +3,6 @@
 #include "archive/codec.hpp"
 #include "archive/writer.hpp"
 #include "core/async.hpp"
-#include "core/build_info.hpp"
 #include "core/hash.hpp"
 #include "core/unicode.hpp"
 #include "engine/create.hpp"
@@ -132,6 +131,12 @@ Result<fs::FileStamp> inspect(Stream& s) {
     PACKER_TRY_ASSIGN(const std::size_t got, f.read_at(0, MutableByteSpan(head)));
     head.resize(got);
     s.c = analysis::classify(head, s.size, s.name);
+    if (s.c.text_content && head.size() < s.size) {
+        // As much as create sees of it, for the Base64 in it.
+        Bytes more(static_cast<std::size_t>(std::min<std::uint64_t>(s.size, analysis::kBase64HeadBytes)));
+        PACKER_TRY_ASSIGN(const std::size_t n, f.read_at(0, MutableByteSpan(more)));
+        s.c = analysis::classify(ByteSpan(more).first(n), s.size, s.name);
+    }
     Blake3 h;
     h.update(ByteSpan(reinterpret_cast<const std::uint8_t*>(&s.size), sizeof s.size));
     h.update(head);
@@ -327,10 +332,10 @@ struct Overhead {
 Overhead fixed_overhead(const fs::ScanResult& scan, const std::vector<Stream>& streams,
                         const std::map<std::string, Lane>& lanes,
                         std::span<const archive::BlockDesc> exact_blocks, std::uint64_t block_size,
-                        std::uint64_t extra_chunks, bool redundant_index, bool shares_streams) {
+                        std::uint64_t extra_chunks, const config::Profile& p, bool shares_streams) {
     archive::Index x;
-    x.writer = std::string(build_info::product_name) + " " + build_info::version;
-    x.optional_features = redundant_index ? archive::optional_feature::redundant_index : 0;
+    x.writer = writer_text(config::same_as_builtin(p));
+    x.optional_features = p.verification.redundant_index ? archive::optional_feature::redundant_index : 0;
     struct Where {
         std::uint64_t offset = 0, block_base = 0, block = 0;
     };
@@ -478,7 +483,7 @@ Overhead fixed_overhead(const fs::ScanResult& scan, const std::vector<Stream>& s
         if (const Digest256* d = e.type == EntryType::file ? archive::stream_digest(x, e.stream) : nullptr;
             d && *d == e.digest)
             ++implied;
-    const std::uint64_t copies = redundant_index ? 2 : 1;
+    const std::uint64_t copies = p.verification.redundant_index ? 2 : 1;
     return {archive::kHeaderSize + archive::kTrailerSize + copies * index,
             copies * sizeof(Digest256) * std::min(extra_chunks, implied)};
 }
@@ -979,9 +984,9 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
     for (const auto& [m, b] : methods)
         est.methods.emplace_back(m, b);
 
-    const Overhead fixed = fixed_overhead(scan, streams, lanes, exact_blocks, bs,
-                                          2 * static_cast<std::uint64_t>(std::llround(dedup_runs)),
-                                          p.verification.redundant_index, dedup.shares_streams());
+    const Overhead fixed =
+        fixed_overhead(scan, streams, lanes, exact_blocks, bs,
+                       2 * static_cast<std::uint64_t>(std::llround(dedup_runs)), p, dedup.shares_streams());
     const double index_slack = 0.05 * static_cast<double>(fixed.bytes); // the index record is compressed
     est.size_low =
         static_cast<std::uint64_t>(std::max(0.0, low + static_cast<double>(fixed.bytes) - index_slack));

@@ -10,16 +10,22 @@ Modes:
            --prev-cache DIR --deps-cache .deps/dl
 
      Runs:
-       - 20 chains x 10 updates x 10 random changes (plain, encrypted, recovery),
-         printing each chain's seed, checking verify + extract + testtool compare
-         on every step, plus released v0.4.0 verify/extract compatibility.
+       - 20 chains x 10 updates (plain, encrypted, recovery), printing each
+         chain's seed, checking verify + extract + testtool compare on every step.
+         14 of them have many blocks and one or two changes per update, so that
+         at least 100 of the 200 updates copy blocks; the others have few small
+         files and 10 changes. Released v0.4.0 verifies and extracts the last
+         state of all 20.
        - Explicit --dry-run and --keep-deleted checks.
-       - Random SIGKILL loop until at least 50 kills land before the rename:
+       - Random SIGKILL loop until at least 50 kills land before the rename, and
+         20 each for an encrypted archive and one with a recovery record:
          every kill before rename must keep the exact old archive intact,
          every kill after rename must leave a complete verified new archive,
          and the next update cleans up leftover .packer-tmp files.
        - Lasting speed check on `sources` at Maximum: changing 1 file must take
          <= 0.10x the time of a fresh `create`.
+       - An archive of `sources` made at Maximum and updated without options must
+         stay within 64 bytes of one updated with `--profile Maximum`.
 
   2. Single-corpus speed benchmark (`bench.yml` mode=update):
        python3 scripts/check-update.py --packer path/to/packer \\
@@ -33,6 +39,7 @@ Modes:
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import gzip
 import hashlib
 import importlib.util
@@ -126,8 +133,12 @@ def mutate_tree(
     changes: int,
     *,
     allow_same_mtime: bool = False,
+    scale: int = 1,
 ) -> None:
-    """Apply `changes` deterministic random changes (add, modify, move, delete, replace file->dir)."""
+    """Apply `changes` deterministic random changes (add, modify, move, delete, replace file->dir).
+
+    New contents are `scale` times as large.
+    """
 
     def alloc_id() -> int:
         val = next_id[0]
@@ -144,7 +155,7 @@ def mutate_tree(
             cur = cur.parent
         if p.exists():
             return False
-        sz = 256 + rng.randrange(12_000)
+        sz = scale * (256 + rng.randrange(12_000))
         data = make_compressible(rng, sz) if rng.randrange(2) == 0 else rng.randbytes(sz)
         write_tree_file(root, rel, data, rng)
         live_files.append(rel)
@@ -168,7 +179,7 @@ def mutate_tree(
                 p.write_bytes(data)
                 os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
             else:
-                sz = 200 + rng.randrange(14_000)
+                sz = scale * (200 + rng.randrange(14_000))
                 data = make_compressible(rng, sz) if rng.randrange(2) == 0 else rng.randbytes(sz)
                 write_tree_file(root, live_files[idx], data, rng)
         elif kind == 2:
@@ -205,6 +216,11 @@ def classify_kill_outcome(
     cur_sha = sha256_file(archive_path)
     kind = "before_rename" if cur_sha == old_sha256 else "after_rename"
     return kind, bool(leftover_files)
+
+
+def payload_was_written(leftover_files: list[pathlib.Path]) -> bool:
+    """Whether the temporary archive holds more than a header and a key record."""
+    return any(p.stat().st_size >= 65_536 for p in leftover_files)
 
 
 def check_speed_ratio(t_create: float, t_update: float, max_ratio: float) -> tuple[float, bool]:
@@ -305,6 +321,50 @@ def verify_and_extract(
     compare_trees(testtool, expected_src, extract_dir / expected_src.name)
 
 
+@dataclasses.dataclass(frozen=True)
+class ChainKind:
+    encrypted: bool
+    recovery: bool
+    profile: str
+    # Many blocks and few changes, so that most updates keep blocks. The other chains have a few tiny files with
+    # many changes, and nearly every update makes their archive anew.
+    many_blocks: bool
+
+    @property
+    def mode(self) -> str:
+        return "encrypted" if self.encrypted else "recovery3%" if self.recovery else "plain"
+
+    @property
+    def options(self) -> list[str]:
+        if not self.many_blocks:
+            return ["--profile", self.profile]
+        # Solid blocks of 1 MiB in the Balanced chains, and one block for each file in the others.
+        solid = ["--set", "solid.block_mib=1"] if self.profile == "Balanced" else ["--set", "solid.enabled=false"]
+        return ["--profile", self.profile, *solid]
+
+
+def chain_kind(chain: int) -> ChainKind:
+    return ChainKind(
+        encrypted=chain in (14, 15, 16),
+        recovery=chain in (17, 18, 19),
+        profile="Balanced" if chain % 3 == 0 else "Quick",
+        many_blocks=chain >= 6,
+    )
+
+
+# Of the 200 updates of the 20 chains, this many must copy at least one block.
+MIN_KEEPING = {"all": 100, "encrypted": 15, "recovery3%": 15}
+
+
+def too_few_kept(keeping: dict[str, int]) -> list[str]:
+    counts = {**keeping, "all": sum(keeping.values())}
+    return [
+        f"{counts.get(mode, 0)} updates ({mode}) copied a block, and at least {least} must"
+        for mode, least in MIN_KEEPING.items()
+        if counts.get(mode, 0) < least
+    ]
+
+
 def run_chains(
     packer: pathlib.Path,
     testtool: pathlib.Path,
@@ -325,16 +385,19 @@ def run_chains(
     chains_root = work / "chains"
     chains_root.mkdir(parents=True, exist_ok=True)
     v040_checked = 0
+    keeping: dict[str, int] = {}
+    anew = 0
 
     for chain in range(chains):
         seed = 20260600 + chain
         rng = random.Random(seed)
-        encrypted = chain in (14, 15, 16)
-        recovery = chain in (17, 18, 19)
-        profile = "Balanced" if (chain % 3 == 0) else "Quick"
-        pw = f"chain-pw-{chain}" if encrypted else None
-        mode_tag = "encrypted" if encrypted else ("recovery3%" if recovery else "plain")
-        print(f"[chains] chain {chain + 1}/{chains} seed={seed} profile={profile} mode={mode_tag}", flush=True)
+        kind = chain_kind(chain)
+        pw = f"chain-pw-{chain}" if kind.encrypted else None
+        print(
+            f"[chains] chain {chain + 1}/{chains} seed={seed} {' '.join(kind.options)} mode={kind.mode} "
+            f"many_blocks={kind.many_blocks}",
+            flush=True,
+        )
 
         cdir = chains_root / f"c{chain}"
         src = cdir / "tree"
@@ -344,50 +407,63 @@ def run_chains(
 
         live_files: list[str] = []
         next_id = [0]
-        for _ in range(14):
+        scale = 10 if kind.many_blocks else 1
+        changes = 1 + chain % 2 if kind.many_blocks else changes_per_update
+        for _ in range(60 if kind.many_blocks else 14):
             rel = f"init_{next_id[0]}.dat"
             next_id[0] += 1
-            sz = 400 + rng.randrange(8_000)
+            sz = scale * (400 + rng.randrange(8_000))
             data = make_compressible(rng, sz) if rng.randrange(2) == 0 else rng.randbytes(sz)
             write_tree_file(src, rel, data, rng)
             live_files.append(rel)
 
-        create_cmd = [str(packer), "create", str(arc), str(src), "--profile", profile, "--overwrite", "--quiet"]
+        create_cmd = [str(packer), "create", str(arc), str(src), *kind.options, "--overwrite", "--quiet"]
         stdin_text = None
-        if encrypted:
+        if kind.encrypted:
             create_cmd += ["--encrypt", "--password-stdin"]
             stdin_text = f"{pw}\n"
-        if recovery:
+        if kind.recovery:
             create_cmd += ["--recovery", "3%"]
         run_cmd(create_cmd, stdin_text=stdin_text)
+        updates = []
 
         for step in range(updates_per_chain):
             check_content = (step % 3 == 0)
-            mutate_tree(src, live_files, rng, next_id, changes_per_update, allow_same_mtime=check_content)
-            ucmd = [str(packer), "update", str(arc), str(src), "--profile", profile, "--quiet", "--json"]
+            mutate_tree(src, live_files, rng, next_id, changes, allow_same_mtime=check_content, scale=scale)
+            ucmd = [str(packer), "update", str(arc), str(src), *kind.options, "--quiet", "--json"]
             if check_content:
                 ucmd.append("--check-content")
-            if encrypted:
+            if kind.encrypted:
                 ucmd.append("--password-stdin")
             res = run_cmd(ucmd, stdin_text=stdin_text)
             rep = json.loads(res.stdout)
             if not rep.get("post_write_verified"):
                 raise RuntimeError(f"chain {chain} step {step}: post_write_verified is false: {rep}")
-            if recovery and rep.get("recovery_bytes", 0) <= 0:
+            if kind.recovery and rep.get("recovery_bytes", 0) <= 0:
                 raise RuntimeError(f"chain {chain} step {step}: recovery record lost: {rep}")
+            copied, fresh = rep["blocks_copied"], rep["rebuilt_fresh"]
+            updates.append(f"{copied}/{rep['blocks']}{' anew' if fresh else ''}")
+            keeping[kind.mode] = keeping.get(kind.mode, 0) + (copied > 0)
+            anew += bool(fresh)
             verify_and_extract(packer, testtool, arc, src, out, password=pw)
+        print(f"[chains]   blocks copied: {', '.join(updates)}", flush=True)
 
-        # Verify released v0.4.0 reads plain, encrypted, and format 1.2 recovery updated archives.
-        if v040_bin is not None and chain in (0, 14, 17):
+        # Released v0.4.0 reads the last state of every chain.
+        if v040_bin is not None:
             verify_and_extract(v040_bin, testtool, arc, src, cdir / "extract-v040", password=pw)
             v040_checked += 1
-            print(f"[chains]   v{V040_VERSION} verified and extracted chain {chain} ({mode_tag}) bit-exactly", flush=True)
 
         # Clean per-chain directory to bound disk usage.
         shutil.rmtree(cdir)
 
-    if v040_bin is not None and v040_checked < 3:
-        raise RuntimeError(f"expected 3 v{V040_VERSION} compat checks, ran {v040_checked}")
+    print(
+        f"[chains] of {chains * updates_per_chain} updates, {sum(keeping.values())} copied a block "
+        f"({', '.join(f'{n} {mode}' for mode, n in sorted(keeping.items()))}) and {anew} made the archive anew; "
+        f"v{V040_VERSION} verified and extracted the last state of {v040_checked} chains",
+        flush=True,
+    )
+    if errors := too_few_kept(keeping):
+        raise RuntimeError("; ".join(errors))
 
     # Dedicated --dry-run and --keep-deleted checks.
     special = work / "special"
@@ -417,7 +493,7 @@ def run_chains(
     if not (out / "folder" / "gone.txt").is_file() or not (out / "folder" / "added.txt").is_file():
         raise RuntimeError("--keep-deleted did not preserve gone.txt alongside added.txt")
     shutil.rmtree(special)
-    print(f"[chains] PASS: {chains} chains x {updates_per_chain} updates x {changes_per_update} changes + v{V040_VERSION} compat", flush=True)
+    print("[chains] PASS", flush=True)
 
 
 def run_kill_safety(
@@ -425,10 +501,20 @@ def run_kill_safety(
     testtool: pathlib.Path,
     work: pathlib.Path,
     target_before_rename: int,
+    mode: str = "plain",
 ) -> None:
+    """Kill updates of a plain archive, an encrypted one, or one with a recovery record.
+
+    A kill counts when it comes before the rename and, with the other two modes, after payload was written, so that
+    none counts that came while the key was derived.
+    """
     if os.name == "nt":
         raise RuntimeError("SIGKILL safety loop is POSIX-only")
-    kdir = work / "kill-safety"
+    kdir = work / f"kill-safety-{mode}"
+    password = "kill-pw" if mode == "encrypted" else None
+    stdin_text = f"{password}\n" if password else None
+    stdin_args = ["--password-stdin"] if password else []
+    create_args = {"plain": [], "encrypted": ["--encrypt"], "recovery3%": ["--recovery", "3%"]}[mode]
     if kdir.exists():
         shutil.rmtree(kdir)
     old_src = kdir / "old" / "dataset"
@@ -445,8 +531,16 @@ def run_kill_safety(
         write_tree_file(old_src, f"bin/b{i:02d}.bin", rng.randbytes(2_000_000), rng)
 
     base_arc = kdir / "base.pkra"
-    run_cmd([str(packer), "create", str(base_arc), str(old_src), "--profile", "Balanced", "--overwrite", "--quiet"])
+    run_cmd(
+        [str(packer), "create", str(base_arc), str(old_src), "--profile", "Balanced", "--overwrite", "--quiet"]
+        + create_args
+        + stdin_args,
+        stdin_text=stdin_text,
+    )
     old_sha = sha256_file(base_arc)
+
+    def update_command(archive: pathlib.Path) -> list[str]:
+        return [str(packer), "update", str(archive), str(new_src), "--profile", "Balanced", "--quiet", *stdin_args]
 
     shutil.copytree(old_src, new_src)
     # Modify 2 small files (~700 KiB, ~1.9% dead <= 3% whole-archive limit) and add 4 MiB
@@ -459,7 +553,7 @@ def run_kill_safety(
     cal_arc = kdir / "cal.pkra"
     shutil.copyfile(base_arc, cal_arc)
     t0 = time.perf_counter()
-    cal_res = run_cmd([str(packer), "update", str(cal_arc), str(new_src), "--profile", "Balanced", "--json", "--quiet"])
+    cal_res = run_cmd([*update_command(cal_arc), "--json"], stdin_text=stdin_text)
     t_cal = max(0.05, time.perf_counter() - t0)
     cal_rep = json.loads(cal_res.stdout)
     if (
@@ -469,14 +563,19 @@ def run_kill_safety(
         or cal_rep.get("blocks_copied", 0) < 1
     ):
         raise RuntimeError(f"SIGKILL calibration did not perform expected incremental update: {cal_rep}")
-    verify_and_extract(packer, testtool, cal_arc, new_src, kdir / "cal_out")
+    verify_and_extract(packer, testtool, cal_arc, new_src, kdir / "cal_out", password=password)
     cal_arc.unlink()
     shutil.rmtree(kdir / "cal_out")
-    print(f"[sigkill] calibrated update duration: {t_cal:.3f} s; targeting >= {target_before_rename} kills before rename", flush=True)
+    print(
+        f"[sigkill] {mode}: calibrated update duration: {t_cal:.3f} s; "
+        f"targeting >= {target_before_rename} kills before rename",
+        flush=True,
+    )
 
     work_arc = kdir / "live.pkra"
     shutil.copyfile(base_arc, work_arc)
     before_rename = 0
+    too_early = 0
     after_rename = 0
     saw_leftover = 0
     leftovers_cleaned = 0
@@ -493,10 +592,15 @@ def run_kill_safety(
             delay = rng.uniform(0.70 * t_cal, 1.15 * t_cal)
 
         proc = subprocess.Popen(
-            [str(packer), "update", str(work_arc), str(new_src), "--profile", "Balanced", "--quiet"],
+            update_command(work_arc),
+            stdin=subprocess.PIPE if stdin_text else subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            text=True,
         )
+        if stdin_text and proc.stdin:
+            proc.stdin.write(stdin_text)
+            proc.stdin.close()
         time.sleep(delay)
         if proc.poll() is None:
             proc.send_signal(signal.SIGKILL)
@@ -504,26 +608,28 @@ def run_kill_safety(
 
         leftovers = sorted(kdir.glob("live.pkra.*.packer-tmp"))
         kind, has_leftover = classify_kill_outcome(work_arc, old_sha, leftovers)
-        if kind == "before_rename":
+        if kind == "before_rename" and mode != "plain" and not payload_was_written(leftovers):
+            too_early += 1
+            for lf in leftovers:
+                lf.unlink(missing_ok=True)
+        elif kind == "before_rename":
             before_rename += 1
             if has_leftover:
                 saw_leftover += 1
             # Verify the old archive is 100% intact on every kill before rename, and extract-compare periodically.
-            run_cmd([str(packer), "verify", str(work_arc), "--quiet"])
+            run_cmd([str(packer), "verify", str(work_arc), "--quiet", *stdin_args], stdin_text=stdin_text)
             if before_rename <= 3 or before_rename == target_before_rename:
-                verify_and_extract(packer, testtool, work_arc, old_src, kdir / "check_old")
+                verify_and_extract(packer, testtool, work_arc, old_src, kdir / "check_old", password=password)
                 shutil.rmtree(kdir / "check_old")
 
             # On the first kill that left a .packer-tmp behind, prove the next clean update removes it.
             if has_leftover and leftovers_cleaned == 0:
-                rep = json.loads(
-                    run_cmd([str(packer), "update", str(work_arc), str(new_src), "--profile", "Balanced", "--json", "--quiet"]).stdout
-                )
+                rep = json.loads(run_cmd([*update_command(work_arc), "--json"], stdin_text=stdin_text).stdout)
                 removed = [x for x in rep.get("leftovers", []) if x.get("removed")]
                 if not removed or list(kdir.glob("live.pkra.*.packer-tmp")):
                     raise RuntimeError(f"next update did not clean leftover temp files: {rep}")
                 leftovers_cleaned += len(removed)
-                verify_and_extract(packer, testtool, work_arc, new_src, kdir / "check_after_clean")
+                verify_and_extract(packer, testtool, work_arc, new_src, kdir / "check_after_clean", password=password)
                 shutil.rmtree(kdir / "check_after_clean")
                 shutil.copyfile(base_arc, work_arc)
             else:
@@ -534,13 +640,14 @@ def run_kill_safety(
             for lf in leftovers:
                 lf.unlink(missing_ok=True)
             # Kill landed after rename (or right as update finished): archive MUST be complete and valid!
-            verify_and_extract(packer, testtool, work_arc, new_src, kdir / "check_new")
+            verify_and_extract(packer, testtool, work_arc, new_src, kdir / "check_new", password=password)
             shutil.rmtree(kdir / "check_new")
             shutil.copyfile(base_arc, work_arc)
 
         if attempts % 15 == 0:
             print(
-                f"[sigkill] progress: attempts={attempts} before_rename={before_rename}/{target_before_rename} "
+                f"[sigkill] progress: attempts={attempts} too_early={too_early} "
+                f"before_rename={before_rename}/{target_before_rename} "
                 f"after_rename={after_rename} saw_leftover={saw_leftover}",
                 flush=True,
             )
@@ -555,7 +662,8 @@ def run_kill_safety(
         )
     shutil.rmtree(kdir)
     print(
-        f"[sigkill] PASS: {before_rename} kills before rename (old archive exact), "
+        f"[sigkill] PASS: {mode}: {before_rename} kills before rename (old archive exact), "
+        f"{too_early} before any payload was written (not counted), "
         f"{after_rename} after rename (new archive verified+compared), "
         f"{saw_leftover} runs left .packer-tmp ({leftovers_cleaned} cleaned by next update)",
         flush=True,
@@ -770,6 +878,48 @@ def run_growth_check(
     return summary
 
 
+def run_profile_check(
+    packer: pathlib.Path,
+    work: pathlib.Path,
+    corpus_dir: pathlib.Path,
+    *,
+    updates: int,
+    max_bytes: int,
+    seed: int,
+) -> None:
+    """An archive made at Maximum and updated without options must be as small as with `--profile Maximum`."""
+    src_data = corpus_dir / "data" if (corpus_dir / "data").is_dir() else corpus_dir
+    for password in (None, "profile-pw"):
+        mode = "encrypted" if password else "plain"
+        pdir = work / f"profile-{mode}"
+        tree = pdir / corpus_dir.name
+        shutil.copytree(src_data, tree)
+        kept, given = pdir / "kept.pkra", pdir / "given.pkra"
+        secret = ["--password-stdin"] if password else []
+        stdin_text = f"{password}\n" if password else None
+        encrypt = ["--encrypt"] if password else []
+        run_cmd([str(packer), "create", str(kept), str(tree), "--profile", "Maximum", "--quiet", *encrypt, *secret],
+                stdin_text=stdin_text)
+        shutil.copyfile(kept, given)
+        files = sorted((p for p in tree.rglob("*") if p.is_file()), key=lambda p: p.relative_to(tree).as_posix())
+        rng = random.Random(seed)
+        for step in range(1, updates + 1):
+            for fp in rng.sample(files, 10):
+                mutate_corpus_file(fp, step, rng)
+            for arc, options in ((kept, []), (given, ["--profile", "Maximum"])):
+                res = run_cmd([str(packer), "update", str(arc), str(tree), *options, "--quiet", "--json", *secret],
+                              stdin_text=stdin_text)
+                rep = json.loads(res.stdout)
+                if rep["profile"] != "Maximum" or rep["profile_from_archive"] != (not options):
+                    raise RuntimeError(f"profile check ({mode}), step {step}: updated with {rep['profile']}")
+            print(f"[profile] {mode} step {step}/{updates}: without options={kept.stat().st_size} B, "
+                  f"with --profile Maximum={given.stat().st_size} B", flush=True)
+            if abs(kept.stat().st_size - given.stat().st_size) > max_bytes:
+                raise RuntimeError(f"profile check ({mode}), step {step}: more than {max_bytes} B apart")
+        shutil.rmtree(pdir)
+    print("[profile] PASS: updates without options keep the archive's profile", flush=True)
+
+
 def self_test() -> int:
     with tempfile.TemporaryDirectory(prefix="packer-check-update-selftest-") as td:
         root = pathlib.Path(td)
@@ -799,6 +949,9 @@ def self_test() -> int:
         assert classify_kill_outcome(arc, orig_sha, []) == ("before_rename", False)
         arc.write_bytes(b"new-archive-bytes")
         assert classify_kill_outcome(arc, orig_sha, []) == ("after_rename", False)
+        assert not payload_was_written([]) and not payload_was_written([tmp])
+        tmp.write_bytes(bytes(65_536))
+        assert payload_was_written([tmp])
 
         # 3. Speed & growth ratio gates.
         assert check_speed_ratio(100.0, 9.5, 0.10) == (0.095, True)
@@ -835,7 +988,20 @@ def self_test() -> int:
         mutate_corpus_file(bfile, 4, rng)
         assert b"PKR-UPD-04-" in bfile.read_bytes()
 
-    print("check-update self-test PASSED (mutation, kill classification, speed/growth ratio, file selection).")
+        # 5. The chains, and how many of their updates must copy blocks.
+        kinds = [chain_kind(c) for c in range(20)]
+        assert sum(k.many_blocks for k in kinds) == 14
+        assert all(k.many_blocks for k in kinds if k.mode != "plain")
+        assert sum(k.mode == "encrypted" for k in kinds) == sum(k.mode == "recovery3%" for k in kinds) == 3
+        assert {tuple(k.options[2:]) for k in kinds if k.many_blocks} == {
+            ("--set", "solid.block_mib=1"),
+            ("--set", "solid.enabled=false"),
+        }
+        assert too_few_kept({"plain": 70, "encrypted": 15, "recovery3%": 15}) == []
+        assert len(too_few_kept({"plain": 69, "encrypted": 15, "recovery3%": 15})) == 1
+        assert len(too_few_kept({"plain": 170, "encrypted": 14})) == 2
+
+    print("check-update self-test PASSED (mutation, kill classification, speed/growth ratio, file selection, chains).")
     return 0
 
 
@@ -907,11 +1073,14 @@ def main() -> int:
         a.changes_per_update,
     )
     run_kill_safety(packer, testtool, work, a.kills_before_rename)
+    for mode in ("encrypted", "recovery3%"):
+        run_kill_safety(packer, testtool, work, a.kills_before_rename * 2 // 5, mode)
 
     # Materialize `sources` and `mixed` corpora from .deps/dl and verify:
     #  1) `sources` Maximum single-file update <= 0.10x create time
-    #  2) `sources` Balanced 10 updates x 10 changed files <= 1.05x fresh create size
-    #  3) `mixed` Balanced 10 updates x 1 changed file <= 1.05x fresh create size
+    #  2) `sources` Maximum 3 updates without options within 64 B of --profile Maximum, plain and encrypted
+    #  3) `sources` Balanced 10 updates x 10 changed files <= 1.05x fresh create size
+    #  4) `mixed` Balanced 10 updates x 1 changed file <= 1.05x fresh create size
     corpora_out = work / "corpora"
     corpus_cache = a.corpus_cache.resolve() if a.corpus_cache else (work / "corpus-cache")
     run_cmd([
@@ -939,6 +1108,7 @@ def main() -> int:
         max_ratio=a.sources_max_ratio,
         json_out=a.json_out,
     )
+    run_profile_check(packer, work, corpora_out / "sources", updates=3, max_bytes=64, seed=20260652)
     run_growth_check(
         packer,
         testtool,
