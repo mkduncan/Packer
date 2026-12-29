@@ -1,6 +1,6 @@
 # 0.7.0 against 0.6.0: size, speed and memory
 
-Generated from the job logs of the `bench.yml` compare runs listed in the tables: the released `0.6.0` program against commit `1c23fe1`, whose version number still was `0.6.0`. After it only that number, documents and the download step of `scripts/bench-corpus.py` changed. `ubuntu-24.04` runners, interleaved rounds, medians of five, 4 threads. Every archive was extracted and compared byte for byte. Speed is 0.6.0's time divided by the new time, so above 1 is faster. A peak is the highest of all rounds. No archive has a recovery record.
+Generated from the job logs of the `bench.yml` compare runs listed in the tables: the released `0.6.0` program against commit `1c23fe1`, whose version number still was `0.6.0`. After it only that number, documents, CI scripts and a handler for the Windows debug build changed. `ubuntu-24.04` runners, interleaved rounds, medians of five, 4 threads. Every archive was extracted and compared byte for byte. Speed is 0.6.0's time divided by the new time, so above 1 is faster. A peak is the highest of all rounds. No archive has a recovery record.
 
 GIF images and texts with Base64 are stored decoded in every profile with transformations, and audio as a TAK-X stream at Maximum and Extreme (D-0099, D-0100, D-0101). `silesia` changes because two of its files hold 795 GIF images. The other archives are 34 to 54 bytes larger, because an archive now names its profile (D-0098).
 
