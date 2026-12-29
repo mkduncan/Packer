@@ -186,6 +186,696 @@
       ],
       "expected_tree_sha256": "77d803c1715e9bf35307237c20633c592f0abb51ddd860e7cfb79bb4eef7b76c"
     },
+    "gif-docs": {
+      "optional": true,
+      "description": "115 screen recordings and drawings from the documentation of Godot, .NET and Win32",
+      "license": "CC-BY-3.0 (Godot docs), CC-BY-4.0 (.NET and Win32 docs)",
+      "source": "https://github.com/godotengine/godot-docs (commit a272665d44635ec24da0d73835198b3273c58053), https://github.com/dotnet/docs (commit 2090bc3bcd15bfc5be7c54351d68e47468af4a55), https://github.com/MicrosoftDocs/win32 (commit bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583)",
+      "kind": "files",
+      "files": [
+        {
+          "name": "godot-docs-gdextension_c_moving_sprite.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/engine_details/engine_api/gdextension/img/gdextension_c_moving_sprite.gif",
+          "sha256": "42331924849532bf1a86f1207b701c42172a6a0f890deb5cc1ba8f12b144b83e"
+        },
+        {
+          "name": "godot-docs-draw_path2d.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/getting_started/first_2d_game/img/draw_path2d.gif",
+          "sha256": "813350193af0a443db2d95072b4428694790ec48641e5718472fe2a3cb8cd3d3"
+        },
+        {
+          "name": "godot-docs-squash-the-creeps-final.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/getting_started/first_3d_game/img/squash-the-creeps-final.gif",
+          "sha256": "56cc9be0ea58df67a9f2048c24bde81b3fbf8fa363c28cd209912f522b8739e2"
+        },
+        {
+          "name": "godot-docs-scripting_first_script_moving_with_input.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/getting_started/step_by_step/img/scripting_first_script_moving_with_input.gif",
+          "sha256": "82de05a961d602ae75c996c51c82eec1355cf54a1b49718db79c6ce2ad6b9e7c"
+        },
+        {
+          "name": "godot-docs-emission_mask_border.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/2d/img/emission_mask_border.gif",
+          "sha256": "0316edaeae3e62902fb55187e5c51c60b55e66196fe81a05291c720a1c282ea3"
+        },
+        {
+          "name": "godot-docs-emission_mask_solid.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/2d/img/emission_mask_solid.gif",
+          "sha256": "155d59351fc69f6b09ae405e23c07b885e4ba650c874907586e9654c153c113c"
+        },
+        {
+          "name": "godot-docs-paranim11.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/2d/img/paranim11.gif",
+          "sha256": "f11e8175d646e3c3e81492ec3b565589f28f7586310dfaf318aa5916b6b80caa"
+        },
+        {
+          "name": "godot-docs-paranim14.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/2d/img/paranim14.gif",
+          "sha256": "97c978db6907df81d286c32459e7f61015853695c2998d044957417434ba06a2"
+        },
+        {
+          "name": "godot-docs-paranim18.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/2d/img/paranim18.gif",
+          "sha256": "0f0ac7fae56889fd68aa27c20c6af950737db6afb1e6077fb02a1b0db21dd569"
+        },
+        {
+          "name": "godot-docs-paranim21.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/2d/img/paranim21.gif",
+          "sha256": "882ea20de148ac051f1b0850a3b7c8165d5cb373808427c3c34583b707f40a92"
+        },
+        {
+          "name": "godot-docs-paranim4.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/2d/img/paranim4.gif",
+          "sha256": "a12a8df080d5158a4f2ed267187e7d7e944111d72065ee8b8c2a6292748acfa2"
+        },
+        {
+          "name": "godot-docs-paranim6.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/2d/img/paranim6.gif",
+          "sha256": "95e9f8a34ccc55aa2318972eb1ce1894e5d3532ae8b84bbbafe34a942c2f1916"
+        },
+        {
+          "name": "godot-docs-paranim8.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/2d/img/paranim8.gif",
+          "sha256": "9d4f5ebb2c926215363db0f3474741b5facd1ca982347c37f532c18aa5379fce"
+        },
+        {
+          "name": "godot-docs-transforms_gimbal.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/3d/img/transforms_gimbal.gif",
+          "sha256": "1cb17de7fa4d08252afeefd77b1dd5ded0e3c6e646f3f06c20068e70839f31c8"
+        },
+        {
+          "name": "godot-docs-transforms_interpolate2.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/3d/img/transforms_interpolate2.gif",
+          "sha256": "3cfda0560233dca4833ad4e1aff35d6e1b146cdbfea43f1d1f2cbbb735e547c2"
+        },
+        {
+          "name": "godot-docs-transforms_rotate2.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/3d/img/transforms_rotate2.gif",
+          "sha256": "93a8da1682423a3b5e3839beaa623021587aa0009d1851180aa43a3d88d4afbe"
+        },
+        {
+          "name": "godot-docs-animtree_badanimcondition.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/animation/img/animtree_badanimcondition.gif",
+          "sha256": "6d89d101ace675013adb9f1377e22aaefc46a913ef83c98d84e00f636cb8fd6d"
+        },
+        {
+          "name": "godot-docs-animtree_connections.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/animation/img/animtree_connections.gif",
+          "sha256": "b41ee60feb29bb738e08d6eb45a4796f2d68d42be2752b7c09c4c07257c1d283"
+        },
+        {
+          "name": "godot-docs-animtree_goodanimexpression.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/animation/img/animtree_goodanimexpression.gif",
+          "sha256": "114d9fd4d74dad30eaec063b05bf024c822f135ae2b71d14dec5e3c7ec983c72"
+        },
+        {
+          "name": "godot-docs-skel2d20.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/animation/img/skel2d20.gif",
+          "sha256": "2bccf222e12e942477fc177bb557eb62d15e5b5d59d980451f23e3bcb97d8354"
+        },
+        {
+          "name": "godot-docs-tutovec_torso1.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/animation/img/tutovec_torso1.gif",
+          "sha256": "dae22fbf8c6748ba6446ab94ac818cbcf451595490e909971a7879268e6432df"
+        },
+        {
+          "name": "godot-docs-tutovec_torso4.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/animation/img/tutovec_torso4.gif",
+          "sha256": "21aa2b82539d682d3330d3806670e50e9172a3380420c5bfc07642a1c8f239cb"
+        },
+        {
+          "name": "godot-docs-bezier_cubic_points.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/math/img/bezier_cubic_points.gif",
+          "sha256": "0e10d6da5983ab624704b394383ee3684093125e5dab5ebf4412fd6f0f939f78"
+        },
+        {
+          "name": "godot-docs-bezier_interpolation_speed.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/math/img/bezier_interpolation_speed.gif",
+          "sha256": "4e8173151d12c1d76dbac7d6f7487ed6bbd660f067ff206f45a5c0fe97824dc1"
+        },
+        {
+          "name": "godot-docs-interpolation_follow.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/math/img/interpolation_follow.gif",
+          "sha256": "cc46977869a548008b78aff130a9d72e9c6e0480dcdcf82156fe5d8c916958a7"
+        },
+        {
+          "name": "godot-docs-interpolation_vector.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/math/img/interpolation_vector.gif",
+          "sha256": "a01bffc2d80abbed1957941f81cdd44f1c39ebe734557a9cd342aa18369d47da"
+        },
+        {
+          "name": "godot-docs-nav_edge_connection3d.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/navigation/img/nav_edge_connection3d.gif",
+          "sha256": "02aa344ad975ab8ab2452fe4270223acd176d3829626fbf5a02bf1c986f78f68"
+        },
+        {
+          "name": "godot-docs-nav_static_obstacle_build.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/navigation/img/nav_static_obstacle_build.gif",
+          "sha256": "e0a3c8f35a3cb56e0c4c806997191b43b11e6e9a2a6668f86d9aaa69d1b073d8"
+        },
+        {
+          "name": "godot-docs-path_clip_and_limits.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/navigation/img/path_clip_and_limits.gif",
+          "sha256": "45eba3d5fa0f8ba000193ef35b24c39d2d43d8294b414b75bd7f16498327224f"
+        },
+        {
+          "name": "godot-docs-all_motions_mask.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/performance/vertex_animation/img/all_motions_mask.gif",
+          "sha256": "bc9e458a68ac10a6d67853b678f38fe76f7f3231dd803bb9a2d33a25c4e05de2"
+        },
+        {
+          "name": "godot-docs-sidetoside.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/performance/vertex_animation/img/sidetoside.gif",
+          "sha256": "def232fac1243e3f9346cb3a413a62ae9decc71f479f7bc5d466a442c30c20d9"
+        },
+        {
+          "name": "godot-docs-wave.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/performance/vertex_animation/img/wave.gif",
+          "sha256": "16f570c1453e46c8d5417c689b6ec5b109685e8f4b066b203840bad1f7b447f5"
+        },
+        {
+          "name": "godot-docs-k2d_compare.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/physics/img/k2d_compare.gif",
+          "sha256": "61d72473aa8714262ab139314dbb1a6fb1321aa05605c697790a51af1cd5a60b"
+        },
+        {
+          "name": "godot-docs-rotating_in_editor.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/plugins/img/rotating_in_editor.gif",
+          "sha256": "ece85b9e7f60031de893a9ce560ea89234934f28d1cb1e50c5ca1812bd1dab2e"
+        },
+        {
+          "name": "godot-docs-motion_normal.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/rendering/img/motion_normal.gif",
+          "sha256": "fb97457d3c3cd83a5f86140d12ab2df1b18cdf1b0432e4f54a900172f28a4df5"
+        },
+        {
+          "name": "godot-docs-stretch_2d_expand.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/rendering/img/stretch_2d_expand.gif",
+          "sha256": "933f929eed9e123688b364483ca8eca5e49790d48cadbc8c5b22adb0e707dd7f"
+        },
+        {
+          "name": "godot-docs-stretch_viewport_ignore.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/rendering/img/stretch_viewport_ignore.gif",
+          "sha256": "6af50de63b79e3cbc164d9d7eb388d7fd4ee67660eee44df25e4a2036d6cc23e"
+        },
+        {
+          "name": "godot-docs-stretch_viewport_keep_height.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/rendering/img/stretch_viewport_keep_height.gif",
+          "sha256": "0bd1b8d7c3d8bc51966f43f8f8556c16fb068abf4c2f2623b1f12ecf3d76bfbe"
+        },
+        {
+          "name": "godot-docs-signals_shoot1.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/scripting/img/signals_shoot1.gif",
+          "sha256": "4405083fe6f5d16ff0b90b12cdb1bf546fc056f76becdb532ed2af4010591076"
+        },
+        {
+          "name": "godot-docs-vs_boolean.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/shaders/img/vs_boolean.gif",
+          "sha256": "617dc0b0207107995bdac66be2d83ca04ea2388794285ef1cc5ad2f6fd15d1b3"
+        },
+        {
+          "name": "godot-docs-containers_center_pan.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/ui/img/containers_center_pan.gif",
+          "sha256": "ae448ba13934aa7f407e68d56eff00e05e5cf7b7300a9ccd0407b34880e1a833"
+        },
+        {
+          "name": "godot-docs-XRRoomRotateOrigin.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/xr/img/XRRoomRotateOrigin.gif",
+          "sha256": "dc27d471c190028701b608c3b07a891f0c800278cccfd1dc12e36ba5dfc22d13"
+        },
+        {
+          "name": "godot-docs-XRRoomWalkWall.gif",
+          "url": "https://raw.githubusercontent.com/godotengine/godot-docs/a272665d44635ec24da0d73835198b3273c58053/tutorials/xr/img/XRRoomWalkWall.gif",
+          "sha256": "37aa190dcdd782831bb516ee2be2e7aa9b610752c847ab7e6a4219420f5c2c0d"
+        },
+        {
+          "name": "docs-image1-9.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/architecture/modern-web-apps-azure/media/image1-9.gif",
+          "sha256": "b620ef4e856d293e4f98174628b5a526f43777a5f05df4e764508c78ff8ed974"
+        },
+        {
+          "name": "docs-windows-communication-foundation-configuration-schema.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/configure-apps/file-schema/wcf/media/index/windows-communication-foundation-configuration-schema.gif",
+          "sha256": "3d5c7a6982b5e9f38e45f339c4a37d59df8852d093dc1fa5adc7809ff5c62b89"
+        },
+        {
+          "name": "docs-242c9358-475a-4baf-83f3-4227aa942fcd.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/diagnostics/tracing/media/242c9358-475a-4baf-83f3-4227aa942fcd.gif",
+          "sha256": "0f7bc8570e8cabcc628299ab0f7e8f64b62cc9ec5f57fca74e9bfc3691155167"
+        },
+        {
+          "name": "docs-trace-viewer-endpoint-errors.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/diagnostics/tracing/media/emitting-user-code-traces/trace-viewer-endpoint-errors.gif",
+          "sha256": "af0245c1819f4bcf401de3480b85c9019d1552991bada6dcc9f5efcf9d3bcad3"
+        },
+        {
+          "name": "docs-synchronous-scenario-http-tcp-named-pipes.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/diagnostics/tracing/media/synchronous-scenarios-using-http-tcp-or-named-pipe/synchronous-scenario-http-tcp-named-pipes.gif",
+          "sha256": "116ba20d2b47775a60b812c70fdeb8cc017622c3b704ef2be4d354bbefc0cfa3"
+        },
+        {
+          "name": "docs-process-action-traces.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/diagnostics/tracing/media/using-service-trace-viewer-for-viewing-correlated-traces-and-troubleshooting/process-action-traces.gif",
+          "sha256": "babf3755688dd93e9828563d2348304cd76303807033e2e306638b866e6bbc11"
+        },
+        {
+          "name": "docs-wcf-activities-graph-ambient-process.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/diagnostics/tracing/media/using-service-trace-viewer-for-viewing-correlated-traces-and-troubleshooting/wcf-activities-graph-ambient-process.gif",
+          "sha256": "6c16c66f011a60ee7698fad6f7b30810e223bbd64d1e50e62ea3306a749f0112"
+        },
+        {
+          "name": "docs-wcf-client-service-activities.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/diagnostics/tracing/media/using-service-trace-viewer-for-viewing-correlated-traces-and-troubleshooting/wcf-client-service-activities.gif",
+          "sha256": "a6f37fbdd00856a1b352acf9fae7f0a62ce215f59e6b99263eb4386f7a56651a"
+        },
+        {
+          "name": "docs-wcfc-e2etrace9s.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/diagnostics/tracing/media/wcfc-e2etrace9s.gif",
+          "sha256": "7bad78e289dc6bc68ae648330e92bf340d6f9ce18dbb374ecf350b7e22b6808d"
+        },
+        {
+          "name": "docs-ico-open-process-override-onopen.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/extending/media/understanding-state-changes/ico-open-process-override-onopen.gif",
+          "sha256": "da92a068c9b9e842f90fc88048ec84a0a4351f49b5e154d7d263863edaacdf0e"
+        },
+        {
+          "name": "docs-wcfc-sessionandsessionlesschannelsc.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/extending/media/wcfc-sessionandsessionlesschannelsc.gif",
+          "sha256": "e8e8f4686e8aea9240e8914b00c5ed5b7335eace5668a83f19b437a0ceab4251"
+        },
+        {
+          "name": "docs-0c9f9baa-2439-4ef9-92f4-43c242d85d0d.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/0c9f9baa-2439-4ef9-92f4-43c242d85d0d.gif",
+          "sha256": "e2b54ceb3c2960b091b046b5c1c2ffa9b86e1c869034088997b8e55141300be0"
+        },
+        {
+          "name": "docs-1fb10a61-7e1d-42f5-b1af-195bfee5b3c6.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/1fb10a61-7e1d-42f5-b1af-195bfee5b3c6.gif",
+          "sha256": "f2bde3a20526b7f1164e7c30127f90c8722097e9c4f2be9e15987b5a1905c689"
+        },
+        {
+          "name": "docs-appfabricconfiguration-general.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/appfabricconfiguration-general.gif",
+          "sha256": "4a0315d4f48e382a1129db608203c7f4ed2975e3f270155e52c70e3dd6ba890c"
+        },
+        {
+          "name": "docs-appfabricconfiguration-monitoring.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/appfabricconfiguration-monitoring.gif",
+          "sha256": "8ca3fa5924d5baa7c1c3ecf466b8ed078898fc91699d922af1558fa6bb23b669"
+        },
+        {
+          "name": "docs-appfabricconfiguration-security.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/appfabricconfiguration-security.gif",
+          "sha256": "40cbfceafe45d1c76aa5e2408acfb2bc08b00cf136613893cbfba40f7686d978"
+        },
+        {
+          "name": "docs-type-collection-editor.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/configuring-serialization-in-a-workflow-service/type-collection-editor.gif",
+          "sha256": "43272d75d2a320e1052a065ddf4fe99a2bd94e947934217b1b21fdbbc5f0eb36"
+        },
+        {
+          "name": "docs-federated-security-implementation.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/federation/federated-security-implementation.gif",
+          "sha256": "9c08593e565293e3466540f6a1be6469104f96c2e0a845cfd248d09b7c709a5b"
+        },
+        {
+          "name": "docs-app-fabric-auto-start-configuration.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/how-to-host-a-workflow-service-with-windows-server-app-fabric/app-fabric-auto-start-configuration.gif",
+          "sha256": "e990feedd2fd54f274b188ec1bee8ff3c2260240e53a0e25f12f8a697b19a560"
+        },
+        {
+          "name": "docs-app-fabric-throttling-configuration.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/how-to-host-a-workflow-service-with-windows-server-app-fabric/app-fabric-throttling-configuration.gif",
+          "sha256": "7620c13fa47b99a63ddfa814f1a2645a9cc482f0ce29fef0bc415db711f0f76e"
+        },
+        {
+          "name": "docs-public-unsecured-internet.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/internet-unsecured-client-and-service/public-unsecured-internet.gif",
+          "sha256": "f3956e24b5e16d13a6f64a7d80f3a55a0c9f647e61ed01e33a6d2893a63abc0f"
+        },
+        {
+          "name": "docs-scfc-turnfeaturesonoroff5s.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/scfc-turnfeaturesonoroff5s.gif",
+          "sha256": "afec28f196bd5df6c618ec8e4835f354f9bd96051e48543d622e62fb71aa87dc"
+        },
+        {
+          "name": "docs-windows-communication-foundation-rest-help-page-detail.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/wcf-web-http-service-help-page/windows-communication-foundation-rest-help-page-detail.gif",
+          "sha256": "225493ff2aecb652362f24b0a9b141bb088c3dc02182239fa48f4613443e35cf"
+        },
+        {
+          "name": "docs-wcfc-trunfeaturesonoroff3s.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/wcfc-trunfeaturesonoroff3s.gif",
+          "sha256": "151c02393bfb71e7d325694c93cbe9f37a2837c75a9ad8fac2d52e40b8c0acae"
+        },
+        {
+          "name": "docs-wcfc-turningfeaturesonoroff2.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/wcfc-turningfeaturesonoroff2.gif",
+          "sha256": "52d371c271a38eac0161fac0325a13bfcd595ea39e95dacb7a67a47d40423504"
+        },
+        {
+          "name": "docs-workflow-service-host-receive-message-cancreateinstance.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/wcf/feature-details/media/workflow-service-host-internals/workflow-service-host-receive-message-cancreateinstance.gif",
+          "sha256": "096ae5faa26fc301a2c506f6e471aaf432a8ae7728e4939c0d9b82c40b4cbc0f"
+        },
+        {
+          "name": "docs-add-service-reference-dialog.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/media/consuming-odata-feeds-from-a-workflow/add-service-reference-dialog.gif",
+          "sha256": "8266db150c6f4705b98dd99b8a365e7e23497c5c18c3dbc5ac8e7215e3ee3d1b"
+        },
+        {
+          "name": "docs-complex-memory-usage-wf3-wf4.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/media/performance/complex-memory-usage-wf3-wf4.gif",
+          "sha256": "55de61a91921983fc78d288776f8068da43a50c49f7d3157bceb55df1efdc8e2"
+        },
+        {
+          "name": "docs-complex-workflow-wf3-wf4.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/media/performance/complex-workflow-wf3-wf4.gif",
+          "sha256": "d8e8e5f7046e292652540b0683b05cedeb06288a9da96ac2d0b1c98d0885e1b5"
+        },
+        {
+          "name": "docs-correlation-throughput-graph.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/media/performance/correlation-throughput-graph.gif",
+          "sha256": "ddef955eebeb986644f4edad7367abf8c5460782b75fc30dec43d521d2e0fa06"
+        },
+        {
+          "name": "docs-latency-results-graph.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/media/performance/latency-results-graph.gif",
+          "sha256": "c60699c600d9134bb030e7a78f9707dd8bce93214239f635692a5a9be59236c4"
+        },
+        {
+          "name": "docs-online-store-performance-graph.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/media/performance/online-store-performance-graph.gif",
+          "sha256": "0535a2c34bad6c45a1db42c2875b4241ec0287f63a4c444c4bbafd5cdad6f427"
+        },
+        {
+          "name": "docs-performance-test-environment.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/media/performance/performance-test-environment.gif",
+          "sha256": "8dff514a7a467970a68e62b549868d8f784683f4768e5ca63dab6e52a4feb9b3"
+        },
+        {
+          "name": "docs-replicator-parallel-wf3-wf4.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/media/performance/replicator-parallel-wf3-wf4.gif",
+          "sha256": "911884201fe4b144cf1399dffcd3e4856bcbdea2e6f949962911f8e7188ef624"
+        },
+        {
+          "name": "docs-throughput-persistence-graph.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/media/performance/throughput-persistence-graph.gif",
+          "sha256": "6f6c985365ba215e462de336748f88441e1d9ed5b5dfe8990586c6f9a90673c6"
+        },
+        {
+          "name": "docs-wf4-correlationscope-workflow.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/media/performance/wf4-correlationscope-workflow.gif",
+          "sha256": "3ae163a48297d2a066a3c65f32246e7bd807c872d97f1ed021fe9c70c5309b3c"
+        },
+        {
+          "name": "docs-workflow-tracking-costs.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/media/performance/workflow-tracking-costs.gif",
+          "sha256": "fc41b7870a7081d37a7a845285b43d85eb00722f4899d5d3508a89fdf608f195"
+        },
+        {
+          "name": "docs-workflow-tracking-infrastructure.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/media/workflow-tracking-and-tracing/workflow-tracking-infrastructure.gif",
+          "sha256": "c9b9d05bcaeb0d4c3057d78a0993addcf1dc95e39838c15b1f43cd5ff49da379"
+        },
+        {
+          "name": "docs-ruleset-browser-dialog.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/samples/media/external-ruleset-toolkit/ruleset-browser-dialog.gif",
+          "sha256": "75d75c023137fb5fc8c5809e08d1e9cb83c44627dadbb943cb491c82fc4033af"
+        },
+        {
+          "name": "docs-ruleset-selector-dialog.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/framework/windows-workflow-foundation/samples/media/external-ruleset-toolkit/ruleset-selector-dialog.gif",
+          "sha256": "cc7a633b848de15e4a1c61de1944866326d5ce09a378c7449b38796789ac1f94"
+        },
+        {
+          "name": "docs-framework-dependent-animation.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/iot/media/framework-dependent-animation.gif",
+          "sha256": "edd09666790e965e0955b86a793a0bd782677041f7901b54b7117ba2c4ee8874"
+        },
+        {
+          "name": "docs-rpi-imager-64bit.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/iot/media/rpi-imager-64bit.gif",
+          "sha256": "e6f292d4621982f15c1f1010dc1fb92a0e57a018a73a70e509cfd780854bacc8"
+        },
+        {
+          "name": "docs-mlnet-classification-powershell.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/machine-learning/tutorials/media/mlnet-cli/mlnet-classification-powershell.gif",
+          "sha256": "d55737bece544020861e4c1456aa520ec2a91237a910b2332a59678207049455"
+        },
+        {
+          "name": "docs-rolling.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/orleans/grains/grain-versioning/rolling.gif",
+          "sha256": "52f224b49dc933b9468c36cf77105207927fa525c9c7752d8358328187c1140b"
+        },
+        {
+          "name": "docs-xml-schema-object-model.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/standard/data/xml/media/xml-schema-object-model-overview/xml-schema-object-model.gif",
+          "sha256": "dc32ae77c5528ec45064583b36742ea4be6f67e20501f68661aecaa0f8578e89"
+        },
+        {
+          "name": "docs-tpldataflow-compositeimages.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/standard/parallel-programming/media/tpldataflow-compositeimages.gif",
+          "sha256": "d7547577af4e9a00ccb12630a0e47422b99616ada445d77af1afd6f69b63e2c4"
+        },
+        {
+          "name": "docs-generic-screwdriver-set.gif",
+          "url": "https://raw.githubusercontent.com/dotnet/docs/2090bc3bcd15bfc5be7c54351d68e47468af4a55/docs/visual-basic/programming-guide/language-features/data-types/media/generic-types/generic-screwdriver-set.gif",
+          "sha256": "4c9ec7652944fdc878ac5bca7bc153fbd44e392a96527446de2966f226e6e2f5"
+        },
+        {
+          "name": "win32-Stream_routing.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/CoreAudio/images/Stream_routing.gif",
+          "sha256": "414c8c97e96b594ce9a30f10e431ebe33ed64c00218bdddd9390e8892b2de044"
+        },
+        {
+          "name": "win32-coding-for-multiple-cores-1.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/DxTechArts/images/coding-for-multiple-cores-1.gif",
+          "sha256": "18c6eefbc096611917a90329ae76621c9340e43ff6e1334a11063e467cdace11"
+        },
+        {
+          "name": "win32-d3dxfrm61.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/DxTechArts/images/d3dxfrm61.gif",
+          "sha256": "c01153d0537d6e5f41dde6c2f509fa0d0fa1af61533d83556de00f8648fc5323"
+        },
+        {
+          "name": "win32-mui-fundamental-concepts-explained-fig5.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/Intl/images/mui-fundamental-concepts-explained-fig5.gif",
+          "sha256": "7a200d97a3285db5b90c5d1a89aaf0f398cee8e873a5695308ae53e153e2a1aa"
+        },
+        {
+          "name": "win32-mui_fundamental_concepts_explained_fig4.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/Intl/images/mui_fundamental_concepts_explained_fig4.gif",
+          "sha256": "4e06e9faee16e4220d0be1b3e60681e0cdaaf31bf8cfabb1c13a3796c535c33f"
+        },
+        {
+          "name": "win32-overview-of-mui-fig1.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/Intl/images/overview-of-mui-fig1.gif",
+          "sha256": "7dcab0ec0c11f8fb8efeaacfbe8581d97af18eef75aec56cec66e01187ce4fc1"
+        },
+        {
+          "name": "win32-mixer1.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/Multimedia/images/mixer1.gif",
+          "sha256": "a29a6a4cc6d960baed8bf7ac4efbb657a14beba98e03282df04828bdfa674dc2"
+        },
+        {
+          "name": "win32-tsf-uilessmode-ovw4.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/TSF/images/tsf-uilessmode-ovw4.gif",
+          "sha256": "87230d077ba48019f12a065c0d23c3b31f2e97396bde813ed5ed846d8593c72e"
+        },
+        {
+          "name": "win32-wmdm-sp-interfaces.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/WMDM/images/wmdm-sp-interfaces.gif",
+          "sha256": "7effc9317348d2e189be0fd821ed92cb07072916eca9d5557d8be8c903c8f94f"
+        },
+        {
+          "name": "win32-wmdm_device_communication.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/WMDM/images/wmdm_device_communication.gif",
+          "sha256": "0acc7d402766451ca987d116a5ad51dba4782bd65c5fc5a730ec427e1280bd19"
+        },
+        {
+          "name": "win32-floatob.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/WinAuto/images/floatob.gif",
+          "sha256": "cf55767d8b0496cb5fe0893b5b3f124b087143e05c9c9de689125884c6e563d4"
+        },
+        {
+          "name": "win32-msaatouiaproxy.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/WinAuto/images/msaatouiaproxy.gif",
+          "sha256": "78c854369d1e749bf461e6092802df0c90b3dceb7c26e07653fac79cf793aea4"
+        },
+        {
+          "name": "win32-Graphics_APIs_in_Windows_Vista.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/direct3darticles/images/Graphics_APIs_in_Windows_Vista.gif",
+          "sha256": "4908e4aec5735c87407eaca1737f744151135b83d5a3c750657b7383be3fd1fd"
+        },
+        {
+          "name": "win32-Gg269290.ESE_Documentation_tableandrow2-EXCHG.10-.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/extensible-storage-engine/images/Gg269290.ESE_Documentation_tableandrow2%28EXCHG.10%29.gif",
+          "sha256": "89f9b9f1359e3489e1c354e3c1a9360774ff52a0431b24f3c5cb70196ce6e92d"
+        },
+        {
+          "name": "win32-f2listdial.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/lwef/images/f2listdial.gif",
+          "sha256": "c8068445dec34cbe60fec87093907e8f98c746fdd3ec4fe7653d36acc6a03e4d"
+        },
+        {
+          "name": "win32-f7charover.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/lwef/images/f7charover.gif",
+          "sha256": "6d524b51222e5769d33568747b483619c2374cd4b67f9f5907a007a6b2ab265c"
+        },
+        {
+          "name": "win32-8581554e-a1bc-4cab-9ae1-99a6537e2a84.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/medfound/images/8581554e-a1bc-4cab-9ae1-99a6537e2a84.gif",
+          "sha256": "d6bdfc710dac88d04be1c12d6d5e02e096cb4ab503ca6c85c8020d09af9b4958"
+        },
+        {
+          "name": "win32-b746edca-8830-4c88-aa59-0067b020d4af.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/medfound/images/b746edca-8830-4c88-aa59-0067b020d4af.gif",
+          "sha256": "b7ec65bba2c2eb4315523e2b5121d8ed57511ad7e01856c6d8a10087cd882ea9"
+        },
+        {
+          "name": "win32-d9baaa67-a9b1-4e27-9a32-08a45b0677d3.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/medfound/images/d9baaa67-a9b1-4e27-9a32-08a45b0677d3.gif",
+          "sha256": "b3c03ed60569698a1b93f7241674ed1f48542dc972fd5a720365f6b1bcc10730"
+        },
+        {
+          "name": "win32-e94b4cce-aa8a-497f-94c2-cc9dace17291.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/medfound/images/e94b4cce-aa8a-497f-94c2-cc9dace17291.gif",
+          "sha256": "df8c6b1c67bbb2e0854c44ec35bc848fc20f368763149a90dc39c8d027197145"
+        },
+        {
+          "name": "win32-session_playback.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/medfound/images/session_playback.gif",
+          "sha256": "d66d910da3f4e715a1be80776215d5a88ae9e016a7f5b244b2c3e596830c97e6"
+        },
+        {
+          "name": "win32-27bc3672-41bc-432e-bf41-18e4ccec78f5.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/tablet/images/27bc3672-41bc-432e-bf41-18e4ccec78f5.gif",
+          "sha256": "4491e88f293fd1bebca95b072fc8a5f86ad7a8904eed1933435ad3f2878de65f"
+        },
+        {
+          "name": "win32-75f4ee7b-160c-410e-bfae-dfc676a9829c.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/tablet/images/75f4ee7b-160c-410e-bfae-dfc676a9829c.gif",
+          "sha256": "e4f26dd21171e48b3dd22c174b4ee65d45de1724d4c6bb132e7417dc226fc14f"
+        },
+        {
+          "name": "win32-wpd-overview-figure3.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/wpd_sdk/images/wpd-overview-figure3.gif",
+          "sha256": "12402e51c9b1c8cc4d2be38683d7ef675be87cf4c37b756b2ed29f409aa40cc1"
+        },
+        {
+          "name": "win32-wpd_sdk_interface_diagram.gif",
+          "url": "https://raw.githubusercontent.com/MicrosoftDocs/win32/bc82a65f74ef2c4f2f44a3d7db5f7cfebfdc3583/desktop-src/wpd_sdk/images/wpd_sdk_interface_diagram.gif",
+          "sha256": "f9b40adc042a899d756d33529980ee8e2e6219eacd4b19af64538d45b2086c74"
+        }
+      ],
+      "expected_tree_sha256": "bfcf60f0b8c8d83008eb48b4497fd665f3c588a847fbeb398a8d409a87cdef6a"
+    },
+    "base64-text": {
+      "optional": true,
+      "description": "19 notebooks, R vignettes in HTML, and mailboxes with pictures and files in Base64",
+      "license": "Apache-2.0 (handson-ml3), GPL-2.0-only OR MIT (sf), MIT (viridis, ggplot2, MimeKit)",
+      "source": "https://github.com/ageron/handson-ml3 (commit ef1c9f5ab11083584635b9b3a7846f49c58a6084), https://github.com/cran/sf (commit 9bf4a959ef315b0ab9ef4bed0f8dc327c1bf32d7), https://github.com/cran/viridis (commit 0af35eef6355c7c5f0b1be1b4a3626428aa2816d), https://github.com/cran/ggplot2 (commit f053e05db4f3811f889f1c82fee4f61b65962b1c), https://github.com/jstedfast/MimeKit (commit e7debb7d2f6ff9e683bfce15ddffa0ff5432b42f)",
+      "kind": "files",
+      "files": [
+        {
+          "name": "handson-ml3-02_end_to_end_machine_learning_project.ipynb",
+          "url": "https://raw.githubusercontent.com/ageron/handson-ml3/ef1c9f5ab11083584635b9b3a7846f49c58a6084/02_end_to_end_machine_learning_project.ipynb",
+          "sha256": "e0a1f76dcfdc4384f4ad11f778c074b9c15c3d4b5b09563bd25aeb4f81922e19"
+        },
+        {
+          "name": "handson-ml3-04_training_linear_models.ipynb",
+          "url": "https://raw.githubusercontent.com/ageron/handson-ml3/ef1c9f5ab11083584635b9b3a7846f49c58a6084/04_training_linear_models.ipynb",
+          "sha256": "556649f48cf0048ebf238271ed1593773ec71d9c4d3f4c0d7a826d83895d1c51"
+        },
+        {
+          "name": "handson-ml3-08_dimensionality_reduction.ipynb",
+          "url": "https://raw.githubusercontent.com/ageron/handson-ml3/ef1c9f5ab11083584635b9b3a7846f49c58a6084/08_dimensionality_reduction.ipynb",
+          "sha256": "b5bd6df9e83829cc107f9a8235ce2f7dc17c541b7f481ec236aba24d95832e2b"
+        },
+        {
+          "name": "handson-ml3-11_training_deep_neural_networks.ipynb",
+          "url": "https://raw.githubusercontent.com/ageron/handson-ml3/ef1c9f5ab11083584635b9b3a7846f49c58a6084/11_training_deep_neural_networks.ipynb",
+          "sha256": "dcdbd409e30104f03854f197936c0bdccf7f6e3156e8c5050a9d719b9aa1a8b4"
+        },
+        {
+          "name": "handson-ml3-14_deep_computer_vision_with_cnns.ipynb",
+          "url": "https://raw.githubusercontent.com/ageron/handson-ml3/ef1c9f5ab11083584635b9b3a7846f49c58a6084/14_deep_computer_vision_with_cnns.ipynb",
+          "sha256": "2cd866f7f890a7c3f3353b95db15cb501dd15dfb7aed2e5a45f933bef64b124b"
+        },
+        {
+          "name": "handson-ml3-17_autoencoders_gans_and_diffusion_models.ipynb",
+          "url": "https://raw.githubusercontent.com/ageron/handson-ml3/ef1c9f5ab11083584635b9b3a7846f49c58a6084/17_autoencoders_gans_and_diffusion_models.ipynb",
+          "sha256": "df4244134387f1d9c8c0af9762714ff8a66d9c749f65a68b15bd15a42e500a9a"
+        },
+        {
+          "name": "sf-sf1.html",
+          "url": "https://raw.githubusercontent.com/cran/sf/9bf4a959ef315b0ab9ef4bed0f8dc327c1bf32d7/inst/doc/sf1.html",
+          "sha256": "48e65c4ccdaa4ae5d4907c1df3e5552c77dfb02ddbce1e1352f2cfe1c5f79e74"
+        },
+        {
+          "name": "sf-sf3.html",
+          "url": "https://raw.githubusercontent.com/cran/sf/9bf4a959ef315b0ab9ef4bed0f8dc327c1bf32d7/inst/doc/sf3.html",
+          "sha256": "ad2c17fccca61e4d53415b2851cc1230e17639566833559a84179a667daa7d43"
+        },
+        {
+          "name": "sf-sf5.html",
+          "url": "https://raw.githubusercontent.com/cran/sf/9bf4a959ef315b0ab9ef4bed0f8dc327c1bf32d7/inst/doc/sf5.html",
+          "sha256": "07950cf1693e279c85569af6abe190948ad2d796478cac6efb25706670b747c7"
+        },
+        {
+          "name": "sf-sf7.html",
+          "url": "https://raw.githubusercontent.com/cran/sf/9bf4a959ef315b0ab9ef4bed0f8dc327c1bf32d7/inst/doc/sf7.html",
+          "sha256": "cd9b198b7092dc849c87acd041c8ac4a46fc5f4c8b57cf4b427312d6f0418462"
+        },
+        {
+          "name": "viridis-intro-to-viridis.html",
+          "url": "https://raw.githubusercontent.com/cran/viridis/0af35eef6355c7c5f0b1be1b4a3626428aa2816d/inst/doc/intro-to-viridis.html",
+          "sha256": "2246e1cc2f545a1e2d5af2960e1cada58ab3733bd3d48bd49d2a3d39898e4e81"
+        },
+        {
+          "name": "ggplot2-extending-ggplot2.html",
+          "url": "https://raw.githubusercontent.com/cran/ggplot2/f053e05db4f3811f889f1c82fee4f61b65962b1c/inst/doc/extending-ggplot2.html",
+          "sha256": "27f92b8582bae57416d2b29984ca5f863084c3bb62c87f3be870e2ec31e45861"
+        },
+        {
+          "name": "ggplot2-ggplot2-specs.html",
+          "url": "https://raw.githubusercontent.com/cran/ggplot2/f053e05db4f3811f889f1c82fee4f61b65962b1c/inst/doc/ggplot2-specs.html",
+          "sha256": "80fe30d65eda7052afe67f8f7ad7a81d929023e63f26351eefb00c4f1147b9fb"
+        },
+        {
+          "name": "ggplot2-ggplot2.html",
+          "url": "https://raw.githubusercontent.com/cran/ggplot2/f053e05db4f3811f889f1c82fee4f61b65962b1c/inst/doc/ggplot2.html",
+          "sha256": "1adbb2876dcf970071f28544355cc579b52d7f5558bc582da9ce822aeafdf88b"
+        },
+        {
+          "name": "ggplot2-profiling.html",
+          "url": "https://raw.githubusercontent.com/cran/ggplot2/f053e05db4f3811f889f1c82fee4f61b65962b1c/inst/doc/profiling.html",
+          "sha256": "f511f64c8987ccfd55fa25355be7abf3e8ff2ce84d2e7ab7e1eef7a4d2ff6059"
+        },
+        {
+          "name": "MimeKit-content-length.mbox.txt",
+          "url": "https://raw.githubusercontent.com/jstedfast/MimeKit/e7debb7d2f6ff9e683bfce15ddffa0ff5432b42f/UnitTests/TestData/mbox/content-length.mbox.txt",
+          "sha256": "541340c8c17def55b08c6953d3497e427ab97f488013357e35728cd1ef6f252d"
+        },
+        {
+          "name": "MimeKit-jwz.mbox.txt",
+          "url": "https://raw.githubusercontent.com/jstedfast/MimeKit/e7debb7d2f6ff9e683bfce15ddffa0ff5432b42f/UnitTests/TestData/mbox/jwz.mbox.txt",
+          "sha256": "e154b9ae81694acdf150bbfe8b067b2761525094167fa0b824ae8ce741aadfcd"
+        },
+        {
+          "name": "MimeKit-rich-text.eml",
+          "url": "https://raw.githubusercontent.com/jstedfast/MimeKit/e7debb7d2f6ff9e683bfce15ddffa0ff5432b42f/UnitTests/TestData/tnef/rich-text.eml",
+          "sha256": "eabb3a2fd0e3ac41b360c53dfdd1d4faea12c344edb65de8c7033aa8fcce3d53"
+        },
+        {
+          "name": "MimeKit-xamarin3.eml",
+          "url": "https://raw.githubusercontent.com/jstedfast/MimeKit/e7debb7d2f6ff9e683bfce15ddffa0ff5432b42f/samples/MessageReader/MessageReader/xamarin3.eml",
+          "sha256": "f700250254289de1405e1a14db94d6ae14b8631fac4ed335642881aca898da93"
+        }
+      ],
+      "expected_tree_sha256": "1b8d20e2f38f4958e76609f7d40540e11b16f333ba3de19ab3fb478d9749d55f"
+    },
     "two-releases": {
       "optional": true,
       "description": "Two SDL3 release source trees (3.2.0 and 3.2.10, ~112.8 MiB combined unpacked, > 1 Maximum solid block)",
