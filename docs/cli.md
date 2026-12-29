@@ -374,6 +374,14 @@ both conditions hold for each part. Not repaired: bytes inserted or removed in
 the middle of the file. For that, and for an archive without a record, there is
 `salvage`, which restores the files that are intact.
 
+What a record costs: with `--recovery 3%`, creating an archive of 1 GiB that
+does not compress took 21% to 25% more processor time in ten runs of 0.6.0,
+each on another machine of GitHub (run `52416316437`). The share is smaller
+for data that compresses, because compression then takes longer and the archive
+is smaller. The time that passed was between 8% longer and 12% shorter: there
+the disk decides. The archive grew by 3.6%, which is the parity and the
+checksums of the sectors.
+
 | Option of `repair` | Meaning |
 |---|---|
 | `--output <file>` | the repaired archive (default: `<name>.repaired.pkra` beside the damaged one); never the damaged file itself |
