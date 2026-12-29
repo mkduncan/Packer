@@ -4874,6 +4874,7 @@ decision gets a new entry that supersedes the old one.
   <= 0.10x create time), and `bench.yml` `mode=update` (`silesia` `Maximum`
   changed `xml` <= 0.10x create time).
 
+<a id="d-0098"></a>
 ## D-0098 An archive names the built-in profile it was made with (0.7.0)
 
 - **Problem:** `packer update` compressed new content at `Balanced` unless
