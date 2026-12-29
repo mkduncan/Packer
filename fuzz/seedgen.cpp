@@ -608,7 +608,8 @@ Bytes rpm_of(const Bytes& payload) {
 // hold it (container-split; nested in gzip for deflate-rebuild), x86
 // branches (the bcj2-x86 known-answer input), PNG image data (png-unfilter:
 // one image it stores as JPEG-LS, one it codes with the median predictor),
-// bzip2 streams (bzip2-rebuild), and WAVE and AIFF files (wav-flac, wav-takx).
+// bzip2 streams (bzip2-rebuild), WAVE and AIFF files (wav-flac, wav-takx), and
+// the known-answer inputs of gif-rebuild and base64-split.
 std::vector<std::pair<std::string, Bytes>> transform_samples() {
     std::vector<std::pair<std::string, Bytes>> v;
     const Bytes plain = engine::selftest_plaintext();
@@ -681,6 +682,10 @@ std::vector<std::pair<std::string, Bytes>> transform_samples() {
     v.emplace_back("bmp-raster", engine::image_filter_kat_input());
     v.emplace_back("tga-rgba", engine::image_filter_v2_kat_input());
     v.emplace_back("aiff-audio", engine::wav_flac_aiff_kat_input());
+    if (auto gif = engine::transform_known_answer_input("gif-rebuild"))
+        v.emplace_back("gif", std::move(*gif));
+    if (auto b64 = engine::transform_known_answer_input("base64-split"))
+        v.emplace_back("base64", std::move(*b64));
     if (auto wp = engine::webp_rebuild_kat_input())
         v.emplace_back("webp", std::move(*wp));
     if (auto jx = engine::jxl_rebuild_kat_input())
@@ -1068,7 +1073,8 @@ int main(int argc, char** argv) {
         {"wav-flac", "wav-audio"},   {"zstd-rebuild", "zstd"},      {"lz4-rebuild", "lz4"},
         {"xz-rebuild", "xz"},        {"brotli-rebuild", "brotli"},  {"snappy-rebuild", "snappy"},
         {"lzma-rebuild", "lzip"},    {"image-filter", "tga-rgba"},  {"webp-rebuild", "webp"},
-        {"jxl-rebuild", "jxl"},      {"wav-takx", "aiff-audio"}};
+        {"jxl-rebuild", "jxl"},      {"wav-takx", "aiff-audio"},    {"gif-rebuild", "gif"},
+        {"base64-split", "base64"}};
     for (const auto& [key, sample_name] : derived)
         for (const auto& [name, data] : samples) {
             if (name != sample_name)

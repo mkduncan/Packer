@@ -79,6 +79,8 @@ add_library(packer_engine STATIC
   transforms/pcm_file.cpp
   transforms/wav_flac.cpp
   transforms/wav_takx.cpp
+  transforms/gif_rebuild.cpp
+  transforms/base64_split.cpp
   transforms/zstd_rebuild.cpp
   transforms/lz4_rebuild.cpp
   transforms/xz_rebuild.cpp

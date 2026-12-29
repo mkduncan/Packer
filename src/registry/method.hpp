@@ -163,6 +163,7 @@ struct TransformOutput {
     std::vector<std::vector<std::uint64_t>> part_boundaries;
     std::vector<PartHint> hints;
     bool terminal_parts = false; // parts are leaf representations; skip unhinted child transforms
+    bool measure_parts = false;  // the transform guard measures the parts although they are not larger
 };
 
 struct TransformContext {

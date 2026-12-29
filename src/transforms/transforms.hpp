@@ -43,6 +43,16 @@ const StreamTransform& wav_flac();
 // without its samples and the TKX2 stream.
 const StreamTransform& wav_takx();
 
+// GIF image data as pixels (gif_rebuild.cpp): two parts, the file without the
+// LZW codes of its images and one byte per pixel.
+const StreamTransform& gif_rebuild();
+
+// Base64 in a text, decoded (base64_split.cpp): the text without its long runs
+// of Base64, and a part for each of them.
+const StreamTransform& base64_split();
+// Whether base64-split finds a run in `text`.
+bool has_base64_run(ByteSpan text);
+
 // Zstandard frame reconstruction on the pinned zstd 1.6.0 (zstd_rebuild.cpp).
 const StreamTransform& zstd_rebuild();
 

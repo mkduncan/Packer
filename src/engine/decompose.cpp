@@ -18,7 +18,7 @@ namespace packer::engine {
 namespace {
 
 analysis::Classification classify_part(const Bytes& part) {
-    const ByteSpan head = ByteSpan(part).first(std::min<std::size_t>(part.size(), 64u << 10));
+    const ByteSpan head = ByteSpan(part).first(std::min(part.size(), analysis::kBase64HeadBytes));
     return analysis::classify(head, part.size(), {});
 }
 
@@ -338,7 +338,9 @@ Result<std::uint64_t> Decomposer::item(const Bytes& data, const analysis::Classi
 // already smaller than the item's estimate. Parts that do not expand the
 // item are kept unmeasured: a block its codecs do not shrink is stored raw,
 // so they take little more than the item at worst, and their gains across
-// items in a solid block are beyond a per-item estimate.
+// items in a solid block are beyond a per-item estimate. The exception is a
+// transform whose parts are smaller only because its input was written
+// wastefully (measure_parts).
 // Without the guard, a recording a transform applied to is written as it
 // is. `as_is` is what the item would be stored as instead (the item
 // itself, or the original of a re-encoding, whose parts are always
@@ -395,7 +397,7 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
         lane.second.push_back(n.data);
     }
     const std::uint64_t extra_index = parts > kStored ? parts - kStored : 0;
-    if (&as_is == &data && (for_dedup_ || raw + extra_index <= data.size() + data.size() / 64))
+    if (&as_is == &data && (for_dedup_ || (!measure_ && raw + extra_index <= data.size() + data.size() / 64)))
         return rec.replay(root);
     BlockHint own = route_for(profile_, c, name_);
     own.add(c, as_is.size());
@@ -579,7 +581,7 @@ const StreamTransform* Decomposer::hinted(std::string_view key, std::size_t size
 bool Decomposer::worth_separating(ByteSpan piece) const {
     if (piece.size() < kMinTransformInput || piece.size() > kMaxTransformInput)
         return false;
-    const ByteSpan head = piece.first(std::min<std::size_t>(piece.size(), 64u << 10));
+    const ByteSpan head = piece.first(std::min(piece.size(), analysis::kBase64HeadBytes));
     return !stream_transform_candidates(profile_, analysis::classify(head, piece.size(), {}), name_,
                                         piece.size())
                 .empty();
@@ -821,6 +823,7 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
         return std::optional<std::uint64_t>{};
     }
     budget_ -= total;
+    measure_ = measure_ || out.measure_parts;
     rec.applied = true;
     rec.note = std::move(out.note);
     records_.push_back(std::move(rec));

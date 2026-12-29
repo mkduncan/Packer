@@ -1862,7 +1862,7 @@ int cmd_rules(const Args& a) {
         std::optional<analysis::Classification> c;
         if (found && stdfs::is_regular_file(st)) {
             std::ifstream f(fp, std::ios::binary);
-            Bytes head(64u << 10);
+            Bytes head(analysis::kBase64HeadBytes);
             f.read(reinterpret_cast<char*>(head.data()), static_cast<std::streamsize>(head.size()));
             head.resize(static_cast<std::size_t>(f.gcount()));
             c = analysis::classify(head, stdfs::file_size(fp, ec), path);
