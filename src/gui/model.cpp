@@ -1785,7 +1785,7 @@ bool Model::start_update(const std::filesystem::path& archive,
     const bool is_secret = static_cast<bool>(pw);
     if (pw)
         op->password = password_source(pw);
-    const std::string key = update_profile_key(archive_profile);
+    std::string key = update_profile_key(archive_profile);
     const std::string profile =
         archive_profile ? key : op->profile.name + (codec.empty() ? "" : " (codec " + codec + ")");
     const std::string title = (dry_run ? "Preview update of " : "Update ") + display_of(archive);
@@ -1804,7 +1804,7 @@ bool Model::start_update(const std::filesystem::path& archive,
     }
     return enqueue(
                JobKind::update, title, profile,
-               [op = std::move(op), key](engine::Progress& pr, const std::stop_token& st) {
+               [op = std::move(op), key = std::move(key)](engine::Progress& pr, const std::stop_token& st) {
                    const engine::UpdateOptions& o = *op;
                    auto r = engine::update_archive(o, pr, st);
                    JobOutcome out;
