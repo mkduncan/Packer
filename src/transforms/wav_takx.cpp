@@ -6,6 +6,7 @@
 // file: the method binds no encoder. TAK-X writes the same bytes on every
 // platform, with every number of threads, and with or without SIMD.
 #include "core/serialize.hpp"
+#include "core/system_info.hpp"
 #include "registry/method_ids.hpp"
 #include "transforms/pcm_file.hpp"
 #include "transforms/transforms.hpp"
@@ -26,7 +27,8 @@ namespace {
 constexpr int kPreset = 1;
 constexpr std::uint32_t kMaxRate = 768000; // the highest sample rate TAK-X records
 constexpr unsigned kMaxThreads = 16;
-constexpr std::uint32_t kFramesPerStep = 1u << 16; // sample frames handed to TAK-X at once
+constexpr std::uint64_t kRoomyLimit = std::uint64_t{2} << 30; // of memory; the optimizer has the same
+constexpr std::uint32_t kFramesPerStep = 1u << 16;            // sample frames handed to TAK-X at once
 
 constexpr takx_sample_format kFormats[] = {TAKX_SAMPLE_INT8, TAKX_SAMPLE_INT16, TAKX_SAMPLE_INT24,
                                            TAKX_SAMPLE_INT32};
@@ -90,7 +92,11 @@ Result<Bytes> encode(ByteSpan pcm, const PcmLayout& l, const TransformContext& c
     cfg.sample_rate = l.rate >= 1 && l.rate <= kMaxRate ? l.rate : kDefaultRate;
     cfg.total_samples = l.frames;
     cfg.preset = kPreset;
-    cfg.threads = static_cast<int>(std::clamp(ctx.threads, 1u, kMaxThreads));
+    // Under a tight limit there may be no memory for the stacks of the library's own threads, and Windows
+    // then ends the process.
+    const std::uint64_t limit = sysinfo::process_memory_limit_bytes();
+    cfg.threads =
+        limit != 0 && limit < kRoomyLimit ? 1 : static_cast<int>(std::clamp(ctx.threads, 1u, kMaxThreads));
     cfg.write_seek_table = 0;
     cfg.write_md5 = 0; // the archive has a BLAKE3 digest of the file
     Sink sink;
