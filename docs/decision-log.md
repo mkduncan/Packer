@@ -4921,9 +4921,9 @@ decision gets a new entry that supersedes the old one.
   | `wav-takx`, preset 2 | 16,099,181 | 16,099,211 | 0.15 times as fast | 0.42 to 0.43 |
 
 - **Decision:** not in 0.7.0. On Windows the library's tables lie in writable
-  static memory, so every start of the program takes 2.6 MiB more, whether
+  static memory, so every start of the program takes 2.5 MiB more, whether
   there is audio or not. Under the 12 MiB of the memory tests the debug build
-  ended with the wrong exit code and the coverage build no longer started (runs
+  and the coverage build ended with the wrong exit code because of it (runs
   [`52496905205`](https://github.com/mkduncan/Packer/actions/runs/52496905205),
   [`52523196504`](https://github.com/mkduncan/Packer/actions/runs/52523196504)).
   The limit of the tests stays. 3% for one kind of file does not justify more
