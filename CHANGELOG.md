@@ -10,6 +10,8 @@ the archive format is versioned independently (docs/format/).
 
 ## [0.6.0] - 2026-12-28
 
+> **Corrected on 29 December 2026:** the text below says that 0.4.0 verifies and extracts each result of the 20 chains; it did so for the last state of 3 of them. In each of the two growth tests one of the ten updates made the archive anew; just before it, `sources` was 2.2% larger than a new archive. And `packer update` can lose a file that was renamed and cannot be read at that moment; this is repaired in 0.7.0.
+
 ### Changed behaviour
 - **In the desktop program, File > Add files to archive... (and Add folder to archive...) are renamed to File > Add files to the list... (and Add folder to the list...)** so they are not confused with **File > Update archive...**, which updates an existing archive on disk.
 

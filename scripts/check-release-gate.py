@@ -11,9 +11,12 @@ Checks:
   3. Every cited GitHub Actions run (both full run URLs and bare 10-11 digit
      run IDs, excluding the currently running workflow's --self-run-id) is
      completed with conclusion == "success".
+  4. --check-readme: the figures of the README name their run and their version,
+     which is this release or the one before it.
 
 Usage:
     python3 scripts/check-release-gate.py --self-test
+    python3 scripts/check-release-gate.py --check-readme README.md
     python3 scripts/check-release-gate.py --repo OWNER/REPO --sha SHA \\
         --notes-file release-notes.md --self-run-id ID
 """
@@ -194,6 +197,67 @@ def check_changelog_date(
     return True, f"CHANGELOG.md date ({changelog_date}) matches {basis} ({expected})"
 
 
+# The paragraphs of the README with measured figures, by the text that each begins with or contains.
+README_FIGURES = ("- **Test suite**", "- **Sanitizers & fuzzing**", "- **Code coverage**", "**On the 9 pinned CI corpora below**")
+VERSION_RE = re.compile(r"(?<![\d.])v?(\d+\.\d+\.\d+)(?![\d.])")
+
+
+def last_two_releases(cmake: str, changelog: str) -> set[str]:
+    """The version being built, and the newest release in the changelog that is another one."""
+    current = re.search(r"^project\(\w+ VERSION (\d+\.\d+\.\d+)", cmake, re.M).group(1)
+    dated = re.findall(r"^## \[(\d+\.\d+\.\d+)\] - ", changelog, re.M)
+    return {current, *[v for v in dated if v != current][:1]}
+
+
+def check_readme(text: str, releases: set[str], ledger: str) -> list[str]:
+    """Each paragraph with figures names a run that is in the ledger, and first of all versions a recent one."""
+    errors = []
+    names = " or ".join(sorted(releases))
+    for start in README_FIGURES:
+        found = [line for line in text.splitlines() if start in line]
+        if len(found) != 1:
+            errors.append(f"README: {len(found)} paragraphs with {start!r}, want 1")
+            continue
+        figures = found[0][found[0].index(start):]
+        runs = BARE_RUN_ID_RE.findall(figures)
+        if not runs or not all(r in ledger for r in runs):
+            errors.append(f"README: {start!r} names no run, or one that docs/VERIFICATION.md does not have")
+        versions = [v for v in VERSION_RE.findall(figures) if v.startswith("0.") or v.startswith("1.")]
+        if not versions or versions[0] not in releases:
+            errors.append(f"README: {start!r} is about {versions[0] if versions else 'no version'}, want {names}")
+    tool = re.search(r"^- \*\*packer:\*\* `Packer (\d+\.\d+\.\d+) ", text, re.M)
+    if not tool or tool.group(1) not in releases:
+        errors.append(f"README: the size tables were made by {tool.group(1) if tool else 'no version'}, want {names}")
+    return errors
+
+
+def self_test_readme() -> str:
+    """Returns what is wrong, or an empty string."""
+    releases = last_two_releases("project(Packer VERSION 0.7.0 LANGUAGES C", "## [0.7.0] - x\n## [0.6.0] - x\n## [0.5.0] - x\n")
+    if releases != {"0.7.0", "0.6.0"} or last_two_releases("project(Packer VERSION 0.7.0 L", "## [0.6.0] - x\n") != releases:
+        return f"releases: {releases}"
+    good = (
+        "**On the 9 pinned CI corpora below** (`0.6.0`, run `50000000001`), smaller. `0.4.0` took longer.\n"
+        "- **packer:** `Packer 0.6.0 (GNU 14.2.0)`\n"
+        "- **Test suite**: on `abcdef0`, whose files are those of `0.6.0` (run `50000000002`), all passed\n"
+        "- **Sanitizers & fuzzing**: nothing (run `50000000002`); the campaign on `v0.7.0` (`50000000003`)\n"
+        "- **Code coverage** of `0.6.0`: 87.5% (`50000000002`). `v0.5.0` had more.\n"
+    )
+    ledger = "50000000001 50000000002 50000000003"
+    if errs := check_readme(good, releases, ledger):
+        return f"good README refused: {errs}"
+    bad = {
+        "old coverage": good.replace("of `0.6.0`: 87.5%", "of `0.5.0`: 87.5%"),
+        "no run": good.replace("(run `50000000002`), all passed", "all passed"),
+        "unknown run": good.replace("50000000003", "50000000009"),
+        "old tables": good.replace("Packer 0.6.0 (GNU", "Packer 0.5.0 (GNU"),
+        "no version": good.replace(", whose files are those of `0.6.0`", ""),
+        "paragraph gone": good.replace("- **Sanitizers & fuzzing**", "- **Fuzzing**"),
+        "old sizes": good.replace("below** (`0.6.0`", "below** (`0.5.0`"),
+    }
+    return "".join(f"{name} passed; " for name, text in bad.items() if text == good or not check_readme(text, releases, ledger))
+
+
 def self_test() -> int:
     repo = "mkduncan/Packer"
     sha = "a" * 40
@@ -263,6 +327,9 @@ def self_test() -> int:
         if not e:
             print(f"SELF-TEST FAIL: {name} was expected to fail but passed", file=sys.stderr)
             return 1
+    if wrong := self_test_readme():
+        print(f"SELF-TEST FAIL: README check: {wrong}", file=sys.stderr)
+        return 1
     # Tag UTC date checks (midnight-crossing tag must compare against tag date, not job run day).
     tag_ts = int(datetime.datetime(2026, 12, 23, 23, 59, 30, tzinfo=datetime.timezone.utc).timestamp())
     date_cases = [
@@ -290,6 +357,7 @@ def main() -> int:
     ap.add_argument("--check-changelog-date", action="store_true")
     ap.add_argument("--changelog-date", default="")
     ap.add_argument("--tag-epoch", type=int, default=None)
+    ap.add_argument("--check-readme", type=pathlib.Path)
     ap.add_argument("--repo", default="")
     ap.add_argument("--sha", default="")
     ap.add_argument("--notes-file", type=pathlib.Path)
@@ -299,8 +367,20 @@ def main() -> int:
 
     if args.self_test:
         rc = self_test()
-        if rc != 0 or (not args.notes_file and not args.check_changelog_date):
+        if rc != 0 or (not args.notes_file and not args.check_changelog_date and not args.check_readme):
             return rc
+
+    if args.check_readme:
+        root = args.check_readme.resolve().parent
+        cmake, changelog, ledger = ((root / name).read_text(encoding="utf-8")
+                                    for name in ("CMakeLists.txt", "CHANGELOG.md", "docs/VERIFICATION.md"))
+        releases = last_two_releases(cmake, changelog)
+        errors = check_readme(args.check_readme.read_text(encoding="utf-8"), releases, ledger)
+        for e in errors:
+            print(e, file=sys.stderr)
+        if not errors:
+            print(f"The figures of the README are of {' or '.join(sorted(releases))} and name their runs.")
+        return 1 if errors else 0
 
     if args.check_changelog_date:
         ok, msg = check_changelog_date(args.changelog_date, args.tag_epoch)

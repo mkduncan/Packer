@@ -228,6 +228,17 @@ Every work item has its own row (Rule 17). No row is closed on compile-only or s
 
 ---
 
+## Updates of an Archive (`packer update`, D-0097)
+
+| ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
+|---|---|---|---|---|---|
+| UPD-01 | `update.cpp` | Every state of a folder is in the archive after an update, over chains of ten random updates | verified | `a800b61` | `Update.TenRandomizedUpdateChainsExtractExactly`; `linux-update` in run `52287145655`: 20 chains |
+| UPD-02 | `update.cpp` | The old archive stays whole until the new one is written and verified | verified | `a800b61` | 50 kills before the rename in `linux-update`, run `52287145655`; `Update.RefusesMissingEmptyDeterministicAndDamagedArchives` |
+| UPD-03 | `update.cpp` | Repeated updates do not let an archive grow without limit (25% of a block, 3% of the archive) | verified | `b2f5c05` | `Update.WholeArchiveThreePercentDeadLimitReencodesDeadestBlocks`; growth over ten updates in run `52287145655` |
+| UPD-04 | `update.cpp` | An encrypted archive gets a new identifier, salt and data key with each update | verified | `a800b61` | `Update.EncryptedArchiveResealsWithFreshKeySaltAndPreservedKdfCost` |
+| UPD-05 | `update.cpp` | A file that was renamed and cannot be read keeps its old entry (lost by 0.6.0) | implemented | `2cc0369` | `Update.RenamedFileThatCannotBeReadKeepsItsOldEntry`, `Update.OnlyWhatNoOtherFileClaimsIsKeptForAnUnreadableFile`, `Update.RefusesWhenTheOldPlaceOfAnUnreadableFileIsTaken` |
+| UPD-06 | `check-update.py` | The chains copy blocks instead of making the archive anew (at least 100 of 200 updates) | implemented | `74feb5f` | `linux-update`; `Update.TenChainsThatKeepBlocksExtractExactly` |
+
 ## First- & Second-Pass Review Defects Tracking
 
 | Defect | Summary | Status | Commit(s) | Guard / Revert Check |

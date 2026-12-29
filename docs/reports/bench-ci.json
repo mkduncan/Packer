@@ -1,13 +1,10 @@
 {
+ "note": "Written from the job logs of bench.yml run 52293679860 (times in hundredths of a second). The tables made from it have the SHA-256 that the run printed for bench-readme.md and bench-sizes.md.",
  "environment": {
-  "commit": "90901375487f5d9c0b3c31a9f5b58cc589bbc3fe",
-  "cpu": "AMD EPYC 9V45 96-Core Processor",
-  "logical_processors": 4,
-  "memory_bytes": 16760311808,
+  "commit": "7bbeb2b2d2eda7a3b42a44c3596204f89e05c01a",
   "os": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
-  "python": "3.12.3",
   "versions": {
-   "packer": "Packer 0.5.0 (GNU 14.2.0 release, C++23, permissive distribution, Linux-x86_64)",
+   "packer": "Packer 0.6.0 (GNU 14.2.0 release, C++23, permissive distribution, Linux-x86_64)",
    "7z": "7-Zip (z) 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-11-06",
    "tar": "tar (GNU tar) 1.35",
    "xz": "xz (XZ Utils) 5.8.4",
@@ -41,7 +38,7 @@
    "Zopfli 1.0.3",
    "zstd (reference implementation) 1.6.0"
   ],
-  "date": "2026-12-27T13:03:00Z"
+  "date": "2026-12-28T12:20:20Z"
  },
  "repeat": 1,
  "corpora": {
@@ -207,54 +204,14 @@
    "compatibility": "precomp + 7-Zip",
    "note": "no streams precompressed",
    "size": 14473329,
-   "sizes_vary": false,
-   "archive_sha256": "e50c235a1a4e3722e28b5136ce5206af3b899773d4f51ebbfef96409911ddfc7",
-   "hashes_vary": false,
    "ratio": 0.18338616393805543,
    "bit_exact": true,
    "compress_s": {
-    "mean": 15.94688722400008,
-    "median": 15.94688722400008,
-    "min": 15.94688722400008,
-    "max": 15.94688722400008,
-    "sd": 0.0
+    "median": 15.95
    },
-   "compress_cpu_s": {
-    "mean": 21.071201,
-    "median": 21.071201,
-    "min": 21.071201,
-    "max": 21.071201,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 857034752,
    "extract_s": {
-    "mean": 0.5318680520001635,
-    "median": 0.5318680520001635,
-    "min": 0.5318680520001635,
-    "max": 0.5318680520001635,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.531262,
-    "median": 0.531262,
-    "min": 0.531262,
-    "max": 0.531262,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 99393536,
-   "runs": [
-    {
-     "size": 14473329,
-     "archive_sha256": "e50c235a1a4e3722e28b5136ce5206af3b899773d4f51ebbfef96409911ddfc7",
-     "compress_s": 15.94688722400008,
-     "compress_cpu_s": 21.071201,
-     "compress_peak": 857034752,
-     "extract_s": 0.5318680520001635,
-     "extract_cpu_s": 0.531262,
-     "extract_peak": 99393536,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.61
+   }
   },
   {
    "corpus": "binaries",
@@ -262,54 +219,14 @@
    "setting": "tar | xz -9 -T4",
    "compatibility": "xz-utils, 7-Zip, libarchive",
    "size": 14487508,
-   "sizes_vary": false,
-   "archive_sha256": "b6b8fb5f8d87ca2e05132f6c1038d3a8f03bec9f7c29e3053ed0c9a9863031d1",
-   "hashes_vary": false,
    "ratio": 0.18356582076880099,
    "bit_exact": true,
    "compress_s": {
-    "mean": 30.340504276000004,
-    "median": 30.340504276000004,
-    "min": 30.340504276000004,
-    "max": 30.340504276000004,
-    "sd": 0.0
+    "median": 27.79
    },
-   "compress_cpu_s": {
-    "mean": 30.437346,
-    "median": 30.437346,
-    "min": 30.437346,
-    "max": 30.437346,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 803913728,
    "extract_s": {
-    "mean": 0.5059847560000037,
-    "median": 0.5059847560000037,
-    "min": 0.5059847560000037,
-    "max": 0.5059847560000037,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.6026309999999999,
-    "median": 0.6026309999999999,
-    "min": 0.6026309999999999,
-    "max": 0.6026309999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 187613184,
-   "runs": [
-    {
-     "size": 14487508,
-     "archive_sha256": "b6b8fb5f8d87ca2e05132f6c1038d3a8f03bec9f7c29e3053ed0c9a9863031d1",
-     "compress_s": 30.340504276000004,
-     "compress_cpu_s": 30.437346,
-     "compress_peak": 803913728,
-     "extract_s": 0.5059847560000037,
-     "extract_cpu_s": 0.6026309999999999,
-     "extract_peak": 187613184,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.54
+   }
   },
   {
    "corpus": "binaries",
@@ -317,54 +234,14 @@
    "setting": "7z LZMA2 -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 14565149,
-   "sizes_vary": false,
-   "archive_sha256": "30cbf740a31185d8a0132fa35381c4bf64aa4071233e103a291f3fea4f629fb6",
-   "hashes_vary": false,
    "ratio": 0.18454958097727234,
    "bit_exact": true,
    "compress_s": {
-    "mean": 12.972417657999998,
-    "median": 12.972417657999998,
-    "min": 12.972417657999998,
-    "max": 12.972417657999998,
-    "sd": 0.0
+    "median": 12.28
    },
-   "compress_cpu_s": {
-    "mean": 18.213963,
-    "median": 18.213963,
-    "min": 18.213963,
-    "max": 18.213963,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 518983680,
    "extract_s": {
-    "mean": 0.5118996759999987,
-    "median": 0.5118996759999987,
-    "min": 0.5118996759999987,
-    "max": 0.5118996759999987,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.5283909999999999,
-    "median": 0.5283909999999999,
-    "min": 0.5283909999999999,
-    "max": 0.5283909999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 63102976,
-   "runs": [
-    {
-     "size": 14565149,
-     "archive_sha256": "30cbf740a31185d8a0132fa35381c4bf64aa4071233e103a291f3fea4f629fb6",
-     "compress_s": 12.972417657999998,
-     "compress_cpu_s": 18.213963,
-     "compress_peak": 518983680,
-     "extract_s": 0.5118996759999987,
-     "extract_cpu_s": 0.5283909999999999,
-     "extract_peak": 63102976,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.56
+   }
   },
   {
    "corpus": "binaries",
@@ -372,54 +249,14 @@
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
    "size": 14801225,
-   "sizes_vary": false,
-   "archive_sha256": "d55ede476a8ff76495839d01f100904e1c539bff496ecfb32c29cc950fcafc12",
-   "hashes_vary": false,
    "ratio": 0.1875408120919551,
    "bit_exact": true,
    "compress_s": {
-    "mean": 49.83425681200001,
-    "median": 49.83425681200001,
-    "min": 49.83425681200001,
-    "max": 49.83425681200001,
-    "sd": 0.0
+    "median": 52.03
    },
-   "compress_cpu_s": {
-    "mean": 61.864203,
-    "median": 61.864203,
-    "min": 61.864203,
-    "max": 61.864203,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 955957248,
    "extract_s": {
-    "mean": 0.5969641650000028,
-    "median": 0.5969641650000028,
-    "min": 0.5969641650000028,
-    "max": 0.5969641650000028,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.7190399999999999,
-    "median": 0.7190399999999999,
-    "min": 0.7190399999999999,
-    "max": 0.7190399999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 177422336,
-   "runs": [
-    {
-     "size": 14801225,
-     "archive_sha256": "d55ede476a8ff76495839d01f100904e1c539bff496ecfb32c29cc950fcafc12",
-     "compress_s": 49.83425681200001,
-     "compress_cpu_s": 61.864203,
-     "compress_peak": 955957248,
-     "extract_s": 0.5969641650000028,
-     "extract_cpu_s": 0.7190399999999999,
-     "extract_peak": 177422336,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.67
+   }
   },
   {
    "corpus": "binaries",
@@ -427,54 +264,14 @@
    "setting": "tar | zpaq -m5",
    "compatibility": "zpaq",
    "size": 15395181,
-   "sizes_vary": false,
-   "archive_sha256": "3d91f5d9f7f88eaf97c57f1d70b1d007fbf3a460cdc17aefa635c6e4cdf3e877",
-   "hashes_vary": false,
    "ratio": 0.19506660746273619,
    "bit_exact": true,
    "compress_s": {
-    "mean": 125.448154907,
-    "median": 125.448154907,
-    "min": 125.448154907,
-    "max": 125.448154907,
-    "sd": 0.0
+    "median": 133.06
    },
-   "compress_cpu_s": {
-    "mean": 147.014621,
-    "median": 147.014621,
-    "min": 147.014621,
-    "max": 147.014621,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 1051930624,
    "extract_s": {
-    "mean": 114.56466715999994,
-    "median": 114.56466715999994,
-    "min": 114.56466715999994,
-    "max": 114.56466715999994,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 133.28842,
-    "median": 133.28842,
-    "min": 133.28842,
-    "max": 133.28842,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 990941184,
-   "runs": [
-    {
-     "size": 15395181,
-     "archive_sha256": "3d91f5d9f7f88eaf97c57f1d70b1d007fbf3a460cdc17aefa635c6e4cdf3e877",
-     "compress_s": 125.448154907,
-     "compress_cpu_s": 147.014621,
-     "compress_peak": 1051930624,
-     "extract_s": 114.56466715999994,
-     "extract_cpu_s": 133.28842,
-     "extract_peak": 990941184,
-     "bit_exact": true
-    }
-   ]
+    "median": 137.53
+   }
   },
   {
    "corpus": "binaries",
@@ -482,54 +279,14 @@
    "setting": "tar | zstd --ultra -22 --long=31",
    "compatibility": "zstd 1.x (--long=31 to decode)",
    "size": 15796896,
-   "sizes_vary": false,
-   "archive_sha256": "9b930fc865d4ef751f388d4ec01132830c975f919f37036fe9cb9e55ffa41fc4",
-   "hashes_vary": false,
    "ratio": 0.20015658868587952,
    "bit_exact": true,
    "compress_s": {
-    "mean": 32.86481249799999,
-    "median": 32.86481249799999,
-    "min": 32.86481249799999,
-    "max": 32.86481249799999,
-    "sd": 0.0
+    "median": 35.73
    },
-   "compress_cpu_s": {
-    "mean": 32.87428200000001,
-    "median": 32.87428200000001,
-    "min": 32.87428200000001,
-    "max": 32.87428200000001,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 838393856,
    "extract_s": {
-    "mean": 0.16415678199999206,
-    "median": 0.16415678199999206,
-    "min": 0.16415678199999206,
-    "max": 0.16415678199999206,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.197618,
-    "median": 0.197618,
-    "min": 0.197618,
-    "max": 0.197618,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 82235392,
-   "runs": [
-    {
-     "size": 15796896,
-     "archive_sha256": "9b930fc865d4ef751f388d4ec01132830c975f919f37036fe9cb9e55ffa41fc4",
-     "compress_s": 32.86481249799999,
-     "compress_cpu_s": 32.87428200000001,
-     "compress_peak": 838393856,
-     "extract_s": 0.16415678199999206,
-     "extract_cpu_s": 0.197618,
-     "extract_peak": 82235392,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.18
+   }
   },
   {
    "corpus": "binaries",
@@ -537,54 +294,14 @@
    "setting": "tar | kanzi -l 9",
    "compatibility": "kanzi",
    "size": 17547410,
-   "sizes_vary": false,
-   "archive_sha256": "5dc2bde7acf8a9d89efa8bcd5df89bf3824654f6945c0a4df9aa3a0ebf53c879",
-   "hashes_vary": false,
    "ratio": 0.2223366999360184,
    "bit_exact": true,
    "compress_s": {
-    "mean": 22.598481205999974,
-    "median": 22.598481205999974,
-    "min": 22.598481205999974,
-    "max": 22.598481205999974,
-    "sd": 0.0
+    "median": 23.34
    },
-   "compress_cpu_s": {
-    "mean": 51.320561,
-    "median": 51.320561,
-    "min": 51.320561,
-    "max": 51.320561,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 2745937920,
    "extract_s": {
-    "mean": 21.636405962000026,
-    "median": 21.636405962000026,
-    "min": 21.636405962000026,
-    "max": 21.636405962000026,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 50.18715099999999,
-    "median": 50.18715099999999,
-    "min": 50.18715099999999,
-    "max": 50.18715099999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 2686271488,
-   "runs": [
-    {
-     "size": 17547410,
-     "archive_sha256": "5dc2bde7acf8a9d89efa8bcd5df89bf3824654f6945c0a4df9aa3a0ebf53c879",
-     "compress_s": 22.598481205999974,
-     "compress_cpu_s": 51.320561,
-     "compress_peak": 2745937920,
-     "extract_s": 21.636405962000026,
-     "extract_cpu_s": 50.18715099999999,
-     "extract_peak": 2686271488,
-     "bit_exact": true
-    }
-   ]
+    "median": 24.33
+   }
   },
   {
    "corpus": "binaries",
@@ -592,54 +309,14 @@
    "setting": "tar | brotli -q 11 -w 24",
    "compatibility": "brotli",
    "size": 20079933,
-   "sizes_vary": false,
-   "archive_sha256": "9a43f39e1640f2b6cc3e7ed9ae5ff08e785c6973fb84017ba5ca8cc6170e1c61",
-   "hashes_vary": false,
    "ratio": 0.254425356115595,
    "bit_exact": true,
    "compress_s": {
-    "mean": 137.33849539800002,
-    "median": 137.33849539800002,
-    "min": 137.33849539800002,
-    "max": 137.33849539800002,
-    "sd": 0.0
+    "median": 162.64
    },
-   "compress_cpu_s": {
-    "mean": 137.345281,
-    "median": 137.345281,
-    "min": 137.345281,
-    "max": 137.345281,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 294117376,
    "extract_s": {
-    "mean": 0.3853320099999564,
-    "median": 0.3853320099999564,
-    "min": 0.3853320099999564,
-    "max": 0.3853320099999564,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.41387799999999997,
-    "median": 0.41387799999999997,
-    "min": 0.41387799999999997,
-    "max": 0.41387799999999997,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 49463296,
-   "runs": [
-    {
-     "size": 20079933,
-     "archive_sha256": "9a43f39e1640f2b6cc3e7ed9ae5ff08e785c6973fb84017ba5ca8cc6170e1c61",
-     "compress_s": 137.33849539800002,
-     "compress_cpu_s": 137.345281,
-     "compress_peak": 294117376,
-     "extract_s": 0.3853320099999564,
-     "extract_cpu_s": 0.41387799999999997,
-     "extract_peak": 49463296,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.31
+   }
   },
   {
    "corpus": "binaries",
@@ -647,54 +324,14 @@
    "setting": "tar | bsc -b64p",
    "compatibility": "libbsc",
    "size": 22713564,
-   "sizes_vary": false,
-   "archive_sha256": "abc2544f5cdabbc4eb7870380efa529fabb8e9e3f851aac7df7591dd1400f269",
-   "hashes_vary": false,
    "ratio": 0.28779511412485087,
    "bit_exact": true,
    "compress_s": {
-    "mean": 2.926153910000039,
-    "median": 2.926153910000039,
-    "min": 2.926153910000039,
-    "max": 2.926153910000039,
-    "sd": 0.0
+    "median": 3.85
    },
-   "compress_cpu_s": {
-    "mean": 2.924867,
-    "median": 2.924867,
-    "min": 2.924867,
-    "max": 2.924867,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 337551360,
    "extract_s": {
-    "mean": 2.068652122000003,
-    "median": 2.068652122000003,
-    "min": 2.068652122000003,
-    "max": 2.068652122000003,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 2.067806,
-    "median": 2.067806,
-    "min": 2.067806,
-    "max": 2.067806,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 339341312,
-   "runs": [
-    {
-     "size": 22713564,
-     "archive_sha256": "abc2544f5cdabbc4eb7870380efa529fabb8e9e3f851aac7df7591dd1400f269",
-     "compress_s": 2.926153910000039,
-     "compress_cpu_s": 2.924867,
-     "compress_peak": 337551360,
-     "extract_s": 2.068652122000003,
-     "extract_cpu_s": 2.067806,
-     "extract_peak": 339341312,
-     "bit_exact": true
-    }
-   ]
+    "median": 2.62
+   }
   },
   {
    "corpus": "binaries",
@@ -702,54 +339,14 @@
    "setting": "7z PPMd -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 24507278,
-   "sizes_vary": false,
-   "archive_sha256": "a4680c786f0d438a7a49ce39a4e6c0a05d932aa4024e1c7bc1576c8c33ada5be",
-   "hashes_vary": false,
    "ratio": 0.31052259649341896,
    "bit_exact": true,
    "compress_s": {
-    "mean": 10.407536265999994,
-    "median": 10.407536265999994,
-    "min": 10.407536265999994,
-    "max": 10.407536265999994,
-    "sd": 0.0
+    "median": 10.37
    },
-   "compress_cpu_s": {
-    "mean": 10.69314,
-    "median": 10.69314,
-    "min": 10.69314,
-    "max": 10.69314,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 300576768,
    "extract_s": {
-    "mean": 11.594335973,
-    "median": 11.594335973,
-    "min": 11.594335973,
-    "max": 11.594335973,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 11.645107,
-    "median": 11.645107,
-    "min": 11.645107,
-    "max": 11.645107,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 279810048,
-   "runs": [
-    {
-     "size": 24507278,
-     "archive_sha256": "a4680c786f0d438a7a49ce39a4e6c0a05d932aa4024e1c7bc1576c8c33ada5be",
-     "compress_s": 10.407536265999994,
-     "compress_cpu_s": 10.69314,
-     "compress_peak": 300576768,
-     "extract_s": 11.594335973,
-     "extract_cpu_s": 11.645107,
-     "extract_peak": 279810048,
-     "bit_exact": true
-    }
-   ]
+    "median": 11.4
+   }
   },
   {
    "corpus": "binaries",
@@ -757,54 +354,14 @@
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
    "size": 26617335,
-   "sizes_vary": false,
-   "archive_sha256": "5afd3609470a41d8238607fafd8da2c55fbac38e87e873faf44ef2b2c20ae85c",
-   "hashes_vary": false,
    "ratio": 0.33725834325359016,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.9028526180000007,
-    "median": 0.9028526180000007,
-    "min": 0.9028526180000007,
-    "max": 0.9028526180000007,
-    "sd": 0.0
+    "median": 1.05
    },
-   "compress_cpu_s": {
-    "mean": 1.658909,
-    "median": 1.658909,
-    "min": 1.658909,
-    "max": 1.658909,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 248266752,
    "extract_s": {
-    "mean": 0.11192007199999665,
-    "median": 0.11192007199999665,
-    "min": 0.11192007199999665,
-    "max": 0.11192007199999665,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.183391,
-    "median": 0.183391,
-    "min": 0.183391,
-    "max": 0.183391,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 119222272,
-   "runs": [
-    {
-     "size": 26617335,
-     "archive_sha256": "5afd3609470a41d8238607fafd8da2c55fbac38e87e873faf44ef2b2c20ae85c",
-     "compress_s": 0.9028526180000007,
-     "compress_cpu_s": 1.658909,
-     "compress_peak": 248266752,
-     "extract_s": 0.11192007199999665,
-     "extract_cpu_s": 0.183391,
-     "extract_peak": 119222272,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.13
+   }
   },
   {
    "corpus": "binaries",
@@ -812,54 +369,14 @@
    "setting": "tar | bzip2 -9",
    "compatibility": "bzip2, 7-Zip, libarchive",
    "size": 29112010,
-   "sizes_vary": false,
-   "archive_sha256": "23edc15be1f99ab1051c7019725ee84b616db6b99d4c2862e08138acf23d7c5f",
-   "hashes_vary": false,
    "ratio": 0.36886744151440964,
    "bit_exact": true,
    "compress_s": {
-    "mean": 4.062980702000004,
-    "median": 4.062980702000004,
-    "min": 4.062980702000004,
-    "max": 4.062980702000004,
-    "sd": 0.0
+    "median": 4.53
    },
-   "compress_cpu_s": {
-    "mean": 4.118642,
-    "median": 4.118642,
-    "min": 4.118642,
-    "max": 4.118642,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 49463296,
    "extract_s": {
-    "mean": 1.8776538330000108,
-    "median": 1.8776538330000108,
-    "min": 1.8776538330000108,
-    "max": 1.8776538330000108,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 1.9759630000000001,
-    "median": 1.9759630000000001,
-    "min": 1.9759630000000001,
-    "max": 1.9759630000000001,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 49463296,
-   "runs": [
-    {
-     "size": 29112010,
-     "archive_sha256": "23edc15be1f99ab1051c7019725ee84b616db6b99d4c2862e08138acf23d7c5f",
-     "compress_s": 4.062980702000004,
-     "compress_cpu_s": 4.118642,
-     "compress_peak": 49463296,
-     "extract_s": 1.8776538330000108,
-     "extract_cpu_s": 1.9759630000000001,
-     "extract_peak": 49463296,
-     "bit_exact": true
-    }
-   ]
+    "median": 2.15
+   }
   },
   {
    "corpus": "binaries",
@@ -867,54 +384,14 @@
    "setting": "Fast Extraction",
    "compatibility": "Packer 1.x reader",
    "size": 35033607,
-   "sizes_vary": false,
-   "archive_sha256": "57f5bfe082ccf95769352cdcd63d1dc9277e957b02096377d45b18e57059205f",
-   "hashes_vary": false,
    "ratio": 0.4438977927361014,
    "bit_exact": true,
    "compress_s": {
-    "mean": 1.1036358079999928,
-    "median": 1.1036358079999928,
-    "min": 1.1036358079999928,
-    "max": 1.1036358079999928,
-    "sd": 0.0
+    "median": 1.31
    },
-   "compress_cpu_s": {
-    "mean": 3.203009,
-    "median": 3.203009,
-    "min": 3.203009,
-    "max": 3.203009,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 150876160,
    "extract_s": {
-    "mean": 0.06838034300000118,
-    "median": 0.06838034300000118,
-    "min": 0.06838034300000118,
-    "max": 0.06838034300000118,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.13046,
-    "median": 0.13046,
-    "min": 0.13046,
-    "max": 0.13046,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 100962304,
-   "runs": [
-    {
-     "size": 35033607,
-     "archive_sha256": "57f5bfe082ccf95769352cdcd63d1dc9277e957b02096377d45b18e57059205f",
-     "compress_s": 1.1036358079999928,
-     "compress_cpu_s": 3.203009,
-     "compress_peak": 150876160,
-     "extract_s": 0.06838034300000118,
-     "extract_cpu_s": 0.13046,
-     "extract_peak": 100962304,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.08
+   }
   },
   {
    "corpus": "binaries",
@@ -922,54 +399,14 @@
    "setting": "Quick",
    "compatibility": "Packer 1.x reader",
    "size": 43929616,
-   "sizes_vary": false,
-   "archive_sha256": "aea9336b0e83bc083272fa32dcfc22959d9fb32fcfc834967152b701bca41c43",
-   "hashes_vary": false,
    "ratio": 0.556615811159397,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.3864192370000019,
-    "median": 0.3864192370000019,
-    "min": 0.3864192370000019,
-    "max": 0.3864192370000019,
-    "sd": 0.0
+    "median": 0.41
    },
-   "compress_cpu_s": {
-    "mean": 0.30789500000000003,
-    "median": 0.30789500000000003,
-    "min": 0.30789500000000003,
-    "max": 0.30789500000000003,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 165908480,
    "extract_s": {
-    "mean": 0.10140049500000003,
-    "median": 0.10140049500000003,
-    "min": 0.10140049500000003,
-    "max": 0.10140049500000003,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.15753499999999998,
-    "median": 0.15753499999999998,
-    "min": 0.15753499999999998,
-    "max": 0.15753499999999998,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 110690304,
-   "runs": [
-    {
-     "size": 43929616,
-     "archive_sha256": "aea9336b0e83bc083272fa32dcfc22959d9fb32fcfc834967152b701bca41c43",
-     "compress_s": 0.3864192370000019,
-     "compress_cpu_s": 0.30789500000000003,
-     "compress_peak": 165908480,
-     "extract_s": 0.10140049500000003,
-     "extract_cpu_s": 0.15753499999999998,
-     "extract_peak": 110690304,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.12
+   }
   },
   {
    "corpus": "docs-office",
@@ -978,109 +415,29 @@
    "compatibility": "precomp + 7-Zip",
    "note": "precompressed",
    "size": 9477921,
-   "sizes_vary": false,
-   "archive_sha256": "e351a5395266e1c306bff564a6c483f42b7ce619d8e7393ecb01c75491fbd0aa",
-   "hashes_vary": false,
    "ratio": 0.5186498814887729,
    "bit_exact": true,
    "compress_s": {
-    "mean": 12.614511752999931,
-    "median": 12.614511752999931,
-    "min": 12.614511752999931,
-    "max": 12.614511752999931,
-    "sd": 0.0
+    "median": 14.1
    },
-   "compress_cpu_s": {
-    "mean": 17.269309,
-    "median": 17.269309,
-    "min": 17.269309,
-    "max": 17.269309,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 1612283904,
    "extract_s": {
-    "mean": 5.239975163000054,
-    "median": 5.239975163000054,
-    "min": 5.239975163000054,
-    "max": 5.239975163000054,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 5.550519,
-    "median": 5.550519,
-    "min": 5.550519,
-    "max": 5.550519,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 162897920,
-   "runs": [
-    {
-     "size": 9477921,
-     "archive_sha256": "e351a5395266e1c306bff564a6c483f42b7ce619d8e7393ecb01c75491fbd0aa",
-     "compress_s": 12.614511752999931,
-     "compress_cpu_s": 17.269309,
-     "compress_peak": 1612283904,
-     "extract_s": 5.239975163000054,
-     "extract_cpu_s": 5.550519,
-     "extract_peak": 162897920,
-     "bit_exact": true
-    }
-   ]
+    "median": 5.72
+   }
   },
   {
    "corpus": "docs-office",
    "tool": "packer",
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
-   "size": 11365563,
-   "sizes_vary": false,
-   "archive_sha256": "61c175c22de0f977df325c0956aa2a101c78ba5938316c3d0569074e3c121bc6",
-   "hashes_vary": false,
-   "ratio": 0.6219452454819133,
+   "size": 11365561,
+   "ratio": 0.6219451360381058,
    "bit_exact": true,
    "compress_s": {
-    "mean": 76.201126157,
-    "median": 76.201126157,
-    "min": 76.201126157,
-    "max": 76.201126157,
-    "sd": 0.0
+    "median": 73.95
    },
-   "compress_cpu_s": {
-    "mean": 100.427618,
-    "median": 100.427618,
-    "min": 100.427618,
-    "max": 100.427618,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 543404032,
    "extract_s": {
-    "mean": 0.49633320800001,
-    "median": 0.49633320800001,
-    "min": 0.49633320800001,
-    "max": 0.49633320800001,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 1.318443,
-    "median": 1.318443,
-    "min": 1.318443,
-    "max": 1.318443,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 80113664,
-   "runs": [
-    {
-     "size": 11365563,
-     "archive_sha256": "61c175c22de0f977df325c0956aa2a101c78ba5938316c3d0569074e3c121bc6",
-     "compress_s": 76.201126157,
-     "compress_cpu_s": 100.427618,
-     "compress_peak": 543404032,
-     "extract_s": 0.49633320800001,
-     "extract_cpu_s": 1.318443,
-     "extract_peak": 80113664,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.46
+   }
   },
   {
    "corpus": "docs-office",
@@ -1088,54 +445,14 @@
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
    "size": 12473316,
-   "sizes_vary": false,
-   "archive_sha256": "da32ec4f8560ddeb936854134de51f34a140d7a9fc8ffc56a17f9068f38e84d3",
-   "hashes_vary": false,
    "ratio": 0.6825635986174621,
    "bit_exact": true,
    "compress_s": {
-    "mean": 3.033303743999994,
-    "median": 3.033303743999994,
-    "min": 3.033303743999994,
-    "max": 3.033303743999994,
-    "sd": 0.0
+    "median": 3.18
    },
-   "compress_cpu_s": {
-    "mean": 4.232861,
-    "median": 4.232861,
-    "min": 4.232861,
-    "max": 4.232861,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 276938752,
    "extract_s": {
-    "mean": 0.4958479840000223,
-    "median": 0.4958479840000223,
-    "min": 0.4958479840000223,
-    "max": 0.4958479840000223,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.9677419999999999,
-    "median": 0.9677419999999999,
-    "min": 0.9677419999999999,
-    "max": 0.9677419999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 62074880,
-   "runs": [
-    {
-     "size": 12473316,
-     "archive_sha256": "da32ec4f8560ddeb936854134de51f34a140d7a9fc8ffc56a17f9068f38e84d3",
-     "compress_s": 3.033303743999994,
-     "compress_cpu_s": 4.232861,
-     "compress_peak": 276938752,
-     "extract_s": 0.4958479840000223,
-     "extract_cpu_s": 0.9677419999999999,
-     "extract_peak": 62074880,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.39
+   }
   },
   {
    "corpus": "docs-office",
@@ -1143,54 +460,14 @@
    "setting": "tar | zpaq -m5",
    "compatibility": "zpaq",
    "size": 13575261,
-   "sizes_vary": false,
-   "archive_sha256": "9891c84ba0b4c5a85c259c7467d5e17de196cce16114a2bd74493b36f2ab198a",
-   "hashes_vary": false,
    "ratio": 0.7428641269355548,
    "bit_exact": true,
    "compress_s": {
-    "mean": 55.212934346,
-    "median": 55.212934346,
-    "min": 55.212934346,
-    "max": 55.212934346,
-    "sd": 0.0
+    "median": 51.09
    },
-   "compress_cpu_s": {
-    "mean": 55.208478,
-    "median": 55.208478,
-    "min": 55.208478,
-    "max": 55.208478,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 507322368,
    "extract_s": {
-    "mean": 55.32482173,
-    "median": 55.32482173,
-    "min": 55.32482173,
-    "max": 55.32482173,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 55.32176200000001,
-    "median": 55.32176200000001,
-    "min": 55.32176200000001,
-    "max": 55.32176200000001,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 494084096,
-   "runs": [
-    {
-     "size": 13575261,
-     "archive_sha256": "9891c84ba0b4c5a85c259c7467d5e17de196cce16114a2bd74493b36f2ab198a",
-     "compress_s": 55.212934346,
-     "compress_cpu_s": 55.208478,
-     "compress_peak": 507322368,
-     "extract_s": 55.32482173,
-     "extract_cpu_s": 55.32176200000001,
-     "extract_peak": 494084096,
-     "bit_exact": true
-    }
-   ]
+    "median": 52.17
+   }
   },
   {
    "corpus": "docs-office",
@@ -1198,54 +475,14 @@
    "setting": "tar | brotli -q 11 -w 24",
    "compatibility": "brotli",
    "size": 13689876,
-   "sizes_vary": false,
-   "archive_sha256": "6a0abd0275bad6e55b8d5a4ecc21e9f92f6e4991baad0ed4462d30199847de7a",
-   "hashes_vary": false,
    "ratio": 0.7491360779432532,
    "bit_exact": true,
    "compress_s": {
-    "mean": 42.549641484000006,
-    "median": 42.549641484000006,
-    "min": 42.549641484000006,
-    "max": 42.549641484000006,
-    "sd": 0.0
+    "median": 42.57
    },
-   "compress_cpu_s": {
-    "mean": 42.556616999999996,
-    "median": 42.556616999999996,
-    "min": 42.556616999999996,
-    "max": 42.556616999999996,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 246247424,
    "extract_s": {
-    "mean": 0.16184826699998212,
-    "median": 0.16184826699998212,
-    "min": 0.16184826699998212,
-    "max": 0.16184826699998212,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.170845,
-    "median": 0.170845,
-    "min": 0.170845,
-    "max": 0.170845,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 49528832,
-   "runs": [
-    {
-     "size": 13689876,
-     "archive_sha256": "6a0abd0275bad6e55b8d5a4ecc21e9f92f6e4991baad0ed4462d30199847de7a",
-     "compress_s": 42.549641484000006,
-     "compress_cpu_s": 42.556616999999996,
-     "compress_peak": 246247424,
-     "extract_s": 0.16184826699998212,
-     "extract_cpu_s": 0.170845,
-     "extract_peak": 49528832,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.17
+   }
   },
   {
    "corpus": "docs-office",
@@ -1253,54 +490,14 @@
    "setting": "tar | kanzi -l 9",
    "compatibility": "kanzi",
    "size": 13711123,
-   "sizes_vary": false,
-   "archive_sha256": "e68d3942cfd09ed5c48244d4cdfe3069780a492f4a00a5c5983e5d931912d498",
-   "hashes_vary": false,
    "ratio": 0.7502987542339705,
    "bit_exact": true,
    "compress_s": {
-    "mean": 15.186656941000024,
-    "median": 15.186656941000024,
-    "min": 15.186656941000024,
-    "max": 15.186656941000024,
-    "sd": 0.0
+    "median": 11.68
    },
-   "compress_cpu_s": {
-    "mean": 15.185636,
-    "median": 15.185636,
-    "min": 15.185636,
-    "max": 15.185636,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 924966912,
    "extract_s": {
-    "mean": 16.247748016999992,
-    "median": 16.247748016999992,
-    "min": 16.247748016999992,
-    "max": 16.247748016999992,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 16.247141,
-    "median": 16.247141,
-    "min": 16.247141,
-    "max": 16.247141,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 920432640,
-   "runs": [
-    {
-     "size": 13711123,
-     "archive_sha256": "e68d3942cfd09ed5c48244d4cdfe3069780a492f4a00a5c5983e5d931912d498",
-     "compress_s": 15.186656941000024,
-     "compress_cpu_s": 15.185636,
-     "compress_peak": 924966912,
-     "extract_s": 16.247748016999992,
-     "extract_cpu_s": 16.247141,
-     "extract_peak": 920432640,
-     "bit_exact": true
-    }
-   ]
+    "median": 12.93
+   }
   },
   {
    "corpus": "docs-office",
@@ -1308,54 +505,14 @@
    "setting": "7z LZMA2 -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 13739709,
-   "sizes_vary": false,
-   "archive_sha256": "db79ccf30f4440e621b95f313df17dbb67d4cc95c6ffbd8793b344a7b1fb77bd",
-   "hashes_vary": false,
    "ratio": 0.7518630345769105,
    "bit_exact": true,
    "compress_s": {
-    "mean": 1.1851370680000173,
-    "median": 1.1851370680000173,
-    "min": 1.1851370680000173,
-    "max": 1.1851370680000173,
-    "sd": 0.0
+    "median": 1.2
    },
-   "compress_cpu_s": {
-    "mean": 1.968917,
-    "median": 1.968917,
-    "min": 1.968917,
-    "max": 1.968917,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 244023296,
    "extract_s": {
-    "mean": 0.30387211200002184,
-    "median": 0.30387211200002184,
-    "min": 0.30387211200002184,
-    "max": 0.30387211200002184,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.30362,
-    "median": 0.30362,
-    "min": 0.30362,
-    "max": 0.30362,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 37744640,
-   "runs": [
-    {
-     "size": 13739709,
-     "archive_sha256": "db79ccf30f4440e621b95f313df17dbb67d4cc95c6ffbd8793b344a7b1fb77bd",
-     "compress_s": 1.1851370680000173,
-     "compress_cpu_s": 1.968917,
-     "compress_peak": 244023296,
-     "extract_s": 0.30387211200002184,
-     "extract_cpu_s": 0.30362,
-     "extract_peak": 37744640,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.36
+   }
   },
   {
    "corpus": "docs-office",
@@ -1363,54 +520,14 @@
    "setting": "tar | xz -9 -T4",
    "compatibility": "xz-utils, 7-Zip, libarchive",
    "size": 13743340,
-   "sizes_vary": false,
-   "archive_sha256": "23b7252a0050b59ace7f19bc573bf7e2d4166738f2c3f6389b35d507f810bbdf",
-   "hashes_vary": false,
    "ratio": 0.7520617298097243,
    "bit_exact": true,
    "compress_s": {
-    "mean": 4.659342221999964,
-    "median": 4.659342221999964,
-    "min": 4.659342221999964,
-    "max": 4.659342221999964,
-    "sd": 0.0
+    "median": 4.59
    },
-   "compress_cpu_s": {
-    "mean": 4.709909999999999,
-    "median": 4.709909999999999,
-    "min": 4.709909999999999,
-    "max": 4.709909999999999,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 291123200,
    "extract_s": {
-    "mean": 0.3250791589999835,
-    "median": 0.3250791589999835,
-    "min": 0.3250791589999835,
-    "max": 0.3250791589999835,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.376763,
-    "median": 0.376763,
-    "min": 0.376763,
-    "max": 0.376763,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 77361152,
-   "runs": [
-    {
-     "size": 13743340,
-     "archive_sha256": "23b7252a0050b59ace7f19bc573bf7e2d4166738f2c3f6389b35d507f810bbdf",
-     "compress_s": 4.659342221999964,
-     "compress_cpu_s": 4.709909999999999,
-     "compress_peak": 291123200,
-     "extract_s": 0.3250791589999835,
-     "extract_cpu_s": 0.376763,
-     "extract_peak": 77361152,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.4
+   }
   },
   {
    "corpus": "docs-office",
@@ -1418,54 +535,14 @@
    "setting": "tar | zstd --ultra -22 --long=31",
    "compatibility": "zstd 1.x (--long=31 to decode)",
    "size": 13781544,
-   "sizes_vary": false,
-   "archive_sha256": "97b53652e5bb38997ff6dff1104005e454b9bda0e980db251f526777792afc63",
-   "hashes_vary": false,
    "ratio": 0.7541523254237199,
    "bit_exact": true,
    "compress_s": {
-    "mean": 4.750025901999948,
-    "median": 4.750025901999948,
-    "min": 4.750025901999948,
-    "max": 4.750025901999948,
-    "sd": 0.0
+    "median": 4.03
    },
-   "compress_cpu_s": {
-    "mean": 4.757359,
-    "median": 4.757359,
-    "min": 4.757359,
-    "max": 4.757359,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 454615040,
    "extract_s": {
-    "mean": 0.04599395100001402,
-    "median": 0.04599395100001402,
-    "min": 0.04599395100001402,
-    "max": 0.04599395100001402,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.059320000000000005,
-    "median": 0.059320000000000005,
-    "min": 0.059320000000000005,
-    "max": 0.059320000000000005,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 24764416,
-   "runs": [
-    {
-     "size": 13781544,
-     "archive_sha256": "97b53652e5bb38997ff6dff1104005e454b9bda0e980db251f526777792afc63",
-     "compress_s": 4.750025901999948,
-     "compress_cpu_s": 4.757359,
-     "compress_peak": 454615040,
-     "extract_s": 0.04599395100001402,
-     "extract_cpu_s": 0.059320000000000005,
-     "extract_peak": 24764416,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.04
+   }
   },
   {
    "corpus": "docs-office",
@@ -1473,54 +550,14 @@
    "setting": "7z PPMd -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 14132972,
-   "sizes_vary": false,
-   "archive_sha256": "dae875d189c78fcd0d6fe4d9a29fbe5d893fe17177eb8334a14a730e25637265",
-   "hashes_vary": false,
    "ratio": 0.7733831346435727,
    "bit_exact": true,
    "compress_s": {
-    "mean": 5.427284095999994,
-    "median": 5.427284095999994,
-    "min": 5.427284095999994,
-    "max": 5.427284095999994,
-    "sd": 0.0
+    "median": 5.11
    },
-   "compress_cpu_s": {
-    "mean": 5.426634,
-    "median": 5.426634,
-    "min": 5.426634,
-    "max": 5.426634,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 276312064,
    "extract_s": {
-    "mean": 6.179801867000037,
-    "median": 6.179801867000037,
-    "min": 6.179801867000037,
-    "max": 6.179801867000037,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 6.179221,
-    "median": 6.179221,
-    "min": 6.179221,
-    "max": 6.179221,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 275464192,
-   "runs": [
-    {
-     "size": 14132972,
-     "archive_sha256": "dae875d189c78fcd0d6fe4d9a29fbe5d893fe17177eb8334a14a730e25637265",
-     "compress_s": 5.427284095999994,
-     "compress_cpu_s": 5.426634,
-     "compress_peak": 276312064,
-     "extract_s": 6.179801867000037,
-     "extract_cpu_s": 6.179221,
-     "extract_peak": 275464192,
-     "bit_exact": true
-    }
-   ]
+    "median": 5.84
+   }
   },
   {
    "corpus": "docs-office",
@@ -1528,54 +565,14 @@
    "setting": "tar | bsc -b64p",
    "compatibility": "libbsc",
    "size": 14397904,
-   "sizes_vary": false,
-   "archive_sha256": "4cf6db8677b6e7ffd84062061b4c1f31acea12ae6749f763098796cfce2d1cd1",
-   "hashes_vary": false,
    "ratio": 0.7878807180695776,
    "bit_exact": true,
    "compress_s": {
-    "mean": 1.6259029999999939,
-    "median": 1.6259029999999939,
-    "min": 1.6259029999999939,
-    "max": 1.6259029999999939,
-    "sd": 0.0
+    "median": 1.4
    },
-   "compress_cpu_s": {
-    "mean": 1.625412,
-    "median": 1.625412,
-    "min": 1.625412,
-    "max": 1.625412,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 93454336,
    "extract_s": {
-    "mean": 1.7214008340000078,
-    "median": 1.7214008340000078,
-    "min": 1.7214008340000078,
-    "max": 1.7214008340000078,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 1.7208320000000001,
-    "median": 1.7208320000000001,
-    "min": 1.7208320000000001,
-    "max": 1.7208320000000001,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 94703616,
-   "runs": [
-    {
-     "size": 14397904,
-     "archive_sha256": "4cf6db8677b6e7ffd84062061b4c1f31acea12ae6749f763098796cfce2d1cd1",
-     "compress_s": 1.6259029999999939,
-     "compress_cpu_s": 1.625412,
-     "compress_peak": 93454336,
-     "extract_s": 1.7214008340000078,
-     "extract_cpu_s": 1.7208320000000001,
-     "extract_peak": 94703616,
-     "bit_exact": true
-    }
-   ]
+    "median": 1.31
+   }
   },
   {
    "corpus": "docs-office",
@@ -1583,54 +580,14 @@
    "setting": "tar | bzip2 -9",
    "compatibility": "bzip2, 7-Zip, libarchive",
    "size": 14451053,
-   "sizes_vary": false,
-   "archive_sha256": "97f576f2d1b2249069cdec96a21fbecfb934901def3e6a845f42a0253a549382",
-   "hashes_vary": false,
    "ratio": 0.7907891325363416,
    "bit_exact": true,
    "compress_s": {
-    "mean": 1.8428152559999944,
-    "median": 1.8428152559999944,
-    "min": 1.8428152559999944,
-    "max": 1.8428152559999944,
-    "sd": 0.0
+    "median": 2.0
    },
-   "compress_cpu_s": {
-    "mean": 1.8604969999999998,
-    "median": 1.8604969999999998,
-    "min": 1.8604969999999998,
-    "max": 1.8604969999999998,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 49528832,
    "extract_s": {
-    "mean": 0.8335969329999671,
-    "median": 0.8335969329999671,
-    "min": 0.8335969329999671,
-    "max": 0.8335969329999671,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.867006,
-    "median": 0.867006,
-    "min": 0.867006,
-    "max": 0.867006,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 49528832,
-   "runs": [
-    {
-     "size": 14451053,
-     "archive_sha256": "97f576f2d1b2249069cdec96a21fbecfb934901def3e6a845f42a0253a549382",
-     "compress_s": 1.8428152559999944,
-     "compress_cpu_s": 1.8604969999999998,
-     "compress_peak": 49528832,
-     "extract_s": 0.8335969329999671,
-     "extract_cpu_s": 0.867006,
-     "extract_peak": 49528832,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.94
+   }
   },
   {
    "corpus": "docs-office",
@@ -1638,54 +595,14 @@
    "setting": "Quick",
    "compatibility": "Packer 1.x reader",
    "size": 15202179,
-   "sizes_vary": false,
-   "archive_sha256": "28b2bce7153d3162d4fb6c2673ba92d3d2276cb27f05c738935a19874d5c946f",
-   "hashes_vary": false,
    "ratio": 0.8318921772740152,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.10279333600001905,
-    "median": 0.10279333600001905,
-    "min": 0.10279333600001905,
-    "max": 0.10279333600001905,
-    "sd": 0.0
+    "median": 0.16
    },
-   "compress_cpu_s": {
-    "mean": 0.103228,
-    "median": 0.103228,
-    "min": 0.103228,
-    "max": 0.103228,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 69894144,
    "extract_s": {
-    "mean": 0.047040157999987287,
-    "median": 0.047040157999987287,
-    "min": 0.047040157999987287,
-    "max": 0.047040157999987287,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.052591,
-    "median": 0.052591,
-    "min": 0.052591,
-    "max": 0.052591,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 41676800,
-   "runs": [
-    {
-     "size": 15202179,
-     "archive_sha256": "28b2bce7153d3162d4fb6c2673ba92d3d2276cb27f05c738935a19874d5c946f",
-     "compress_s": 0.10279333600001905,
-     "compress_cpu_s": 0.103228,
-     "compress_peak": 69894144,
-     "extract_s": 0.047040157999987287,
-     "extract_cpu_s": 0.052591,
-     "extract_peak": 41676800,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.04
+   }
   },
   {
    "corpus": "docs-office",
@@ -1693,54 +610,14 @@
    "setting": "Fast Extraction",
    "compatibility": "Packer 1.x reader",
    "size": 16273393,
-   "sizes_vary": false,
-   "archive_sha256": "9825171a8ee74274e8fc357e9f6bebf8a8e45f5be593af0f6c74a7c355d2750d",
-   "hashes_vary": false,
    "ratio": 0.8905110467654485,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.1691711700000269,
-    "median": 0.1691711700000269,
-    "min": 0.1691711700000269,
-    "max": 0.1691711700000269,
-    "sd": 0.0
+    "median": 0.24
    },
-   "compress_cpu_s": {
-    "mean": 0.290438,
-    "median": 0.290438,
-    "min": 0.290438,
-    "max": 0.290438,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 85352448,
    "extract_s": {
-    "mean": 0.038190329999963524,
-    "median": 0.038190329999963524,
-    "min": 0.038190329999963524,
-    "max": 0.038190329999963524,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.059688,
-    "median": 0.059688,
-    "min": 0.059688,
-    "max": 0.059688,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 40845312,
-   "runs": [
-    {
-     "size": 16273393,
-     "archive_sha256": "9825171a8ee74274e8fc357e9f6bebf8a8e45f5be593af0f6c74a7c355d2750d",
-     "compress_s": 0.1691711700000269,
-     "compress_cpu_s": 0.290438,
-     "compress_peak": 85352448,
-     "extract_s": 0.038190329999963524,
-     "extract_cpu_s": 0.059688,
-     "extract_peak": 40845312,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.03
+   }
   },
   {
    "corpus": "enwik8",
@@ -1748,54 +625,14 @@
    "setting": "tar | zpaq -m5",
    "compatibility": "zpaq",
    "size": 19625098,
-   "sizes_vary": false,
-   "archive_sha256": "67944ae303abcd104382106eafd73a9c0855c11c5e4fec27101774e57296cc7a",
-   "hashes_vary": false,
    "ratio": 0.19625098,
    "bit_exact": true,
    "compress_s": {
-    "mean": 190.64873045500008,
-    "median": 190.64873045500008,
-    "min": 190.64873045500008,
-    "max": 190.64873045500008,
-    "sd": 0.0
+    "median": 123.37
    },
-   "compress_cpu_s": {
-    "mean": 283.978814,
-    "median": 283.978814,
-    "min": 283.978814,
-    "max": 283.978814,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 1506615296,
    "extract_s": {
-    "mean": 202.2689976380001,
-    "median": 202.2689976380001,
-    "min": 202.2689976380001,
-    "max": 202.2689976380001,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 301.21026,
-    "median": 301.21026,
-    "min": 301.21026,
-    "max": 301.21026,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 1457434624,
-   "runs": [
-    {
-     "size": 19625098,
-     "archive_sha256": "67944ae303abcd104382106eafd73a9c0855c11c5e4fec27101774e57296cc7a",
-     "compress_s": 190.64873045500008,
-     "compress_cpu_s": 283.978814,
-     "compress_peak": 1506615296,
-     "extract_s": 202.2689976380001,
-     "extract_cpu_s": 301.21026,
-     "extract_peak": 1457434624,
-     "bit_exact": true
-    }
-   ]
+    "median": 126.94
+   }
   },
   {
    "corpus": "enwik8",
@@ -1803,54 +640,14 @@
    "setting": "tar | kanzi -l 9",
    "compatibility": "kanzi",
    "size": 20035695,
-   "sizes_vary": false,
-   "archive_sha256": "7586b29f2087383e89767c3b44fa4ccaa7704a38ad2357a19f9683e0952542b6",
-   "hashes_vary": false,
    "ratio": 0.20035695,
    "bit_exact": true,
    "compress_s": {
-    "mean": 21.137878658999853,
-    "median": 21.137878658999853,
-    "min": 21.137878658999853,
-    "max": 21.137878658999853,
-    "sd": 0.0
+    "median": 14.01
    },
-   "compress_cpu_s": {
-    "mean": 57.675703,
-    "median": 57.675703,
-    "min": 57.675703,
-    "max": 57.675703,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 2779238400,
    "extract_s": {
-    "mean": 20.529276023000193,
-    "median": 20.529276023000193,
-    "min": 20.529276023000193,
-    "max": 20.529276023000193,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 56.905001999999996,
-    "median": 56.905001999999996,
-    "min": 56.905001999999996,
-    "max": 56.905001999999996,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 2704396288,
-   "runs": [
-    {
-     "size": 20035695,
-     "archive_sha256": "7586b29f2087383e89767c3b44fa4ccaa7704a38ad2357a19f9683e0952542b6",
-     "compress_s": 21.137878658999853,
-     "compress_cpu_s": 57.675703,
-     "compress_peak": 2779238400,
-     "extract_s": 20.529276023000193,
-     "extract_cpu_s": 56.905001999999996,
-     "extract_peak": 2704396288,
-     "bit_exact": true
-    }
-   ]
+    "median": 14.63
+   }
   },
   {
    "corpus": "enwik8",
@@ -1858,54 +655,14 @@
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
    "size": 21630324,
-   "sizes_vary": false,
-   "archive_sha256": "523e36c45891dbecfd5dea6b1be3694e969e99400fefc7d63d9ebd03ea894285",
-   "hashes_vary": false,
    "ratio": 0.21630324,
    "bit_exact": true,
    "compress_s": {
-    "mean": 23.882295062000026,
-    "median": 23.882295062000026,
-    "min": 23.882295062000026,
-    "max": 23.882295062000026,
-    "sd": 0.0
+    "median": 17.58
    },
-   "compress_cpu_s": {
-    "mean": 57.397115,
-    "median": 57.397115,
-    "min": 57.397115,
-    "max": 57.397115,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 766296064,
    "extract_s": {
-    "mean": 3.4706552869999996,
-    "median": 3.4706552869999996,
-    "min": 3.4706552869999996,
-    "max": 3.4706552869999996,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 3.5587999999999997,
-    "median": 3.5587999999999997,
-    "min": 3.5587999999999997,
-    "max": 3.5587999999999997,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 356589568,
-   "runs": [
-    {
-     "size": 21630324,
-     "archive_sha256": "523e36c45891dbecfd5dea6b1be3694e969e99400fefc7d63d9ebd03ea894285",
-     "compress_s": 23.882295062000026,
-     "compress_cpu_s": 57.397115,
-     "compress_peak": 766296064,
-     "extract_s": 3.4706552869999996,
-     "extract_cpu_s": 3.5587999999999997,
-     "extract_peak": 356589568,
-     "bit_exact": true
-    }
-   ]
+    "median": 2.35
+   }
   },
   {
    "corpus": "enwik8",
@@ -1913,54 +670,14 @@
    "setting": "tar | bsc -b64p",
    "compatibility": "libbsc",
    "size": 21658024,
-   "sizes_vary": false,
-   "archive_sha256": "9e7d7a4bdb52bebb314598fa5cf749f5bbb9219a78ce7e67ef59af972027163d",
-   "hashes_vary": false,
    "ratio": 0.21658024,
    "bit_exact": true,
    "compress_s": {
-    "mean": 5.529299132000006,
-    "median": 5.529299132000006,
-    "min": 5.529299132000006,
-    "max": 5.529299132000006,
-    "sd": 0.0
+    "median": 3.78
    },
-   "compress_cpu_s": {
-    "mean": 5.527965,
-    "median": 5.527965,
-    "min": 5.527965,
-    "max": 5.527965,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 337559552,
    "extract_s": {
-    "mean": 3.340017608000039,
-    "median": 3.340017608000039,
-    "min": 3.340017608000039,
-    "max": 3.340017608000039,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 3.339016,
-    "median": 3.339016,
-    "min": 3.339016,
-    "max": 3.339016,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 339169280,
-   "runs": [
-    {
-     "size": 21658024,
-     "archive_sha256": "9e7d7a4bdb52bebb314598fa5cf749f5bbb9219a78ce7e67ef59af972027163d",
-     "compress_s": 5.529299132000006,
-     "compress_cpu_s": 5.527965,
-     "compress_peak": 337559552,
-     "extract_s": 3.340017608000039,
-     "extract_cpu_s": 3.339016,
-     "extract_peak": 339169280,
-     "bit_exact": true
-    }
-   ]
+    "median": 2.25
+   }
   },
   {
    "corpus": "enwik8",
@@ -1968,54 +685,14 @@
    "setting": "7z PPMd -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 23172126,
-   "sizes_vary": false,
-   "archive_sha256": "ec13f490fe791b377142e35295256b751823543fdab5ff9476ef96c56cc0edbf",
-   "hashes_vary": false,
    "ratio": 0.23172126,
    "bit_exact": true,
    "compress_s": {
-    "mean": 19.315676878000033,
-    "median": 19.315676878000033,
-    "min": 19.315676878000033,
-    "max": 19.315676878000033,
-    "sd": 0.0
+    "median": 17.89
    },
-   "compress_cpu_s": {
-    "mean": 19.313433,
-    "median": 19.313433,
-    "min": 19.313433,
-    "max": 19.313433,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 276140032,
    "extract_s": {
-    "mean": 21.414167900000052,
-    "median": 21.414167900000052,
-    "min": 21.414167900000052,
-    "max": 21.414167900000052,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 21.411966,
-    "median": 21.411966,
-    "min": 21.411966,
-    "max": 21.411966,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 275292160,
-   "runs": [
-    {
-     "size": 23172126,
-     "archive_sha256": "ec13f490fe791b377142e35295256b751823543fdab5ff9476ef96c56cc0edbf",
-     "compress_s": 19.315676878000033,
-     "compress_cpu_s": 19.313433,
-     "compress_peak": 276140032,
-     "extract_s": 21.414167900000052,
-     "extract_cpu_s": 21.411966,
-     "extract_peak": 275292160,
-     "bit_exact": true
-    }
-   ]
+    "median": 17.85
+   }
   },
   {
    "corpus": "enwik8",
@@ -2024,54 +701,14 @@
    "compatibility": "precomp + 7-Zip",
    "note": "no streams precompressed",
    "size": 24799155,
-   "sizes_vary": false,
-   "archive_sha256": "1d1a0a111608ab7b17fcd3f0c4d8deed6495db8f5910427343a7e9a9c80b450e",
-   "hashes_vary": false,
    "ratio": 0.24799155,
    "bit_exact": true,
    "compress_s": {
-    "mean": 49.801224238999794,
-    "median": 49.801224238999794,
-    "min": 49.801224238999794,
-    "max": 49.801224238999794,
-    "sd": 0.0
+    "median": 51.04
    },
-   "compress_cpu_s": {
-    "mean": 66.617385,
-    "median": 66.617385,
-    "min": 66.617385,
-    "max": 66.617385,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 1047322624,
    "extract_s": {
-    "mean": 1.0750079879999248,
-    "median": 1.0750079879999248,
-    "min": 1.0750079879999248,
-    "max": 1.0750079879999248,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 1.074381,
-    "median": 1.074381,
-    "min": 1.074381,
-    "max": 1.074381,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 130719744,
-   "runs": [
-    {
-     "size": 24799155,
-     "archive_sha256": "1d1a0a111608ab7b17fcd3f0c4d8deed6495db8f5910427343a7e9a9c80b450e",
-     "compress_s": 49.801224238999794,
-     "compress_cpu_s": 66.617385,
-     "compress_peak": 1047322624,
-     "extract_s": 1.0750079879999248,
-     "extract_cpu_s": 1.074381,
-     "extract_peak": 130719744,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.89
+   }
   },
   {
    "corpus": "enwik8",
@@ -2079,54 +716,14 @@
    "setting": "7z LZMA2 -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 24799447,
-   "sizes_vary": false,
-   "archive_sha256": "a8fc437e017268cde71f6d36adad51d97240d6ada953478839d4cd0489fe085a",
-   "hashes_vary": false,
    "ratio": 0.24799447,
    "bit_exact": true,
    "compress_s": {
-    "mean": 51.386321721,
-    "median": 51.386321721,
-    "min": 51.386321721,
-    "max": 51.386321721,
-    "sd": 0.0
+    "median": 56.95
    },
-   "compress_cpu_s": {
-    "mean": 69.24022000000001,
-    "median": 69.24022000000001,
-    "min": 69.24022000000001,
-    "max": 69.24022000000001,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 1047339008,
    "extract_s": {
-    "mean": 0.986086940000007,
-    "median": 0.986086940000007,
-    "min": 0.986086940000007,
-    "max": 0.986086940000007,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.9856499999999999,
-    "median": 0.9856499999999999,
-    "min": 0.9856499999999999,
-    "max": 0.9856499999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 130760704,
-   "runs": [
-    {
-     "size": 24799447,
-     "archive_sha256": "a8fc437e017268cde71f6d36adad51d97240d6ada953478839d4cd0489fe085a",
-     "compress_s": 51.386321721,
-     "compress_cpu_s": 69.24022000000001,
-     "compress_peak": 1047339008,
-     "extract_s": 0.986086940000007,
-     "extract_cpu_s": 0.9856499999999999,
-     "extract_peak": 130760704,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.9
+   }
   },
   {
    "corpus": "enwik8",
@@ -2134,54 +731,14 @@
    "setting": "tar | xz -9 -T4",
    "compatibility": "xz-utils, 7-Zip, libarchive",
    "size": 24864852,
-   "sizes_vary": false,
-   "archive_sha256": "ca8ac66cbb8f467c2e9313457c113f6d0c5931d378350df09b342472253aac5b",
-   "hashes_vary": false,
    "ratio": 0.24864852,
    "bit_exact": true,
    "compress_s": {
-    "mean": 89.46683860099995,
-    "median": 89.46683860099995,
-    "min": 89.46683860099995,
-    "max": 89.46683860099995,
-    "sd": 0.0
+    "median": 89.96
    },
-   "compress_cpu_s": {
-    "mean": 89.620933,
-    "median": 89.620933,
-    "min": 89.620933,
-    "max": 89.620933,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 856358912,
    "extract_s": {
-    "mean": 1.1039487840000106,
-    "median": 1.1039487840000106,
-    "min": 1.1039487840000106,
-    "max": 1.1039487840000106,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 1.306308,
-    "median": 1.306308,
-    "min": 1.306308,
-    "max": 1.306308,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 218828800,
-   "runs": [
-    {
-     "size": 24864852,
-     "archive_sha256": "ca8ac66cbb8f467c2e9313457c113f6d0c5931d378350df09b342472253aac5b",
-     "compress_s": 89.46683860099995,
-     "compress_cpu_s": 89.620933,
-     "compress_peak": 856358912,
-     "extract_s": 1.1039487840000106,
-     "extract_cpu_s": 1.306308,
-     "extract_peak": 218828800,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.9
+   }
   },
   {
    "corpus": "enwik8",
@@ -2189,54 +746,14 @@
    "setting": "tar | zstd --ultra -22 --long=31",
    "compatibility": "zstd 1.x (--long=31 to decode)",
    "size": 25273103,
-   "sizes_vary": false,
-   "archive_sha256": "f5c1db683f3cbdb0d7b96312d2c48337f273a0d422a659416c3f82e9671d9af9",
-   "hashes_vary": false,
    "ratio": 0.25273103,
    "bit_exact": true,
    "compress_s": {
-    "mean": 92.21178864699993,
-    "median": 92.21178864699993,
-    "min": 92.21178864699993,
-    "max": 92.21178864699993,
-    "sd": 0.0
+    "median": 78.41
    },
-   "compress_cpu_s": {
-    "mean": 92.229313,
-    "median": 92.229313,
-    "min": 92.229313,
-    "max": 92.229313,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 868016128,
    "extract_s": {
-    "mean": 0.28761672699999963,
-    "median": 0.28761672699999963,
-    "min": 0.28761672699999963,
-    "max": 0.28761672699999963,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.336455,
-    "median": 0.336455,
-    "min": 0.336455,
-    "max": 0.336455,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 103206912,
-   "runs": [
-    {
-     "size": 25273103,
-     "archive_sha256": "f5c1db683f3cbdb0d7b96312d2c48337f273a0d422a659416c3f82e9671d9af9",
-     "compress_s": 92.21178864699993,
-     "compress_cpu_s": 92.229313,
-     "compress_peak": 868016128,
-     "extract_s": 0.28761672699999963,
-     "extract_cpu_s": 0.336455,
-     "extract_peak": 103206912,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.19
+   }
   },
   {
    "corpus": "enwik8",
@@ -2244,54 +761,14 @@
    "setting": "tar | brotli -q 11 -w 24",
    "compatibility": "brotli",
    "size": 25741953,
-   "sizes_vary": false,
-   "archive_sha256": "2cc065607343943bb78459688fbaf8a61d813417a3881877ec64a5c2ac11a89f",
-   "hashes_vary": false,
    "ratio": 0.25741953,
    "bit_exact": true,
    "compress_s": {
-    "mean": 218.658577348,
-    "median": 218.658577348,
-    "min": 218.658577348,
-    "max": 218.658577348,
-    "sd": 0.0
+    "median": 180.81
    },
-   "compress_cpu_s": {
-    "mean": 218.695689,
-    "median": 218.695689,
-    "min": 218.695689,
-    "max": 218.695689,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 237555712,
    "extract_s": {
-    "mean": 0.44713156900002105,
-    "median": 0.44713156900002105,
-    "min": 0.44713156900002105,
-    "max": 0.44713156900002105,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.491351,
-    "median": 0.491351,
-    "min": 0.491351,
-    "max": 0.491351,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 49635328,
-   "runs": [
-    {
-     "size": 25741953,
-     "archive_sha256": "2cc065607343943bb78459688fbaf8a61d813417a3881877ec64a5c2ac11a89f",
-     "compress_s": 218.658577348,
-     "compress_cpu_s": 218.695689,
-     "compress_peak": 237555712,
-     "extract_s": 0.44713156900002105,
-     "extract_cpu_s": 0.491351,
-     "extract_peak": 49635328,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.27
+   }
   },
   {
    "corpus": "enwik8",
@@ -2299,54 +776,14 @@
    "setting": "tar | bzip2 -9",
    "compatibility": "bzip2, 7-Zip, libarchive",
    "size": 29009365,
-   "sizes_vary": false,
-   "archive_sha256": "a5dcd2c5cfebd1520f65ea7f84785ccf6c60fe85c5e854307077ca025fa02590",
-   "hashes_vary": false,
    "ratio": 0.29009365,
    "bit_exact": true,
    "compress_s": {
-    "mean": 6.973117064000007,
-    "median": 6.973117064000007,
-    "min": 6.973117064000007,
-    "max": 6.973117064000007,
-    "sd": 0.0
+    "median": 5.86
    },
-   "compress_cpu_s": {
-    "mean": 7.0703830000000005,
-    "median": 7.0703830000000005,
-    "min": 7.0703830000000005,
-    "max": 7.0703830000000005,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 49635328,
    "extract_s": {
-    "mean": 3.5749817939999957,
-    "median": 3.5749817939999957,
-    "min": 3.5749817939999957,
-    "max": 3.5749817939999957,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 3.779661,
-    "median": 3.779661,
-    "min": 3.779661,
-    "max": 3.779661,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 49635328,
-   "runs": [
-    {
-     "size": 29009365,
-     "archive_sha256": "a5dcd2c5cfebd1520f65ea7f84785ccf6c60fe85c5e854307077ca025fa02590",
-     "compress_s": 6.973117064000007,
-     "compress_cpu_s": 7.0703830000000005,
-     "compress_peak": 49635328,
-     "extract_s": 3.5749817939999957,
-     "extract_cpu_s": 3.779661,
-     "extract_peak": 49635328,
-     "bit_exact": true
-    }
-   ]
+    "median": 3.24
+   }
   },
   {
    "corpus": "enwik8",
@@ -2354,54 +791,14 @@
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
    "size": 30884511,
-   "sizes_vary": false,
-   "archive_sha256": "7bbf86117733914378fbbc33c1419732e27fe365fab7580a20f3eabcd1ceda76",
-   "hashes_vary": false,
    "ratio": 0.30884511,
    "bit_exact": true,
    "compress_s": {
-    "mean": 3.456952668000042,
-    "median": 3.456952668000042,
-    "min": 3.456952668000042,
-    "max": 3.456952668000042,
-    "sd": 0.0
+    "median": 2.63
    },
-   "compress_cpu_s": {
-    "mean": 7.441619,
-    "median": 7.441619,
-    "min": 7.441619,
-    "max": 7.441619,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 385458176,
    "extract_s": {
-    "mean": 0.24456746599997814,
-    "median": 0.24456746599997814,
-    "min": 0.24456746599997814,
-    "max": 0.24456746599997814,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.396669,
-    "median": 0.396669,
-    "min": 0.396669,
-    "max": 0.396669,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 142069760,
-   "runs": [
-    {
-     "size": 30884511,
-     "archive_sha256": "7bbf86117733914378fbbc33c1419732e27fe365fab7580a20f3eabcd1ceda76",
-     "compress_s": 3.456952668000042,
-     "compress_cpu_s": 7.441619,
-     "compress_peak": 385458176,
-     "extract_s": 0.24456746599997814,
-     "extract_cpu_s": 0.396669,
-     "extract_peak": 142069760,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.17
+   }
   },
   {
    "corpus": "enwik8",
@@ -2409,54 +806,14 @@
    "setting": "Fast Extraction",
    "compatibility": "Packer 1.x reader",
    "size": 42275739,
-   "sizes_vary": false,
-   "archive_sha256": "06ce62ca66f91ae3c48707c14c4da129a5c353ff64d943e7eb17983f17557bff",
-   "hashes_vary": false,
    "ratio": 0.42275739,
    "bit_exact": true,
    "compress_s": {
-    "mean": 4.1567043459999695,
-    "median": 4.1567043459999695,
-    "min": 4.1567043459999695,
-    "max": 4.1567043459999695,
-    "sd": 0.0
+    "median": 2.88
    },
-   "compress_cpu_s": {
-    "mean": 14.762799,
-    "median": 14.762799,
-    "min": 14.762799,
-    "max": 14.762799,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 258932736,
    "extract_s": {
-    "mean": 0.20922659699999713,
-    "median": 0.20922659699999713,
-    "min": 0.20922659699999713,
-    "max": 0.20922659699999713,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.23398999999999998,
-    "median": 0.23398999999999998,
-    "min": 0.23398999999999998,
-    "max": 0.23398999999999998,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 118067200,
-   "runs": [
-    {
-     "size": 42275739,
-     "archive_sha256": "06ce62ca66f91ae3c48707c14c4da129a5c353ff64d943e7eb17983f17557bff",
-     "compress_s": 4.1567043459999695,
-     "compress_cpu_s": 14.762799,
-     "compress_peak": 258932736,
-     "extract_s": 0.20922659699999713,
-     "extract_cpu_s": 0.23398999999999998,
-     "extract_peak": 118067200,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.14
+   }
   },
   {
    "corpus": "enwik8",
@@ -2464,54 +821,14 @@
    "setting": "Quick",
    "compatibility": "Packer 1.x reader",
    "size": 57268835,
-   "sizes_vary": false,
-   "archive_sha256": "3f10f0af822fa3ee39297da43cc057244e0fdf49b1f0307687d22783ac1c460f",
-   "hashes_vary": false,
    "ratio": 0.57268835,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.3405572689999872,
-    "median": 0.3405572689999872,
-    "min": 0.3405572689999872,
-    "max": 0.3405572689999872,
-    "sd": 0.0
+    "median": 0.24
    },
-   "compress_cpu_s": {
-    "mean": 0.724273,
-    "median": 0.724273,
-    "min": 0.724273,
-    "max": 0.724273,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 167993344,
    "extract_s": {
-    "mean": 0.19142245000000457,
-    "median": 0.19142245000000457,
-    "min": 0.19142245000000457,
-    "max": 0.19142245000000457,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.313736,
-    "median": 0.313736,
-    "min": 0.313736,
-    "max": 0.313736,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 143884288,
-   "runs": [
-    {
-     "size": 57268835,
-     "archive_sha256": "3f10f0af822fa3ee39297da43cc057244e0fdf49b1f0307687d22783ac1c460f",
-     "compress_s": 0.3405572689999872,
-     "compress_cpu_s": 0.724273,
-     "compress_peak": 167993344,
-     "extract_s": 0.19142245000000457,
-     "extract_cpu_s": 0.313736,
-     "extract_peak": 143884288,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.1
+   }
   },
   {
    "corpus": "logs",
@@ -2519,54 +836,14 @@
    "setting": "tar | zpaq -m5",
    "compatibility": "zpaq",
    "size": 4182760,
-   "sizes_vary": false,
-   "archive_sha256": "e1730f5bd9cd1a7ab6b6349d30ea529e54866d0a1570d5f633f1788bfcc7cdcd",
-   "hashes_vary": false,
    "ratio": 0.12465506295784605,
    "bit_exact": true,
    "compress_s": {
-    "mean": 74.11588301099997,
-    "median": 74.11588301099997,
-    "min": 74.11588301099997,
-    "max": 74.11588301099997,
-    "sd": 0.0
+    "median": 42.61
    },
-   "compress_cpu_s": {
-    "mean": 74.11145200000001,
-    "median": 74.11145200000001,
-    "min": 74.11145200000001,
-    "max": 74.11145200000001,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 711630848,
    "extract_s": {
-    "mean": 75.68535997099997,
-    "median": 75.68535997099997,
-    "min": 75.68535997099997,
-    "max": 75.68535997099997,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 75.68095,
-    "median": 75.68095,
-    "min": 75.68095,
-    "max": 75.68095,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 708255744,
-   "runs": [
-    {
-     "size": 4182760,
-     "archive_sha256": "e1730f5bd9cd1a7ab6b6349d30ea529e54866d0a1570d5f633f1788bfcc7cdcd",
-     "compress_s": 74.11588301099997,
-     "compress_cpu_s": 74.11145200000001,
-     "compress_peak": 711630848,
-     "extract_s": 75.68535997099997,
-     "extract_cpu_s": 75.68095,
-     "extract_peak": 708255744,
-     "bit_exact": true
-    }
-   ]
+    "median": 43.46
+   }
   },
   {
    "corpus": "logs",
@@ -2574,54 +851,14 @@
    "setting": "tar | kanzi -l 9",
    "compatibility": "kanzi",
    "size": 4228832,
-   "sizes_vary": false,
-   "archive_sha256": "c131044a98719e9bc011e8c43b16e20a62b159a3ae50b548a7d04e1f67d18ccf",
-   "hashes_vary": false,
    "ratio": 0.1260281056522856,
    "bit_exact": true,
    "compress_s": {
-    "mean": 12.370594529000016,
-    "median": 12.370594529000016,
-    "min": 12.370594529000016,
-    "max": 12.370594529000016,
-    "sd": 0.0
+    "median": 8.18
    },
-   "compress_cpu_s": {
-    "mean": 12.750681,
-    "median": 12.750681,
-    "min": 12.750681,
-    "max": 12.750681,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 946941952,
    "extract_s": {
-    "mean": 12.589989282000033,
-    "median": 12.589989282000033,
-    "min": 12.589989282000033,
-    "max": 12.589989282000033,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 12.973981,
-    "median": 12.973981,
-    "min": 12.973981,
-    "max": 12.973981,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 1199083520,
-   "runs": [
-    {
-     "size": 4228832,
-     "archive_sha256": "c131044a98719e9bc011e8c43b16e20a62b159a3ae50b548a7d04e1f67d18ccf",
-     "compress_s": 12.370594529000016,
-     "compress_cpu_s": 12.750681,
-     "compress_peak": 946941952,
-     "extract_s": 12.589989282000033,
-     "extract_cpu_s": 12.973981,
-     "extract_peak": 1199083520,
-     "bit_exact": true
-    }
-   ]
+    "median": 8.33
+   }
   },
   {
    "corpus": "logs",
@@ -2629,54 +866,14 @@
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
    "size": 4599443,
-   "sizes_vary": false,
-   "archive_sha256": "0a8d42a1305bfcc79d1ec91d012a989c82157ef22639f3e4b025dce82ed336d7",
-   "hashes_vary": false,
    "ratio": 0.1370730944964627,
    "bit_exact": true,
    "compress_s": {
-    "mean": 7.870995580999995,
-    "median": 7.870995580999995,
-    "min": 7.870995580999995,
-    "max": 7.870995580999995,
-    "sd": 0.0
+    "median": 5.99
    },
-   "compress_cpu_s": {
-    "mean": 7.86821,
-    "median": 7.86821,
-    "min": 7.86821,
-    "max": 7.86821,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 273895424,
    "extract_s": {
-    "mean": 2.222166635999997,
-    "median": 2.222166635999997,
-    "min": 2.222166635999997,
-    "max": 2.222166635999997,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 2.221966,
-    "median": 2.221966,
-    "min": 2.221966,
-    "max": 2.221966,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 113582080,
-   "runs": [
-    {
-     "size": 4599443,
-     "archive_sha256": "0a8d42a1305bfcc79d1ec91d012a989c82157ef22639f3e4b025dce82ed336d7",
-     "compress_s": 7.870995580999995,
-     "compress_cpu_s": 7.86821,
-     "compress_peak": 273895424,
-     "extract_s": 2.222166635999997,
-     "extract_cpu_s": 2.221966,
-     "extract_peak": 113582080,
-     "bit_exact": true
-    }
-   ]
+    "median": 1.74
+   }
   },
   {
    "corpus": "logs",
@@ -2684,54 +881,14 @@
    "setting": "tar | bsc -b64p",
    "compatibility": "libbsc",
    "size": 4717622,
-   "sizes_vary": false,
-   "archive_sha256": "fce6ab861ffc9c0bd05e0c9f7d8a091851a296f43c99dac8dabd47b8370b8e83",
-   "hashes_vary": false,
    "ratio": 0.14059507775280428,
    "bit_exact": true,
    "compress_s": {
-    "mean": 1.4301938049999876,
-    "median": 1.4301938049999876,
-    "min": 1.4301938049999876,
-    "max": 1.4301938049999876,
-    "sd": 0.0
+    "median": 0.89
    },
-   "compress_cpu_s": {
-    "mean": 1.429716,
-    "median": 1.429716,
-    "min": 1.429716,
-    "max": 1.429716,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 169791488,
    "extract_s": {
-    "mean": 0.7629756429999759,
-    "median": 0.7629756429999759,
-    "min": 0.7629756429999759,
-    "max": 0.7629756429999759,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.762483,
-    "median": 0.762483,
-    "min": 0.762483,
-    "max": 0.762483,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 170934272,
-   "runs": [
-    {
-     "size": 4717622,
-     "archive_sha256": "fce6ab861ffc9c0bd05e0c9f7d8a091851a296f43c99dac8dabd47b8370b8e83",
-     "compress_s": 1.4301938049999876,
-     "compress_cpu_s": 1.429716,
-     "compress_peak": 169791488,
-     "extract_s": 0.7629756429999759,
-     "extract_cpu_s": 0.762483,
-     "extract_peak": 170934272,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.44
+   }
   },
   {
    "corpus": "logs",
@@ -2739,54 +896,14 @@
    "setting": "7z PPMd -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 5002907,
-   "sizes_vary": false,
-   "archive_sha256": "a6c2fcebda2e552ff3dcfeece820c50800403ac11bc01804763c67fad7c32fa4",
-   "hashes_vary": false,
    "ratio": 0.1490971719766969,
    "bit_exact": true,
    "compress_s": {
-    "mean": 3.7269096590000004,
-    "median": 3.7269096590000004,
-    "min": 3.7269096590000004,
-    "max": 3.7269096590000004,
-    "sd": 0.0
+    "median": 3.61
    },
-   "compress_cpu_s": {
-    "mean": 3.72652,
-    "median": 3.72652,
-    "min": 3.72652,
-    "max": 3.72652,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 276348928,
    "extract_s": {
-    "mean": 3.977794234000001,
-    "median": 3.977794234000001,
-    "min": 3.977794234000001,
-    "max": 3.977794234000001,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 3.977115,
-    "median": 3.977115,
-    "min": 3.977115,
-    "max": 3.977115,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 275337216,
-   "runs": [
-    {
-     "size": 5002907,
-     "archive_sha256": "a6c2fcebda2e552ff3dcfeece820c50800403ac11bc01804763c67fad7c32fa4",
-     "compress_s": 3.7269096590000004,
-     "compress_cpu_s": 3.72652,
-     "compress_peak": 276348928,
-     "extract_s": 3.977794234000001,
-     "extract_cpu_s": 3.977115,
-     "extract_peak": 275337216,
-     "bit_exact": true
-    }
-   ]
+    "median": 3.63
+   }
   },
   {
    "corpus": "logs",
@@ -2794,54 +911,14 @@
    "setting": "tar | bzip2 -9",
    "compatibility": "bzip2, 7-Zip, libarchive",
    "size": 5486016,
-   "sizes_vary": false,
-   "archive_sha256": "d2eef04ebae1cab28bfb934721131b37b281e0bab39fe7768c588bf9b8ee9d58",
-   "hashes_vary": false,
    "ratio": 0.16349483830479175,
    "bit_exact": true,
    "compress_s": {
-    "mean": 2.6485879980000107,
-    "median": 2.6485879980000107,
-    "min": 2.6485879980000107,
-    "max": 2.6485879980000107,
-    "sd": 0.0
+    "median": 1.78
    },
-   "compress_cpu_s": {
-    "mean": 2.6818619999999997,
-    "median": 2.6818619999999997,
-    "min": 2.6818619999999997,
-    "max": 2.6818619999999997,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 49520640,
    "extract_s": {
-    "mean": 0.9218206609999982,
-    "median": 0.9218206609999982,
-    "min": 0.9218206609999982,
-    "max": 0.9218206609999982,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.98453,
-    "median": 0.98453,
-    "min": 0.98453,
-    "max": 0.98453,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 49520640,
-   "runs": [
-    {
-     "size": 5486016,
-     "archive_sha256": "d2eef04ebae1cab28bfb934721131b37b281e0bab39fe7768c588bf9b8ee9d58",
-     "compress_s": 2.6485879980000107,
-     "compress_cpu_s": 2.6818619999999997,
-     "compress_peak": 49520640,
-     "extract_s": 0.9218206609999982,
-     "extract_cpu_s": 0.98453,
-     "extract_peak": 49520640,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.61
+   }
   },
   {
    "corpus": "logs",
@@ -2849,54 +926,14 @@
    "setting": "tar | brotli -q 11 -w 24",
    "compatibility": "brotli",
    "size": 5779605,
-   "sizes_vary": false,
-   "archive_sha256": "d88d26e9c415b664f47a2541a53f46b3a2b3b2e5aa4aca52f265a10ae3b9c68a",
-   "hashes_vary": false,
    "ratio": 0.17224440922894974,
    "bit_exact": true,
    "compress_s": {
-    "mean": 57.751436168,
-    "median": 57.751436168,
-    "min": 57.751436168,
-    "max": 57.751436168,
-    "sd": 0.0
+    "median": 39.65
    },
-   "compress_cpu_s": {
-    "mean": 57.763751000000006,
-    "median": 57.763751000000006,
-    "min": 57.763751000000006,
-    "max": 57.763751000000006,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 238895104,
    "extract_s": {
-    "mean": 0.12077061400000844,
-    "median": 0.12077061400000844,
-    "min": 0.12077061400000844,
-    "max": 0.12077061400000844,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.13546899999999998,
-    "median": 0.13546899999999998,
-    "min": 0.13546899999999998,
-    "max": 0.13546899999999998,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 49520640,
-   "runs": [
-    {
-     "size": 5779605,
-     "archive_sha256": "d88d26e9c415b664f47a2541a53f46b3a2b3b2e5aa4aca52f265a10ae3b9c68a",
-     "compress_s": 57.751436168,
-     "compress_cpu_s": 57.763751000000006,
-     "compress_peak": 238895104,
-     "extract_s": 0.12077061400000844,
-     "extract_cpu_s": 0.13546899999999998,
-     "extract_peak": 49520640,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.09
+   }
   },
   {
    "corpus": "logs",
@@ -2904,54 +941,14 @@
    "setting": "tar | xz -9 -T4",
    "compatibility": "xz-utils, 7-Zip, libarchive",
    "size": 5902276,
-   "sizes_vary": false,
-   "archive_sha256": "46a4414edcd27c4948640f4e2c8ab413b824c85580cf60d5176c6de38cf59fcd",
-   "hashes_vary": false,
    "ratio": 0.17590026355195704,
    "bit_exact": true,
    "compress_s": {
-    "mean": 18.5802215,
-    "median": 18.5802215,
-    "min": 18.5802215,
-    "max": 18.5802215,
-    "sd": 0.0
+    "median": 15.56
    },
-   "compress_cpu_s": {
-    "mean": 18.639742,
-    "median": 18.639742,
-    "min": 18.639742,
-    "max": 18.639742,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 379396096,
    "extract_s": {
-    "mean": 0.2963978389999937,
-    "median": 0.2963978389999937,
-    "min": 0.2963978389999937,
-    "max": 0.2963978389999937,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.354945,
-    "median": 0.354945,
-    "min": 0.354945,
-    "max": 0.354945,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 100007936,
-   "runs": [
-    {
-     "size": 5902276,
-     "archive_sha256": "46a4414edcd27c4948640f4e2c8ab413b824c85580cf60d5176c6de38cf59fcd",
-     "compress_s": 18.5802215,
-     "compress_cpu_s": 18.639742,
-     "compress_peak": 379396096,
-     "extract_s": 0.2963978389999937,
-     "extract_cpu_s": 0.354945,
-     "extract_peak": 100007936,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.21
+   }
   },
   {
    "corpus": "logs",
@@ -2959,54 +956,14 @@
    "setting": "tar | zstd --ultra -22 --long=31",
    "compatibility": "zstd 1.x (--long=31 to decode)",
    "size": 5928352,
-   "sizes_vary": false,
-   "archive_sha256": "1a1c60d0d905d895834e13abb3088721b3f96b992222d9007b910bed0d6d9541",
-   "hashes_vary": false,
    "ratio": 0.176677383305825,
    "bit_exact": true,
    "compress_s": {
-    "mean": 31.586947455,
-    "median": 31.586947455,
-    "min": 31.586947455,
-    "max": 31.586947455,
-    "sd": 0.0
+    "median": 22.21
    },
-   "compress_cpu_s": {
-    "mean": 31.591276,
-    "median": 31.591276,
-    "min": 31.591276,
-    "max": 31.591276,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 748478464,
    "extract_s": {
-    "mean": 0.08258037700001353,
-    "median": 0.08258037700001353,
-    "min": 0.08258037700001353,
-    "max": 0.08258037700001353,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.100905,
-    "median": 0.100905,
-    "min": 0.100905,
-    "max": 0.100905,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 36753408,
-   "runs": [
-    {
-     "size": 5928352,
-     "archive_sha256": "1a1c60d0d905d895834e13abb3088721b3f96b992222d9007b910bed0d6d9541",
-     "compress_s": 31.586947455,
-     "compress_cpu_s": 31.591276,
-     "compress_peak": 748478464,
-     "extract_s": 0.08258037700001353,
-     "extract_cpu_s": 0.100905,
-     "extract_peak": 36753408,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.06
+   }
   },
   {
    "corpus": "logs",
@@ -3014,54 +971,14 @@
    "setting": "7z LZMA2 -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 5934398,
-   "sizes_vary": false,
-   "archive_sha256": "a41d40acb794057e8eae0fb9278731842728ddff6e0613c63f9fbd2d27fc245f",
-   "hashes_vary": false,
    "ratio": 0.17685756684746812,
    "bit_exact": true,
    "compress_s": {
-    "mean": 9.682348241,
-    "median": 9.682348241,
-    "min": 9.682348241,
-    "max": 9.682348241,
-    "sd": 0.0
+    "median": 9.78
    },
-   "compress_cpu_s": {
-    "mean": 15.306009000000001,
-    "median": 15.306009000000001,
-    "min": 15.306009000000001,
-    "max": 15.306009000000001,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 382726144,
    "extract_s": {
-    "mean": 0.2839507259999934,
-    "median": 0.2839507259999934,
-    "min": 0.2839507259999934,
-    "max": 0.2839507259999934,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.283711,
-    "median": 0.283711,
-    "min": 0.283711,
-    "max": 0.283711,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 45355008,
-   "runs": [
-    {
-     "size": 5934398,
-     "archive_sha256": "a41d40acb794057e8eae0fb9278731842728ddff6e0613c63f9fbd2d27fc245f",
-     "compress_s": 9.682348241,
-     "compress_cpu_s": 15.306009000000001,
-     "compress_peak": 382726144,
-     "extract_s": 0.2839507259999934,
-     "extract_cpu_s": 0.283711,
-     "extract_peak": 45355008,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.2
+   }
   },
   {
    "corpus": "logs",
@@ -3070,54 +987,14 @@
    "compatibility": "precomp + 7-Zip",
    "note": "no streams precompressed",
    "size": 5934437,
-   "sizes_vary": false,
-   "archive_sha256": "f563beae143f6c3e8f20d0f29fb290d9ab9fca01a9e2a8268d4882af8b92b8ea",
-   "hashes_vary": false,
    "ratio": 0.17685872912965866,
    "bit_exact": true,
    "compress_s": {
-    "mean": 9.988144250000005,
-    "median": 9.988144250000005,
-    "min": 9.988144250000005,
-    "max": 9.988144250000005,
-    "sd": 0.0
+    "median": 10.1
    },
-   "compress_cpu_s": {
-    "mean": 15.738362,
-    "median": 15.738362,
-    "min": 15.738362,
-    "max": 15.738362,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 382812160,
    "extract_s": {
-    "mean": 0.3159312970000201,
-    "median": 0.3159312970000201,
-    "min": 0.3159312970000201,
-    "max": 0.3159312970000201,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.31532399999999994,
-    "median": 0.31532399999999994,
-    "min": 0.31532399999999994,
-    "max": 0.31532399999999994,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 45199360,
-   "runs": [
-    {
-     "size": 5934437,
-     "archive_sha256": "f563beae143f6c3e8f20d0f29fb290d9ab9fca01a9e2a8268d4882af8b92b8ea",
-     "compress_s": 9.988144250000005,
-     "compress_cpu_s": 15.738362,
-     "compress_peak": 382812160,
-     "extract_s": 0.3159312970000201,
-     "extract_cpu_s": 0.31532399999999994,
-     "extract_peak": 45199360,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.23
+   }
   },
   {
    "corpus": "logs",
@@ -3125,54 +1002,14 @@
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
    "size": 7129789,
-   "sizes_vary": false,
-   "archive_sha256": "a7219e6771ff2e02b34483871a119bf0389232ef483030c44f59eb9803c38593",
-   "hashes_vary": false,
    "ratio": 0.21248273787431224,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.8068525209999962,
-    "median": 0.8068525209999962,
-    "min": 0.8068525209999962,
-    "max": 0.8068525209999962,
-    "sd": 0.0
+    "median": 0.54
    },
-   "compress_cpu_s": {
-    "mean": 0.857191,
-    "median": 0.857191,
-    "min": 0.857191,
-    "max": 0.857191,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 114049024,
    "extract_s": {
-    "mean": 0.09759002399999872,
-    "median": 0.09759002399999872,
-    "min": 0.09759002399999872,
-    "max": 0.09759002399999872,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.09762,
-    "median": 0.09762,
-    "min": 0.09762,
-    "max": 0.09762,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 50446336,
-   "runs": [
-    {
-     "size": 7129789,
-     "archive_sha256": "a7219e6771ff2e02b34483871a119bf0389232ef483030c44f59eb9803c38593",
-     "compress_s": 0.8068525209999962,
-     "compress_cpu_s": 0.857191,
-     "compress_peak": 114049024,
-     "extract_s": 0.09759002399999872,
-     "extract_cpu_s": 0.09762,
-     "extract_peak": 50446336,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.06
+   }
   },
   {
    "corpus": "logs",
@@ -3180,54 +1017,14 @@
    "setting": "Fast Extraction",
    "compatibility": "Packer 1.x reader",
    "size": 9997917,
-   "sizes_vary": false,
-   "archive_sha256": "b4bc7155a0a782b4c9e26ff2153b2d3d1c4eb2b7e937db5a37ddea52a2d01cbc",
-   "hashes_vary": false,
    "ratio": 0.2979589967108606,
    "bit_exact": true,
    "compress_s": {
-    "mean": 1.8910482109999975,
-    "median": 1.8910482109999975,
-    "min": 1.8910482109999975,
-    "max": 1.8910482109999975,
-    "sd": 0.0
+    "median": 1.2
    },
-   "compress_cpu_s": {
-    "mean": 6.256051,
-    "median": 6.256051,
-    "min": 6.256051,
-    "max": 6.256051,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 278450176,
    "extract_s": {
-    "mean": 0.06685525700000028,
-    "median": 0.06685525700000028,
-    "min": 0.06685525700000028,
-    "max": 0.06685525700000028,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.099145,
-    "median": 0.099145,
-    "min": 0.099145,
-    "max": 0.099145,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 51036160,
-   "runs": [
-    {
-     "size": 9997917,
-     "archive_sha256": "b4bc7155a0a782b4c9e26ff2153b2d3d1c4eb2b7e937db5a37ddea52a2d01cbc",
-     "compress_s": 1.8910482109999975,
-     "compress_cpu_s": 6.256051,
-     "compress_peak": 278450176,
-     "extract_s": 0.06685525700000028,
-     "extract_cpu_s": 0.099145,
-     "extract_peak": 51036160,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.04
+   }
   },
   {
    "corpus": "logs",
@@ -3235,109 +1032,29 @@
    "setting": "Quick",
    "compatibility": "Packer 1.x reader",
    "size": 13182869,
-   "sizes_vary": false,
-   "archive_sha256": "cdd80414c00fc83df3b580842b35b1530ddb7236a4fa2fc4367d08ad9aa68240",
-   "hashes_vary": false,
    "ratio": 0.3928772784381693,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.16027034900000103,
-    "median": 0.16027034900000103,
-    "min": 0.16027034900000103,
-    "max": 0.16027034900000103,
-    "sd": 0.0
+    "median": 0.15
    },
-   "compress_cpu_s": {
-    "mean": 0.217806,
-    "median": 0.217806,
-    "min": 0.217806,
-    "max": 0.217806,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 92848128,
    "extract_s": {
-    "mean": 0.069410364000003,
-    "median": 0.069410364000003,
-    "min": 0.069410364000003,
-    "max": 0.069410364000003,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.08621999999999999,
-    "median": 0.08621999999999999,
-    "min": 0.08621999999999999,
-    "max": 0.08621999999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 54865920,
-   "runs": [
-    {
-     "size": 13182869,
-     "archive_sha256": "cdd80414c00fc83df3b580842b35b1530ddb7236a4fa2fc4367d08ad9aa68240",
-     "compress_s": 0.16027034900000103,
-     "compress_cpu_s": 0.217806,
-     "compress_peak": 92848128,
-     "extract_s": 0.069410364000003,
-     "extract_cpu_s": 0.08621999999999999,
-     "extract_peak": 54865920,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.04
+   }
   },
   {
    "corpus": "mixed",
    "tool": "packer",
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
-   "size": 7786082,
-   "sizes_vary": false,
-   "archive_sha256": "f89c1b6f650c2c3d0d28eed2532ca965980bea9da1a1d0378c3b4fbaca6428fc",
-   "hashes_vary": false,
-   "ratio": 0.34550869606852874,
+   "size": 7786086,
+   "ratio": 0.34550887356920035,
    "bit_exact": true,
    "compress_s": {
-    "mean": 20.14190092900003,
-    "median": 20.14190092900003,
-    "min": 20.14190092900003,
-    "max": 20.14190092900003,
-    "sd": 0.0
+    "median": 30.38
    },
-   "compress_cpu_s": {
-    "mean": 34.172692,
-    "median": 34.172692,
-    "min": 34.172692,
-    "max": 34.172692,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 458153984,
    "extract_s": {
-    "mean": 0.5288747160000185,
-    "median": 0.5288747160000185,
-    "min": 0.5288747160000185,
-    "max": 0.5288747160000185,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.925003,
-    "median": 0.925003,
-    "min": 0.925003,
-    "max": 0.925003,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 103194624,
-   "runs": [
-    {
-     "size": 7786082,
-     "archive_sha256": "f89c1b6f650c2c3d0d28eed2532ca965980bea9da1a1d0378c3b4fbaca6428fc",
-     "compress_s": 20.14190092900003,
-     "compress_cpu_s": 34.172692,
-     "compress_peak": 458153984,
-     "extract_s": 0.5288747160000185,
-     "extract_cpu_s": 0.925003,
-     "extract_peak": 103194624,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.82
+   }
   },
   {
    "corpus": "mixed",
@@ -3346,54 +1063,14 @@
    "compatibility": "precomp + 7-Zip",
    "note": "precompressed",
    "size": 8144839,
-   "sizes_vary": false,
-   "archive_sha256": "50c8fbf35e651de6b82a9875f65c2160c9a78003e72a6602b161ac51685198e6",
-   "hashes_vary": false,
    "ratio": 0.36142859818045836,
    "bit_exact": true,
    "compress_s": {
-    "mean": 5.050603329999944,
-    "median": 5.050603329999944,
-    "min": 5.050603329999944,
-    "max": 5.050603329999944,
-    "sd": 0.0
+    "median": 6.45
    },
-   "compress_cpu_s": {
-    "mean": 7.9995709999999995,
-    "median": 7.9995709999999995,
-    "min": 7.9995709999999995,
-    "max": 7.9995709999999995,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 369971200,
    "extract_s": {
-    "mean": 0.6321874639999123,
-    "median": 0.6321874639999123,
-    "min": 0.6321874639999123,
-    "max": 0.6321874639999123,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.7059570000000001,
-    "median": 0.7059570000000001,
-    "min": 0.7059570000000001,
-    "max": 0.7059570000000001,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 46202880,
-   "runs": [
-    {
-     "size": 8144839,
-     "archive_sha256": "50c8fbf35e651de6b82a9875f65c2160c9a78003e72a6602b161ac51685198e6",
-     "compress_s": 5.050603329999944,
-     "compress_cpu_s": 7.9995709999999995,
-     "compress_peak": 369971200,
-     "extract_s": 0.6321874639999123,
-     "extract_cpu_s": 0.7059570000000001,
-     "extract_peak": 46202880,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.87
+   }
   },
   {
    "corpus": "mixed",
@@ -3401,54 +1078,14 @@
    "setting": "tar | kanzi -l 9",
    "compatibility": "kanzi",
    "size": 8236579,
-   "sizes_vary": false,
-   "archive_sha256": "7bc049e53dd03654a0ffdc4405a3a10aa56a39e85d66761477c647e8f26952c2",
-   "hashes_vary": false,
    "ratio": 0.365499576084021,
    "bit_exact": true,
    "compress_s": {
-    "mean": 12.219498009000063,
-    "median": 12.219498009000063,
-    "min": 12.219498009000063,
-    "max": 12.219498009000063,
-    "sd": 0.0
+    "median": 13.47
    },
-   "compress_cpu_s": {
-    "mean": 12.218290999999999,
-    "median": 12.218290999999999,
-    "min": 12.218290999999999,
-    "max": 12.218290999999999,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 928522240,
    "extract_s": {
-    "mean": 12.918991035999966,
-    "median": 12.918991035999966,
-    "min": 12.918991035999966,
-    "max": 12.918991035999966,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 12.917794,
-    "median": 12.917794,
-    "min": 12.917794,
-    "max": 12.917794,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 913207296,
-   "runs": [
-    {
-     "size": 8236579,
-     "archive_sha256": "7bc049e53dd03654a0ffdc4405a3a10aa56a39e85d66761477c647e8f26952c2",
-     "compress_s": 12.219498009000063,
-     "compress_cpu_s": 12.218290999999999,
-     "compress_peak": 928522240,
-     "extract_s": 12.918991035999966,
-     "extract_cpu_s": 12.917794,
-     "extract_peak": 913207296,
-     "bit_exact": true
-    }
-   ]
+    "median": 14.35
+   }
   },
   {
    "corpus": "mixed",
@@ -3456,54 +1093,14 @@
    "setting": "tar | zpaq -m5",
    "compatibility": "zpaq",
    "size": 8422762,
-   "sizes_vary": false,
-   "archive_sha256": "e572aeeb1ecdba2d0d553a5e0c83a416aa1be11a58d2b041f9585e4cbd6156e2",
-   "hashes_vary": false,
    "ratio": 0.37376147796999226,
    "bit_exact": true,
    "compress_s": {
-    "mean": 42.22374740100008,
-    "median": 42.22374740100008,
-    "min": 42.22374740100008,
-    "max": 42.22374740100008,
-    "sd": 0.0
+    "median": 59.13
    },
-   "compress_cpu_s": {
-    "mean": 42.219759999999994,
-    "median": 42.219759999999994,
-    "min": 42.219759999999994,
-    "max": 42.219759999999994,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 511000576,
    "extract_s": {
-    "mean": 43.41148788399994,
-    "median": 43.41148788399994,
-    "min": 43.41148788399994,
-    "max": 43.41148788399994,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 43.408024999999995,
-    "median": 43.408024999999995,
-    "min": 43.408024999999995,
-    "max": 43.408024999999995,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 503222272,
-   "runs": [
-    {
-     "size": 8422762,
-     "archive_sha256": "e572aeeb1ecdba2d0d553a5e0c83a416aa1be11a58d2b041f9585e4cbd6156e2",
-     "compress_s": 42.22374740100008,
-     "compress_cpu_s": 42.219759999999994,
-     "compress_peak": 511000576,
-     "extract_s": 43.41148788399994,
-     "extract_cpu_s": 43.408024999999995,
-     "extract_peak": 503222272,
-     "bit_exact": true
-    }
-   ]
+    "median": 60.41
+   }
   },
   {
    "corpus": "mixed",
@@ -3511,54 +1108,14 @@
    "setting": "7z LZMA2 -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 9269645,
-   "sizes_vary": false,
-   "archive_sha256": "cbb27cfd94316dc5a357aa7dd5c1267f2fc4cf5d8c88d0af316c06ff4a9167c9",
-   "hashes_vary": false,
    "ratio": 0.4113420532904941,
    "bit_exact": true,
    "compress_s": {
-    "mean": 2.4410850649999247,
-    "median": 2.4410850649999247,
-    "min": 2.4410850649999247,
-    "max": 2.4410850649999247,
-    "sd": 0.0
+    "median": 3.51
    },
-   "compress_cpu_s": {
-    "mean": 4.329284,
-    "median": 4.329284,
-    "min": 4.329284,
-    "max": 4.329284,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 282173440,
    "extract_s": {
-    "mean": 0.18996636600002148,
-    "median": 0.18996636600002148,
-    "min": 0.18996636600002148,
-    "max": 0.18996636600002148,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.18969399999999997,
-    "median": 0.18969399999999997,
-    "min": 0.18969399999999997,
-    "max": 0.18969399999999997,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 37675008,
-   "runs": [
-    {
-     "size": 9269645,
-     "archive_sha256": "cbb27cfd94316dc5a357aa7dd5c1267f2fc4cf5d8c88d0af316c06ff4a9167c9",
-     "compress_s": 2.4410850649999247,
-     "compress_cpu_s": 4.329284,
-     "compress_peak": 282173440,
-     "extract_s": 0.18996636600002148,
-     "extract_cpu_s": 0.18969399999999997,
-     "extract_peak": 37675008,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.29
+   }
   },
   {
    "corpus": "mixed",
@@ -3566,54 +1123,14 @@
    "setting": "tar | xz -9 -T4",
    "compatibility": "xz-utils, 7-Zip, libarchive",
    "size": 9278628,
-   "sizes_vary": false,
-   "archive_sha256": "8cb395d8caa8e863cf6a7da19ada6ed24b860ed4958500bfb445f56efeda5d28",
-   "hashes_vary": false,
    "ratio": 0.4117406754237806,
    "bit_exact": true,
    "compress_s": {
-    "mean": 6.899742808000042,
-    "median": 6.899742808000042,
-    "min": 6.899742808000042,
-    "max": 6.899742808000042,
-    "sd": 0.0
+    "median": 9.05
    },
-   "compress_cpu_s": {
-    "mean": 6.935688,
-    "median": 6.935688,
-    "min": 6.935688,
-    "max": 6.935688,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 329494528,
    "extract_s": {
-    "mean": 0.19913559299993722,
-    "median": 0.19913559299993722,
-    "min": 0.19913559299993722,
-    "max": 0.19913559299993722,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.232922,
-    "median": 0.232922,
-    "min": 0.232922,
-    "max": 0.232922,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 81440768,
-   "runs": [
-    {
-     "size": 9278628,
-     "archive_sha256": "8cb395d8caa8e863cf6a7da19ada6ed24b860ed4958500bfb445f56efeda5d28",
-     "compress_s": 6.899742808000042,
-     "compress_cpu_s": 6.935688,
-     "compress_peak": 329494528,
-     "extract_s": 0.19913559299993722,
-     "extract_cpu_s": 0.232922,
-     "extract_peak": 81440768,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.31
+   }
   },
   {
    "corpus": "mixed",
@@ -3621,54 +1138,14 @@
    "setting": "tar | brotli -q 11 -w 24",
    "compatibility": "brotli",
    "size": 9384365,
-   "sizes_vary": false,
-   "archive_sha256": "2926f299657fd44233c5a309e5b281bb00805c734942b6a2fd92e2cc7a73df58",
-   "hashes_vary": false,
    "ratio": 0.41643277255250316,
    "bit_exact": true,
    "compress_s": {
-    "mean": 40.16841707499998,
-    "median": 40.16841707499998,
-    "min": 40.16841707499998,
-    "max": 40.16841707499998,
-    "sd": 0.0
+    "median": 61.96
    },
-   "compress_cpu_s": {
-    "mean": 40.171197,
-    "median": 40.171197,
-    "min": 40.171197,
-    "max": 40.171197,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 262324224,
    "extract_s": {
-    "mean": 0.10644342700004472,
-    "median": 0.10644342700004472,
-    "min": 0.10644342700004472,
-    "max": 0.10644342700004472,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.11420999999999999,
-    "median": 0.11420999999999999,
-    "min": 0.11420999999999999,
-    "max": 0.11420999999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 49332224,
-   "runs": [
-    {
-     "size": 9384365,
-     "archive_sha256": "2926f299657fd44233c5a309e5b281bb00805c734942b6a2fd92e2cc7a73df58",
-     "compress_s": 40.16841707499998,
-     "compress_cpu_s": 40.171197,
-     "compress_peak": 262324224,
-     "extract_s": 0.10644342700004472,
-     "extract_cpu_s": 0.11420999999999999,
-     "extract_peak": 49332224,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.15
+   }
   },
   {
    "corpus": "mixed",
@@ -3676,54 +1153,14 @@
    "setting": "tar | zstd --ultra -22 --long=31",
    "compatibility": "zstd 1.x (--long=31 to decode)",
    "size": 9749583,
-   "sizes_vary": false,
-   "archive_sha256": "c4f616fdc80726296f704cd495df28a41d65b79fe95d69ed81263cb892763371",
-   "hashes_vary": false,
    "ratio": 0.432639382624264,
    "bit_exact": true,
    "compress_s": {
-    "mean": 5.580578570000057,
-    "median": 5.580578570000057,
-    "min": 5.580578570000057,
-    "max": 5.580578570000057,
-    "sd": 0.0
+    "median": 8.68
    },
-   "compress_cpu_s": {
-    "mean": 5.585756,
-    "median": 5.585756,
-    "min": 5.585756,
-    "max": 5.585756,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 455270400,
    "extract_s": {
-    "mean": 0.04681964699989294,
-    "median": 0.04681964699989294,
-    "min": 0.04681964699989294,
-    "max": 0.04681964699989294,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.055682,
-    "median": 0.055682,
-    "min": 0.055682,
-    "max": 0.055682,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 25743360,
-   "runs": [
-    {
-     "size": 9749583,
-     "archive_sha256": "c4f616fdc80726296f704cd495df28a41d65b79fe95d69ed81263cb892763371",
-     "compress_s": 5.580578570000057,
-     "compress_cpu_s": 5.585756,
-     "compress_peak": 455270400,
-     "extract_s": 0.04681964699989294,
-     "extract_cpu_s": 0.055682,
-     "extract_peak": 25743360,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.06
+   }
   },
   {
    "corpus": "mixed",
@@ -3731,54 +1168,14 @@
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
    "size": 9891640,
-   "sizes_vary": false,
-   "archive_sha256": "b75e56dea731a3834f8cec86d35afe8341c989626ef3fd61dda41926b6a146c5",
-   "hashes_vary": false,
    "ratio": 0.43894318585127945,
    "bit_exact": true,
    "compress_s": {
-    "mean": 1.0839963270000226,
-    "median": 1.0839963270000226,
-    "min": 1.0839963270000226,
-    "max": 1.0839963270000226,
-    "sd": 0.0
+    "median": 2.44
    },
-   "compress_cpu_s": {
-    "mean": 1.4064409999999998,
-    "median": 1.4064409999999998,
-    "min": 1.4064409999999998,
-    "max": 1.4064409999999998,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 153653248,
    "extract_s": {
-    "mean": 0.14941179200002352,
-    "median": 0.14941179200002352,
-    "min": 0.14941179200002352,
-    "max": 0.14941179200002352,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.355474,
-    "median": 0.355474,
-    "min": 0.355474,
-    "max": 0.355474,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 73629696,
-   "runs": [
-    {
-     "size": 9891640,
-     "archive_sha256": "b75e56dea731a3834f8cec86d35afe8341c989626ef3fd61dda41926b6a146c5",
-     "compress_s": 1.0839963270000226,
-     "compress_cpu_s": 1.4064409999999998,
-     "compress_peak": 153653248,
-     "extract_s": 0.14941179200002352,
-     "extract_cpu_s": 0.355474,
-     "extract_peak": 73629696,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.23
+   }
   },
   {
    "corpus": "mixed",
@@ -3786,54 +1183,14 @@
    "setting": "7z PPMd -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 9928920,
-   "sizes_vary": false,
-   "archive_sha256": "a197c033a2a0a9ae7cf87efa01d3a97dc582838376954b4926bf6a0909017ef8",
-   "hashes_vary": false,
    "ratio": 0.44059749211076077,
    "bit_exact": true,
    "compress_s": {
-    "mean": 3.2035823719999144,
-    "median": 3.2035823719999144,
-    "min": 3.2035823719999144,
-    "max": 3.2035823719999144,
-    "sd": 0.0
+    "median": 4.65
    },
-   "compress_cpu_s": {
-    "mean": 3.203053,
-    "median": 3.203053,
-    "min": 3.203053,
-    "max": 3.203053,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 276275200,
    "extract_s": {
-    "mean": 3.498259566999991,
-    "median": 3.498259566999991,
-    "min": 3.498259566999991,
-    "max": 3.498259566999991,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 3.497523,
-    "median": 3.497523,
-    "min": 3.497523,
-    "max": 3.497523,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 275554304,
-   "runs": [
-    {
-     "size": 9928920,
-     "archive_sha256": "a197c033a2a0a9ae7cf87efa01d3a97dc582838376954b4926bf6a0909017ef8",
-     "compress_s": 3.2035823719999144,
-     "compress_cpu_s": 3.203053,
-     "compress_peak": 276275200,
-     "extract_s": 3.498259566999991,
-     "extract_cpu_s": 3.497523,
-     "extract_peak": 275554304,
-     "bit_exact": true
-    }
-   ]
+    "median": 5.13
+   }
   },
   {
    "corpus": "mixed",
@@ -3841,54 +1198,14 @@
    "setting": "tar | bsc -b64p",
    "compatibility": "libbsc",
    "size": 10551124,
-   "sizes_vary": false,
-   "archive_sha256": "5b89bde99a65b868863aeb1adf0729cab3c75461deb8188c0bc6c800ba9c0293",
-   "hashes_vary": false,
    "ratio": 0.4682078990816381,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.9865964300000769,
-    "median": 0.9865964300000769,
-    "min": 0.9865964300000769,
-    "max": 0.9865964300000769,
-    "sd": 0.0
+    "median": 1.38
    },
-   "compress_cpu_s": {
-    "mean": 0.9861749999999999,
-    "median": 0.9861749999999999,
-    "min": 0.9861749999999999,
-    "max": 0.9861749999999999,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 114843648,
    "extract_s": {
-    "mean": 0.8461917390000053,
-    "median": 0.8461917390000053,
-    "min": 0.8461917390000053,
-    "max": 0.8461917390000053,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.845681,
-    "median": 0.845681,
-    "min": 0.845681,
-    "max": 0.845681,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 116293632,
-   "runs": [
-    {
-     "size": 10551124,
-     "archive_sha256": "5b89bde99a65b868863aeb1adf0729cab3c75461deb8188c0bc6c800ba9c0293",
-     "compress_s": 0.9865964300000769,
-     "compress_cpu_s": 0.9861749999999999,
-     "compress_peak": 114843648,
-     "extract_s": 0.8461917390000053,
-     "extract_cpu_s": 0.845681,
-     "extract_peak": 116293632,
-     "bit_exact": true
-    }
-   ]
+    "median": 1.17
+   }
   },
   {
    "corpus": "mixed",
@@ -3896,109 +1213,29 @@
    "setting": "tar | bzip2 -9",
    "compatibility": "bzip2, 7-Zip, libarchive",
    "size": 10741159,
-   "sizes_vary": false,
-   "archive_sha256": "29f7533ff785e177a0afeca3228ecce7b78967d1a88e1c17ea0d51d7e25dc292",
-   "hashes_vary": false,
    "ratio": 0.4766407341143777,
    "bit_exact": true,
    "compress_s": {
-    "mean": 1.2011069029999817,
-    "median": 1.2011069029999817,
-    "min": 1.2011069029999817,
-    "max": 1.2011069029999817,
-    "sd": 0.0
+    "median": 1.78
    },
-   "compress_cpu_s": {
-    "mean": 1.21714,
-    "median": 1.21714,
-    "min": 1.21714,
-    "max": 1.21714,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 49332224,
    "extract_s": {
-    "mean": 0.6129269900000054,
-    "median": 0.6129269900000054,
-    "min": 0.6129269900000054,
-    "max": 0.6129269900000054,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.6431309999999999,
-    "median": 0.6431309999999999,
-    "min": 0.6431309999999999,
-    "max": 0.6431309999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 49332224,
-   "runs": [
-    {
-     "size": 10741159,
-     "archive_sha256": "29f7533ff785e177a0afeca3228ecce7b78967d1a88e1c17ea0d51d7e25dc292",
-     "compress_s": 1.2011069029999817,
-     "compress_cpu_s": 1.21714,
-     "compress_peak": 49332224,
-     "extract_s": 0.6129269900000054,
-     "extract_cpu_s": 0.6431309999999999,
-     "extract_peak": 49332224,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.97
+   }
   },
   {
    "corpus": "mixed",
    "tool": "packer",
    "setting": "Fast Extraction",
    "compatibility": "Packer 1.x reader",
-   "size": 12398119,
-   "sizes_vary": false,
-   "archive_sha256": "4f13b0d436a33551e941dd1476e2ddbab862420a977a03a99e50d2a6ab543e11",
-   "hashes_vary": false,
-   "ratio": 0.5501686123254869,
+   "size": 12398117,
+   "ratio": 0.5501685235751511,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.33642617900000005,
-    "median": 0.33642617900000005,
-    "min": 0.33642617900000005,
-    "max": 0.33642617900000005,
-    "sd": 0.0
+    "median": 0.58
    },
-   "compress_cpu_s": {
-    "mean": 0.9514719999999999,
-    "median": 0.9514719999999999,
-    "min": 0.9514719999999999,
-    "max": 0.9514719999999999,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 83312640,
    "extract_s": {
-    "mean": 0.022436846999994486,
-    "median": 0.022436846999994486,
-    "min": 0.022436846999994486,
-    "max": 0.022436846999994486,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.039952,
-    "median": 0.039952,
-    "min": 0.039952,
-    "max": 0.039952,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 39051264,
-   "runs": [
-    {
-     "size": 12398119,
-     "archive_sha256": "4f13b0d436a33551e941dd1476e2ddbab862420a977a03a99e50d2a6ab543e11",
-     "compress_s": 0.33642617900000005,
-     "compress_cpu_s": 0.9514719999999999,
-     "compress_peak": 83312640,
-     "extract_s": 0.022436846999994486,
-     "extract_cpu_s": 0.039952,
-     "extract_peak": 39051264,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.03
+   }
   },
   {
    "corpus": "mixed",
@@ -4006,54 +1243,14 @@
    "setting": "Quick",
    "compatibility": "Packer 1.x reader",
    "size": 14526263,
-   "sizes_vary": false,
-   "archive_sha256": "8270b354ace3d213d4b364eef83e5dcda867689ad0c7b662282bb64bc9227722",
-   "hashes_vary": false,
    "ratio": 0.6446053596505296,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.15201184099998954,
-    "median": 0.15201184099998954,
-    "min": 0.15201184099998954,
-    "max": 0.15201184099998954,
-    "sd": 0.0
+    "median": 0.21
    },
-   "compress_cpu_s": {
-    "mean": 0.102945,
-    "median": 0.102945,
-    "min": 0.102945,
-    "max": 0.102945,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 85762048,
    "extract_s": {
-    "mean": 0.0403678420000233,
-    "median": 0.0403678420000233,
-    "min": 0.0403678420000233,
-    "max": 0.0403678420000233,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.045933,
-    "median": 0.045933,
-    "min": 0.045933,
-    "max": 0.045933,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 47972352,
-   "runs": [
-    {
-     "size": 14526263,
-     "archive_sha256": "8270b354ace3d213d4b364eef83e5dcda867689ad0c7b662282bb64bc9227722",
-     "compress_s": 0.15201184099998954,
-     "compress_cpu_s": 0.102945,
-     "compress_peak": 85762048,
-     "extract_s": 0.0403678420000233,
-     "extract_cpu_s": 0.045933,
-     "extract_peak": 47972352,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.05
+   }
   },
   {
    "corpus": "public-text",
@@ -4061,54 +1258,14 @@
    "setting": "tar | zpaq -m5",
    "compatibility": "zpaq",
    "size": 668302,
-   "sizes_vary": false,
-   "archive_sha256": "149001913d7c912adcfb202fc43f557221faf2187f71efe0746df2f040b745b5",
-   "hashes_vary": false,
    "ratio": 0.2282163018278763,
    "bit_exact": true,
    "compress_s": {
-    "mean": 5.641536866000003,
-    "median": 5.641536866000003,
-    "min": 5.641536866000003,
-    "max": 5.641536866000003,
-    "sd": 0.0
+    "median": 4.3
    },
-   "compress_cpu_s": {
-    "mean": 5.641336,
-    "median": 5.641336,
-    "min": 5.641336,
-    "max": 5.641336,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 136204288,
    "extract_s": {
-    "mean": 5.775520785000005,
-    "median": 5.775520785000005,
-    "min": 5.775520785000005,
-    "max": 5.775520785000005,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 5.774817,
-    "median": 5.774817,
-    "min": 5.774817,
-    "max": 5.774817,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 136249344,
-   "runs": [
-    {
-     "size": 668302,
-     "archive_sha256": "149001913d7c912adcfb202fc43f557221faf2187f71efe0746df2f040b745b5",
-     "compress_s": 5.641536866000003,
-     "compress_cpu_s": 5.641336,
-     "compress_peak": 136204288,
-     "extract_s": 5.775520785000005,
-     "extract_cpu_s": 5.774817,
-     "extract_peak": 136249344,
-     "bit_exact": true
-    }
-   ]
+    "median": 4.36
+   }
   },
   {
    "corpus": "public-text",
@@ -4116,54 +1273,14 @@
    "setting": "tar | kanzi -l 9",
    "compatibility": "kanzi",
    "size": 691345,
-   "sizes_vary": false,
-   "archive_sha256": "5956c430ea73aaa7ac7ca95a4c998b1690b43f99884313ebd52009485b9bdbc9",
-   "hashes_vary": false,
    "ratio": 0.23608518182976132,
    "bit_exact": true,
    "compress_s": {
-    "mean": 1.5152133040000066,
-    "median": 1.5152133040000066,
-    "min": 1.5152133040000066,
-    "max": 1.5152133040000066,
-    "sd": 0.0
+    "median": 1.3
    },
-   "compress_cpu_s": {
-    "mean": 1.515138,
-    "median": 1.515138,
-    "min": 1.515138,
-    "max": 1.515138,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 872603648,
    "extract_s": {
-    "mean": 1.5638572059999944,
-    "median": 1.5638572059999944,
-    "min": 1.5638572059999944,
-    "max": 1.5638572059999944,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 1.564003,
-    "median": 1.564003,
-    "min": 1.564003,
-    "max": 1.564003,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 869216256,
-   "runs": [
-    {
-     "size": 691345,
-     "archive_sha256": "5956c430ea73aaa7ac7ca95a4c998b1690b43f99884313ebd52009485b9bdbc9",
-     "compress_s": 1.5152133040000066,
-     "compress_cpu_s": 1.515138,
-     "compress_peak": 872603648,
-     "extract_s": 1.5638572059999944,
-     "extract_cpu_s": 1.564003,
-     "extract_peak": 869216256,
-     "bit_exact": true
-    }
-   ]
+    "median": 1.31
+   }
   },
   {
    "corpus": "public-text",
@@ -4171,54 +1288,14 @@
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
    "size": 706149,
-   "sizes_vary": false,
-   "archive_sha256": "6dcb842d1c9419e7c0ae49c1424d23bba65ebad5cb22bca32031511953a57554",
-   "hashes_vary": false,
    "ratio": 0.2411405522046216,
    "bit_exact": true,
    "compress_s": {
-    "mean": 2.9989195849999994,
-    "median": 2.9989195849999994,
-    "min": 2.9989195849999994,
-    "max": 2.9989195849999994,
-    "sd": 0.0
+    "median": 2.04
    },
-   "compress_cpu_s": {
-    "mean": 4.075012999999999,
-    "median": 4.075012999999999,
-    "min": 4.075012999999999,
-    "max": 4.075012999999999,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 80035840,
    "extract_s": {
-    "mean": 0.21130460199999845,
-    "median": 0.21130460199999845,
-    "min": 0.21130460199999845,
-    "max": 0.21130460199999845,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.23329399999999997,
-    "median": 0.23329399999999997,
-    "min": 0.23329399999999997,
-    "max": 0.23329399999999997,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 26701824,
-   "runs": [
-    {
-     "size": 706149,
-     "archive_sha256": "6dcb842d1c9419e7c0ae49c1424d23bba65ebad5cb22bca32031511953a57554",
-     "compress_s": 2.9989195849999994,
-     "compress_cpu_s": 4.075012999999999,
-     "compress_peak": 80035840,
-     "extract_s": 0.21130460199999845,
-     "extract_cpu_s": 0.23329399999999997,
-     "extract_peak": 26701824,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.16
+   }
   },
   {
    "corpus": "public-text",
@@ -4226,54 +1303,14 @@
    "setting": "7z PPMd -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 738228,
-   "sizes_vary": false,
-   "archive_sha256": "a6d2b813e5bfbe973d6a04fd76830a5854a195a44cab784d0f320f57d1d21c5f",
-   "hashes_vary": false,
    "ratio": 0.25209510680169966,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.32768727100000206,
-    "median": 0.32768727100000206,
-    "min": 0.32768727100000206,
-    "max": 0.32768727100000206,
-    "sd": 0.0
+    "median": 0.25
    },
-   "compress_cpu_s": {
-    "mean": 0.32750799999999997,
-    "median": 0.32750799999999997,
-    "min": 0.32750799999999997,
-    "max": 0.32750799999999997,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 74346496,
    "extract_s": {
-    "mean": 0.3761309050000001,
-    "median": 0.3761309050000001,
-    "min": 0.3761309050000001,
-    "max": 0.3761309050000001,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.375824,
-    "median": 0.375824,
-    "min": 0.375824,
-    "max": 0.375824,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 73854976,
-   "runs": [
-    {
-     "size": 738228,
-     "archive_sha256": "a6d2b813e5bfbe973d6a04fd76830a5854a195a44cab784d0f320f57d1d21c5f",
-     "compress_s": 0.32768727100000206,
-     "compress_cpu_s": 0.32750799999999997,
-     "compress_peak": 74346496,
-     "extract_s": 0.3761309050000001,
-     "extract_cpu_s": 0.375824,
-     "extract_peak": 73854976,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.27
+   }
   },
   {
    "corpus": "public-text",
@@ -4282,54 +1319,14 @@
    "compatibility": "precomp + 7-Zip",
    "note": "precompressed",
    "size": 749282,
-   "sizes_vary": false,
-   "archive_sha256": "55ed968eb3038ff574fe98e78dad6ddd784b60b70a6276148d157d4d0fc8b7d7",
-   "hashes_vary": false,
    "ratio": 0.2558699017303477,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.5843553020000058,
-    "median": 0.5843553020000058,
-    "min": 0.5843553020000058,
-    "max": 0.5843553020000058,
-    "sd": 0.0
+    "median": 0.43
    },
-   "compress_cpu_s": {
-    "mean": 0.8649,
-    "median": 0.8649,
-    "min": 0.8649,
-    "max": 0.8649,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 98672640,
    "extract_s": {
-    "mean": 0.08997310600000219,
-    "median": 0.08997310600000219,
-    "min": 0.08997310600000219,
-    "max": 0.08997310600000219,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.08940899999999999,
-    "median": 0.08940899999999999,
-    "min": 0.08940899999999999,
-    "max": 0.08940899999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 24125440,
-   "runs": [
-    {
-     "size": 749282,
-     "archive_sha256": "55ed968eb3038ff574fe98e78dad6ddd784b60b70a6276148d157d4d0fc8b7d7",
-     "compress_s": 0.5843553020000058,
-     "compress_cpu_s": 0.8649,
-     "compress_peak": 98672640,
-     "extract_s": 0.08997310600000219,
-     "extract_cpu_s": 0.08940899999999999,
-     "extract_peak": 24125440,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.07
+   }
   },
   {
    "corpus": "public-text",
@@ -4337,54 +1334,14 @@
    "setting": "tar | brotli -q 11 -w 24",
    "compatibility": "brotli",
    "size": 769539,
-   "sizes_vary": false,
-   "archive_sha256": "13eb14e68bedf6eae2b4bccbb810eac9c7611d08f820a5dd3ee93ab3bfd6100c",
-   "hashes_vary": false,
    "ratio": 0.26278739954739344,
    "bit_exact": true,
    "compress_s": {
-    "mean": 4.090738946999998,
-    "median": 4.090738946999998,
-    "min": 4.090738946999998,
-    "max": 4.090738946999998,
-    "sd": 0.0
+    "median": 2.73
    },
-   "compress_cpu_s": {
-    "mean": 4.09117,
-    "median": 4.09117,
-    "min": 4.09117,
-    "max": 4.09117,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 75563008,
    "extract_s": {
-    "mean": 0.014768359999997926,
-    "median": 0.014768359999997926,
-    "min": 0.014768359999997926,
-    "max": 0.014768359999997926,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.016055999999999997,
-    "median": 0.016055999999999997,
-    "min": 0.016055999999999997,
-    "max": 0.016055999999999997,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 48250880,
-   "runs": [
-    {
-     "size": 769539,
-     "archive_sha256": "13eb14e68bedf6eae2b4bccbb810eac9c7611d08f820a5dd3ee93ab3bfd6100c",
-     "compress_s": 4.090738946999998,
-     "compress_cpu_s": 4.09117,
-     "compress_peak": 75563008,
-     "extract_s": 0.014768359999997926,
-     "extract_cpu_s": 0.016055999999999997,
-     "extract_peak": 48250880,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.01
+   }
   },
   {
    "corpus": "public-text",
@@ -4392,54 +1349,14 @@
    "setting": "tar | bsc -b64p",
    "compatibility": "libbsc",
    "size": 774646,
-   "sizes_vary": false,
-   "archive_sha256": "3cef15b108b2c032990bad967e393f28209b89cf5d670102cfaeff3e3865e438",
-   "hashes_vary": false,
    "ratio": 0.26453137256174164,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.12459446500000126,
-    "median": 0.12459446500000126,
-    "min": 0.12459446500000126,
-    "max": 0.12459446500000126,
-    "sd": 0.0
+    "median": 0.08
    },
-   "compress_cpu_s": {
-    "mean": 0.12425299999999999,
-    "median": 0.12425299999999999,
-    "min": 0.12425299999999999,
-    "max": 0.12425299999999999,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 24125440,
    "extract_s": {
-    "mean": 0.08892363399999681,
-    "median": 0.08892363399999681,
-    "min": 0.08892363399999681,
-    "max": 0.08892363399999681,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.088514,
-    "median": 0.088514,
-    "min": 0.088514,
-    "max": 0.088514,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 24125440,
-   "runs": [
-    {
-     "size": 774646,
-     "archive_sha256": "3cef15b108b2c032990bad967e393f28209b89cf5d670102cfaeff3e3865e438",
-     "compress_s": 0.12459446500000126,
-     "compress_cpu_s": 0.12425299999999999,
-     "compress_peak": 24125440,
-     "extract_s": 0.08892363399999681,
-     "extract_cpu_s": 0.088514,
-     "extract_peak": 24125440,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.06
+   }
   },
   {
    "corpus": "public-text",
@@ -4447,54 +1364,14 @@
    "setting": "7z LZMA2 -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 776965,
-   "sizes_vary": false,
-   "archive_sha256": "41edbd823dfd61a2acf72ce4ce09c10e7642cd69f0412423bb6d8e10b33180bc",
-   "hashes_vary": false,
    "ratio": 0.26532328041767933,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.3228859429999993,
-    "median": 0.3228859429999993,
-    "min": 0.3228859429999993,
-    "max": 0.3228859429999993,
-    "sd": 0.0
+    "median": 0.24
    },
-   "compress_cpu_s": {
-    "mean": 0.602363,
-    "median": 0.602363,
-    "min": 0.602363,
-    "max": 0.602363,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 47624192,
    "extract_s": {
-    "mean": 0.02786512499999816,
-    "median": 0.02786512499999816,
-    "min": 0.02786512499999816,
-    "max": 0.02786512499999816,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.027689,
-    "median": 0.027689,
-    "min": 0.027689,
-    "max": 0.027689,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 24125440,
-   "runs": [
-    {
-     "size": 776965,
-     "archive_sha256": "41edbd823dfd61a2acf72ce4ce09c10e7642cd69f0412423bb6d8e10b33180bc",
-     "compress_s": 0.3228859429999993,
-     "compress_cpu_s": 0.602363,
-     "compress_peak": 47624192,
-     "extract_s": 0.02786512499999816,
-     "extract_cpu_s": 0.027689,
-     "extract_peak": 24125440,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.02
+   }
   },
   {
    "corpus": "public-text",
@@ -4502,54 +1379,14 @@
    "setting": "tar | xz -9 -T4",
    "compatibility": "xz-utils, 7-Zip, libarchive",
    "size": 777372,
-   "sizes_vary": false,
-   "archive_sha256": "d10980f29db3e59d897292254a5309673cc9f4216fa1faa31752e83cb60f52bc",
-   "hashes_vary": false,
    "ratio": 0.2654622655394416,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.8485666740000006,
-    "median": 0.8485666740000006,
-    "min": 0.8485666740000006,
-    "max": 0.8485666740000006,
-    "sd": 0.0
+    "median": 0.66
    },
-   "compress_cpu_s": {
-    "mean": 0.855117,
-    "median": 0.855117,
-    "min": 0.855117,
-    "max": 0.855117,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 124284928,
    "extract_s": {
-    "mean": 0.02810912099999996,
-    "median": 0.02810912099999996,
-    "min": 0.02810912099999996,
-    "max": 0.02810912099999996,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.033321,
-    "median": 0.033321,
-    "min": 0.033321,
-    "max": 0.033321,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 48250880,
-   "runs": [
-    {
-     "size": 777372,
-     "archive_sha256": "d10980f29db3e59d897292254a5309673cc9f4216fa1faa31752e83cb60f52bc",
-     "compress_s": 0.8485666740000006,
-     "compress_cpu_s": 0.855117,
-     "compress_peak": 124284928,
-     "extract_s": 0.02810912099999996,
-     "extract_cpu_s": 0.033321,
-     "extract_peak": 48250880,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.02
+   }
   },
   {
    "corpus": "public-text",
@@ -4557,54 +1394,14 @@
    "setting": "tar | zstd --ultra -22 --long=31",
    "compatibility": "zstd 1.x (--long=31 to decode)",
    "size": 797457,
-   "sizes_vary": false,
-   "archive_sha256": "e5a11a9b45f0a8c8c675c3fb67da375976530ed3c4bdadbd1d9f679436dfd987",
-   "hashes_vary": false,
    "ratio": 0.27232102762935434,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.7934090829999967,
-    "median": 0.7934090829999967,
-    "min": 0.7934090829999967,
-    "max": 0.7934090829999967,
-    "sd": 0.0
+    "median": 0.62
    },
-   "compress_cpu_s": {
-    "mean": 0.7938479999999999,
-    "median": 0.7938479999999999,
-    "min": 0.7938479999999999,
-    "max": 0.7938479999999999,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 75751424,
    "extract_s": {
-    "mean": 0.008559129000005328,
-    "median": 0.008559129000005328,
-    "min": 0.008559129000005328,
-    "max": 0.008559129000005328,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.00962,
-    "median": 0.00962,
-    "min": 0.00962,
-    "max": 0.00962,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 24125440,
-   "runs": [
-    {
-     "size": 797457,
-     "archive_sha256": "e5a11a9b45f0a8c8c675c3fb67da375976530ed3c4bdadbd1d9f679436dfd987",
-     "compress_s": 0.7934090829999967,
-     "compress_cpu_s": 0.7938479999999999,
-     "compress_peak": 75751424,
-     "extract_s": 0.008559129000005328,
-     "extract_cpu_s": 0.00962,
-     "extract_peak": 24125440,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.01
+   }
   },
   {
    "corpus": "public-text",
@@ -4612,54 +1409,14 @@
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
    "size": 819779,
-   "sizes_vary": false,
-   "archive_sha256": "44d4eefbff7fcc41eb5355578ee996486985cc11f57c5ead6593b6959c9d45d9",
-   "hashes_vary": false,
    "ratio": 0.27994369565878097,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.15211097799999962,
-    "median": 0.15211097799999962,
-    "min": 0.15211097799999962,
-    "max": 0.15211097799999962,
-    "sd": 0.0
+    "median": 0.1
    },
-   "compress_cpu_s": {
-    "mean": 0.189531,
-    "median": 0.189531,
-    "min": 0.189531,
-    "max": 0.189531,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 41820160,
    "extract_s": {
-    "mean": 0.020911381999997758,
-    "median": 0.020911381999997758,
-    "min": 0.020911381999997758,
-    "max": 0.020911381999997758,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.024325,
-    "median": 0.024325,
-    "min": 0.024325,
-    "max": 0.024325,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 24125440,
-   "runs": [
-    {
-     "size": 819779,
-     "archive_sha256": "44d4eefbff7fcc41eb5355578ee996486985cc11f57c5ead6593b6959c9d45d9",
-     "compress_s": 0.15211097799999962,
-     "compress_cpu_s": 0.189531,
-     "compress_peak": 41820160,
-     "extract_s": 0.020911381999997758,
-     "extract_cpu_s": 0.024325,
-     "extract_peak": 24125440,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.02
+   }
   },
   {
    "corpus": "public-text",
@@ -4667,54 +1424,14 @@
    "setting": "tar | bzip2 -9",
    "compatibility": "bzip2, 7-Zip, libarchive",
    "size": 840617,
-   "sizes_vary": false,
-   "archive_sha256": "cacde6633600cb5136ac5417f81380515b20670f2e32f6b5c8cb46f8f277dcda",
-   "hashes_vary": false,
    "ratio": 0.28705959729829317,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.23153338800000256,
-    "median": 0.23153338800000256,
-    "min": 0.23153338800000256,
-    "max": 0.23153338800000256,
-    "sd": 0.0
+    "median": 0.16
    },
-   "compress_cpu_s": {
-    "mean": 0.234032,
-    "median": 0.234032,
-    "min": 0.234032,
-    "max": 0.234032,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 48250880,
    "extract_s": {
-    "mean": 0.09317473200000137,
-    "median": 0.09317473200000137,
-    "min": 0.09317473200000137,
-    "max": 0.09317473200000137,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.09719199999999999,
-    "median": 0.09719199999999999,
-    "min": 0.09719199999999999,
-    "max": 0.09719199999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 48250880,
-   "runs": [
-    {
-     "size": 840617,
-     "archive_sha256": "cacde6633600cb5136ac5417f81380515b20670f2e32f6b5c8cb46f8f277dcda",
-     "compress_s": 0.23153338800000256,
-     "compress_cpu_s": 0.234032,
-     "compress_peak": 48250880,
-     "extract_s": 0.09317473200000137,
-     "extract_cpu_s": 0.09719199999999999,
-     "extract_peak": 48250880,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.06
+   }
   },
   {
    "corpus": "public-text",
@@ -4722,54 +1439,14 @@
    "setting": "Fast Extraction",
    "compatibility": "Packer 1.x reader",
    "size": 1102138,
-   "sizes_vary": false,
-   "archive_sha256": "6210c8e69d70e05981f91f2327184f20b7d3fdebdb45d18e5922c48c90eed0fd",
-   "hashes_vary": false,
    "ratio": 0.3763655629699925,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.18184423399999972,
-    "median": 0.18184423399999972,
-    "min": 0.18184423399999972,
-    "max": 0.18184423399999972,
-    "sd": 0.0
+    "median": 0.13
    },
-   "compress_cpu_s": {
-    "mean": 0.22801,
-    "median": 0.22801,
-    "min": 0.22801,
-    "max": 0.22801,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 36683776,
    "extract_s": {
-    "mean": 0.008222328000002221,
-    "median": 0.008222328000002221,
-    "min": 0.008222328000002221,
-    "max": 0.008222328000002221,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.009817,
-    "median": 0.009817,
-    "min": 0.009817,
-    "max": 0.009817,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 24125440,
-   "runs": [
-    {
-     "size": 1102138,
-     "archive_sha256": "6210c8e69d70e05981f91f2327184f20b7d3fdebdb45d18e5922c48c90eed0fd",
-     "compress_s": 0.18184423399999972,
-     "compress_cpu_s": 0.22801,
-     "compress_peak": 36683776,
-     "extract_s": 0.008222328000002221,
-     "extract_cpu_s": 0.009817,
-     "extract_peak": 24125440,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.01
+   }
   },
   {
    "corpus": "public-text",
@@ -4777,54 +1454,14 @@
    "setting": "Quick",
    "compatibility": "Packer 1.x reader",
    "size": 1467246,
-   "sizes_vary": false,
-   "archive_sha256": "02c8ce31406f88574938ef9545afc608f8f22ac5bdd1558becea8427942d8bd6",
-   "hashes_vary": false,
    "ratio": 0.501045120307502,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.028321340000001527,
-    "median": 0.028321340000001527,
-    "min": 0.028321340000001527,
-    "max": 0.028321340000001527,
-    "sd": 0.0
+    "median": 0.03
    },
-   "compress_cpu_s": {
-    "mean": 0.028162999999999997,
-    "median": 0.028162999999999997,
-    "min": 0.028162999999999997,
-    "max": 0.028162999999999997,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 23052288,
    "extract_s": {
-    "mean": 0.007543628000000524,
-    "median": 0.007543628000000524,
-    "min": 0.007543628000000524,
-    "max": 0.007543628000000524,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.009055,
-    "median": 0.009055,
-    "min": 0.009055,
-    "max": 0.009055,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 24125440,
-   "runs": [
-    {
-     "size": 1467246,
-     "archive_sha256": "02c8ce31406f88574938ef9545afc608f8f22ac5bdd1558becea8427942d8bd6",
-     "compress_s": 0.028321340000001527,
-     "compress_cpu_s": 0.028162999999999997,
-     "compress_peak": 23052288,
-     "extract_s": 0.007543628000000524,
-     "extract_cpu_s": 0.009055,
-     "extract_peak": 24125440,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.01
+   }
   },
   {
    "corpus": "silesia",
@@ -4832,54 +1469,14 @@
    "setting": "tar | zpaq -m5",
    "compatibility": "zpaq",
    "size": 40070701,
-   "sizes_vary": false,
-   "archive_sha256": "548868385b225ff5d3ec8fb085ce04c67b1b06352c72f4d6a12084fe62d93a10",
-   "hashes_vary": false,
    "ratio": 0.1890675166361877,
    "bit_exact": true,
    "compress_s": {
-    "mean": 250.42692489099977,
-    "median": 250.42692489099977,
-    "min": 250.42692489099977,
-    "max": 250.42692489099977,
-    "sd": 0.0
+    "median": 210.0
    },
-   "compress_cpu_s": {
-    "mean": 706.373339,
-    "median": 706.373339,
-    "min": 706.373339,
-    "max": 706.373339,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 2820636672,
    "extract_s": {
-    "mean": 247.82248902899983,
-    "median": 247.82248902899983,
-    "min": 247.82248902899983,
-    "max": 247.82248902899983,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 703.2412610000001,
-    "median": 703.2412610000001,
-    "min": 703.2412610000001,
-    "max": 703.2412610000001,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 2727813120,
-   "runs": [
-    {
-     "size": 40070701,
-     "archive_sha256": "548868385b225ff5d3ec8fb085ce04c67b1b06352c72f4d6a12084fe62d93a10",
-     "compress_s": 250.42692489099977,
-     "compress_cpu_s": 706.373339,
-     "compress_peak": 2820636672,
-     "extract_s": 247.82248902899983,
-     "extract_cpu_s": 703.2412610000001,
-     "extract_peak": 2727813120,
-     "bit_exact": true
-    }
-   ]
+    "median": 212.89
+   }
   },
   {
    "corpus": "silesia",
@@ -4887,54 +1484,14 @@
    "setting": "tar | kanzi -l 9",
    "compatibility": "kanzi",
    "size": 41857637,
-   "sizes_vary": false,
-   "archive_sha256": "e5d9aa92d8966bc8091648a2fef6156d7d9c5035398f1da14445a4ab95a0a287",
-   "hashes_vary": false,
    "ratio": 0.19749890274814524,
    "bit_exact": true,
    "compress_s": {
-    "mean": 47.99130134300026,
-    "median": 47.99130134300026,
-    "min": 47.99130134300026,
-    "max": 47.99130134300026,
-    "sd": 0.0
+    "median": 44.97
    },
-   "compress_cpu_s": {
-    "mean": 140.26187299999998,
-    "median": 140.26187299999998,
-    "min": 140.26187299999998,
-    "max": 140.26187299999998,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 3661918208,
    "extract_s": {
-    "mean": 46.76714239700004,
-    "median": 46.76714239700004,
-    "min": 46.76714239700004,
-    "max": 46.76714239700004,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 145.282702,
-    "median": 145.282702,
-    "min": 145.282702,
-    "max": 145.282702,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 3736690688,
-   "runs": [
-    {
-     "size": 41857637,
-     "archive_sha256": "e5d9aa92d8966bc8091648a2fef6156d7d9c5035398f1da14445a4ab95a0a287",
-     "compress_s": 47.99130134300026,
-     "compress_cpu_s": 140.26187299999998,
-     "compress_peak": 3661918208,
-     "extract_s": 46.76714239700004,
-     "extract_cpu_s": 145.282702,
-     "extract_peak": 3736690688,
-     "bit_exact": true
-    }
-   ]
+    "median": 46.07
+   }
   },
   {
    "corpus": "silesia",
@@ -4942,54 +1499,14 @@
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
    "size": 44614036,
-   "sizes_vary": false,
-   "archive_sha256": "c9f09d3f6cd3e772108598e8daaafce2183698d32b3347c6b12c6a1a1605a98d",
-   "hashes_vary": false,
    "ratio": 0.2105045527812822,
    "bit_exact": true,
    "compress_s": {
-    "mean": 153.000202667,
-    "median": 153.000202667,
-    "min": 153.000202667,
-    "max": 153.000202667,
-    "sd": 0.0
+    "median": 137.76
    },
-   "compress_cpu_s": {
-    "mean": 208.67817300000002,
-    "median": 208.67817300000002,
-    "min": 208.67817300000002,
-    "max": 208.67817300000002,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 1144811520,
    "extract_s": {
-    "mean": 3.0503119459999937,
-    "median": 3.0503119459999937,
-    "min": 3.0503119459999937,
-    "max": 3.0503119459999937,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 5.02774,
-    "median": 5.02774,
-    "min": 5.02774,
-    "max": 5.02774,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 427274240,
-   "runs": [
-    {
-     "size": 44614036,
-     "archive_sha256": "c9f09d3f6cd3e772108598e8daaafce2183698d32b3347c6b12c6a1a1605a98d",
-     "compress_s": 153.000202667,
-     "compress_cpu_s": 208.67817300000002,
-     "compress_peak": 1144811520,
-     "extract_s": 3.0503119459999937,
-     "extract_cpu_s": 5.02774,
-     "extract_peak": 427274240,
-     "bit_exact": true
-    }
-   ]
+    "median": 2.64
+   }
   },
   {
    "corpus": "silesia",
@@ -4998,54 +1515,14 @@
    "compatibility": "precomp + 7-Zip",
    "note": "precompressed",
    "size": 46447427,
-   "sizes_vary": false,
-   "archive_sha256": "0e3dafea600f6c463e263cbf10783276944197a288a5016ad700f59862703fa0",
-   "hashes_vary": false,
    "ratio": 0.21915512975504506,
    "bit_exact": true,
    "compress_s": {
-    "mean": 55.848463348999985,
-    "median": 55.848463348999985,
-    "min": 55.848463348999985,
-    "max": 55.848463348999985,
-    "sd": 0.0
+    "median": 55.62
    },
-   "compress_cpu_s": {
-    "mean": 82.51265099999999,
-    "median": 82.51265099999999,
-    "min": 82.51265099999999,
-    "max": 82.51265099999999,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 2368479232,
    "extract_s": {
-    "mean": 3.1554952579999735,
-    "median": 3.1554952579999735,
-    "min": 3.1554952579999735,
-    "max": 3.1554952579999735,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 3.1545940000000003,
-    "median": 3.1545940000000003,
-    "min": 3.1545940000000003,
-    "max": 3.1545940000000003,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 284508160,
-   "runs": [
-    {
-     "size": 46447427,
-     "archive_sha256": "0e3dafea600f6c463e263cbf10783276944197a288a5016ad700f59862703fa0",
-     "compress_s": 55.848463348999985,
-     "compress_cpu_s": 82.51265099999999,
-     "compress_peak": 2368479232,
-     "extract_s": 3.1554952579999735,
-     "extract_cpu_s": 3.1545940000000003,
-     "extract_peak": 284508160,
-     "bit_exact": true
-    }
-   ]
+    "median": 2.84
+   }
   },
   {
    "corpus": "silesia",
@@ -5053,54 +1530,14 @@
    "setting": "7z PPMd -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 48056164,
-   "sizes_vary": false,
-   "archive_sha256": "7619cdb1743ca22d681398150fc327376a6efccea411f357b14a0caf31fd3312",
-   "hashes_vary": false,
    "ratio": 0.22674571095078583,
    "bit_exact": true,
    "compress_s": {
-    "mean": 31.308887612999968,
-    "median": 31.308887612999968,
-    "min": 31.308887612999968,
-    "max": 31.308887612999968,
-    "sd": 0.0
+    "median": 30.83
    },
-   "compress_cpu_s": {
-    "mean": 31.304855000000003,
-    "median": 31.304855000000003,
-    "min": 31.304855000000003,
-    "max": 31.304855000000003,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 276402176,
    "extract_s": {
-    "mean": 35.61798083100001,
-    "median": 35.61798083100001,
-    "min": 35.61798083100001,
-    "max": 35.61798083100001,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 35.615355,
-    "median": 35.615355,
-    "min": 35.615355,
-    "max": 35.615355,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 275484672,
-   "runs": [
-    {
-     "size": 48056164,
-     "archive_sha256": "7619cdb1743ca22d681398150fc327376a6efccea411f357b14a0caf31fd3312",
-     "compress_s": 31.308887612999968,
-     "compress_cpu_s": 31.304855000000003,
-     "compress_peak": 276402176,
-     "extract_s": 35.61798083100001,
-     "extract_cpu_s": 35.615355,
-     "extract_peak": 275484672,
-     "bit_exact": true
-    }
-   ]
+    "median": 32.26
+   }
   },
   {
    "corpus": "silesia",
@@ -5108,54 +1545,14 @@
    "setting": "tar | bsc -b64p",
    "compatibility": "libbsc",
    "size": 48197492,
-   "sizes_vary": false,
-   "archive_sha256": "6e19aecf8c2b052bdd69bc6acd229bd65219bc7afff3b83b2df6b2ad8bd80e06",
-   "hashes_vary": false,
    "ratio": 0.22741254565355679,
    "bit_exact": true,
    "compress_s": {
-    "mean": 10.662828096999874,
-    "median": 10.662828096999874,
-    "min": 10.662828096999874,
-    "max": 10.662828096999874,
-    "sd": 0.0
+    "median": 9.5
    },
-   "compress_cpu_s": {
-    "mean": 10.661598,
-    "median": 10.661598,
-    "min": 10.661598,
-    "max": 10.661598,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 339308544,
    "extract_s": {
-    "mean": 6.555149653999933,
-    "median": 6.555149653999933,
-    "min": 6.555149653999933,
-    "max": 6.555149653999933,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 6.554075999999999,
-    "median": 6.554075999999999,
-    "min": 6.554075999999999,
-    "max": 6.554075999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 354369536,
-   "runs": [
-    {
-     "size": 48197492,
-     "archive_sha256": "6e19aecf8c2b052bdd69bc6acd229bd65219bc7afff3b83b2df6b2ad8bd80e06",
-     "compress_s": 10.662828096999874,
-     "compress_cpu_s": 10.661598,
-     "compress_peak": 339308544,
-     "extract_s": 6.555149653999933,
-     "extract_cpu_s": 6.554075999999999,
-     "extract_peak": 354369536,
-     "bit_exact": true
-    }
-   ]
+    "median": 5.79
+   }
   },
   {
    "corpus": "silesia",
@@ -5163,54 +1560,14 @@
    "setting": "7z LZMA2 -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 48688121,
-   "sizes_vary": false,
-   "archive_sha256": "bfb4b444d7f72cac0caefb70853ebaf73163067826f8ea72451742ee6942abef",
-   "hashes_vary": false,
    "ratio": 0.22972750407217035,
    "bit_exact": true,
    "compress_s": {
-    "mean": 50.829056003999995,
-    "median": 50.829056003999995,
-    "min": 50.829056003999995,
-    "max": 50.829056003999995,
-    "sd": 0.0
+    "median": 53.5
    },
-   "compress_cpu_s": {
-    "mean": 76.486769,
-    "median": 76.486769,
-    "min": 76.486769,
-    "max": 76.486769,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 2192384000,
    "extract_s": {
-    "mean": 1.9652566270000307,
-    "median": 1.9652566270000307,
-    "min": 1.9652566270000307,
-    "max": 1.9652566270000307,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 1.964858,
-    "median": 1.964858,
-    "min": 1.964858,
-    "max": 1.964858,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 266584064,
-   "runs": [
-    {
-     "size": 48688121,
-     "archive_sha256": "bfb4b444d7f72cac0caefb70853ebaf73163067826f8ea72451742ee6942abef",
-     "compress_s": 50.829056003999995,
-     "compress_cpu_s": 76.486769,
-     "compress_peak": 2192384000,
-     "extract_s": 1.9652566270000307,
-     "extract_cpu_s": 1.964858,
-     "extract_peak": 266584064,
-     "bit_exact": true
-    }
-   ]
+    "median": 1.76
+   }
   },
   {
    "corpus": "silesia",
@@ -5218,54 +1575,14 @@
    "setting": "tar | xz -9 -T4",
    "compatibility": "xz-utils, 7-Zip, libarchive",
    "size": 48779076,
-   "sizes_vary": false,
-   "archive_sha256": "1a502f3d6a19cfdbba97f9f368c045bf6f92feadfdd1ef6a3de49f810b5ea8eb",
-   "hashes_vary": false,
    "ratio": 0.23015666142521102,
    "bit_exact": true,
    "compress_s": {
-    "mean": 103.45605985500003,
-    "median": 103.45605985500003,
-    "min": 103.45605985500003,
-    "max": 103.45605985500003,
-    "sd": 0.0
+    "median": 86.72
    },
-   "compress_cpu_s": {
-    "mean": 106.98680800000001,
-    "median": 106.98680800000001,
-    "min": 106.98680800000001,
-    "max": 106.98680800000001,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 1162743808,
    "extract_s": {
-    "mean": 1.9152418630000057,
-    "median": 1.9152418630000057,
-    "min": 1.9152418630000057,
-    "max": 1.9152418630000057,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 2.401176,
-    "median": 2.401176,
-    "min": 2.401176,
-    "max": 2.401176,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 368222208,
-   "runs": [
-    {
-     "size": 48779076,
-     "archive_sha256": "1a502f3d6a19cfdbba97f9f368c045bf6f92feadfdd1ef6a3de49f810b5ea8eb",
-     "compress_s": 103.45605985500003,
-     "compress_cpu_s": 106.98680800000001,
-     "compress_peak": 1162743808,
-     "extract_s": 1.9152418630000057,
-     "extract_cpu_s": 2.401176,
-     "extract_peak": 368222208,
-     "bit_exact": true
-    }
-   ]
+    "median": 1.57
+   }
   },
   {
    "corpus": "silesia",
@@ -5273,54 +1590,14 @@
    "setting": "tar | brotli -q 11 -w 24",
    "compatibility": "brotli",
    "size": 49768146,
-   "sizes_vary": false,
-   "archive_sha256": "8ecd62d0d88a20aef8894ce97e4bbfdbac91b5cf7335a81b507cdd7edabaee5c",
-   "hashes_vary": false,
    "ratio": 0.23482343799793318,
    "bit_exact": true,
    "compress_s": {
-    "mean": 420.2994782269999,
-    "median": 420.2994782269999,
-    "min": 420.2994782269999,
-    "max": 420.2994782269999,
-    "sd": 0.0
+    "median": 347.44
    },
-   "compress_cpu_s": {
-    "mean": 420.343925,
-    "median": 420.343925,
-    "min": 420.343925,
-    "max": 420.343925,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 334286848,
    "extract_s": {
-    "mean": 0.7847537470001953,
-    "median": 0.7847537470001953,
-    "min": 0.7847537470001953,
-    "max": 0.7847537470001953,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.843254,
-    "median": 0.843254,
-    "min": 0.843254,
-    "max": 0.843254,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 63668224,
-   "runs": [
-    {
-     "size": 49768146,
-     "archive_sha256": "8ecd62d0d88a20aef8894ce97e4bbfdbac91b5cf7335a81b507cdd7edabaee5c",
-     "compress_s": 420.2994782269999,
-     "compress_cpu_s": 420.343925,
-     "compress_peak": 334286848,
-     "extract_s": 0.7847537470001953,
-     "extract_cpu_s": 0.843254,
-     "extract_peak": 63668224,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.79
+   }
   },
   {
    "corpus": "silesia",
@@ -5328,54 +1605,14 @@
    "setting": "tar | zstd --ultra -22 --long=31",
    "compatibility": "zstd 1.x (--long=31 to decode)",
    "size": 52287294,
-   "sizes_vary": false,
-   "archive_sha256": "e71f78f59e5241db89eb13ccc0967c0d1320483d0577da70230dd39dfc39da29",
-   "hashes_vary": false,
    "ratio": 0.24670965522181001,
    "bit_exact": true,
    "compress_s": {
-    "mean": 138.00328510600008,
-    "median": 138.00328510600008,
-    "min": 138.00328510600008,
-    "max": 138.00328510600008,
-    "sd": 0.0
+    "median": 119.51
    },
-   "compress_cpu_s": {
-    "mean": 138.04172,
-    "median": 138.04172,
-    "min": 138.04172,
-    "max": 138.04172,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 1082253312,
    "extract_s": {
-    "mean": 0.4861738370000239,
-    "median": 0.4861738370000239,
-    "min": 0.4861738370000239,
-    "max": 0.4861738370000239,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.586194,
-    "median": 0.586194,
-    "min": 0.586194,
-    "max": 0.586194,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 215339008,
-   "runs": [
-    {
-     "size": 52287294,
-     "archive_sha256": "e71f78f59e5241db89eb13ccc0967c0d1320483d0577da70230dd39dfc39da29",
-     "compress_s": 138.00328510600008,
-     "compress_cpu_s": 138.04172,
-     "compress_peak": 1082253312,
-     "extract_s": 0.4861738370000239,
-     "extract_cpu_s": 0.586194,
-     "extract_peak": 215339008,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.49
+   }
   },
   {
    "corpus": "silesia",
@@ -5383,164 +1620,44 @@
    "setting": "tar | bzip2 -9",
    "compatibility": "bzip2, 7-Zip, libarchive",
    "size": 54594182,
-   "sizes_vary": false,
-   "archive_sha256": "92c5dde401466a26c38153ec5a5a5df99639777d71bfbbb95d7dbae27ed45c7f",
-   "hashes_vary": false,
    "ratio": 0.2575943558742349,
    "bit_exact": true,
    "compress_s": {
-    "mean": 17.16327962199989,
-    "median": 17.16327962199989,
-    "min": 17.16327962199989,
-    "max": 17.16327962199989,
-    "sd": 0.0
+    "median": 13.35
    },
-   "compress_cpu_s": {
-    "mean": 17.310344,
-    "median": 17.310344,
-    "min": 17.310344,
-    "max": 17.310344,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 63668224,
    "extract_s": {
-    "mean": 6.729294646999961,
-    "median": 6.729294646999961,
-    "min": 6.729294646999961,
-    "max": 6.729294646999961,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 6.977288000000001,
-    "median": 6.977288000000001,
-    "min": 6.977288000000001,
-    "max": 6.977288000000001,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 63668224,
-   "runs": [
-    {
-     "size": 54594182,
-     "archive_sha256": "92c5dde401466a26c38153ec5a5a5df99639777d71bfbbb95d7dbae27ed45c7f",
-     "compress_s": 17.16327962199989,
-     "compress_cpu_s": 17.310344,
-     "compress_peak": 63668224,
-     "extract_s": 6.729294646999961,
-     "extract_cpu_s": 6.977288000000001,
-     "extract_peak": 63668224,
-     "bit_exact": true
-    }
-   ]
+    "median": 5.2
+   }
   },
   {
    "corpus": "silesia",
    "tool": "packer",
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
-   "size": 57256420,
-   "sizes_vary": false,
-   "archive_sha256": "661ade0871157e1c760658d4f146668fd761312f17e4103fcaac48308105ac62",
-   "hashes_vary": false,
-   "ratio": 0.270155721530266,
+   "size": 57256440,
+   "ratio": 0.2701558158972283,
    "bit_exact": true,
    "compress_s": {
-    "mean": 6.4764834930000035,
-    "median": 6.4764834930000035,
-    "min": 6.4764834930000035,
-    "max": 6.4764834930000035,
-    "sd": 0.0
+    "median": 5.99
    },
-   "compress_cpu_s": {
-    "mean": 13.677793000000001,
-    "median": 13.677793000000001,
-    "min": 13.677793000000001,
-    "max": 13.677793000000001,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 561713152,
    "extract_s": {
-    "mean": 0.6334923400000037,
-    "median": 0.6334923400000037,
-    "min": 0.6334923400000037,
-    "max": 0.6334923400000037,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 1.175174,
-    "median": 1.175174,
-    "min": 1.175174,
-    "max": 1.175174,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 332492800,
-   "runs": [
-    {
-     "size": 57256420,
-     "archive_sha256": "661ade0871157e1c760658d4f146668fd761312f17e4103fcaac48308105ac62",
-     "compress_s": 6.4764834930000035,
-     "compress_cpu_s": 13.677793000000001,
-     "compress_peak": 561713152,
-     "extract_s": 0.6334923400000037,
-     "extract_cpu_s": 1.175174,
-     "extract_peak": 332492800,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.56
+   }
   },
   {
    "corpus": "silesia",
    "tool": "packer",
    "setting": "Fast Extraction",
    "compatibility": "Packer 1.x reader",
-   "size": 74336704,
-   "sizes_vary": false,
-   "archive_sha256": "926bea499ffaba0927d02dce8cd5bf8d1c5c7cd6fb5d8e5ab4d7a2207810c970",
-   "hashes_vary": false,
-   "ratio": 0.35074644739056005,
+   "size": 74336702,
+   "ratio": 0.3507464379538638,
    "bit_exact": true,
    "compress_s": {
-    "mean": 5.634636804000024,
-    "median": 5.634636804000024,
-    "min": 5.634636804000024,
-    "max": 5.634636804000024,
-    "sd": 0.0
+    "median": 6.2
    },
-   "compress_cpu_s": {
-    "mean": 19.575388,
-    "median": 19.575388,
-    "min": 19.575388,
-    "max": 19.575388,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 380297216,
    "extract_s": {
-    "mean": 0.25213413000000173,
-    "median": 0.25213413000000173,
-    "min": 0.25213413000000173,
-    "max": 0.25213413000000173,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.505298,
-    "median": 0.505298,
-    "min": 0.505298,
-    "max": 0.505298,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 242118656,
-   "runs": [
-    {
-     "size": 74336704,
-     "archive_sha256": "926bea499ffaba0927d02dce8cd5bf8d1c5c7cd6fb5d8e5ab4d7a2207810c970",
-     "compress_s": 5.634636804000024,
-     "compress_cpu_s": 19.575388,
-     "compress_peak": 380297216,
-     "extract_s": 0.25213413000000173,
-     "extract_cpu_s": 0.505298,
-     "extract_peak": 242118656,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.22
+   }
   },
   {
    "corpus": "silesia",
@@ -5548,54 +1665,14 @@
    "setting": "Quick",
    "compatibility": "Packer 1.x reader",
    "size": 100896020,
-   "sizes_vary": false,
-   "archive_sha256": "1aee733f8ac7637b2fba3f7f34b6e6524a3c531d89c30e16740efbbd2ecb5b01",
-   "hashes_vary": false,
    "ratio": 0.47606254604517967,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.4297758270000003,
-    "median": 0.4297758270000003,
-    "min": 0.4297758270000003,
-    "max": 0.4297758270000003,
-    "sd": 0.0
+    "median": 1.38
    },
-   "compress_cpu_s": {
-    "mean": 1.108544,
-    "median": 1.108544,
-    "min": 1.108544,
-    "max": 1.108544,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 262500352,
    "extract_s": {
-    "mean": 0.2618562749999995,
-    "median": 0.2618562749999995,
-    "min": 0.2618562749999995,
-    "max": 0.2618562749999995,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.503506,
-    "median": 0.503506,
-    "min": 0.503506,
-    "max": 0.503506,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 288563200,
-   "runs": [
-    {
-     "size": 100896020,
-     "archive_sha256": "1aee733f8ac7637b2fba3f7f34b6e6524a3c531d89c30e16740efbbd2ecb5b01",
-     "compress_s": 0.4297758270000003,
-     "compress_cpu_s": 1.108544,
-     "compress_peak": 262500352,
-     "extract_s": 0.2618562749999995,
-     "extract_cpu_s": 0.503506,
-     "extract_peak": 288563200,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.21
+   }
   },
   {
    "corpus": "sources",
@@ -5603,54 +1680,14 @@
    "setting": "tar | zpaq -m5",
    "compatibility": "zpaq",
    "size": 5533890,
-   "sizes_vary": false,
-   "archive_sha256": "3dd43dde48b2ff4ade8cafa7315473741606717e214c2eccb695b5379f60e8d2",
-   "hashes_vary": false,
    "ratio": 0.16626519663759062,
    "bit_exact": true,
    "compress_s": {
-    "mean": 65.95487175999997,
-    "median": 65.95487175999997,
-    "min": 65.95487175999997,
-    "max": 65.95487175999997,
-    "sd": 0.0
+    "median": 66.66
    },
-   "compress_cpu_s": {
-    "mean": 65.953315,
-    "median": 65.953315,
-    "min": 65.953315,
-    "max": 65.953315,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 911773696,
    "extract_s": {
-    "mean": 67.85890541400005,
-    "median": 67.85890541400005,
-    "min": 67.85890541400005,
-    "max": 67.85890541400005,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 67.858533,
-    "median": 67.858533,
-    "min": 67.858533,
-    "max": 67.858533,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 906559488,
-   "runs": [
-    {
-     "size": 5533890,
-     "archive_sha256": "3dd43dde48b2ff4ade8cafa7315473741606717e214c2eccb695b5379f60e8d2",
-     "compress_s": 65.95487175999997,
-     "compress_cpu_s": 65.953315,
-     "compress_peak": 911773696,
-     "extract_s": 67.85890541400005,
-     "extract_cpu_s": 67.858533,
-     "extract_peak": 906559488,
-     "bit_exact": true
-    }
-   ]
+    "median": 67.15
+   }
   },
   {
    "corpus": "sources",
@@ -5658,54 +1695,14 @@
    "setting": "tar | kanzi -l 9",
    "compatibility": "kanzi",
    "size": 5844275,
-   "sizes_vary": false,
-   "archive_sha256": "5fb59dbe86fbb8ade2a1009424001b6f4cd46679c39e3f0ce84a95f69161767f",
-   "hashes_vary": false,
    "ratio": 0.17559068432497843,
    "bit_exact": true,
    "compress_s": {
-    "mean": 11.349847958999987,
-    "median": 11.349847958999987,
-    "min": 11.349847958999987,
-    "max": 11.349847958999987,
-    "sd": 0.0
+    "median": 12.58
    },
-   "compress_cpu_s": {
-    "mean": 12.228046,
-    "median": 12.228046,
-    "min": 12.228046,
-    "max": 12.228046,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 1803337728,
    "extract_s": {
-    "mean": 12.024426475999974,
-    "median": 12.024426475999974,
-    "min": 12.024426475999974,
-    "max": 12.024426475999974,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 12.943505,
-    "median": 12.943505,
-    "min": 12.943505,
-    "max": 12.943505,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 1750228992,
-   "runs": [
-    {
-     "size": 5844275,
-     "archive_sha256": "5fb59dbe86fbb8ade2a1009424001b6f4cd46679c39e3f0ce84a95f69161767f",
-     "compress_s": 11.349847958999987,
-     "compress_cpu_s": 12.228046,
-     "compress_peak": 1803337728,
-     "extract_s": 12.024426475999974,
-     "extract_cpu_s": 12.943505,
-     "extract_peak": 1750228992,
-     "bit_exact": true
-    }
-   ]
+    "median": 13.05
+   }
   },
   {
    "corpus": "sources",
@@ -5714,109 +1711,29 @@
    "compatibility": "precomp + 7-Zip",
    "note": "precompressed",
    "size": 6043712,
-   "sizes_vary": false,
-   "archive_sha256": "f9170d39735acacb9844629ed69151b6971d1af1b62342069bfa5e0c41a87892",
-   "hashes_vary": false,
    "ratio": 0.1815827499464149,
    "bit_exact": true,
    "compress_s": {
-    "mean": 6.255303697999977,
-    "median": 6.255303697999977,
-    "min": 6.255303697999977,
-    "max": 6.255303697999977,
-    "sd": 0.0
+    "median": 5.54
    },
-   "compress_cpu_s": {
-    "mean": 9.309147,
-    "median": 9.309147,
-    "min": 9.309147,
-    "max": 9.309147,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 601743360,
    "extract_s": {
-    "mean": 0.5567748680000477,
-    "median": 0.5567748680000477,
-    "min": 0.5567748680000477,
-    "max": 0.5567748680000477,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.562008,
-    "median": 0.562008,
-    "min": 0.562008,
-    "max": 0.562008,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 70012928,
-   "runs": [
-    {
-     "size": 6043712,
-     "archive_sha256": "f9170d39735acacb9844629ed69151b6971d1af1b62342069bfa5e0c41a87892",
-     "compress_s": 6.255303697999977,
-     "compress_cpu_s": 9.309147,
-     "compress_peak": 601743360,
-     "extract_s": 0.5567748680000477,
-     "extract_cpu_s": 0.562008,
-     "extract_peak": 70012928,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.57
+   }
   },
   {
    "corpus": "sources",
    "tool": "packer",
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
-   "size": 6274412,
-   "sizes_vary": false,
-   "archive_sha256": "3525fe5dc496d37e9a0bf76354a34534fd65b2810c93bf318f44e05137731dff",
-   "hashes_vary": false,
-   "ratio": 0.18851410941765342,
+   "size": 6274398,
+   "ratio": 0.18851368878899025,
    "bit_exact": true,
    "compress_s": {
-    "mean": 64.80282518900002,
-    "median": 64.80282518900002,
-    "min": 64.80282518900002,
-    "max": 64.80282518900002,
-    "sd": 0.0
+    "median": 60.03
    },
-   "compress_cpu_s": {
-    "mean": 73.487325,
-    "median": 73.487325,
-    "min": 73.487325,
-    "max": 73.487325,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 552673280,
    "extract_s": {
-    "mean": 0.31848057700000254,
-    "median": 0.31848057700000254,
-    "min": 0.31848057700000254,
-    "max": 0.31848057700000254,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.7373839999999999,
-    "median": 0.7373839999999999,
-    "min": 0.7373839999999999,
-    "max": 0.7373839999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 149348352,
-   "runs": [
-    {
-     "size": 6274412,
-     "archive_sha256": "3525fe5dc496d37e9a0bf76354a34534fd65b2810c93bf318f44e05137731dff",
-     "compress_s": 64.80282518900002,
-     "compress_cpu_s": 73.487325,
-     "compress_peak": 552673280,
-     "extract_s": 0.31848057700000254,
-     "extract_cpu_s": 0.7373839999999999,
-     "extract_peak": 149348352,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.3
+   }
   },
   {
    "corpus": "sources",
@@ -5824,54 +1741,14 @@
    "setting": "7z PPMd -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 6462668,
-   "sizes_vary": false,
-   "archive_sha256": "6576871c8d6c85abedcb9cf004a2b04de8220b8a70dafc96b8d8d2dadf5d849f",
-   "hashes_vary": false,
    "ratio": 0.19417024296172575,
    "bit_exact": true,
    "compress_s": {
-    "mean": 3.3612396580000166,
-    "median": 3.3612396580000166,
-    "min": 3.3612396580000166,
-    "max": 3.3612396580000166,
-    "sd": 0.0
+    "median": 3.21
    },
-   "compress_cpu_s": {
-    "mean": 3.406292,
-    "median": 3.406292,
-    "min": 3.406292,
-    "max": 3.406292,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 278282240,
    "extract_s": {
-    "mean": 3.579677504999978,
-    "median": 3.579677504999978,
-    "min": 3.579677504999978,
-    "max": 3.579677504999978,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 3.584756,
-    "median": 3.584756,
-    "min": 3.584756,
-    "max": 3.584756,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 275832832,
-   "runs": [
-    {
-     "size": 6462668,
-     "archive_sha256": "6576871c8d6c85abedcb9cf004a2b04de8220b8a70dafc96b8d8d2dadf5d849f",
-     "compress_s": 3.3612396580000166,
-     "compress_cpu_s": 3.406292,
-     "compress_peak": 278282240,
-     "extract_s": 3.579677504999978,
-     "extract_cpu_s": 3.584756,
-     "extract_peak": 275832832,
-     "bit_exact": true
-    }
-   ]
+    "median": 3.47
+   }
   },
   {
    "corpus": "sources",
@@ -5879,54 +1756,14 @@
    "setting": "7z LZMA2 -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 6484224,
-   "sizes_vary": false,
-   "archive_sha256": "2111189f86fc1605c97b9922dc8258ff43cb52d09a58e62c80166f1c8ae42808",
-   "hashes_vary": false,
    "ratio": 0.1948178909234163,
    "bit_exact": true,
    "compress_s": {
-    "mean": 4.436010603999989,
-    "median": 4.436010603999989,
-    "min": 4.436010603999989,
-    "max": 4.436010603999989,
-    "sd": 0.0
+    "median": 4.1
    },
-   "compress_cpu_s": {
-    "mean": 7.138648,
-    "median": 7.138648,
-    "min": 7.138648,
-    "max": 7.138648,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 353349632,
    "extract_s": {
-    "mean": 0.2806072889999882,
-    "median": 0.2806072889999882,
-    "min": 0.2806072889999882,
-    "max": 0.2806072889999882,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.28320999999999996,
-    "median": 0.28320999999999996,
-    "min": 0.28320999999999996,
-    "max": 0.28320999999999996,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 41619456,
-   "runs": [
-    {
-     "size": 6484224,
-     "archive_sha256": "2111189f86fc1605c97b9922dc8258ff43cb52d09a58e62c80166f1c8ae42808",
-     "compress_s": 4.436010603999989,
-     "compress_cpu_s": 7.138648,
-     "compress_peak": 353349632,
-     "extract_s": 0.2806072889999882,
-     "extract_cpu_s": 0.28320999999999996,
-     "extract_peak": 41619456,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.28
+   }
   },
   {
    "corpus": "sources",
@@ -5934,54 +1771,14 @@
    "setting": "tar | xz -9 -T4",
    "compatibility": "xz-utils, 7-Zip, libarchive",
    "size": 6611016,
-   "sizes_vary": false,
-   "archive_sha256": "138160eeab7c9e260cc0fabd92198810b9d3850a3322d745e85104c0825d12f9",
-   "hashes_vary": false,
    "ratio": 0.19862734445647776,
    "bit_exact": true,
    "compress_s": {
-    "mean": 9.141058702999999,
-    "median": 9.141058702999999,
-    "min": 9.141058702999999,
-    "max": 9.141058702999999,
-    "sd": 0.0
+    "median": 8.6
    },
-   "compress_cpu_s": {
-    "mean": 9.204239999999999,
-    "median": 9.204239999999999,
-    "min": 9.204239999999999,
-    "max": 9.204239999999999,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 455045120,
    "extract_s": {
-    "mean": 0.2611352229999966,
-    "median": 0.2611352229999966,
-    "min": 0.2611352229999966,
-    "max": 0.2611352229999966,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.32533399999999996,
-    "median": 0.32533399999999996,
-    "min": 0.32533399999999996,
-    "max": 0.32533399999999996,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 105349120,
-   "runs": [
-    {
-     "size": 6611016,
-     "archive_sha256": "138160eeab7c9e260cc0fabd92198810b9d3850a3322d745e85104c0825d12f9",
-     "compress_s": 9.141058702999999,
-     "compress_cpu_s": 9.204239999999999,
-     "compress_peak": 455045120,
-     "extract_s": 0.2611352229999966,
-     "extract_cpu_s": 0.32533399999999996,
-     "extract_peak": 105349120,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.22
+   }
   },
   {
    "corpus": "sources",
@@ -5989,54 +1786,14 @@
    "setting": "tar | brotli -q 11 -w 24",
    "compatibility": "brotli",
    "size": 6616078,
-   "sizes_vary": false,
-   "archive_sha256": "d79acd269f0d3463db0f573b73bac632088e25cffe0f7ce91072d3026d58d578",
-   "hashes_vary": false,
    "ratio": 0.19877943176312454,
    "bit_exact": true,
    "compress_s": {
-    "mean": 49.39413657699998,
-    "median": 49.39413657699998,
-    "min": 49.39413657699998,
-    "max": 49.39413657699998,
-    "sd": 0.0
+    "median": 45.6
    },
-   "compress_cpu_s": {
-    "mean": 49.40557700000001,
-    "median": 49.40557700000001,
-    "min": 49.40557700000001,
-    "max": 49.40557700000001,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 256561152,
    "extract_s": {
-    "mean": 0.1324036240000055,
-    "median": 0.1324036240000055,
-    "min": 0.1324036240000055,
-    "max": 0.1324036240000055,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.144304,
-    "median": 0.144304,
-    "min": 0.144304,
-    "max": 0.144304,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 52101120,
-   "runs": [
-    {
-     "size": 6616078,
-     "archive_sha256": "d79acd269f0d3463db0f573b73bac632088e25cffe0f7ce91072d3026d58d578",
-     "compress_s": 49.39413657699998,
-     "compress_cpu_s": 49.40557700000001,
-     "compress_peak": 256561152,
-     "extract_s": 0.1324036240000055,
-     "extract_cpu_s": 0.144304,
-     "extract_peak": 52101120,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.15
+   }
   },
   {
    "corpus": "sources",
@@ -6044,54 +1801,14 @@
    "setting": "tar | zstd --ultra -22 --long=31",
    "compatibility": "zstd 1.x (--long=31 to decode)",
    "size": 6803490,
-   "sizes_vary": false,
-   "archive_sha256": "dca9387e4d83a07d3dec140e0f4a8cbfe28ab9f9b3e997d42c338ac7c43d65fb",
-   "hashes_vary": false,
    "ratio": 0.20441020740778754,
    "bit_exact": true,
    "compress_s": {
-    "mean": 14.267161804000011,
-    "median": 14.267161804000011,
-    "min": 14.267161804000011,
-    "max": 14.267161804000011,
-    "sd": 0.0
+    "median": 14.17
    },
-   "compress_cpu_s": {
-    "mean": 14.271736999999998,
-    "median": 14.271736999999998,
-    "min": 14.271736999999998,
-    "max": 14.271736999999998,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 751165440,
    "extract_s": {
-    "mean": 0.08864070399997104,
-    "median": 0.08864070399997104,
-    "min": 0.08864070399997104,
-    "max": 0.08864070399997104,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.104567,
-    "median": 0.104567,
-    "min": 0.104567,
-    "max": 0.104567,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 38522880,
-   "runs": [
-    {
-     "size": 6803490,
-     "archive_sha256": "dca9387e4d83a07d3dec140e0f4a8cbfe28ab9f9b3e997d42c338ac7c43d65fb",
-     "compress_s": 14.267161804000011,
-     "compress_cpu_s": 14.271736999999998,
-     "compress_peak": 751165440,
-     "extract_s": 0.08864070399997104,
-     "extract_cpu_s": 0.104567,
-     "extract_peak": 38522880,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.12
+   }
   },
   {
    "corpus": "sources",
@@ -6099,109 +1816,29 @@
    "setting": "tar | bsc -b64p",
    "compatibility": "libbsc",
    "size": 7304864,
-   "sizes_vary": false,
-   "archive_sha256": "99b36cb43ae5ffb2a66421110c1364120cc80588582a8425950ba93eb6bb1df0",
-   "hashes_vary": false,
    "ratio": 0.21947394136328274,
    "bit_exact": true,
    "compress_s": {
-    "mean": 1.2579118790000052,
-    "median": 1.2579118790000052,
-    "min": 1.2579118790000052,
-    "max": 1.2579118790000052,
-    "sd": 0.0
+    "median": 1.35
    },
-   "compress_cpu_s": {
-    "mean": 1.257589,
-    "median": 1.257589,
-    "min": 1.257589,
-    "max": 1.257589,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 178339840,
    "extract_s": {
-    "mean": 0.8949200799999915,
-    "median": 0.8949200799999915,
-    "min": 0.8949200799999915,
-    "max": 0.8949200799999915,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.894421,
-    "median": 0.894421,
-    "min": 0.894421,
-    "max": 0.894421,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 179466240,
-   "runs": [
-    {
-     "size": 7304864,
-     "archive_sha256": "99b36cb43ae5ffb2a66421110c1364120cc80588582a8425950ba93eb6bb1df0",
-     "compress_s": 1.2579118790000052,
-     "compress_cpu_s": 1.257589,
-     "compress_peak": 178339840,
-     "extract_s": 0.8949200799999915,
-     "extract_cpu_s": 0.894421,
-     "extract_peak": 179466240,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.95
+   }
   },
   {
    "corpus": "sources",
    "tool": "packer",
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
-   "size": 7461175,
-   "sizes_vary": false,
-   "archive_sha256": "da6be53a3c7a7fd94772142c7f166f076d023cbd9016867e8dda60d8e3699c58",
-   "hashes_vary": false,
-   "ratio": 0.22417029043267486,
+   "size": 7461157,
+   "ratio": 0.22416974962439362,
    "bit_exact": true,
    "compress_s": {
-    "mean": 2.1291110989999993,
-    "median": 2.1291110989999993,
-    "min": 2.1291110989999993,
-    "max": 2.1291110989999993,
-    "sd": 0.0
+    "median": 1.92
    },
-   "compress_cpu_s": {
-    "mean": 2.46463,
-    "median": 2.46463,
-    "min": 2.46463,
-    "max": 2.46463,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 175472640,
    "extract_s": {
-    "mean": 0.17891498599999522,
-    "median": 0.17891498599999522,
-    "min": 0.17891498599999522,
-    "max": 0.17891498599999522,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.441957,
-    "median": 0.441957,
-    "min": 0.441957,
-    "max": 0.441957,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 93605888,
-   "runs": [
-    {
-     "size": 7461175,
-     "archive_sha256": "da6be53a3c7a7fd94772142c7f166f076d023cbd9016867e8dda60d8e3699c58",
-     "compress_s": 2.1291110989999993,
-     "compress_cpu_s": 2.46463,
-     "compress_peak": 175472640,
-     "extract_s": 0.17891498599999522,
-     "extract_cpu_s": 0.441957,
-     "extract_peak": 93605888,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.21
+   }
   },
   {
    "corpus": "sources",
@@ -6209,164 +1846,44 @@
    "setting": "tar | bzip2 -9",
    "compatibility": "bzip2, 7-Zip, libarchive",
    "size": 8115113,
-   "sizes_vary": false,
-   "archive_sha256": "beb21371bc2f124601fb73d1624eefd9efe0d3ce20d5a645f8fa0ffb38bb22cf",
-   "hashes_vary": false,
    "ratio": 0.24381779520035055,
    "bit_exact": true,
    "compress_s": {
-    "mean": 2.293511654999975,
-    "median": 2.293511654999975,
-    "min": 2.293511654999975,
-    "max": 2.293511654999975,
-    "sd": 0.0
+    "median": 2.04
    },
-   "compress_cpu_s": {
-    "mean": 2.325884,
-    "median": 2.325884,
-    "min": 2.325884,
-    "max": 2.325884,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 52101120,
    "extract_s": {
-    "mean": 0.8651510289999749,
-    "median": 0.8651510289999749,
-    "min": 0.8651510289999749,
-    "max": 0.8651510289999749,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.924642,
-    "median": 0.924642,
-    "min": 0.924642,
-    "max": 0.924642,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 52101120,
-   "runs": [
-    {
-     "size": 8115113,
-     "archive_sha256": "beb21371bc2f124601fb73d1624eefd9efe0d3ce20d5a645f8fa0ffb38bb22cf",
-     "compress_s": 2.293511654999975,
-     "compress_cpu_s": 2.325884,
-     "compress_peak": 52101120,
-     "extract_s": 0.8651510289999749,
-     "extract_cpu_s": 0.924642,
-     "extract_peak": 52101120,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.73
+   }
   },
   {
    "corpus": "sources",
    "tool": "packer",
    "setting": "Fast Extraction",
    "compatibility": "Packer 1.x reader",
-   "size": 10485594,
-   "sizes_vary": false,
-   "archive_sha256": "52a899a25edefb6bc69ccc0cc76fce4b662e1e63acb9e93d7a125ff8b279755b",
-   "hashes_vary": false,
-   "ratio": 0.31503867049615014,
+   "size": 10485578,
+   "ratio": 0.31503818977767795,
    "bit_exact": true,
    "compress_s": {
-    "mean": 1.49142608599999,
-    "median": 1.49142608599999,
-    "min": 1.49142608599999,
-    "max": 1.49142608599999,
-    "sd": 0.0
+    "median": 1.47
    },
-   "compress_cpu_s": {
-    "mean": 4.53453,
-    "median": 4.53453,
-    "min": 4.53453,
-    "max": 4.53453,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 352477184,
    "extract_s": {
-    "mean": 0.060940431999995326,
-    "median": 0.060940431999995326,
-    "min": 0.060940431999995326,
-    "max": 0.060940431999995326,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.196168,
-    "median": 0.196168,
-    "min": 0.196168,
-    "max": 0.196168,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 50708480,
-   "runs": [
-    {
-     "size": 10485594,
-     "archive_sha256": "52a899a25edefb6bc69ccc0cc76fce4b662e1e63acb9e93d7a125ff8b279755b",
-     "compress_s": 1.49142608599999,
-     "compress_cpu_s": 4.53453,
-     "compress_peak": 352477184,
-     "extract_s": 0.060940431999995326,
-     "extract_cpu_s": 0.196168,
-     "extract_peak": 50708480,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.08
+   }
   },
   {
    "corpus": "sources",
    "tool": "packer",
    "setting": "Quick",
    "compatibility": "Packer 1.x reader",
-   "size": 14229385,
-   "sizes_vary": false,
-   "archive_sha256": "40bfb36bea5bbd24c34be2f0e9a37d3f6387b082248763b3c0dfdf60551b5190",
-   "hashes_vary": false,
-   "ratio": 0.4275205136092301,
+   "size": 14229359,
+   "ratio": 0.4275197324417127,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.31392907300001127,
-    "median": 0.31392907300001127,
-    "min": 0.31392907300001127,
-    "max": 0.31392907300001127,
-    "sd": 0.0
+    "median": 0.34
    },
-   "compress_cpu_s": {
-    "mean": 0.31023999999999996,
-    "median": 0.31023999999999996,
-    "min": 0.31023999999999996,
-    "max": 0.31023999999999996,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 88186880,
    "extract_s": {
-    "mean": 0.08922204000000988,
-    "median": 0.08922204000000988,
-    "min": 0.08922204000000988,
-    "max": 0.08922204000000988,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.198486,
-    "median": 0.198486,
-    "min": 0.198486,
-    "max": 0.198486,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 54784000,
-   "runs": [
-    {
-     "size": 14229385,
-     "archive_sha256": "40bfb36bea5bbd24c34be2f0e9a37d3f6387b082248763b3c0dfdf60551b5190",
-     "compress_s": 0.31392907300001127,
-     "compress_cpu_s": 0.31023999999999996,
-     "compress_peak": 88186880,
-     "extract_s": 0.08922204000000988,
-     "extract_cpu_s": 0.198486,
-     "extract_peak": 54784000,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.09
+   }
   },
   {
    "corpus": "wav-cc0",
@@ -6374,54 +1891,14 @@
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
    "size": 16738004,
-   "sizes_vary": false,
-   "archive_sha256": "025f41da00ea9051c12ab4da8a8e74dcb55a3e5a8c8fd7eb61036e4a60f929ea",
-   "hashes_vary": false,
    "ratio": 0.5152993821580972,
    "bit_exact": true,
    "compress_s": {
-    "mean": 1.9856185040000582,
-    "median": 1.9856185040000582,
-    "min": 1.9856185040000582,
-    "max": 1.9856185040000582,
-    "sd": 0.0
+    "median": 1.69
    },
-   "compress_cpu_s": {
-    "mean": 1.916553,
-    "median": 1.916553,
-    "min": 1.916553,
-    "max": 1.916553,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 86585344,
    "extract_s": {
-    "mean": 0.19488219600020784,
-    "median": 0.19488219600020784,
-    "min": 0.19488219600020784,
-    "max": 0.19488219600020784,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.228415,
-    "median": 0.228415,
-    "min": 0.228415,
-    "max": 0.228415,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 58241024,
-   "runs": [
-    {
-     "size": 16738004,
-     "archive_sha256": "025f41da00ea9051c12ab4da8a8e74dcb55a3e5a8c8fd7eb61036e4a60f929ea",
-     "compress_s": 1.9856185040000582,
-     "compress_cpu_s": 1.916553,
-     "compress_peak": 86585344,
-     "extract_s": 0.19488219600020784,
-     "extract_cpu_s": 0.228415,
-     "extract_peak": 58241024,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.16
+   }
   },
   {
    "corpus": "wav-cc0",
@@ -6429,54 +1906,14 @@
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
    "size": 16738034,
-   "sizes_vary": false,
-   "archive_sha256": "761f74c363385199b493c09c3e626c2db9eca69938e8364e798b2d45c4319ef4",
-   "hashes_vary": false,
    "ratio": 0.5153003057438166,
    "bit_exact": true,
    "compress_s": {
-    "mean": 1.9960657180001817,
-    "median": 1.9960657180001817,
-    "min": 1.9960657180001817,
-    "max": 1.9960657180001817,
-    "sd": 0.0
+    "median": 1.68
    },
-   "compress_cpu_s": {
-    "mean": 1.941753,
-    "median": 1.941753,
-    "min": 1.941753,
-    "max": 1.941753,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 90066944,
    "extract_s": {
-    "mean": 0.20210660099996858,
-    "median": 0.20210660099996858,
-    "min": 0.20210660099996858,
-    "max": 0.20210660099996858,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.230979,
-    "median": 0.230979,
-    "min": 0.230979,
-    "max": 0.230979,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 55889920,
-   "runs": [
-    {
-     "size": 16738034,
-     "archive_sha256": "761f74c363385199b493c09c3e626c2db9eca69938e8364e798b2d45c4319ef4",
-     "compress_s": 1.9960657180001817,
-     "compress_cpu_s": 1.941753,
-     "compress_peak": 90066944,
-     "extract_s": 0.20210660099996858,
-     "extract_cpu_s": 0.230979,
-     "extract_peak": 55889920,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.16
+   }
   },
   {
    "corpus": "wav-cc0",
@@ -6484,54 +1921,14 @@
    "setting": "tar | zpaq -m5",
    "compatibility": "zpaq",
    "size": 18688276,
-   "sizes_vary": false,
-   "archive_sha256": "4b9729823d3b33e1ca795b1a239af026113803d9aea784acdb10a523635fb5e0",
-   "hashes_vary": false,
    "ratio": 0.5753408277593909,
    "bit_exact": true,
    "compress_s": {
-    "mean": 99.74548262899998,
-    "median": 99.74548262899998,
-    "min": 99.74548262899998,
-    "max": 99.74548262899998,
-    "sd": 0.0
+    "median": 96.21
    },
-   "compress_cpu_s": {
-    "mean": 99.737424,
-    "median": 99.737424,
-    "min": 99.737424,
-    "max": 99.737424,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 549740544,
    "extract_s": {
-    "mean": 101.921007852,
-    "median": 101.921007852,
-    "min": 101.921007852,
-    "max": 101.921007852,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 101.91456,
-    "median": 101.91456,
-    "min": 101.91456,
-    "max": 101.91456,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 531685376,
-   "runs": [
-    {
-     "size": 18688276,
-     "archive_sha256": "4b9729823d3b33e1ca795b1a239af026113803d9aea784acdb10a523635fb5e0",
-     "compress_s": 99.74548262899998,
-     "compress_cpu_s": 99.737424,
-     "compress_peak": 549740544,
-     "extract_s": 101.921007852,
-     "extract_cpu_s": 101.91456,
-     "extract_peak": 531685376,
-     "bit_exact": true
-    }
-   ]
+    "median": 95.07
+   }
   },
   {
    "corpus": "wav-cc0",
@@ -6539,54 +1936,14 @@
    "setting": "tar | kanzi -l 9",
    "compatibility": "kanzi",
    "size": 21247072,
-   "sizes_vary": false,
-   "archive_sha256": "76dc1ea39dfa694f4f574ff44c53cc39c4c26e2fe69a8b24ddd401c8f8daff54",
-   "hashes_vary": false,
    "ratio": 0.6541164092366453,
    "bit_exact": true,
    "compress_s": {
-    "mean": 20.25454685900013,
-    "median": 20.25454685900013,
-    "min": 20.25454685900013,
-    "max": 20.25454685900013,
-    "sd": 0.0
+    "median": 22.49
    },
-   "compress_cpu_s": {
-    "mean": 20.253363,
-    "median": 20.253363,
-    "min": 20.253363,
-    "max": 20.253363,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 961736704,
    "extract_s": {
-    "mean": 21.597492503000012,
-    "median": 21.597492503000012,
-    "min": 21.597492503000012,
-    "max": 21.597492503000012,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 21.596557999999998,
-    "median": 21.596557999999998,
-    "min": 21.596557999999998,
-    "max": 21.596557999999998,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 946720768,
-   "runs": [
-    {
-     "size": 21247072,
-     "archive_sha256": "76dc1ea39dfa694f4f574ff44c53cc39c4c26e2fe69a8b24ddd401c8f8daff54",
-     "compress_s": 20.25454685900013,
-     "compress_cpu_s": 20.253363,
-     "compress_peak": 961736704,
-     "extract_s": 21.597492503000012,
-     "extract_cpu_s": 21.596557999999998,
-     "extract_peak": 946720768,
-     "bit_exact": true
-    }
-   ]
+    "median": 27.1
+   }
   },
   {
    "corpus": "wav-cc0",
@@ -6594,54 +1951,14 @@
    "setting": "tar | brotli -q 11 -w 24",
    "compatibility": "brotli",
    "size": 21636550,
-   "sizes_vary": false,
-   "archive_sha256": "4aa52e982e67288f435a2773855281be2ce513b2cfdaebc993afd7c694a0e600",
-   "hashes_vary": false,
    "ratio": 0.6661069531966164,
    "bit_exact": true,
    "compress_s": {
-    "mean": 136.87423296099996,
-    "median": 136.87423296099996,
-    "min": 136.87423296099996,
-    "max": 136.87423296099996,
-    "sd": 0.0
+    "median": 121.47
    },
-   "compress_cpu_s": {
-    "mean": 136.877109,
-    "median": 136.877109,
-    "min": 136.877109,
-    "max": 136.877109,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 245932032,
    "extract_s": {
-    "mean": 0.32597536900016166,
-    "median": 0.32597536900016166,
-    "min": 0.32597536900016166,
-    "max": 0.32597536900016166,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.336138,
-    "median": 0.336138,
-    "min": 0.336138,
-    "max": 0.336138,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 49504256,
-   "runs": [
-    {
-     "size": 21636550,
-     "archive_sha256": "4aa52e982e67288f435a2773855281be2ce513b2cfdaebc993afd7c694a0e600",
-     "compress_s": 136.87423296099996,
-     "compress_cpu_s": 136.877109,
-     "compress_peak": 245932032,
-     "extract_s": 0.32597536900016166,
-     "extract_cpu_s": 0.336138,
-     "extract_peak": 49504256,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.26
+   }
   },
   {
    "corpus": "wav-cc0",
@@ -6649,54 +1966,14 @@
    "setting": "7z LZMA2 -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 21987046,
-   "sizes_vary": false,
-   "archive_sha256": "86d9f5f9029702d932144f022b02ef933ebfe33b7e1cda6d596bce5a31dc9a09",
-   "hashes_vary": false,
    "ratio": 0.6768973898728703,
    "bit_exact": true,
    "compress_s": {
-    "mean": 2.9090349929999775,
-    "median": 2.9090349929999775,
-    "min": 2.9090349929999775,
-    "max": 2.9090349929999775,
-    "sd": 0.0
+    "median": 2.54
    },
-   "compress_cpu_s": {
-    "mean": 4.745655,
-    "median": 4.745655,
-    "min": 4.745655,
-    "max": 4.745655,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 296714240,
    "extract_s": {
-    "mean": 0.8700045380001029,
-    "median": 0.8700045380001029,
-    "min": 0.8700045380001029,
-    "max": 0.8700045380001029,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.86977,
-    "median": 0.86977,
-    "min": 0.86977,
-    "max": 0.86977,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 46583808,
-   "runs": [
-    {
-     "size": 21987046,
-     "archive_sha256": "86d9f5f9029702d932144f022b02ef933ebfe33b7e1cda6d596bce5a31dc9a09",
-     "compress_s": 2.9090349929999775,
-     "compress_cpu_s": 4.745655,
-     "compress_peak": 296714240,
-     "extract_s": 0.8700045380001029,
-     "extract_cpu_s": 0.86977,
-     "extract_peak": 46583808,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.65
+   }
   },
   {
    "corpus": "wav-cc0",
@@ -6705,54 +1982,14 @@
    "compatibility": "precomp + 7-Zip",
    "note": "no streams precompressed",
    "size": 22799842,
-   "sizes_vary": false,
-   "archive_sha256": "77e4537777c3c7926e1c8a46a65dd7a3185aa2b5b1d4250b3b6779a08f1f7323",
-   "hashes_vary": false,
    "ratio": 0.7019202824842338,
    "bit_exact": true,
    "compress_s": {
-    "mean": 3.17090802000007,
-    "median": 3.17090802000007,
-    "min": 3.17090802000007,
-    "max": 3.17090802000007,
-    "sd": 0.0
+    "median": 2.7
    },
-   "compress_cpu_s": {
-    "mean": 5.025791,
-    "median": 5.025791,
-    "min": 5.025791,
-    "max": 5.025791,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 372301824,
    "extract_s": {
-    "mean": 0.9060727070000212,
-    "median": 0.9060727070000212,
-    "min": 0.9060727070000212,
-    "max": 0.9060727070000212,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.905478,
-    "median": 0.905478,
-    "min": 0.905478,
-    "max": 0.905478,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 61394944,
-   "runs": [
-    {
-     "size": 22799842,
-     "archive_sha256": "77e4537777c3c7926e1c8a46a65dd7a3185aa2b5b1d4250b3b6779a08f1f7323",
-     "compress_s": 3.17090802000007,
-     "compress_cpu_s": 5.025791,
-     "compress_peak": 372301824,
-     "extract_s": 0.9060727070000212,
-     "extract_cpu_s": 0.905478,
-     "extract_peak": 61394944,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.68
+   }
   },
   {
    "corpus": "wav-cc0",
@@ -6760,54 +1997,14 @@
    "setting": "tar | xz -9 -T4",
    "compatibility": "xz-utils, 7-Zip, libarchive",
    "size": 22919992,
-   "sizes_vary": false,
-   "archive_sha256": "9270f182d58db8c772ea40353e4d613b12e6dd98da2f80e5b9e7e2732e2722d2",
-   "hashes_vary": false,
    "ratio": 0.7056192432902113,
    "bit_exact": true,
    "compress_s": {
-    "mean": 11.388479251000035,
-    "median": 11.388479251000035,
-    "min": 11.388479251000035,
-    "max": 11.388479251000035,
-    "sd": 0.0
+    "median": 11.13
    },
-   "compress_cpu_s": {
-    "mean": 11.435513,
-    "median": 11.435513,
-    "min": 11.435513,
-    "max": 11.435513,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 442630144,
    "extract_s": {
-    "mean": 0.9730596449999211,
-    "median": 0.9730596449999211,
-    "min": 0.9730596449999211,
-    "max": 0.9730596449999211,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 1.0477269999999999,
-    "median": 1.0477269999999999,
-    "min": 1.0477269999999999,
-    "max": 1.0477269999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 114941952,
-   "runs": [
-    {
-     "size": 22919992,
-     "archive_sha256": "9270f182d58db8c772ea40353e4d613b12e6dd98da2f80e5b9e7e2732e2722d2",
-     "compress_s": 11.388479251000035,
-     "compress_cpu_s": 11.435513,
-     "compress_peak": 442630144,
-     "extract_s": 0.9730596449999211,
-     "extract_cpu_s": 1.0477269999999999,
-     "extract_peak": 114941952,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.7
+   }
   },
   {
    "corpus": "wav-cc0",
@@ -6815,54 +2012,14 @@
    "setting": "tar | bzip2 -9",
    "compatibility": "bzip2, 7-Zip, libarchive",
    "size": 23750279,
-   "sizes_vary": false,
-   "archive_sha256": "3401860e3e6daf1dc0f62e7027790f982c6d8e27af3ab8adb5571bfeb6d6cf8d",
-   "hashes_vary": false,
    "ratio": 0.7311806171621438,
    "bit_exact": true,
    "compress_s": {
-    "mean": 2.7347862629999327,
-    "median": 2.7347862629999327,
-    "min": 2.7347862629999327,
-    "max": 2.7347862629999327,
-    "sd": 0.0
+    "median": 2.15
    },
-   "compress_cpu_s": {
-    "mean": 2.754437,
-    "median": 2.754437,
-    "min": 2.754437,
-    "max": 2.754437,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 49504256,
    "extract_s": {
-    "mean": 1.5787271839999448,
-    "median": 1.5787271839999448,
-    "min": 1.5787271839999448,
-    "max": 1.5787271839999448,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 1.6162389999999998,
-    "median": 1.6162389999999998,
-    "min": 1.6162389999999998,
-    "max": 1.6162389999999998,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 49504256,
-   "runs": [
-    {
-     "size": 23750279,
-     "archive_sha256": "3401860e3e6daf1dc0f62e7027790f982c6d8e27af3ab8adb5571bfeb6d6cf8d",
-     "compress_s": 2.7347862629999327,
-     "compress_cpu_s": 2.754437,
-     "compress_peak": 49504256,
-     "extract_s": 1.5787271839999448,
-     "extract_cpu_s": 1.6162389999999998,
-     "extract_peak": 49504256,
-     "bit_exact": true
-    }
-   ]
+    "median": 1.23
+   }
   },
   {
    "corpus": "wav-cc0",
@@ -6870,54 +2027,14 @@
    "setting": "7z PPMd -mx=9",
    "compatibility": "7-Zip, p7zip, libarchive",
    "size": 23759734,
-   "sizes_vary": false,
-   "archive_sha256": "3803d198dda6b1a6f9dc6165849c29a5b2033ad8cc9049705b50efaa017f57ee",
-   "hashes_vary": false,
    "ratio": 0.7314717005946907,
    "bit_exact": true,
    "compress_s": {
-    "mean": 10.494637743000112,
-    "median": 10.494637743000112,
-    "min": 10.494637743000112,
-    "max": 10.494637743000112,
-    "sd": 0.0
+    "median": 11.42
    },
-   "compress_cpu_s": {
-    "mean": 10.498158,
-    "median": 10.498158,
-    "min": 10.498158,
-    "max": 10.498158,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 276275200,
    "extract_s": {
-    "mean": 12.040212020999888,
-    "median": 12.040212020999888,
-    "min": 12.040212020999888,
-    "max": 12.040212020999888,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 12.047573,
-    "median": 12.047573,
-    "min": 12.047573,
-    "max": 12.047573,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 275509248,
-   "runs": [
-    {
-     "size": 23759734,
-     "archive_sha256": "3803d198dda6b1a6f9dc6165849c29a5b2033ad8cc9049705b50efaa017f57ee",
-     "compress_s": 10.494637743000112,
-     "compress_cpu_s": 10.498158,
-     "compress_peak": 276275200,
-     "extract_s": 12.040212020999888,
-     "extract_cpu_s": 12.047573,
-     "extract_peak": 275509248,
-     "bit_exact": true
-    }
-   ]
+    "median": 12.53
+   }
   },
   {
    "corpus": "wav-cc0",
@@ -6925,54 +2042,14 @@
    "setting": "tar | bsc -b64p",
    "compatibility": "libbsc",
    "size": 24646170,
-   "sizes_vary": false,
-   "archive_sha256": "c322b5d4210bf0ab6e5fa1beb80f3336d8e6a6f21568a6049ceb7074b2c79611",
-   "hashes_vary": false,
    "ratio": 0.7587616882851402,
    "bit_exact": true,
    "compress_s": {
-    "mean": 2.1425352820001535,
-    "median": 2.1425352820001535,
-    "min": 2.1425352820001535,
-    "max": 2.1425352820001535,
-    "sd": 0.0
+    "median": 2.04
    },
-   "compress_cpu_s": {
-    "mean": 2.141874,
-    "median": 2.141874,
-    "min": 2.141874,
-    "max": 2.141874,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 164487168,
    "extract_s": {
-    "mean": 2.3510199730001204,
-    "median": 2.3510199730001204,
-    "min": 2.3510199730001204,
-    "max": 2.3510199730001204,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 2.3505149999999997,
-    "median": 2.3505149999999997,
-    "min": 2.3505149999999997,
-    "max": 2.3505149999999997,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 166359040,
-   "runs": [
-    {
-     "size": 24646170,
-     "archive_sha256": "c322b5d4210bf0ab6e5fa1beb80f3336d8e6a6f21568a6049ceb7074b2c79611",
-     "compress_s": 2.1425352820001535,
-     "compress_cpu_s": 2.141874,
-     "compress_peak": 164487168,
-     "extract_s": 2.3510199730001204,
-     "extract_cpu_s": 2.3505149999999997,
-     "extract_peak": 166359040,
-     "bit_exact": true
-    }
-   ]
+    "median": 2.18
+   }
   },
   {
    "corpus": "wav-cc0",
@@ -6980,54 +2057,14 @@
    "setting": "tar | zstd --ultra -22 --long=31",
    "compatibility": "zstd 1.x (--long=31 to decode)",
    "size": 24905778,
-   "sizes_vary": false,
-   "archive_sha256": "87d2e004ab73192a358ba816aad423cdd9e8518110c794d5098fc8ae98a70532",
-   "hashes_vary": false,
    "ratio": 0.7667540296660659,
    "bit_exact": true,
    "compress_s": {
-    "mean": 7.01366337599984,
-    "median": 7.01366337599984,
-    "min": 7.01366337599984,
-    "max": 7.01366337599984,
-    "sd": 0.0
+    "median": 7.2
    },
-   "compress_cpu_s": {
-    "mean": 7.0263599999999995,
-    "median": 7.0263599999999995,
-    "min": 7.0263599999999995,
-    "max": 7.0263599999999995,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 480108544,
    "extract_s": {
-    "mean": 0.09076650199995129,
-    "median": 0.09076650199995129,
-    "min": 0.09076650199995129,
-    "max": 0.09076650199995129,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.10947799999999999,
-    "median": 0.10947799999999999,
-    "min": 0.10947799999999999,
-    "max": 0.10947799999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 35770368,
-   "runs": [
-    {
-     "size": 24905778,
-     "archive_sha256": "87d2e004ab73192a358ba816aad423cdd9e8518110c794d5098fc8ae98a70532",
-     "compress_s": 7.01366337599984,
-     "compress_cpu_s": 7.0263599999999995,
-     "compress_peak": 480108544,
-     "extract_s": 0.09076650199995129,
-     "extract_cpu_s": 0.10947799999999999,
-     "extract_peak": 35770368,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.09
+   }
   },
   {
    "corpus": "wav-cc0",
@@ -7035,109 +2072,29 @@
    "setting": "Fast Extraction",
    "compatibility": "Packer 1.x reader",
    "size": 26645487,
-   "sizes_vary": false,
-   "archive_sha256": "abcbf4f0ae38fc61dfdc6d4bcb8c13ad2bf3a35d7c675f814efb37716f4f260d",
-   "hashes_vary": false,
    "ratio": 0.8203130426066101,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.6221671760001755,
-    "median": 0.6221671760001755,
-    "min": 0.6221671760001755,
-    "max": 0.6221671760001755,
-    "sd": 0.0
+    "median": 0.56
    },
-   "compress_cpu_s": {
-    "mean": 1.630561,
-    "median": 1.630561,
-    "min": 1.630561,
-    "max": 1.630561,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 162729984,
    "extract_s": {
-    "mean": 0.05290102799995111,
-    "median": 0.05290102799995111,
-    "min": 0.05290102799995111,
-    "max": 0.05290102799995111,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.09506799999999999,
-    "median": 0.09506799999999999,
-    "min": 0.09506799999999999,
-    "max": 0.09506799999999999,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 54308864,
-   "runs": [
-    {
-     "size": 26645487,
-     "archive_sha256": "abcbf4f0ae38fc61dfdc6d4bcb8c13ad2bf3a35d7c675f814efb37716f4f260d",
-     "compress_s": 0.6221671760001755,
-     "compress_cpu_s": 1.630561,
-     "compress_peak": 162729984,
-     "extract_s": 0.05290102799995111,
-     "extract_cpu_s": 0.09506799999999999,
-     "extract_peak": 54308864,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.05
+   }
   },
   {
    "corpus": "wav-cc0",
    "tool": "packer",
    "setting": "Quick",
    "compatibility": "Packer 1.x reader",
-   "size": 28333660,
-   "sizes_vary": false,
-   "archive_sha256": "e5c6db03f753917fce18a2739b6a3f07718ac5cc78d54dd2fe9e81815d8c4e81",
-   "hashes_vary": false,
-   "ratio": 0.8722854584260819,
+   "size": 28333658,
+   "ratio": 0.8722853968537005,
    "bit_exact": true,
    "compress_s": {
-    "mean": 0.25630920799994783,
-    "median": 0.25630920799994783,
-    "min": 0.25630920799994783,
-    "max": 0.25630920799994783,
-    "sd": 0.0
+    "median": 0.24
    },
-   "compress_cpu_s": {
-    "mean": 0.151444,
-    "median": 0.151444,
-    "min": 0.151444,
-    "max": 0.151444,
-    "sd": 0.0
-   },
-   "compress_peak_bytes": 101081088,
    "extract_s": {
-    "mean": 0.05972064700017654,
-    "median": 0.05972064700017654,
-    "min": 0.05972064700017654,
-    "max": 0.05972064700017654,
-    "sd": 0.0
-   },
-   "extract_cpu_s": {
-    "mean": 0.077377,
-    "median": 0.077377,
-    "min": 0.077377,
-    "max": 0.077377,
-    "sd": 0.0
-   },
-   "extract_peak_bytes": 66134016,
-   "runs": [
-    {
-     "size": 28333660,
-     "archive_sha256": "e5c6db03f753917fce18a2739b6a3f07718ac5cc78d54dd2fe9e81815d8c4e81",
-     "compress_s": 0.25630920799994783,
-     "compress_cpu_s": 0.151444,
-     "compress_peak": 101081088,
-     "extract_s": 0.05972064700017654,
-     "extract_cpu_s": 0.077377,
-     "extract_peak": 66134016,
-     "bit_exact": true
-    }
-   ]
+    "median": 0.05
+   }
   }
  ]
 }

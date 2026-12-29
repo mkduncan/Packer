@@ -142,7 +142,7 @@ jobs:
           $checks = @(
             @("scripts/check-docs-counts.py", "--source", ".", "--check"),
             @("scripts/check-docs-counts.py", "--self-test"),
-            @("scripts/check-release-gate.py", "--self-test"),
+            @("scripts/check-release-gate.py", "--self-test", "--check-readme", "README.md"),
             @("scripts/check-ci-jobs.py", "--self-test"),
             @("scripts/check-ci-tree-reuse.py", "--self-test"),
             @("scripts/thirdparty-cache.py", "--self-test"),
