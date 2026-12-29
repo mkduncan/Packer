@@ -1,0 +1,5 @@
+# Packer reference archives, set format-1.1c; written by a build before Packer 0.7.0 (Clang 22.1.3 release, C++23, permissive distribution, Windows-AMD64)
+# archive<TAB>name<TAB>sha256<TAB>files and links; file<TAB>archive<TAB>path<TAB>size<TAB>sha256;
+# link<TAB>archive<TAB>path<TAB>target
+archive	derived-wav-takx.pkra	16853c058b96d1e7a17e23e531bdea0f1da0b0e1eba4c4ba109a4844eda8a5cd	1
+file	derived-wav-takx.pkra	data	5174	7e6d41f2ed5dada43f2f293ac0fc6192c7abd41412583db73781a5d373b6f366
