@@ -1,7 +1,7 @@
 {
- "note": "Written from the job logs of bench.yml run 52484861108 (times in hundredths of a second). The tables made from it have the SHA-256 that the run printed for bench-readme.md and bench-sizes.md.",
+ "note": "Written from the job logs of bench.yml run 52532774523 (times in hundredths of a second). The tables made from it have the SHA-256 that the run printed for bench-readme.md and bench-sizes.md.",
  "environment": {
-  "commit": "0bf2b80cc520757cb369a5543573704c4fbaa1fa",
+  "commit": "cc51dc8265c1c132e1413693c6d983c49f35477c",
   "os": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
   "versions": {
    "packer": "Packer 0.7.0 (GNU 14.2.0 release, C++23, permissive distribution, Linux-x86_64)",
@@ -34,12 +34,11 @@
    "LZMA SDK (Igor Pavlov) 25.01",
    "snappy (Google) 1.3.1",
    "snappy 1.3.1",
-   "TAK-X 2.17.0",
    "zlib 1.3.1, libdeflate 1.24, Zopfli 1.0.3",
    "Zopfli 1.0.3",
    "zstd (reference implementation) 1.6.0"
   ],
-  "date": "2026-12-29T09:50:22Z"
+  "date": "2026-12-29T14:23:51Z"
  },
  "repeat": 1,
  "corpora": {
@@ -208,10 +207,10 @@
    "ratio": 0.18338616393805543,
    "bit_exact": true,
    "compress_s": {
-    "median": 18.72
+    "median": 15.76
    },
    "extract_s": {
-    "median": 0.76
+    "median": 0.55
    }
   },
   {
@@ -223,10 +222,10 @@
    "ratio": 0.18356582076880099,
    "bit_exact": true,
    "compress_s": {
-    "median": 34.17
+    "median": 34.71
    },
    "extract_s": {
-    "median": 0.73
+    "median": 0.52
    }
   },
   {
@@ -238,10 +237,10 @@
    "ratio": 0.18454958097727234,
    "bit_exact": true,
    "compress_s": {
-    "median": 15.62
+    "median": 17.12
    },
    "extract_s": {
-    "median": 0.74
+    "median": 0.53
    }
   },
   {
@@ -253,10 +252,10 @@
    "ratio": 0.18754124289329832,
    "bit_exact": true,
    "compress_s": {
-    "median": 63.57
+    "median": 63.02
    },
    "extract_s": {
-    "median": 0.85
+    "median": 0.62
    }
   },
   {
@@ -268,10 +267,10 @@
    "ratio": 0.19506660746273619,
    "bit_exact": true,
    "compress_s": {
-    "median": 158.44
+    "median": 120.72
    },
    "extract_s": {
-    "median": 159.35
+    "median": 120.66
    }
   },
   {
@@ -283,10 +282,10 @@
    "ratio": 0.20015658868587952,
    "bit_exact": true,
    "compress_s": {
-    "median": 41.97
+    "median": 30.95
    },
    "extract_s": {
-    "median": 0.18
+    "median": 0.21
    }
   },
   {
@@ -298,10 +297,10 @@
    "ratio": 0.2223366999360184,
    "bit_exact": true,
    "compress_s": {
-    "median": 23.06
+    "median": 20.19
    },
    "extract_s": {
-    "median": 24.23
+    "median": 19.92
    }
   },
   {
@@ -313,10 +312,10 @@
    "ratio": 0.254425356115595,
    "bit_exact": true,
    "compress_s": {
-    "median": 206.25
+    "median": 134.66
    },
    "extract_s": {
-    "median": 0.4
+    "median": 0.27
    }
   },
   {
@@ -328,10 +327,10 @@
    "ratio": 0.28779511412485087,
    "bit_exact": true,
    "compress_s": {
-    "median": 4.17
+    "median": 2.99
    },
    "extract_s": {
-    "median": 2.98
+    "median": 2.0
    }
   },
   {
@@ -343,10 +342,10 @@
    "ratio": 0.31052259649341896,
    "bit_exact": true,
    "compress_s": {
-    "median": 13.0
+    "median": 12.4
    },
    "extract_s": {
-    "median": 14.06
+    "median": 13.46
    }
   },
   {
@@ -358,10 +357,10 @@
    "ratio": 0.33725879939618886,
    "bit_exact": true,
    "compress_s": {
-    "median": 1.2
+    "median": 1.09
    },
    "extract_s": {
-    "median": 0.16
+    "median": 0.12
    }
   },
   {
@@ -373,10 +372,10 @@
    "ratio": 0.36886744151440964,
    "bit_exact": true,
    "compress_s": {
-    "median": 5.87
+    "median": 3.86
    },
    "extract_s": {
-    "median": 2.98
+    "median": 1.85
    }
   },
   {
@@ -388,10 +387,10 @@
    "ratio": 0.4438984262674885,
    "bit_exact": true,
    "compress_s": {
-    "median": 1.57
+    "median": 1.17
    },
    "extract_s": {
-    "median": 0.09
+    "median": 0.07
    }
   },
   {
@@ -403,10 +402,10 @@
    "ratio": 0.5566161912782291,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.45
+    "median": 0.43
    },
    "extract_s": {
-    "median": 0.13
+    "median": 0.1
    }
   },
   {
@@ -419,10 +418,10 @@
    "ratio": 0.5186498814887729,
    "bit_exact": true,
    "compress_s": {
-    "median": 12.58
+    "median": 12.6
    },
    "extract_s": {
-    "median": 4.57
+    "median": 4.49
    }
   },
   {
@@ -430,14 +429,14 @@
    "tool": "packer",
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
-   "size": 11365597,
-   "ratio": 0.6219471060266436,
+   "size": 11365595,
+   "ratio": 0.621946996582836,
    "bit_exact": true,
    "compress_s": {
-    "median": 64.29
+    "median": 64.74
    },
    "extract_s": {
-    "median": 0.38
+    "median": 0.41
    }
   },
   {
@@ -445,14 +444,14 @@
    "tool": "packer",
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
-   "size": 12473350,
-   "ratio": 0.6825654591621924,
+   "size": 12473348,
+   "ratio": 0.6825653497183847,
    "bit_exact": true,
    "compress_s": {
-    "median": 2.58
+    "median": 2.49
    },
    "extract_s": {
-    "median": 0.33
+    "median": 0.34
    }
   },
   {
@@ -464,10 +463,10 @@
    "ratio": 0.7428641269355548,
    "bit_exact": true,
    "compress_s": {
-    "median": 55.21
+    "median": 58.09
    },
    "extract_s": {
-    "median": 55.36
+    "median": 60.72
    }
   },
   {
@@ -479,10 +478,10 @@
    "ratio": 0.7491360779432532,
    "bit_exact": true,
    "compress_s": {
-    "median": 39.12
+    "median": 40.87
    },
    "extract_s": {
-    "median": 0.13
+    "median": 0.14
    }
   },
   {
@@ -494,10 +493,10 @@
    "ratio": 0.7502987542339705,
    "bit_exact": true,
    "compress_s": {
-    "median": 11.24
+    "median": 15.62
    },
    "extract_s": {
-    "median": 13.12
+    "median": 18.63
    }
   },
   {
@@ -509,10 +508,10 @@
    "ratio": 0.7518630345769105,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.88
+    "median": 1.0
    },
    "extract_s": {
-    "median": 0.29
+    "median": 0.26
    }
   },
   {
@@ -524,10 +523,10 @@
    "ratio": 0.7520617298097243,
    "bit_exact": true,
    "compress_s": {
-    "median": 4.8
+    "median": 4.88
    },
    "extract_s": {
-    "median": 0.3
+    "median": 0.27
    }
   },
   {
@@ -539,10 +538,10 @@
    "ratio": 0.7541523254237199,
    "bit_exact": true,
    "compress_s": {
-    "median": 3.7
+    "median": 3.93
    },
    "extract_s": {
-    "median": 0.03
+    "median": 0.04
    }
   },
   {
@@ -554,10 +553,10 @@
    "ratio": 0.7733831346435727,
    "bit_exact": true,
    "compress_s": {
-    "median": 5.09
+    "median": 6.61
    },
    "extract_s": {
-    "median": 5.69
+    "median": 6.58
    }
   },
   {
@@ -569,10 +568,10 @@
    "ratio": 0.7878807180695776,
    "bit_exact": true,
    "compress_s": {
-    "median": 1.14
+    "median": 1.4
    },
    "extract_s": {
-    "median": 1.02
+    "median": 1.21
    }
   },
   {
@@ -584,10 +583,10 @@
    "ratio": 0.7907891325363416,
    "bit_exact": true,
    "compress_s": {
-    "median": 1.5
+    "median": 1.51
    },
    "extract_s": {
-    "median": 0.76
+    "median": 0.71
    }
   },
   {
@@ -599,10 +598,10 @@
    "ratio": 0.8318938189311302,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.08
+    "median": 0.16
    },
    "extract_s": {
-    "median": 0.03
+    "median": 0.04
    }
   },
   {
@@ -614,10 +613,10 @@
    "ratio": 0.8905137828606401,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.14
+    "median": 0.22
    },
    "extract_s": {
-    "median": 0.02
+    "median": 0.03
    }
   },
   {
@@ -629,10 +628,10 @@
    "ratio": 0.19625098,
    "bit_exact": true,
    "compress_s": {
-    "median": 162.06
+    "median": 124.17
    },
    "extract_s": {
-    "median": 164.51
+    "median": 124.12
    }
   },
   {
@@ -644,10 +643,10 @@
    "ratio": 0.20035695,
    "bit_exact": true,
    "compress_s": {
-    "median": 16.71
+    "median": 13.81
    },
    "extract_s": {
-    "median": 17.39
+    "median": 14.28
    }
   },
   {
@@ -659,10 +658,10 @@
    "ratio": 0.2163036,
    "bit_exact": true,
    "compress_s": {
-    "median": 25.93
+    "median": 17.59
    },
    "extract_s": {
-    "median": 3.16
+    "median": 2.37
    }
   },
   {
@@ -674,10 +673,10 @@
    "ratio": 0.21658024,
    "bit_exact": true,
    "compress_s": {
-    "median": 5.06
+    "median": 3.83
    },
    "extract_s": {
-    "median": 3.06
+    "median": 2.24
    }
   },
   {
@@ -689,10 +688,10 @@
    "ratio": 0.23172126,
    "bit_exact": true,
    "compress_s": {
-    "median": 20.73
+    "median": 13.51
    },
    "extract_s": {
-    "median": 22.68
+    "median": 15.8
    }
   },
   {
@@ -705,10 +704,10 @@
    "ratio": 0.24799155,
    "bit_exact": true,
    "compress_s": {
-    "median": 62.39
+    "median": 43.63
    },
    "extract_s": {
-    "median": 1.18
+    "median": 0.89
    }
   },
   {
@@ -720,10 +719,10 @@
    "ratio": 0.24799447,
    "bit_exact": true,
    "compress_s": {
-    "median": 62.3
+    "median": 47.28
    },
    "extract_s": {
-    "median": 1.1
+    "median": 0.76
    }
   },
   {
@@ -735,10 +734,10 @@
    "ratio": 0.24864852,
    "bit_exact": true,
    "compress_s": {
-    "median": 102.89
+    "median": 82.71
    },
    "extract_s": {
-    "median": 1.18
+    "median": 0.87
    }
   },
   {
@@ -750,10 +749,10 @@
    "ratio": 0.25273103,
    "bit_exact": true,
    "compress_s": {
-    "median": 100.49
+    "median": 80.17
    },
    "extract_s": {
-    "median": 0.25
+    "median": 0.19
    }
   },
   {
@@ -765,10 +764,10 @@
    "ratio": 0.25741953,
    "bit_exact": true,
    "compress_s": {
-    "median": 236.03
+    "median": 177.27
    },
    "extract_s": {
-    "median": 0.39
+    "median": 0.27
    }
   },
   {
@@ -780,10 +779,10 @@
    "ratio": 0.29009365,
    "bit_exact": true,
    "compress_s": {
-    "median": 7.57
+    "median": 5.84
    },
    "extract_s": {
-    "median": 3.93
+    "median": 3.25
    }
   },
   {
@@ -795,10 +794,10 @@
    "ratio": 0.30884547,
    "bit_exact": true,
    "compress_s": {
-    "median": 3.67
+    "median": 2.56
    },
    "extract_s": {
-    "median": 0.2
+    "median": 0.16
    }
   },
   {
@@ -810,10 +809,10 @@
    "ratio": 0.42275789,
    "bit_exact": true,
    "compress_s": {
-    "median": 4.09
+    "median": 2.9
    },
    "extract_s": {
-    "median": 0.17
+    "median": 0.14
    }
   },
   {
@@ -825,10 +824,10 @@
    "ratio": 0.57268865,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.82
+    "median": 0.24
    },
    "extract_s": {
-    "median": 0.14
+    "median": 0.11
    }
   },
   {
@@ -840,10 +839,10 @@
    "ratio": 0.12465506295784605,
    "bit_exact": true,
    "compress_s": {
-    "median": 76.69
+    "median": 54.71
    },
    "extract_s": {
-    "median": 78.0
+    "median": 54.4
    }
   },
   {
@@ -855,10 +854,10 @@
    "ratio": 0.1260281056522856,
    "bit_exact": true,
    "compress_s": {
-    "median": 13.01
+    "median": 10.15
    },
    "extract_s": {
-    "median": 12.85
+    "median": 10.25
    }
   },
   {
@@ -870,10 +869,10 @@
    "ratio": 0.1370741673723309,
    "bit_exact": true,
    "compress_s": {
-    "median": 8.57
+    "median": 7.65
    },
    "extract_s": {
-    "median": 2.47
+    "median": 2.25
    }
   },
   {
@@ -885,10 +884,10 @@
    "ratio": 0.14059507775280428,
    "bit_exact": true,
    "compress_s": {
-    "median": 1.47
+    "median": 1.14
    },
    "extract_s": {
-    "median": 0.76
+    "median": 0.54
    }
   },
   {
@@ -900,10 +899,10 @@
    "ratio": 0.1490971719766969,
    "bit_exact": true,
    "compress_s": {
-    "median": 4.05
+    "median": 3.88
    },
    "extract_s": {
-    "median": 4.33
+    "median": 4.03
    }
   },
   {
@@ -915,10 +914,10 @@
    "ratio": 0.16349483830479175,
    "bit_exact": true,
    "compress_s": {
-    "median": 2.65
+    "median": 2.31
    },
    "extract_s": {
-    "median": 0.94
+    "median": 0.92
    }
   },
   {
@@ -930,10 +929,10 @@
    "ratio": 0.17224440922894974,
    "bit_exact": true,
    "compress_s": {
-    "median": 59.92
+    "median": 54.35
    },
    "extract_s": {
-    "median": 0.12
+    "median": 0.1
    }
   },
   {
@@ -945,10 +944,10 @@
    "ratio": 0.17590026355195704,
    "bit_exact": true,
    "compress_s": {
-    "median": 20.44
+    "median": 23.53
    },
    "extract_s": {
-    "median": 0.32
+    "median": 0.31
    }
   },
   {
@@ -960,10 +959,10 @@
    "ratio": 0.176677383305825,
    "bit_exact": true,
    "compress_s": {
-    "median": 32.66
+    "median": 34.44
    },
    "extract_s": {
-    "median": 0.08
+    "median": 0.05
    }
   },
   {
@@ -975,10 +974,10 @@
    "ratio": 0.17685756684746812,
    "bit_exact": true,
    "compress_s": {
-    "median": 10.43
+    "median": 11.58
    },
    "extract_s": {
-    "median": 0.29
+    "median": 0.27
    }
   },
   {
@@ -991,10 +990,10 @@
    "ratio": 0.17685872912965866,
    "bit_exact": true,
    "compress_s": {
-    "median": 10.95
+    "median": 11.8
    },
    "extract_s": {
-    "median": 0.33
+    "median": 0.28
    }
   },
   {
@@ -1006,10 +1005,10 @@
    "ratio": 0.21248381075018044,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.93
+    "median": 0.69
    },
    "extract_s": {
-    "median": 0.1
+    "median": 0.07
    }
   },
   {
@@ -1017,14 +1016,14 @@
    "tool": "packer",
    "setting": "Fast Extraction",
    "compatibility": "Packer 1.x reader",
-   "size": 9997965,
-   "ratio": 0.2979604272120182,
+   "size": 9997969,
+   "ratio": 0.297960546420448,
    "bit_exact": true,
    "compress_s": {
-    "median": 1.88
+    "median": 1.42
    },
    "extract_s": {
-    "median": 0.07
+    "median": 0.04
    }
   },
   {
@@ -1036,10 +1035,10 @@
    "ratio": 0.3928781725013928,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.16
+    "median": 0.11
    },
    "extract_s": {
-    "median": 0.07
+    "median": 0.05
    }
   },
   {
@@ -1047,14 +1046,14 @@
    "tool": "packer",
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
-   "size": 7786122,
-   "ratio": 0.3455104710752449,
+   "size": 7786116,
+   "ratio": 0.3455102048242375,
    "bit_exact": true,
    "compress_s": {
-    "median": 29.89
+    "median": 31.3
    },
    "extract_s": {
-    "median": 0.78
+    "median": 0.92
    }
   },
   {
@@ -1070,7 +1069,7 @@
     "median": 6.84
    },
    "extract_s": {
-    "median": 0.88
+    "median": 0.89
    }
   },
   {
@@ -1082,10 +1081,10 @@
    "ratio": 0.365499576084021,
    "bit_exact": true,
    "compress_s": {
-    "median": 13.5
+    "median": 16.8
    },
    "extract_s": {
-    "median": 14.43
+    "median": 18.17
    }
   },
   {
@@ -1097,10 +1096,10 @@
    "ratio": 0.37376147796999226,
    "bit_exact": true,
    "compress_s": {
-    "median": 59.79
+    "median": 62.84
    },
    "extract_s": {
-    "median": 61.01
+    "median": 64.86
    }
   },
   {
@@ -1112,10 +1111,10 @@
    "ratio": 0.4113420532904941,
    "bit_exact": true,
    "compress_s": {
-    "median": 3.41
+    "median": 3.66
    },
    "extract_s": {
-    "median": 0.29
+    "median": 0.28
    }
   },
   {
@@ -1127,10 +1126,10 @@
    "ratio": 0.4117406754237806,
    "bit_exact": true,
    "compress_s": {
-    "median": 9.23
+    "median": 9.42
    },
    "extract_s": {
-    "median": 0.3
+    "median": 0.29
    }
   },
   {
@@ -1142,10 +1141,10 @@
    "ratio": 0.41643277255250316,
    "bit_exact": true,
    "compress_s": {
-    "median": 62.37
+    "median": 62.6
    },
    "extract_s": {
-    "median": 0.15
+    "median": 0.16
    }
   },
   {
@@ -1157,10 +1156,10 @@
    "ratio": 0.432639382624264,
    "bit_exact": true,
    "compress_s": {
-    "median": 8.73
+    "median": 9.29
    },
    "extract_s": {
-    "median": 0.06
+    "median": 0.07
    }
   },
   {
@@ -1168,14 +1167,14 @@
    "tool": "packer",
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
-   "size": 9891676,
-   "ratio": 0.438944783357324,
+   "size": 9891674,
+   "ratio": 0.4389446946069882,
    "bit_exact": true,
    "compress_s": {
-    "median": 1.52
+    "median": 1.56
    },
    "extract_s": {
-    "median": 0.24
+    "median": 0.23
    }
   },
   {
@@ -1187,10 +1186,10 @@
    "ratio": 0.44059749211076077,
    "bit_exact": true,
    "compress_s": {
-    "median": 4.62
+    "median": 5.3
    },
    "extract_s": {
-    "median": 5.27
+    "median": 5.89
    }
   },
   {
@@ -1202,10 +1201,10 @@
    "ratio": 0.4682078990816381,
    "bit_exact": true,
    "compress_s": {
-    "median": 1.39
+    "median": 1.56
    },
    "extract_s": {
-    "median": 1.18
+    "median": 1.32
    }
   },
   {
@@ -1217,10 +1216,10 @@
    "ratio": 0.4766407341143777,
    "bit_exact": true,
    "compress_s": {
-    "median": 1.8
+    "median": 1.75
    },
    "extract_s": {
-    "median": 0.94
+    "median": 0.88
    }
   },
   {
@@ -1232,10 +1231,10 @@
    "ratio": 0.5501708310838821,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.55
+    "median": 0.51
    },
    "extract_s": {
-    "median": 0.03
+    "median": 0.05
    }
   },
   {
@@ -1247,10 +1246,10 @@
    "ratio": 0.6446066909055667,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.19
+    "median": 0.13
    },
    "extract_s": {
-    "median": 0.05
+    "median": 0.07
    }
   },
   {
@@ -1262,10 +1261,10 @@
    "ratio": 0.2282163018278763,
    "bit_exact": true,
    "compress_s": {
-    "median": 5.17
+    "median": 4.05
    },
    "extract_s": {
-    "median": 5.19
+    "median": 4.05
    }
   },
   {
@@ -1277,10 +1276,10 @@
    "ratio": 0.23608518182976132,
    "bit_exact": true,
    "compress_s": {
-    "median": 1.52
+    "median": 1.21
    },
    "extract_s": {
-    "median": 1.62
+    "median": 1.25
    }
   },
   {
@@ -1292,7 +1291,7 @@
    "ratio": 0.24115284572890525,
    "bit_exact": true,
    "compress_s": {
-    "median": 2.67
+    "median": 2.48
    },
    "extract_s": {
     "median": 0.18
@@ -1307,10 +1306,10 @@
    "ratio": 0.25209510680169966,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.33
+    "median": 0.29
    },
    "extract_s": {
-    "median": 0.36
+    "median": 0.31
    }
   },
   {
@@ -1323,7 +1322,7 @@
    "ratio": 0.2558699017303477,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.5
+    "median": 0.48
    },
    "extract_s": {
     "median": 0.08
@@ -1338,7 +1337,7 @@
    "ratio": 0.26278739954739344,
    "bit_exact": true,
    "compress_s": {
-    "median": 3.42
+    "median": 3.4
    },
    "extract_s": {
     "median": 0.01
@@ -1353,10 +1352,10 @@
    "ratio": 0.26453137256174164,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.11
+    "median": 0.1
    },
    "extract_s": {
-    "median": 0.09
+    "median": 0.07
    }
   },
   {
@@ -1368,7 +1367,7 @@
    "ratio": 0.26532328041767933,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.26
+    "median": 0.28
    },
    "extract_s": {
     "median": 0.02
@@ -1383,7 +1382,7 @@
    "ratio": 0.2654622655394416,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.8
+    "median": 0.69
    },
    "extract_s": {
     "median": 0.02
@@ -1398,7 +1397,7 @@
    "ratio": 0.27232102762935434,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.75
+    "median": 0.66
    },
    "extract_s": {
     "median": 0.01
@@ -1413,7 +1412,7 @@
    "ratio": 0.2799559891830646,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.14
+    "median": 0.12
    },
    "extract_s": {
     "median": 0.02
@@ -1431,7 +1430,7 @@
     "median": 0.19
    },
    "extract_s": {
-    "median": 0.08
+    "median": 0.07
    }
   },
   {
@@ -1439,11 +1438,11 @@
    "tool": "packer",
    "setting": "Fast Extraction",
    "compatibility": "Packer 1.x reader",
-   "size": 1102192,
-   "ratio": 0.37638400325641796,
+   "size": 1102194,
+   "ratio": 0.3763846862299893,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.17
+    "median": 0.15
    },
    "extract_s": {
     "median": 0.01
@@ -1473,10 +1472,10 @@
    "ratio": 0.1890675166361877,
    "bit_exact": true,
    "compress_s": {
-    "median": 272.18
+    "median": 250.86
    },
    "extract_s": {
-    "median": 280.58
+    "median": 247.3
    }
   },
   {
@@ -1488,10 +1487,10 @@
    "ratio": 0.19749890274814524,
    "bit_exact": true,
    "compress_s": {
-    "median": 53.8
+    "median": 44.82
    },
    "extract_s": {
-    "median": 55.05
+    "median": 45.19
    }
   },
   {
@@ -1499,14 +1498,14 @@
    "tool": "packer",
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
-   "size": 43146180,
-   "ratio": 0.20357869718670382,
+   "size": 43156466,
+   "ratio": 0.20362723011544193,
    "bit_exact": true,
    "compress_s": {
-    "median": 229.24
+    "median": 257.96
    },
    "extract_s": {
-    "median": 3.84
+    "median": 3.69
    }
   },
   {
@@ -1519,10 +1518,10 @@
    "ratio": 0.21915512975504506,
    "bit_exact": true,
    "compress_s": {
-    "median": 60.61
+    "median": 72.05
    },
    "extract_s": {
-    "median": 3.35
+    "median": 3.58
    }
   },
   {
@@ -1534,10 +1533,10 @@
    "ratio": 0.22674571095078583,
    "bit_exact": true,
    "compress_s": {
-    "median": 31.76
+    "median": 35.01
    },
    "extract_s": {
-    "median": 34.85
+    "median": 38.06
    }
   },
   {
@@ -1549,10 +1548,10 @@
    "ratio": 0.22741254565355679,
    "bit_exact": true,
    "compress_s": {
-    "median": 11.24
+    "median": 10.18
    },
    "extract_s": {
-    "median": 7.37
+    "median": 6.64
    }
   },
   {
@@ -1564,10 +1563,10 @@
    "ratio": 0.22972750407217035,
    "bit_exact": true,
    "compress_s": {
-    "median": 51.36
+    "median": 61.41
    },
    "extract_s": {
-    "median": 1.99
+    "median": 2.27
    }
   },
   {
@@ -1579,10 +1578,10 @@
    "ratio": 0.23015666142521102,
    "bit_exact": true,
    "compress_s": {
-    "median": 95.34
+    "median": 115.26
    },
    "extract_s": {
-    "median": 1.81
+    "median": 2.16
    }
   },
   {
@@ -1594,10 +1593,10 @@
    "ratio": 0.23482343799793318,
    "bit_exact": true,
    "compress_s": {
-    "median": 423.47
+    "median": 454.67
    },
    "extract_s": {
-    "median": 1.0
+    "median": 0.93
    }
   },
   {
@@ -1609,10 +1608,10 @@
    "ratio": 0.24670965522181001,
    "bit_exact": true,
    "compress_s": {
-    "median": 133.6
+    "median": 147.84
    },
    "extract_s": {
-    "median": 0.56
+    "median": 0.5
    }
   },
   {
@@ -1624,10 +1623,10 @@
    "ratio": 0.2575943558742349,
    "bit_exact": true,
    "compress_s": {
-    "median": 16.81
+    "median": 17.94
    },
    "extract_s": {
-    "median": 6.99
+    "median": 7.0
    }
   },
   {
@@ -1635,14 +1634,14 @@
    "tool": "packer",
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
-   "size": 57010963,
-   "ratio": 0.26899756995635243,
+   "size": 57010967,
+   "ratio": 0.2689975888297449,
    "bit_exact": true,
    "compress_s": {
-    "median": 6.96
+    "median": 7.68
    },
    "extract_s": {
-    "median": 0.84
+    "median": 0.75
    }
   },
   {
@@ -1650,14 +1649,14 @@
    "tool": "packer",
    "setting": "Fast Extraction",
    "compatibility": "Packer 1.x reader",
-   "size": 74336754,
-   "ratio": 0.35074668330796593,
+   "size": 74336752,
+   "ratio": 0.3507466738712697,
    "bit_exact": true,
    "compress_s": {
-    "median": 5.91
+    "median": 6.08
    },
    "extract_s": {
-    "median": 0.35
+    "median": 0.24
    }
   },
   {
@@ -1669,10 +1668,10 @@
    "ratio": 0.4760626875956232,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.53
+    "median": 1.12
    },
    "extract_s": {
-    "median": 0.35
+    "median": 0.27
    }
   },
   {
@@ -1684,10 +1683,10 @@
    "ratio": 0.16626519663759062,
    "bit_exact": true,
    "compress_s": {
-    "median": 81.91
+    "median": 76.98
    },
    "extract_s": {
-    "median": 83.2
+    "median": 78.59
    }
   },
   {
@@ -1699,10 +1698,10 @@
    "ratio": 0.17559068432497843,
    "bit_exact": true,
    "compress_s": {
-    "median": 13.45
+    "median": 15.14
    },
    "extract_s": {
-    "median": 14.07
+    "median": 15.39
    }
   },
   {
@@ -1715,10 +1714,10 @@
    "ratio": 0.1815827499464149,
    "bit_exact": true,
    "compress_s": {
-    "median": 7.82
+    "median": 6.64
    },
    "extract_s": {
-    "median": 0.68
+    "median": 0.59
    }
   },
   {
@@ -1726,14 +1725,14 @@
    "tool": "packer",
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
-   "size": 6274428,
-   "ratio": 0.18851459013612565,
+   "size": 6274446,
+   "ratio": 0.1885151309444069,
    "bit_exact": true,
    "compress_s": {
-    "median": 79.1
+    "median": 62.84
    },
    "extract_s": {
-    "median": 0.38
+    "median": 0.31
    }
   },
   {
@@ -1745,10 +1744,10 @@
    "ratio": 0.19417024296172575,
    "bit_exact": true,
    "compress_s": {
-    "median": 4.47
+    "median": 4.12
    },
    "extract_s": {
-    "median": 4.87
+    "median": 4.48
    }
   },
   {
@@ -1760,10 +1759,10 @@
    "ratio": 0.1948178909234163,
    "bit_exact": true,
    "compress_s": {
-    "median": 6.32
+    "median": 5.25
    },
    "extract_s": {
-    "median": 0.35
+    "median": 0.3
    }
   },
   {
@@ -1775,10 +1774,10 @@
    "ratio": 0.19862734445647776,
    "bit_exact": true,
    "compress_s": {
-    "median": 12.56
+    "median": 11.72
    },
    "extract_s": {
-    "median": 0.32
+    "median": 0.23
    }
   },
   {
@@ -1790,10 +1789,10 @@
    "ratio": 0.19877943176312454,
    "bit_exact": true,
    "compress_s": {
-    "median": 60.88
+    "median": 49.9
    },
    "extract_s": {
-    "median": 0.15
+    "median": 0.17
    }
   },
   {
@@ -1805,10 +1804,10 @@
    "ratio": 0.20441020740778754,
    "bit_exact": true,
    "compress_s": {
-    "median": 18.83
+    "median": 17.41
    },
    "extract_s": {
-    "median": 0.1
+    "median": 0.13
    }
   },
   {
@@ -1823,7 +1822,7 @@
     "median": 1.54
    },
    "extract_s": {
-    "median": 1.08
+    "median": 0.99
    }
   },
   {
@@ -1831,14 +1830,14 @@
    "tool": "packer",
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
-   "size": 7461203,
-   "ratio": 0.22417113169000125,
+   "size": 7461199,
+   "ratio": 0.22417101151038318,
    "bit_exact": true,
    "compress_s": {
-    "median": 2.57
+    "median": 1.98
    },
    "extract_s": {
-    "median": 0.21
+    "median": 0.2
    }
   },
   {
@@ -1850,10 +1849,10 @@
    "ratio": 0.24381779520035055,
    "bit_exact": true,
    "compress_s": {
-    "median": 2.76
+    "median": 2.1
    },
    "extract_s": {
-    "median": 0.99
+    "median": 0.77
    }
   },
   {
@@ -1861,14 +1860,14 @@
    "tool": "packer",
    "setting": "Fast Extraction",
    "compatibility": "Packer 1.x reader",
-   "size": 10485590,
-   "ratio": 0.3150385503165321,
+   "size": 10485636,
+   "ratio": 0.3150399323821397,
    "bit_exact": true,
    "compress_s": {
-    "median": 1.84
+    "median": 1.82
    },
    "extract_s": {
-    "median": 0.07
+    "median": 0.08
    }
   },
   {
@@ -1876,14 +1875,14 @@
    "tool": "packer",
    "setting": "Quick",
    "compatibility": "Packer 1.x reader",
-   "size": 14229407,
-   "ratio": 0.4275211745971294,
+   "size": 14229389,
+   "ratio": 0.42752063378884814,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.41
+    "median": 0.39
    },
    "extract_s": {
-    "median": 0.11
+    "median": 0.12
    }
   },
   {
@@ -1891,14 +1890,14 @@
    "tool": "packer",
    "setting": "Balanced",
    "compatibility": "Packer 1.x reader",
-   "size": 16738040,
-   "ratio": 0.5153004904609604,
+   "size": 16738042,
+   "ratio": 0.5153005520333417,
    "bit_exact": true,
    "compress_s": {
-    "median": 1.54
+    "median": 1.21
    },
    "extract_s": {
-    "median": 0.15
+    "median": 0.12
    }
   },
   {
@@ -1906,14 +1905,14 @@
    "tool": "packer",
    "setting": "Maximum",
    "compatibility": "Packer 1.x reader",
-   "size": 16228926,
-   "ratio": 0.49962680979700325,
+   "size": 16738068,
+   "ratio": 0.5153013524742984,
    "bit_exact": true,
    "compress_s": {
-    "median": 3.27
+    "median": 1.23
    },
    "extract_s": {
-    "median": 0.29
+    "median": 0.11
    }
   },
   {
@@ -1925,10 +1924,10 @@
    "ratio": 0.5753408277593909,
    "bit_exact": true,
    "compress_s": {
-    "median": 98.4
+    "median": 91.98
    },
    "extract_s": {
-    "median": 98.16
+    "median": 92.05
    }
   },
   {
@@ -1940,10 +1939,10 @@
    "ratio": 0.6541164092366453,
    "bit_exact": true,
    "compress_s": {
-    "median": 18.19
+    "median": 21.97
    },
    "extract_s": {
-    "median": 21.29
+    "median": 24.19
    }
   },
   {
@@ -1955,10 +1954,10 @@
    "ratio": 0.6661069531966164,
    "bit_exact": true,
    "compress_s": {
-    "median": 115.91
+    "median": 107.03
    },
    "extract_s": {
-    "median": 0.26
+    "median": 0.22
    }
   },
   {
@@ -1970,10 +1969,10 @@
    "ratio": 0.6768973898728703,
    "bit_exact": true,
    "compress_s": {
-    "median": 2.43
+    "median": 2.15
    },
    "extract_s": {
-    "median": 0.69
+    "median": 0.62
    }
   },
   {
@@ -1986,10 +1985,10 @@
    "ratio": 0.7019202824842338,
    "bit_exact": true,
    "compress_s": {
-    "median": 2.45
+    "median": 2.29
    },
    "extract_s": {
-    "median": 0.72
+    "median": 0.6
    }
   },
   {
@@ -2001,10 +2000,10 @@
    "ratio": 0.7056192432902113,
    "bit_exact": true,
    "compress_s": {
-    "median": 11.16
+    "median": 11.2
    },
    "extract_s": {
-    "median": 0.76
+    "median": 0.62
    }
   },
   {
@@ -2016,10 +2015,10 @@
    "ratio": 0.7311806171621438,
    "bit_exact": true,
    "compress_s": {
-    "median": 2.07
+    "median": 1.75
    },
    "extract_s": {
-    "median": 1.32
+    "median": 1.01
    }
   },
   {
@@ -2031,10 +2030,10 @@
    "ratio": 0.7314717005946907,
    "bit_exact": true,
    "compress_s": {
-    "median": 9.45
+    "median": 11.71
    },
    "extract_s": {
-    "median": 10.94
+    "median": 12.9
    }
   },
   {
@@ -2046,10 +2045,10 @@
    "ratio": 0.7587616882851402,
    "bit_exact": true,
    "compress_s": {
-    "median": 1.72
+    "median": 1.59
    },
    "extract_s": {
-    "median": 1.83
+    "median": 1.65
    }
   },
   {
@@ -2061,7 +2060,7 @@
    "ratio": 0.7667540296660659,
    "bit_exact": true,
    "compress_s": {
-    "median": 6.97
+    "median": 7.04
    },
    "extract_s": {
     "median": 0.07
@@ -2076,7 +2075,7 @@
    "ratio": 0.8203145819161424,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.39
+    "median": 0.46
    },
    "extract_s": {
     "median": 0.04
@@ -2091,7 +2090,7 @@
    "ratio": 0.8722863204394199,
    "bit_exact": true,
    "compress_s": {
-    "median": 0.09
+    "median": 0.21
    },
    "extract_s": {
     "median": 0.05

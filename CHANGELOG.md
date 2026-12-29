@@ -15,20 +15,20 @@ the archive format is versioned independently (docs/format/).
 - **`packer update` keeps the archive's profile.** An archive made at Maximum and updated without options got Balanced blocks until now, and turned into a larger Balanced archive when an update made it anew. Archives now name the built-in profile they were made with, and `update` uses it; the desktop program does too, unless you clear the box in its update window. *What you must do:* nothing for new archives. Archives from `0.6.0` or earlier name no profile and are still updated at Balanced, with a note: give `--profile` once, and the archive remembers it. `--set` and `--codec` now change the archive's profile instead of Balanced ([cli.md](docs/cli.md#update)).
 
 ### Added
-- **GIF images take 18% less space at Balanced and 31% less at Maximum.** Until now they were stored nearly as large as they are. Packer unpacks their pixels and writes the same file again on extraction, byte for byte. The 115 files of `gif-docs` (24,272,407 bytes) take 19,844,481 bytes at Balanced instead of 24,140,421, and 16,746,274 at Maximum instead of 24,140,567. All 115 can be rebuilt; a GIF whose encoder did not always take the longest string is stored as before. GIFs inside other archives are found too: `silesia`, where two of the files hold 795 of them, is 3.3% smaller at Maximum (43,146,180 bytes instead of 44,614,036).
-- **Files that stand in a text as Base64 are compressed as what they are:** pictures in web pages and notebooks, attachments of e-mails. The 19 files of `base64-text` (48,095,273 bytes) take 19,537,980 bytes at Balanced instead of 25,687,995 (24% less), and 17,744,083 at Maximum instead of 25,092,587 (29% less). It needs at least 2,048 characters in one piece, and finds only what begins in the first 1 MiB of a text.
+- **GIF images take 18% less space at Balanced and 31% less at Maximum.** Until now they were stored nearly as large as they are. Packer unpacks their pixels and writes the same file again on extraction, byte for byte. The 115 files of `gif-docs` (24,272,407 bytes) take 19,844,481 bytes at Balanced instead of 24,140,421, and 16,746,270 at Maximum instead of 24,140,567. All 115 can be rebuilt; a GIF whose encoder did not always take the longest string is stored as before. GIFs inside other archives are found too: `silesia`, where two of the files hold 795 of them, is 3.3% smaller at Maximum (43,156,466 bytes instead of 44,614,036).
+- **Files that stand in a text as Base64 are compressed as what they are:** pictures in web pages and notebooks, attachments of e-mails. The 19 files of `base64-text` (48,095,273 bytes) take 19,537,972 bytes at Balanced instead of 25,687,995 (24% less), and 17,744,077 at Maximum instead of 25,092,587 (29% less). It needs at least 2,048 characters in one piece, and finds only what begins in the first 1 MiB of a text.
 
 ### Slower than before, and more memory
 - **Files of these two kinds take longer to pack and to extract, some of them many times as long, and need more memory:** `0.6.0` only copied GIF images and packed Base64 as text. Medians of five runs with four threads, `0.6.0` first; the memory is the highest of all runs ([every data set](docs/reports/release-0.7.0-against-0.6.0.md)):
 
   | Files | Profile | Create, s | Extract, s | Memory to create, MiB | Memory to extract, MiB |
   | :--- | :--- | ---: | ---: | ---: | ---: |
-  | `gif-docs`, 24 MB | Balanced | 0.11 to 7.17 | 0.04 to 0.80 | 86 to 198 | 56 to 158 |
-  | | Maximum | 0.10 to 217.27 | 0.04 to 3.36 | 86 to 982 | 56 to 333 |
-  | `base64-text`, 48 MB | Balanced | 0.85 to 21.42 | 0.10 to 4.74 | 229 to 386 | 70 to 358 |
-  | | Maximum | 113.92 to 124.44 | 0.37 to 16.54 | 626 to 1,127 | 143 to 439 |
-  | `silesia`, 212 MB, with 795 GIF images in two files | Balanced | 7.22 to 7.42 | 0.66 to 0.76 | 527 to 413 | 319 to 328 |
-  | | Maximum | 166.82 to 257.90 | 3.08 to 3.67 | 1,099 to 1,185 | 410 to 436 |
+  | `gif-docs`, 24 MB | Balanced | 0.14 to 8.56 | 0.06 to 1.05 | 86 to 199 | 56 to 157 |
+  | | Maximum | 0.14 to 282.80 | 0.06 to 4.07 | 86 to 938 | 56 to 323 |
+  | `base64-text`, 48 MB | Balanced | 1.08 to 27.48 | 0.15 to 6.71 | 233 to 396 | 70 to 358 |
+  | | Maximum | 122.12 to 160.55 | 0.44 to 22.30 | 625 to 1,115 | 143 to 438 |
+  | `silesia`, 212 MB, with 795 GIF images in two files | Balanced | 6.56 to 7.46 | 0.78 to 0.89 | 535 to 487 | 319 to 327 |
+  | | Maximum | 151.76 to 252.18 | 3.27 to 3.90 | 1,098 to 1,193 | 409 to 436 |
 
   The other eight data sets keep their speed and memory. The two options under "Changed behaviour" give the old times and sizes.
 
