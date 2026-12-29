@@ -14,7 +14,7 @@ the archive format is versioned independently (docs/format/).
 - **`packer update` keeps the archive's profile.** An archive made at Maximum and updated without options got Balanced blocks until now, and turned into a larger Balanced archive when an update made it anew. Archives now name the built-in profile they were made with, and `update` uses it; the desktop program does too, unless you clear the box in its update window. *What you must do:* nothing for new archives. Archives from `0.6.0` or earlier name no profile and are still updated at Balanced, with a note: give `--profile` once, and the archive remembers it. `--set` and `--codec` now change the archive's profile instead of Balanced ([cli.md](docs/cli.md#update)).
 
 ### Added
-- **GIF images take 18% less space at Balanced and 31% less at Maximum.** Until now they were stored nearly as large as they are. Packer unpacks their pixels and writes the same file again on extraction, byte for byte. The 115 files of `gif-docs` (24,272,407 bytes) take 19,844,481 bytes at Balanced instead of 24,140,421, and 16,746,274 at Maximum instead of 24,140,567. All 115 can be rebuilt; a GIF whose encoder did not always take the longest string is stored as before.
+- **GIF images take 18% less space at Balanced and 31% less at Maximum.** Until now they were stored nearly as large as they are. Packer unpacks their pixels and writes the same file again on extraction, byte for byte. The 115 files of `gif-docs` (24,272,407 bytes) take 19,844,481 bytes at Balanced instead of 24,140,421, and 16,746,274 at Maximum instead of 24,140,567. All 115 can be rebuilt; a GIF whose encoder did not always take the longest string is stored as before. GIFs inside other archives are found too: `silesia`, where two of the files hold 795 of them, is 3.3% smaller at Maximum (43,146,180 bytes instead of 44,614,036).
 - **Files that stand in a text as Base64 are compressed as what they are:** pictures in web pages and notebooks, attachments of e-mails. The 19 files of `base64-text` (48,095,273 bytes) take 19,537,980 bytes at Balanced instead of 25,687,995 (24% less), and 17,744,083 at Maximum instead of 25,092,587 (29% less). It needs at least 2,048 characters in one piece, and finds only what begins in the first 1 MiB of a text.
 - **WAVE and AIFF audio is about 3% smaller at Maximum and Extreme.** The samples are stored as a TAK-X stream instead of a FLAC stream: the 11 files of `wav-cc0` take 16,228,932 bytes instead of 16,738,034. The files come back byte for byte, as before.
 
@@ -28,7 +28,7 @@ the archive format is versioned independently (docs/format/).
   | `base64-text`, 48 MB | Balanced | 0.80 s | 16.95 s | 0.09 s | 4.04 s |
   | | Maximum | 91.31 s | 101.72 s | 0.31 s | 14.36 s |
 
-  Files without GIF or Base64 keep their speed. The two options under "Changed behaviour" give the old times and sizes.
+  The same holds for GIFs inside other files: `silesia` takes 199.4 instead of 133.5 s to create at Maximum and 3.03 instead of 2.58 s to extract; at Balanced 5.95 instead of 5.70 s and 0.65 instead of 0.56 s (run `52453908882`). Files without GIF or Base64 keep their speed. The two options under "Changed behaviour" give the old times and sizes.
 - **Creating and extracting archives of WAVE or AIFF audio at Maximum takes about twice as long:** `wav-cc0` was created at 0.48 times and extracted at 0.53 times the speed of `0.6.0` (four threads, run `52422359106`). That is the cost of the smaller files; Balanced keeps its speed.
 
 ## [0.6.0] - 2026-12-28
