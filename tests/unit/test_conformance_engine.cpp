@@ -1767,7 +1767,7 @@ TEST(ConformanceIdentify, CategoryIterationSweepAllFourteenCategoriesAndCatalog)
     EXPECT_EQ(names.size(), 14u);
 
     const auto formats = analysis::known_formats();
-    EXPECT_GE(formats.size(), 1979u);
+    EXPECT_GE(formats.size(), 1980u);
     const std::set<std::string_view> valid_groups = {"text", "executable", "object", "compressed", "binary"};
     const auto& reg = Registry::instance();
     for (const auto& g : valid_groups) {

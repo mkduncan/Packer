@@ -442,7 +442,7 @@ packer_cli_test(AnalyzeRejectsBadSampleBudget 2
 packer_cli_test(OptionScopingRejectsForeignFlag 2
   ARGS version --deterministic REGEX "unknown option")
 packer_cli_test(FormatsListsBasisAndCount 0
-  ARGS formats REGEX "detector.*signature.*1979 formats")
+  ARGS formats REGEX "detector.*signature.*1980 formats")
 packer_cli_test(ReaderLimitsAcceptedOnInspect 0
   ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --index-limit 16 --chunk-ref-limit 100000 --kdf-memory-limit 64 --json
   REGEX "\"decodable\": true" FIXTURE fuzz_seeds)

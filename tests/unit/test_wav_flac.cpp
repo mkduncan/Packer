@@ -254,6 +254,7 @@ TEST(WavFlac, ArchivesWaveFilesAndExtractThemExactly) {
         // would keep some of them as they are.
         o.profile.optimization.transform_guard = false;
         o.profile.transforms["wav-flac"] = on;
+        o.profile.transforms["wav-takx"] = false; // it goes before wav-flac
         o.deterministic = true;
         o.overwrite = true;
         engine::Progress pr;
@@ -334,6 +335,7 @@ TEST(WavFlac, AiffAndAifcPcmFormatsAreRebuiltBitExactly) {
     co.output = t / "audio.pkra";
     co.profile = *config::find_builtin("Maximum");
     co.profile.optimization.transform_guard = false;
+    co.profile.transforms["wav-takx"] = false; // it goes before wav-flac
     co.deterministic = true;
     co.overwrite = true;
     engine::Progress pr;

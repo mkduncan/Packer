@@ -83,6 +83,6 @@ int main() {
     ok += jls_major == 2;
     ok += WebPGetEncoderVersion() > 0 && WebPGetDecoderVersion() > 0;
     ok += JxlEncoderVersion() > 0 && JxlDecoderVersion() > 0;
-    std::printf("dependency link probe: %d/23 libraries resolved\n", ok);
-    return ok == 23 ? 0 : 1;
+    std::printf("dependency link probe: %d/24 libraries resolved\n", ok);
+    return ok == 24 ? 0 : 1;
 }
