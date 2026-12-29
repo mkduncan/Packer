@@ -1,6 +1,7 @@
 #include "config/profile.hpp"
 #include "config/settings.hpp"
 #include "filesystem/file.hpp"
+#include "registry/registry.hpp"
 
 #include <filesystem>
 #include <gtest/gtest.h>
@@ -66,6 +67,19 @@ TEST(Profiles, SameAsBuiltinComparesWhatIsCompressedAndNotTheName) {
         p.verification.redundant_index = false;
         EXPECT_EQ(same_as_builtin(p), want);
         EXPECT_EQ(same_as_builtin(parse_profile(profile_to_json(p))->profile), want);
+        // The desktop program writes out every codec with all its parameters, defaults too.
+        for (const auto& m : Registry::instance().methods()) {
+            const std::string key(m.info.key);
+            if (m.info.kind != MethodKind::codec)
+                continue;
+            const auto values = effective_params(b, key);
+            p.codecs[key].enabled = method_enabled(b, key);
+            for (std::size_t i = 0; i < values.size(); ++i)
+                p.codecs[key].params[std::string(m.info.params[i].key)] = values[i];
+        }
+        EXPECT_EQ(same_as_builtin(p), want);
+        p.codecs["zstd"].enabled = !p.codecs["zstd"].enabled;
+        EXPECT_NE(same_as_builtin(p), want);
     }
     // An exported and edited profile keeps its name but not its settings.
     Profile level = *find_builtin("Maximum");

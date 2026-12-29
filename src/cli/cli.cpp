@@ -1119,7 +1119,7 @@ int cmd_update(const Args& a) {
         return exit_usage;
 
     engine::UpdateOptions o;
-    if (!a.has("profile"))
+    if (!a.value("profile"))
         o.archive_profile = [&a](const std::string& builtin) {
             return apply_overrides(*config::find_builtin(builtin), a);
         };

@@ -10,6 +10,7 @@
 #include "archive/reader.hpp"
 #include "archive/recovery.hpp"
 #include "archive/writer.hpp"
+#include "cli/cli.hpp"
 #include "config/profile.hpp"
 #include "core/hash.hpp"
 #include "core/unicode.hpp"
@@ -2130,4 +2131,27 @@ TEST(Update, TheArchivesProfileIsUsedAndKept) {
         EXPECT_EQ(written(), writer_text("Quick"));
         verify_and_extract_matches(arc, src, t / "out", password);
     }
+}
+
+TEST(Update, TheProfileOptionOverridesTheArchivesProfile) {
+    TempDir t("update-profile-option");
+    const stdfs::path src = t / "folder";
+    std::mt19937 g(910);
+    write_bytes(src / "a.txt", compressible_bytes(64'000, g));
+    const stdfs::path arc = t / "backup.pkra";
+    const auto run = [&](const std::string& command, const std::vector<std::string>& options) {
+        std::vector<std::string> args{"packer",    command, arc.string(),   src.string(),        "--quiet",
+                                      "--threads", "2",     "--config-dir", (t / "cfg").string()};
+        args.insert(args.end(), options.begin(), options.end());
+        EXPECT_EQ(cli::run(args), cli::exit_success) << command;
+        const auto rd = archive::ArchiveReader::open(arc);
+        return rd ? profile_in_writer(rd->index().writer) : rd.error().message;
+    };
+    EXPECT_EQ(run("create", {"--profile", "Quick"}), "Quick");
+    write_bytes(src / "b.txt", compressible_bytes(30'000, g));
+    EXPECT_EQ(run("update", {}), "Quick");
+    write_bytes(src / "c.txt", compressible_bytes(30'000, g));
+    EXPECT_EQ(run("update", {"--profile", "Maximum"}), "Maximum");
+    write_bytes(src / "d.txt", compressible_bytes(30'000, g));
+    EXPECT_EQ(run("update", {}), "Maximum");
 }
