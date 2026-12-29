@@ -9,13 +9,26 @@ the archive format is versioned independently (docs/format/).
 - **`packer update` no longer loses a file that was renamed and cannot be read at that moment.** 0.6.0 counted it as new, failed to read it, removed the old name, and replaced the archive: the file was in neither place, with only a warning about the new name. Now every archived file that is gone from the folder, has the size of the unreadable one, and was not found elsewhere stays under its old name. When a folder cannot be listed, every archived file that is gone stays, unless that folder was empty at the last update. The warning names what was kept, `--dry-run` reports it too, and `--on-unreadable abort` refuses. When the old place is taken, or the file can no longer be read after planning, the update stops and leaves the archive as it was. A file that was renamed, changed in size, and is unreadable, all at once, still cannot be recognized ([cli.md](docs/cli.md#update)).
 
 ### Changed behaviour
-- **Archives with WAVE or AIFF audio made at Maximum or Extreme need `0.7.0` or later to extract these files.** They are stored with the new method `wav-takx`. *What you must do:* nothing if you extract with `0.7.0`. For archives that `0.6.0` or earlier must read, create with `--set transforms.wav-takx=false`. Balanced is unchanged ([D-0099](docs/decision-log.md#d-0099)).
+- **Archives with GIF images, or with longer Base64 in texts, need `0.7.0` or later to extract these files, in every profile that transforms files.** Balanced is one of them. The files are stored with the new methods `gif-rebuild` and `base64-split`; `0.6.0` still extracts the rest of such an archive. *What you must do:* nothing if you extract with `0.7.0`. For archives that `0.6.0` or earlier must read whole, create with `--set transforms.gif-rebuild=false --set transforms.base64-split=false`, and at Maximum or Extreme with the option of the next entry too ([D-0100](docs/decision-log.md#d-0100), [D-0101](docs/decision-log.md#d-0101)).
+- **Archives with WAVE or AIFF audio made at Maximum or Extreme need `0.7.0` or later to extract these files.** They are stored with the new method `wav-takx`. *What you must do:* nothing if you extract with `0.7.0`. For archives that `0.6.0` or earlier must read, create with `--set transforms.wav-takx=false`. Balanced stores audio as before ([D-0099](docs/decision-log.md#d-0099)).
 - **`packer update` keeps the archive's profile.** An archive made at Maximum and updated without options got Balanced blocks until now, and turned into a larger Balanced archive when an update made it anew. Archives now name the built-in profile they were made with, and `update` uses it; the desktop program does too, unless you clear the box in its update window. *What you must do:* nothing for new archives. Archives from `0.6.0` or earlier name no profile and are still updated at Balanced, with a note: give `--profile` once, and the archive remembers it. `--set` and `--codec` now change the archive's profile instead of Balanced ([cli.md](docs/cli.md#update)).
 
 ### Added
+- **GIF images take 18% less space at Balanced and 31% less at Maximum.** Until now they were stored nearly as large as they are. Packer unpacks their pixels and writes the same file again on extraction, byte for byte. The 115 files of `gif-docs` (24,272,407 bytes) take 19,844,481 bytes at Balanced instead of 24,140,421, and 16,746,274 at Maximum instead of 24,140,567. All 115 can be rebuilt; a GIF whose encoder did not always take the longest string is stored as before.
+- **Files that stand in a text as Base64 are compressed as what they are:** pictures in web pages and notebooks, attachments of e-mails. The 19 files of `base64-text` (48,095,273 bytes) take 19,537,980 bytes at Balanced instead of 25,687,995 (24% less), and 17,744,083 at Maximum instead of 25,092,587 (29% less). It needs at least 2,048 characters in one piece, and finds only what begins in the first 1 MiB of a text.
 - **WAVE and AIFF audio is about 3% smaller at Maximum and Extreme.** The samples are stored as a TAK-X stream instead of a FLAC stream: the 11 files of `wav-cc0` take 16,228,932 bytes instead of 16,738,034. The files come back byte for byte, as before.
 
 ### Slower than before
+- **GIF images and Base64 take many times as long, because they were only copied or packed as text before.** Medians of five runs with four threads against `0.6.0` (run `52453898656`):
+
+  | Files | Profile | Create, `0.6.0` | Create, `0.7.0` | Extract, `0.6.0` | Extract, `0.7.0` |
+  | :--- | :--- | ---: | ---: | ---: | ---: |
+  | `gif-docs`, 24 MB | Balanced | 0.20 s | 6.01 s | 0.04 s | 0.72 s |
+  | | Maximum | 0.17 s | 180.97 s | 0.04 s | 2.95 s |
+  | `base64-text`, 48 MB | Balanced | 0.80 s | 16.95 s | 0.09 s | 4.04 s |
+  | | Maximum | 91.31 s | 101.72 s | 0.31 s | 14.36 s |
+
+  Files without GIF or Base64 keep their speed. The two options under "Changed behaviour" give the old times and sizes.
 - **Creating and extracting archives of WAVE or AIFF audio at Maximum takes about twice as long:** `wav-cc0` was created at 0.48 times and extracted at 0.53 times the speed of `0.6.0` (four threads, run `52422359106`). That is the cost of the smaller files; Balanced keeps its speed.
 
 ## [0.6.0] - 2026-12-28

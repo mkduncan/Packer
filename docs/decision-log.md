@@ -4950,6 +4950,17 @@ decision gets a new entry that supersedes the old one.
   one byte when an image makes the choices of the image before.
 - **Decision:** on in every profile with transformations. The transform guard
   measures each file.
+- **Measured** against 0.6.0 on `gif-docs` (115 files, 24,272,407 bytes, all of
+  them rebuilt; run
+  [`52453898656`](https://github.com/mkduncan/Packer/actions/runs/52453898656)):
+
+  | Profile | 0.6.0, bytes | 0.7.0, bytes | Creation | Extraction |
+  |---|---|---|---|---|
+  | Balanced | 24,140,421 | 19,844,481 (-17.8%) | 0.20 s to 6.01 s | 0.04 s to 0.72 s |
+  | Maximum | 24,140,567 | 16,746,274 (-30.6%) | 0.17 s to 180.97 s | 0.04 s to 2.95 s |
+
+- **Cost accepted:** 0.6.0 only copied these files; now their pixels are
+  compressed.
 - **Rejected:** a list of corrections for images whose encoder does not take the
   longest string. None of the 115 files needs one; such an image stays as it is.
 - **Compatibility:** as for `wav-takx`: 0.6.0 and older refuse the files that use
@@ -4975,6 +4986,14 @@ decision gets a new entry that supersedes the old one.
 - **Cost accepted:** the classifier reads up to 1 MiB of a text instead of 64 KiB,
   because the attachment of an e-mail or the first picture of a notebook often
   lies behind that. Base64 that begins later in a file is not found.
+- **Measured** against 0.6.0 on `base64-text` (19 files, 48,095,273 bytes; run
+  [`52453898656`](https://github.com/mkduncan/Packer/actions/runs/52453898656)):
+
+  | Profile | 0.6.0, bytes | 0.7.0, bytes | Creation | Extraction |
+  |---|---|---|---|---|
+  | Balanced | 25,687,995 | 19,537,980 (-23.9%) | 0.80 s to 16.95 s | 0.09 s to 4.04 s |
+  | Maximum | 25,092,587 | 17,744,083 (-29.3%) | 91.31 s to 101.72 s | 0.31 s to 14.36 s |
+
 - **Rejected:** the alphabet of URLs (`-` and `_`), lines shorter than 24
   characters, and Base64 inside binary files.
 - **Compatibility:** as for `gif-rebuild`, with `--set transforms.base64-split=false`.
