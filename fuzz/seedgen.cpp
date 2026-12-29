@@ -6,6 +6,7 @@
 #include "analysis/signatures.hpp"
 #include "archive/codec.hpp"
 #include "archive/pipeline.hpp"
+#include "archive/reader.hpp"
 #include "archive/writer.hpp"
 #include "codec_input.hpp"
 #include "codecs/codecs.hpp"
@@ -25,6 +26,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <numeric>
 #include <optional>
 #include <tuple>
 
@@ -1303,10 +1305,16 @@ int main(int argc, char** argv) {
     }
 
     // update: non-deterministic, encrypted, recovery-record, and damaged archives prefixed with mode byte.
+    // The folder is called "in" as in the target, where a.txt has other contents, b.bin the same, and old.txt
+    // is gone.
     {
-        const stdfs::path in = out / "update-input";
-        const stdfs::path a = out / "update-input.pkra";
+        const stdfs::path root = out / "update-input";
+        const stdfs::path in = root / "in";
+        const stdfs::path a = root / "a.pkra";
         stdfs::create_directories(in, ec);
+        Bytes b_bin(256);
+        std::iota(b_bin.begin(), b_bin.end(), std::uint8_t{0});
+        put(in / "b.bin", b_bin);
         put(in / "a.txt", Bytes{'a', 'l', 'p', 'h', 'a', '\n'});
         put(in / "old.txt", Bytes{'o', 'l', 'd', ' ', 'c', 'o', 'n', 't', 'e', 'n', 't', '\n'});
         auto write_seed = [&](const std::string& name, std::uint8_t mode, const Bytes& raw) {
@@ -1334,6 +1342,28 @@ int main(int argc, char** argv) {
             if (damaged.size() > 80)
                 damaged[70] ^= 0xFF;
             write_seed("damaged-block.update", 0, damaged);
+
+            // Mode 16 repairs the checksums. One index that is stored uncompressed lets mutations of its
+            // fields through.
+            const auto rd = archive::ArchiveReader::open(a);
+            const std::size_t end = rd ? static_cast<std::size_t>(rd->trailer().primary_index_offset) : 0;
+            if (rd && end < bytes.size()) {
+                const Bytes body = archive::encode_index_body(rd->index());
+                archive::IndexHeader h;
+                h.raw_size = h.stored_size = body.size();
+                archive::Trailer tr = rd->trailer();
+                tr.secondary_index_offset = 0;
+                Bytes bare(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(end));
+                for (const Bytes& part :
+                     {archive::encode_index_header(h, 0), body, archive::encode_trailer(tr)})
+                    bare.insert(bare.end(), part.begin(), part.end());
+                write_seed("open-index.update", 16, bare);
+                write_seed("open-index-check-content.update", 17, bare);
+                write_seed("open-index-keep-deleted.update", 18, bare);
+            } else {
+                std::fprintf(stderr, "seed update open index failed\n");
+                ++failures;
+            }
         } else {
             std::fprintf(stderr, "seed update plain failed\n");
             ++failures;
@@ -1353,8 +1383,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "seed update recovery failed\n");
             ++failures;
         }
-        stdfs::remove_all(in, ec);
-        stdfs::remove(a, ec);
+        stdfs::remove_all(root, ec);
     }
 
     // cli: NUL-separated argv lists exercising commands, flags, --set overrides, and limits.

@@ -213,13 +213,12 @@ void verify_and_extract_matches(const stdfs::path& archive_path, const stdfs::pa
 }
 
 Result<CreateReport> make_initial_archive(const stdfs::path& archive_path, std::vector<stdfs::path> inputs,
-                                          std::string_view profile_name = "Quick",
-                                          std::string_view password = {}, unsigned recovery_pct = 0,
-                                          bool deterministic = false) {
+                                          const config::Profile& profile, std::string_view password = {},
+                                          unsigned recovery_pct = 0, bool deterministic = false) {
     CreateOptions co;
     co.inputs = std::move(inputs);
     co.output = archive_path;
-    co.profile = *config::find_builtin(profile_name);
+    co.profile = profile;
     co.overwrite = true;
     co.deterministic = deterministic;
     co.threads = 2;
@@ -228,6 +227,14 @@ Result<CreateReport> make_initial_archive(const stdfs::path& archive_path, std::
         co.encryption = archive::EncryptOptions{password, 1, 8192};
     Progress pr;
     return create_archive(co, pr);
+}
+
+Result<CreateReport> make_initial_archive(const stdfs::path& archive_path, std::vector<stdfs::path> inputs,
+                                          std::string_view profile_name = "Quick",
+                                          std::string_view password = {}, unsigned recovery_pct = 0,
+                                          bool deterministic = false) {
+    return make_initial_archive(archive_path, std::move(inputs), *config::find_builtin(profile_name),
+                                password, recovery_pct, deterministic);
 }
 
 } // namespace
@@ -1164,8 +1171,14 @@ TEST(Update, JsonReportAndNoNamesRedactionWork) {
     EXPECT_EQ(redacted->find("new_secret.txt"), std::string::npos);
 }
 
-TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
-    TempDir t("update-chains");
+namespace {
+
+/// Ten updates of a folder with random changes; every state is extracted and compared. With `many_blocks` the
+/// folder has 40 larger files and one or two changes per update, so that updates keep blocks; else they are
+/// mostly made anew. Returns how many of the updates copied a block.
+unsigned run_random_chains(const TempDir& t, bool many_blocks) {
+    unsigned keeping = 0;
+    const std::size_t scale = many_blocks ? 12 : 1;
     for (std::uint32_t chain = 0; chain < 10; ++chain) {
         const std::uint32_t seed = 20260600u + chain;
         SCOPED_TRACE("chain=" + std::to_string(chain) + " seed=" + std::to_string(seed));
@@ -1177,7 +1190,7 @@ TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
         std::vector<std::string> live_files;
         int next_id = 0;
         auto make_file = [&](const std::string& rel) {
-            const std::size_t sz = 500 + (g() % 4000);
+            const std::size_t sz = scale * (500 + (g() % 4000));
             write_bytes(src / rel, (g() % 2 == 0) ? compressible_bytes(sz, g) : random_bytes(sz, g));
 #if defined(_WIN32)
             if (g() % 4 == 0)
@@ -1187,17 +1200,25 @@ TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
 #endif
             live_files.push_back(rel);
         };
-        for (int i = 0; i < 12; ++i)
+        for (int i = 0; i < (many_blocks ? 40 : 12); ++i)
             make_file("init_" + std::to_string(next_id++) + ".dat");
 
         const bool encrypted = (chain == 6 || chain == 7);
         const bool with_recovery = (chain == 8 || chain == 9);
         const std::string pw = encrypted ? "chain-pw-" + std::to_string(chain) : "";
-        ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick", pw, with_recovery ? 5u : 0u));
+        config::Profile profile = *config::find_builtin("Quick");
+        if (many_blocks && chain % 2 == 0)
+            profile.solid.block_mib = 1;
+        else if (many_blocks)
+            profile.solid.enabled = false;
+        const auto created = make_initial_archive(arc, {src}, profile, pw, with_recovery ? 5u : 0u);
+        EXPECT_TRUE(created) << created.error().message;
+        if (!created)
+            return keeping;
 
         for (int step = 0; step < 10; ++step) {
             SCOPED_TRACE("step=" + std::to_string(step));
-            for (int op = 0; op < 10; ++op) {
+            for (int op = 0; op < (many_blocks ? 1 + static_cast<int>(chain / 2 % 2) : 10); ++op) {
                 const auto kind = static_cast<unsigned>(g() % 5);
                 if (kind == 0 || live_files.size() <= 3) {
                     // Add a new file (possibly inside a nested subdir).
@@ -1214,7 +1235,7 @@ TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
                     const std::size_t idx = g() % live_files.size();
                     const stdfs::path p = src / live_files[idx];
                     if (stdfs::is_regular_file(p)) {
-                        const std::size_t sz = 400 + (g() % 5000);
+                        const std::size_t sz = scale * (400 + (g() % 5000));
                         write_bytes(p, (g() % 2 == 0) ? compressible_bytes(sz, g) : random_bytes(sz, g));
                     }
                 } else if (kind == 2) {
@@ -1247,21 +1268,37 @@ TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
             UpdateOptions uo;
             uo.archive = arc;
             uo.inputs = {src};
-            uo.profile = *config::find_builtin("Quick");
+            uo.profile = profile;
             uo.check_content = (step % 3 == 0);
             uo.threads = 2;
             if (encrypted)
                 uo.password = [&pw] { return archive::SecretBytes::copy(pw); };
             Progress pr;
             const auto ur = update_archive(uo, pr);
-            ASSERT_TRUE(ur) << ur.error().message;
+            EXPECT_TRUE(ur) << ur.error().message;
+            if (!ur)
+                return keeping;
             EXPECT_TRUE(ur->post_write_verified);
+            keeping += ur->blocks_copied > 0;
             if (with_recovery) {
                 EXPECT_GT(ur->recovery_bytes, 0u);
             }
             verify_and_extract_matches(arc, src, t / "extract_check", pw, true);
         }
     }
+    return keeping;
+}
+
+} // namespace
+
+TEST(Update, TenRandomizedUpdateChainsExtractExactly) {
+    TempDir t("update-chains");
+    run_random_chains(t, false);
+}
+
+TEST(Update, TenChainsThatKeepBlocksExtractExactly) {
+    TempDir t("update-chains-many-blocks");
+    EXPECT_GE(run_random_chains(t, true), 70u) << "of 100 updates copied a block";
 }
 
 TEST(Update, BlockDependenciesArePreservedAndPropagateWhenDropped) {

@@ -1,6 +1,7 @@
 // Fuzz target: incremental update of a damaged or crafted old archive.
 // Byte 0 selects flags (check_content, keep_deleted, dry_run, encrypted
-// password) and the remaining bytes are written as the old archive file.
+// password, repaired checksums) and the remaining bytes are written as the old
+// archive file.
 // Invariants:
 //  - never crashes, leaks, hangs, or exceeds the configured read limits;
 //  - if update reports success and wrote a new archive, the new archive passes
@@ -8,13 +9,16 @@
 //  - if update fails or runs in dry-run mode, the old archive file is unchanged
 //    byte for byte and no temporary file remains.
 #include "archive/crypto.hpp"
+#include "archive/format.hpp"
 #include "config/profile.hpp"
+#include "core/hash.hpp"
 #include "engine/update.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -51,6 +55,51 @@ struct FuzzDir {
     }
 };
 
+std::uint64_t get_u64(MutableByteSpan file, std::size_t at) {
+    std::uint64_t v = 0;
+    std::memcpy(&v, file.data() + at, sizeof(v));
+    return v;
+}
+
+void put_u64(MutableByteSpan file, std::size_t at, std::uint64_t v) {
+    std::memcpy(file.data() + at, &v, sizeof(v));
+}
+
+/// Makes the checksums and the trailer fit what the file holds, so that a mutation is not refused for its
+/// checksum. The checksum of an index is that of its stored bytes: right only for one that is stored
+/// uncompressed.
+void repair_checksums(MutableByteSpan file) {
+    using namespace archive;
+    if (file.size() < kHeaderSize + kTrailerSize)
+        return;
+    const auto seal = [](MutableByteSpan part, std::uint64_t seed) {
+        put_u64(part, part.size() - 8, xxh3_64(part.first(part.size() - 8), seed));
+    };
+    seal(file.first(kHeaderSize), 0);
+    const std::uint64_t seed = get_u64(file, 36) ^ get_u64(file, 44);
+    const MutableByteSpan trailer = file.last(kTrailerSize);
+    static_assert(kBlockHeaderSize == kIndexHeaderSize);
+    for (std::size_t at = kHeaderSize; at + kIndexHeaderSize + kTrailerSize <= file.size();) {
+        std::uint32_t magic = 0;
+        std::memcpy(&magic, file.data() + at, sizeof(magic));
+        const std::uint64_t stored = get_u64(file, at + 16);
+        if ((magic != kBlockMagic && magic != kIndexMagic) ||
+            stored > file.size() - kTrailerSize - kIndexHeaderSize - at) {
+            ++at;
+            continue;
+        }
+        put_u64(file, at + 32, xxh3_64(file.subspan(at + kIndexHeaderSize, stored), seed));
+        seal(file.subspan(at, kIndexHeaderSize), seed);
+        if (magic == kIndexMagic) {
+            put_u64(trailer, 8, at);
+            put_u64(trailer, 24, kIndexHeaderSize + stored);
+        }
+        at += kIndexHeaderSize + stored;
+    }
+    put_u64(trailer, 32, file.size());
+    seal(trailer, 0);
+}
+
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
@@ -58,7 +107,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         return 0;
     static const FuzzDir env;
     const std::uint8_t mode = data[0];
-    const ByteSpan raw(data + 1, size - 1);
+    Bytes raw(data + 1, data + size);
+    if ((mode & 16u) != 0)
+        repair_checksums(raw);
 
     const stdfs::path arc = env.root / "old.pkra";
     {

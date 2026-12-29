@@ -3,11 +3,11 @@
 
   python3 scripts/check-recovery.py --package dist/packer-X.Y.Z-linux-x64-static.tar.gz \\
       --work-dir DIR --prev-cache DIR [--content-mib 1024] [--patterns 100] [--percent 3]
-      [--repeat 5] [--min-speed 0.9]
+      [--repeat 12] [--min-speed 0.9]
   python3 scripts/check-recovery.py --self-test
 
 1. Creates an archive of --content-mib MiB that cannot be compressed, with and
-   without a record in turn, and compares the median times.
+   without a record in turn, and compares the times (see speed_ratio).
 2. Damages it in --patterns ways, each time as many sectors as the record can
    repair or fewer, and compares every repaired archive with the original.
 3. Damages one sector more: the repair must fail and write nothing.
@@ -109,6 +109,16 @@ def child_seconds() -> float:
     return t.children_user + t.children_system
 
 
+def speed_ratio(without: list[float], with_record: list[float]) -> float:
+    """The median over pairs of rounds of the time without a record, divided by the time with one.
+
+    How long a creation takes also depends on the one before it: with a record it took 5.9 s after one without, and
+    5.2 s after one with (run 52244357375). So the rounds change their order, and only two together are compared.
+    """
+    assert len(without) == len(with_record) and len(without) % 2 == 0
+    return statistics.median(sum(without[i:i + 2]) / sum(with_record[i:i + 2]) for i in range(0, len(without), 2))
+
+
 def measure_speed(tool: str, content: pathlib.Path, work: pathlib.Path, percent: int,
                   repeat: int) -> tuple[pathlib.Path, float]:
     """The archive with a record, and how fast creating it is compared with one without."""
@@ -125,16 +135,16 @@ def measure_speed(tool: str, content: pathlib.Path, work: pathlib.Path, percent:
             if n:  # the first round fills the caches
                 times[record].append(time.perf_counter() - start)
                 busy[record].append(child_seconds() - start_busy)
-    without, with_record = statistics.median(times[False]), statistics.median(times[True])
+    speed = speed_ratio(times[False], times[True])
     sizes = [archive[r].stat().st_size for r in (False, True)]
-    print(f"creation: {without:.2f} s without a record, {with_record:.2f} s with {percent}%: "
-          f"speed ratio {without / with_record:.3f}; "
+    print(f"creation: {statistics.median(times[False]):.2f} s without a record, "
+          f"{statistics.median(times[True]):.2f} s with {percent}%: speed ratio {speed:.3f}; "
           f"{sizes[0]} -> {sizes[1]} bytes (+{100 * (sizes[1] / sizes[0] - 1):.2f}%)", flush=True)
     for record, name in ((False, "without"), (True, "with")):
         print(f"  {name}: {' '.join(f'{t:.2f}' for t in times[record])} s, "
               f"processor time {statistics.median(busy[record]):.2f} s", flush=True)
     archive[False].unlink()
-    return archive[True], without / with_record
+    return archive[True], speed
 
 
 def check_repairs(tool: str, whole: pathlib.Path, work: pathlib.Path, patterns: int) -> None:
@@ -228,6 +238,7 @@ def self_test() -> int:
                 if kind != "some":
                     assert len(mine) == p, kind
     assert segments(262145, 7865) == [(0, 262145, 262145, 7865, 1635)]
+    assert round(speed_ratio([5.42, 5.02, 5.43, 5.04], [5.92, 5.16, 5.91, 5.16]), 3) == 0.944
     print("check-recovery self-test PASSED")
     return 0
 
@@ -242,11 +253,13 @@ def main() -> int:
     ap.add_argument("--content-mib", type=int, default=1024)
     ap.add_argument("--patterns", type=int, default=100)
     ap.add_argument("--percent", type=int, default=3)
-    ap.add_argument("--repeat", type=int, default=5)
+    ap.add_argument("--repeat", type=int, default=12, help="an even number of rounds")
     ap.add_argument("--min-speed", type=float, default=0.9)
     args = ap.parse_args()
     if args.self_test:
         return self_test()
+    if args.repeat % 2:
+        ap.error("--repeat must be even")
     if not args.work_dir or not (args.package or args.packer):
         ap.error("--work-dir and --package or --packer are needed")
     work = args.work_dir / "recovery"
