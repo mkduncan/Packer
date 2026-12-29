@@ -4910,7 +4910,7 @@ decision gets a new entry that supersedes the old one.
 - **Method:** stream transform `wav-takx` (`0x0094` v1, extended tier). It takes
   the files that `wav-flac` takes and cuts them in the same way; the samples are
   a TAK-X stream instead of a FLAC stream. Both share `pcm_file.cpp`.
-- **Library:** TAK-X 2.16.0 (MIT), by the author of Packer. Only the library with
+- **Library:** TAK-X 2.17.0 (MIT), by the author of Packer. Only the library with
   its C interface is built, not the compatibility code for TAK 2.3.3 (LGPL).
 - **Measured** on `wav-cc0` (32,482,096 bytes, Linux, four threads, five rounds
   with the released 0.6.0 in turns, run

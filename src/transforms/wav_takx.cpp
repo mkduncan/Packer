@@ -1,6 +1,6 @@
 // WAVE and AIFF/AIFC PCM audio as TAK-X (D-0099). The sample frames of a file
 // with integer PCM samples (8, 16, 24, or 32 bits, 1 to 8 channels) are
-// stored as a TKX2 stream written by TAK-X 2.16.0; everything else stays in
+// stored as a TKX2 stream written by TAK-X 2.17.0; everything else stays in
 // the first part, as in wav-flac. The inverse decodes the stream, which is
 // lossless by definition, so any TAK-X encoder's stream would rebuild the same
 // file: the method binds no encoder. TAK-X writes the same bytes on every
@@ -138,10 +138,10 @@ public:
             m.version = 1;
             m.kind = MethodKind::transform;
             m.key = "wav-takx";
-            m.display_name = "WAVE PCM audio as TAK-X (TAK-X 2.16.0)";
+            m.display_name = "WAVE PCM audio as TAK-X (TAK-X 2.17.0)";
             m.family = "format-specific lossless audio coding";
             m.library = "TAK-X";
-            m.library_version = "2.16.0";
+            m.library_version = "2.17.0";
             m.license = "MIT";
             m.tier = Tier::extended;
             m.speed_note = "forward: TAK-X preset 1; inverse: TAK-X decoding";

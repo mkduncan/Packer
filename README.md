@@ -305,7 +305,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
   - `png-unfilter` (native + CharLS 2.4.5 JPEG-LS): scanline unfiltering and lossless JPEG-LS coding for photographic PNGs
   - `image-filter` v2 (native + CharLS 2.4.5 + libwebp 1.6.0 + libjxl 0.13.0): lossless 2D MED + green subtraction, JPEG-LS, WebP `VP8L`, or 8/16-bit JPEG XL Modular coding for uncompressed BMP, TGA, binary PGM/PPM, and hinted rasters
   - `wav-flac` v2 (libFLAC 1.5.0): lossless PCM WAVE and AIFF/AIFC audio coding
-  - `wav-takx` (TAK-X 2.16.0): the same files about 3% smaller, in Maximum and Extreme; archives with it need `0.7.0` or later
+  - `wav-takx` (TAK-X 2.17.0): the same files about 3% smaller, in Maximum and Extreme; archives with it need `0.7.0` or later
   - `base64-split`: Base64 in e-mails, HTML, notebooks, and JSON, stored decoded and compressed as what it is
   - `bcj2-x86` (LZMA SDK): 4-stream x86 executable call/jump separation
   - `container-split`: recursive decomposition of TAR (including PAX/GNU), ZIP/ZIP64 (OOXML, ODF, EPUB, JAR, APK, methods 0/8/12/14/93/95), SVR4 CPIO, ISO 9660, Debian `.deb`, RPM, Quake `.pak`, Doom `.wad`, Godot `.pck`, `ar`/`.lib` static archives, pictures and sound inside PDF and `.doc`/`.xls`/`.ppt` files, and embedded compressed frames inside `.pak`/Parquet/Arrow/SquashFS/binary containers
