@@ -34,7 +34,7 @@ Every method that format 1.0 defines is decoded by 0.1.0 and by every later
 1.x release. Method versions are permanent: a changed bitstream gets a new
 version or identifier, never a reinterpretation of an old one.
 
-| Method | Identifier, version | Kind | Decoder in 0.6.x |
+| Method | Identifier, version | Kind | Decoder in 0.7.x |
 |---|---|---|---|
 | store | 0x0000 v1 | codec | built in |
 | zstd | 0x0001 v1 | codec | Zstandard 1.6.0 |
