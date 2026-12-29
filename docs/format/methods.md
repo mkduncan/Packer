@@ -1166,6 +1166,100 @@ otherwise 44100 Hz; the rate does not affect decoding), and without a seek table
 or MD5. Its stream is the same on every platform, with every number of threads,
 and with or without SIMD.
 
+## gif-rebuild (`0x0095`, version 1, public)
+
+GIF image data as pixels (D-0100). GIF packs an image with LZW, which leaves a
+codec little to find. This method stores the pixels instead and writes the LZW
+codes again. The format is all that is needed: the method is bound to no encoder.
+
+Inputs: exactly two, the file without the image data of the `n` images that were
+taken out, and their pixels one after another, a byte (a palette index) each.
+Parameters:
+
+```
+varint n                 1 <= n <= 65536
+repeat n times:
+  u8 flags               0x80: all choices as in the image before, and only gap
+                         and pixels follow; it may not have a list. Otherwise
+                         0x01 a clear code comes first, 0x02 there is no end
+                         code, 0x04 list of clear codes, 0x08 list of data
+                         blocks, 0x10 zero bytes at the end; no other bit
+  with 0x04:  varint k, then k varints c[0..k-1]
+  else:       varint c   codes before a clear code; 0: there is none
+  with 0x08:  varint k, then k bytes, the size of each data block
+  else:       u8 size    of each data block but the last
+  with 0x10:  varint zeros
+  varint gap             bytes of the first input before the image data, >= 1
+  varint pixels          of this image
+```
+
+Decoding: for each image, `gap` bytes are copied from the first input. The last
+one of them is the image's LZW minimum code size `m`, 2 to 8. Then its codes are
+written, least significant bit first, from `m + 1` bits on. The table begins with
+the `2^m` single pixels; `2^m` is the clear code, `2^m + 1` the end code.
+
+1. With `0x01`, a clear code is written.
+2. While pixels are left: the code of the longest string in the table that the
+   next pixels begin with is written. If a pixel follows and the table has fewer
+   than 4096 entries, the string with that pixel becomes the next entry.
+3. Codes get one bit longer, up to 12, as a decoder needs it: it adds an entry
+   with every code but the first after a clear code (or the beginning), and the
+   change comes after the code with which its table has `2^bits` entries.
+4. A clear code empties the table to its beginning and sets the length to
+   `m + 1`. It is written before the next string when `c` codes came since the
+   last one (or the beginning). With a list, it is written when the number of
+   codes since then is the next value of the list, more than once where the
+   values say so, and also after the last string.
+5. Without `0x02`, the end code is written. The last byte is filled with zero
+   bits, and `zeros` zero bytes follow.
+
+The bytes are divided into data blocks, each with its size in a byte before it.
+The empty block that ends the image data is part of the first input. After the
+last image, the rest of the first input is copied. A pixel of `2^m` or more, a
+list that is not used up, a block size of 0, blocks that do not end with the
+data, pixels that are left, and a size other than the recorded one are
+corruption.
+
+Encoder (informative): follows the blocks of a `GIF87a` or `GIF89a` file and
+decodes each image. An image is taken out when the decoding above gives its data
+blocks again. That needs an encoder which always took the longest string, as
+nearly all do; other images stay in the file as they are. The method is kept
+when the transform guard estimates its parts smaller than the file.
+
+## base64-split (`0x0096`, version 1, public)
+
+Base64 in a text, decoded (D-0101): attachments in e-mails, pictures and fonts in
+HTML, notebooks, and JSON. Each run is a stream of its own, which is identified,
+transformed, and compressed like a file.
+
+Inputs: exactly `n + 1`, the text without its runs, then the decoded runs in
+their order. Parameters:
+
+```
+varint n                 1 <= n <= 8192
+repeat n times:
+  varint gap             bytes of the text before the run (after the run before)
+  u8 layout              0: line and line_end of the run before; 1: one line; 2:
+  with 2:  varint line       characters in a line, >= 1
+           varint k, then k bytes line_end, 1 <= k <= 64
+```
+
+Decoding: `gap` bytes are copied from the text, then the run is written: the
+part in Base64 (RFC 4648, Section 4, the alphabet with `+` and `/`) with its
+padding, and `line_end` after every `line` characters but not after the last
+one. After the last run, the rest of the text is copied. An empty part, a
+`layout` of 0 for the first run, a gap beyond the text, and a size other than
+the recorded one are corruption.
+
+Encoder (informative): takes runs of at least 2048 characters with at least 40
+different ones, in one line or in lines of one length of 24 characters or more
+(the last may be shorter), with the same line end throughout: LF or CR LF, also
+as JSON writes them (`\n`, `\r\n`), and the spaces or tabs after it. Only
+complete groups of four characters are taken, and padding only where an encoder
+would write the same. A text is searched when one of its first 1,048,576 bytes
+begins such a run. The transform guard measures the parts, although they are
+smaller than the text, and keeps the text when it is estimated smaller.
+
 ## container-split (`0x0086`, version 1, public)
 
 Structural decomposition. The original stream is cut into a skeleton and

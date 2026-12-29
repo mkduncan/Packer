@@ -4936,3 +4936,45 @@ decision gets a new entry that supersedes the old one.
   time of `wav-flac` to that of TAK-X, and TAK-X's seek table and MD5 (the archive decodes whole
   streams and has a digest of the file).
 
+<a id="d-0100"></a>
+## D-0100 GIF images as pixels (0.7.0)
+
+- **Problem:** GIF packs its images with LZW, so Packer stored a GIF file nearly
+  as large as it is.
+- **Method:** stream transform `gif-rebuild` (`0x0095` v1, core tier). The pixels
+  are a stream of their own, and the LZW codes are written again on extraction.
+- **No encoder is bound.** LZW gives an encoder three choices: which string a
+  code stands for, where the table is cleared, and how the bytes are divided into
+  blocks. All images of the 115 files of `gif-docs` take the longest string each
+  time. The other two choices are parameters, 5 to 12 bytes for most images and
+  one byte when an image makes the choices of the image before.
+- **Decision:** on in every profile with transformations. The transform guard
+  measures each file.
+- **Rejected:** a list of corrections for images whose encoder does not take the
+  longest string. None of the 115 files needs one; such an image stays as it is.
+- **Compatibility:** as for `wav-takx`: 0.6.0 and older refuse the files that use
+  it. `--set transforms.gif-rebuild=false` makes archives that they read whole.
+
+<a id="d-0101"></a>
+## D-0101 Base64 in texts, decoded (0.7.0)
+
+- **Problem:** Base64 writes three bytes as four characters. A codec gets most of
+  that back, but a picture in it is never seen as a picture, and the repeated
+  parts of two attachments do not look alike.
+- **Method:** stream transform `base64-split` (`0x0096` v1, core tier). Each run is
+  decoded and becomes a stream, so that a JPEG in an e-mail goes through
+  `jpeg-brunsli` and equal attachments are stored once.
+- **What counts as a run:** at least 2048 characters in one line, or in lines of one
+  length. Its index entries cost more than a shorter one gives. At least 40
+  different characters keep out hexadecimal digits, DNA, and numbers, which are
+  easier to compress as they are.
+- **Decision:** on in every profile with transformations. The parts are always
+  smaller than the text, so the transform guard measures them (`measure_parts`);
+  otherwise a text could grow, because its Base64 is no longer beside text like
+  it.
+- **Cost accepted:** the classifier reads up to 1 MiB of a text instead of 64 KiB,
+  because the attachment of an e-mail or the first picture of a notebook often
+  lies behind that. Base64 that begins later in a file is not found.
+- **Rejected:** the alphabet of URLs (`-` and `_`), lines shorter than 24
+  characters, and Base64 inside binary files.
+- **Compatibility:** as for `gif-rebuild`, with `--set transforms.base64-split=false`.
