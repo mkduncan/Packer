@@ -1111,18 +1111,24 @@ int cmd_update(const Args& a) {
     }();
     if (!prof)
         return fail_config(prof.error());
-    auto v = config::validate_profile(*prof);
-    issues.insert(issues.end(), v.begin(), v.end());
-    if (!issues.empty())
-        err(config::format_issues(issues));
-    if (config::has_errors(issues))
-        return exit_usage;
-
     engine::UpdateOptions o;
-    if (!a.value("profile"))
-        o.archive_profile = [&a](const std::string& builtin) {
-            return apply_overrides(*config::find_builtin(builtin), a);
+    if (a.value("profile")) {
+        auto v = config::validate_profile(*prof);
+        issues.insert(issues.end(), v.begin(), v.end());
+        if (!issues.empty())
+            err(config::format_issues(issues));
+        if (config::has_errors(issues))
+            return exit_usage;
+    } else {
+        // Only the archive says which profile the options must fit.
+        o.archive_profile = [&a](const std::string& builtin) -> Result<config::Profile> {
+            PACKER_TRY_ASSIGN(config::Profile own, apply_overrides(*config::find_builtin(builtin), a));
+            const auto v = config::validate_profile(own);
+            if (!v.empty() && !config::has_errors(v)) // update_archive reports errors
+                err(config::format_issues(v));
+            return own;
         };
+    }
     o.archive = to_path(a.positional[0]);
     for (std::size_t i = 1; i < a.positional.size(); ++i)
         o.inputs.push_back(to_path(a.positional[i]));

@@ -2139,19 +2139,24 @@ TEST(Update, TheProfileOptionOverridesTheArchivesProfile) {
     std::mt19937 g(910);
     write_bytes(src / "a.txt", compressible_bytes(64'000, g));
     const stdfs::path arc = t / "backup.pkra";
-    const auto run = [&](const std::string& command, const std::vector<std::string>& options) {
+    const auto run = [&](const std::string& command, const std::vector<std::string>& options,
+                         int expected = cli::exit_success) {
         std::vector<std::string> args{"packer",    command, arc.string(),   src.string(),        "--quiet",
                                       "--threads", "2",     "--config-dir", (t / "cfg").string()};
         args.insert(args.end(), options.begin(), options.end());
-        EXPECT_EQ(cli::run(args), cli::exit_success) << command;
+        EXPECT_EQ(cli::run(args), expected) << command;
         const auto rd = archive::ArchiveReader::open(arc);
         return rd ? profile_in_writer(rd->index().writer) : rd.error().message;
     };
     EXPECT_EQ(run("create", {"--profile", "Quick"}), "Quick");
     write_bytes(src / "b.txt", compressible_bytes(30'000, g));
     EXPECT_EQ(run("update", {}), "Quick");
+    // This limit fits the 16 MiB blocks of Quick, and not the larger ones of Balanced and Maximum.
+    write_bytes(src / "limit.txt", compressible_bytes(30'000, g));
+    EXPECT_EQ(run("update", {"--dry-run", "--set", "resources.max_decode_memory_mib=16"}), "Quick");
     write_bytes(src / "c.txt", compressible_bytes(30'000, g));
     EXPECT_EQ(run("update", {"--profile", "Maximum"}), "Maximum");
+    EXPECT_EQ(run("update", {"--set", "resources.max_decode_memory_mib=16"}, cli::exit_usage), "Maximum");
     write_bytes(src / "d.txt", compressible_bytes(30'000, g));
     EXPECT_EQ(run("update", {}), "Maximum");
 }
