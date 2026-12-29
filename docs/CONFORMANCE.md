@@ -236,9 +236,17 @@ Every work item has its own row (Rule 17). No row is closed on compile-only or s
 | UPD-02 | `update.cpp` | The old archive stays whole until the new one is written and verified | verified | `a800b61` | 50 kills before the rename in `linux-update`, run `52287145655`; `Update.RefusesMissingEmptyDeterministicAndDamagedArchives` |
 | UPD-03 | `update.cpp` | Repeated updates do not let an archive grow without limit (25% of a block, 3% of the archive) | verified | `b2f5c05` | `Update.WholeArchiveThreePercentDeadLimitReencodesDeadestBlocks`; growth over ten updates in run `52287145655` |
 | UPD-04 | `update.cpp` | An encrypted archive gets a new identifier, salt and data key with each update | verified | `a800b61` | `Update.EncryptedArchiveResealsWithFreshKeySaltAndPreservedKdfCost` |
-| UPD-05 | `update.cpp` | A file that was renamed and cannot be read keeps its old entry (lost by 0.6.0) | implemented | `2cc0369` | `Update.RenamedFileThatCannotBeReadKeepsItsOldEntry`, `Update.OnlyWhatNoOtherFileClaimsIsKeptForAnUnreadableFile`, `Update.RefusesWhenTheOldPlaceOfAnUnreadableFileIsTaken` |
-| UPD-06 | `check-update.py` | The chains copy blocks instead of making the archive anew (at least 100 of 200 updates) | implemented | `74feb5f` | `linux-update`; `Update.TenChainsThatKeepBlocksExtractExactly` |
-| UPD-07 | `update.cpp`, `create.cpp` | An update without options uses the built-in profile that the archive names, and keeps it (D-0098) | implemented | this change | `Update.TheArchivesProfileIsUsedAndKept`, `Update.TheProfileOptionOverridesTheArchivesProfile`, `Update.OnlyTheNameOfABuiltinProfileCountsInTheWriterText`, `Profiles.SameAsBuiltinComparesWhatIsCompressedAndNotTheName`, `GuiModel.AnUpdateKeepsTheArchivesProfileUnlessTheWorkingProfileIsChosen`; `linux-update` compares sizes on `sources` |
+| UPD-05 | `update.cpp` | A file that was renamed and cannot be read keeps its old entry (lost by 0.6.0) | verified | `2cc0369` | `Update.RenamedFileThatCannotBeReadKeepsItsOldEntry`, `Update.OnlyWhatNoOtherFileClaimsIsKeptForAnUnreadableFile`, `Update.RefusesWhenTheOldPlaceOfAnUnreadableFileIsTaken`; run `52484869091` |
+| UPD-06 | `check-update.py` | The chains copy blocks instead of making the archive anew (at least 100 of 200 updates) | verified | `74feb5f` | `linux-update`; `Update.TenChainsThatKeepBlocksExtractExactly`; run `52484869091` |
+| UPD-07 | `update.cpp`, `create.cpp` | An update without options uses the built-in profile that the archive names, and keeps it (D-0098) | verified | `31ec3ad` | `Update.TheArchivesProfileIsUsedAndKept`, `Update.TheProfileOptionOverridesTheArchivesProfile`, `Update.OnlyTheNameOfABuiltinProfileCountsInTheWriterText`, `Profiles.SameAsBuiltinComparesWhatIsCompressedAndNotTheName`, `GuiModel.AnUpdateKeepsTheArchivesProfileUnlessTheWorkingProfileIsChosen`; `linux-update` compares sizes on `sources`; run `52484869091` |
+
+## Transforms of 0.7.0
+
+| ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
+|---|---|---|---|---|---|
+| TRF-01 | `wav_takx.cpp` | WAVE and AIFF audio is stored as TAK-X at Maximum and Extreme and comes back byte for byte (D-0099) | verified | `ce70fe1` | `WavTakx.*`; reference archive in `format-1.1c`; run `52484869091` |
+| TRF-02 | `gif_rebuild.cpp` | GIF images are stored as pixels and written again byte for byte; another encoder's image stays as it is (D-0100) | verified | `ebd9375` | `GifRebuild.*`; reference archive in `format-1.1c`; run `52484869091` |
+| TRF-03 | `base64_split.cpp` | Base64 in a text is stored decoded and comes back byte for byte (D-0101) | verified | `ebd9375` | `Base64Split.*`; reference archive in `format-1.1c`; run `52484869091` |
 
 ## First- & Second-Pass Review Defects Tracking
 

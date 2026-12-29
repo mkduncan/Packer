@@ -20,18 +20,20 @@ the archive format is versioned independently (docs/format/).
 - **Files that stand in a text as Base64 are compressed as what they are:** pictures in web pages and notebooks, attachments of e-mails. The 19 files of `base64-text` (48,095,273 bytes) take 19,537,980 bytes at Balanced instead of 25,687,995 (24% less), and 17,744,083 at Maximum instead of 25,092,587 (29% less). It needs at least 2,048 characters in one piece, and finds only what begins in the first 1 MiB of a text.
 - **WAVE and AIFF audio is about 3% smaller at Maximum and Extreme.** The samples are stored as a TAK-X stream instead of a FLAC stream: the 11 files of `wav-cc0` take 16,228,926 bytes instead of 16,738,034. The files come back byte for byte, as before.
 
-### Slower than before
-- **GIF images and Base64 take many times as long, because they were only copied or packed as text before.** Medians of five runs with four threads against `0.6.0` (run `52453898656`):
+### Slower than before, and more memory
+- **Files of the three kinds take longer to pack and to extract, some of them many times as long, and need more memory:** `0.6.0` only copied GIF images and packed Base64 as text. Medians of five runs with four threads, `0.6.0` first; the memory is the highest of all runs ([every data set](docs/reports/release-0.7.0-against-0.6.0.md)):
 
-  | Files | Profile | Create, `0.6.0` | Create, `0.7.0` | Extract, `0.6.0` | Extract, `0.7.0` |
+  | Files | Profile | Create, s | Extract, s | Memory to create, MiB | Memory to extract, MiB |
   | :--- | :--- | ---: | ---: | ---: | ---: |
-  | `gif-docs`, 24 MB | Balanced | 0.20 s | 6.01 s | 0.04 s | 0.72 s |
-  | | Maximum | 0.17 s | 180.97 s | 0.04 s | 2.95 s |
-  | `base64-text`, 48 MB | Balanced | 0.80 s | 16.95 s | 0.09 s | 4.04 s |
-  | | Maximum | 91.31 s | 101.72 s | 0.31 s | 14.36 s |
+  | `gif-docs`, 24 MB | Balanced | 0.11 to 7.17 | 0.04 to 0.80 | 86 to 198 | 56 to 158 |
+  | | Maximum | 0.10 to 217.27 | 0.04 to 3.36 | 86 to 982 | 56 to 333 |
+  | `base64-text`, 48 MB | Balanced | 0.85 to 21.42 | 0.10 to 4.74 | 229 to 386 | 70 to 358 |
+  | | Maximum | 113.92 to 124.44 | 0.37 to 16.54 | 626 to 1,127 | 143 to 439 |
+  | `silesia`, 212 MB, with 795 GIF images in two files | Balanced | 7.22 to 7.42 | 0.66 to 0.76 | 527 to 413 | 319 to 328 |
+  | | Maximum | 166.82 to 257.90 | 3.08 to 3.67 | 1,099 to 1,185 | 410 to 436 |
+  | `wav-cc0`, 32 MB of audio | Maximum | 1.27 to 2.51 | 0.12 to 0.25 | 87 to 143 | 58 to 59 |
 
-  The same holds for GIFs inside other files: `silesia` takes 199.4 instead of 133.5 s to create at Maximum and 3.03 instead of 2.58 s to extract; at Balanced 5.95 instead of 5.70 s and 0.65 instead of 0.56 s (run `52453908882`). Files without GIF or Base64 keep their speed. The two options under "Changed behaviour" give the old times and sizes.
-- **Creating and extracting archives of WAVE or AIFF audio at Maximum takes about twice as long:** `wav-cc0` is created in 2.51 instead of 1.27 s and extracted in 0.25 instead of 0.12 s (four threads, run `52481286394`). That is the cost of the smaller files; Balanced keeps its speed.
+  The other seven data sets, and audio at Balanced, keep their speed and memory. The three options under "Changed behaviour" give the old times and sizes.
 
 ## [0.6.0] - 2026-12-28
 

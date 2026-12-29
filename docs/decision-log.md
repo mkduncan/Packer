@@ -4962,7 +4962,8 @@ decision gets a new entry that supersedes the old one.
 - **GIFs inside other files:** in `silesia`, `mozilla` holds 714 of them and `samba`
   81, and Packer opens both files. Maximum makes `mozilla` 10.9% and `samba` 8.9%
   smaller, and the corpus 3.29% (Balanced: 0.43%). Alone, `mozilla` takes as long
-  as before. The whole corpus takes 199.4 s instead of 133.5 s at Maximum. Probably
+  as before. The whole corpus takes 199.4 s instead of 133.5 s at Maximum (257.9 s
+  instead of 166.8 s on another processor). Probably
   the pixels fill one more block, which is packed when the other threads have
   nothing left to do; that was not measured (runs
   [`52453908882`](https://github.com/mkduncan/Packer/actions/runs/52453908882),
