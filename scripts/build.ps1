@@ -4,7 +4,8 @@
 
 .DESCRIPTION
   Wraps the CMake presets so local runs and CI execute identical steps.
-  Steps: configure, build, test (fast|full|extended|none), verify (static-link
+  Steps: configure, build, test (fast|full|extended|none; win-asan also has
+  roundtrip|without-roundtrip, the two halves of full), verify (static-link
   allowlist), sign (disabled unless -Sign and operator credentials are given;
   scripts/sign.ps1), package (portable zip under dist/). Runs inside an MSVC
   developer environment automatically on Windows.
@@ -14,7 +15,7 @@
 #>
 param(
     [string]$Preset = "win-release",
-    [ValidateSet("none", "fast", "full", "extended")][string]$Tier = "fast",
+    [ValidateSet("none", "fast", "full", "extended", "roundtrip", "without-roundtrip")][string]$Tier = "fast",
     [switch]$Verify,
     [switch]$Sign,
     [switch]$Package,

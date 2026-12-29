@@ -236,6 +236,8 @@
     { "name": "win-debug-full", "inherits": "test-base", "configurePreset": "win-debug", "filter": { "include": { "label": "^(fast|full)$" } } },
     { "name": "win-core-full", "inherits": "test-base", "configurePreset": "win-core", "filter": { "include": { "label": "^(fast|full)$" } } },
     { "name": "win-asan-full", "inherits": "test-base", "configurePreset": "win-asan", "filter": { "include": { "label": "^(fast|full)$" } } },
+    { "name": "win-asan-roundtrip", "inherits": "test-base", "configurePreset": "win-asan", "filter": { "include": { "label": "^(fast|full)$", "name": "^full[.]RoundTrip[.]" } } },
+    { "name": "win-asan-without-roundtrip", "inherits": "test-base", "configurePreset": "win-asan", "filter": { "include": { "label": "^(fast|full)$" }, "exclude": { "name": "^full[.]RoundTrip[.]" } } },
     { "name": "win-clangcl-ubsan-full", "inherits": "test-base", "configurePreset": "win-clangcl-ubsan", "filter": { "include": { "label": "^(fast|full)$" } } },
     { "name": "win-coverage-full", "inherits": "test-base", "configurePreset": "win-coverage", "filter": { "include": { "label": "^(fast|full)$" } } },
     { "name": "linux-static-core-full", "inherits": "test-base", "configurePreset": "linux-static-core", "filter": { "include": { "label": "^(fast|full)$" } } },

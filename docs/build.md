@@ -94,7 +94,7 @@ building the named preset.
 
 | What | Command | Notes |
 |---|---|---|
-| AddressSanitizer | `ctest --preset win-asan-full` | MSVC ASan; `full.Cli.MemoryCapEndsWithADocumentedExitCode` is disabled there (ASan reserves shadow memory beyond the cap) |
+| AddressSanitizer | `ctest --preset win-asan-full` | MSVC ASan; `full.Cli.MemoryCapEndsWithADocumentedExitCode` is disabled there (ASan reserves shadow memory beyond the cap). CI runs it as two jobs, `win-asan-roundtrip` and `win-asan-without-roundtrip` |
 | UndefinedBehaviorSanitizer | `ctest --preset win-clangcl-ubsan-full` | clang-cl, every check fatal (`-fno-sanitize-recover=all`) |
 | Memory leaks | `ctest --preset win-debug-full` | debug CRT heap: `full.Leaks.RepeatedJobsLeaveNoAllocationBehind` |
 | Code analysis | `cmake --build --preset win-analyze` | `/analyze` warnings of first-party code are listed in the build log |
