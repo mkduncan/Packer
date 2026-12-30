@@ -147,8 +147,9 @@ TEST(GifRebuild, ThreadsRebuildTheSameFile) {
         const auto a = tf().inverse(changed, o.params, file.size(), one);
         const auto b = tf().inverse(changed, o.params, file.size(), tc);
         ASSERT_EQ(a.has_value(), b.has_value());
-        if (a)
+        if (a) {
             EXPECT_TRUE(*a == *b);
+        }
         std::stop_source stop;
         stop.request_stop();
         tc.stop = stop.get_token();

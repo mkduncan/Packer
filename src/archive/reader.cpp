@@ -1700,8 +1700,9 @@ public:
 
     // Rebuilds derived inputs that are not bulky side by side (D-0102). The
     // caller's thread reads the stored streams under them, in order, and other
-    // threads run the transforms, within the budget. An input that fails is
-    // left to rebuild(), which then says what is wrong.
+    // threads run the transforms. There is room for all of it within the budget
+    // before it is read. An input that fails or needs more than the budget is
+    // left to rebuild().
     void rebuild_together() {
         constexpr std::uint64_t kWorthwhile = 256ull << 10; // of rebuilt bytes in all
         constexpr std::uint64_t kBatch = 2ull << 20;        // small inputs share a thread
@@ -1717,10 +1718,12 @@ public:
             return;
         struct Batch {
             std::vector<Part*> parts{};
+            Leaves leaves{};
             std::uint64_t need = 0;
             TaskHandle<std::vector<std::shared_ptr<const Bytes>>> task{};
         };
         std::deque<Batch> running;
+        Batch batch; // the next to run
         std::uint64_t held = 0;
         auto finish_first = [&] {
             Batch done = std::move(running.front());
@@ -1732,30 +1735,18 @@ public:
             }
             held -= done.need;
         };
-        auto next = parts_.begin();
-        while (next != parts_.end() && !stop_.stop_requested()) {
-            Batch batch;
-            auto leaves = std::make_shared<Leaves>();
-            for (; next != parts_.end() && batch.need < kBatch; ++next) {
-                if (!is_small(*next))
-                    continue;
-                std::uint64_t need = 0;
-                if (gather(next->id, *leaves, need)) {
-                    batch.parts.push_back(&*next);
-                    batch.need += need;
-                }
-            }
+        auto run_batch = [&] {
             if (batch.parts.empty())
-                continue;
-            while (!running.empty() &&
-                   (running.size() >= reader_.rebuild_threads_ || held + batch.need > budget))
+                return;
+            if (running.size() >= reader_.rebuild_threads_)
                 finish_first();
             std::vector<std::uint64_t> ids;
             ids.reserve(batch.parts.size());
             for (const Part* p : batch.parts)
                 ids.push_back(p->id);
-            batch.task = spawn_task(
-                [&index = reader_.index_, ids = std::move(ids), leaves = std::move(leaves), stop = stop_] {
+            batch.task =
+                spawn_task([&index = reader_.index_, ids = std::move(ids),
+                            leaves = std::make_shared<const Leaves>(std::move(batch.leaves)), stop = stop_] {
                     std::vector<std::shared_ptr<const Bytes>> out(ids.size());
                     try {
                         for (std::size_t i = 0; i < ids.size(); ++i)
@@ -1767,8 +1758,32 @@ public:
                     return out;
                 });
             held += batch.need;
-            running.push_back(std::move(batch));
+            running.push_back(std::exchange(batch, Batch{}));
+        };
+        auto make_room = [&](std::uint64_t need) {
+            if (batch.need + need > budget)
+                run_batch();
+            while (held + batch.need + need > budget)
+                finish_first();
+        };
+        for (Part& p : parts_) {
+            if (stop_.stop_requested())
+                break;
+            std::uint64_t need = 0;
+            if (!is_small(p) || !add_need(p.id, need))
+                continue;
+            make_room(need);
+            Leaves leaves;
+            if (!gather(p.id, leaves, need))
+                continue;
+            make_room(need);
+            batch.parts.push_back(&p);
+            batch.leaves.merge(leaves);
+            batch.need += need;
+            if (batch.need >= kBatch)
+                run_batch();
         }
+        run_batch();
         while (!running.empty())
             finish_first();
     }
@@ -1805,24 +1820,42 @@ private:
                (reader_.bulky_.empty() || !reader_.bulky_[static_cast<std::size_t>(p.id)]);
     }
 
-    // Reads the stored streams under a derived one, and adds up what rebuilding
-    // it needs. False when it cannot be rebuilt.
-    bool gather(std::uint64_t id, Leaves& leaves, std::uint64_t& need) {
+    // Adds up what the stored streams under a derived one take, and what the
+    // streams rebuilt from them do. False when it cannot be rebuilt or needs more
+    // than the budget.
+    bool add_need(std::uint64_t id, std::uint64_t& need) const {
         const StreamDesc& s = desc(id);
         const auto& reg = Registry::instance();
-        const StreamTransform* tf = reg.transform(s.method.id);
-        const std::uint64_t most = reader_.limits_.max_whole_stream;
-        if (s.size > most || !tf || !reg.can_decode(s.method.id, s.method.version))
+        const std::uint64_t budget = reader_.rebuild_budget_;
+        const std::uint64_t most = std::min(reader_.limits_.max_whole_stream, budget);
+        if (s.size > most || !reg.transform(s.method.id) || !reg.can_decode(s.method.id, s.method.version))
             return false;
         need += 2 * s.size;
         std::uint64_t total = 0;
+        for (const auto in : s.inputs) {
+            const StreamDesc& d = desc(in);
+            if (d.size > most - total)
+                return false;
+            total += d.size;
+            if (d.kind != StreamKind::derived)
+                need += d.size;
+            else if (!add_need(in, need))
+                return false;
+            if (need > budget)
+                return false;
+        }
+        return need <= budget;
+    }
+
+    // Reads the stored streams under a derived one. They tell how much more
+    // pictures need. False when that is not known or too much, and when a stream
+    // cannot be read.
+    bool gather(std::uint64_t id, Leaves& leaves, std::uint64_t& need) {
+        const StreamDesc& s = desc(id);
         std::vector<ByteSpan> stored;
         InputParts own(reader_, s.inputs, stop_);
         for (std::size_t i = 0; i < s.inputs.size(); ++i) {
             const std::uint64_t in = s.inputs[i];
-            if (own.size(i) > most - total)
-                return false;
-            total += own.size(i);
             if (desc(in).kind == StreamKind::derived) {
                 if (!gather(in, leaves, need))
                     return false;
@@ -1835,11 +1868,14 @@ private:
                     return false;
                 it = leaves.emplace(in, std::move(*view)).first;
             }
-            need += own.size(i);
             stored.push_back(it->second.bytes);
         }
-        if (stored.size() == s.inputs.size())
-            need += tf->working_memory(stored).value_or(reader_.rebuild_budget_);
+        if (stored.size() == s.inputs.size()) {
+            const auto more = Registry::instance().transform(s.method.id)->working_memory(stored);
+            if (!more || *more > reader_.rebuild_budget_ - need)
+                return false;
+            need += *more;
+        }
         return true;
     }
 

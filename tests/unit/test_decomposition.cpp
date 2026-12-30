@@ -1632,17 +1632,17 @@ TEST(Decomposition, BulkyDocumentsAreExtractedLast) {
 // The parts of one large file are rebuilt side by side, within the budget, and
 // what goes wrong is said as with one thread.
 TEST(Decomposition, PartsOfAFileAreRebuiltSideBySide) {
-    std::vector<Bytes> parts;
+    std::vector<TarEntry> parts;
     for (unsigned i = 0; i < 40; ++i) {
         std::mt19937 g(i);
-        Bytes b(i == 7 ? 3'000'000 : 300'000);
+        Bytes b(i == 7 ? 3'000'000 : 100'000);
         for (auto& c : b)
             c = static_cast<std::uint8_t>('a' + g() % 4);
-        parts.push_back(zlib_stream(b));
+        parts.push_back({std::format("{}.gz", i), gzip_member(b)});
     }
-    const Bytes pdf = pdf_with(parts);
+    const Bytes tar = tar_file(parts);
     TempDir t;
-    put(t / "in/a.pdf", pdf);
+    put(t / "in/a.tar", tar);
     const auto c = create(builtin("Balanced"), t / "in", t / "x.pkra");
     ASSERT_TRUE(c) << c.error().message;
     ASSERT_FALSE(applied(*c).empty()) << notes(*c);
@@ -1658,6 +1658,15 @@ TEST(Decomposition, PartsOfAFileAreRebuiltSideBySide) {
                 return e.stream;
         return std::uint64_t{0};
     };
+    {
+        const auto r = open(1, 0);
+        const auto& x = r.index();
+        ASSERT_EQ(std::ranges::count_if(
+                      x.streams[file_of(r)].inputs,
+                      [&](std::uint64_t in) { return x.streams[in].kind == archive::StreamKind::derived; }),
+                  40)
+            << notes(*c);
+    }
     for (const unsigned threads : {1u, 2u, 4u, 9u})
         for (const std::uint64_t budget :
              {std::uint64_t{0}, std::uint64_t{3} << 20, std::uint64_t{64} << 20}) {
@@ -1665,8 +1674,9 @@ TEST(Decomposition, PartsOfAFileAreRebuiltSideBySide) {
             auto r = open(threads, budget);
             const auto got = r.stream_bytes(file_of(r));
             ASSERT_TRUE(got) << got.error().message;
-            EXPECT_TRUE(*got == pdf);
-            EXPECT_EQ(r.inputs_shared(), threads > 1 && budget > 0 ? 40u : 0u);
+            EXPECT_TRUE(*got == tar);
+            // The text of the largest alone takes all of the smaller budget
+            EXPECT_EQ(r.inputs_shared(), threads == 1 || budget == 0 ? 0u : budget >> 20 == 3 ? 39u : 40u);
             EXPECT_EQ(r.blocks_decoded(), r.index().blocks.size());
         }
 
