@@ -558,6 +558,17 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
             }
         }
     }
+    {
+        std::string lane_names;
+        for (const auto& [key, lane] : lanes) {
+            std::uint64_t b = 0;
+            for (const auto& piece : lane.second)
+                b += piece.size();
+            lane_names += " " + key + ":" + std::to_string(b);
+        }
+        prof::Span r("result", std::string(parts < stored ? "KEPT " : "NOT  ") + std::string(name_).substr(0, 60) + lane_names, stored);
+        r.out = parts;
+    }
     if (parts < stored)
         return rec.replay(root);
     for (std::size_t i = first; i < records_.size(); ++i) {
