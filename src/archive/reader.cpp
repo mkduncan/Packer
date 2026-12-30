@@ -1760,7 +1760,8 @@ public:
                         for (std::size_t i = 0; i < ids.size(); ++i)
                             if (auto b = rebuild_from(index, ids[i], *leaves, stop))
                                 out[i] = std::make_shared<const Bytes>(std::move(*b));
-                    } catch (const std::bad_alloc&) { // NOLINT(bugprone-empty-catch): left to rebuild()
+                    } catch (const std::bad_alloc&) {
+                        out.clear(); // left to rebuild()
                     }
                     return out;
                 });
