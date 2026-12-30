@@ -81,6 +81,26 @@ def query_run_gh(repo: str, run_id: str) -> tuple[str | None, str | None, str | 
     return data.get("status"), data.get("conclusion"), None
 
 
+LINK_OR_ID_RE = re.compile(r"\[(?P<label>[^\[\]]*)\]\((?P<target>[^()\s]*)\)|`?\b(?P<id>D-\d{4}|L-\d{3})\b`?")
+RELATIVE_LINK_RE = re.compile(r"\]\((?![a-z][a-z0-9+.-]*:)[^)]*\)", re.I)
+NESTED_LINK_RE = re.compile(r"\[[^\[\]]*\[[^\[\]]*\]\([^()]*\)[^\[\]]*\]\(")
+
+
+def link_notes(text: str, base: str) -> str:
+    """A section of the changelog with full addresses under `base`, and with links for the identifiers that have none."""
+
+    def full(m: re.Match[str]) -> str:
+        if ident := m["id"]:
+            doc = "docs/decision-log.md" if ident.startswith("D-") else "docs/known-limitations.md"
+            return f"[`{ident}`]({base}/{doc}#{ident.lower()})"
+        if not RELATIVE_LINK_RE.search(m[0]):
+            return m[0]
+        target = m["target"]
+        return f"[{m['label']}]({base}/{'CHANGELOG.md' if target.startswith('#') else ''}{target})"
+
+    return LINK_OR_ID_RE.sub(full, text)
+
+
 def check_notes(
     text: str,
     repo: str,
@@ -103,6 +123,10 @@ def check_notes(
         if marker in text:
             line_no = text.count("\n", 0, text.index(marker)) + 1
             errors.append(f"possible mis-encoded text {marker!r} at line {line_no}")
+
+    for what, pattern in (("relative link", RELATIVE_LINK_RE), ("link inside a link", NESTED_LINK_RE)):
+        if m := pattern.search(text):
+            errors.append(f"{what} at line {text.count(chr(10), 0, m.start()) + 1}: {m[0]!r}")
 
     # 2. Required verification figures.
     if sha and f"`{sha}`" not in text:
@@ -321,12 +345,28 @@ def self_test() -> int:
         ("control_char", good + "\x0c"),
         ("mojibake_emdash", good + "\nHello \u00e2\u20ac\u201d world\n"),
         ("replacement_char", good + "\nBad \ufffd char\n"),
+        ("relative_link", good + "\nSee [cli.md](docs/cli.md#update).\n"),
+        ("nested_link", good + "\nSee [[`D-0100`](https://a.b/c)](https://a.b/d).\n"),
     ]
     for name, txt in bad_cases:
         e = check_notes(txt, repo, sha, self_id, lookup)
         if not e:
             print(f"SELF-TEST FAIL: {name} was expected to fail but passed", file=sys.stderr)
             return 1
+    base = f"https://github.com/{repo}/blob/v1.0.0"
+    changelog = pathlib.Path(__file__).resolve().parent.parent.joinpath("CHANGELOG.md").read_text(encoding="utf-8")
+    section = re.search(r"^## \[0\.7\.0\][^\n]*\n(.*?)(?=^## \[)", changelog, re.M | re.S)[1]
+    if not check_notes(section + good, repo, sha, self_id):
+        print("SELF-TEST FAIL: the relative links of 0.7.0 passed", file=sys.stderr)
+        return 1
+    if e := check_notes(link_notes(section, base) + good, repo, sha, self_id):
+        print(f"SELF-TEST FAIL: the section of 0.7.0 with full links: {e}", file=sys.stderr)
+        return 1
+    linked = link_notes("[cli](docs/cli.md#update), [D-0100](docs/decision-log.md#d-0100), `D-0101`, [top](#a), [web](https://a.b/c)", base)
+    if linked != (f"[cli]({base}/docs/cli.md#update), [D-0100]({base}/docs/decision-log.md#d-0100), "
+                  f"[`D-0101`]({base}/docs/decision-log.md#d-0101), [top]({base}/CHANGELOG.md#a), [web](https://a.b/c)"):
+        print(f"SELF-TEST FAIL: {linked}", file=sys.stderr)
+        return 1
     if wrong := self_test_readme():
         print(f"SELF-TEST FAIL: README check: {wrong}", file=sys.stderr)
         return 1

@@ -433,7 +433,9 @@ jobs:
           fi
           release_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           python3 - "$VER" "${GITHUB_REPOSITORY}" "$ref_link" "$CHECKED_SHA" "$CI_SHA" "$CI_URL" "$CI_JOBS" "$CI_DUR" "$FUZZ_URL" "$FUZZ_JOBS" "$FUZZ_DUR" "$BENCH_URL" "$BENCH_JOBS" "$BENCH_DUR" "$COV" "$COV_DELTA" "$release_url" "$DRY_RUN" "$TEST_MISSING_FIGURE" "$TEST_FAILED_CITED_RUN" <<'PY'
-          import pathlib, re, sys
+          import importlib, pathlib, re, sys
+          sys.path.insert(0, "scripts")
+          link_notes = importlib.import_module("check-release-gate").link_notes
           ver, repo, ref, sha, ci_sha, ci_url, ci_jobs, ci_dur, fuzz_url, fuzz_jobs, fuzz_dur, bench_url, bench_jobs, bench_dur, cov, cov_delta, release_url, dry, miss_fig, bad_run = sys.argv[1:21]
           ci_label = ci_sha[:7] if ci_sha else sha[:7]
           same_tree_note = f" (same tree as `{sha[:7]}`)" if (ci_sha and ci_sha != sha) else ""
@@ -441,13 +443,8 @@ jobs:
           m = re.search(rf"^## \[{re.escape(ver)}\] - \d{{4}}-\d{{2}}-\d{{2}}[^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
           if not m or not m.group(1).strip():
               sys.exit(f"Release gate failed: CHANGELOG.md section for [{ver}] is empty")
-          notes = m.group(1).strip()
           base = f"https://github.com/{repo}/blob/{ref}"
-          def link_id(match):
-              ident = match.group(1)
-              doc = "docs/decision-log.md" if ident.startswith("D-") else "docs/known-limitations.md"
-              return f"[`{ident}`]({base}/{doc}#{ident.lower()})"
-          notes = re.sub(r"`?\b((?:D-\d{4}|L-\d{3}))\b`?", link_id, notes)
+          notes = link_notes(m.group(1).strip(), base)
           bench_p = pathlib.Path("bench-section.md")
           if bench_p.is_file():
               notes += "\n\n" + bench_p.read_text(encoding="utf-8").strip()
