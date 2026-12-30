@@ -64,20 +64,20 @@ jobs:
             for force in whole parts default; do
               for p in Balanced Maximum; do
                 [ $force = default ] && unset PACKER_FORCE || export PACKER_FORCE=$force
-                "$B" create /tmp/m.pkra base64-text/data/MimeKit-$f.mbox.txt --profile $p --threads 4 --json > /tmp/m.json
+                rm -f /tmp/m.pkra; "$B" create /tmp/m.pkra base64-text/data/MimeKit-$f.mbox.txt --profile $p --threads 4 --json > /tmp/m.json
                 echo "$f alone, $force, $p: $(stat -c %s /tmp/m.pkra)"
               done
             done
           done
           for force in whole parts default; do
             [ $force = default ] && unset PACKER_FORCE || export PACKER_FORCE=$force
-            "$B" create /tmp/m.pkra base64-text/data/MimeKit-*.mbox.txt --profile Balanced --threads 4 --json > /tmp/m.json
+            rm -f /tmp/m.pkra; "$B" create /tmp/m.pkra base64-text/data/MimeKit-*.mbox.txt --profile Balanced --threads 4 --json > /tmp/m.json
             echo "all mboxes, $force, Balanced: $(stat -c %s /tmp/m.pkra)"
-            "$B" create /tmp/m.pkra base64-text --profile Balanced --threads 4 --json > /tmp/m.json
+            rm -f /tmp/m.pkra; "$B" create /tmp/m.pkra base64-text --profile Balanced --threads 4 --json > /tmp/m.json
             echo "the corpus, $force, Balanced: $(stat -c %s /tmp/m.pkra)"
           done
           unset PACKER_FORCE
-          PACKER_DETAIL=1 PACKER_PROF=/tmp/c.tsv "$B" create /tmp/m.pkra base64-text --profile Balanced --threads 4 --json > /tmp/m.json
+          rm -f /tmp/m.pkra; PACKER_DETAIL=1 PACKER_PROF=/tmp/c.tsv "$B" create /tmp/m.pkra base64-text --profile Balanced --threads 4 --json > /tmp/m.json
           python3 "$GITHUB_WORKSPACE/scripts/prof-report.py" /tmp/c.tsv "Balanced create" | sed -n '/guard results/,$p'
           python3 - <<'E'
           import hashlib,re,glob
