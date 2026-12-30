@@ -1,0 +1,27 @@
+# Temporary: how long updates of a middle-sized archive take (0.8.0, item 3). Never merged.
+name: exp-growth
+on:
+  push:
+    branches: [exp/0.8.0-quick-updates]
+permissions:
+  contents: read
+concurrency:
+  group: exp-growth-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  growth:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 gcc-14 flac xz-utils
+          cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 > /dev/null
+          cmake --build --preset linux-static-core --target packer_cli | tail -n 3
+          python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only sources
+          python3 scripts/exp-growth.py build/linux-static-core/src/packer /tmp/corpora

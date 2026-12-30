@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <cstdlib>
 #include <format>
 #include <limits>
 #include <map>
@@ -1493,7 +1494,59 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         }
     };
 
+    const auto exp_blocks = [&](const char* when) {
+        if (!std::getenv("PACKER_EXP"))
+            return;
+        for (std::size_t b = 0; b < old_blocks; ++b) {
+            const std::uint64_t raw = old_idx.blocks[b].raw_size;
+            std::string st;
+            for (const auto& x : old_idx.blocks[b].stages)
+                st += std::format("{:x} ", x.method.id);
+            rep.notes.push_back(std::format("EXP {} block {} raw {} stored {} live {} dead {} deadp {} used {} drop {} deps {} stages {}", when, b, raw,
+                                            old_idx.blocks[b].stored_size, block_live_bytes[b],
+                                            raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0, est_block_dead_packed(b),
+                                            int(block_used[b]), int(drop_block[b]), old_idx.blocks[b].dependencies.size(), st));
+        }
+    };
+    exp_blocks("before");
     enforce_whole_archive_dead_limit();
+    if (const char* soft = std::getenv("PACKER_EXP_SOFT")) {
+        const std::uint64_t per_mille = std::strtoull(soft, nullptr, 10);
+        std::uint64_t kept_raw = 0, dead_raw = 0, kept_packed = 0, dead_packed = 0;
+        std::size_t best = old_blocks;
+        double best_score = 0;
+        const auto [total_b, enc_b] = plan_byte_totals();
+        for (std::size_t b = 0; b < old_blocks; ++b) {
+            if (!block_used[b])
+                continue;
+            const std::uint64_t raw = old_idx.blocks[b].raw_size;
+            kept_raw += raw;
+            dead_raw += raw - block_live_bytes[b];
+            kept_packed += old_idx.blocks[b].stored_size;
+            dead_packed += est_block_dead_packed(b);
+        }
+        const bool raw_over = dead_raw * 1000 > kept_raw * per_mille;
+        const bool packed_over = dead_packed * 1000 > kept_packed * per_mille;
+        if (raw_over || packed_over) {
+            for (std::size_t b = 0; b < old_blocks; ++b) {
+                if (!block_used[b] || block_live_bytes[b] == 0)
+                    continue;
+                const std::uint64_t raw = old_idx.blocks[b].raw_size;
+                const double gain = packed_over ? static_cast<double>(est_block_dead_packed(b)) : static_cast<double>(raw - block_live_bytes[b]);
+                const double score = gain / static_cast<double>(block_live_bytes[b]);
+                if (score > best_score && (enc_b + block_live_bytes[b]) * 5 <= total_b * 2) {
+                    best = b;
+                    best_score = score;
+                }
+            }
+            if (best < old_blocks) {
+                drop_block[best] = true;
+                propagate_drops();
+                drop_over_quarter_dead();
+            }
+        }
+    }
+    exp_blocks("after");
 
     // Pass 3: join small kept blocks left by earlier updates within the same solid lane.
     if (o.profile.solid.enabled && old_blocks > 0) {
