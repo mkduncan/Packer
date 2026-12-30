@@ -4,6 +4,7 @@
 #include "archive/format.hpp"
 #include "core/async.hpp"
 #include "core/oom_inject.hpp"
+#include "core/prof.hpp"
 #include "core/system_info.hpp"
 #include "engine/policy.hpp"
 #include "engine/progress.hpp"
@@ -841,6 +842,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
     const std::uint64_t effective_mem =
         min_nonzero(fit_budget, min_nonzero(cfg.max_task_memory, memory_budget));
     const auto t0 = cfg.now();
+    const prof::Span prof_span("opt", hint.lane + "|" + summarize_formats(hint.formats).substr(0, 60), raw.size());
     OptimizedBlock out;
     BlockDecision& d = out.decision;
     d.raw_size = raw.size();

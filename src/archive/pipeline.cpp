@@ -2,6 +2,7 @@
 
 #include "core/checked.hpp"
 #include "core/oom_inject.hpp"
+#include "core/prof.hpp"
 #include "registry/registry.hpp"
 
 #include <algorithm>
@@ -55,6 +56,13 @@ Result<EncodedBlock> encode_block(ByteSpan raw, std::span<const StageSpec> stage
         return make_error(ErrorCode::limit_exceeded, "pipeline: block too large");
     EncodedBlock out;
     out.raw_size = raw.size();
+    std::string prof_name;
+    for (const auto& s : stages) {
+        prof_name += (prof_name.empty() ? "" : "+") + std::string(s.method->info().key);
+        for (const auto v : s.params)
+            prof_name += ":" + std::to_string(v);
+    }
+    prof::Span prof_span("enc", prof_name + (ctx.dependencies.empty() ? "" : "+dict"), raw.size());
     Bytes current;
     ByteSpan input = raw;
     std::uint64_t mem = 0;
@@ -105,6 +113,7 @@ Result<EncodedBlock> encode_block(ByteSpan raw, std::span<const StageSpec> stage
     if (out.payload.capacity() > out.payload.size() + (1u << 20))
         out.payload.shrink_to_fit();
     out.decode_memory = mem;
+    prof_span.out = out.payload.size();
     return out;
 }
 
@@ -120,6 +129,13 @@ Status decode_block(ByteSpan payload, const BlockDesc& desc, MutableByteSpan out
         resolved.push_back(std::move(r));
     }
     PACKER_TRY_STATUS(validate_pipeline_shape(resolved));
+    std::string prof_name;
+    for (const auto& r : resolved) {
+        prof_name += (prof_name.empty() ? "" : "+") + std::string(r.method->info().key);
+        for (const auto v : r.params)
+            prof_name += ":" + std::to_string(v);
+    }
+    const prof::Span prof_span("dec", prof_name, payload.size());
     // Only a codec that reads a raw dictionary may be given dependencies,
     // and then only alone (methods.md: filters never read them).
     if (!desc.dependencies.empty() &&
