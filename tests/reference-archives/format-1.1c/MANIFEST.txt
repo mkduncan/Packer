@@ -3,5 +3,7 @@
 # link<TAB>archive<TAB>path<TAB>target
 archive	derived-base64-split.pkra	a599a160ef19177e1d57125966915ad5faabeb6bbdac6b8157e29f53fe026d51	1
 file	derived-base64-split.pkra	data	4357	2afbd36e7ef8430bde31c845491fbb8e27cbda9312a2220d0492608cbe9e4c4a
+archive	derived-column-split.pkra	0c42e2c84f55d73ff306a027a47c04810e1361c2f18cc47f213a15b5a281345b	1
+file	derived-column-split.pkra	data	1398	8793816c445f4e82ff15110257299500454a9730d293f12c53e176c5bace8d9c
 archive	derived-gif-rebuild.pkra	016c015df248480e0e2e22c33aa7d718c35dd1ac6d4bb42e031f9c716dcea29e	1
 file	derived-gif-rebuild.pkra	data	1707	e8827f8d4487fd5161664726f159056a188821ed6d0527794609a746b402b172

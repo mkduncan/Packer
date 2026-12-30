@@ -246,7 +246,7 @@ Every work item has its own row (Rule 17). No row is closed on compile-only or s
 |---|---|---|---|---|---|
 | TRF-02 | `gif_rebuild.cpp` | GIF images are stored as pixels and written again byte for byte; another encoder's image stays as it is (D-0100) | verified | `ebd9375` | `GifRebuild.*`; reference archive in `format-1.1c`; run `52484869091` |
 | TRF-03 | `base64_split.cpp` | Base64 in a text is stored decoded and comes back byte for byte (D-0101) | verified | `ebd9375` | `Base64Split.*`; reference archive in `format-1.1c`; run `52484869091` |
-| TRF-04 | `column_split.cpp` | CSV and JSON lines are stored by columns and come back byte for byte (D-0103) | verified | `COLCOMMIT` | `ColumnSplit.*`; reference archive in `format-1.1c`; run `COLRUN` |
+| TRF-04 | `column_split.cpp` | CSV and JSON lines are stored by columns and come back byte for byte (D-0103) | verified | `4e16b8f` | `ColumnSplit.*`; reference archive in `format-1.1c`; run `52699294195` |
 
 ## First- & Second-Pass Review Defects Tracking
 
