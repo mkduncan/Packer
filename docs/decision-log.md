@@ -5095,3 +5095,32 @@ decision gets a new entry that supersedes the old one.
 - **Compatibility:** 0.7.0 and older name the unknown method and refuse the files
   that use it; the rest of the archive extracts.
   `--set transforms.column-split=false` makes archives that they read whole.
+
+<a id="d-0104"></a>
+## D-0104 Updates do not cut a large block that they make anew (0.8.0)
+
+- **Problem:** some updates of a small archive take as long as `create`. In
+  `sources` at Balanced one text block of 27.7 MB holds 83% of the content. Ten
+  changed files take 0.3 s, but after a few such updates the dead bytes pass 3%,
+  and the block is made anew.
+- **Tried:** cutting such a block into four, six or eight, so that the next update
+  makes only one part of it anew. The goal was that no update takes more than half
+  of `create`, and that the archive stays within 5% of a new one.
+- **Measured** with ten updates of ten changed files each and four threads (run
+  [`52712808116`](https://github.com/mkduncan/Packer/actions/runs/52712808116),
+  never merged; the runs before it are in the [ledger](VERIFICATION.md)):
+
+  | Files, profile | Parts | Slowest update, as a share of `create` | Largest archive against a new one |
+  |---|---|---|---|
+  | `sources`, Balanced, 10 series | 4 | 0.14 to 0.84 | +2.9% to +7.0% |
+  | the same | 6 | 0.15 to 0.85 | +3.5% to +8.7% |
+  | `sources`, Balanced, 5 series | 8 | 0.14 to 0.85 | +3.4% to +5.8% |
+  | `mixed`, Balanced, 2 series | 4 | 0.78 and 1.00 | +1.1% and +2.4% |
+  | `sources`, Maximum, 1 series | 4 | 0.47 | +3.5% |
+
+- **Decision:** rejected. The update that cuts the block still takes most of the
+  time of `create`, and cutting makes the archives larger: in one of the ten
+  series up to 7.0% with four parts, in two of them up to 8.7% with six. In one
+  more series no block was made anew, and the archive ended 5.8% larger.
+- **What may help:** most of that time goes into trying methods for a block whose
+  old one names the method that won.
