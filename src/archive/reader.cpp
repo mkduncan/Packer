@@ -1751,6 +1751,7 @@ public:
                    (running.size() >= reader_.rebuild_threads_ || held + batch.need > budget))
                 finish_first();
             std::vector<std::uint64_t> ids;
+            ids.reserve(batch.parts.size());
             for (const Part* p : batch.parts)
                 ids.push_back(p->id);
             batch.task = spawn_task(
