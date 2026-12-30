@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -207,13 +208,13 @@ std::optional<Table> find_table(ByteSpan text) {
         return std::nullopt;
     Record r;
     if (*first == '{' || *first == '[') {
-        std::map<Bytes, std::size_t> shapes;
+        std::unordered_set<std::string> shapes;
         std::size_t lines = 0, with_cells = 0;
         for (std::size_t at = 0, end = 0; (end = line_end(head, at)) < head.size(); at = end + 1) {
             ++lines;
             if (read_json(head, at, end, r) && !r.cells.empty()) {
                 ++with_cells;
-                ++shapes[r.shape];
+                shapes.emplace(r.shape.begin(), r.shape.end());
             }
         }
         if (with_cells >= kMinRecords && with_cells * 2 >= lines && shapes.size() * 2 <= with_cells)
