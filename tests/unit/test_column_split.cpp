@@ -158,6 +158,20 @@ TEST(ColumnSplit, LeavesOtherTextsAlone) {
     EXPECT_FALSE(*r);
 }
 
+// What is above a value is stored once, however deep the value lies. A record
+// with too many arrays around it stays as it is, and those after it do not.
+TEST(ColumnSplit, ValuesInManyArrays) {
+    for (const std::size_t depth : {std::size_t{10'000}, std::size_t{40'000}}) {
+        SCOPED_TRACE(depth);
+        const std::string deep = std::string(depth, '[') + "1" + std::string(depth, ']') + "\n";
+        const TransformOutput o = rebuilt(json_lines(8000) + deep + json_lines(100));
+        ASSERT_EQ(o.parts.size(), depth == 10'000 ? 2u : 3u);
+        if (depth != 10'000) {
+            EXPECT_EQ(o.parts[2], bytes(deep));
+        }
+    }
+}
+
 TEST(ColumnSplit, DamagedPartsFailCleanly) {
     for (const std::string& text :
          {table(",", "\r\n", 30) + "one\r\n1,\"a\r\nb\",2,3", json_lines(30) + "{\"\n"}) {

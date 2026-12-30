@@ -27,7 +27,8 @@ constexpr std::size_t kSample = std::size_t{64} << 10;  // bytes that show wheth
 constexpr std::size_t kMinRecords = 8;
 constexpr std::size_t kMaxColumns = 4096;
 constexpr std::size_t kMaxShapes = 1024;
-constexpr std::size_t kMaxCells = 4096; // of a record
+constexpr std::size_t kMaxCells = 4096;   // of a record
+constexpr std::size_t kMaxPlaces = 16384; // objects and arrays with different keys above them
 
 // Parameters.
 constexpr std::uint8_t kCrLf = 0x01;    // line ends are CR LF
@@ -156,17 +157,25 @@ struct Shape {
     std::vector<std::uint32_t> columns{};
 };
 
-using Paths = std::map<std::string, std::uint32_t>;
+// The objects and arrays of JSON records, and the columns in them, each by the
+// number of the object or array around it and by its key there.
+struct Places {
+    using Numbers = std::map<std::pair<std::uint32_t, std::string>, std::uint32_t>;
+    static constexpr std::uint32_t kRecord = 0, kArray = 1; // no place yet, and a record that is an array
+    Numbers inner{{{kRecord, "["}, kArray}};
+    Numbers columns{};
+    bool full() const { return inner.size() > kMaxPlaces || columns.size() > kMaxColumns; }
+};
 
 // The column of each cell of a JSON record. Cells with the same keys above them
 // share one, and so do all items of an array, but not those of a record that is
-// an array.
-std::vector<std::uint32_t> columns_of(ByteSpan shape, Paths& paths) {
-    std::vector<std::uint32_t> out;
-    std::vector<std::string> open;
-    std::string path, key;
+// an array. Incomplete when `places` is full.
+std::vector<std::uint32_t> columns_of(ByteSpan shape, Places& places) {
+    std::vector<std::uint32_t> out, open;
+    std::uint32_t place = Places::kRecord;
+    std::string key;
     std::size_t item = 0;
-    for (std::size_t p = 0; p < shape.size(); ++p) {
+    for (std::size_t p = 0; p < shape.size() && !places.full(); ++p) {
         const std::uint8_t c = shape[p];
         if (c == '"') {
             const std::size_t q = after_string(shape, p, shape.size()).value_or(shape.size());
@@ -174,21 +183,24 @@ std::vector<std::uint32_t> columns_of(ByteSpan shape, Paths& paths) {
                        shape.begin() + static_cast<std::ptrdiff_t>(q));
             p = q - 1;
         } else if (c == '{' || c == '[') {
-            open.push_back(path);
-            path += key;
-            path += static_cast<char>(c);
+            open.push_back(place);
+            key += static_cast<char>(c);
+            place =
+                places.inner.try_emplace({place, key}, static_cast<std::uint32_t>(places.inner.size() + 1))
+                    .first->second;
             key.clear();
         } else if (c == '}' || c == ']') {
             if (!open.empty()) {
-                path = std::move(open.back());
+                place = open.back();
                 open.pop_back();
             }
             key.clear();
         } else if (c == ',') {
-            key = path == "[" ? std::to_string(++item) : std::string();
+            key = place == Places::kArray ? std::to_string(++item) : std::string();
         } else if (c == 0) {
             out.push_back(
-                paths.try_emplace(path + key, static_cast<std::uint32_t>(paths.size())).first->second);
+                places.columns.try_emplace({place, key}, static_cast<std::uint32_t>(places.columns.size()))
+                    .first->second);
         }
     }
     return out;
@@ -366,12 +378,12 @@ private:
         const std::string_view key(reinterpret_cast<const char*>(text.data()), text.size());
         if (const auto it = known_.find(std::string(key)); it != known_.end())
             return last_ = it->second;
-        if (shapes_.size() == kMaxShapes)
+        if (shapes_.size() == kMaxShapes || places_.full())
             return 0;
-        Shape s{text, columns_of(text, paths_)};
-        if (paths_.size() > kMaxColumns)
+        Shape s{text, columns_of(text, places_)};
+        if (places_.full())
             return 0;
-        columns_.resize(paths_.size());
+        columns_.resize(places_.columns.size());
         shapes_.push_back(std::move(s));
         last_ = shapes_.size();
         known_.emplace(key, last_);
@@ -397,7 +409,7 @@ private:
     std::vector<Shape> shapes_{};
     std::unordered_map<std::string, std::size_t> known_{};
     std::size_t last_ = 0;
-    Paths paths_{};
+    Places places_{};
     std::vector<Bytes> columns_{};
     Bytes rest_{};
     Writer runs_{};
