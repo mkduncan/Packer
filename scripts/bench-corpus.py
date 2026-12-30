@@ -414,7 +414,11 @@ def materialize_external(name: str, spec: dict, cache: Path, out: Path, flac_exe
     elif kind == "files":
         for entry in spec["files"]:
             fp = fetch_verified(entry["url"], entry["sha256"], cache / name / entry["name"])
-            shutil.copyfile(fp, out / entry["name"])
+            if entry.get("gunzip"):
+                with gzip.open(fp, "rb") as src, (out / entry["name"]).open("wb") as dst:
+                    shutil.copyfileobj(src, dst, length=1 << 20)
+            else:
+                shutil.copyfile(fp, out / entry["name"])
     elif kind == "flac-to-wav":
         exe = flac_exe or shutil.which("flac")
         if not exe:
