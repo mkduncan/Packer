@@ -151,21 +151,24 @@ def check_notes(
     ):
         errors.append("missing or incomplete Coverage line (requires lines, functions, regions, branches %)")
 
-    # Require the full 9-corpus CI benchmark table in rendered release notes.
+    # Require the full CI benchmark table in rendered release notes.
     bm = re.search(r"^### Reproducible CI Size & Deflate-Reconstruction Tables\b.*?(?=^### |\Z)", text, re.M | re.S)
     if not bm:
         errors.append("missing '### Reproducible CI Size & Deflate-Reconstruction Tables' section")
     else:
         bsec = bm.group(0)
         required_corpora = (
+            "base64-text",
             "binaries",
             "docs-office",
             "enwik8",
+            "gif-docs",
             "logs",
             "mixed",
             "public-text",
             "silesia",
             "sources",
+            "tables",
             "wav-cc0",
         )
         missing_corpora = [c for c in required_corpora if f"**`{c}`**" not in bsec]
@@ -222,7 +225,7 @@ def check_changelog_date(
 
 
 # The paragraphs of the README with measured figures, by the text that each begins with or contains.
-README_FIGURES = ("- **Test suite**", "- **Sanitizers & fuzzing**", "- **Code coverage**", "**On the 9 pinned CI corpora below**")
+README_FIGURES = ("- **Test suite**", "- **Sanitizers & fuzzing**", "- **Code coverage**", "pinned CI corpora below**")
 VERSION_RE = re.compile(r"(?<![\d.])v?(\d+\.\d+\.\d+)(?![\d.])")
 
 
@@ -261,7 +264,7 @@ def self_test_readme() -> str:
     if releases != {"0.7.0", "0.6.0"} or last_two_releases("project(Packer VERSION 0.7.0 L", "## [0.6.0] - x\n") != releases:
         return f"releases: {releases}"
     good = (
-        "**On the 9 pinned CI corpora below** (`0.6.0`, run `50000000001`), smaller. `0.4.0` took longer.\n"
+        "**On the 12 pinned CI corpora below** (`0.6.0`, run `50000000001`), smaller. `0.4.0` took longer.\n"
         "- **packer:** `Packer 0.6.0 (GNU 14.2.0)`\n"
         "- **Test suite**: on `abcdef0`, whose files are those of `0.6.0` (run `50000000002`), all passed\n"
         "- **Sanitizers & fuzzing**: nothing (run `50000000002`); the campaign on `v0.7.0` (`50000000003`)\n"
@@ -300,6 +303,9 @@ def self_test() -> int:
         "| **`public-text`** | 11 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | 0.0% |\n"
         "| **`silesia`** | 12 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | 92.2% |\n"
         "| **`sources`** | 2317 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | 69.6% |\n"
+        "| **`base64-text`** | 11 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | n/a |\n"
+        "| **`gif-docs`** | 11 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | n/a |\n"
+        "| **`tables`** | 11 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | n/a |\n"
         "| **`wav-cc0`** | 11 | 100 B | **50 B** (50%) | `zpaq`: 50 B (50%) | **+0.00%** | n/a |\n\n"
         "### Verification & Signing\n\n"
         f"- **Tagged commit:** `{sha}`\n"

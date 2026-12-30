@@ -21,7 +21,7 @@ All 9 CI benchmark corpora (5 scripted + 4 external) are pinned by SHA-256 in
 build output.
 
 ```powershell
-# Materialize all 9 pinned corpora (reuses .deps/dl/ when SHA-256 matches, downloads the rest)
+# Materialize all pinned corpora (reuses .deps/dl/ when SHA-256 matches, downloads the rest)
 python scripts/bench-corpus.py --out <corpora> --external-manifest scripts/bench-corpora.json --cache <cache> --deps-cache .deps/dl
 # Or materialize a subset:
 python scripts/bench-corpus.py --out <corpora> --only public-text sources binaries logs mixed

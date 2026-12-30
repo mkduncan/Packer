@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assemble pinned benchmark corpora from scripts/bench-corpora.json (docs/benchmarks.md).
 
-All 9 corpora are pinned by SHA-256 and never include the current commit's build output:
+All corpora are pinned by SHA-256 and never include the current commit's build output:
   Scripted (from pinned source/release archives and deterministic generators):
     public-text, sources, binaries, logs, mixed
   External (SHA-256 verified downloads):

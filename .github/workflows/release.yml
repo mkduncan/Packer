@@ -307,7 +307,7 @@ jobs:
 
           # Require a passing bench.yml run with bench-ci-summary artifact on the exact commit.
           # During dry_run when no bench-ci-summary artifact exists for test_commit, render the
-          # full 9-corpus table from committed docs/reports/bench-ci.json so PR dry runs always
+          # full table from committed docs/reports/bench-ci.json so PR dry runs always
           # exercise the same full release-notes size and code path as a tag.
           rm -rf ci-bench bench-section.md
           gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/bench.yml/runs?head_sha=${commit_sha}&status=success&per_page=10" --jq '.workflow_runs' > "$tmp_json/bench_runs.json"
@@ -336,7 +336,7 @@ jobs:
               echo "Release gate failed: no successful bench.yml run with bench-ci-summary artifact found on commit ${commit_sha}" >&2
               exit 1
             fi
-            echo "Dry-run fallback: rendering full 9-corpus benchmark table from docs/reports/bench-ci.json."
+            echo "Dry-run fallback: rendering full benchmark table from docs/reports/bench-ci.json."
             python3 scripts/bench-baselines.py --emit-readme docs/reports/bench-ci.json --out bench-section.md
           else
             bench_duration="$(python3 scripts/check-ci-jobs.py --duration-repo "${GITHUB_REPOSITORY}" --run-json "$tmp_json/bench_run.json")"
