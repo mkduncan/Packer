@@ -21,8 +21,8 @@
 namespace packer::transforms {
 namespace {
 
-constexpr std::size_t kMinInput = std::size_t{32} << 10; // smaller ones share a block with others like them
-constexpr std::size_t kSample = std::size_t{64} << 10;   // bytes that show whether there are columns
+constexpr std::size_t kMinFile = std::size_t{32} << 10; // smaller ones share a block with others like them
+constexpr std::size_t kSample = std::size_t{64} << 10;  // bytes that show whether there are columns
 constexpr std::size_t kMinRecords = 8;
 constexpr std::size_t kMaxColumns = 4096;
 constexpr std::size_t kMaxShapes = 1024;
@@ -432,7 +432,7 @@ public:
 
     Result<std::optional<TransformOutput>> forward(ByteSpan input,
                                                    const TransformContext& ctx) const override {
-        if (input.size() < kMinInput || input.size() > info().max_input ||
+        if (input.size() > info().max_input ||
             (ctx.max_expansion && input.size() + input.size() / 4 > ctx.max_expansion))
             return std::optional<TransformOutput>{};
         const auto table = find_table(input);
@@ -571,7 +571,7 @@ public:
 } // namespace
 
 bool has_columns(ByteSpan head, std::uint64_t file_size) {
-    return file_size >= kMinInput && find_table(head).has_value();
+    return file_size >= kMinFile && find_table(head).has_value();
 }
 
 const StreamTransform& column_split() {

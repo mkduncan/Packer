@@ -46,6 +46,7 @@ packer_add_test_executable(packer_unit_tests fast
   unit/test_wav_flac.cpp
   unit/test_gif_rebuild.cpp
   unit/test_base64_split.cpp
+  unit/test_column_split.cpp
   unit/test_transform_guard.cpp
   unit/test_bombs.cpp
   unit/test_core.cpp

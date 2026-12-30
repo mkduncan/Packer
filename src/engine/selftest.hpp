@@ -69,6 +69,11 @@ Result<Bytes> deflate_rebuild_kat_input();
 // selftest_plaintext() and its first 1000 bytes.
 Bytes container_split_kat_input();
 
+// The inputs of the two column-split vectors: a table whose cells can hold line
+// ends, with a comment in it, and JSON lines of two kinds with a broken one.
+Bytes column_split_kat_table();
+Bytes column_split_kat_json();
+
 // The input of the bcj2-x86 vector: the first 1 KiB of selftest_plaintext()
 // with an x86 branch every 16 bytes (E8 calls, E9 jumps, 0F 84 conditional
 // jumps), most with targets inside the buffer.
