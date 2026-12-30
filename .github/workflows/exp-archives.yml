@@ -1,0 +1,44 @@
+name: Reference archive of column-split (never merged)
+
+on:
+  push:
+    branches:
+      - "exp/0.8.0-archives"
+
+permissions:
+  contents: read
+
+jobs:
+  write:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        shell: pwsh
+        run: |
+          & cmd /c "scripts\msvc-env.cmd cmake --preset win-release"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cmd /c "scripts\msvc-env.cmd cmake --build --preset win-release --target packer_cli packer_testtool packer_fuzz_seedgen packer_unit_tests"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Self-test
+        shell: pwsh
+        run: |
+          & build/win-release/src/packer.exe selftest | Select-Object -Last 6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Reference archives
+        shell: pwsh
+        run: |
+          foreach ($key in "column-split") {
+            & cmd /c "scripts\msvc-env.cmd pwsh -NoProfile -File scripts/make-reference-archives.ps1 -Name x-$key -Transform $key"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($f in Get-ChildItem tests/reference-archives/x-$key) {
+              "FILE $($f.Name) $($f.Length) $((Get-FileHash $f.FullName).Hash.ToLowerInvariant()) " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
+            }
+          }
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem build/win-release -Recurse -Filter packer_unit_tests.exe | Select-Object -First 1
+          & $exe.FullName --gtest_filter="ColumnSplit.*:Registry*:Base64Split.*:GifRebuild.*:TransformGuard*:SelfTest*:Identify*" | Select-Object -Last 60
+          exit $LASTEXITCODE
