@@ -5,6 +5,16 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+### Changed behaviour
+- **Archives with CSV, TSV, or JSON-lines files of 32 KiB or more need `0.8.0` or later to extract these files, in every profile that transforms files.** Balanced is one of them. The files are stored with the new method `column-split`; `0.7.0` still extracts the rest of such an archive. *What you must do:* nothing if you extract with `0.8.0`. For archives that `0.7.0` must read whole, create with `--set transforms.column-split=false` ([D-0103](docs/decision-log.md#d-0103)).
+
+### Added
+- **CSV files, and JSON with a record in each line, are stored by columns.** That makes the 7 files of `tables` (69,377,345 bytes) 6.5% smaller at Balanced (11,848,303 bytes instead of 12,673,956) and 7.4% at Maximum (9,043,729 instead of 9,768,551). They come back byte for byte, with every space and quotation mark.
+- **TIFF and DICOM pictures that are not compressed get compressed.** Such a file can hold compressed or plain pixels, and until now it was stored as it is in either case. With this, `base64-text`, where some e-mails have such pictures attached, is 10.5% smaller at Maximum (15,881,251 bytes instead of 17,744,077) and 3.1% at Balanced (18,939,829 instead of 19,537,972).
+
+### Changed
+- **GIF images are packed three and a half times as fast at Maximum, and are smaller:** the 115 files of `gif-docs` in 61 instead of 217 seconds, to 16,488,689 bytes instead of 16,746,270; at Balanced in 5.9 instead of 7.1 seconds, to 19,193,873 instead of 19,844,481. `silesia`, where two files hold 795 of them, takes 167 instead of 201 seconds at Maximum. **E-mails with attachments** are extracted twice as fast: `base64-text` in 2.1 instead of 4.6 seconds at Balanced, and in 8.0 instead of 16.0 at Maximum ([D-0102](docs/decision-log.md#d-0102)).
+
 ## [0.7.0] - 2026-12-29
 
 ### Fixed

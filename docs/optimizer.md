@@ -18,9 +18,11 @@ Creation reads the inputs in scan order and routes each stream to a **lane**
 2. A `solid:<name>` rule puts the stream in the group `solid <name>`;
    otherwise, with `solid.group_by_type`, it joins its content group, so
    text, executables, object files and static libraries, already-compressed
-   data, and formats that hold compressed or plain data (such as TIFF and
-   DICOM, from 64 KiB and when their bytes look plain) fill separate solid
-   blocks; otherwise all streams share `all`.
+   data, formats that hold compressed or plain data (such as TIFF and
+   DICOM, from 64 KiB and when their bytes look plain), and the pixels that
+   `gif-rebuild` unpacks fill separate solid blocks; otherwise all streams
+   share `all`. The lane `pixels` is not tried with Brotli or block filters,
+   and above 16 MiB with one LZMA2 encoder only (D-0102).
 3. A rule forcing the method (`store`, `codec:<key>`) gives the stream a
    lane of its own within that group, named
    `rule <n> (<pattern> -> <action>)` with `n` counted from 1 as the rules
@@ -41,7 +43,7 @@ A pattern is a case-insensitive file-name glob (`*.log`); `path:<glob>`
 directory and everything below it); `type:<name>`, where `<name>` is a
 detected format (`jpeg`), a category label (`image`, `structured data`),
 or a content group (`text`, `executable`, `object`, `compressed`,
-`mixed`, `binary`); or
+`mixed`, `pixels`, `binary`); or
 `mime:<glob>` (`mime:audio/*`). `no_transforms` and `depth:<n>` limit
 nested processing below a matching stream (`store` implies none);
 `exclude` and `include` decide inclusion while the inputs are scanned
@@ -442,7 +444,10 @@ reaches total more than the file and a 64th, the file is measured:
   deduplication (repeated chunks of the group cost a chunk descriptor) and
   then its block selection (`optimize_block`, the same candidates and
   objective as the blocks) on a sample: all of it up to 1 MiB, else four
-  windows of 256 KiB spread over it, scaled to its size.
+  windows of 256 KiB spread over it, scaled to its size. With more than
+  1 MiB of pixels among the parts it is scaled by what zstd's fastest level
+  makes of the sample and of the whole. When every group has to be measured,
+  the groups are measured side by side (D-0102).
 - Index entries count: a stored stream's descriptor and chunk descriptor,
   and a derived stream's descriptor with its digest, parameters, and
   inputs, in both index copies.
