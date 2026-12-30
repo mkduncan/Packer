@@ -1280,7 +1280,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     }
 
     // Phase D: block liveness, dependencies, >25% per-block dead threshold, ~3% whole-archive
-    // dead-byte limit, small-block joining, and >50% fresh rebuild check.
+    // dead-byte limit, small-block joining, >50% fresh rebuild check, and cutting of large blocks.
     const std::size_t old_blocks = old_idx.blocks.size();
     const std::size_t old_streams = old_idx.streams.size();
     std::vector<bool> drop_block(old_blocks, false);
@@ -1343,49 +1343,6 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         }
     };
 
-    // Pass 1: drop any kept block with >25% dead raw bytes (to fixed point).
-    auto drop_over_quarter_dead = [&]() {
-        for (;;) {
-            recompute_liveness();
-            bool newly_dropped = false;
-            for (std::size_t b = 0; b < old_blocks; ++b) {
-                if (!block_used[b])
-                    continue;
-                const std::uint64_t raw = old_idx.blocks[b].raw_size;
-                const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
-                if (dead * 4 > raw) {
-                    drop_block[b] = true;
-                    newly_dropped = true;
-                }
-            }
-            if (!newly_dropped)
-                break;
-            propagate_drops();
-        }
-    };
-
-    drop_over_quarter_dead();
-
-    // Pass 2: whole-archive dead-byte limit (~3% of kept raw bytes and ~3% of estimated
-    // kept packed bytes). Batch drops of the deadest kept blocks per iteration to keep
-    // planning O(B log B + N) even on archives with thousands of partially dead blocks.
-    constexpr std::uint64_t kWholeArchiveDeadPct = 3;
-    auto exceeds_pct = [](std::uint64_t part, std::uint64_t whole, std::uint64_t pct) noexcept -> bool {
-        if (whole == 0 || part == 0)
-            return false;
-        const std::uint64_t q = whole / 100;
-        const std::uint64_t r = whole % 100;
-        return part > q * pct + (r * pct) / 100;
-    };
-    auto est_block_dead_packed = [&](std::size_t b) noexcept -> std::uint64_t {
-        const std::uint64_t raw = old_idx.blocks[b].raw_size;
-        const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
-        if (raw == 0 || dead == 0)
-            return 0;
-        const double est = (static_cast<double>(dead) * static_cast<double>(old_idx.blocks[b].stored_size)) /
-                           static_cast<double>(raw);
-        return static_cast<std::uint64_t>(est);
-    };
     auto plan_byte_totals = [&]() -> std::pair<std::uint64_t, std::uint64_t> {
         std::uint64_t total_b = 0;
         std::uint64_t encode_b = 0;
@@ -1411,6 +1368,57 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         return {total_b, encode_b};
     };
 
+    recompute_liveness();
+    const std::vector<std::uint64_t> first_live = block_live_bytes;
+    const std::uint64_t new_bytes = plan_byte_totals().second;
+
+    // Pass 1: drop any kept block with >25% dead raw bytes (to fixed point).
+    auto drop_over_quarter_dead = [&]() {
+        for (;;) {
+            recompute_liveness();
+            bool newly_dropped = false;
+            for (std::size_t b = 0; b < old_blocks; ++b) {
+                if (!block_used[b])
+                    continue;
+                const std::uint64_t raw = old_idx.blocks[b].raw_size;
+                const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
+                if (dead * 4 > raw) {
+                    drop_block[b] = true;
+                    newly_dropped = true;
+                }
+            }
+            if (!newly_dropped)
+                break;
+            propagate_drops();
+        }
+    };
+
+    drop_over_quarter_dead();
+
+    // Pass 2: whole-archive dead-byte limit (~3% of the raw bytes and ~3% of the estimated
+    // packed bytes, without what is new). Batch drops of the deadest kept blocks per iteration to
+    // keep planning O(B log B + N) even on archives with thousands of partially dead blocks.
+    constexpr std::uint64_t kWholeArchiveDeadPct = 3;
+    auto exceeds_pct = [](std::uint64_t part, std::uint64_t whole, std::uint64_t pct) noexcept -> bool {
+        if (whole == 0 || part == 0)
+            return false;
+        const std::uint64_t q = whole / 100;
+        const std::uint64_t r = whole % 100;
+        return part > q * pct + (r * pct) / 100;
+    };
+    auto est_packed = [&](std::size_t b, std::uint64_t part) noexcept -> std::uint64_t {
+        const std::uint64_t raw = old_idx.blocks[b].raw_size;
+        if (raw == 0 || part == 0)
+            return 0;
+        const double est = (static_cast<double>(part) * static_cast<double>(old_idx.blocks[b].stored_size)) /
+                           static_cast<double>(raw);
+        return static_cast<std::uint64_t>(est);
+    };
+    auto est_block_dead_packed = [&](std::size_t b) noexcept -> std::uint64_t {
+        const std::uint64_t raw = old_idx.blocks[b].raw_size;
+        return est_packed(b, raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0);
+    };
+
     auto enforce_whole_archive_dead_limit = [&]() {
         for (;;) {
             std::uint64_t kept_raw = 0;
@@ -1419,8 +1427,12 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             std::uint64_t kept_dead_packed = 0;
             std::vector<std::size_t> dead_candidates;
             for (std::size_t b = 0; b < old_blocks; ++b) {
-                if (!block_used[b])
+                if (!block_used[b]) {
+                    // Encoded again, without dead bytes.
+                    kept_raw += first_live[b];
+                    kept_packed += est_packed(b, first_live[b]);
                     continue;
+                }
                 const std::uint64_t raw = old_idx.blocks[b].raw_size;
                 const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
                 kept_raw += raw;
@@ -1434,10 +1446,6 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             const bool packed_over = exceeds_pct(kept_dead_packed, kept_packed, kWholeArchiveDeadPct);
             if ((!raw_over && !packed_over) || dead_candidates.empty())
                 break;
-
-            const auto [total_plan_b, cur_enc_b] = plan_byte_totals();
-            if (total_plan_b > 0 && cur_enc_b * 2 > total_plan_b)
-                break; // Pass 4 will rebuild fresh; skip further partial drops
 
             const bool by_packed = packed_over && !raw_over;
             auto block_score = [&](std::size_t b) noexcept -> std::pair<double, std::uint64_t> {
@@ -1463,27 +1471,20 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             std::uint64_t rem_dead_raw = kept_dead_raw;
             std::uint64_t rem_packed = kept_packed;
             std::uint64_t rem_dead_packed = kept_dead_packed;
-            std::uint64_t extra_enc = 0;
             std::size_t dropped_now = 0;
             for (const std::size_t b : dead_candidates) {
-                const std::uint64_t raw = old_idx.blocks[b].raw_size;
-                const std::uint64_t live = block_live_bytes[b];
-                const std::uint64_t dead = raw > live ? raw - live : 0;
-                const std::uint64_t packed = old_idx.blocks[b].stored_size;
+                const std::uint64_t dead = old_idx.blocks[b].raw_size - block_live_bytes[b];
                 const std::uint64_t est_dp = est_block_dead_packed(b);
                 if (by_packed && est_dp == 0)
                     continue;
                 drop_block[b] = true;
                 ++dropped_now;
-                rem_raw -= raw;
+                rem_raw -= dead;
                 rem_dead_raw -= dead;
-                rem_packed -= packed;
+                rem_packed -= est_dp;
                 rem_dead_packed -= est_dp;
-                extra_enc += live;
                 if (!exceeds_pct(rem_dead_raw, rem_raw, kWholeArchiveDeadPct) &&
                     !exceeds_pct(rem_dead_packed, rem_packed, kWholeArchiveDeadPct))
-                    break;
-                if (total_plan_b > 0 && (cur_enc_b + extra_enc) * 2 > total_plan_b)
                     break;
             }
             if (dropped_now == 0)
@@ -1685,13 +1686,28 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         }
     }
 
+    // A solid block that is made anew keeps one thread busy, for most of the time that `create`
+    // takes when it holds most of a small archive. So it is cut into four, and the next update
+    // has to make only one of them anew.
+    std::uint64_t all_bytes = new_bytes, anew_bytes = new_bytes, largest_anew = 0;
+    for (std::size_t b = 0; b < old_blocks; ++b) {
+        all_bytes += first_live[b];
+        if (!block_used[b]) {
+            anew_bytes += first_live[b];
+            largest_anew = std::max(largest_anew, first_live[b]);
+        }
+    }
+    const std::uint64_t piece_mib = (largest_anew / 4 + (1u << 20) - 1) >> 20;
+    const bool cut = o.profile.solid.enabled && piece_mib >= 2 && piece_mib < o.profile.solid.block_mib &&
+                     anew_bytes * 4 > all_bytes;
+
     // Pass 4: check >50% fresh rebuild threshold.
     const auto [total_content_bytes, encode_content_bytes] = plan_byte_totals();
     std::uint64_t kept_block_count = 0;
     for (std::size_t b = 0; b < old_blocks; ++b)
         if (block_used[b])
             ++kept_block_count;
-    if (kept_block_count > 0 && total_content_bytes > 0 && encode_content_bytes * 2 > total_content_bytes) {
+    if (kept_block_count > 0 && (cut ? new_bytes : encode_content_bytes) * 2 > total_content_bytes) {
         rep.rebuilt_fresh = true;
         rep.blocks_joined = 0;
         rep.notes.push_back("rebuilt archive from scratch: more than half of content bytes needed encoding");
@@ -1807,7 +1823,10 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         o.archive.has_parent_path() ? o.archive.parent_path() : ".", {o.archive.filename()});
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(o.archive, wo));
 
-    const BuilderBudgets bb = detail::compute_builder_budgets(o.profile, cfg);
+    config::Profile encode_profile = o.profile;
+    if (cut && !rep.rebuilt_fresh)
+        encode_profile.solid.block_mib = static_cast<std::uint32_t>(piece_mib);
+    const BuilderBudgets bb = detail::compute_builder_budgets(encode_profile, cfg);
     pr.temp_limit = bb.temp_limit;
 
     // Remap kept blocks, chunks, and streams in strictly increasing order.
@@ -1962,7 +1981,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
                                     : plan[p].old_size);
         }
         const std::uint64_t solid_bytes =
-            static_cast<std::uint64_t>(o.profile.solid.block_mib) * (1024ull * 1024ull);
+            static_cast<std::uint64_t>(encode_profile.solid.block_mib) * (1024ull * 1024ull);
         const auto perm = order_lane_entries(enc_paths, enc_sizes, solid_bytes);
         std::vector<std::size_t> ordered;
         ordered.reserve(encode_indices.size());
