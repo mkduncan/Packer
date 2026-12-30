@@ -136,6 +136,7 @@ const Registry& Registry::instance() {
         add_transform(r, transforms::jxl_rebuild());
         add_transform(r, transforms::gif_rebuild());
         add_transform(r, transforms::base64_split());
+        add_transform(r, transforms::column_split());
         // ---- known, not compiled into this build ----
         add_unavailable(r, method_id::bzip3_reserved, "bzip3", "BZip3", MethodKind::codec, "LGPL-3.0",
                         Availability::excluded_license,

@@ -76,6 +76,7 @@ inline constexpr std::uint16_t jxl_rebuild = 0x0093;  // libjxl exact lossless J
 inline constexpr std::uint16_t wav_takx_reserved = 0x0094; // not in a release (D-0099)
 inline constexpr std::uint16_t gif_rebuild = 0x0095;       // GIF image data as pixels
 inline constexpr std::uint16_t base64_split = 0x0096;      // Base64 runs in a text, decoded
+inline constexpr std::uint16_t column_split = 0x0097;      // delimited text and JSON lines by columns
 
 inline constexpr std::uint16_t experimental_first = 0x4000;
 inline constexpr std::uint16_t private_first = 0x8000;

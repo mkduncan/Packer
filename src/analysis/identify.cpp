@@ -1701,6 +1701,9 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
     if (c.text_content && !(m && (m->damaged || m->encrypted)) &&
         transforms::has_base64_run(head.first(std::min(head.size(), kBase64HeadBytes))))
         append_unique(c.recommended_transforms, "base64-decode");
+    if ((c.base_format == "csv" || c.base_format == "tsv" || c.base_format == "json") &&
+        transforms::has_columns(head, file_size))
+        append_unique(c.recommended_transforms, "columns");
     if (hint && m && m->confidence != Confidence::hint && hint->category != c.category &&
         !(textual(hint->category) && (textual(c.category) || c.text_content)) && c.format != "empty") {
         c.extension_mismatch = true;
@@ -1842,6 +1845,8 @@ std::string_view transform_method(std::string_view t) noexcept {
         return "gif-rebuild";
     if (t == "base64-decode")
         return "base64-split";
+    if (t == "columns")
+        return "column-split";
     if (t == "image-recompress")
         return "image-filter";
     if (t == "jpeg-recompress")

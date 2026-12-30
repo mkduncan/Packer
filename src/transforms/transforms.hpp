@@ -49,6 +49,12 @@ const StreamTransform& base64_split();
 // Whether base64-split finds a run in `text`.
 bool has_base64_run(ByteSpan text);
 
+// Delimited text and JSON with a record in each line, stored by columns
+// (column_split.cpp): the layout, the cells, and the lines that have none.
+const StreamTransform& column_split();
+// Whether column-split may apply to a text that begins with `head`.
+bool has_columns(ByteSpan head, std::uint64_t file_size);
+
 // Zstandard frame reconstruction on the pinned zstd 1.6.0 (zstd_rebuild.cpp).
 const StreamTransform& zstd_rebuild();
 
