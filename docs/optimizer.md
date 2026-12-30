@@ -17,9 +17,12 @@ Creation reads the inputs in scan order and routes each stream to a **lane**
    method, transforms, solid group) the first matching rule applies.
 2. A `solid:<name>` rule puts the stream in the group `solid <name>`;
    otherwise, with `solid.group_by_type`, it joins its content group, so
-   text, executables, object files and static libraries, and
-   already-compressed data fill separate solid blocks; otherwise all
-   streams share `all`.
+   text, executables, object files and static libraries, already-compressed
+   data, formats that hold compressed or plain data (such as TIFF and
+   DICOM, from 64 KiB and when their bytes look plain), and the pixels that
+   `gif-rebuild` unpacks fill separate solid blocks; otherwise all streams
+   share `all`. The lane `pixels` is not tried with Brotli or block filters,
+   and above 16 MiB with one LZMA2 encoder only (D-0102).
 3. A rule forcing the method (`store`, `codec:<key>`) gives the stream a
    lane of its own within that group, named
    `rule <n> (<pattern> -> <action>)` with `n` counted from 1 as the rules
@@ -40,7 +43,7 @@ A pattern is a case-insensitive file-name glob (`*.log`); `path:<glob>`
 directory and everything below it); `type:<name>`, where `<name>` is a
 detected format (`jpeg`), a category label (`image`, `structured data`),
 or a content group (`text`, `executable`, `object`, `compressed`,
-`binary`); or
+`mixed`, `pixels`, `binary`); or
 `mime:<glob>` (`mime:audio/*`). `no_transforms` and `depth:<n>` limit
 nested processing below a matching stream (`store` implies none);
 `exclude` and `include` decide inclusion while the inputs are scanned
@@ -441,7 +444,10 @@ reaches total more than the file and a 64th, the file is measured:
   deduplication (repeated chunks of the group cost a chunk descriptor) and
   then its block selection (`optimize_block`, the same candidates and
   objective as the blocks) on a sample: all of it up to 1 MiB, else four
-  windows of 256 KiB spread over it, scaled to its size.
+  windows of 256 KiB spread over it, scaled to its size. With more than
+  1 MiB of pixels among the parts it is scaled by what zstd's fastest level
+  makes of the sample and of the whole. When every group has to be measured,
+  the groups are measured side by side (D-0102).
 - Index entries count: a stored stream's descriptor and chunk descriptor,
   and a derived stream's descriptor with its digest, parameters, and
   inputs, in both index copies.
@@ -451,7 +457,7 @@ reaches total more than the file and a 64th, the file is measured:
   with both estimates (`create --json`, `--explain`).
 
 Parts that do not inflate the file (bcj2-x86, container-split, jpeg-brunsli,
-wav-flac) are kept without a measurement (but not base64-split, whose parts are smaller only because Base64 is wasteful): a block its codecs do not shrink
+wav-flac) are kept without a measurement (but not base64-split, whose parts are smaller only because Base64 is wasteful, and column-split, whose parts are as large as the file): a block its codecs do not shrink
 is stored raw, so they take little more than the file at worst, and their
 gains across files in a solid block (the main streams of programs linked
 from the same libraries match each other after BCJ2, the x86-filtered files
@@ -552,12 +558,12 @@ way. The modeled index uses the parts' real digests, so repeated content
 (the same image in several documents) is modeled as create writes it.
 
 Profiles: the built-in profiles with transformations on (Balanced, Maximum,
-Extreme, Custom) enable the 19 stream transforms listed in
+Extreme, Custom) enable the 20 stream transforms listed in
 [docs/profiles.md](profiles.md) (`deflate-rebuild`, `jpeg-brunsli`,
 `container-split`, `png-unfilter`, `bzip2-rebuild`, `wav-flac`,
 `zstd-rebuild`, `lz4-rebuild`, `xz-rebuild`, `brotli-rebuild`,
 `snappy-rebuild`, `lzma-rebuild`, `image-filter`, `webp-rebuild`,
-`jxl-rebuild`, `gif-rebuild`, `base64-split`, plus `bcj2-x86` and `jpeg-jxl`
+`jxl-rebuild`, `gif-rebuild`, `base64-split`, `column-split`, plus `bcj2-x86` and `jpeg-jxl`
 in Maximum and Extreme;
 Quick, Fast Extraction, and Archive Preservation leave stream transforms off
 by default). `bcj2-x86` is on in Maximum and Extreme only: its call and jump
@@ -568,7 +574,7 @@ Pinned-encoder transforms (`deflate-rebuild`, `bzip2-rebuild`, `zstd-rebuild`,
 `lzma-rebuild`, `webp-rebuild`, `jxl-rebuild`, and `jpeg-brunsli`) are not
 stable public formats and may not be enabled in a preservation profile;
 `container-split`, `png-unfilter`, `image-filter`, `bcj2-x86`, `wav-flac`,
-`gif-rebuild`, `base64-split`, and `jpeg-jxl` (ISO/IEC 18181) are public. When opt-in
+`gif-rebuild`, `base64-split`, `column-split`, and `jpeg-jxl` (ISO/IEC 18181) are public. When opt-in
 `optimization.fidelity = "content"` is set, PNG, single-member `.gz`,
 single-frame `.zst`, single-stream `.bz2`, single-stream `.xz`, single-volume
 ZIP/JAR/APK/OOXML/EPUB/ODF containers (matched via `base_format` as well as
@@ -581,7 +587,7 @@ D-0086, D-0087).
 Transforms that do not expand the stream (`bcj2-x86`, `container-split`,
 `jpeg-brunsli`, `jpeg-jxl`, `wav-flac`) are kept whenever they reproduce the
 stream without a per-file benefit test, while expanding transforms
-and `base64-split` are controlled by `optimization.transform_guard` (above); inverse time during
+and `base64-split` and `column-split` are controlled by `optimization.transform_guard` (above); inverse time during
 extraction is not charged to the block objective (known-limitations.md L-014).
 
 ## Objectives

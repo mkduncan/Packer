@@ -1768,7 +1768,8 @@ TEST(ConformanceIdentify, CategoryIterationSweepAllFourteenCategoriesAndCatalog)
 
     const auto formats = analysis::known_formats();
     EXPECT_GE(formats.size(), 1979u);
-    const std::set<std::string_view> valid_groups = {"text", "executable", "object", "compressed", "binary"};
+    const std::set<std::string_view> valid_groups = {"text",       "executable", "object",
+                                                     "compressed", "mixed",      "binary"};
     const auto& reg = Registry::instance();
     for (const auto& g : valid_groups) {
         const auto prefs = analysis::codec_preference(g);

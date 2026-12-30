@@ -144,6 +144,8 @@ public:
     [[nodiscard]] std::uint64_t cached_bytes() const noexcept { return cache_used_; }
     // How often a held block was looked at to find those to drop or to evict.
     [[nodiscard]] std::uint64_t expiry_checks() const noexcept { return expiry_checks_; }
+    // Inputs of derived streams that other threads rebuilt for the caller's.
+    [[nodiscard]] std::uint64_t inputs_shared() const noexcept { return inputs_shared_; }
     // How often read_stream looked at a chunk of a stored stream.
     [[nodiscard]] std::uint64_t chunk_lookups() const noexcept { return chunk_lookups_; }
 
@@ -183,6 +185,7 @@ private:
     std::uint64_t blocks_decoded_ = 0;
     std::uint64_t expiry_checks_ = 0;
     std::uint64_t chunk_lookups_ = 0;
+    std::uint64_t inputs_shared_ = 0;
     // Per block: 1 + last planned stream step reading it (0 = never); empty without a plan.
     std::vector<std::size_t> last_step_;
     std::size_t cur_step_ = 0;
@@ -200,7 +203,8 @@ private:
     std::vector<bool> on_demand_; // per block: read by one of those, not decoded ahead
     // While one of them is read: how many of its stored inputs still read a block.
     std::unordered_map<std::uint64_t, std::uint32_t> readers_;
-    unsigned rebuild_threads_ = 1; // for a stream that the caller's thread rebuilds
+    unsigned rebuild_threads_ = 1;     // for a stream that the caller's thread rebuilds
+    std::uint64_t rebuild_budget_ = 0; // bytes that the inputs it rebuilds side by side may take
     std::unique_ptr<BlockPrefetcher> ahead_;
     std::unique_ptr<DerivedPrefetcher> derived_ahead_;
 };

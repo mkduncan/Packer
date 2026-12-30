@@ -5,6 +5,34 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
+CSV and JSON-lines files get smaller, GIF images are packed three and a half times as fast at Maximum, and e-mails with attachments are extracted twice as fast.
+
+### Changed behaviour
+- **Archives with CSV, TSV, or JSON-lines files of 32 KiB or more need `0.8.0` or later to extract these files, in every profile that transforms files.** Balanced is one of them. The files are stored with the new method `column-split`; `0.7.0` still extracts the rest of such an archive. *What you must do:* nothing if you extract with `0.8.0`. For archives that `0.7.0` must read whole, create with `--set transforms.column-split=false` ([D-0103](docs/decision-log.md#d-0103)).
+
+### Added
+- **CSV files, and JSON with a record in each line, are stored by columns.** That makes the 7 files of `tables` (69,377,345 bytes) 6.5% smaller at Balanced (11,848,299 bytes instead of 12,673,956) and 7.4% at Maximum (9,043,729 instead of 9,768,551). They come back byte for byte, with every space and quotation mark.
+- **TIFF and DICOM pictures that are not compressed get compressed.** Such a file can hold compressed or plain pixels, and until now it was stored as it is in either case. With this, `base64-text`, where some e-mails have such pictures attached, is 10.5% smaller at Maximum (15,881,249 bytes instead of 17,744,077) and 3.1% at Balanced (18,939,827 instead of 19,537,972).
+
+### Changed
+- **GIF images are packed three and a half times as fast at Maximum, and are smaller:** the 115 files of `gif-docs` in 61 instead of 220 seconds, to 16,488,687 bytes instead of 16,746,270; at Balanced in 6.1 instead of 7.2 seconds, to 19,193,873 instead of 19,844,481. `silesia`, where two files hold 795 of them, takes 157 instead of 207 seconds at Maximum. **E-mails with attachments** are extracted twice as fast: `base64-text` in 2.4 instead of 5.1 seconds at Balanced, and in 9.8 instead of 19.6 at Maximum ([D-0102](docs/decision-log.md#d-0102)).
+
+### Slower than before, and more memory
+- **Tables take longer, except to extract at Maximum,** because their columns are put together and taken apart again. **`base64-text` takes 30% longer to create at Maximum,** because pictures that were stored are now compressed. **GIF images need more memory,** because several are rebuilt at once. Medians with four threads, `0.7.0` first; the memory is the highest of all runs ([every data set](docs/reports/release-0.8.0-against-0.7.0.md)):
+
+  | Files | Profile | Create, s | Extract, s | Memory to create, MiB | Memory to extract, MiB |
+  | :--- | :--- | ---: | ---: | ---: | ---: |
+  | `tables`, 69 MB | Balanced | 1.49 to 1.71 | 0.12 to 0.24 | 315 to 236 | 100 to 106 |
+  | | Maximum | 54.82 to 74.30 | 1.65 to 1.07 | 497 to 418 | 225 to 169 |
+  | `gif-docs`, 24 MB | Balanced | 7.17 to 6.08 | 0.91 to 0.88 | 197 to 330 | 159 to 236 |
+  | | Maximum | 219.98 to 61.39 | 3.43 to 3.57 | 944 to 941 | 326 to 418 |
+  | `base64-text`, 48 MB | Balanced | 21.66 to 21.34 | 5.07 to 2.44 | 396 to 447 | 361 to 399 |
+  | | Maximum | 132.78 to 172.72 | 19.60 to 9.77 | 1,143 to 1,093 | 452 to 516 |
+
+  The other data sets keep their speed, and their memory within a tenth, with three exceptions: `silesia` needs 499 instead of 438 MiB to extract at Maximum, and at Balanced `two-releases` needs 270 instead of 225 MiB to create and `two-releases-large` 265 instead of 235 MiB to extract.
+
 ## [0.7.0] - 2026-12-29
 
 ### Fixed

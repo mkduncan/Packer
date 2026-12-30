@@ -5003,3 +5003,129 @@ decision gets a new entry that supersedes the old one.
 - **Rejected:** the alphabet of URLs (`-` and `_`), lines shorter than 24
   characters, and Base64 inside binary files.
 - **Compatibility:** as for `gif-rebuild`, with `--set transforms.base64-split=false`.
+
+<a id="d-0102"></a>
+## D-0102 Pixels in a lane of their own, and files whose bytes may be plain (0.8.0)
+
+- **Problem:** 0.7.0 unpacks the pixels of GIF images and packs them like any
+  other binary data. `gif-docs` (24 MB) took 283 s to create at Maximum.
+- **Where the time went** (run
+  [`52658460839`](https://github.com/mkduncan/Packer/actions/runs/52658460839)):
+  - In `gif-docs` at Maximum the transform guard took 240 s of the 283 s, one
+    file after the other, nearly all of it in Brotli at level 11. On pixels it
+    takes ten times as long as the other codecs together, for less than 1%.
+  - In `silesia` at Maximum the pixels of 795 images made the last block of
+    binary data longer. It was cut into four parts, and Brotli took 17 s for
+    each of two of them.
+  - In `base64-text` at Balanced one thread put all attachments of an e-mail
+    together again.
+- **Decision:**
+  - Palette indices get the lane `pixels`. The transform names them, because
+    nothing in the bytes shows what they are. The lane has no Brotli and no block
+    filters, and above 16 MiB only one of the two LZMA2 encoders: 7-Zip's takes
+    four times as long for 4% of them.
+  - When the parts of a file are larger than the file, the guard measures its
+    lanes side by side.
+  - One picture of a file can take many times the bytes of another as large. So
+    the guard scales its sample by what zstd's fastest level makes of the sample
+    and of the whole, instead of by raw bytes.
+  - The images of a GIF, and the small inner parts of a file, are rebuilt on
+    several threads, within the memory budget. The result does not depend on
+    their number.
+- **Files whose bytes may be plain:** a TIFF or DICOM file holds compressed or
+  plain pixels, and was counted as compressed in either case. An uncompressed
+  TIFF of 550,332 bytes in one of the mailboxes was therefore stored as it is.
+  Now its bytes decide. From 64 KiB such files get the lane `mixed`; smaller ones
+  are not worth a block of their own and join the other binary data.
+- **Compatibility:** nothing changes in what is stored, so 0.7.0 reads these
+  archives.
+- **Measured** against 0.7.0, three rounds with four threads (run
+  [`52697721060`](https://github.com/mkduncan/Packer/actions/runs/52697721060)):
+
+  | Corpus | Profile | 0.7.0, bytes | 0.8.0, bytes | Creation | Extraction |
+  |---|---|---|---|---|---|
+  | `gif-docs` | Balanced | 19,844,481 | 19,193,873 (-3.3%) | 7.08 s to 5.93 s | 0.79 s to 0.80 s |
+  | | Maximum | 16,746,270 | 16,488,689 (-1.5%) | 216.56 s to 60.69 s | 3.18 s to 3.26 s |
+  | `base64-text` | Balanced | 19,537,972 | 18,939,829 (-3.1%) | 20.81 s to 20.56 s | 4.59 s to 2.11 s |
+  | | Maximum | 17,744,077 | 15,881,251 (-10.5%) | 120.31 s to 161.88 s | 15.96 s to 8.04 s |
+  | `silesia` | Balanced | 57,010,967 | 56,982,142 (-0.1%) | 5.33 s to 5.44 s | 0.59 s to 0.60 s |
+  | | Maximum | 43,156,466 | 43,082,923 (-0.2%) | 200.95 s to 167.15 s | 2.76 s to 2.33 s |
+
+- **Cost accepted:**
+  - `base64-text` takes a third longer to create at Maximum, because pictures that
+    were stored are now compressed.
+  - Several pictures at once need more memory: `gif-docs` at Balanced 329 MiB
+    instead of 201 to create and 236 instead of 159 to extract, at Maximum 430
+    instead of 330 to extract.
+
+<a id="d-0103"></a>
+## D-0103 Tables by columns (0.8.0)
+
+- **Problem:** in a CSV file, and in JSON with a record in each line, the cells that
+  look alike are a line apart, with the cells of all other columns between them.
+- **Method:** stream transform `column-split` (`0x0097` v1, core tier). The cells of
+  a column stand together. The text between the cells is stored once for all lines
+  that share it, exactly as it is, so that every separator, space, quotation mark
+  and key comes back. A line of another shape is stored as it is.
+- **What counts as a table:** a CSV, TSV or JSON file of at least 32 KiB in whose
+  first 64 KiB nine of ten lines have the same number of fields, or most lines are
+  JSON records of few kinds. When more than a quarter of the text has no columns,
+  the file is left alone. A smaller file shares a block with others like it, and
+  gains nothing.
+- **Decision:** on in every profile with transformations. The parts are as large as
+  the file, so the transform guard measures them each time.
+- **Measured** against 0.7.0 on `tables` (7 files, 69,377,345 bytes: six CSV files
+  and one of JSON lines, from two sources), three rounds with four threads (run
+  [`52702333616`](https://github.com/mkduncan/Packer/actions/runs/52702333616)). The
+  goal was at least 5% at Balanced:
+
+  | Profile | 0.7.0, bytes | 0.8.0, bytes | Creation | Extraction |
+  |---|---|---|---|---|
+  | Balanced | 12,673,956 | 11,848,303 (-6.5%) | 1.50 s to 1.78 s | 0.11 s to 0.25 s |
+  | Maximum | 9,768,551 | 9,043,729 (-7.4%) | 57.48 s to 76.92 s | 1.85 s to 1.22 s |
+
+  Peak memory does not grow. The eight other corpora without GIF images or Base64
+  have no such file: none of their archives grows by more than 36 bytes (run
+  [`52702337030`](https://github.com/mkduncan/Packer/actions/runs/52702337030)).
+- **Cost accepted:** a table takes twice as long to extract at Balanced, and a third
+  longer to create at Maximum. `silesia` gets 75,018 bytes (0.17%) larger at
+  Maximum than without this method (runs
+  [`52697721060`](https://github.com/mkduncan/Packer/actions/runs/52697721060) and
+  [`52709859360`](https://github.com/mkduncan/Packer/actions/runs/52709859360)), which
+  takes back what D-0102 gained there. Which of its files that is has not been
+  examined.
+- **Rejected:** storing the difference to the line before in columns of whole
+  numbers. That made eight tables 1.5% smaller at Balanced and 3.4% larger at
+  Maximum (run [`52694983727`](https://github.com/mkduncan/Packer/actions/runs/52694983727)).
+- **Compatibility:** 0.7.0 and older name the unknown method and refuse the files
+  that use it; the rest of the archive extracts.
+  `--set transforms.column-split=false` makes archives that they read whole.
+
+<a id="d-0104"></a>
+## D-0104 Updates do not cut a large block that they make anew (0.8.0)
+
+- **Problem:** some updates of a small archive take as long as `create`. In
+  `sources` at Balanced one text block of 27.7 MB holds 83% of the content. Ten
+  changed files take 0.3 s, but after a few such updates the dead bytes pass 3%,
+  and the block is made anew.
+- **Tried:** cutting such a block into four, six or eight, so that the next update
+  makes only one part of it anew. The goal was that no update takes more than half
+  of `create`, and that the archive stays within 5% of a new one.
+- **Measured** with ten updates of ten changed files each and four threads (run
+  [`52712808116`](https://github.com/mkduncan/Packer/actions/runs/52712808116),
+  never merged; the runs before it are in the [ledger](VERIFICATION.md)):
+
+  | Files, profile | Parts | Slowest update, as a share of `create` | Largest archive against a new one |
+  |---|---|---|---|
+  | `sources`, Balanced, 10 series | 4 | 0.14 to 0.84 | +2.9% to +7.0% |
+  | the same | 6 | 0.15 to 0.85 | +3.5% to +8.7% |
+  | `sources`, Balanced, 5 series | 8 | 0.14 to 0.85 | +3.4% to +5.8% |
+  | `mixed`, Balanced, 2 series | 4 | 0.78 and 1.00 | +1.1% and +2.4% |
+  | `sources`, Maximum, 1 series | 4 | 0.47 | +3.5% |
+
+- **Decision:** rejected. The update that cuts the block still takes most of the
+  time of `create`, and cutting makes the archives larger: in one of the ten
+  series up to 7.0% with four parts, in two of them up to 8.7% with six. In one
+  more series no block was made anew, and the archive ended 5.8% larger.
+- **What may help:** most of that time goes into trying methods for a block whose
+  old one names the method that won.

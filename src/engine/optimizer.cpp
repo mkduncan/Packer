@@ -351,7 +351,7 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
     if (slice.size() < 4096)
         return out;
     const bool recommended = hint.filters.contains("delta");
-    if (recommended || (hint.lane != "text" && hint.lane != "compressed")) {
+    if (recommended || (hint.lane != "text" && hint.lane != "compressed" && hint.lane != "pixels")) {
         const double h0 = analysis::entropy(slice);
         struct Scored {
             double gain;
@@ -753,6 +753,18 @@ void clamp_small_block_params(std::string_view key, ParamValues& params, std::ui
     }
 }
 
+// Blocks of pixels above this size get one LZMA2 encoder (D-0102).
+constexpr std::size_t kPixelsOneEncoder = std::size_t{16} << 20;
+
+// The profile's candidates for a lane. On the pixels of pictures Brotli takes
+// ten times as long as the other codecs together, for less than 1% (D-0102).
+std::vector<OptimizerConfig::Candidate> lane_candidates(const OptimizerConfig& cfg, const BlockHint& hint) {
+    auto out = cfg.candidates;
+    if (hint.lane == "pixels" && out.size() > 1)
+        std::erase_if(out, [](const auto& c) { return c.method && c.method->info.key == "brotli"; });
+    return out;
+}
+
 } // namespace
 
 std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const BlockHint& hint,
@@ -766,7 +778,7 @@ std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const Blo
         if (auto it = cfg.rule_codecs.find(hint.force_codec); e && e->block && it != cfg.rule_codecs.end())
             cands.push_back({e, it->second});
     } else {
-        cands = cfg.candidates;
+        cands = lane_candidates(cfg, hint);
     }
     std::uint64_t worst = raw_size * 2;
     bool any_admitted = false;
@@ -1134,7 +1146,7 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
         if (auto it = cfg.rule_codecs.find(hint.force_codec); e && e->block && it != cfg.rule_codecs.end())
             base.push_back({e, it->second});
     } else {
-        base = cfg.candidates;
+        base = lane_candidates(cfg, hint);
         const auto pref = preference(hint.lane);
         auto pos = [&](const OptimizerConfig::Candidate& c) {
             return std::find(pref.begin(), pref.end(), c.method->info.key) - pref.begin();
@@ -1452,9 +1464,12 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
                 if (stop.stop_requested())
                     return make_error(ErrorCode::cancelled, "cancelled");
             }
-            // The same stream format written another way (D-0066).
+            // The same stream format written another way (D-0066). On large blocks of
+            // pixels 7-Zip's encoder takes four times as long for 4% of them (D-0102).
             std::vector<std::size_t> added;
-            for (ParamValues q : e->block->alternatives(base_params)) {
+            const bool too_slow = hint.lane == "pixels" && raw.size() > kPixelsOneEncoder;
+            for (ParamValues q :
+                 too_slow ? std::vector<ParamValues>{} : e->block->alternatives(base_params)) {
                 if (auto t = admit(e, std::move(q), "alternative to " + base_desc)) {
                     if (trials[*b].dict)
                         t = with_dictionary(std::move(*t));

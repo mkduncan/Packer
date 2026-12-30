@@ -1,6 +1,7 @@
 // Recursive decomposition (D-0033); see decompose.hpp.
 #include "engine/decompose.hpp"
 
+#include "core/async.hpp"
 #include "core/oom_inject.hpp"
 #include "core/system_info.hpp"
 #include "engine/dedup.hpp"
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <map>
 #include <new>
 #include <unordered_set>
@@ -24,6 +26,12 @@ analysis::Classification classify_part(const Bytes& part) {
 
 // Bytes of an item's parts the guard measures per solid lane (D-0061).
 constexpr std::uint64_t kGuardSample = 1u << 20;
+
+// What a thread that measures one lane gives back.
+struct Measured {
+    Result<std::uint64_t> bytes = std::uint64_t{0};
+    std::vector<SkippedCandidate> skipped{};
+};
 
 // `pieces` concatenated when they total at most `cap` bytes, else
 // four windows of a quarter of `cap` spread evenly over them.
@@ -53,6 +61,43 @@ Bytes guard_sample(const std::vector<ByteSpan>& pieces, std::uint64_t total,
     for (std::uint64_t k = 0; k < 4; ++k)
         copy(k * (total - w) / 3, w);
     return out;
+}
+
+// Bytes zstd's fastest level makes of `pieces`, in windows as long as those of
+// guard_sample; 0 when it cannot say.
+std::uint64_t fast_size(const std::vector<ByteSpan>& pieces, const std::stop_token& stop) {
+    constexpr std::size_t kWindow = kGuardSample / 4;
+    const auto* e = Registry::instance().find("zstd");
+    if (!e || !e->block)
+        return 0;
+    ParamValues level = default_params(e->info);
+    level[0] = 1;
+    BlockContext ctx;
+    ctx.stop = stop;
+    std::uint64_t total = 0;
+    try {
+        Bytes window;
+        window.reserve(kWindow);
+        const auto flush = [&] {
+            const auto out = e->block->encode(window, level, ctx);
+            total += out ? std::min(out->size(), window.size()) : 0;
+            window.clear();
+            return out.has_value();
+        };
+        for (ByteSpan p : pieces)
+            while (!p.empty()) {
+                const std::size_t k = std::min(p.size(), kWindow - window.size());
+                window.insert(window.end(), p.begin(), p.begin() + static_cast<std::ptrdiff_t>(k));
+                p = p.subspan(k);
+                if (window.size() == kWindow && !flush())
+                    return 0;
+            }
+        if (!window.empty() && !flush())
+            return 0;
+    } catch (const std::bad_alloc&) {
+        return 0;
+    }
+    return total;
 }
 
 // Index bytes of a chunk descriptor in both index copies.
@@ -378,7 +423,7 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
     // its chunk's; a derived stream's descriptor with its digest, parameters,
     // and inputs.
     constexpr std::uint64_t kStored = std::uint64_t{2} * 11 + kChunkEntry;
-    std::uint64_t parts = 0, raw = 0;
+    std::uint64_t parts = 0, raw = 0, pixels = 0;
     std::map<std::string, std::pair<BlockHint, std::vector<ByteSpan>>> lanes;
     for (std::size_t i = 0; i < rec.nodes.size(); ++i) {
         const auto& n = rec.nodes[i];
@@ -390,6 +435,8 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
         }
         parts += kStored;
         raw += n.size;
+        if (n.c.format == "pixels")
+            pixels += n.size;
         BlockHint h = route_for(profile_, n.c, name_);
         const std::string key = h.key();
         auto& lane = lanes.try_emplace(key, std::move(h), std::vector<ByteSpan>{}).first->second;
@@ -401,6 +448,19 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
         return rec.replay(root);
     BlockHint own = route_for(profile_, c, name_);
     own.add(c, as_is.size());
+    pixels_ = pixels > raw / 2;
+    pictures_ = pixels > kGuardSample;
+    // When the parts are larger than the item, all of them have to be measured:
+    // side by side then, with the item itself.
+    std::map<std::string, TaskHandle<Measured>> ahead;
+    if (threads_ > 1 && guard_->codec_memory_budget == 0 && parts + raw >= as_is.size() + kStored) {
+        for (const auto& [key, lane] : lanes)
+            ahead.emplace(key, spawn_task([this, &lane] {
+                              Measured m;
+                              m.bytes = measure(lane.second, lane.first, kGuardSample, m.skipped);
+                              return m;
+                          }));
+    }
     auto orig_res = estimate({ByteSpan(as_is)}, own);
     if (!orig_res) {
         if (orig_res.error().code == ErrorCode::out_of_memory) {
@@ -428,7 +488,15 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
         parts += raw;
     } else {
         for (const auto& [key, lane] : lanes) {
-            auto e_res = estimate(lane.second, lane.first);
+            Result<std::uint64_t> e_res = std::uint64_t{0};
+            if (const auto it = ahead.find(key); it != ahead.end()) {
+                Measured m = it->second.get();
+                if (skipped_)
+                    std::ranges::move(m.skipped, std::back_inserter(*skipped_));
+                e_res = std::move(m.bytes);
+            } else {
+                e_res = estimate(lane.second, lane.first);
+            }
             if (!e_res) {
                 if (e_res.error().code == ErrorCode::out_of_memory) {
                     const std::string cap = memory_cap_text();
@@ -508,8 +576,22 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
 // descriptors of their repeats, and the payload of the rest, measured on
 // guard_sample and scaled to its size. Above kGuardSample, methods slower than
 // 2 MB/s are left out: they take longer than the decision is worth (D-0094).
+// One picture of a file takes many times the bytes of another as large, so
+// where there are pixels the sample is scaled by what zstd's fastest level
+// makes of it and of the whole (D-0102).
 Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, const BlockHint& hint,
                                            std::uint64_t sample_cap) const {
+    std::vector<SkippedCandidate> skipped;
+    auto bytes = measure(pieces, hint, sample_cap, skipped);
+    if (skipped_)
+        std::ranges::move(skipped, std::back_inserter(*skipped_));
+    return bytes;
+}
+
+// What estimate does, for several threads at a time.
+Result<std::uint64_t> Decomposer::measure(const std::vector<ByteSpan>& pieces, const BlockHint& hint,
+                                          std::uint64_t sample_cap,
+                                          std::vector<SkippedCandidate>& skipped) const {
     const DedupSettings d = dedup_settings(profile_);
     std::uint64_t runs = 0;
     const std::vector<ByteSpan> kept = d.chunked() ? deduplicated(pieces, d, runs) : pieces;
@@ -528,7 +610,7 @@ Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, 
         return make_error(ErrorCode::out_of_memory, "transform guard sample: out of memory");
     }
     OptimizerConfig cfg = *guard_;
-    if (sample_cap > kGuardSample) {
+    if (sample_cap > kGuardSample || pixels_) {
         std::erase_if(cfg.candidates, [](const OptimizerConfig::Candidate& c) {
             return modeled_speed(c.method->info.key, c.params).encode_mbps < 2.0;
         });
@@ -536,15 +618,18 @@ Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, 
             cfg.candidates = guard_->candidates;
     }
     PACKER_TRY_ASSIGN(OptimizedBlock b, optimize_block(sample, hint, cfg, stop_));
-    if (skipped_) {
-        for (auto& s : b.skipped_candidates) {
-            if (s.kind == "candidate" || s.kind == "codec")
-                s.kind = "estimate";
-            s.item = std::string(name_);
-            skipped_->push_back(std::move(s));
-        }
+    for (auto& s : b.skipped_candidates) {
+        if (s.kind == "candidate" || s.kind == "codec")
+            s.kind = "estimate";
+        s.item = std::string(name_);
+        skipped.push_back(std::move(s));
     }
     const std::uint64_t payload = std::min<std::uint64_t>(b.block.payload.size(), sample.size());
+    if (pictures_ && total > sample.size()) {
+        const std::uint64_t all = fast_size(kept, stop_), part = fast_size({ByteSpan(sample)}, stop_);
+        if (all && part)
+            return std::min(payload * all / part, total) + refs;
+    }
     return payload * total / sample.size() + refs;
 }
 
@@ -853,8 +938,9 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
             }
         }
         const std::string sub = part.empty() ? std::to_string(i + 1) : part + "/" + std::to_string(i + 1);
-        PACKER_TRY_ASSIGN(const std::uint64_t id,
-                          put(out.parts[i], classify_part(out.parts[i]), nullptr, depth + 1, sub, h));
+        const analysis::Classification c =
+            out.pixels == i ? analysis::pixel_classification() : classify_part(out.parts[i]);
+        PACKER_TRY_ASSIGN(const std::uint64_t id, put(out.parts[i], c, nullptr, depth + 1, sub, h));
         inputs.push_back(id);
     }
     PACKER_TRY_ASSIGN(const std::uint64_t id,

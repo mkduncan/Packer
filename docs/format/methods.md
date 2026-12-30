@@ -1230,6 +1230,57 @@ would write the same. A text is searched when one of its first 1,048,576 bytes
 begins such a run. The transform guard measures the parts, although they are
 smaller than the text, and keeps the text when it is estimated smaller.
 
+## column-split (`0x0097`, version 1, public)
+
+Tables by columns (D-0103): CSV and other delimited text, and JSON with a record
+in each line. The cells of a column stand together, where a codec finds more in
+common than in a line.
+
+Inputs: two or three, the layout, the cells, and, when a line has no columns, the
+lines that are stored as they are. Parameters: one byte of flags, `0x01` line ends
+are CR LF (otherwise LF), `0x02` the last line has no line end, `0x04` a cell that
+begins with `"` may hold line ends; no other bit.
+
+The layout:
+
+```
+varint columns           <= 4096
+repeat columns times:
+  varint size            bytes of the column in the second input
+varint shapes            <= 1024
+repeat shapes times:
+  varint cells           <= 4096
+  varint k, then k bytes the text before the first cell
+  repeat cells times:
+    varint column        of the cell, < columns
+    varint k, then k bytes the text after it
+repeat until the end:
+  varint shape           0: the lines are stored as they are; otherwise the number
+                         of a shape, from 1
+  varint lines           >= 1, how many lines in a row have it
+```
+
+The second input holds the columns one after another. In a column each cell is
+followed by LF. The third input holds its lines in the same way.
+
+Decoding: for each line, the texts of its shape are written with the next cell of
+each column between them, or the next line of the third input, and then a line
+end. With `0x04`, a cell that begins with `"` goes on to the `"` that closes it
+(`""` inside stands for one) and from there to the next LF. With `0x02`, the last
+line end is taken back. Sizes that do not add up to the second input, a missing or
+unused cell or line, and a size other than the recorded one are corruption.
+
+Encoder (informative): looks at the first 65,536 bytes of a CSV, TSV or JSON file
+of at least 32,768 bytes. Delimited text (`,`, tab, `;` or `|`, the one that gives
+the most columns) needs the same number of fields in nine of ten lines. Its shape
+is the first, and lines with another number of fields are stored as they are. In
+JSON, a cell is a string that is no key, a number, or a word such as `true`; cells
+below the same keys share a column, and so do the items of an array, but not the
+fields of a record that is an array. When more than a quarter of the text has no
+columns, the file is left alone. The transform guard measures the parts, although
+they are not larger than the text, and keeps the text when it is estimated
+smaller.
+
 ## container-split (`0x0086`, version 1, public)
 
 Structural decomposition. The original stream is cut into a skeleton and

@@ -286,7 +286,9 @@ public:
 
     // inverse() refuses the headers that give nothing here, and allocates nothing for them.
     std::optional<std::uint64_t> working_memory(std::span<const ByteSpan> parts) const override {
-        const auto h = parts.empty() ? std::nullopt : brunsli_header(parts[0]);
+        if (parts.empty())
+            return std::nullopt;
+        const auto h = brunsli_header(parts[0]);
         return h && !h->fallback ? coefficient_memory(h->g).value_or(0) : 0;
     }
 };

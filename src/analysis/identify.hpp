@@ -94,9 +94,15 @@ double entropy(ByteSpan data) noexcept;
 
 // Coarse content group used to place similar content in the same solid
 // block: "text", "executable", "object" (COFF object files and static
-// libraries), "compressed" (already compressed or encoded media), or
-// "binary".
+// libraries), "compressed" (already compressed or encoded media), "mixed"
+// (formats such as TIFF and DICOM that hold compressed or plain data, from
+// 64 KiB and when their bytes are not those of compressed data), "pixels"
+// (palette indices of pictures), or "binary".
 std::string_view content_group(const Classification& c) noexcept;
+
+// The classification of palette indices that a transform unpacked: nothing in
+// the bytes themselves shows what they are.
+Classification pixel_classification();
 
 // Codec preference order for a content group / optimizer lane; shared between
 // Classification::candidate_codecs and the block optimizer.

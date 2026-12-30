@@ -423,7 +423,7 @@ void transform_checks(Runner& r, std::stop_token stop) {
         samples.push_back(std::move(*jpg));
     if (auto jj = transform_known_answer_input("jpeg-jxl"))
         samples.push_back(std::move(*jj));
-    for (const char* key : {"gif-rebuild", "base64-split"})
+    for (const char* key : {"gif-rebuild", "base64-split", "column-split"})
         if (auto s = transform_known_answer_input(key))
             samples.push_back(std::move(*s));
     if (auto wp = webp_rebuild_kat_input())
@@ -601,6 +601,31 @@ Bytes container_split_kat_input() {
     member("prefix.bin", ByteSpan(plain).first(1000));
     out.resize(out.size() + 1024, 0); // end of archive
     return out;
+}
+
+Bytes column_split_kat_table() {
+    std::string s = "id,name,note\r\n";
+    for (int i = 1; i <= 24; ++i) {
+        if (i == 12)
+            s += "# half of them\r\n";
+        s += std::format("{},item {},", i, i * 7 % 24);
+        s += i % 5 == 0 ? "\"two\r\nlines, \"\"quoted\"\"\"" : i % 3 == 0 ? "" : "plain";
+        if (i < 24)
+            s += "\r\n";
+    }
+    return {s.begin(), s.end()};
+}
+
+Bytes column_split_kat_json() {
+    std::string s;
+    for (int i = 1; i <= 24; ++i) {
+        s += std::format("{{\"id\": {}, \"user\": {{\"name\": \"user \\\"{}\\\"\"}}", i, i * 7 % 24);
+        s += i % 4 == 0 ? std::format(", \"tags\": [\"a\", \"b{}\"]}}\n", i)
+                        : std::string(", \"ok\": true}\n");
+        if (i == 12)
+            s += "{\"id\": \"broken\n";
+    }
+    return {s.begin(), s.end()};
 }
 
 Bytes bcj2_kat_input() {
@@ -1128,7 +1153,9 @@ Result<std::string> generate_transform_known_answers(ByteSpan jpeg) {
                             {"webp-rebuild", wp, {}},
                             {"jxl-rebuild", jx, {}},
                             {"gif-rebuild", gif, {}},
-                            {"base64-split", b64, {}}};
+                            {"base64-split", b64, {}},
+                            {"column-split", column_split_kat_table(), {}},
+                            {"column-split", column_split_kat_json(), {}}};
     for (const auto& [key, original, hint] : inputs) {
         const MethodEntry* e = reg.find(key);
         if (!e || !e->transform)

@@ -1542,6 +1542,10 @@ void append_embedded_streams(ByteSpan h, Category cat, std::vector<std::string>&
     }
 }
 
+bool compression_varies(const Classification& c) noexcept {
+    return c.existing_compression.starts_with("varies");
+}
+
 } // namespace
 
 Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view name) {
@@ -1697,6 +1701,9 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
     if (c.text_content && !(m && (m->damaged || m->encrypted)) &&
         transforms::has_base64_run(head.first(std::min(head.size(), kBase64HeadBytes))))
         append_unique(c.recommended_transforms, "base64-decode");
+    if ((c.base_format == "csv" || c.base_format == "tsv" || c.base_format == "json") &&
+        transforms::has_columns(head, file_size))
+        append_unique(c.recommended_transforms, "columns");
     if (hint && m && m->confidence != Confidence::hint && hint->category != c.category &&
         !(textual(hint->category) && (textual(c.category) || c.text_content)) && c.format != "empty") {
         c.extension_mismatch = true;
@@ -1707,10 +1714,12 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
     const bool precompressed =
         c.existing_compression != "none" && !c.existing_compression.starts_with("none") &&
         c.existing_compression != "unknown" && !c.existing_compression.starts_with("stored");
+    // A TIFF or DICOM file may hold plain pixels: only its bytes can tell.
+    const bool settled = precompressed && !compression_varies(c);
     const double e = c.entropy;
-    if (c.format == "empty" || e >= 7.9 || (precompressed && e >= 7.5)) {
+    if (c.format == "empty" || e >= 7.9 || (settled && e >= 7.5)) {
         c.compressibility = Compressibility::none;
-    } else if (precompressed || e >= 7.2) {
+    } else if (settled || e >= 7.2) {
         c.compressibility = Compressibility::low;
     } else if (e >= 5.5) {
         c.compressibility = Compressibility::medium;
@@ -1723,7 +1732,7 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
                           : c.category == Category::executable  ? 0.75
                                                                 : 0.85;
     c.estimated_ratio = c.compressibility == Compressibility::none ? 1.0
-                        : precompressed                            ? 0.97
+                        : settled                                  ? 0.97
                                                                    : std::clamp(e / 8.0 * factor, 0.02, 1.0);
     c.candidate_codecs = codecs_for(c);
 
@@ -1760,17 +1769,33 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
 }
 
 std::string_view content_group(const Classification& c) noexcept {
+    const bool varies = compression_varies(c);
     if (c.compressibility == Compressibility::none ||
         (c.compressibility == Compressibility::low && c.existing_compression != "none" &&
-         !c.existing_compression.starts_with("none")))
+         !c.existing_compression.starts_with("none") && !varies))
         return "compressed";
+    // A small one is not worth a block of its own.
+    if (varies && c.inspected_bytes >= kHeadBytes)
+        return "mixed";
     if (textual(c.category) || c.text_content)
         return "text";
     if (c.format == "coff" || c.format == "ar")
         return "object";
     if (c.category == Category::executable)
         return "executable";
+    if (c.format == "pixels")
+        return "pixels";
     return "binary";
+}
+
+Classification pixel_classification() {
+    Classification c;
+    c.format = c.base_format = "pixels";
+    c.description = "Palette indices of a picture";
+    c.confidence = Confidence::high;
+    c.evidence = "unpacked by a transform";
+    c.existing_compression = "none";
+    return c;
 }
 
 std::span<const std::string_view> codec_preference(std::string_view group) noexcept {
@@ -1820,6 +1845,8 @@ std::string_view transform_method(std::string_view t) noexcept {
         return "gif-rebuild";
     if (t == "base64-decode")
         return "base64-split";
+    if (t == "columns")
+        return "column-split";
     if (t == "image-recompress")
         return "image-filter";
     if (t == "jpeg-recompress")

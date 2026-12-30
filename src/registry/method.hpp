@@ -164,6 +164,7 @@ struct TransformOutput {
     std::vector<PartHint> hints;
     bool terminal_parts = false; // parts are leaf representations; skip unhinted child transforms
     bool measure_parts = false;  // the transform guard measures the parts although they are not larger
+    std::optional<std::size_t> pixels{}; // the part that holds a picture's palette indices, a byte each
 };
 
 struct TransformContext {
@@ -187,6 +188,9 @@ struct PartView {
     ByteSpan bytes;
     std::shared_ptr<const Bytes> owner{};
     Bytes copy{};
+
+    // For a view that is kept: a slice would keep its whole block in memory.
+    void keep_only_bytes();
 };
 
 // Bytes of a part that one view can cover without a copy.
@@ -225,7 +229,7 @@ public:
                                        const TransformContext& ctx) const;
     // What inverse() needs besides the parts and its output, where that can be
     // many times both, as for the coefficients of a picture. Nothing when the
-    // parts do not say.
+    // parts do not say. No parts: they are not known yet.
     [[nodiscard]] virtual std::optional<std::uint64_t> working_memory(std::span<const ByteSpan> parts) const;
 };
 

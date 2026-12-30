@@ -893,6 +893,52 @@
       "kind": "scripted-two-releases",
       "archives": ["go-1.23.0", "go-1.25.0"],
       "expected_tree_sha256": "38b7660c1c554dd067b0d75e353f94dda61a9b97c1fc8fe2dd9522fbc62809b7"
+    },
+    "tables": {
+      "optional": true,
+      "description": "6 CSV files (surnames, baseball, basketball, polls, a survey, census tracts) and one file of JSON lines (edits of Wikipedia)",
+      "license": "CC-BY-4.0 (fivethirtyeight/data), Apache-2.0 (apache/druid)",
+      "source": "https://github.com/fivethirtyeight/data (commit 4c1ff5e3aef1816ae04af63218015066e186c147), https://github.com/apache/druid (commit 24f2e8ba26a1577137a6a7ca42f11d3a1fbfd6a5)",
+      "kind": "files",
+      "files": [
+        {
+          "name": "surnames.csv",
+          "url": "https://raw.githubusercontent.com/fivethirtyeight/data/4c1ff5e3aef1816ae04af63218015066e186c147/most-common-name/surnames.csv",
+          "sha256": "1498e6a40db61e5edcbd93d9dded9e5249e1a2e9db7571ecc8468c6d6e6acdf7"
+        },
+        {
+          "name": "quasi_winshares.csv",
+          "url": "https://raw.githubusercontent.com/fivethirtyeight/data/4c1ff5e3aef1816ae04af63218015066e186c147/mlb-quasi-win-shares/quasi_winshares.csv",
+          "sha256": "94ca39099f895e452d5ac24b82b84f624caf1018aef5e6168b069a482faaf73b"
+        },
+        {
+          "name": "nbaallelo.csv",
+          "url": "https://raw.githubusercontent.com/fivethirtyeight/data/4c1ff5e3aef1816ae04af63218015066e186c147/nba-elo/nbaallelo.csv",
+          "sha256": "d46ed3540ee8d9eca31b3e94cc8c777e0be5156173d814ebf65b8195e8d616bc"
+        },
+        {
+          "name": "raw_polls.csv",
+          "url": "https://raw.githubusercontent.com/fivethirtyeight/data/4c1ff5e3aef1816ae04af63218015066e186c147/pollster-ratings/raw_polls.csv",
+          "sha256": "9f0b185506e59117c150fb988e73b612346effe8e3a8f0d90fdafcad07f54756"
+        },
+        {
+          "name": "february_2018_rawdata.csv",
+          "url": "https://raw.githubusercontent.com/fivethirtyeight/data/4c1ff5e3aef1816ae04af63218015066e186c147/reluctant-trump/february_2018_rawdata.csv",
+          "sha256": "6c3f971c73668c1338735680cceb817329586d23f141b19d6f71e0af68300563"
+        },
+        {
+          "name": "urbanization-census-tract.csv",
+          "url": "https://raw.githubusercontent.com/fivethirtyeight/data/4c1ff5e3aef1816ae04af63218015066e186c147/urbanization-index/urbanization-census-tract.csv",
+          "sha256": "c6b87ab5bafe6eef19993d82581bbc7c835643f5f79e1ba351723caca2666a08"
+        },
+        {
+          "name": "wikiticker-2015-09-12-sampled.json",
+          "url": "https://raw.githubusercontent.com/apache/druid/24f2e8ba26a1577137a6a7ca42f11d3a1fbfd6a5/examples/quickstart/tutorial/wikiticker-2015-09-12-sampled.json.gz",
+          "sha256": "7257469b475fb6576328acbc911351b21c896322a96925aec3692427437104e1",
+          "gunzip": true
+        }
+      ],
+      "expected_tree_sha256": "34156a89e06fc5a89edf55961735d0f93db802310f963f1e1c4e081178306cd2"
     }
   }
 }

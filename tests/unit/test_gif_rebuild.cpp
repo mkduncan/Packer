@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <random>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -112,6 +113,51 @@ TEST(GifRebuild, FramesOfAnAnimation) {
     EXPECT_GT((*r)->parts[1].size(), 64u * 10000u);
     const auto back = inverse((*r)->parts, (*r)->params, large.size());
     EXPECT_TRUE(back && *back == large);
+}
+
+// Several threads rebuild the same file, and see the same damage.
+TEST(GifRebuild, ThreadsRebuildTheSameFile) {
+    std::vector<GifImage> frames;
+    for (unsigned i = 0; i < 40; ++i) {
+        frames.push_back(gif_picture(i % 5 == 1 ? 20 : 400, 200, i % 7 == 6 ? 5 : 8, i));
+        if (i % 3)
+            frames.back().clears = {i % 3 == 1 ? 3837u : 900u};
+    }
+    const Bytes file = gif_file(frames);
+    const TransformOutput o = rebuilt(file, frames);
+    ASSERT_GT(o.parts[1].size(), std::size_t{1} << 20);
+    const std::vector<ByteSpan> parts(o.parts.begin(), o.parts.end());
+    TransformContext tc;
+    for (const unsigned threads : {2u, 3u, 8u, 64u}) {
+        SCOPED_TRACE(threads);
+        tc.threads = threads;
+        const auto back = tf().inverse(parts, o.params, file.size(), tc);
+        ASSERT_TRUE(back) << back.error().message;
+        EXPECT_TRUE(*back == file);
+        for (const std::uint64_t size : {file.size() - 1, file.size() + 1, file.size() / 2}) {
+            const auto wrong = tf().inverse(parts, o.params, size, tc);
+            ASSERT_FALSE(wrong);
+            EXPECT_EQ(wrong.error().code, ErrorCode::corrupt);
+        }
+        Bytes pixels = o.parts[1];
+        pixels[pixels.size() / 2] = 255; // may be too large for the image's code size
+        pixels.back() = 255;
+        const std::vector<ByteSpan> changed{parts[0], ByteSpan(pixels)};
+        TransformContext one;
+        const auto a = tf().inverse(changed, o.params, file.size(), one);
+        const auto b = tf().inverse(changed, o.params, file.size(), tc);
+        ASSERT_EQ(a.has_value(), b.has_value());
+        if (a) {
+            EXPECT_TRUE(*a == *b);
+        }
+        std::stop_source stop;
+        stop.request_stop();
+        tc.stop = stop.get_token();
+        const auto stopped = tf().inverse(parts, o.params, file.size(), tc);
+        ASSERT_FALSE(stopped);
+        EXPECT_EQ(stopped.error().code, ErrorCode::cancelled);
+        tc.stop = {};
+    }
 }
 
 TEST(GifRebuild, AnotherEncodersImageStaysAsItIs) {
@@ -244,4 +290,82 @@ TEST(GifRebuild, ArchiveUsesIt) {
         EXPECT_TRUE(back == file);
     }
     EXPECT_LT(size[1], size[0]);
+}
+
+// Pixels have a lane of their own, where Brotli is not tried, and the guard
+// that weighs them comes to the same result with any number of threads.
+TEST(GifRebuild, PixelsAreALaneOfTheirOwn) {
+    EXPECT_EQ(analysis::content_group(analysis::pixel_classification()), "pixels");
+    TempDir t;
+    stdfs::create_directories(t / "in");
+    for (unsigned n = 0; n < 3; ++n) {
+        std::vector<GifImage> frames;
+        for (unsigned i = 0; i < 6; ++i) {
+            frames.push_back(gif_picture(320, 200, 8, 10 * n + i));
+            frames.back().clears = {3839};
+        }
+        const Bytes file = gif_file(frames);
+        std::ofstream(t / "in" / (std::to_string(n) + ".gif"), std::ios::binary)
+            .write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+    }
+    for (const char* profile : {"Balanced", "Maximum"}) {
+        SCOPED_TRACE(profile);
+        std::vector<Bytes> archives;
+        for (const unsigned threads : {1u, 2u, 8u}) {
+            engine::CreateOptions o;
+            o.inputs = {t / "in"};
+            o.output = t / "x.pkra";
+            o.profile = *config::find_builtin(profile);
+            o.threads = threads;
+            o.deterministic = true;
+            o.overwrite = true;
+            engine::Progress pr;
+            const auto r = engine::create_archive(o, pr);
+            ASSERT_TRUE(r) << r.error().message;
+            EXPECT_EQ(
+                std::ranges::count_if(r->transforms,
+                                      [](const auto& x) { return x.method == "gif-rebuild" && x.applied; }),
+                3);
+            const auto pixels = std::ranges::find(r->decisions, "pixels", &engine::BlockDecision::lane);
+            ASSERT_NE(pixels, r->decisions.end());
+            EXPECT_FALSE(pixels->chosen.starts_with("brotli")) << pixels->chosen;
+            std::ifstream f(o.output, std::ios::binary);
+            archives.emplace_back(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        }
+        EXPECT_TRUE(archives[0] == archives[1]);
+        EXPECT_TRUE(archives[0] == archives[2]);
+    }
+}
+
+// A megabyte of these two is measured, and it is noise. The guard does not take
+// the other half for noise as well.
+TEST(GifRebuild, ASampleOfNoiseIsNotTheWholePicture) {
+    GifImage g;
+    g.width = 1024;
+    g.height = 2048;
+    g.clears = {3839};
+    const std::size_t total = std::size_t{g.width} * g.height, window = 256u << 10;
+    std::mt19937 noise(7);
+    for (std::size_t i = 0; i < total; ++i) {
+        bool measured = false;
+        for (std::size_t k = 0; k < 4; ++k)
+            measured |= i - k * (total - window) / 3 < window;
+        g.pixels.push_back(static_cast<std::uint8_t>(measured ? noise() : i % 1024 / 16));
+    }
+    const Bytes file = gif_file({g});
+    TempDir t;
+    stdfs::create_directories(t / "in");
+    std::ofstream(t / "in" / "a.gif", std::ios::binary)
+        .write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+    engine::CreateOptions o;
+    o.inputs = {t / "in"};
+    o.output = t / "x.pkra";
+    o.profile = *config::find_builtin("Balanced");
+    engine::Progress pr;
+    const auto r = engine::create_archive(o, pr);
+    ASSERT_TRUE(r) << r.error().message;
+    const auto rebuilt = std::ranges::find(r->transforms, "gif-rebuild", &engine::TransformRecord::method);
+    ASSERT_NE(rebuilt, r->transforms.end());
+    EXPECT_TRUE(rebuilt->applied) << rebuilt->note;
+    EXPECT_LT(stdfs::file_size(o.output), std::uint64_t{5} * total / 8);
 }
