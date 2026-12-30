@@ -2,6 +2,7 @@
 #include "engine/decompose.hpp"
 
 #include "core/oom_inject.hpp"
+#include "core/prof.hpp"
 #include "core/system_info.hpp"
 #include "engine/dedup.hpp"
 #include "engine/policy.hpp"
@@ -535,7 +536,9 @@ Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, 
         if (cfg.candidates.empty())
             cfg.candidates = guard_->candidates;
     }
+    prof::Span prof_span("guard", hint.lane, sample.size());
     PACKER_TRY_ASSIGN(OptimizedBlock b, optimize_block(sample, hint, cfg, stop_));
+    prof_span.out = total;
     if (skipped_) {
         for (auto& s : b.skipped_candidates) {
             if (s.kind == "candidate" || s.kind == "codec")
@@ -675,7 +678,11 @@ Result<std::optional<TransformOutput>> Decomposer::run(const StreamTransform& tf
         r = make_error(ErrorCode::out_of_memory, std::string(tf.info().key) + ": out of memory");
     } else {
         try {
+            prof::Span prof_span("fwd", std::string(tf.info().key), data.size());
             r = tf.forward(data, tc);
+            if (r && *r)
+                for (const auto& p : (*r)->parts)
+                    prof_span.out += p.size();
         } catch (const std::bad_alloc&) {
             r = make_error(ErrorCode::out_of_memory, std::string(tf.info().key) + ": out of memory");
         }
@@ -798,6 +805,7 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
         back = make_error(ErrorCode::out_of_memory, std::string(tf.info().key) + ": out of memory");
     } else {
         try {
+            const prof::Span prof_span("inv", std::string(tf.info().key), total);
             back = tf.inverse(spans, out.params, data.size(), tc);
         } catch (const std::bad_alloc&) {
             back = make_error(ErrorCode::out_of_memory, std::string(tf.info().key) + ": out of memory");

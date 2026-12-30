@@ -2,6 +2,7 @@
 
 #include "archive/codec.hpp"
 #include "archive/pipeline.hpp"
+#include "core/prof.hpp"
 #include "core/async.hpp"
 #include "core/checked.hpp"
 #include "registry/registry.hpp"
@@ -658,7 +659,14 @@ private:
         ctx.stop = stop_.get_token();
         ctx.method_version = s.method.version;
         const PictureMemory memory(*this, slots_.contains(id) ? 0 : tf->working_memory(spans));
-        PACKER_TRY_ASSIGN(out, tf->inverse(spans, s.params, s.size, ctx));
+        {
+            std::uint64_t prof_in = 0;
+            for (const auto& p : spans)
+                prof_in += p.size();
+            prof::Span prof_span("rinv", std::string(tf->info().key), prof_in);
+            PACKER_TRY_ASSIGN(out, tf->inverse(spans, s.params, s.size, ctx));
+            prof_span.out = out.size();
+        }
         if (out.size() != s.size)
             return make_error(ErrorCode::verification_failed,
                               "stream " + std::to_string(id) +
