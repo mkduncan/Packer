@@ -2,8 +2,7 @@ import gzip, hashlib, json, subprocess, sys, urllib.request
 FIVE = "https://raw.githubusercontent.com/fivethirtyeight/data/4c1ff5e3aef1816ae04af63218015066e186c147/"
 URLS = [FIVE + f for f in ("most-common-name/surnames.csv", "mlb-quasi-win-shares/quasi_winshares.csv", "nba-elo/nbaallelo.csv", "pollster-ratings/raw_polls.csv",
                            "reluctant-trump/february_2018_rawdata.csv", "urbanization-index/urbanization-census-tract.csv")]
-URLS += ["https://raw.githubusercontent.com/datasets/world-cities/9e0e56d9ee26f21ff46684f87061b82ee9b2a68c/data/world-cities.csv",
-         "https://raw.githubusercontent.com/apache/druid/24f2e8ba26a1577137a6a7ca42f11d3a1fbfd6a5/examples/quickstart/tutorial/wikiticker-2015-09-12-sampled.json.gz"]
+URLS += ["https://raw.githubusercontent.com/apache/druid/24f2e8ba26a1577137a6a7ca42f11d3a1fbfd6a5/examples/quickstart/tutorial/wikiticker-2015-09-12-sampled.json.gz"]
 files = []
 for u in URLS:
     data = urllib.request.urlopen(u, timeout=120).read()
