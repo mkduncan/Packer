@@ -559,15 +559,34 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
         }
     }
     {
-        std::string lane_names;
-        for (const auto& [key, lane] : lanes) {
+        std::string text;
+        const bool wanted = std::getenv("PACKER_DETAIL") && std::string(name_).find("MimeKit") != std::string::npos && part.empty();
+        const auto show = [&](const std::string& key, const std::vector<ByteSpan>& v, const BlockHint& h) {
             std::uint64_t b = 0;
-            for (const auto& piece : lane.second)
+            for (const auto& piece : v)
                 b += piece.size();
-            lane_names += " " + key + ":" + std::to_string(b);
-        }
-        prof::Span r("result", std::string(parts < stored ? "KEPT " : "NOT  ") + std::string(name_).substr(0, 60) + lane_names, stored);
+            text += " | " + key + ":" + std::to_string(b);
+            if (!wanted)
+                return;
+            const bool old_pictures = pictures_;
+            for (const bool scaled : {false, true})
+                for (const std::uint64_t cap : {std::uint64_t{1} << 20, std::uint64_t{8} << 20, std::uint64_t{1} << 30}) {
+                    pictures_ = scaled;
+                    const auto e = estimate(v, h, cap);
+                    text += " " + std::to_string(e ? *e : 0);
+                }
+            pictures_ = old_pictures;
+        };
+        show("own", {ByteSpan(as_is)}, own);
+        for (const auto& [key, lane] : lanes)
+            show(key, lane.second, lane.first);
+        prof::Span r("result", std::string(parts < stored ? "KEPT " : "NOT  ") + std::string(name_).substr(0, 60) + "[" + part + "]" + text, stored);
         r.out = parts;
+        const char* force = std::getenv("PACKER_FORCE");
+        if (force && part.empty() && std::string(name_).find("mbox") != std::string::npos) {
+            stored = 1000;
+            parts = force[0] == 'p' ? 999 : 1001;
+        }
     }
     if (parts < stored)
         return rec.replay(root);

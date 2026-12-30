@@ -20,4 +20,4 @@ for r in sorted((r for r in rows if r[0]=="enc" and r[5]>3),key=lambda r:r[4])[:
     print(f"   {r[4]:8.2f} -> {r[4]+r[5]:8.2f} ({r[5]:7.2f} s, cpu {r[6]:7.2f}) {r[2]/1e6:8.2f} -> {r[3]/1e6:8.3f} MB thread {r[7]:5} {r[1][:90]}")
 print("-- guard results")
 for r in sorted((r for r in rows if r[0]=="result"),key=lambda r:-abs(r[3]-r[2]))[:120]:
-    print(f"   {r[2]:9} as it is, {r[3]:9} in parts {r[1][:170]}")
+    print(f"   {r[2]:9} as it is, {r[3]:9} in parts {r[1][:900]}")

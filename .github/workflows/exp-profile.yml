@@ -2,7 +2,7 @@
 name: exp-profile
 on:
   push:
-    branches: [exp/0.8.0-profile-3]
+    branches: [exp/0.8.0-profile-4]
 permissions:
   contents: read
 concurrency:
@@ -58,10 +58,37 @@ jobs:
           python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only ${{ matrix.corpus }}
           chmod +x stage/packer; lscpu | grep "Model name"
           cd /tmp/corpora
-          for p in Balanced Maximum; do
-            PACKER_PROF=/tmp/c-$p.tsv /usr/bin/time -f "%e s wall, %U s user, %M KiB" "$GITHUB_WORKSPACE/stage/packer" create /tmp/$p.pkra ${{ matrix.corpus }} --profile $p --threads 4 --json > /tmp/$p.json
-            ls -l /tmp/$p.pkra
-            python3 "$GITHUB_WORKSPACE/scripts/prof-report.py" /tmp/c-$p.tsv "${{ matrix.corpus }} $p create"
-            PACKER_PROF=/tmp/x-$p.tsv /usr/bin/time -f "%e s wall, %U s user, %M KiB" "$GITHUB_WORKSPACE/stage/packer" extract /tmp/$p.pkra --output /tmp/out-$p --threads 4 > /dev/null
-            python3 "$GITHUB_WORKSPACE/scripts/prof-report.py" /tmp/x-$p.tsv "${{ matrix.corpus }} $p extract"
+          B="$GITHUB_WORKSPACE/stage/packer"
+          ls -l base64-text/data | grep -i mbox
+          for f in jwz content-length; do
+            for force in whole parts default; do
+              for p in Balanced Maximum; do
+                [ $force = default ] && unset PACKER_FORCE || export PACKER_FORCE=$force
+                "$B" create /tmp/m.pkra base64-text/data/MimeKit-$f.mbox.txt --profile $p --threads 4 --json > /tmp/m.json
+                echo "$f alone, $force, $p: $(stat -c %s /tmp/m.pkra)"
+              done
+            done
           done
+          for force in whole parts default; do
+            [ $force = default ] && unset PACKER_FORCE || export PACKER_FORCE=$force
+            "$B" create /tmp/m.pkra base64-text/data/MimeKit-*.mbox.txt --profile Balanced --threads 4 --json > /tmp/m.json
+            echo "all mboxes, $force, Balanced: $(stat -c %s /tmp/m.pkra)"
+            "$B" create /tmp/m.pkra base64-text --profile Balanced --threads 4 --json > /tmp/m.json
+            echo "the corpus, $force, Balanced: $(stat -c %s /tmp/m.pkra)"
+          done
+          unset PACKER_FORCE
+          PACKER_DETAIL=1 PACKER_PROF=/tmp/c.tsv "$B" create /tmp/m.pkra base64-text --profile Balanced --threads 4 --json > /tmp/m.json
+          python3 "$GITHUB_WORKSPACE/scripts/prof-report.py" /tmp/c.tsv "Balanced create" | sed -n '/guard results/,$p'
+          python3 - <<'E'
+          import hashlib,re,glob
+          seen={}
+          for f in sorted(glob.glob('base64-text/data/MimeKit-*mbox*')):
+              d=open(f,'rb').read(); n=0; dup=0
+              for i in range(0,len(d)-64,1):
+                  if i and d[i-1]!=10: continue
+                  h=d[i:i+64]
+                  if h in seen: dup+=64
+                  else: seen[h]=f
+                  n+=64
+              print(f,len(d),'lines of 64 bytes seen before:',dup,'of',n)
+          E
