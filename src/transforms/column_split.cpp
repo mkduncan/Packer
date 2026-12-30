@@ -47,6 +47,8 @@ struct Record {
 };
 
 std::size_t line_end(ByteSpan in, std::size_t at) {
+    if (at == in.size())
+        return at;
     const auto* p = static_cast<const std::uint8_t*>(std::memchr(in.data() + at, '\n', in.size() - at));
     return p ? static_cast<std::size_t>(p - in.data()) : in.size();
 }

@@ -758,3 +758,5 @@ On 2026-12-08 (17:14 EST), the owner lifted the no-Actions rule for `mkduncan/Pa
 | 2026-12-30 10:15 UTC | `21686ee` | `compare`: `gif-docs`, `base64-text`, 5 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52728954425 |
 | 2026-12-30 10:15 UTC | `21686ee` | `compare`: `tables`, `docs-office`, `mixed`, 5 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52728957822 |
 | 2026-12-30 10:41 UTC | `27d89e0` | Quick checks of #80 | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52732984353 |
+| 2026-12-30 11:27 UTC | `9df1b94` | Quick checks of #80 | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52739337710 |
+| 2026-12-30 11:47 UTC | `4eb6187` | Full CI of #80 | GH-hosted | - | **FAIL:** UBSan stops `ColumnSplit.DamagedPartsFailCleanly`, because `column-split` passes a null pointer to `memchr` when a damaged part is empty; all other tests passed. The macOS job never got a machine | An empty part is not searched any more; the test passes with ASan and UBSan | https://github.com/mkduncan/Packer/actions/runs/52742524236 |
