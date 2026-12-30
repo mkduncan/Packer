@@ -704,3 +704,11 @@ On 2026-12-08 (17:14 EST), the owner lifted the no-Actions rule for `mkduncan/Pa
 | 2026-12-29 14:59 UTC | `df9371d` | PR #79 `compare`: `mixed` at Maximum, 15 rounds | GH-hosted | - | **PASS:** `1.00x` and `0.99x` | - | https://github.com/mkduncan/Packer/actions/runs/52547069866 |
 | 2026-12-29 14:59 UTC | `df9371d` | PR #79 `compare`: `silesia` at Balanced, 15 rounds | GH-hosted | - | **PASS:** `0.95x` and `0.89x` | - | https://github.com/mkduncan/Packer/actions/runs/52547080059 |
 | 2026-12-29 15:18 UTC | `df9371d` | PR #79 full `ci.yml` (23 jobs) | GH-hosted | - | **Cancelled:** started before the last commit was pushed | - | https://github.com/mkduncan/Packer/actions/runs/52550716209 |
+| 2026-12-29 15:20 UTC | `39485bb` | PR #79 full `ci.yml` (23 jobs) | GH-hosted | - | **PASS** 23/23 | `macos` was started again seven times, no machine | https://github.com/mkduncan/Packer/actions/runs/52551016252 |
+| 2026-12-29 17:30 UTC | `39485bb` | `fuzz.yml`, 13 targets, 300 s each | GH-hosted | - | **PASS** 2/2 | - | https://github.com/mkduncan/Packer/actions/runs/52575386370 |
+| 2026-12-29 17:40 UTC | `ec0bcdc` | `main`, `ci.yml` (23 jobs) | GH-hosted | - | **PASS** 23/23 | `macos` was started again once, no machine | https://github.com/mkduncan/Packer/actions/runs/52577279869 |
+| 2026-12-29 17:40 UTC | `ec0bcdc` | `main`, `fuzz.yml`, 13 targets | GH-hosted | - | **PASS** 2/2 | - | https://github.com/mkduncan/Packer/actions/runs/52577314279 |
+| 2026-12-29 17:40 UTC | `ec0bcdc` | `main`, `bench.yml` `mode=sizes`, 9 corpora | GH-hosted | - | **PASS:** the same sizes as in run `52532774523` | - | https://github.com/mkduncan/Packer/actions/runs/52577318477 |
+| 2026-12-29 19:10 UTC | `ec0bcdc` | `release.yml`, dry run | GH-hosted | - | **PASS** 8/8, nothing published | - | https://github.com/mkduncan/Packer/actions/runs/52593505133 |
+| 2026-12-29 19:34 UTC | `ec0bcdc` | `release.yml`, tag `v0.7.0` | GH-hosted | - | **PASS** 9/9; the 9 checksums are those of the files | `macos` was started again three times, no machine | https://github.com/mkduncan/Packer/actions/runs/52597703077 |
+| 2026-12-29 19:34 UTC | `ec0bcdc` | `bench.yml`, tag `v0.7.0` | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52597703062 |
