@@ -755,3 +755,6 @@ On 2026-12-08 (17:14 EST), the owner lifted the no-Actions rule for `mkduncan/Pa
 | 2026-12-30 09:38 UTC | `13d7bea` | Sizes of twelve corpora | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52722874417 |
 | 2026-12-30 09:38 UTC | `13d7bea` | Quick checks of #80 | GH-hosted | - | **FAIL:** GCC stops at a warning in a new test, and `PartsOfAFileAreRebuiltSideBySide` expects parts that a PDF does not have | corrected in `a41d5fe` | https://github.com/mkduncan/Packer/actions/runs/52722991428 |
 | 2026-12-30 10:15 UTC | `21686ee` | Quick checks of #80 | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52728879859 |
+| 2026-12-30 10:15 UTC | `21686ee` | `compare`: `gif-docs`, `base64-text`, 5 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52728954425 |
+| 2026-12-30 10:15 UTC | `21686ee` | `compare`: `tables`, `docs-office`, `mixed`, 5 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52728957822 |
+| 2026-12-30 10:41 UTC | `27d89e0` | Quick checks of #80 | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52732984353 |
