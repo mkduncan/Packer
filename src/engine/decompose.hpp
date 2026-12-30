@@ -159,6 +159,7 @@ private:
     bool for_dedup_ = false;
     bool measure_ = false;  // a transform asked for it (TransformOutput::measure_parts)
     bool pixels_ = false;   // most bytes of the parts being measured are pixels
+    bool pictures_ = false; // they have more pixels than a sample holds
     bool document_ = false; // the item is a PDF or an old Office file
     std::uint64_t item_size_;
     std::function<std::optional<Bytes>(std::uint64_t)> reencode_;

@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <random>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -289,4 +290,37 @@ TEST(GifRebuild, PixelsAreALaneOfTheirOwn) {
         EXPECT_TRUE(archives[0] == archives[1]);
         EXPECT_TRUE(archives[0] == archives[2]);
     }
+}
+
+// A megabyte of these two is measured, and it is noise. The guard does not take
+// the other half for noise as well.
+TEST(GifRebuild, ASampleOfNoiseIsNotTheWholePicture) {
+    GifImage g;
+    g.width = 1024;
+    g.height = 2048;
+    g.clears = {3839};
+    const std::size_t total = std::size_t{g.width} * g.height, window = 256u << 10;
+    std::mt19937 noise(7);
+    for (std::size_t i = 0; i < total; ++i) {
+        bool measured = false;
+        for (std::size_t k = 0; k < 4; ++k)
+            measured |= i - k * (total - window) / 3 < window;
+        g.pixels.push_back(static_cast<std::uint8_t>(measured ? noise() : i % 1024 / 16));
+    }
+    const Bytes file = gif_file({g});
+    TempDir t;
+    stdfs::create_directories(t / "in");
+    std::ofstream(t / "in" / "a.gif", std::ios::binary)
+        .write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+    engine::CreateOptions o;
+    o.inputs = {t / "in"};
+    o.output = t / "x.pkra";
+    o.profile = *config::find_builtin("Balanced");
+    engine::Progress pr;
+    const auto r = engine::create_archive(o, pr);
+    ASSERT_TRUE(r) << r.error().message;
+    const auto rebuilt = std::ranges::find(r->transforms, "gif-rebuild", &engine::TransformRecord::method);
+    ASSERT_NE(rebuilt, r->transforms.end());
+    EXPECT_TRUE(rebuilt->applied) << rebuilt->note;
+    EXPECT_LT(stdfs::file_size(o.output), std::uint64_t{5} * total / 8);
 }

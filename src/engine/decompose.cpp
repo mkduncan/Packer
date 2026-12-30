@@ -63,6 +63,43 @@ Bytes guard_sample(const std::vector<ByteSpan>& pieces, std::uint64_t total,
     return out;
 }
 
+// Bytes zstd's fastest level makes of `pieces`, in windows as long as those of
+// guard_sample; 0 when it cannot say.
+std::uint64_t fast_size(const std::vector<ByteSpan>& pieces, const std::stop_token& stop) {
+    constexpr std::size_t kWindow = kGuardSample / 4;
+    const auto* e = Registry::instance().find("zstd");
+    if (!e || !e->block)
+        return 0;
+    ParamValues level = default_params(e->info);
+    level[0] = 1;
+    BlockContext ctx;
+    ctx.stop = stop;
+    std::uint64_t total = 0;
+    try {
+        Bytes window;
+        window.reserve(kWindow);
+        const auto flush = [&] {
+            const auto out = e->block->encode(window, level, ctx);
+            total += out ? std::min(out->size(), window.size()) : 0;
+            window.clear();
+            return out.has_value();
+        };
+        for (ByteSpan p : pieces)
+            while (!p.empty()) {
+                const std::size_t k = std::min(p.size(), kWindow - window.size());
+                window.insert(window.end(), p.begin(), p.begin() + static_cast<std::ptrdiff_t>(k));
+                p = p.subspan(k);
+                if (window.size() == kWindow && !flush())
+                    return 0;
+            }
+        if (!window.empty() && !flush())
+            return 0;
+    } catch (const std::bad_alloc&) {
+        return 0;
+    }
+    return total;
+}
+
 // Index bytes of a chunk descriptor in both index copies.
 constexpr std::uint64_t kChunkEntry = std::uint64_t{2} * 44;
 
@@ -412,6 +449,7 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
     BlockHint own = route_for(profile_, c, name_);
     own.add(c, as_is.size());
     pixels_ = pixels > raw / 2;
+    pictures_ = pixels > kGuardSample;
     // When the parts are larger than the item, all of them have to be measured:
     // side by side then, with the item itself.
     std::map<std::string, TaskHandle<Measured>> ahead;
@@ -538,6 +576,9 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
 // descriptors of their repeats, and the payload of the rest, measured on
 // guard_sample and scaled to its size. Above kGuardSample, methods slower than
 // 2 MB/s are left out: they take longer than the decision is worth (D-0094).
+// One picture of a file takes many times the bytes of another as large, so
+// where there are pixels the sample is scaled by what zstd's fastest level
+// makes of it and of the whole (D-0102).
 Result<std::uint64_t> Decomposer::estimate(const std::vector<ByteSpan>& pieces, const BlockHint& hint,
                                            std::uint64_t sample_cap) const {
     std::vector<SkippedCandidate> skipped;
@@ -584,6 +625,11 @@ Result<std::uint64_t> Decomposer::measure(const std::vector<ByteSpan>& pieces, c
         skipped.push_back(std::move(s));
     }
     const std::uint64_t payload = std::min<std::uint64_t>(b.block.payload.size(), sample.size());
+    if (pictures_ && total > sample.size()) {
+        const std::uint64_t all = fast_size(kept, stop_), part = fast_size({ByteSpan(sample)}, stop_);
+        if (all && part)
+            return std::min(payload * all / part, total) + refs;
+    }
     return payload * total / sample.size() + refs;
 }
 
