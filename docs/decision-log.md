@@ -5088,7 +5088,12 @@ decision gets a new entry that supersedes the old one.
   have no such file: none of their archives grows by more than 36 bytes (run
   [`52702337030`](https://github.com/mkduncan/Packer/actions/runs/52702337030)).
 - **Cost accepted:** a table takes twice as long to extract at Balanced, and a third
-  longer to create at Maximum.
+  longer to create at Maximum. `silesia` gets 75,018 bytes (0.17%) larger at
+  Maximum than without this method (runs
+  [`52697721060`](https://github.com/mkduncan/Packer/actions/runs/52697721060) and
+  [`52709859360`](https://github.com/mkduncan/Packer/actions/runs/52709859360)), which
+  takes back what D-0102 gained there. Which of its files that is has not been
+  examined.
 - **Rejected:** storing the difference to the line before in columns of whole
   numbers. That made eight tables 1.5% smaller at Balanced and 3.4% larger at
   Maximum (run [`52694983727`](https://github.com/mkduncan/Packer/actions/runs/52694983727)).
