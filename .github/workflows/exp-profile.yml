@@ -9,33 +9,9 @@ concurrency:
   group: exp-profile-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  build:
+  parts:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .deps/dl
-          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 gcc-14
-      - run: |
-          cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
-          cmake --build --preset linux-static-core --target packer_cli
-          mkdir -p stage && cp build/linux-static-core/src/packer stage/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: prof-packer
-          path: stage/
-          retention-days: 3
-  profile:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        corpus: [base64-text]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -47,48 +23,9 @@ jobs:
           path: .bench-cache
           key: bench-ext-all-${{ hashFiles('scripts/bench-corpora.json') }}-${{ github.run_id }}
           restore-keys: bench-ext-all-${{ hashFiles('scripts/bench-corpora.json') }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: prof-packer
-          path: stage
       - run: |
           set -euo pipefail
           sudo apt-get update && sudo apt-get install -y flac 7zip
           mkdir -p .bench-cache
-          python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only ${{ matrix.corpus }}
-          chmod +x stage/packer; lscpu | grep "Model name"
-          cd /tmp/corpora
-          B="$GITHUB_WORKSPACE/stage/packer"
-          ls -l base64-text/data | grep -i mbox
-          for f in jwz content-length; do
-            for force in whole parts default; do
-              for p in Balanced Maximum; do
-                [ $force = default ] && unset PACKER_FORCE || export PACKER_FORCE=$force
-                rm -f /tmp/m.pkra; "$B" create /tmp/m.pkra base64-text/data/MimeKit-$f.mbox.txt --profile $p --threads 4 --json > /tmp/m.json
-                echo "$f alone, $force, $p: $(stat -c %s /tmp/m.pkra)"
-              done
-            done
-          done
-          for force in whole parts default; do
-            [ $force = default ] && unset PACKER_FORCE || export PACKER_FORCE=$force
-            rm -f /tmp/m.pkra; "$B" create /tmp/m.pkra base64-text/data/MimeKit-*.mbox.txt --profile Balanced --threads 4 --json > /tmp/m.json
-            echo "all mboxes, $force, Balanced: $(stat -c %s /tmp/m.pkra)"
-            rm -f /tmp/m.pkra; "$B" create /tmp/m.pkra base64-text --profile Balanced --threads 4 --json > /tmp/m.json
-            echo "the corpus, $force, Balanced: $(stat -c %s /tmp/m.pkra)"
-          done
-          unset PACKER_FORCE
-          rm -f /tmp/m.pkra; PACKER_DETAIL=1 PACKER_PROF=/tmp/c.tsv "$B" create /tmp/m.pkra base64-text --profile Balanced --threads 4 --json > /tmp/m.json
-          python3 "$GITHUB_WORKSPACE/scripts/prof-report.py" /tmp/c.tsv "Balanced create" | sed -n '/guard results/,$p'
-          python3 - <<'E'
-          import hashlib,re,glob
-          seen={}
-          for f in sorted(glob.glob('base64-text/data/MimeKit-*mbox*')):
-              d=open(f,'rb').read(); n=0; dup=0
-              for i in range(0,len(d)-64,1):
-                  if i and d[i-1]!=10: continue
-                  h=d[i:i+64]
-                  if h in seen: dup+=64
-                  else: seen[h]=f
-                  n+=64
-              print(f,len(d),'lines of 64 bytes seen before:',dup,'of',n)
-          E
+          python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only base64-text
+          python3 -I scripts/exp-parts.py /tmp/corpora/base64-text/data/MimeKit-content-length.mbox.txt /tmp/corpora/base64-text/data/MimeKit-jwz.mbox.txt /tmp/corpora/base64-text/data/MimeKit-xamarin3.eml
