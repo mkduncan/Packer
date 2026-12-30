@@ -1870,12 +1870,12 @@ private:
             }
             stored.push_back(it->second.bytes);
         }
-        if (stored.size() == s.inputs.size()) {
-            const auto more = Registry::instance().transform(s.method.id)->working_memory(stored);
-            if (!more || *more > reader_.rebuild_budget_ - need)
-                return false;
-            need += *more;
-        }
+        if (stored.size() != s.inputs.size())
+            stored.clear(); // some are not rebuilt yet
+        const auto more = Registry::instance().transform(s.method.id)->working_memory(stored);
+        if (!more || *more > reader_.rebuild_budget_ - need)
+            return false;
+        need += *more;
         return true;
     }
 

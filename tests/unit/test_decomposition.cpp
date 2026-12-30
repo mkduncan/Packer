@@ -1553,6 +1553,8 @@ TEST(Decomposition, PicturesOfADocumentAreRebuiltTogether) {
     };
     EXPECT_EQ(coefficients(photo(128, 12, 1)), 128u * 128u * 130u);
     EXPECT_EQ(coefficients(large), 512u * 512u * 130u); // more than 24 MiB
+    // A picture made from a derived stream is not rebuilt before what it needs is known.
+    EXPECT_EQ(transforms::jpeg_brunsli().working_memory({}), std::nullopt);
     for (const unsigned files : {1u, 3u}) {
         TempDir t;
         for (unsigned i = 0; i < files; ++i)

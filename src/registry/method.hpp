@@ -229,7 +229,7 @@ public:
                                        const TransformContext& ctx) const;
     // What inverse() needs besides the parts and its output, where that can be
     // many times both, as for the coefficients of a picture. Nothing when the
-    // parts do not say.
+    // parts do not say. No parts: they are not known yet.
     [[nodiscard]] virtual std::optional<std::uint64_t> working_memory(std::span<const ByteSpan> parts) const;
 };
 
