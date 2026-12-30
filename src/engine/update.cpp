@@ -21,6 +21,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <limits>
@@ -1697,7 +1698,9 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             largest_anew = std::max(largest_anew, first_live[b]);
         }
     }
-    const std::uint64_t piece_mib = (largest_anew / 4 + (1u << 20) - 1) >> 20;
+    const std::uint64_t piece_mib = (largest_anew / (std::getenv("PACKER_EXP_DIV") ? std::strtoull(std::getenv("PACKER_EXP_DIV"), nullptr, 10) : 4) + (1u << 20) - 1) >> 20;
+    if (std::getenv("PACKER_EXP"))
+        rep.notes.push_back(std::format("EXP largest {} anew {} new {} all {} piece {}", largest_anew, anew_bytes, new_bytes, all_bytes, piece_mib));
     const bool cut = o.profile.solid.enabled && piece_mib >= 2 && piece_mib < o.profile.solid.block_mib &&
                      anew_bytes * 4 > all_bytes;
 
