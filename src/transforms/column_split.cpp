@@ -521,7 +521,8 @@ public:
                     return std::nullopt;
                 at = *q;
             }
-            if (from.empty() || (at = line_end(from, at)) == from.size())
+            at = line_end(from, at);
+            if (at == from.size())
                 return std::nullopt;
             const ByteSpan cell = from.first(at);
             from = from.subspan(at + 1);
