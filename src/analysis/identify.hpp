@@ -94,7 +94,9 @@ double entropy(ByteSpan data) noexcept;
 
 // Coarse content group used to place similar content in the same solid
 // block: "text", "executable", "object" (COFF object files and static
-// libraries), "compressed" (already compressed or encoded media), "pixels"
+// libraries), "compressed" (already compressed or encoded media), "mixed"
+// (formats such as TIFF and DICOM that hold compressed or plain data, when
+// their bytes are not those of compressed data), "pixels"
 // (palette indices of pictures), or "binary".
 std::string_view content_group(const Classification& c) noexcept;
 

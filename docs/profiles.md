@@ -68,7 +68,7 @@ Files with a newer version are refused (D-0015).
 | `dictionaries.training_effort` | 1-3 | 2 | 1 FastCover (acceleration 10), 2 FastCover (acceleration 1), 3 COVER for text (FastCover otherwise) |
 | `solid.enabled` | bool | true | false: 1 MiB blocks |
 | `solid.block_mib` | 1-4095 | 32 | maximum solid block size |
-| `solid.group_by_type` | bool | true | separate blocks for text, executables, object files and static libraries, compressed, and other binary data |
+| `solid.group_by_type` | bool | true | separate blocks for text, executables, object files and static libraries, compressed data, formats that may hold either, and other binary data |
 | `verification.post_write_archive_verification` | bool | true | re-read and verify the archive after writing; verification before commit is unconditional |
 | `verification.redundant_index` | bool | true | write a second copy of the index before the trailer, used when the first is damaged ([format-v1.md](format/format-v1.md) Section 12); false saves the index's size again (D-0063) |
 | `format_rules` | array | [] | `{"pattern", "action", "priority"}` (D-0041). Patterns: a file-name glob (`*.log`), `path:<glob>` (path in the archive), `dir:<glob>` (a directory and everything below it), `type:<format, category, or group>`, `mime:<glob>`. Actions by aspect: `exclude`, `include` (inclusion; name, path, and directory patterns only); `auto`, `store`, `codec:<key>` (method); `no_transforms`, `depth:<n>` (nested processing, 0-99 levels); `solid:<name>` (solid group). `priority` -1000..1000 (default 0, written only when set): rules are evaluated by priority, then in list order, and the first matching rule of each aspect applies; the others are overridden (`packer rules` explains) |

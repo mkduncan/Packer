@@ -17,9 +17,10 @@ Creation reads the inputs in scan order and routes each stream to a **lane**
    method, transforms, solid group) the first matching rule applies.
 2. A `solid:<name>` rule puts the stream in the group `solid <name>`;
    otherwise, with `solid.group_by_type`, it joins its content group, so
-   text, executables, object files and static libraries, and
-   already-compressed data fill separate solid blocks; otherwise all
-   streams share `all`.
+   text, executables, object files and static libraries, already-compressed
+   data, and formats that hold compressed or plain data (such as TIFF and
+   DICOM, when their bytes look plain) fill separate solid blocks; otherwise
+   all streams share `all`.
 3. A rule forcing the method (`store`, `codec:<key>`) gives the stream a
    lane of its own within that group, named
    `rule <n> (<pattern> -> <action>)` with `n` counted from 1 as the rules
@@ -40,7 +41,7 @@ A pattern is a case-insensitive file-name glob (`*.log`); `path:<glob>`
 directory and everything below it); `type:<name>`, where `<name>` is a
 detected format (`jpeg`), a category label (`image`, `structured data`),
 or a content group (`text`, `executable`, `object`, `compressed`,
-`binary`); or
+`mixed`, `binary`); or
 `mime:<glob>` (`mime:audio/*`). `no_transforms` and `depth:<n>` limit
 nested processing below a matching stream (`store` implies none);
 `exclude` and `include` decide inclusion while the inputs are scanned
