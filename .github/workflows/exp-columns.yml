@@ -1,0 +1,30 @@
+name: exp-columns
+on:
+  push:
+    branches: ['exp/0.8.0-columns*']
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/t /tmp/p
+          five=https://raw.githubusercontent.com/fivethirtyeight/data/master
+          for f in nba-elo/nbaallelo.csv mlb-quasi-win-shares/quasi_winshares.csv most-common-name/surnames.csv pollster-ratings/raw_polls.csv urbanization-index/urbanization-census-tract.csv reluctant-trump/february_2018_rawdata.csv; do
+            curl -fsSL --retry 5 "$five/$f" -o "/tmp/t/$(basename $f)"
+          done
+          curl -fsSL --retry 5 https://raw.githubusercontent.com/datasets/world-cities/main/data/world-cities.csv -o /tmp/t/world-cities.csv
+          curl -fsSL --retry 5 https://raw.githubusercontent.com/apache/druid/master/examples/quickstart/tutorial/wikiticker-2015-09-12-sampled.json.gz | gunzip > /tmp/t/wikiticker.json
+          ls -l /tmp/t
+          for f in /tmp/t/*; do echo "== $f"; head -c 600 "$f"; echo; done
+          gh release download v0.7.0 -R mkduncan/Packer -p packer-0.7.0-linux-x64.tar.gz -D /tmp/p
+          ls -l /tmp/p
+          for a in /tmp/p/*.tar.gz; do tar -xzf "$a" -C /tmp/p; done
+          p=$(find /tmp/p -type f -name packer | head -1); chmod +x "$p"; "$p" --version
+          python3 exp_columns.py "$p" /tmp/t
