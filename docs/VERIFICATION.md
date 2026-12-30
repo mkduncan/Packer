@@ -739,3 +739,19 @@ On 2026-12-08 (17:14 EST), the owner lifted the no-Actions rule for `mkduncan/Pa
 | 2026-12-30 07:22 UTC | `3235037` | Experiment (never merged): time of updates with several rules | GH-hosted | - | **Measured:** see D-0104 | - | https://github.com/mkduncan/Packer/actions/runs/52702334311 |
 | 2026-12-30 07:22 UTC | `86613c7` | `compare`: `tables`, 3 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52702333616 |
 | 2026-12-30 07:22 UTC | `86613c7` | `compare`: eight corpora, 1 round | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52702337030 |
+| 2026-12-30 07:51 UTC | `e589b03` | Experiment (never merged): archives after updates with blocks cut into pieces | GH-hosted | - | **Measured:** see D-0104 | - | https://github.com/mkduncan/Packer/actions/runs/52706462472 |
+| 2026-12-30 08:14 UTC | `9e67c11` | Sizes of twelve corpora | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52709855802 |
+| 2026-12-30 08:14 UTC | `9e67c11` | `compare`: `silesia`, 5 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52709859360 |
+| 2026-12-30 08:14 UTC | `9e67c11` | `compare`: `enwik8`, 5 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52709862663 |
+| 2026-12-30 08:14 UTC | `9e67c11` | `compare`: `sources`, `mixed`, 5 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52709865879 |
+| 2026-12-30 08:14 UTC | `9e67c11` | `compare`: `public-text`, `logs`, `docs-office`, 5 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52709869099 |
+| 2026-12-30 08:14 UTC | `9e67c11` | `compare`: `binaries`, `wav-cc0`, 5 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52709872385 |
+| 2026-12-30 08:14 UTC | `9e67c11` | `compare`: `gif-docs`, `base64-text`, 5 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52709875475 |
+| 2026-12-30 08:14 UTC | `9e67c11` | `compare`: `tables`, 5 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52709878409 |
+| 2026-12-30 08:33 UTC | `4f28e48` | Experiment (never merged): the same without a dictionary, with times | GH-hosted | - | **Measured:** see D-0104 | - | https://github.com/mkduncan/Packer/actions/runs/52712808116 |
+| 2026-12-30 09:28 UTC | `9e67c11` | `compare`, 25 rounds | GH-hosted | - | **Cancelled** before it measured anything | - | https://github.com/mkduncan/Packer/actions/runs/52721268086 |
+| 2026-12-30 09:28 UTC | `9e67c11` | `compare`: `mixed`, 25 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52721271542 |
+| 2026-12-30 09:28 UTC | `9e67c11` | `compare`: `logs`, 25 rounds | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52721274641 |
+| 2026-12-30 09:38 UTC | `13d7bea` | Sizes of twelve corpora | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52722874417 |
+| 2026-12-30 09:38 UTC | `13d7bea` | Quick checks of #80 | GH-hosted | - | **FAIL:** GCC stops at a warning in a new test, and `PartsOfAFileAreRebuiltSideBySide` expects parts that a PDF does not have | corrected in `a41d5fe` | https://github.com/mkduncan/Packer/actions/runs/52722991428 |
+| 2026-12-30 10:15 UTC | `21686ee` | Quick checks of #80 | GH-hosted | - | **PASS** | - | https://github.com/mkduncan/Packer/actions/runs/52728879859 |
