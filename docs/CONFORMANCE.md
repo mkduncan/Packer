@@ -240,7 +240,7 @@ Every work item has its own row (Rule 17). No row is closed on compile-only or s
 | UPD-06 | `check-update.py` | The chains copy blocks instead of making the archive anew (at least 100 of 200 updates) | verified | `74feb5f` | `linux-update`; `Update.TenChainsThatKeepBlocksExtractExactly`; run `52484869091` |
 | UPD-07 | `update.cpp`, `create.cpp` | An update without options uses the built-in profile that the archive names, and keeps it (D-0098) | verified | `31ec3ad` | `Update.TheArchivesProfileIsUsedAndKept`, `Update.TheProfileOptionOverridesTheArchivesProfile`, `Update.OnlyTheNameOfABuiltinProfileCountsInTheWriterText`, `Profiles.SameAsBuiltinComparesWhatIsCompressedAndNotTheName`, `GuiModel.AnUpdateKeepsTheArchivesProfileUnlessTheWorkingProfileIsChosen`; `linux-update` compares sizes on `sources`; run `52484869091` |
 
-## Transforms of 0.7.0
+## Transforms of 0.7.0 and 0.8.0
 
 | ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
 |---|---|---|---|---|---|
