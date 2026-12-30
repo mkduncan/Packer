@@ -512,6 +512,7 @@ public:
         out.parts.push_back(std::move(rest));
         out.parts.push_back(std::move(pixels));
         out.terminal_parts = true;
+        out.pixels = 1;
         return std::optional<TransformOutput>(std::move(out));
     }
 

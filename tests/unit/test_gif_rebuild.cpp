@@ -245,3 +245,48 @@ TEST(GifRebuild, ArchiveUsesIt) {
     }
     EXPECT_LT(size[1], size[0]);
 }
+
+// Pixels have a lane of their own, where Brotli is not tried, and the guard
+// that weighs them comes to the same result with any number of threads.
+TEST(GifRebuild, PixelsAreALaneOfTheirOwn) {
+    EXPECT_EQ(analysis::content_group(analysis::pixel_classification()), "pixels");
+    TempDir t;
+    stdfs::create_directories(t / "in");
+    for (unsigned n = 0; n < 3; ++n) {
+        std::vector<GifImage> frames;
+        for (unsigned i = 0; i < 6; ++i) {
+            frames.push_back(gif_picture(320, 200, 8, 10 * n + i));
+            frames.back().clears = {3839};
+        }
+        const Bytes file = gif_file(frames);
+        std::ofstream(t / "in" / (std::to_string(n) + ".gif"), std::ios::binary)
+            .write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+    }
+    for (const char* profile : {"Balanced", "Maximum"}) {
+        SCOPED_TRACE(profile);
+        std::vector<Bytes> archives;
+        for (const unsigned threads : {1u, 2u, 8u}) {
+            engine::CreateOptions o;
+            o.inputs = {t / "in"};
+            o.output = t / "x.pkra";
+            o.profile = *config::find_builtin(profile);
+            o.threads = threads;
+            o.deterministic = true;
+            o.overwrite = true;
+            engine::Progress pr;
+            const auto r = engine::create_archive(o, pr);
+            ASSERT_TRUE(r) << r.error().message;
+            EXPECT_EQ(
+                std::ranges::count_if(r->transforms,
+                                      [](const auto& x) { return x.method == "gif-rebuild" && x.applied; }),
+                3);
+            const auto pixels = std::ranges::find(r->decisions, "pixels", &engine::BlockDecision::lane);
+            ASSERT_NE(pixels, r->decisions.end());
+            EXPECT_FALSE(pixels->chosen.starts_with("brotli")) << pixels->chosen;
+            std::ifstream f(o.output, std::ios::binary);
+            archives.emplace_back(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        }
+        EXPECT_TRUE(archives[0] == archives[1]);
+        EXPECT_TRUE(archives[0] == archives[2]);
+    }
+}

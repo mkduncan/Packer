@@ -111,6 +111,8 @@ private:
                                                   const Hint& hint, const Bytes& as_is);
     Result<std::uint64_t> estimate(const std::vector<ByteSpan>& pieces, const BlockHint& hint,
                                    std::uint64_t sample_cap = 1u << 20) const;
+    Result<std::uint64_t> measure(const std::vector<ByteSpan>& pieces, const BlockHint& hint,
+                                  std::uint64_t sample_cap, std::vector<SkippedCandidate>& skipped) const;
     Result<std::uint64_t> place(const Bytes& data, const analysis::Classification& c, const Digest256* digest,
                                 std::uint32_t depth, const std::string& part, const Hint& hint);
     std::vector<const StreamTransform*> candidates(const Bytes& data, const analysis::Classification& c,
@@ -156,6 +158,7 @@ private:
     std::uint32_t limit_;
     bool for_dedup_ = false;
     bool measure_ = false;  // a transform asked for it (TransformOutput::measure_parts)
+    bool pixels_ = false;   // most bytes of the parts being measured are pixels
     bool document_ = false; // the item is a PDF or an old Office file
     std::uint64_t item_size_;
     std::function<std::optional<Bytes>(std::uint64_t)> reencode_;

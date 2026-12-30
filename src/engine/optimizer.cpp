@@ -351,7 +351,7 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
     if (slice.size() < 4096)
         return out;
     const bool recommended = hint.filters.contains("delta");
-    if (recommended || (hint.lane != "text" && hint.lane != "compressed")) {
+    if (recommended || (hint.lane != "text" && hint.lane != "compressed" && hint.lane != "pixels")) {
         const double h0 = analysis::entropy(slice);
         struct Scored {
             double gain;
@@ -1135,6 +1135,10 @@ Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, c
             base.push_back({e, it->second});
     } else {
         base = cfg.candidates;
+        // On the pixels of pictures Brotli takes ten times as long as the other
+        // codecs together, for less than 1% (D-0102).
+        if (hint.lane == "pixels" && base.size() > 1)
+            std::erase_if(base, [](const auto& c) { return c.method->info.key == "brotli"; });
         const auto pref = preference(hint.lane);
         auto pos = [&](const OptimizerConfig::Candidate& c) {
             return std::find(pref.begin(), pref.end(), c.method->info.key) - pref.begin();

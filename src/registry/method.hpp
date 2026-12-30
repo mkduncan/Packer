@@ -164,6 +164,7 @@ struct TransformOutput {
     std::vector<PartHint> hints;
     bool terminal_parts = false; // parts are leaf representations; skip unhinted child transforms
     bool measure_parts = false;  // the transform guard measures the parts although they are not larger
+    std::optional<std::size_t> pixels{}; // the part that holds a picture's palette indices, a byte each
 };
 
 struct TransformContext {

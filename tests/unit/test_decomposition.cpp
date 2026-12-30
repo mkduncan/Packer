@@ -19,6 +19,7 @@
 #include "transforms/transforms.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -27,6 +28,7 @@
 #include <gtest/gtest.h>
 #include <map>
 #include <random>
+#include <stop_token>
 #include <string>
 #include <tuple>
 
@@ -1625,6 +1627,76 @@ TEST(Decomposition, BulkyDocumentsAreExtractedLast) {
     EXPECT_LT(pos[text], pos[picture]);
     EXPECT_LT(pos[picture], pos[scan]);
     EXPECT_EQ(pos[picture].first, 2u);
+}
+
+// The parts of one large file are rebuilt side by side, within the budget, and
+// what goes wrong is said as with one thread.
+TEST(Decomposition, PartsOfAFileAreRebuiltSideBySide) {
+    std::vector<Bytes> parts;
+    for (unsigned i = 0; i < 40; ++i) {
+        std::mt19937 g(i);
+        Bytes b(i == 7 ? 3'000'000 : 300'000);
+        for (auto& c : b)
+            c = static_cast<std::uint8_t>('a' + g() % 4);
+        parts.push_back(zlib_stream(b));
+    }
+    const Bytes pdf = pdf_with(parts);
+    TempDir t;
+    put(t / "in/a.pdf", pdf);
+    const auto c = create(builtin("Balanced"), t / "in", t / "x.pkra");
+    ASSERT_TRUE(c) << c.error().message;
+    ASSERT_FALSE(applied(*c).empty()) << notes(*c);
+    const auto open = [&](unsigned threads, std::uint64_t budget) {
+        auto r = archive::ArchiveReader::open(t / "x.pkra");
+        EXPECT_TRUE(r) << r.error().message;
+        r->decode_ahead({}, threads, budget);
+        return std::move(*r);
+    };
+    const auto file_of = [](const archive::ArchiveReader& r) {
+        for (const auto& e : r.index().entries)
+            if (e.type == archive::EntryType::file)
+                return e.stream;
+        return std::uint64_t{0};
+    };
+    for (const unsigned threads : {1u, 2u, 4u, 9u})
+        for (const std::uint64_t budget :
+             {std::uint64_t{0}, std::uint64_t{3} << 20, std::uint64_t{64} << 20}) {
+            SCOPED_TRACE(std::format("{} threads, {} bytes", threads, budget));
+            auto r = open(threads, budget);
+            const auto got = r.stream_bytes(file_of(r));
+            ASSERT_TRUE(got) << got.error().message;
+            EXPECT_TRUE(*got == pdf);
+            EXPECT_EQ(r.inputs_shared(), threads > 1 && budget > 0 ? 40u : 0u);
+            EXPECT_EQ(r.blocks_decoded(), r.index().blocks.size());
+        }
+
+    // The block that is read last cannot be read
+    std::uint64_t last = 0;
+    {
+        const auto r = open(1, 0);
+        for (const auto& b : r.index().blocks)
+            last = std::max(last, b.offset);
+    }
+    std::vector<std::string> said;
+    for (const unsigned threads : {1u, 4u}) {
+        auto r = open(threads, 64u << 20);
+        fs::testing::set_fault_hook(
+            [&](fs::testing::IoOp op, const stdfs::path&, std::uint64_t offset, std::size_t) {
+                return op == fs::testing::IoOp::read && offset == last ? EIO : 0;
+            });
+        const auto got = r.stream_bytes(file_of(r));
+        fs::testing::set_fault_hook({});
+        ASSERT_FALSE(got);
+        said.push_back(got.error().message);
+    }
+    EXPECT_EQ(said[0], said[1]);
+
+    auto r = open(4, 64u << 20);
+    std::stop_source stop;
+    stop.request_stop();
+    const auto got = r.stream_bytes(file_of(r), stop.get_token());
+    ASSERT_FALSE(got);
+    EXPECT_EQ(got.error().code, ErrorCode::cancelled);
 }
 
 // A small document whose streams inflate to more than one block: they get

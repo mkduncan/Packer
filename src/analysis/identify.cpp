@@ -1770,7 +1770,19 @@ std::string_view content_group(const Classification& c) noexcept {
         return "object";
     if (c.category == Category::executable)
         return "executable";
+    if (c.format == "pixels")
+        return "pixels";
     return "binary";
+}
+
+Classification pixel_classification() {
+    Classification c;
+    c.format = c.base_format = "pixels";
+    c.description = "Palette indices of a picture";
+    c.confidence = Confidence::high;
+    c.evidence = "unpacked by a transform";
+    c.existing_compression = "none";
+    return c;
 }
 
 std::span<const std::string_view> codec_preference(std::string_view group) noexcept {
