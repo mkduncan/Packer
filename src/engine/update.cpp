@@ -1785,6 +1785,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             return std::unexpected(failed(damaged_archive_error(st.error())));
     }
 
+    if (std::getenv("PACKER_EXP"))
+        rep.notes.push_back(std::format("EXP planned at {:.2f} s", std::chrono::duration<double>(std::chrono::steady_clock::now() - pr.started_at()).count()));
     pr.phase = JobPhase::compressing;
     pr.total_items = plan.size();
     pr.total_bytes = encode_content_bytes;
@@ -1830,7 +1832,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     if (cut && !rep.rebuilt_fresh) {
         encode_profile.solid.block_mib = static_cast<std::uint32_t>(piece_mib);
         // The tests of a dictionary would encode the pieces one after another.
-        cfg.dictionaries = false;
+        if (!std::getenv("PACKER_EXP_DICT"))
+            cfg.dictionaries = false;
     }
     const BuilderBudgets bb = detail::compute_builder_budgets(encode_profile, cfg);
     pr.temp_limit = bb.temp_limit;
@@ -2378,7 +2381,11 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         ++pr.done_items;
     }
 
+    if (std::getenv("PACKER_EXP"))
+        rep.notes.push_back(std::format("EXP read at {:.2f} s", std::chrono::duration<double>(std::chrono::steady_clock::now() - pr.started_at()).count()));
     auto fin = b.finish();
+    if (std::getenv("PACKER_EXP"))
+        rep.notes.push_back(std::format("EXP encoded at {:.2f} s", std::chrono::duration<double>(std::chrono::steady_clock::now() - pr.started_at()).count()));
     if (!fin) {
         w.abandon();
         return std::unexpected(failed(fin.error()));
