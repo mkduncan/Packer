@@ -26,28 +26,52 @@ Measured at `0.2.0` (`scripts/bench-baselines.py`, 3 interleaved rounds on Intel
 | **`public-text`** *(UTF-8 prose)* | 2,928,371 B | **706,381 B** (24.12%) · 9.6 s / 1.0 s | `brotli -q 11`: 769,539 B (26.28%) · 10.3 s / 0.06 s | **-8.21%** (-9.09% vs. 7-Zip) |
 | **`sources`** *(C/C++/docs/assets)* | 33,283,838 B | **6,319,738 B** (18.99%) · 181.5 s / 9.1 s | `7-Zip -mx=9`: 6,493,651 B (19.51%) · 14.0 s / 8.5 s | **-2.68%** |
 
-In the `0.2.0` laptop 6-corpus comparison above (which excluded `zpaq` and `precomp+7z`), `packer Maximum` was **-0.48% to -16.16%** smaller than those tested external settings while restoring every file bit-exactly. **On the 9 pinned CI corpora below** (`0.7.0`, run `52532774523`, `docs/reports/bench-ci.json`), `packer Maximum` is smaller than `7-Zip -mx=9` on 8 of 9 corpora (by `17.28%` on `docs-office`, `11,365,595 B` vs `13,739,709 B`; `+1.62%` larger on `binaries`, `14,801,259 B` vs `14,565,149 B`) and is the smallest of every tested tool on 2 of 9 corpora (`mixed` `-4.40%`, `wav-cc0` `-10.44%`), while `zpaq -m5` produces smaller archives on the text corpora (`enwik8`, `logs`, `public-text`, `silesia`, `sources`) and `precomp+7z` is smaller on `binaries` (`+2.27%`) and `docs-office` (`+19.92%`). The size on `docs-office` comes from repacking the pictures inside PDF and old Office files, and it has a price: `0.4.0` took 0.52 s to extract this archive where `0.3.0`, which does not repack them, took 0.15 s, with 104 MiB of memory instead of 61 MiB ([every corpus against `0.3.0`](docs/reports/release-0.4.0-against-0.3.0.md)). `0.5.0` recovers part of that: 0.49 s and 77 MiB where `0.4.0` takes 0.64 s and 106 MiB on the same machine ([every corpus against `0.4.0`](docs/reports/release-0.5.0-against-0.4.0.md)). The trade-off in the `0.2.0` laptop measurements is compression and extraction speed: `7-Zip -mx=9` creates archives 2.9–12.9× faster on `binaries`, `mixed`, and `sources` and extracts `silesia` 4.3× faster. On `silesia` (`0.2.0` laptop), `packer Maximum` and `7-Zip -mx=9` have comparable creation times within run-to-run variance (119.4 ± 6.2 s vs. 126.5 ± 39.8 s) with lower peak creation memory for Packer (1,840 MiB vs. 2,088 MiB), while on `logs` `packer Maximum` had a lower 3-run mean than `7-Zip -mx=9` (26.2 ± 3.8 s vs. 36.4 ± 3.5 s, ~1.96 SD).
+In the `0.2.0` laptop 6-corpus comparison above (which excluded `zpaq` and `precomp+7z`), `packer Maximum` was **-0.48% to -16.16%** smaller than those tested external settings while restoring every file bit-exactly. **On the 12 pinned CI corpora below** (`0.8.0`, run `52722874417`, `docs/reports/bench-ci.json`), `packer Maximum` is smaller than `7-Zip -mx=9` on 11 of 12 corpora (by `17.28%` on `docs-office`, `11,365,599 B` vs `13,739,709 B`; `+1.62%` larger on `binaries`, `14,801,259 B` vs `14,565,149 B`) and is the smallest of every tested tool on 4 of 12 corpora (`base64-text` `-34.73%`, `gif-docs` `-8.99%`, `mixed` `-4.40%`, `wav-cc0` `-10.44%`), while `zpaq -m5` produces smaller archives on `silesia` and the text corpora (`enwik8`, `logs`, `public-text`, `sources`, `tables`) and `precomp+7z` is smaller on `binaries` (`+2.27%`) and `docs-office` (`+19.92%`). The size on `docs-office` comes from repacking the pictures inside PDF and old Office files, and it has a price: `0.4.0` took 0.52 s to extract this archive where `0.3.0`, which does not repack them, took 0.15 s, with 104 MiB of memory instead of 61 MiB ([every corpus against `0.3.0`](docs/reports/release-0.4.0-against-0.3.0.md)). `0.5.0` recovers part of that: 0.49 s and 77 MiB where `0.4.0` takes 0.64 s and 106 MiB on the same machine ([every corpus against `0.4.0`](docs/reports/release-0.5.0-against-0.4.0.md)). The trade-off in the `0.2.0` laptop measurements is compression and extraction speed: `7-Zip -mx=9` creates archives 2.9–12.9× faster on `binaries`, `mixed`, and `sources` and extracts `silesia` 4.3× faster. On `silesia` (`0.2.0` laptop), `packer Maximum` and `7-Zip -mx=9` have comparable creation times within run-to-run variance (119.4 ± 6.2 s vs. 126.5 ± 39.8 s) with lower peak creation memory for Packer (1,840 MiB vs. 2,088 MiB), while on `logs` `packer Maximum` had a lower 3-run mean than `7-Zip -mx=9` (26.2 ± 3.8 s vs. 36.4 ± 3.5 s, ~1.96 SD).
 
 <!-- BENCH-CI-START -->
 ### Reproducible CI Size & Deflate-Reconstruction Tables
 
-Generated from committed CI benchmark results (`docs/reports/bench-ci.json`, commit `cc51dc8`, produced by `.github/workflows/bench.yml` on `ubuntu-24.04`, `--deterministic --no-verify --no-security`; every extracted file verified by SHA-256). No absolute wall-clock times from hosted runners are quoted here.
+Generated from committed CI benchmark results (`docs/reports/bench-ci.json`, commit `13d7bea`, produced by `.github/workflows/bench.yml` on `ubuntu-24.04`, `--deterministic --no-verify --no-security`; every extracted file verified by SHA-256). No absolute wall-clock times from hosted runners are quoted here.
 
 | Corpus | Files | Raw Size | `packer Maximum` | Best External Baseline | Size vs. Best | `deflate-rebuild` Share |
 |---|---:|---:|---:|---:|---:|---:|
+| **`base64-text`** | 19 | 48,095,273 B | **15,881,249 B** (33.02%) | `zpaq` (zpaq -m5): 24,331,415 B (50.59%) | **-34.73%** | n/a |
 | **`binaries`** | 4 | 78,922,688 B | **14,801,259 B** (18.75%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 14,473,329 B (18.34%) | **+2.27%** | n/a |
-| **`docs-office`** | 14 | 18,274,218 B | **11,365,595 B** (62.19%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 9,477,921 B (51.86%) | **+19.92%** | 37.7% |
+| **`docs-office`** | 14 | 18,274,218 B | **11,365,599 B** (62.19%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 9,477,921 B (51.86%) | **+19.92%** | 37.7% |
 | **`enwik8`** | 1 | 100,000,000 B | **21,630,360 B** (21.63%) | `zpaq` (zpaq -m5): 19,625,098 B (19.63%) | **+10.22%** | n/a |
+| **`gif-docs`** | 115 | 24,272,407 B | **16,488,687 B** (67.93%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 18,117,596 B (74.64%) | **-8.99%** | n/a |
 | **`logs`** | 4 | 33,554,674 B | **4,599,479 B** (13.71%) | `zpaq` (zpaq -m5): 4,182,760 B (12.47%) | **+9.96%** | n/a |
-| **`mixed`** | 16 | 22,535,126 B | **7,786,116 B** (34.55%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 8,144,839 B (36.14%) | **-4.40%** | 99.4% |
+| **`mixed`** | 16 | 22,535,126 B | **7,786,114 B** (34.55%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 8,144,839 B (36.14%) | **-4.40%** | 99.4% |
 | **`public-text`** | 11 | 2,928,371 B | **706,185 B** (24.12%) | `zpaq` (zpaq -m5): 668,302 B (22.82%) | **+5.67%** | 0.0% |
-| **`silesia`** | 12 | 211,938,580 B | **43,156,466 B** (20.36%) | `zpaq` (zpaq -m5): 40,070,701 B (18.91%) | **+7.70%** | 92.2% |
-| **`sources`** | 2,317 | 33,283,514 B | **6,274,446 B** (18.85%) | `zpaq` (zpaq -m5): 5,533,890 B (16.63%) | **+13.38%** | 69.6% |
+| **`silesia`** | 12 | 211,938,580 B | **43,157,947 B** (20.36%) | `zpaq` (zpaq -m5): 40,070,701 B (18.91%) | **+7.70%** | 92.2% |
+| **`sources`** | 2,317 | 33,283,514 B | **6,274,452 B** (18.85%) | `zpaq` (zpaq -m5): 5,533,890 B (16.63%) | **+13.38%** | 69.6% |
+| **`tables`** | 7 | 69,377,345 B | **9,043,729 B** (13.04%) | `zpaq` (zpaq -m5): 7,403,653 B (10.67%) | **+22.15%** | n/a |
 | **`wav-cc0`** | 11 | 32,482,096 B | **16,738,068 B** (51.53%) | `zpaq` (zpaq -m5): 18,688,276 B (57.53%) | **-10.44%** | n/a |
 
 <details><summary>Full per-tool deterministic size table</summary>
 
 # Deterministic CI Benchmark Size Tables
+
+## base64-text (19 files, 48,095,273 bytes)
+
+| Tool | Setting | Archive bytes | Ratio | Bit-exact | Note |
+|---|---|---:|---:|---|---|
+| packer | Maximum | 15,881,249 | 33.02% | yes |  |
+| packer | Balanced | 18,939,827 | 39.38% | yes |  |
+| zpaq | tar \| zpaq -m5 | 24,331,415 | 50.59% | yes |  |
+| kanzi | tar \| kanzi -l 9 | 24,914,124 | 51.80% | yes |  |
+| brotli | tar \| brotli -q 11 -w 24 | 25,091,428 | 52.17% | yes |  |
+| xz | tar \| xz -9 -T4 | 25,348,344 | 52.70% | yes |  |
+| 7-Zip | 7z LZMA2 -mx=9 | 25,399,306 | 52.81% | yes |  |
+| precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 25,401,304 | 52.81% | yes | no streams precompressed |
+| zstd | tar \| zstd --ultra -22 --long=31 | 25,642,162 | 53.32% | yes |  |
+| 7-Zip | 7z PPMd -mx=9 | 26,491,087 | 55.08% | yes |  |
+| bsc | tar \| bsc -b64p | 26,793,430 | 55.71% | yes |  |
+| packer | Fast Extraction | 27,442,697 | 57.06% | yes |  |
+| bzip2 | tar \| bzip2 -9 | 28,021,807 | 58.26% | yes |  |
+| packer | Quick | 38,934,769 | 80.95% | yes |  |
+
+Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 
 ## binaries (4 files, 78,922,688 bytes)
 
@@ -75,8 +99,8 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 | Tool | Setting | Archive bytes | Ratio | Bit-exact | Note |
 |---|---|---:|---:|---|---|
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 9,477,921 | 51.86% | yes | precompressed |
-| packer | Maximum | 11,365,595 | 62.19% | yes |  |
-| packer | Balanced | 12,473,348 | 68.26% | yes |  |
+| packer | Maximum | 11,365,599 | 62.19% | yes |  |
+| packer | Balanced | 12,473,350 | 68.26% | yes |  |
 | zpaq | tar \| zpaq -m5 | 13,575,261 | 74.29% | yes |  |
 | brotli | tar \| brotli -q 11 -w 24 | 13,689,876 | 74.91% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 13,711,123 | 75.03% | yes |  |
@@ -112,6 +136,27 @@ Deflate reconstruction (`deflate-rebuild`): 3,875,883 / 10,274,558 bytes (37.72%
 
 Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 
+## gif-docs (115 files, 24,272,407 bytes)
+
+| Tool | Setting | Archive bytes | Ratio | Bit-exact | Note |
+|---|---|---:|---:|---|---|
+| packer | Maximum | 16,488,687 | 67.93% | yes |  |
+| precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 18,117,596 | 74.64% | yes | precompressed |
+| packer | Balanced | 19,193,873 | 79.08% | yes |  |
+| zpaq | tar \| zpaq -m5 | 22,144,108 | 91.23% | yes |  |
+| brotli | tar \| brotli -q 11 -w 24 | 22,227,791 | 91.58% | yes |  |
+| kanzi | tar \| kanzi -l 9 | 22,320,292 | 91.96% | yes |  |
+| 7-Zip | 7z LZMA2 -mx=9 | 22,501,608 | 92.70% | yes |  |
+| xz | tar \| xz -9 -T4 | 22,503,532 | 92.71% | yes |  |
+| zstd | tar \| zstd --ultra -22 --long=31 | 22,549,283 | 92.90% | yes |  |
+| bsc | tar \| bsc -b64p | 22,771,050 | 93.81% | yes |  |
+| 7-Zip | 7z PPMd -mx=9 | 22,796,645 | 93.92% | yes |  |
+| bzip2 | tar \| bzip2 -9 | 23,135,170 | 95.31% | yes |  |
+| packer | Fast Extraction | 23,819,286 | 98.13% | yes |  |
+| packer | Quick | 24,285,753 | 100.05% | yes |  |
+
+Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
+
 ## logs (4 files, 33,554,674 bytes)
 
 | Tool | Setting | Archive bytes | Ratio | Bit-exact | Note |
@@ -128,7 +173,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 | 7-Zip | 7z LZMA2 -mx=9 | 5,934,398 | 17.69% | yes |  |
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 5,934,437 | 17.69% | yes | no streams precompressed |
 | packer | Balanced | 7,129,825 | 21.25% | yes |  |
-| packer | Fast Extraction | 9,997,969 | 29.80% | yes |  |
+| packer | Fast Extraction | 9,997,967 | 29.80% | yes |  |
 | packer | Quick | 13,182,899 | 39.29% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
@@ -137,7 +182,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 
 | Tool | Setting | Archive bytes | Ratio | Bit-exact | Note |
 |---|---|---:|---:|---|---|
-| packer | Maximum | 7,786,116 | 34.55% | yes |  |
+| packer | Maximum | 7,786,114 | 34.55% | yes |  |
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 8,144,839 | 36.14% | yes | precompressed |
 | kanzi | tar \| kanzi -l 9 | 8,236,579 | 36.55% | yes |  |
 | zpaq | tar \| zpaq -m5 | 8,422,762 | 37.38% | yes |  |
@@ -145,11 +190,11 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 | xz | tar \| xz -9 -T4 | 9,278,628 | 41.17% | yes |  |
 | brotli | tar \| brotli -q 11 -w 24 | 9,384,365 | 41.64% | yes |  |
 | zstd | tar \| zstd --ultra -22 --long=31 | 9,749,583 | 43.26% | yes |  |
-| packer | Balanced | 9,891,674 | 43.89% | yes |  |
+| packer | Balanced | 9,891,672 | 43.89% | yes |  |
 | 7-Zip | 7z PPMd -mx=9 | 9,928,920 | 44.06% | yes |  |
 | bsc | tar \| bsc -b64p | 10,551,124 | 46.82% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 10,741,159 | 47.66% | yes |  |
-| packer | Fast Extraction | 12,398,169 | 55.02% | yes |  |
+| packer | Fast Extraction | 12,398,165 | 55.02% | yes |  |
 | packer | Quick | 14,526,293 | 64.46% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 3,304,565 / 3,325,669 bytes (99.37%), 105 / 110 streams.
@@ -170,7 +215,7 @@ Deflate reconstruction (`deflate-rebuild`): 3,304,565 / 3,325,669 bytes (99.37%)
 | zstd | tar \| zstd --ultra -22 --long=31 | 797,457 | 27.23% | yes |  |
 | packer | Balanced | 819,815 | 28.00% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 840,617 | 28.71% | yes |  |
-| packer | Fast Extraction | 1,102,194 | 37.64% | yes |  |
+| packer | Fast Extraction | 1,102,192 | 37.64% | yes |  |
 | packer | Quick | 1,467,278 | 50.11% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 0 / 21,104 bytes (0.00%), 0 / 5 streams.
@@ -181,7 +226,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 21,104 bytes (0.00%), 0 / 5 stre
 |---|---|---:|---:|---|---|
 | zpaq | tar \| zpaq -m5 | 40,070,701 | 18.91% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 41,857,637 | 19.75% | yes |  |
-| packer | Maximum | 43,156,466 | 20.36% | yes |  |
+| packer | Maximum | 43,157,947 | 20.36% | yes |  |
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 46,447,427 | 21.92% | yes | precompressed |
 | 7-Zip | 7z PPMd -mx=9 | 48,056,164 | 22.67% | yes |  |
 | bsc | tar \| bsc -b64p | 48,197,492 | 22.74% | yes |  |
@@ -190,9 +235,9 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 21,104 bytes (0.00%), 0 / 5 stre
 | brotli | tar \| brotli -q 11 -w 24 | 49,768,146 | 23.48% | yes |  |
 | zstd | tar \| zstd --ultra -22 --long=31 | 52,287,294 | 24.67% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 54,594,182 | 25.76% | yes |  |
-| packer | Balanced | 57,010,967 | 26.90% | yes |  |
-| packer | Fast Extraction | 74,336,752 | 35.07% | yes |  |
-| packer | Quick | 100,896,050 | 47.61% | yes |  |
+| packer | Balanced | 56,994,804 | 26.89% | yes |  |
+| packer | Fast Extraction | 74,336,754 | 35.07% | yes |  |
+| packer | Quick | 100,896,052 | 47.61% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 3,303,408 / 3,582,271 bytes (92.22%), 2,389 / 2,412 streams.
 
@@ -203,25 +248,46 @@ Deflate reconstruction (`deflate-rebuild`): 3,303,408 / 3,582,271 bytes (92.22%)
 | zpaq | tar \| zpaq -m5 | 5,533,890 | 16.63% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 5,844,275 | 17.56% | yes |  |
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 6,043,712 | 18.16% | yes | precompressed |
-| packer | Maximum | 6,274,446 | 18.85% | yes |  |
+| packer | Maximum | 6,274,452 | 18.85% | yes |  |
 | 7-Zip | 7z PPMd -mx=9 | 6,462,668 | 19.42% | yes |  |
 | 7-Zip | 7z LZMA2 -mx=9 | 6,484,224 | 19.48% | yes |  |
 | xz | tar \| xz -9 -T4 | 6,611,016 | 19.86% | yes |  |
 | brotli | tar \| brotli -q 11 -w 24 | 6,616,078 | 19.88% | yes |  |
 | zstd | tar \| zstd --ultra -22 --long=31 | 6,803,490 | 20.44% | yes |  |
 | bsc | tar \| bsc -b64p | 7,304,864 | 21.95% | yes |  |
-| packer | Balanced | 7,461,199 | 22.42% | yes |  |
+| packer | Balanced | 7,461,195 | 22.42% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 8,115,113 | 24.38% | yes |  |
-| packer | Fast Extraction | 10,485,636 | 31.50% | yes |  |
-| packer | Quick | 14,229,389 | 42.75% | yes |  |
+| packer | Fast Extraction | 10,485,650 | 31.50% | yes |  |
+| packer | Quick | 14,229,403 | 42.75% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 996,809 / 1,432,449 bytes (69.59%), 76 / 85 streams.
+
+## tables (7 files, 69,377,345 bytes)
+
+| Tool | Setting | Archive bytes | Ratio | Bit-exact | Note |
+|---|---|---:|---:|---|---|
+| zpaq | tar \| zpaq -m5 | 7,403,653 | 10.67% | yes |  |
+| kanzi | tar \| kanzi -l 9 | 7,415,448 | 10.69% | yes |  |
+| packer | Maximum | 9,043,729 | 13.04% | yes |  |
+| 7-Zip | 7z PPMd -mx=9 | 9,941,626 | 14.33% | yes |  |
+| brotli | tar \| brotli -q 11 -w 24 | 10,274,305 | 14.81% | yes |  |
+| xz | tar \| xz -9 -T4 | 10,297,624 | 14.84% | yes |  |
+| 7-Zip | 7z LZMA2 -mx=9 | 10,305,971 | 14.85% | yes |  |
+| precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 10,322,822 | 14.88% | yes | no streams precompressed |
+| bsc | tar \| bsc -b64p | 10,409,306 | 15.00% | yes |  |
+| zstd | tar \| zstd --ultra -22 --long=31 | 10,800,129 | 15.57% | yes |  |
+| bzip2 | tar \| bzip2 -9 | 10,977,154 | 15.82% | yes |  |
+| packer | Balanced | 11,848,299 | 17.08% | yes |  |
+| packer | Fast Extraction | 16,756,107 | 24.15% | yes |  |
+| packer | Quick | 24,602,671 | 35.46% | yes |  |
+
+Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 
 ## wav-cc0 (11 files, 32,482,096 bytes)
 
 | Tool | Setting | Archive bytes | Ratio | Bit-exact | Note |
 |---|---|---:|---:|---|---|
-| packer | Balanced | 16,738,042 | 51.53% | yes |  |
+| packer | Balanced | 16,738,040 | 51.53% | yes |  |
 | packer | Maximum | 16,738,068 | 51.53% | yes |  |
 | zpaq | tar \| zpaq -m5 | 18,688,276 | 57.53% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 21,247,072 | 65.41% | yes |  |
@@ -247,21 +313,24 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 - **bsc:** `This is bsc, Block Sorting Compressor. Version 3.4.1, 18 November 2026.`
 - **bzip2:** `bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.`
 - **kanzi:** `Kanzi 2.6.0 (c) Frederic Langlet`
-- **packer:** `Packer 0.7.0 (GNU 14.2.0 release, C++23, permissive distribution, Linux-x86_64)`
+- **packer:** `Packer 0.8.0 (GNU 14.2.0 release, C++23, permissive distribution, Linux-x86_64)`
 - **precomp:** `Precomp v0.4.7 Unix 64-bit - ALPHA version - USE FOR TESTING ONLY`
 - **tar:** `tar (GNU tar) 1.35`
 - **xz:** `xz (XZ Utils) 5.8.4`
 - **zpaq:** `zpaq v7.15 journaling archiver`
 - **zstd:** `*** Zstandard CLI (64-bit) v1.6.0, by Yann Collet ***`
 
+- **base64-text** (`Apache-2.0 (handson-ml3), GPL-2.0-only OR MIT (sf), MIT (viridis, ggplot2, MimeKit)`, SHA-256 `1b8d20e2f38f4958...`)
 - **binaries** (`MIT (Packer) + permissive bundled libraries`, SHA-256 `19f186119cd521f3...`)
 - **docs-office** (`CC0-1.0`, SHA-256 `77d803c1715e9bf3...`)
 - **enwik8** (`GFDL-1.2-or-later / CC-BY-SA-3.0 (Wikipedia dump, via M. Mahoney Hutter Prize corpus)`, SHA-256 `0d2cf56418e86117...`)
+- **gif-docs** (`CC-BY-3.0 (Godot docs), CC-BY-4.0 (.NET and Win32 docs)`, SHA-256 `bfcf60f0b8c8d830...`)
 - **logs** (`MIT (generated by scripts/bench-corpus.py)`, SHA-256 `21dcac13ffce4af9...`)
 - **mixed** (`MIT / BSD-3-Clause / Zlib (generated from pinned deps, repo JPEG fixtures, and v0.2.4 release binary)`, SHA-256 `a835044cb89a8374...`)
 - **public-text** (`BSD-3-Clause / public-domain Canterbury texts (via pinned snappy 1.3.1)`, SHA-256 `eddac93cca3a8a4d...`)
 - **silesia** (`Public domain / freely distributable research corpus (S. Deorowicz, 2003)`, SHA-256 `3c34b6deff8b05b0...`)
 - **sources** (`BSD-3-Clause, 0BSD, LicenseRef-Public-Domain, Zlib`, SHA-256 `e2dd2f26c02e9ab4...`)
+- **tables** (`CC-BY-4.0 (fivethirtyeight/data), Apache-2.0 (apache/druid)`, SHA-256 `34156a89e06fc5a8...`)
 - **wav-cc0** (`CC0-1.0`, SHA-256 `59b5ca3e6b6e57ae...`)
 
 </details>
