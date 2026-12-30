@@ -1824,11 +1824,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(o.archive, wo));
 
     config::Profile encode_profile = o.profile;
-    if (cut && !rep.rebuilt_fresh) {
+    if (cut && !rep.rebuilt_fresh)
         encode_profile.solid.block_mib = static_cast<std::uint32_t>(piece_mib);
-        // The tests of a dictionary would encode the pieces one after another.
-        cfg.dictionaries = false;
-    }
     const BuilderBudgets bb = detail::compute_builder_budgets(encode_profile, cfg);
     pr.temp_limit = bb.temp_limit;
 
