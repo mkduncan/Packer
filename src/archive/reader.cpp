@@ -1718,7 +1718,7 @@ public:
             return;
         struct Batch {
             std::vector<Part*> parts{};
-            Leaves leaves{};
+            std::shared_ptr<Leaves> leaves = std::make_shared<Leaves>();
             std::uint64_t need = 0;
             TaskHandle<std::vector<std::shared_ptr<const Bytes>>> task{};
         };
@@ -1744,19 +1744,18 @@ public:
             ids.reserve(batch.parts.size());
             for (const Part* p : batch.parts)
                 ids.push_back(p->id);
-            batch.task =
-                spawn_task([&index = reader_.index_, ids = std::move(ids),
-                            leaves = std::make_shared<const Leaves>(std::move(batch.leaves)), stop = stop_] {
-                    std::vector<std::shared_ptr<const Bytes>> out(ids.size());
-                    try {
-                        for (std::size_t i = 0; i < ids.size(); ++i)
-                            if (auto b = rebuild_from(index, ids[i], *leaves, stop))
-                                out[i] = std::make_shared<const Bytes>(std::move(*b));
-                    } catch (const std::bad_alloc&) {
-                        out.clear(); // left to rebuild()
-                    }
-                    return out;
-                });
+            batch.task = spawn_task([&index = reader_.index_, ids = std::move(ids),
+                                     leaves = std::move(batch.leaves), stop = stop_] {
+                std::vector<std::shared_ptr<const Bytes>> out(ids.size());
+                try {
+                    for (std::size_t i = 0; i < ids.size(); ++i)
+                        if (auto b = rebuild_from(index, ids[i], *leaves, stop))
+                            out[i] = std::make_shared<const Bytes>(std::move(*b));
+                } catch (const std::bad_alloc&) {
+                    out.clear(); // left to rebuild()
+                }
+                return out;
+            });
             held += batch.need;
             running.push_back(std::exchange(batch, Batch{}));
         };
@@ -1778,7 +1777,7 @@ public:
                 continue;
             make_room(need);
             batch.parts.push_back(&p);
-            batch.leaves.merge(leaves);
+            batch.leaves->merge(leaves);
             batch.need += need;
             if (batch.need >= kBatch)
                 run_batch();
