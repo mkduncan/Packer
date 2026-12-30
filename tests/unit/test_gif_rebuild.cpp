@@ -115,6 +115,50 @@ TEST(GifRebuild, FramesOfAnAnimation) {
     EXPECT_TRUE(back && *back == large);
 }
 
+// Several threads rebuild the same file, and see the same damage.
+TEST(GifRebuild, ThreadsRebuildTheSameFile) {
+    std::vector<GifImage> frames;
+    for (unsigned i = 0; i < 40; ++i) {
+        frames.push_back(gif_picture(i % 5 == 1 ? 20 : 400, 200, i % 7 == 6 ? 5 : 8, i));
+        if (i % 3)
+            frames.back().clears = {i % 3 == 1 ? 3837u : 900u};
+    }
+    const Bytes file = gif_file(frames);
+    const TransformOutput o = rebuilt(file, frames);
+    ASSERT_GT(o.parts[1].size(), std::size_t{1} << 20);
+    const std::vector<ByteSpan> parts(o.parts.begin(), o.parts.end());
+    TransformContext tc;
+    for (const unsigned threads : {2u, 3u, 8u, 64u}) {
+        SCOPED_TRACE(threads);
+        tc.threads = threads;
+        const auto back = tf().inverse(parts, o.params, file.size(), tc);
+        ASSERT_TRUE(back) << back.error().message;
+        EXPECT_TRUE(*back == file);
+        for (const std::uint64_t size : {file.size() - 1, file.size() + 1, file.size() / 2}) {
+            const auto wrong = tf().inverse(parts, o.params, size, tc);
+            ASSERT_FALSE(wrong);
+            EXPECT_EQ(wrong.error().code, ErrorCode::corrupt);
+        }
+        Bytes pixels = o.parts[1];
+        pixels[pixels.size() / 2] = 255; // may be too large for the image's code size
+        pixels.back() = 255;
+        const std::vector<ByteSpan> changed{parts[0], ByteSpan(pixels)};
+        TransformContext one;
+        const auto a = tf().inverse(changed, o.params, file.size(), one);
+        const auto b = tf().inverse(changed, o.params, file.size(), tc);
+        ASSERT_EQ(a.has_value(), b.has_value());
+        if (a)
+            EXPECT_TRUE(*a == *b);
+        std::stop_source stop;
+        stop.request_stop();
+        tc.stop = stop.get_token();
+        const auto stopped = tf().inverse(parts, o.params, file.size(), tc);
+        ASSERT_FALSE(stopped);
+        EXPECT_EQ(stopped.error().code, ErrorCode::cancelled);
+        tc.stop = {};
+    }
+}
+
 TEST(GifRebuild, AnotherEncodersImageStaysAsItIs) {
     const GifImage usual = gif_picture(300, 200);
     GifImage other = usual;

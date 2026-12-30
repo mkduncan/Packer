@@ -6,11 +6,14 @@
 // table, and an image whose codes do not is left as it is.
 #include "core/serialize.hpp"
 #include "registry/method_ids.hpp"
+#include "transforms/batch_pool.hpp"
 #include "transforms/transforms.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
+#include <exception>
 #include <format>
 #include <memory>
 #include <optional>
@@ -25,6 +28,7 @@ constexpr std::size_t kMaxImages = 65536;
 constexpr std::size_t kMaxParams = 65536; // derived-stream parameter limit (format-v1)
 constexpr unsigned kTableSize = 4096;
 constexpr unsigned kMaxCodeBits = 12;
+constexpr std::size_t kParallelPixels = std::size_t{1} << 20; // fewer are not worth the threads
 
 // Flags of an image in the parameters.
 constexpr std::uint8_t kInitialClear = 0x01; // a clear code before the first pixel
@@ -401,6 +405,13 @@ bool put_blocks(ByteSpan data, const Habits& h, std::uint64_t expected_size, Byt
     return !data.empty();
 }
 
+// An image to rebuild: what lies before its codes in the rest, its pixels, and
+// the place of its habits.
+struct Rebuild {
+    ByteSpan before, pixels;
+    std::size_t how = 0;
+};
+
 class GifRebuild final : public StreamTransform {
 public:
     const MethodInfo& info() const override {
@@ -415,7 +426,8 @@ public:
             m.license = "LicenseRef-Packer-First-Party";
             m.tier = Tier::core;
             m.speed_note = "LZW decoding and encoding in each direction";
-            m.memory_note = "whole file in memory: input, the rest, and one byte per pixel";
+            m.memory_note = "whole file in memory: input, the rest, and one byte per pixel; with several "
+                            "threads the rebuilt codes once more";
             m.suitable_for = "GIF images and animations whose encoder always took the longest string";
             m.decoder_note = "writes the LZW codes again; no encoder library; parameters in "
                              "docs/format/methods.md";
@@ -528,22 +540,19 @@ public:
         PACKER_TRY_ASSIGN(const std::uint64_t count, r.varint_max(kMaxImages, "image count"));
         if (count == 0)
             return corrupt("no images");
-        const auto dict = std::make_unique<Dictionary>();
-        Bytes out, data;
-        out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
+        std::vector<Habits> habits;
+        std::vector<Rebuild> images;
         std::size_t rp = 0, pp = 0;
-        std::optional<Habits> h;
         for (std::uint64_t i = 0; i < count; ++i) {
-            if (ctx.stop.stop_requested())
-                return make_error(ErrorCode::cancelled, "cancelled");
             PACKER_TRY_ASSIGN(const std::uint8_t flags, r.u8());
             if (flags == kAsBefore) {
-                if (!h || h->lists())
+                if (habits.empty() || habits.back().lists())
                     return corrupt("no image before to be like");
             } else {
                 if ((flags & ~kKnownFlags) != 0)
                     return corrupt("unknown flags");
-                PACKER_TRY_ASSIGN(h, read_habits(r, flags));
+                PACKER_TRY_ASSIGN(Habits h, read_habits(r, flags));
+                habits.push_back(std::move(h));
             }
             PACKER_TRY_ASSIGN(const std::uint64_t gap, r.varint());
             PACKER_TRY_ASSIGN(const std::uint64_t n, r.varint());
@@ -551,25 +560,75 @@ public:
                 return corrupt("gap out of range");
             if (n > pixels.size() - pp)
                 return corrupt("pixel count out of range");
-            if (gap > expected_size - out.size())
-                return corrupt("rebuilt size exceeds the recorded size");
-            const ByteSpan before = rest.subspan(rp, static_cast<std::size_t>(gap));
-            out.insert(out.end(), before.begin(), before.end());
-            rp += before.size();
-            const unsigned min_bits = before.back();
-            if (min_bits < 2 || min_bits > 8)
+            Rebuild image;
+            image.before = rest.subspan(rp, static_cast<std::size_t>(gap));
+            image.pixels = pixels.subspan(pp, static_cast<std::size_t>(n));
+            image.how = habits.size() - 1;
+            if (image.before.back() < 2 || image.before.back() > 8)
                 return corrupt("LZW code size out of range");
-            data.clear();
-            if (!encode(pixels.subspan(pp, static_cast<std::size_t>(n)), min_bits, *h, *dict,
-                        expected_size - out.size(), nullptr, data))
-                return corrupt("the pixels do not fit the parameters or the recorded size");
-            pp += static_cast<std::size_t>(n);
-            if (!put_blocks(data, *h, expected_size, out))
-                return corrupt("the data blocks do not fit the image or the recorded size");
+            rp += image.before.size();
+            pp += image.pixels.size();
+            images.push_back(image);
         }
         PACKER_TRY_STATUS(r.expect_end());
         if (pp != pixels.size())
             return corrupt("unused pixels");
+
+        Bytes out;
+        out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(expected_size, 1ull << 30)));
+        auto encode_image = [&](const Rebuild& image, Dictionary& dict, Bytes& codes) {
+            return !ctx.stop.stop_requested() && encode(image.pixels, image.before.back(), habits[image.how],
+                                                        dict, expected_size, nullptr, codes);
+        };
+        auto append = [&](const Rebuild& image, ByteSpan codes) {
+            if (image.before.size() > expected_size - out.size())
+                return false;
+            out.insert(out.end(), image.before.begin(), image.before.end());
+            return put_blocks(codes, habits[image.how], expected_size, out);
+        };
+        std::vector<Bytes> encoded;
+        std::atomic<bool> fits{true};
+        // True unless the threads could not start.
+        auto encode_on_threads = [&](unsigned threads) {
+            encoded.resize(images.size());
+            std::atomic<std::size_t> next{0};
+            std::atomic<std::uint64_t> total{0};
+            bool started = false;
+            const auto work = [&](std::size_t k) {
+                if (k == 0)
+                    started = true;
+                const auto dict = std::make_unique<Dictionary>();
+                for (std::size_t i; fits && (i = next.fetch_add(1)) < images.size();)
+                    if (!encode_image(images[i], *dict, encoded[i]) ||
+                        (total += encoded[i].size()) > expected_size)
+                        fits = false;
+            };
+            try {
+                BatchPool pool(threads);
+                pool.run(threads, work);
+            } catch (const std::exception&) {
+                if (started)
+                    throw;
+                encoded.clear();
+            }
+            return started;
+        };
+        const unsigned threads =
+            static_cast<unsigned>(std::min<std::size_t>({ctx.threads, images.size(), 17}));
+        if (threads < 2 || pixels.size() < kParallelPixels || !encode_on_threads(threads)) {
+            const auto dict = std::make_unique<Dictionary>();
+            Bytes codes;
+            for (std::size_t i = 0; fits && i < images.size(); ++i) {
+                codes.clear();
+                fits = encode_image(images[i], *dict, codes) && append(images[i], codes);
+            }
+        }
+        for (std::size_t i = 0; fits && i < encoded.size(); ++i)
+            fits = append(images[i], encoded[i]);
+        if (ctx.stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
+        if (!fits)
+            return corrupt("the pixels do not fit the parameters or the recorded size");
         if (rest.size() - rp != expected_size - out.size())
             return corrupt("output size differs from the recorded size");
         out.insert(out.end(), rest.begin() + static_cast<std::ptrdiff_t>(rp), rest.end());
