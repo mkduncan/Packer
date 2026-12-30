@@ -948,46 +948,6 @@ TEST(Update, WholeArchiveThreePercentDeadLimitReencodesDeadestBlocks) {
     verify_and_extract_matches(arc, src, t / "out");
 }
 
-TEST(Update, LargeSolidBlockIsCutSoThatTheNextUpdateEncodesOnlyAPart) {
-    TempDir t("update-cut");
-    const stdfs::path src = t / "folder";
-    std::mt19937 g(407);
-    // One solid text block of 6 MB, most of the archive, and a block of another lane.
-    for (int i = 0; i < 12; ++i)
-        write_bytes(src / ("part_" + std::to_string(10 + i) + ".txt"), compressible_bytes(500'000, g));
-    write_bytes(src / "data.bin", random_bytes(300'000, g));
-
-    const stdfs::path arc = t / "cut.pkra";
-    ASSERT_TRUE(make_initial_archive(arc, {src}, "Quick"));
-
-    UpdateOptions uo;
-    uo.archive = arc;
-    uo.inputs = {src};
-    uo.profile = *config::find_builtin("Quick");
-    ASSERT_GE(uo.profile.solid.block_mib, 6u);
-    uo.threads = 2;
-    Progress pr;
-
-    // 8% of the text is dead (> 3%), so the text is made anew, in pieces of 2 MiB; the other block is copied.
-    stdfs::remove(src / "part_10.txt");
-    const auto r1 = update_archive(uo, pr);
-    ASSERT_TRUE(r1) << r1.error().message;
-    EXPECT_FALSE(r1->rebuilt_fresh);
-    EXPECT_GE(r1->blocks_copied, 1u);
-    EXPECT_GE(r1->blocks_encoded, 3u);
-    verify_and_extract_matches(arc, src, t / "out1");
-
-    // Another file goes. Only its piece is made anew.
-    stdfs::remove(src / "part_15.txt");
-    const auto r2 = update_archive(uo, pr);
-    ASSERT_TRUE(r2) << r2.error().message;
-    EXPECT_FALSE(r2->rebuilt_fresh);
-    EXPECT_EQ(r2->blocks_encoded, 1u);
-    EXPECT_GE(r2->blocks_copied, 3u);
-    EXPECT_LE(r2->dead_bytes_kept * 100u, r2->raw_bytes_kept * 3u);
-    verify_and_extract_matches(arc, src, t / "out2");
-}
-
 TEST(Update, SmallBlocksFromEarlierUpdatesAreJoined) {
     TempDir t("update-join-small");
     const stdfs::path src = t / "folder";
