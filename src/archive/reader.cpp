@@ -1865,6 +1865,7 @@ private:
                 auto view = own.read(i, 0, own.size(i));
                 if (!view)
                     return false;
+                view->keep_only_bytes();
                 it = leaves.emplace(in, std::move(*view)).first;
             }
             stored.push_back(it->second.bytes);

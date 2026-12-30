@@ -84,6 +84,14 @@ PartRun PartSource::run(std::size_t, std::uint64_t, std::uint64_t limit) {
     return {limit, false};
 }
 
+void PartView::keep_only_bytes() {
+    if (!owner || owner->size() == bytes.size())
+        return;
+    copy.assign(bytes.begin(), bytes.end());
+    bytes = copy;
+    owner.reset();
+}
+
 Result<Bytes> StreamTransform::inverse_from(PartSource& parts, ByteSpan params, std::uint64_t expected_size,
                                             const TransformContext& ctx) const {
     std::vector<PartView> views;
@@ -92,12 +100,7 @@ Result<Bytes> StreamTransform::inverse_from(PartSource& parts, ByteSpan params, 
     spans.reserve(parts.count());
     for (std::size_t i = 0; i < parts.count(); ++i) {
         PACKER_TRY_ASSIGN(PartView v, parts.read(i, 0, parts.size(i)));
-        // A view of a slice would keep the whole block in memory until the end.
-        if (v.owner && v.owner->size() != v.bytes.size()) {
-            v.copy.assign(v.bytes.begin(), v.bytes.end());
-            v.bytes = v.copy;
-            v.owner.reset();
-        }
+        v.keep_only_bytes();
         views.push_back(std::move(v));
         spans.push_back(views.back().bytes);
     }

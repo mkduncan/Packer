@@ -1631,6 +1631,20 @@ TEST(Decomposition, BulkyDocumentsAreExtractedLast) {
 
 // The parts of one large file are rebuilt side by side, within the budget, and
 // what goes wrong is said as with one thread.
+TEST(Decomposition, AKeptSliceLetsGoOfItsBlock) {
+    const auto block = std::make_shared<const Bytes>(Bytes{1, 2, 3, 4, 5, 6});
+    PartView slice{ByteSpan(*block).subspan(2, 3), block};
+    slice.keep_only_bytes();
+    const PartView kept = std::move(slice);
+    EXPECT_EQ(block.use_count(), 1);
+    EXPECT_TRUE(Bytes(kept.bytes.begin(), kept.bytes.end()) == (Bytes{3, 4, 5}));
+
+    PartView whole{*block, block};
+    whole.keep_only_bytes();
+    EXPECT_EQ(whole.bytes.data(), block->data());
+    EXPECT_EQ(block.use_count(), 2);
+}
+
 TEST(Decomposition, PartsOfAFileAreRebuiltSideBySide) {
     std::vector<TarEntry> parts;
     for (unsigned i = 0; i < 40; ++i) {

@@ -188,6 +188,9 @@ struct PartView {
     ByteSpan bytes;
     std::shared_ptr<const Bytes> owner{};
     Bytes copy{};
+
+    // For a view that is kept: a slice would keep its whole block in memory.
+    void keep_only_bytes();
 };
 
 // Bytes of a part that one view can cover without a copy.
