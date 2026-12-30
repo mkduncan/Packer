@@ -49,6 +49,7 @@ import pathlib
 import random
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -785,6 +786,7 @@ def run_growth_check(
     profile: str,
     max_ratio: float,
     seed: int,
+    max_step_ratio: float | None = None,
 ) -> dict:
     src_data = corpus_dir / "data" if (corpus_dir / "data").is_dir() else corpus_dir
     gdir = work / f"growth-{corpus_dir.name}"
@@ -817,12 +819,15 @@ def run_growth_check(
         picked = rng.sample(all_files, changes_per_update)
         for fp in picked:
             mutate_corpus_file(fp, step, rng)
+        t0 = time.perf_counter()
         ures = run_cmd([str(packer), "update", str(arc), str(tree), "--profile", profile, "--quiet", "--json"])
+        seconds = time.perf_counter() - t0
         urep = json.loads(ures.stdout)
         if not urep.get("post_write_verified"):
             raise RuntimeError(f"growth {corpus_dir.name} step {step}: post_write_verified false: {urep}")
         step_info = {
             "step": step,
+            "seconds": round(seconds, 3),
             "archive_bytes": arc.stat().st_size,
             "blocks": urep.get("blocks"),
             "blocks_copied": urep.get("blocks_copied"),
@@ -834,7 +839,7 @@ def run_growth_check(
         }
         steps.append(step_info)
         print(
-            f"[growth]   step {step:2d}/{updates}: size={step_info['archive_bytes']} B "
+            f"[growth]   step {step:2d}/{updates}: {seconds:.2f}s size={step_info['archive_bytes']} B "
             f"blocks={step_info['blocks']} (copied={step_info['blocks_copied']} encoded={step_info['blocks_encoded']} "
             f"joined={step_info['blocks_joined']}) dead={step_info['dead_bytes_kept']}/{step_info['raw_bytes_kept']} "
             f"fresh={step_info['rebuilt_fresh']}",
@@ -842,7 +847,14 @@ def run_growth_check(
         )
 
     verify_and_extract(packer, testtool, arc, tree, gdir / "extracted")
-    run_cmd([str(packer), "create", str(fresh), str(tree), "--profile", profile, "--overwrite", "--quiet", "--json"])
+    creates = []
+    for _ in range(3):
+        t0 = time.perf_counter()
+        run_cmd([str(packer), "create", str(fresh), str(tree), "--profile", profile, "--overwrite", "--quiet", "--json"])
+        creates.append(time.perf_counter() - t0)
+    create_seconds = statistics.median(creates)
+    slowest = max(steps, key=lambda s: s["seconds"])
+    step_ratio = slowest["seconds"] / create_seconds
     updated_bytes = arc.stat().st_size
     fresh_bytes = fresh.stat().st_size
     ratio, passed = check_growth_ratio(fresh_bytes, updated_bytes, max_ratio)
@@ -861,11 +873,14 @@ def run_growth_check(
         "growth_pct": round(growth_pct, 3),
         "max_ratio": max_ratio,
         "passed": passed,
+        "create_seconds": round(create_seconds, 3),
+        "slowest_step_ratio": round(step_ratio, 3),
         "steps": steps,
     }
     print(
         f"[growth] {corpus_dir.name} ({profile}): updated={updated_bytes} B fresh={fresh_bytes} B "
-        f"ratio={ratio:.5f} ({growth_pct:+.2f}%, limit +{(max_ratio - 1.0) * 100.0:.1f}%)",
+        f"ratio={ratio:.5f} ({growth_pct:+.2f}%, limit +{(max_ratio - 1.0) * 100.0:.1f}%), "
+        f"slowest update (step {slowest['step']}) {step_ratio:.2f}x the {create_seconds:.2f}s of create",
         flush=True,
     )
     shutil.rmtree(gdir)
@@ -873,6 +888,11 @@ def run_growth_check(
         raise RuntimeError(
             f"{corpus_dir.name} after {updates} updates grew by {growth_pct:+.2f}% "
             f"(updated={updated_bytes} B vs fresh={fresh_bytes} B, limit {max_ratio:.3f}x)"
+        )
+    if max_step_ratio is not None and step_ratio > max_step_ratio:
+        raise RuntimeError(
+            f"{corpus_dir.name}: update {slowest['step']} took {slowest['seconds']:.2f}s, {step_ratio:.2f}x the time of "
+            f"create (limit {max_step_ratio:.2f}x)"
         )
     print(f"[growth] PASS: {corpus_dir.name} ({profile}) stayed within {growth_pct:+.2f}% of fresh create", flush=True)
     return summary
@@ -1021,6 +1041,7 @@ def main() -> int:
     ap.add_argument("--kills-before-rename", type=int, default=50)
     ap.add_argument("--sources-max-ratio", type=float, default=0.10)
     ap.add_argument("--growth-max-ratio", type=float, default=1.05)
+    ap.add_argument("--growth-max-step-ratio", type=float, default=0.5)
     ap.add_argument("--only-speed-corpus", type=pathlib.Path, help="run only speed check on this materialized corpus")
     ap.add_argument("--change-file", default=None, help="file to modify in speed check")
     ap.add_argument("--profile", default="Maximum", help="profile for speed check")
@@ -1079,7 +1100,7 @@ def main() -> int:
     # Materialize `sources` and `mixed` corpora from .deps/dl and verify:
     #  1) `sources` Maximum single-file update <= 0.10x create time
     #  2) `sources` Maximum 3 updates without options within 64 B of --profile Maximum, plain and encrypted
-    #  3) `sources` Balanced 10 updates x 10 changed files <= 1.05x fresh create size
+    #  3) `sources` Balanced 10 updates x 10 changed files <= 1.05x fresh create size, each <= 0.5x its time
     #  4) `mixed` Balanced 10 updates x 1 changed file <= 1.05x fresh create size
     corpora_out = work / "corpora"
     corpus_cache = a.corpus_cache.resolve() if a.corpus_cache else (work / "corpus-cache")
@@ -1119,6 +1140,7 @@ def main() -> int:
         profile="Balanced",
         max_ratio=a.growth_max_ratio,
         seed=20260650,
+        max_step_ratio=a.growth_max_step_ratio,
     )
     run_growth_check(
         packer,
