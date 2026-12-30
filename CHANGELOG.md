@@ -31,7 +31,7 @@ CSV and JSON-lines files get smaller, GIF images are packed three and a half tim
   | `base64-text`, 48 MB | Balanced | 21.66 to 21.34 | 5.07 to 2.44 | 396 to 447 | 361 to 399 |
   | | Maximum | 132.78 to 172.72 | 19.60 to 9.77 | 1,143 to 1,093 | 452 to 516 |
 
-  The other data sets keep their speed, and their memory within a tenth, with two exceptions: `silesia` needs 499 instead of 438 MiB to extract at Maximum, and `two-releases` 270 instead of 225 MiB to create at Balanced.
+  The other data sets keep their speed, and their memory within a tenth, with three exceptions: `silesia` needs 499 instead of 438 MiB to extract at Maximum, and at Balanced `two-releases` needs 270 instead of 225 MiB to create and `two-releases-large` 265 instead of 235 MiB to extract.
 
 ## [0.7.0] - 2026-12-29
 
