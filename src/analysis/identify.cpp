@@ -1771,7 +1771,8 @@ std::string_view content_group(const Classification& c) noexcept {
         (c.compressibility == Compressibility::low && c.existing_compression != "none" &&
          !c.existing_compression.starts_with("none") && !varies))
         return "compressed";
-    if (varies)
+    // A small one is not worth a block of its own.
+    if (varies && c.inspected_bytes >= 64 * 1024)
         return "mixed";
     if (textual(c.category) || c.text_content)
         return "text";

@@ -97,10 +97,10 @@ TEST(Identify, EntropyAndCompressibility) {
 
 // TIFF stands for the formats that hold compressed or plain data.
 TEST(Identify, PlainPixelsInATiffAreNotCompressedData) {
-    auto tiff = [](std::uint32_t range) {
+    auto tiff = [](std::uint32_t range, std::size_t size = 70000) {
         Bytes b{'I', 'I', 42, 0, 8, 0, 0, 0};
         std::mt19937 rng(5);
-        while (b.size() < 60000)
+        while (b.size() < size)
             b.push_back(static_cast<std::uint8_t>(rng() % range + rng() % range));
         return classify(b, b.size(), "scan.tif");
     };
@@ -111,6 +111,7 @@ TEST(Identify, PlainPixelsInATiffAreNotCompressedData) {
     EXPECT_NE(plain.compressibility, Compressibility::none);
     EXPECT_LT(plain.estimated_ratio, 0.9);
     EXPECT_EQ(content_group(plain), "mixed");
+    EXPECT_EQ(content_group(tiff(128, 60000)), "binary");
     const auto packed = tiff(256);
     EXPECT_EQ(packed.compressibility, Compressibility::none);
     EXPECT_EQ(content_group(packed), "compressed");

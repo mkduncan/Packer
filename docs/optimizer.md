@@ -19,8 +19,8 @@ Creation reads the inputs in scan order and routes each stream to a **lane**
    otherwise, with `solid.group_by_type`, it joins its content group, so
    text, executables, object files and static libraries, already-compressed
    data, and formats that hold compressed or plain data (such as TIFF and
-   DICOM, when their bytes look plain) fill separate solid blocks; otherwise
-   all streams share `all`.
+   DICOM, from 64 KiB and when their bytes look plain) fill separate solid
+   blocks; otherwise all streams share `all`.
 3. A rule forcing the method (`store`, `codec:<key>`) gives the stream a
    lane of its own within that group, named
    `rule <n> (<pattern> -> <action>)` with `n` counted from 1 as the rules
