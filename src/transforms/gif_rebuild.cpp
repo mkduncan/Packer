@@ -598,9 +598,9 @@ public:
                 if (k == 0)
                     started = true;
                 const auto dict = std::make_unique<Dictionary>();
-                for (std::size_t i; fits && (i = next.fetch_add(1)) < images.size();)
+                for (std::size_t i = next.fetch_add(1); fits && i < images.size(); i = next.fetch_add(1))
                     if (!encode_image(images[i], *dict, encoded[i]) ||
-                        (total += encoded[i].size()) > expected_size)
+                        total.fetch_add(encoded[i].size()) + encoded[i].size() > expected_size)
                         fits = false;
             };
             try {
