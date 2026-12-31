@@ -116,6 +116,7 @@ inline std::vector<IdentifySample> identify_samples() {
         add("a.wav", b, "wav");
     }
     add("a.flac", with_size(Bytes{'f', 'L', 'a', 'C', 0x80, 0, 0, 34}, 42), "flac");
+    add("a.takx", with_size(Bytes{'T', 'K', 'X', '2', 2}, 34), "takx");
     add("a.ogg", with_size(bytes_of(std::string_view("OggS\0\x02", 6)), 64), "ogg");
     add("a.mp3", with_size(Bytes{'I', 'D', '3', 3, 0, 0, 0, 0, 0, 0}, 32), "mp3");
     add("a.mid", with_size(Bytes{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 1}, 14), "midi");

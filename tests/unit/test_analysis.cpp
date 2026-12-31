@@ -157,7 +157,8 @@ TEST(Identify, GroupsAndTransformRecommendations) {
     EXPECT_EQ(find("xz").recommended_transforms, std::vector<std::string>{"xz-recompress"});
     EXPECT_EQ(find("zstd").recommended_transforms, std::vector<std::string>{"zstd-recompress"});
     EXPECT_EQ(find("lz4").recommended_transforms, std::vector<std::string>{"lz4-recompress"});
-    EXPECT_EQ(find("wav").recommended_transforms, (std::vector<std::string>{"wav-flac", "delta"}));
+    EXPECT_EQ(find("wav").recommended_transforms,
+              (std::vector<std::string>{"wav-takx", "wav-flac", "delta"}));
     EXPECT_EQ(transform_status("wav-flac"), "available (WAVE PCM audio as FLAC (libFLAC 1.5.0))");
     EXPECT_EQ(transform_status("deflate-recompress"),
               "available (DEFLATE reconstruction (zlib 1.3.1, libdeflate 1.24, Zopfli 1.0.3))");

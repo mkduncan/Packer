@@ -67,10 +67,9 @@ TEST(WorkMeter, AStepOfManyThreadsIsWorkForAll) {
     SetClock c;
     c.on(m);
     m.reset(4);
-    const auto a = m.add(100), b = m.add(100);
-    m.run(a, {10, 40}, 0);
+    m.run(m.add(100), {10, 40}, 0);
     EXPECT_DOUBLE_EQ(*m.remaining(), 10);
-    m.run(b, {10, 40}, 0);
+    m.run(m.add(100), {10, 40}, 0);
     EXPECT_DOUBLE_EQ(*m.remaining(), 20);
     c.at = 5;
     EXPECT_DOUBLE_EQ(*m.remaining(), 10); // both are half done, as far as anybody knows

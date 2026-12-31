@@ -125,6 +125,7 @@ constexpr DetectorFormat kDetectorFormats[] = {
     {"squashfs", "SquashFS file system image", Category::firmware, "sqsh squashfs"},
     {"srec", "Motorola S-record firmware image", Category::firmware, "srec s19 mot"},
     {"svg", "SVG image", Category::image, "svg"},
+    {"takx", "TAK-X audio", Category::audio, "takx"},
     {"tar", "TAR archive", Category::archive, "tar"},
     {"tex", "Markup text (.tex)", Category::text, "tex"},
     {"text", "Plain text", Category::text, "txt"},
