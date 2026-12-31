@@ -24,6 +24,8 @@ from pathlib import Path
 MAX_STANDSTILL = 1.25 + 0.35
 MAX_ERROR = 0.25
 LEFT = re.compile(r"about (?:(\d+):)?(\d+):(\d\d) left")
+# What --progress writes into a file, one line a second, as in every version since 0.2.0.
+PLAIN = re.compile(r"[a-z]+ +\d+\.\d%  \d+\.\d/\d+\.\d MiB  .*")
 
 
 def watch(command: list[str]) -> tuple[int, float, list[tuple[float, str]]]:
@@ -149,7 +151,23 @@ def check_estimates(packer: str, work: Path, folders: list[str], profile: str) -
     return problems
 
 
+def check_file(packer: str, work: Path) -> list[str]:
+    log = work / "progress.txt"
+    with open(log, "wb") as f:
+        code = subprocess.run([packer, "create", str(work / "b.pkra"), str(work / "tree"), "--profile", "maximum",
+                               "--progress"], stdout=subprocess.DEVNULL, stderr=f).returncode
+    text = log.read_bytes().decode("utf-8")
+    lines = [line for line in text.split("\n") if "%" in line]
+    print(f"into a file: exit {code}, {len(lines)} lines; last: {lines[-1] if lines else '-'}")
+    other = [line for line in lines if not PLAIN.fullmatch(line)]
+    if code != 0 or not lines or other or "\r" in text or "\x1b" in text:
+        return [f"--progress into a file: exit {code}, {len(lines)} lines, not as before: {other[:3]}"]
+    return []
+
+
 def self_test() -> None:
+    assert PLAIN.fullmatch("compressing  40.0%  1.0/2.0 MiB  tree/a.txt")
+    assert not PLAIN.fullmatch("compressing  40%  1.0/2.0 MiB  1:02, about 1:20 left  a")
     assert seconds_left("compressing 40%  1.0/2.0 MiB  1:02, about 1:20 left  a") == 80
     assert seconds_left("compressing 40%  1.0/2.0 MiB  1:02, about 1:01:20 left  a") == 3680
     assert seconds_left("scanning 0%  0.0/0.0 MiB  0:01  a") is None
@@ -173,7 +191,7 @@ def main() -> int:
     args.work.mkdir(parents=True)
     packer = str(Path(args.packer).resolve())
     problems = (check_estimates(packer, args.work, args.estimate, args.profile) if args.estimate
-                else check_commands(packer, args.work))
+                else check_commands(packer, args.work) + check_file(packer, args.work))
     for p in problems:
         print(f"FAILED: {p}")
     return 1 if problems else 0
