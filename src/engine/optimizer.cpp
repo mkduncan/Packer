@@ -1840,9 +1840,9 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                     batch.push_back(todo[i]);
                 }
                 to_sample.clear();
-                for (std::size_t k = i; k < todo.size(); ++k)
-                    if (!b || floor_of(trials[todo[k]]) <= *b)
-                        to_sample.push_back(todo[k]);
+                for (std::size_t later = i; later < todo.size(); ++later)
+                    if (!b || floor_of(trials[todo[later]]) <= *b)
+                        to_sample.push_back(todo[later]);
                 run(batch, sample_one);
             }
             to_sample.clear();
