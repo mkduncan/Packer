@@ -4,7 +4,7 @@
   {
    "name": "libc",
    "corpora": "public-text logs docs-office sources mixed tables binaries enwik8 silesia",
-   "run": "sudo apt-get install -y -qq libmimalloc2.0 >/dev/null; M=$(find /usr/lib -name 'libmimalloc.so*' | head -1); echo mimalloc $M; python3 research/duel.py 5 public-text,logs,docs-office,sources,mixed,tables,binaries,enwik8,silesia 'musl=packer-0.8.0|Balanced' 'glibc=packer-glibc|Balanced' \"glibc+mi=packer-glibc|Balanced||LD_PRELOAD=$M\"; python3 research/duel.py 3 logs,docs-office,sources,mixed,binaries 'musl-max=packer-0.8.0|Maximum' 'glibc-max=packer-glibc|Maximum' \"glibc+mi-max=packer-glibc|Maximum||LD_PRELOAD=$M\""
+   "run": "(sudo apt-get install -y -qq libmimalloc-dev || sudo apt-get install -y -qq libmimalloc2.0) >/dev/null 2>&1 || true; M=$(find /usr/lib -name 'libmimalloc.so*' | head -1); echo mimalloc $M; python3 research/duel.py 5 public-text,logs,docs-office,sources,mixed,tables,binaries,enwik8,silesia 'musl=packer-0.8.0|Balanced' 'glibc=packer-glibc|Balanced' \"glibc+mi=packer-glibc|Balanced||LD_PRELOAD=$M\"; python3 research/duel.py 3 logs,docs-office,sources,mixed,binaries 'musl-max=packer-0.8.0|Maximum' 'glibc-max=packer-glibc|Maximum' \"glibc+mi-max=packer-glibc|Maximum||LD_PRELOAD=$M\""
   },
   {
    "name": "quick",
