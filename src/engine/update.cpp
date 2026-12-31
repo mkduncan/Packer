@@ -76,9 +76,13 @@ namespace stdfs = std::filesystem;
 
 // The share of an updated archive that may be bytes of files that are gone, in hundredths of a percent.
 // Experiment only.
+#if defined(_WIN32)
+constexpr std::uint64_t kMaxDeadBps = 150;
+#else
 // NOLINTNEXTLINE(concurrency-mt-unsafe)
 const char* const kExpDead = std::getenv("PACKER_EXP_DEAD");
 const std::uint64_t kMaxDeadBps = kExpDead ? std::strtoull(kExpDead, nullptr, 10) : 150;
+#endif
 
 Error damaged_archive_error(const Error& err) {
     if (err.code == ErrorCode::corrupt || err.code == ErrorCode::verification_failed) {
