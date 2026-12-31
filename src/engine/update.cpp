@@ -21,6 +21,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <limits>
@@ -74,7 +75,10 @@ using detail::SimilarStreams;
 namespace stdfs = std::filesystem;
 
 // The share of an updated archive that may be bytes of files that are gone, in hundredths of a percent.
-constexpr std::uint64_t kMaxDeadBps = 150;
+// Experiment only.
+// NOLINTNEXTLINE(concurrency-mt-unsafe)
+const char* const kExpDead = std::getenv("PACKER_EXP_DEAD");
+const std::uint64_t kMaxDeadBps = kExpDead ? std::strtoull(kExpDead, nullptr, 10) : 150;
 
 Error damaged_archive_error(const Error& err) {
     if (err.code == ErrorCode::corrupt || err.code == ErrorCode::verification_failed) {
