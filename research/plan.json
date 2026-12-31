@@ -1,0 +1,15 @@
+{
+ "tools_run": "52911968552",
+ "jobs": [
+  {
+   "name": "dfx-corpora",
+   "corpora": "",
+   "run": "g++-14 -std=c++20 -O2 -mavx2 research/dfx.cpp -o /tmp/dfx-bin && python3 research/zself.py; mkdir -p /tmp/art; gh run download 52911968552 -n out-small -D /tmp/art; gh run download 52911968552 -n out-large -D /tmp/art; for c in docs-office sources mixed silesia; do python3 research/deflate.py $c /tmp/art/blocks-$c; done"
+  },
+  {
+   "name": "dfx-kinds",
+   "corpora": "",
+   "run": "g++-14 -std=c++20 -O2 -mavx2 research/dfx.cpp -o /tmp/dfx-bin && python3 research/zself.py; bash research/fetch.sh office pdf apk qcow jar 2>&1 | grep -v Cloning; for k in office pdf apk qcow jar; do mkdir -p /tmp/d-$k /tmp/work; rm -f /tmp/work/k.pkra; (cd /tmp/kinds/$k && PACKER_DUMP=/tmp/d-$k $GITHUB_WORKSPACE/stage/packer-counted create /tmp/work/k.pkra * --profile Maximum --deterministic --no-security --no-verify --threads 4 | tail -1); echo ROW $k $(du -sb /tmp/kinds/$k | cut -f1) bytes, archive $(stat -c %s /tmp/work/k.pkra); rm -f /tmp/d-$k/*block*; python3 research/deflate.py $k /tmp/d-$k; done"
+  }
+ ]
+}
