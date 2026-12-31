@@ -139,7 +139,7 @@ TEST(Selection, ExtractionTakesPatterns) {
     const Paths all{"in/a.txt",     "in/b.bin",           "in/docs/c.txt",
                     "in/docs/d.md", "in/docs/more/e.txt", "in/empty/f.md"};
     for (const auto& p : all)
-        put(t / p, "content of " + p);
+        put(t / stdfs::path(p), "content of " + p);
     CreateOptions co;
     co.inputs = {t / "in"};
     co.output = t / "x.pkra";

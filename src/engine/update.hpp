@@ -10,6 +10,7 @@
 #include "engine/create.hpp"
 #include "engine/optimizer.hpp"
 #include "engine/progress.hpp"
+#include "engine/selection.hpp"
 #include "filesystem/file.hpp"
 #include "filesystem/scan.hpp"
 
@@ -41,6 +42,12 @@ struct UpdateOptions {
     UnreadablePolicy unreadable = UnreadablePolicy::skip;
     bool check_content = false; // compare BLAKE3 digests instead of size + mtime
     bool keep_deleted = false;  // retain files and folders gone from disk
+    // Entries to take out. There are no inputs then: nothing on the disk is looked at, and every other entry stays.
+    // A hard link to an entry that goes becomes the file. `purge_deleted` holds in any case.
+    std::optional<Selection> remove;
+    // The new archive holds no byte that belongs to none of its entries: a block with any is packed anew without
+    // them, and so is one that reads a dictionary, which is made of samples of files.
+    bool purge_deleted = false;
     bool dry_run = false;       // report changes without writing a new archive
     unsigned threads = 0;       // 0 = profile setting, then all logical processors
     // Recovery percentage override: nullopt = inherit from old archive, 0 = none, 1..50 = percent.
@@ -92,7 +99,7 @@ struct UpdateReport {
     unsigned recovery_percent = 0;
     std::uint64_t blocks_copied = 0;
     std::uint64_t blocks_encoded = 0;
-    std::uint64_t blocks_reencoded = 0; // old blocks dropped (>25% dead, >3% whole-archive, joined, or fresh)
+    std::uint64_t blocks_reencoded = 0; // old blocks dropped (>25% dead, whole-archive limit, joined, or fresh)
     std::uint64_t blocks_joined = 0;    // small kept blocks consolidated with new or other small blocks
     std::uint64_t blocks = 0;
     std::uint64_t stored_blocks = 0;

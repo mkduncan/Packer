@@ -348,8 +348,14 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     UpdateReport rep;
     rep.archive = o.archive;
     rep.dry_run = o.dry_run;
-    if (o.inputs.empty())
+    if (o.inputs.empty() && !o.remove)
         return make_error(ErrorCode::invalid_argument, "no inputs given");
+    if (o.remove) {
+        o.inputs.clear();
+        o.purge_deleted = true;
+    }
+    if (o.purge_deleted && o.keep_deleted)
+        return make_error(ErrorCode::invalid_argument, "deleted files are either kept or purged, not both");
     if (o.recovery_percent && *o.recovery_percent != 0 &&
         (*o.recovery_percent < kMinRecoveryPercent || *o.recovery_percent > kMaxRecoveryPercent))
         return make_error(ErrorCode::invalid_argument,
@@ -456,7 +462,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     if (const auto missing = reader->missing_methods(); !missing.empty())
         return make_error(ErrorCode::unsupported, "archive requires methods unavailable in this build (" +
                                                       method_list(missing) + ")");
-    if ((reader->header().optional_features & optional_feature::deterministic) != 0)
+    if (!o.remove && (reader->header().optional_features & optional_feature::deterministic) != 0)
         return make_error(ErrorCode::invalid_argument,
                           "archive was created with --deterministic and holds no timestamps; use 'create' "
                           "to build a new archive");
@@ -504,6 +510,9 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     if (o.recovery_percent.has_value())
         eff_recovery = *o.recovery_percent;
     rep.recovery_percent = eff_recovery;
+    if ((reader->header().optional_features & optional_feature::deterministic) != 0)
+        rep.notes.push_back("the archive was made with --deterministic; the new one gets an identifier of its "
+                            "own, so the same inputs do not make it again");
 
     const Index& old_idx = reader->index();
 
@@ -533,18 +542,31 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         }
         old_by_key.try_emplace(old_keys[i], i);
     }
+    std::vector<bool> removed;
+    if (o.remove) {
+        PACKER_TRY_ASSIGN(removed, choose_entries(old_idx, *o.remove));
+        const auto n = static_cast<std::size_t>(std::count(removed.begin(), removed.end(), true));
+        if (n == 0)
+            return make_error(ErrorCode::not_found, "nothing in the archive is to be deleted");
+        if (n == old_n)
+            return make_error(ErrorCode::invalid_argument,
+                              "that would delete every entry; delete the archive's file instead");
+    }
 
     // Scan current inputs.
     const auto scan_start = std::chrono::steady_clock::now();
     fs::ScanOptions scan_options = o.scan;
     scan_options.exclude_rule = exclusion_rule(o.profile);
-    auto scanned = fs::scan(o.inputs, scan_options, stop, [&](std::uint64_t n, std::uint64_t bytes) {
-        pr.total_items = n;
-        pr.total_bytes = bytes;
-    });
-    if (!scanned)
-        return std::unexpected(failed(scanned.error()));
-    fs::ScanResult scan = std::move(*scanned);
+    fs::ScanResult scan;
+    if (!o.remove) {
+        auto scanned = fs::scan(o.inputs, scan_options, stop, [&](std::uint64_t n, std::uint64_t bytes) {
+            pr.total_items = n;
+            pr.total_bytes = bytes;
+        });
+        if (!scanned)
+            return std::unexpected(failed(scanned.error()));
+        scan = std::move(*scanned);
+    }
     for (const auto& iss : scan.issues) {
         if (o.unreadable == UnreadablePolicy::abort)
             return make_error(ErrorCode::io, iss.path + ": " + iss.message);
@@ -637,7 +659,9 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     std::vector<bool> old_untouched(old_n, false);
     for (std::size_t i = 0; i < old_n; ++i) {
         const std::size_t r = old_root[i];
-        if (!touched_root_keys.contains(old_keys[r])) {
+        if (o.remove) {
+            old_untouched[i] = !removed[i];
+        } else if (!touched_root_keys.contains(old_keys[r])) {
             old_untouched[i] = true;
             if (i == r)
                 rep.untouched_roots.push_back(old_display[i]);
@@ -940,6 +964,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
 
     // Phase A: untouched top-level subtrees from the old archive.
     std::vector<std::size_t> old_untouched_to_plan(old_n, std::numeric_limits<std::size_t>::max());
+    std::unordered_map<std::size_t, std::size_t> file_for_target; // links whose file goes: the first becomes it
     for (std::size_t i = 0; i < old_n; ++i) {
         if (!old_untouched[i])
             continue;
@@ -963,6 +988,9 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             if (old_untouched_to_plan[t] != std::numeric_limits<std::size_t>::max()) {
                 pe.source = ContentSource::hardlink_to_plan;
                 pe.hardlink_plan_idx = old_untouched_to_plan[t];
+            } else if (const auto [file, first] = file_for_target.try_emplace(t, plan.size()); !first) {
+                pe.source = ContentSource::hardlink_to_plan;
+                pe.hardlink_plan_idx = file->second;
             } else {
                 const OldFileContent oc = resolve_old_content(old_idx, i);
                 pe.entry.type = EntryType::file;
@@ -1192,7 +1220,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         const Entry& oe = old_idx.entries[i];
         const bool keep_reason = o.keep_deleted || old_preserved_by_scan_issue[i] || old_kept_unidentified[i];
         if (!keep_reason) {
-            if ((oe.type == EntryType::file || oe.type == EntryType::hardlink) && !old_moved_consumed[i]) {
+            const bool file = oe.type == EntryType::file || oe.type == EntryType::hardlink;
+            if ((file || o.remove) && !old_moved_consumed[i]) {
                 const OldFileContent oc = resolve_old_content(old_idx, i);
                 ++rep.deleted;
                 rep.changes.push_back({old_display[i], {}, UpdateAction::deleted, oc.orig_size});
@@ -1282,8 +1311,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         plan.push_back(std::move(pe));
     }
 
-    // Phase D: block liveness, dependencies, >25% per-block dead threshold, whole-archive
-    // dead-byte limit, small-block joining, and rebuild when more than half is new.
+    // Phase D: block liveness, dependencies, >25% per-block dead threshold (none with purge_deleted),
+    // whole-archive dead-byte limit, small-block joining, and rebuild when more than half is new.
     const std::size_t old_blocks = old_idx.blocks.size();
     const std::size_t old_streams = old_idx.streams.size();
     std::vector<bool> drop_block(old_blocks, false);
@@ -1303,6 +1332,13 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
                 if (a.keep_old)
                     mark_stream_recursive(old_idx, a.old_stream, stream_used, block_used, used_ranges);
         }
+        const auto measure = [&] {
+            for (std::size_t b = 0; b < old_blocks; ++b)
+                block_live_bytes[b] = block_used[b] ? interval_union_bytes(used_ranges[b]) : 0;
+        };
+        // What only another block reads, as a dictionary or a base, can be a deleted file's.
+        if (o.purge_deleted)
+            measure();
         // Dependencies of a kept block count as used (reverse order: deps use blocks < b).
         for (std::size_t b = old_blocks; b-- > 0;) {
             if (!block_used[b])
@@ -1310,8 +1346,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             for (const auto dep : old_idx.blocks[b].dependencies)
                 mark_stream_recursive(old_idx, dep, stream_used, block_used, used_ranges);
         }
-        for (std::size_t b = 0; b < old_blocks; ++b)
-            block_live_bytes[b] = block_used[b] ? interval_union_bytes(used_ranges[b]) : 0;
+        if (!o.purge_deleted)
+            measure();
     };
 
     auto propagate_drops = [&]() {
@@ -1378,8 +1414,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     const auto [plan_bytes, new_bytes] = plan_byte_totals();
     const bool mostly_new = plan_bytes > 0 && new_bytes > plan_bytes / 2;
 
-    // Pass 1: drop any kept block with >25% dead raw bytes (to fixed point).
-    auto drop_over_quarter_dead = [&]() {
+    // Pass 1: drop any kept block with >25% dead raw bytes, or with any (to fixed point).
+    auto drop_dead_blocks = [&]() {
         for (;;) {
             recompute_liveness();
             bool newly_dropped = false;
@@ -1388,7 +1424,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
                     continue;
                 const std::uint64_t raw = old_idx.blocks[b].raw_size;
                 const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
-                if (dead * 4 > raw) {
+                if (o.purge_deleted ? dead > 0 : dead * 4 > raw) {
                     drop_block[b] = true;
                     newly_dropped = true;
                 }
@@ -1399,7 +1435,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         }
     };
 
-    drop_over_quarter_dead();
+    drop_dead_blocks();
 
     // Pass 2: whole-archive dead-byte limit (kMaxDeadBps of the raw bytes and of the estimated packed
     // bytes, without what is new). Batch drops of the deadest kept blocks per iteration to keep planning
@@ -1490,7 +1526,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             if (dropped_now == 0)
                 break;
             propagate_drops();
-            drop_over_quarter_dead();
+            drop_dead_blocks();
         }
     };
 
@@ -1679,7 +1715,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
                         drop_block[b] = true;
                     rep.blocks_joined = to_join.size();
                     propagate_drops();
-                    drop_over_quarter_dead();
+                    drop_dead_blocks();
                     enforce_whole_archive_dead_limit();
                 }
             }

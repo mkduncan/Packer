@@ -1101,9 +1101,10 @@ int cmd_create(const Args& a) {
                : exit_warnings;
 }
 
-int cmd_update(const Args& a) {
+// `packer update`, and `packer delete` when `remove`: an update that takes entries out and looks at no files.
+int cmd_update(const Args& a, bool remove) {
     if (a.positional.size() < 2)
-        return usage_error("update <archive> <input>...");
+        return usage_error(remove ? "delete <archive> <entry>..." : "update <archive> <input>...");
     const stdfs::path cfg = config_dir(a);
     std::vector<config::Issue> issues;
     auto prof = [&]() -> Result<config::Profile> {
@@ -1133,11 +1134,18 @@ int cmd_update(const Args& a) {
         };
     }
     o.archive = to_path(a.positional[0]);
-    for (std::size_t i = 1; i < a.positional.size(); ++i)
-        o.inputs.push_back(to_path(a.positional[i]));
+    if (remove) {
+        o.remove = engine::Selection{
+            {a.positional.begin() + 1, a.positional.end()}, a.all("exclude"), a.has("literal")};
+    } else {
+        for (std::size_t i = 1; i < a.positional.size(); ++i)
+            o.inputs.push_back(to_path(a.positional[i]));
+        o.scan.exclude = a.all("exclude");
+    }
     o.profile = std::move(*prof);
     o.check_content = a.has("check-content");
     o.keep_deleted = a.has("keep-deleted");
+    o.purge_deleted = a.has("purge-deleted");
     o.dry_run = a.has("dry-run");
     if (auto u = a.value("on-unreadable")) {
         if (*u == "skip")
@@ -1152,7 +1160,6 @@ int cmd_update(const Args& a) {
     o.scan.capture_xattrs = !a.has("no-security");
     o.scan.capture_alt_streams = !a.has("no-alt-streams");
     o.scan.capture_atime = a.has("atime");
-    o.scan.exclude = a.all("exclude");
     if (auto m = a.value("memory-limit")) {
         std::uint64_t mib = 0;
         if (!parse_number(*m, mib) || mib == 0 || mib > (1ull << 24))
@@ -1205,16 +1212,16 @@ int cmd_update(const Args& a) {
         leftovers_text(rep.leftovers);
         for (const auto& i : rep.issues)
             err(std::format("warning: {}: {}{}\n", i.path, i.message, i.skipped ? " (skipped)" : ""));
+        std::string counts = remove ? std::format("  deleted: {}", rep.deleted)
+                                    : std::format("  new: {}, changed: {}, moved: {}, deleted: {}, "
+                                                  "unchanged: {}",
+                                                  rep.added, rep.changed, rep.moved, rep.deleted, rep.unchanged);
+        if (rep.kept_deleted)
+            counts += std::format(", kept deleted: {}", rep.kept_deleted);
+        if (rep.untouched_files)
+            counts += std::format(", untouched: {}", rep.untouched_files);
         if (rep.dry_run) {
-            out(std::format("dry run for {} (profile: {})\n"
-                            "  new: {}, changed: {}, moved: {}, deleted: {}, unchanged: {}",
-                            path_text(rep.archive), profile, rep.added, rep.changed, rep.moved, rep.deleted,
-                            rep.unchanged));
-            if (rep.kept_deleted)
-                out(std::format(", kept deleted: {}", rep.kept_deleted));
-            if (rep.untouched_files)
-                out(std::format(", untouched: {}", rep.untouched_files));
-            out("\n");
+            out(std::format("dry run for {} (profile: {})\n{}\n", path_text(rep.archive), profile, counts));
             for (const auto& c : rep.changes) {
                 if (c.action == engine::UpdateAction::moved)
                     out(std::format("  moved     {} -> {}\n", c.from_path, c.path));
@@ -1232,15 +1239,8 @@ int cmd_update(const Args& a) {
             std::string methods;
             for (const auto& m : rep.methods)
                 methods += (methods.empty() ? "" : ", ") + m;
-            out(std::format("updated {} (profile: {})\n"
-                            "  new: {}, changed: {}, moved: {}, deleted: {}, unchanged: {}",
-                            path_text(rep.archive), profile, rep.added, rep.changed, rep.moved, rep.deleted,
-                            rep.unchanged));
-            if (rep.kept_deleted)
-                out(std::format(", kept deleted: {}", rep.kept_deleted));
-            if (rep.untouched_files)
-                out(std::format(", untouched: {}", rep.untouched_files));
-            out(std::format("\n  {} files, {} directories, {} links, {} hard links\n"
+            out(std::format("updated {} (profile: {})\n{}\n", path_text(rep.archive), profile, counts));
+            out(std::format("  {} files, {} directories, {} links, {} hard links\n"
                             "  {} bytes -> {} bytes ({:.2f}%) in {:.2f} s\n"
                             "  {} blocks ({} copied, {} encoded, {} stored raw): {}\n"
                             "  post-write verification: {}\n",
@@ -2171,11 +2171,23 @@ Commands:
       --exclude <glob>         skip matching names (repeatable)
       --check-content          compare BLAKE3 digests instead of file size and time
       --keep-deleted           keep archive entries whose paths are gone from disk
+      --purge-deleted          leave no bytes of deleted files and old versions in the archive;
+                               without it a block that also holds kept files may keep some
       --dry-run                show what would change without writing a new archive
       --encrypt                encrypt an unencrypted archive (encrypted archives stay encrypted)
       --recovery <n>%          override the recovery record percentage (0 to remove, or 1 to 50)
       --on-unreadable skip|abort   unreadable inputs keep their old version and warn (default) or abort
       --no-security --no-alt-streams --atime   metadata capture switches
+      --memory-limit <MiB> --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
+      --explain                print each new block's decision record
+  delete <archive> <entry>...  write a new archive without these entries (names and patterns as
+                               for extract), each with everything below it; none of their bytes
+                               stay in it, and every other entry stays as it is. The space that
+                               the old archive took on the disk is not overwritten
+      --exclude <glob> --literal   as for extract
+      --dry-run                list what would go without writing a new archive
+      --profile --codec --level --set --threads   as for update, for the blocks packed anew
+      --recovery <n>%          override the recovery record percentage (0 to remove, or 1 to 50)
       --memory-limit <MiB> --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
       --explain                print each new block's decision record
   extract <archive> [entry...] restore everything, or the entries with these paths, each with
@@ -2277,8 +2289,8 @@ Commands:
 
 Common options:
   --json                   machine-readable output
-  --no-names               with --json (create, update, analyze, extract, verify, bench): file and folder
-                           names replaced by "<name N>"
+  --no-names               with --json (create, update, delete, analyze, extract, verify, bench): file and
+                           folder names replaced by "<name N>"
   --config-dir <dir>       configuration directory (default: per-user location)
   --overwrite              allow replacing existing files
   --progress               progress lines on stderr even when it is not a terminal
@@ -2288,7 +2300,7 @@ Common options:
                            standard input (UTF-8) instead of asking on the console; a
                            password is never an argument
 
-extract, list, verify, and inspect ask for the password when the archive is encrypted.
+update, delete, extract, list, verify, and inspect ask for the password when the archive is encrypted.
 
 Exit codes: 0 success, 1 warnings, 2 usage, 3 input/archive error (also a wrong password),
             4 verification failure, 5 resource limit/cancelled, 6 internal error.
@@ -2362,10 +2374,17 @@ bool command_options(const std::string& cmd, std::set<std::string>& flags, std::
     } else if (cmd == "update") {
         cancellable = true;
         flags.insert({"json", "no-names", "progress", "quiet", "encrypt", "password-stdin", "check-content",
-                      "keep-deleted", "dry-run", "no-security", "no-alt-streams", "atime", "explain"});
+                      "keep-deleted", "purge-deleted", "dry-run", "no-security", "no-alt-streams", "atime",
+                      "explain"});
         values.insert({"config-dir", "profile", "codec", "level", "set", "threads", "exclude",
                        "on-unreadable", "recovery", "memory-limit", "index-limit", "chunk-ref-limit",
                        "kdf-memory-limit"});
+    } else if (cmd == "delete") {
+        cancellable = true;
+        flags.insert(
+            {"json", "no-names", "progress", "quiet", "password-stdin", "dry-run", "literal", "explain"});
+        values.insert({"config-dir", "profile", "codec", "level", "set", "threads", "exclude", "recovery",
+                       "memory-limit", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
     } else if (cmd == "extract") {
         cancellable = true;
         flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "password-stdin", "no-timestamps",
@@ -2445,7 +2464,8 @@ int fuzz_parse_args(const std::vector<std::string>& args) {
         archive::ReadLimits lim;
         if (!parse_read_limits(*a, lim, error))
             return exit_usage;
-        if (cmd == "create" || cmd == "update" || cmd == "analyze" || cmd == "rules" || cmd == "bench") {
+        if (cmd == "create" || cmd == "update" || cmd == "delete" || cmd == "analyze" || cmd == "rules" ||
+            cmd == "bench") {
             const auto base_opt = config::find_builtin("Balanced");
             if (!base_opt)
                 return exit_internal;
@@ -2542,7 +2562,9 @@ int run(const std::vector<std::string>& args) {
         if (cmd == "create")
             return cmd_create(*a);
         if (cmd == "update")
-            return cmd_update(*a);
+            return cmd_update(*a, false);
+        if (cmd == "delete")
+            return cmd_update(*a, true);
         if (cmd == "analyze")
             return cmd_analyze(*a);
         if (cmd == "rules")
