@@ -34,7 +34,7 @@ jobs:
           set -uo pipefail
           chmod +x program/packer
           for c in ${{ matrix.corpora }}; do
-            python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only $c > /dev/null
+            rm -rf /tmp/corpora; python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only $c > /dev/null
             echo "=== $c"
             program/packer create /tmp/$c.pkra /tmp/corpora/$c/data --profile maximum --json > /tmp/$c.json
             python3 scripts/exp-samples.py /tmp/$c.json
