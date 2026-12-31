@@ -1,6 +1,7 @@
 """kept.py <program> <profile> <folder>: how often the guard keeps a file closed, with its two estimates, and what the blocks became"""
 import json, pathlib, re, subprocess, sys, collections
 d = pathlib.Path(sys.argv[3]); names = sorted(p.name for p in d.iterdir())
+pathlib.Path("/tmp/why.pkra").unlink(missing_ok=True)
 p = subprocess.run([str(pathlib.Path(sys.argv[1]).resolve()), "create", "/tmp/why.pkra", *names, "--profile", sys.argv[2], "--deterministic", "--no-security", "--no-verify", "--threads", "4", "--json", "--explain"], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 j = json.loads(p.stdout); no = {}; yes = set()
 for t in j["transforms"]:
