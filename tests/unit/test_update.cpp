@@ -992,7 +992,7 @@ TEST(Update, ABlockThatIsPackedAnewKeepsItsMethod) {
         write_bytes(src / ("part_" + std::to_string(i) + ".txt"), compressible_bytes(62'000, g));
     const auto all = update_archive(uo, pr);
     ASSERT_TRUE(all) << all.error().message;
-    EXPECT_TRUE(all->rebuilt_fresh);
+    EXPECT_EQ(all->blocks_copied, 0u);
     EXPECT_TRUE(by_the_old_method(*all));
     verify_and_extract_matches(arc, src, t / "out2");
     const auto rd = archive::ArchiveReader::open(arc);
