@@ -337,7 +337,7 @@ TEST(OldVersions, TheirPiecesAreFoundInTheBlocks) {
     const DedupSettings dedup = dedup_settings(builtin());
     const auto pieces = pieces_of_file(in / "a.txt", dedup, 1000, [] { return Status{}; });
     ASSERT_TRUE(pieces) << pieces.error().message;
-    const auto v = read_old_version(*r, file->stream, dedup, &*pieces, 1u << 20, 1000, {});
+    const auto v = read_old_version(*r, file->stream, dedup, &*pieces, 1u << 20, 1000, 1u << 20, {});
     ASSERT_TRUE(v) << v.error().message;
     EXPECT_TRUE(v->referred);
     std::uint64_t at = 0, lost = 0;
@@ -361,10 +361,18 @@ TEST(OldVersions, TheirPiecesAreFoundInTheBlocks) {
     EXPECT_GE(lost, 1u);
     EXPECT_LE(lost, 6u);
 
-    const auto large = read_old_version(*r, file->stream, dedup, &*pieces, 800000, 1000, {});
+    std::uint64_t content = 0;
+    const auto little = read_old_version(*r, file->stream, dedup, &*pieces, 1u << 20, 1000, 50000, {});
+    ASSERT_TRUE(little);
+    for (const auto& p : little->pieces)
+        content += p.content.size();
+    EXPECT_GT(content, 0u);
+    EXPECT_LE(content, 50000u);
+
+    const auto large = read_old_version(*r, file->stream, dedup, &*pieces, 800000, 1000, 1u << 20, {});
     ASSERT_FALSE(large);
     EXPECT_EQ(large.error().code, ErrorCode::limit_exceeded);
-    const auto many = read_old_version(*r, file->stream, dedup, &*pieces, 1u << 20, 3, {});
+    const auto many = read_old_version(*r, file->stream, dedup, &*pieces, 1u << 20, 3, 1u << 20, {});
     ASSERT_FALSE(many);
     EXPECT_EQ(many.error().code, ErrorCode::limit_exceeded);
     EXPECT_FALSE(pieces_of_file(in / "a.txt", dedup, 3, [] { return Status{}; }));

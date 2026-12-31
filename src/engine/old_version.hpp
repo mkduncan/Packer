@@ -48,11 +48,12 @@ Result<DigestSet> pieces_of_file(const std::filesystem::path& path, const DedupS
                                  std::size_t max_pieces, const std::function<Status()>& step);
 
 // Reads the version that `stream` holds. With `now`, a piece is kept when it is in there, otherwise all are;
-// the content is taken along of what is not kept, or of a version that is small. limit_exceeded when it is
-// larger than `max_bytes` or has more than `max_pieces`.
+// the content is taken along of what is not kept, or of a version that is small, up to `max_content`.
+// limit_exceeded when it is larger than `max_bytes` or has more than `max_pieces`.
 Result<OldVersion> read_old_version(archive::ArchiveReader& reader, std::uint64_t stream,
                                     const DedupSettings& dedup, const DigestSet* now, std::uint64_t max_bytes,
-                                    std::size_t max_pieces, const std::stop_token& stop);
+                                    std::size_t max_pieces, std::uint64_t max_content,
+                                    const std::stop_token& stop);
 
 // The whole chunks of a stored stream, with their content: what a block read that is not kept.
 Result<OldVersion> read_old_dictionary(archive::ArchiveReader& reader, std::uint64_t stream,

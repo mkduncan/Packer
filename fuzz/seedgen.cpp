@@ -1350,10 +1350,8 @@ int main(int argc, char** argv) {
         const std::string c_txt = fuzz::update_text(true);
         put(in / "c.txt", Bytes(c_txt.begin(), c_txt.end()));
         auto write_seed = [&](const std::string& name, std::uint8_t mode, const Bytes& raw) {
-            Bytes b;
-            b.reserve(1 + raw.size());
-            b.push_back(mode);
-            b.insert(b.end(), raw.begin(), raw.end());
+            Bytes b(1 + raw.size(), mode);
+            std::copy(raw.begin(), raw.end(), b.begin() + 1);
             put(out / "update" / name, b);
         };
         engine::CreateOptions o;

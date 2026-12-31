@@ -81,6 +81,9 @@ constexpr std::uint64_t kMaxDeadBps = 300;
 constexpr std::uint64_t kMaxReadOnlyPercent = 10;
 // How much of a changed file may count as a dictionary for what is new in it, before that is known.
 constexpr std::uint64_t kMaxSpentPerFile = 256u << 10;
+// How much content of old versions is held for dictionaries. When more changes, the new blocks are too large
+// for one.
+constexpr std::uint64_t kMaxOldContent = 32u << 20;
 // How many blocks a block may read one after the other that others read in turn.
 constexpr std::uint32_t kMaxReadDepth = 2;
 
@@ -1415,6 +1418,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     const bool refer = bb.dedup.chunked() && bb.dedup.scope != DedupScope::file && !o.purge_deleted;
     std::vector<std::optional<OldVersion>> last_versions(plan.size());
     std::size_t max_pieces = static_cast<std::size_t>(bb.dedup_budget / 128);
+    std::uint64_t max_content = kMaxOldContent;
     const auto file_size = [&](const PlannedEntry& pe) {
         return pe.scan_idx ? scan.entries[*pe.scan_idx].entry.size : pe.old_size;
     };
@@ -1422,6 +1426,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     const auto read_last_version = [&](std::size_t p, bool changed) {
         const PlannedEntry& pe = plan[p];
         const std::uint64_t size = file_size(pe);
+        if (pe.old_size < kMinReferred && pe.old_size > max_content)
+            return;
         std::optional<DigestSet> now;
         const bool plain =
             old_idx.streams[static_cast<std::size_t>(pe.old_stream)].kind == StreamKind::stored;
@@ -1438,9 +1444,11 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             now = std::move(*pieces);
         }
         auto v = read_old_version(*reader, pe.old_stream, bb.dedup, now ? &*now : nullptr,
-                                  size + size / 2 + (1u << 20), max_pieces, stop);
+                                  size + size / 2 + (1u << 20), max_pieces, max_content, stop);
         if (!v)
             return;
+        for (const auto& piece : v->pieces)
+            max_content -= piece.content.size();
         // The parts of a file that is taken apart are compared when it is; much of them stays when it has the
         // size it had.
         const std::uint64_t was = pe.old_origin ? pe.old_origin->size : pe.old_size;
@@ -1465,7 +1473,12 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         streams.reserve(changed.size());
         for (const auto& [chunk, p] : changed)
             streams.push_back(plan[p].old_stream);
-        reader->decode_ahead(reader->read_order(streams), threads, VerifyOptions{}.decode_ahead_bytes, stop);
+        std::uint64_t ahead = VerifyOptions{}.decode_ahead_bytes;
+        if (bb.capped_budget)
+            ahead = std::min(ahead, bb.inflight_budget);
+        else if (o.profile.resources.max_memory_mib)
+            ahead = std::min(ahead, std::uint64_t{o.profile.resources.max_memory_mib} << 20);
+        reader->decode_ahead(reader->read_order(streams), threads, ahead, stop);
         for (const auto& [chunk, p] : changed) {
             pr.pause_point(stop);
             if (stop.stop_requested())
@@ -1646,7 +1659,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     const std::vector<std::uint64_t> first_live = block_live_bytes;
     auto [plan_bytes, new_bytes] = plan_byte_totals();
     for (std::size_t p = 0; p < plan.size(); ++p) {
-        if (!last_versions[p])
+        if (!last_versions[p] || !last_versions[p]->referred)
             continue;
         std::uint64_t kept = 0;
         for (const auto& piece : last_versions[p]->pieces)

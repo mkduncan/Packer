@@ -287,7 +287,7 @@ TEST(Delete, ADictionaryWithItsSamplesGoes) {
     }
     make(in, archive, p);
     ASSERT_GT(places(archive, kMarker).read, 0u) << "no dictionary holds the marker";
-    const auto r = remove_entries(archive, named({"log10.txt", "log11.txt"}), p);
+    const auto r = remove_entries(archive, named({"in/log10.txt", "in/log11.txt"}), p);
     ASSERT_TRUE(r) << r.error().message;
     EXPECT_EQ(r->deleted, 2u);
     EXPECT_EQ(places(archive, kMarker).all(), 0u);
@@ -314,7 +314,7 @@ TEST(Delete, AFilePackedAsADifferenceIsPackedWithoutItsBase) {
         const Places before = places(archive, kMarker);
         ASSERT_GT(base_goes ? before.read : before.blocks, 0u);
         const std::string gone = base_goes ? "v1.txt" : "v2.txt";
-        const auto r = remove_entries(archive, named({gone}), p);
+        const auto r = remove_entries(archive, named({"in/" + gone}), p);
         ASSERT_TRUE(r) << r.error().message;
         EXPECT_EQ(places(archive, kMarker).all(), 0u);
         expect_rest(archive, in, {gone});
@@ -366,6 +366,7 @@ TEST(Delete, AnEncryptedArchiveStaysSoAndKeepsItsRecoveryRecord) {
     TempDir t;
     const stdfs::path in = t / "in", archive = t / "a.pkra";
     put(in / "a.txt", text(60000, 1));
+    put(in / "d.bin", fault_support::noise(1500000, 4)); // the per cent of a smaller archive is not exact
     put(in / "private" / "b.txt", marked(text(30000, 2)));
     put(in / "private" / "c.txt", text(20000, 3));
     make(in, archive, builtin(), [](CreateOptions& o) {

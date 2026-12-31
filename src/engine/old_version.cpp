@@ -96,7 +96,7 @@ Result<DigestSet> pieces_of_file(const std::filesystem::path& path, const DedupS
 
 Result<OldVersion> read_old_version(ArchiveReader& reader, std::uint64_t stream, const DedupSettings& dedup,
                                     const DigestSet* now, std::uint64_t max_bytes, std::size_t max_pieces,
-                                    const std::stop_token& stop) {
+                                    std::uint64_t max_content, const std::stop_token& stop) {
     const Index& x = reader.index();
     OldVersion v;
     const auto streams = stored_streams(x, stream);
@@ -108,6 +108,7 @@ Result<OldVersion> read_old_version(ArchiveReader& reader, std::uint64_t stream,
     }
     v.referred = v.size >= kMinReferred;
     const bool small = v.size <= kMaxVersionInDictionary;
+    const std::uint64_t most = std::min(max_content, kMaxVersionInDictionary);
     std::uint64_t taken = 0;
     for (const auto s : streams) {
         const StreamDesc& d = x.streams[static_cast<std::size_t>(s)];
@@ -131,7 +132,7 @@ Result<OldVersion> read_old_version(ArchiveReader& reader, std::uint64_t stream,
                 p.offset = place.offset;
                 p.length = n;
                 p.kept = kept && whole;
-                if ((small || !p.kept) && taken + n <= kMaxVersionInDictionary) {
+                if ((small || !p.kept) && taken + n <= most) {
                     p.content.assign(part.begin(), part.end());
                     taken += n;
                 }
@@ -144,7 +145,7 @@ Result<OldVersion> read_old_version(ArchiveReader& reader, std::uint64_t stream,
             piece.clear();
             return {};
         };
-        PACKER_TRY_STATUS(reader.read_stream(
+        const Status read = reader.read_stream(
             s,
             [&](ByteSpan data) -> Status {
                 while (!data.empty()) {
@@ -157,7 +158,8 @@ Result<OldVersion> read_old_version(ArchiveReader& reader, std::uint64_t stream,
                 }
                 return {};
             },
-            stop));
+            stop);
+        PACKER_TRY_STATUS(read);
         if (!piece.empty())
             PACKER_TRY_STATUS(close());
     }
