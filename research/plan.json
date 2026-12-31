@@ -2,9 +2,9 @@
  "tools_run": "52911968552",
  "jobs": [
   {
-   "name": "slices",
+   "name": "cm-kinds",
    "corpora": "",
-   "run": "g++-14 -std=c++20 -O3 -mavx2 research/cm.cpp -o /tmp/cm || exit 1; mkdir -p /tmp/art; for a in out-small out-large; do gh run download 52911968552 -n $a -D /tmp/art/$a; done; bash research/slices.sh"
+   "run": "g++-14 -std=c++20 -O3 -mavx2 research/cm.cpp -o /tmp/cm || exit 1; bash research/fetch.sh mail sqlite sqlite2 2>&1 | grep -v Cloning; K=/tmp/kinds; ls -l $K/sqlite $K/sqlite2; B=\"mail=$K/mail/*\"; for f in $K/sqlite/* $K/sqlite2/*; do [ $(stat -c %s $f) -gt 400000 ] && B=\"$B $(basename $f | tr . _)=$f\"; done; python3 research/blocks.py $B -- 'bsc:-e2' '7zz:LZMA2:d=128m:fb=273' '7zz:PPMd:o=8:mem=64m' 'kanzi:8' 'kanzi:9' 'zpaq:5' 'cm:1,2,3,4,5,6,8,w,ww,c,u,a,p,l,ord,lr40,mm8' 'cm:1,2,3,4,5,6,w,ww,www,i,s24,s13,n,st,ord,mm8,lr60'"
   }
  ]
 }
