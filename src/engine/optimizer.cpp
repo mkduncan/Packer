@@ -1354,7 +1354,8 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         if (n == 0)
             return check;
         const std::uint64_t at_once = std::min<std::uint64_t>(n, std::max(1u, threads));
-        return check + time_of_slice(best, whole, n) * static_cast<double>((n + at_once - 1) / at_once);
+        const std::uint64_t rounds = (n + at_once - 1) / at_once;
+        return check + time_of_slice(best, whole, n) * static_cast<double>(rounds);
     };
     // The same with packing the best trials whole, before it is known which these are.
     auto time_after_samples = [&]() -> double {
@@ -2196,12 +2197,10 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                 if (stop.stop_requested())
                     return make_error(ErrorCode::cancelled, "cancelled");
                 const std::size_t batch = std::min(plan.at_once, n_slices - s_pos);
+                const std::size_t rounds_left = (n_slices - s_pos - batch + plan.at_once - 1) / plan.at_once;
                 const auto round_began = Clock::now();
                 if (meter)
-                    meter->run(hint.task, round_time,
-                               round_time *
-                                   static_cast<double>((n_slices - s_pos - batch + plan.at_once - 1) /
-                                                       plan.at_once));
+                    meter->run(hint.task, round_time, round_time * static_cast<double>(rounds_left));
                 auto run_slice = [&](std::size_t si) {
                     return optimize_slice(raw, slice_hint, slice_cfg, stop, cap, si, plan.memory);
                 };
