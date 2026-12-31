@@ -49,4 +49,7 @@ Status Builder::seal(Lane& L) {
 s = pathlib.Path("src/engine/create.cpp"); s.write_text("#include <cstdio>\n#include <cstring>\n" + s.read_text(encoding="utf-8"), encoding="utf-8")
 # Zstandard's own matcher does not look far enough back in a block of this size
 edit("src/engine/optimizer.cpp", [("        const BlockMethod& m = *e->block;\n        clamp_small_block_params(e->info.key, params, raw.size());\n", "        const BlockMethod& m = *e->block;\n        clamp_small_block_params(e->info.key, params, raw.size());\n        if (e->info.key == \"zstd\" && raw.size() > (std::size_t{48} << 20) && params.size() > 2)\n            params[2] = 1;\n")])
+import sys
+if "repeats-only" in sys.argv: # one file that fills the block is no reason to grow
+    edit("src/engine/create.cpp", [("    if (all_chunks_[static_cast<std::size_t>(*L.open)].length >= n / 4 * 3) {", "    if (false) {")])
 print("patched")
