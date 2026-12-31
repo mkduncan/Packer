@@ -273,6 +273,7 @@ Builder::Builder(ArchiveWriter& w, const OptimizerConfig& cfg, std::size_t block
       stop_(std::move(stop)), base_chunk_id_(w_.index().chunks.size()), all_chunks_(w_.index().chunks),
       owner_(base_chunk_id_, nullptr), next_block_(w_.index().blocks.size()),
       expected_real_block_(w_.index().blocks.size()) {
+    pr_.meter().reset(threads_);
     // Blocks that are there already keep their numbers, for the chunks that are made of them.
     logical_to_real_.reserve(static_cast<std::size_t>(next_block_));
     for (std::uint64_t b = 0; b < next_block_; ++b)
@@ -952,12 +953,18 @@ void Builder::launch(std::uint64_t id, std::shared_ptr<const Bytes> raw, BlockHi
     p.reserved_bytes = reserved;
     p.delta = delta;
     p.formats = hint.formats;
+    hint.meter = &pr_.meter();
+    hint.task = hint.meter->add(raw_bytes);
+    // What is still to be read, and what lies in the open blocks.
+    const std::uint64_t total = pr_.total_bytes.load();
+    hint.meter->set_waiting(total - std::min(total, pr_.done_bytes.load()) + open_bytes_);
     // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
     p.result = spawn_task([raw = std::move(raw), hint = std::move(hint), &cfg = cfg_, stop = stop_, &pr = pr_,
                            block_threads, task_budget]() mutable {
         const auto t0 = std::chrono::steady_clock::now();
         auto r = optimize_block(*raw, hint, cfg, stop, block_threads, task_budget);
         raw.reset();
+        hint.meter->finish(hint.task);
         pr.add_stage_time("optimize and encode", seconds_since(t0));
         return r;
     });

@@ -56,6 +56,7 @@ bool slow_to_decode(const BlockDesc& d) {
 }
 
 using DependencyFetch = std::function<Result<Bytes>(std::uint64_t stream)>;
+using DecodeWatch = ArchiveReader::DecodeWatch;
 
 // Checks a block's header against the index, its decode memory (with
 // `dependency_bytes`) against the limit, and its payload checksum, then
@@ -65,7 +66,7 @@ Result<std::shared_ptr<const Bytes>> decode_one(const fs::InputFile& f, std::uin
                                                 const ArchiveKeys* keys, std::uint64_t id, const BlockDesc& d,
                                                 std::uint64_t dependency_bytes,
                                                 std::uint64_t max_block_memory, const DependencyFetch& fetch,
-                                                std::stop_token stop) {
+                                                const DecodeWatch& watch, std::stop_token stop) {
     PACKER_TRY_STATUS(check_header(f, seed, keys != nullptr, id, d));
     PACKER_TRY_ASSIGN(std::uint64_t need, block_decode_memory(d));
     need = checked_add(need, dependency_bytes).value_or(UINT64_MAX); // held while the block decodes
@@ -94,7 +95,12 @@ Result<std::shared_ptr<const Bytes>> decode_one(const fs::InputFile& f, std::uin
     ctx.dependencies = deps;
     ctx.stop = std::move(stop);
     auto out = std::make_shared<Bytes>(static_cast<std::size_t>(d.raw_size));
-    if (auto s = decode_block(payload, d, *out, ctx); !s) {
+    if (watch)
+        watch(id, false);
+    const Status decoded = decode_block(payload, d, *out, ctx);
+    if (watch)
+        watch(id, true);
+    if (const Status& s = decoded; !s) {
         Error e = s.error();
         e.message = "block " + std::to_string(id) + ": " + e.message;
         return std::unexpected(std::move(e));
@@ -119,9 +125,9 @@ public:
 
     BlockPrefetcher(fs::InputFile file, std::uint64_t seed, std::shared_ptr<const ArchiveKeys> keys,
                     std::uint64_t max_block_memory, std::vector<Planned> plan, unsigned threads,
-                    std::uint64_t budget, const std::stop_token& stop)
+                    std::uint64_t budget, DecodeWatch watch, const std::stop_token& stop)
         : file_(std::move(file)), seed_(seed), keys_(std::move(keys)), max_block_memory_(max_block_memory),
-          budget_(budget) {
+          budget_(budget), watch_(std::move(watch)) {
         slots_.reserve(plan.size());
         for (auto& p : plan) {
             at_.emplace(p.id, slots_.size());
@@ -246,7 +252,7 @@ public:
         bool threw = false;
         try {
             auto r = decode_one(file_, seed_, keys_.get(), s.plan.id, s.plan.desc, 0, max_block_memory_, {},
-                                stop_.get_token());
+                                watch_, stop_.get_token());
             if (r)
                 decoded_data = std::move(*r);
             else
@@ -327,7 +333,7 @@ private:
             bool threw = false;
             try {
                 auto r = decode_one(file_, seed_, keys_.get(), s.plan.id, s.plan.desc, 0, max_block_memory_,
-                                    {}, stop_.get_token());
+                                    {}, watch_, stop_.get_token());
                 if (r)
                     decoded_data = std::move(*r);
                 else
@@ -363,6 +369,7 @@ private:
     std::shared_ptr<const ArchiveKeys> keys_;
     std::uint64_t max_block_memory_;
     std::uint64_t budget_;
+    DecodeWatch watch_;
     std::vector<Slot> slots_;
     std::unordered_map<std::uint64_t, std::size_t> at_; // block id -> slot
     std::mutex m_;
@@ -394,10 +401,10 @@ public:
                       std::unordered_map<std::uint64_t, ChunkDesc> chunks,
                       std::unordered_map<std::uint64_t, BlockDesc> blocks, std::vector<std::uint64_t> order,
                       const std::unordered_map<std::uint64_t, std::size_t>& reads, BlockPrefetcher* ahead,
-                      unsigned threads, const std::stop_token& stop)
+                      DecodeWatch watch, unsigned threads, const std::stop_token& stop)
         : file_(std::move(file)), seed_(seed), keys_(std::move(keys)), max_block_memory_(max_block_memory),
           max_whole_stream_(max_whole_stream), streams_(std::move(streams)), chunks_(std::move(chunks)),
-          blocks_(std::move(blocks)), order_(std::move(order)), ahead_(ahead) {
+          blocks_(std::move(blocks)), order_(std::move(order)), ahead_(ahead), watch_(std::move(watch)) {
         for (const auto sid : order_)
             slots_.emplace(sid, Slot{}).first->second.reads = reads.at(sid);
         for (const auto& [bid, _] : blocks_)
@@ -530,7 +537,7 @@ private:
             err.reset();
             try {
                 auto r = decode_one(file_, seed_, keys_.get(), bid, desc_it->second, 0, max_block_memory_, {},
-                                    stop_.get_token());
+                                    watch_, stop_.get_token());
                 if (r)
                     data = std::move(*r);
                 else
@@ -814,6 +821,7 @@ private:
     std::unordered_map<std::uint64_t, BlockDesc> blocks_;
     std::vector<std::uint64_t> order_;
     BlockPrefetcher* ahead_ = nullptr;
+    DecodeWatch watch_;
     std::mutex m_;
     std::condition_variable cv_;
     std::unordered_map<std::uint64_t, Slot> slots_;
@@ -1040,7 +1048,7 @@ Result<std::shared_ptr<const Bytes>> ArchiveReader::load_block(std::uint64_t id,
                                .value_or(UINT64_MAX);
     return decode_one(
         file_, seed_, keys_.get(), id, d, dependency_bytes, limits_.max_block_memory,
-        [&](std::uint64_t dep) { return stream_bytes(dep, stop); }, stop);
+        [&](std::uint64_t dep) { return stream_bytes(dep, stop); }, watch_, stop);
 }
 
 void ArchiveReader::cache_drop(std::uint64_t id) {
@@ -1184,7 +1192,8 @@ std::vector<std::pair<std::uint64_t, std::uint64_t>> stream_positions(const Inde
     return pos;
 }
 
-std::vector<std::uint64_t> ArchiveReader::read_order(std::span<const std::uint64_t> streams) const {
+std::vector<std::uint64_t> ArchiveReader::blocks_read(std::span<const std::uint64_t> streams,
+                                                      bool dependent) const {
     std::vector<std::uint64_t> out;
     std::vector<bool> block_seen(index_.blocks.size()), stream_seen(index_.streams.size());
     // Validation bounds derived-stream nesting and dependency chains, so the
@@ -1206,11 +1215,10 @@ std::vector<std::uint64_t> ArchiveReader::read_order(std::span<const std::uint64
                     continue;
                 block_seen[static_cast<std::size_t>(b)] = true;
                 const BlockDesc& d = index_.blocks[static_cast<std::size_t>(b)];
-                if (d.dependencies.empty())
+                for (auto dep : d.dependencies)
+                    self(self, dep);
+                if (dependent || d.dependencies.empty())
                     out.push_back(b);
-                else
-                    for (auto dep : d.dependencies)
-                        self(self, dep);
             }
     };
     for (const auto id : streams)
@@ -1248,7 +1256,7 @@ void ArchiveReader::decode_ahead(const std::vector<std::uint64_t>& blocks, unsig
     if (!file)
         return; // decoded on demand, as without a plan
     ahead_ = std::make_unique<BlockPrefetcher>(std::move(*file), seed_, keys_, limits_.max_block_memory,
-                                               std::move(plan), threads, budget, stop);
+                                               std::move(plan), threads, budget, watch_, stop);
 }
 
 void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, unsigned threads,
@@ -1385,7 +1393,7 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
     derived_ahead_ = std::make_unique<DerivedPrefetcher>(
         std::move(*file), seed_, keys_, limits_.max_block_memory, limits_.max_whole_stream,
         std::move(need_streams), std::move(need_chunks), std::move(need_blocks), std::move(order), reads,
-        ahead_.get(), threads, stop);
+        ahead_.get(), watch_, threads, stop);
 }
 
 void ArchiveReader::plan_streams(std::span<const std::uint64_t> streams) {

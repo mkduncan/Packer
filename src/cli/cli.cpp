@@ -730,6 +730,13 @@ int cmd_inspect(const Args& a) {
 
 // ------------------------------------------------------------ archive jobs
 
+// "1:05", or "2:01:05" from an hour on.
+std::string clock_text(double seconds) {
+    const auto s = static_cast<std::uint64_t>(std::max(0.0, seconds));
+    return s < 3600 ? std::format("{}:{:02}", s / 60, s % 60)
+                    : std::format("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+}
+
 // Progress on stderr: a refreshing line on a terminal, plain lines once per
 // second with --progress when stderr is not a terminal, nothing otherwise.
 class ProgressPrinter {
@@ -761,15 +768,41 @@ private:
             const double done = static_cast<double>(p_.done_bytes.load());
             const double pct = total > 0 ? 100.0 * done / total : 0.0;
             std::string item = p_.item();
+            if (tty_) {
+                err("\r\x1b[K" + line_for_terminal(pct, done, total, std::move(item)));
+                continue;
+            }
             if (item.size() > 48)
                 item = "..." + item.substr(item.size() - 45);
-            const std::string line =
-                std::format("{:<11} {:5.1f}%  {:.1f}/{:.1f} MiB  {}", engine::job_phase_name(p_.phase.load()),
-                            pct, done / 1048576.0, total / 1048576.0, item);
-            err(tty_ ? "\r\x1b[K" + line : line + "\n");
+            err(std::format("{:<11} {:5.1f}%  {:.1f}/{:.1f} MiB  {}\n",
+                            engine::job_phase_name(p_.phase.load()), pct, done / 1048576.0,
+                            total / 1048576.0, item));
         }
     }
+    // The per cent of the time where the time left is known, else of the bytes; and the time gone, which moves
+    // in every part of a job.
+    std::string line_for_terminal(double pct, double done, double total, std::string item) {
+        const double gone = p_.elapsed_seconds();
+        const std::optional<double> left = p_.remaining_seconds();
+        if (left)
+            pct = gone + *left > 0 ? 100.0 * gone / (gone + *left) : 0.0;
+        most_ = std::max(most_, std::min(pct, 100.0));
+        std::string line = std::format("{:<11} {:3.0f}%  {:.1f}/{:.1f} MiB  {}{}  ",
+                                       engine::job_phase_name(p_.phase.load()), most_, done / 1048576.0,
+                                       total / 1048576.0, clock_text(gone),
+                                       left ? ", about " + clock_text(*left + 0.5) + " left" : "");
+        // One line of a terminal of 80 columns: the end of a longer name, from the start of a character on.
+        constexpr std::size_t kColumns = 79;
+        if (const std::size_t room = kColumns - std::min(kColumns, line.size()); item.size() > room) {
+            std::size_t from = item.size() - (room > 3 ? room - 3 : 0);
+            while (from < item.size() && (static_cast<unsigned char>(item[from]) & 0xC0) == 0x80)
+                ++from;
+            item = room > 3 ? "..." + item.substr(from) : std::string();
+        }
+        return line + item;
+    }
     const engine::Progress& p_;
+    double most_ = 0;
     bool tty_ = false;
     StopThread thread_;
 };

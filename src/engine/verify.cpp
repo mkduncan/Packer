@@ -3,6 +3,7 @@
 #include "archive/recovery.hpp"
 #include "core/unicode.hpp"
 #include "engine/content_map.hpp"
+#include "engine/decode_times.hpp"
 #include "registry/registry.hpp"
 
 #include <algorithm>
@@ -168,6 +169,7 @@ Result<VerifyReport> verify_archive(const std::filesystem::path& path, const Ver
             streams.push_back(a.stream);
     }
     r.plan_streams(streams);
+    watch_decoding(r, r.blocks_read(streams), threads, pr.meter());
     if (threads > 1)
         r.decode_ahead(r.read_order(streams), threads, o.decode_ahead_bytes, stop);
     auto check_stream = [&](std::uint64_t entry, std::uint64_t stream, std::uint64_t size,

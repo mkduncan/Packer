@@ -126,7 +126,14 @@ running Packer process is still writing is kept and reported as a warning
 | `--no-verify` | skip the post-write verification pass (blocks are always verified before they are written) |
 | `--explain` | print each block's decision record: content, entropy, every candidate with its stage, sample and stored sizes, and the reason for the choice, after one line per stream transform attempt (`transform <method> on <item>[ part <path>] (depth <n>): <note>`) and any `skipped candidates:` entries skipped on out-of-memory (always included in `--json` under `decisions`, `transforms`, and `skipped_candidates`) |
 | `--overwrite` | replace an existing archive (otherwise refused before any work, exit 3) |
-| `--progress`, `--quiet` | line-mode progress once per second / no progress |
+| `--progress`, `--quiet` | progress as a line per second also when the output is not a terminal / no progress |
+
+**On a terminal** every command that reads or writes an archive shows one line that
+moves: the step, the per cent, the megabytes read, the time gone, and about how long
+the rest should take. The per cent are those of the time once that is known, and of
+the bytes before. `create` and `update` estimate the time from the methods they try,
+corrected by how long the first blocks took on this computer, and count the check of
+the written archive. The estimate changes nothing in the archive (since 0.9.0, D-0109).
 
 The summary includes `deduplication (<strategy>): N repeated chunks (B bytes),
 M shared streams (B bytes)` when deduplication is on (`deduplication` in

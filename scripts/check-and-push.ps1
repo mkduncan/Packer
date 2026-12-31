@@ -46,6 +46,7 @@ try {
     )
     if (Test-Path (Join-Path $root "scripts/check-update.py")) {
         $pyChecks += ,@("scripts/check-update.py", "--self-test")
+        $pyChecks += ,@("scripts/check-progress.py", "--self-test")
     }
     foreach ($c in $pyChecks) {
         Write-Host "==> python $($c -join ' ')"

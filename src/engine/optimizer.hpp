@@ -28,6 +28,10 @@
 #include <string>
 #include <vector>
 
+namespace packer {
+class WorkMeter;
+}
+
 namespace packer::engine {
 
 struct Progress;
@@ -108,6 +112,9 @@ struct BlockHint {
         std::shared_ptr<const OldBlock> block;
     };
     std::vector<Origin> origins;
+    // For the display alone: where this block says how long it will take, as which task.
+    WorkMeter* meter = nullptr;
+    std::size_t task = 0;
 
     // Streams with equal keys share a solid lane.
     std::string key() const { return max_block ? lane + " (bulk)" : lane; }

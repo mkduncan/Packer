@@ -58,6 +58,7 @@ packer_add_test_executable(packer_unit_tests fast
   unit/test_selection.cpp
   unit/test_delete.cpp
   unit/test_old_versions.cpp
+  unit/test_work_meter.cpp
   unit/test_analyze.cpp
   unit/test_bench.cpp
   unit/test_selftest.cpp

@@ -5,6 +5,7 @@
 #include "core/hash.hpp"
 #include "core/system_info.hpp"
 #include "core/unicode.hpp"
+#include "engine/decode_times.hpp"
 #include "engine/selection.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
@@ -1279,6 +1280,7 @@ Status Job::run() {
             }
         }
         r_.plan_streams(streams);
+        watch_decoding(r_, r_.blocks_read(streams), threads, pr_.meter());
         if (o_.last_job && r_.plans_large_buffers())
             sysinfo::return_large_buffers();
         if (threads > 1) {

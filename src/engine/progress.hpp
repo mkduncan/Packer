@@ -2,6 +2,8 @@
 // (the interface never blocks on engine work; it polls this).
 #pragma once
 
+#include "core/work_meter.hpp"
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -9,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -112,6 +115,11 @@ struct Progress {
     std::chrono::nanoseconds paused_duration() const;
     // Seconds since the job started, without the time it spent paused.
     double elapsed_seconds() const;
+    // Where blocks say how long they will take; those of an inner step (post-write verification) say it to the
+    // job.
+    WorkMeter& meter() { return pause_from ? pause_from->meter_ : meter_; }
+    // Seconds until the job is done: by its blocks, or by the bytes done so far. Nothing while neither says it.
+    std::optional<double> remaining_seconds() const;
     // Whether the engine is waiting at a safe point.
     bool paused() const { return paused_since_.load() != 0; }
     // Waits while a pause is requested and the job is not cancelled. Called
@@ -123,6 +131,7 @@ private:
     mutable std::condition_variable cv_;
     std::string item_;
     LiveStats stats_;
+    WorkMeter meter_;
     std::atomic<std::int64_t> started_ticks_{std::chrono::steady_clock::now().time_since_epoch().count()};
     std::atomic<std::int64_t> paused_ns_{0}; // finished pauses
     std::atomic<std::int64_t> paused_since_{
