@@ -2,9 +2,9 @@
  "tools_run": "52911968552",
  "jobs": [
   {
-   "name": "cm-sweep2",
+   "name": "cm-perf",
    "corpora": "",
-   "run": "g++-14 -std=c++20 -O3 -mavx2 research/cm.cpp -o /tmp/cm || exit 1; mkdir -p /tmp/art; for a in out-small out-large; do gh run download 52911968552 -n $a -D /tmp/art/$a; done; python3 research/blocks.py 'public-text=/tmp/art/out-small/blocks-public-text/0001*' 'sources-text=/tmp/art/out-small/blocks-sources/0013*@12' 'logs=/tmp/art/out-small/blocks-logs/0000*@8' 'tables=/tmp/art/out-small/blocks-tables/0001*@12' 'mixed-exe=/tmp/art/out-small/blocks-mixed/0010*@8' 'enwik8=/tmp/art/out-large/blocks-enwik8/0000*@10' 'office-font=/tmp/art/out-small/blocks-docs-office/0239*' -- 'cm:1,2,3,4,5,6,w,ww,i,s24,ord,mm8,lr60,skip32' 'cme:1,2,3,4,5,6,w,ww,i,s24,ord,mm8,lr40' 'cme:1,2,3,4,5,6,w,ww,i,s24,ord,mm8,lr60' 'cme:1,2,3,4,5,6,w,ww,i,s24,ord,mm8,lr90' 'cme:1,2,3,4,5,6,w,ww,i,s24,ord,mm8,lr60,skip16' 'cme:1,2,3,4,5,6,w,ww,i,s24,ord,mm8,lr60,skip32' 'cme:1,2,3,4,5,6,w,ww,i,s24,ord,mm8,lr60,skip64' 'cme:1,2,3,4,6,w,ord,mm8,lr60,skip32' 'cme:1,2,3,4,5,6,8,w,ww,c,u,a,p,l,ord,mm8,lr60,skip32' 'cme:1,2,3,4,5,6,w,ww,www,i,s24,s13,n,st,ord,mm8,lr60,skip32' 'cme:1,2,3,4,6,s13,s24,s3,n,i,ord,mm8,lr60,skip32' 'cme:1,2,3,4,6,s13,s24,s3,n,i,5,8,w,l,ord,mm8,lr60,skip32'; bash research/lzmt.sh"
+   "run": "g++-14 -std=c++20 -O3 -g -mavx2 -fno-inline-functions-called-once research/cm.cpp -o /tmp/cm || exit 1; mkdir -p /tmp/art; for a in out-small out-large; do gh run download 52911968552 -n $a -D /tmp/art/$a; done; sudo apt-get install -y -qq linux-tools-common linux-tools-$(uname -r) >/dev/null 2>&1; head -c 12582912 /tmp/art/out-small/blocks-sources/0013* > /tmp/s12; for c in '1' '1,2,3,4,6,w' '1,2,3,4,5,6,w,ww,i,s24' '1,2,3,4,5,6,w,ww,i,s24,ord'; do /tmp/cm e /tmp/s12 $c; done; /tmp/cm e /tmp/s12 1,2,3,4,5,6,w,ww,i,s24,ord 22; stage/baselines/kanzi -c -f -i /tmp/s12 -o /tmp/s12.k -l 9 -b 64m -j 1; sudo perf record -o /tmp/p.data /tmp/cm e /tmp/s12 1,2,3,4,5,6,w,ww,i,s24,ord 2>&1 | tail -1; sudo perf report -i /tmp/p.data --stdio 2>/dev/null | grep -v '^#' | head -25; sudo perf annotate -i /tmp/p.data --stdio -S 2>/dev/null | grep -E '^ +[0-9]+\\.[0-9]+' | sort -rn | head -60; bash research/lzmt.sh"
   }
  ]
 }
