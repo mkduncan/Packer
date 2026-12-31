@@ -1,7 +1,7 @@
-// Entries taken out of an archive (`packer delete`, `packer update --purge-deleted`). The promise is that none of
-// their bytes stay, so each test looks for a marker in every place that can hold content: the decoded blocks, the
-// streams that blocks read as dictionaries and bases, the parts and results of transformations, the index, and the
-// file as it is. Each marker is first shown to be in the place in question.
+// Entries taken out of an archive (`packer delete`, `packer update --purge-deleted`). The promise is that
+// none of their bytes stay, so each test looks for a marker in every place that can hold content: the decoded
+// blocks, the streams that blocks read as dictionaries and bases, the parts and results of transformations,
+// the index, and the file as it is. Each marker is first shown to be in the place in question.
 #include "archive/codec.hpp"
 #include "archive/crypto.hpp"
 #include "archive/reader.hpp"
@@ -513,14 +513,13 @@ TEST(Delete, AFullVolumeAtAnyWriteLeavesTheOldArchive) {
         std::size_t at = 0;
         bool hit = false;
         auto r = [&] {
-            const FaultGuard guard(
-                [&](fs::testing::IoOp op, const stdfs::path&, std::uint64_t, std::size_t) {
-                    if ((op == fs::testing::IoOp::write || op == fs::testing::IoOp::create) && at++ == n) {
-                        hit = true;
-                        return fault_support::kDiskFull;
-                    }
-                    return 0;
-                });
+            const FaultGuard guard([&](fs::testing::IoOp op, const stdfs::path&, std::uint64_t, std::size_t) {
+                if ((op == fs::testing::IoOp::write || op == fs::testing::IoOp::create) && at++ == n) {
+                    hit = true;
+                    return fault_support::kDiskFull;
+                }
+                return 0;
+            });
             return remove_entries(archive, named({"in/b.txt"}), builtin());
         }();
         if (!hit) {

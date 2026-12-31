@@ -1212,10 +1212,11 @@ int cmd_update(const Args& a, bool remove) {
         leftovers_text(rep.leftovers);
         for (const auto& i : rep.issues)
             err(std::format("warning: {}: {}{}\n", i.path, i.message, i.skipped ? " (skipped)" : ""));
-        std::string counts = remove ? std::format("  deleted: {}", rep.deleted)
-                                    : std::format("  new: {}, changed: {}, moved: {}, deleted: {}, "
-                                                  "unchanged: {}",
-                                                  rep.added, rep.changed, rep.moved, rep.deleted, rep.unchanged);
+        std::string counts = remove
+                                 ? std::format("  deleted: {}", rep.deleted)
+                                 : std::format("  new: {}, changed: {}, moved: {}, deleted: {}, "
+                                               "unchanged: {}",
+                                               rep.added, rep.changed, rep.moved, rep.deleted, rep.unchanged);
         if (rep.kept_deleted)
             counts += std::format(", kept deleted: {}", rep.kept_deleted);
         if (rep.untouched_files)
