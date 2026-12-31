@@ -264,11 +264,21 @@ static bool code_all(Coder& c, Parsed& r, int param, u32 size) { // everything b
     for (auto& b : r.blocks) { if (!b.type) { at += b.raw; continue; } u32 fl[288] = {}, fd[30] = {}; counts(r, b, t, at, fl, fd); if (b.type == 2) code_header(c, m, b, fl, fd); for (u32 i = 0; i < b.toks; ++i) at += r.toks[t + i].len; t += b.toks; }
     return true;
 }
-static int choose(const Parsed& r, bool show = false) {
-    int best = 0; std::size_t bs = ~std::size_t{0}; u32 lim = 0; std::size_t q = 0; std::vector<std::pair<u32, u32>> stored; u32 total = 0;
-    for (const auto& b : r.blocks) { if (b.type) total += b.toks; else if (total < 20000) { stored.push_back({total, b.raw}); q += b.raw; } }
-    while (lim < r.toks.size() && lim < 20000) q += r.toks[lim++].len;
-    for (int i = 0; i < kNumParams; ++i) { Coder c; auto m = std::make_unique<Models>(); auto t = r.toks; run_tokens(c, *m, r.data.data(), static_cast<u32>(std::min<std::size_t>(r.data.size(), q + 600)), kParams[i], t, lim, stored); if (show) std::printf(" %d:%zu", i, c.out.size()); if (c.out.size() < bs) { bs = c.out.size(); best = i; } }
+static int choose(const Parsed& r, bool show = false) { // a short look at every model, a longer one at those that did nearly as well as the best
+    const bool cut = show; std::vector<int> left(static_cast<std::size_t>(kNumParams)); for (int i = 0; i < kNumParams; ++i) left[static_cast<std::size_t>(i)] = i;
+    auto& toks = const_cast<std::vector<Tok>&>(r.toks); // read only while encoding
+    int best = 0;
+    for (const u32 most : {u32{1500}, u32{20000}}) {
+        u32 lim = 0, total = 0; std::size_t q = 0; std::vector<std::pair<u32, u32>> stored;
+        for (const auto& b : r.blocks) { if (b.type) total += b.toks; else if (total < most) { stored.push_back({total, b.raw}); q += b.raw; } }
+        while (lim < r.toks.size() && lim < most) q += r.toks[lim++].len;
+        std::vector<std::pair<std::size_t, int>> got;
+        for (const int i : left) { Coder c; auto m = std::make_unique<Models>(); run_tokens(c, *m, r.data.data(), static_cast<u32>(std::min<std::size_t>(r.data.size(), q + 600)), kParams[i], toks, lim, stored); if (show) std::printf(" %d:%zu", i, c.out.size()); got.push_back({c.out.size(), i}); }
+        std::sort(got.begin(), got.end()); best = got[0].second;
+        if (r.toks.size() <= most) break;
+        left.clear(); for (const auto& [n, i] : got) if (left.size() < 4 && n <= got[0].first + got[0].first / 5 + 8) left.push_back(i);
+        if (left.size() == 1 && !cut) break;
+    }
     return best;
 }
 static Bytes fix_of(Parsed& r, int& param) { param = choose(r); Coder c; if (!code_all(c, r, param, static_cast<u32>(r.data.size()))) return {}; c.finish(); Bytes o{static_cast<u8>(param)}; o.insert(o.end(), c.out.begin(), c.out.end()); return o; }
@@ -280,10 +290,7 @@ int main(int argc, char** argv) {
     for (int i = 2; i < argc; ++i) {
         const Bytes in = read(argv[i]); auto r = parse(in.data(), in.size());
         if (!r) { std::printf("%-28s not parsed (%zu)\n", argv[i], in.size()); ++bad; continue; }
-        if (argv[1][0] == 'd') { std::printf("%s body %zu data %zu ", argv[i], r->body, r->data.size()); for (const auto& b : r->blocks) std::printf("[%d %s%u hl%d hd%d hc%d]", b.type, b.type ? "t" : "r", b.type ? b.toks : b.raw, b.hlit, b.hdist, b.hclen); std::printf("
-  "); choose(*r, true); std::printf("
-   "); std::size_t at = 0; for (std::size_t k = 0; k < r->toks.size() && k < 60; ++k) { const Tok t = r->toks[k]; if (t.dist) std::printf("<%u,%u>", t.len, t.dist); else std::printf("%c", r->data[at] < 32 || r->data[at] > 126 ? '.' : r->data[at]); at += t.len; } std::printf("
-"); continue; }
+        if (argv[1][0] == 'd') { std::printf("%s body %zu data %zu ", argv[i], r->body, r->data.size()); for (const auto& b : r->blocks) std::printf("[%d %s%u hl%d hd%d hc%d]", b.type, b.type ? "t" : "r", b.type ? b.toks : b.raw, b.hlit, b.hdist, b.hclen); std::printf("\n  "); choose(*r, true); std::printf("\n   "); std::size_t at = 0; for (std::size_t k = 0; k < r->toks.size() && k < 60; ++k) { const Tok t = r->toks[k]; if (t.dist) std::printf("<%u,%u>", t.len, t.dist); else std::printf("%c", r->data[at] < 32 || r->data[at] > 126 ? '.' : r->data[at]); at += t.len; } std::printf("\n"); continue; }
         const auto t0 = C::now(); int p = 0; const Bytes fix = fix_of(*r, p); const auto t1 = C::now(); const Bytes back = fix.empty() ? Bytes{} : rebuild(r->data, fix); const auto t2 = C::now();
         const bool ok = back.size() == r->body && std::equal(back.begin(), back.end(), in.begin());
         es += std::chrono::duration<double>(t1 - t0).count(); xs += std::chrono::duration<double>(t2 - t1).count();
