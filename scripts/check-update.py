@@ -741,6 +741,7 @@ def replacing_commands(packer: pathlib.Path, d: pathlib.Path) -> list[Replacing]
     shutil.copytree(old, rest)
     for name in ("text/t3.txt", "text/t4.txt"):
         (rest / name).unlink()
+    shutil.copystat(old / "text", rest / "text")
     damaged = d / "damaged.pkra"
     run_cmd([str(packer), "create", str(damaged), str(new), "--recovery", "3%", *options])
     raw = bytearray(damaged.read_bytes())
