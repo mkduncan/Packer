@@ -1349,6 +1349,17 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         }
         return {sum / static_cast<double>(std::max(1u, cfg.concurrency)), sum};
     };
+    // The trial that should win once `whole` are packed whole. In a whole block a codec with a large window
+    // gains 4% to 7% on the slow decoders against the samples (`sources`, `docs-office`).
+    auto foreseen_winner = [&](std::span<const std::size_t> whole) -> const Trial& {
+        auto size = [&](std::size_t i) {
+            const Trial& t = trials[i];
+            return t.estimated_payload *
+                   (t.full || is_slow_decode_codec(t.method->info.key, t.params) ? 1.0 : 0.95);
+        };
+        return trials[*std::min_element(whole.begin(), whole.end(),
+                                        [&](std::size_t a, std::size_t b) { return size(a) < size(b); })];
+    };
     // Whether the block should be cut once the search is over, and how many slices that makes.
     auto expected_slices = [&](const Trial& t) -> std::uint64_t {
         const std::uint64_t cap = cfg.slow_decode_block_cap;
@@ -1404,7 +1415,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                          [&](std::size_t a, std::size_t b) { return rank(trials[a]) < rank(trials[b]); });
         best.resize(std::min<std::size_t>(best.size(), std::max(1u, cfg.max_full)));
         return time_of_whole(best, std::min<std::size_t>(best.size(), threads)) +
-               time_from_check(trials[best.front()], best);
+               time_from_check(foreseen_winner(best), best);
     };
     // Admits a candidate configuration, optionally behind a block filter,
     // through the hard limits (stage 3).
@@ -2035,7 +2046,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         if (teller)
             teller->run(hint.task, time_of_whole(std::span(need_full).subspan(pos, batch), batch),
                         time_of_whole(std::span(need_full).subspan(pos + batch), full_par) +
-                            time_from_check(trials[contenders.front()], contenders));
+                            time_from_check(foreseen_winner(contenders), contenders));
         // Packs the block and measures the time for the display.
         auto pack_whole = [&raw, &hint, meter](const std::vector<StageSpec>& specs, const BlockContext& bc,
                                                const std::string& kind, double expected) {
