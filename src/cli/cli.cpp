@@ -23,6 +23,7 @@
 #include "engine/repair.hpp"
 #include "engine/report_json.hpp"
 #include "engine/salvage.hpp"
+#include "engine/selection.hpp"
 #include "engine/selftest.hpp"
 #include "engine/update.hpp"
 #include "engine/verify.hpp"
@@ -30,6 +31,7 @@
 #include "registry/registry.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <condition_variable>
@@ -37,6 +39,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -1470,10 +1473,12 @@ bool pick(const Args& a, const std::string& opt,
 
 int cmd_extract(const Args& a) {
     if (a.positional.empty())
-        return usage_error("extract <archive> [entry...] [--output <dir>]");
+        return usage_error("extract <archive> [entry or pattern...] [--output <dir>]");
     engine::ExtractOptions o;
     o.archive = to_path(a.positional[0]);
     o.select.assign(a.positional.begin() + 1, a.positional.end());
+    o.exclude = a.all("exclude");
+    o.literal = a.has("literal");
     std::error_code ec;
     const auto out_opt = a.value("output");
     o.destination = out_opt ? to_path(*out_opt) : stdfs::current_path(ec);
@@ -1577,8 +1582,8 @@ std::string time_text(const std::optional<std::int64_t>& ns) {
 }
 
 int cmd_list(const Args& a) {
-    if (a.positional.size() != 1)
-        return usage_error("list needs exactly one archive");
+    if (a.positional.empty())
+        return usage_error("list <archive> [entry or pattern...]");
     archive::ReadLimits limits;
     std::string error;
     if (!parse_read_limits(a, limits, error))
@@ -1587,15 +1592,32 @@ int cmd_list(const Args& a) {
     if (!r)
         return fail(r.error());
     const auto& x = r->index();
+    const auto chosen = engine::choose_entries(
+        x, {{a.positional.begin() + 1, a.positional.end()}, a.all("exclude"), a.has("literal")});
+    if (!chosen)
+        return fail(chosen.error());
+    const engine::ContentMap map(x);
     static constexpr std::string_view type_names[] = {"file", "dir", "symlink", "hardlink", "special"};
+    std::array<std::uint64_t, std::size(type_names)> count{};
+    std::uint64_t bytes = 0, packed = 0;
     json arr = json::array();
-    std::string text;
+    std::string text = std::format("{:<8} {:>14} {:>14} {:<12} {:<19} {}\n", "type", "size", "packed share",
+                                   "method", "modified", "name");
     for (std::size_t i = 0; i < x.entries.size(); ++i) {
+        if (!(*chosen)[i])
+            continue;
         const auto& e = x.entries[i];
         const std::string path = engine::entry_display_path(x, i);
         const auto type = type_names[static_cast<std::size_t>(e.type)];
+        ++count[static_cast<std::size_t>(e.type)];
+        bytes += e.size;
+        packed += map.attributed(i);
         if (a.has("json")) {
-            json j = {{"path", path}, {"type", type}, {"size", e.size}};
+            json j = {{"path", path},
+                      {"type", type},
+                      {"size", e.size},
+                      {"packed_bytes", map.attributed(i)},
+                      {"method", map.codecs(i)}};
             if (e.meta.mtime_ns)
                 j["mtime_ns"] = *e.meta.mtime_ns;
             if (e.type == archive::EntryType::file)
@@ -1627,11 +1649,25 @@ int cmd_list(const Args& a) {
                 extra = " => " + engine::entry_display_path(x, e.hardlink_target);
             if (const auto& o = e.meta.content_origin)
                 extra += std::format("  (re-encoded from {} bytes)", o->size);
-            text += std::format("{:<8} {:>14} {:<19} {}{}{}\n", type, e.size, time_text(e.meta.mtime_ns),
-                                path, e.type == archive::EntryType::directory ? "/" : "", extra);
+            text += std::format("{:<8} {:>14} {:>14} {:<12} {:<19} {}{}{}\n", type, e.size, map.attributed(i),
+                                map.codecs(i), time_text(e.meta.mtime_ns), path,
+                                e.type == archive::EntryType::directory ? "/" : "", extra);
         }
     }
-    out(a.has("json") ? arr.dump(2) + "\n" : text);
+    if (a.has("json")) {
+        out(arr.dump(2) + "\n");
+    } else {
+        text += std::format("total: {} files, {} folders, {} links, {} bytes, packed {} bytes{}\n", count[0],
+                            count[1], count[2] + count[3], bytes, packed,
+                            bytes ? std::format(" ({:.1f}%)", 100.0 * static_cast<double>(packed) /
+                                                                  static_cast<double>(bytes))
+                                  : "");
+        if (const auto rest = map.unattributed(); rest != 0 && a.positional.size() == 1 && !a.has("exclude"))
+            text += std::format("       {} bytes more in blocks that no entry reads by itself (dictionaries, "
+                                "and what updates left behind)\n",
+                                rest);
+        out(text);
+    }
     return r->index_warning().empty() ? exit_success : exit_warnings;
 }
 
@@ -2128,7 +2164,7 @@ Commands:
       --no-verify              skip the post-write archive verification pass
       --explain                print each block's decision record (candidates, costs, reason)
   update <archive> <input>...  write a new archive from the old one, encoding only what changed
-      --profile <p>            profile for new blocks (default: Balanced)
+      --profile <p>            profile for new blocks (default: the archive's own)
       --codec <key> [--level <n>]  use one codec for new blocks ("store" for none)
       --set <key>=<value>      override any profile key for new blocks (repeatable)
       --threads <n>            worker threads (default: profile, then all)
@@ -2142,7 +2178,11 @@ Commands:
       --no-security --no-alt-streams --atime   metadata capture switches
       --memory-limit <MiB> --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
       --explain                print each new block's decision record
-  extract <archive> [entry...] restore everything, or the named entries
+  extract <archive> [entry...] restore everything, or the entries with these paths, each with
+                               everything below it; "*.txt" names files in any folder,
+                               "docs/**" everything below docs (? is any one character)
+      --exclude <glob>         leave out matching names or paths (repeatable)
+      --literal                the names hold no patterns: * and ? are characters of them
       --output <dir>           destination (default: current directory)
       --existing fail|skip|overwrite|resume   existing destination files (default: fail;
                                resume keeps files whose content matches and replaces the rest)
@@ -2165,7 +2205,10 @@ Commands:
                                (default: one per logical processor; 1: none)
       --items                  list every selected item with its outcome (restored, restored
                                with differences, skipped, failed, not reached)
-  list <archive>           list entries
+  list <archive> [entry...]    list all entries or those named (names and patterns as for
+                               extract), with the bytes each takes in the archive: files that
+                               share a block share its bytes
+      --exclude <glob> --literal   as for extract
       --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
   verify <archive>         decode everything to a null sink and check digests
       --structure              check headers, index, and block checksums only
@@ -2327,12 +2370,12 @@ bool command_options(const std::string& cmd, std::set<std::string>& flags, std::
         cancellable = true;
         flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "password-stdin", "no-timestamps",
                       "no-attributes", "no-alt-streams", "restore-security", "restore-special-bits",
-                      "continue-on-error", "dry-run", "sync", "no-space-check", "items"});
-        values.insert({"output", "existing", "names", "collisions", "links", "memory-limit", "index-limit",
-                       "chunk-ref-limit", "kdf-memory-limit", "max-output", "threads"});
+                      "continue-on-error", "dry-run", "sync", "no-space-check", "items", "literal"});
+        values.insert({"output", "exclude", "existing", "names", "collisions", "links", "memory-limit",
+                       "index-limit", "chunk-ref-limit", "kdf-memory-limit", "max-output", "threads"});
     } else if (cmd == "list") {
-        flags.insert({"json", "password-stdin"});
-        values.insert({"index-limit", "chunk-ref-limit", "kdf-memory-limit"});
+        flags.insert({"json", "password-stdin", "literal"});
+        values.insert({"exclude", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
     } else if (cmd == "verify") {
         cancellable = true;
         flags.insert({"json", "no-names", "progress", "quiet", "password-stdin", "structure"});

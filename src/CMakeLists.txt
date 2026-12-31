@@ -57,6 +57,7 @@ add_library(packer_engine STATIC
   engine/report_json.cpp
   engine/repair.cpp
   engine/salvage.cpp
+  engine/selection.cpp
   engine/selftest.cpp
   engine/update.cpp
   engine/verify.cpp

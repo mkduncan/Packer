@@ -209,6 +209,9 @@ ContentMap::ContentMap(const Index& index) : x_(index) {
     codecs_of_.assign(ne, 0);
     codec_names_.push_back("-");
     std::map<std::string, std::uint32_t> names;
+    // Rounded from one running sum, so that the shares add up to the bytes of the blocks.
+    double sum = 0;
+    std::uint64_t rounded = 0;
     for (std::size_t e = 0; e < ne; ++e) {
         double a = 0;
         std::set<std::string> codecs;
@@ -218,7 +221,9 @@ ContentMap::ContentMap(const Index& index) : x_(index) {
             if (b < nb && !x_.blocks[b].stages.empty())
                 codecs.insert(method_key(x_.blocks[b].stages.back().method));
         });
-        attributed_[e] = static_cast<std::uint64_t>(std::llround(a));
+        sum += a;
+        attributed_[e] = static_cast<std::uint64_t>(std::llround(sum)) - rounded;
+        rounded += attributed_[e];
         if (codecs.empty())
             continue;
         std::string joined;
@@ -229,13 +234,10 @@ ContentMap::ContentMap(const Index& index) : x_(index) {
             codec_names_.push_back(joined);
         codecs_of_[e] = it->second;
     }
-    double read = 0, stored = 0;
-    for (std::size_t c = 0; c < nc; ++c)
-        if (refs_[c])
-            read += share_[c];
+    std::uint64_t stored = 0;
     for (const auto& b : x_.blocks)
-        stored += static_cast<double>(b.stored_size);
-    unattributed_ = static_cast<std::uint64_t>(std::llround(std::max(0.0, stored - read)));
+        stored += b.stored_size;
+    unattributed_ = stored > rounded ? stored - rounded : 0;
 }
 
 const std::string& ContentMap::codecs(std::uint64_t entry) const {
@@ -297,7 +299,6 @@ EntryDetails ContentMap::details(std::uint64_t entry) const {
             shared_chunks.insert(c);
         }
     });
-    double total = 0;
     for (const auto& [b, use] : per_block) {
         if (b >= x_.blocks.size())
             continue;
@@ -312,10 +313,9 @@ EntryDetails ContentMap::details(std::uint64_t entry) const {
         u.reads = bd.dependencies;
         for (std::size_t s = 0; s + 1 < bd.stages.size(); ++s)
             transforms.insert(method_key(bd.stages[s].method));
-        total += use.second;
         d.blocks.push_back(std::move(u));
     }
-    d.attributed = static_cast<std::uint64_t>(std::llround(total));
+    d.attributed = attributed(entry);
     d.transforms.assign(transforms.begin(), transforms.end());
 
     // Other entries stored as the same stream, and entries reading its

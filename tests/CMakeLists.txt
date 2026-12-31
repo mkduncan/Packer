@@ -55,6 +55,7 @@ packer_add_test_executable(packer_unit_tests fast
   unit/test_memory_fit.cpp
   unit/test_oom_policy.cpp
   unit/test_optimizer.cpp
+  unit/test_selection.cpp
   unit/test_analyze.cpp
   unit/test_bench.cpp
   unit/test_selftest.cpp

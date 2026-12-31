@@ -820,8 +820,7 @@ TEST(Engine, ContentMapAttributesArchiveBytesAndFindsSharedContent) {
         stored += b.stored_size;
     for (std::uint64_t i = 0; i < x.entries.size(); ++i)
         attributed += map.attributed(i);
-    EXPECT_NEAR(static_cast<double>(attributed), static_cast<double>(stored),
-                static_cast<double>(x.entries.size()));
+    EXPECT_EQ(attributed, stored);
 
     const auto a = map.details(find("in/a.txt"));
     EXPECT_EQ(a.type, archive::EntryType::file);
