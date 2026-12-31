@@ -639,6 +639,10 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     std::vector<bool> removed;
     if (o.remove) {
         PACKER_TRY_ASSIGN(removed, choose_entries(old_idx, *o.remove));
+        // A folder stays as long as something in it does (parents precede children).
+        for (std::size_t i = old_n; i-- > 0;)
+            if (const std::uint64_t parent = old_idx.entries[i].parent; parent != 0 && !removed[i])
+                removed[static_cast<std::size_t>(parent - 1)] = false;
         const auto n = static_cast<std::size_t>(std::count(removed.begin(), removed.end(), true));
         if (n == 0)
             return make_error(ErrorCode::not_found, "nothing in the archive is to be deleted");

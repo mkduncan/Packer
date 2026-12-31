@@ -231,6 +231,28 @@ TEST(Delete, ASolidBlockIsPackedAnewWithoutTheFile) {
     expect_rest(archive, in, {"b.txt"});
 }
 
+TEST(Delete, AFolderStaysWithWhatIsLeftInIt) {
+    TempDir t;
+    const stdfs::path in = t / "in", archive = t / "a.pkra";
+    put(in / "docs" / "old" / "a.txt", marked(text(3000, 1)));
+    put(in / "docs" / "old" / "keep.txt", text(3000, 2));
+    put(in / "docs" / "gone" / "b.txt", marked(text(3000, 3)));
+    put(in / "keep.txt", text(3000, 4)); // the same name at the top
+    make(in, archive, builtin());
+
+    const auto r = remove_entries(archive, {{"in/docs"}, {"keep.txt"}, false}, builtin());
+    ASSERT_TRUE(r) << r.error().message;
+    EXPECT_EQ(r->deleted, 3u); // two files and the folder `gone`
+    EXPECT_EQ(places(archive, kMarker).all(), 0u);
+    EXPECT_EQ(places(archive, "gone").index, 0u);
+    expect_rest(archive, in, {"docs/old/a.txt", "docs/gone/b.txt"});
+
+    const auto all_but_one = remove_entries(archive, {{"*"}, {"old"}, false}, builtin());
+    ASSERT_TRUE(all_but_one) << all_but_one.error().message;
+    EXPECT_EQ(all_but_one->deleted, 1u);
+    expect_rest(archive, in, {"docs/old/a.txt", "docs/gone/b.txt", "keep.txt"});
+}
+
 TEST(Delete, OnlyWhatAKeptFileSharesStays) {
     TempDir t;
     const stdfs::path in = t / "in", archive = t / "a.pkra";

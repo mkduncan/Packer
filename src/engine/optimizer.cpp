@@ -1309,7 +1309,10 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
     // What the display is told of this block (WorkMeter); nothing here reads it back for a decision. The
     // times are those of one thread.
     WorkMeter* const meter = hint.meter;
-    WorkMeter* const teller = hint.is_slice ? nullptr : meter;
+    WorkMeter* const teller = hint.is_slice && !hint.after_slice ? nullptr : meter;
+    auto tell = [&](WorkTime step, WorkTime after) {
+        teller->run(hint.task, step, after + hint.after_slice.value_or(WorkTime()));
+    };
     double sample_share = 1; // of the block
     auto sample_time = [&](const Trial& t) {
         return meter->expect("pack " + kind_of(t), t.r.encode_seconds * sample_share);
@@ -1379,12 +1382,17 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         return {std::max(longest, sum / static_cast<double>(std::max<std::size_t>(1, at_once))), sum};
     };
     // What one of `n` slices takes: each looks at samples as large as those of the block, and packs its part
-    // with as many trials.
+    // with as many trials. A block that is cut holds several formats, so for a quarter of the slices the
+    // slowest codec is expected to be among these.
     auto time_of_slice = [&](const Trial& best, std::span<const std::size_t> whole,
                              std::uint64_t n) -> WorkTime {
-        double sum = check_time(best);
+        double sum = check_time(best), slowest = 0;
         for (const std::size_t i : whole)
             sum += full_time(trials[i]);
+        for (const Trial& t : trials)
+            if (t.sample_took > 0)
+                slowest = std::max(slowest, full_time(t));
+        sum += slowest / 4;
         const double samples = samples_time + time_of_samples().threads;
         return WorkTime(samples / static_cast<double>(std::max(1u, cfg.concurrency)), samples) +
                WorkTime(sum / static_cast<double>(n));
@@ -1394,7 +1402,8 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
     auto time_from_check = [&](const Trial& best, std::span<const std::size_t> whole) -> WorkTime {
         const double check = check_time(best);
         const std::uint64_t n = expected_slices(best);
-        teller->set_later(hint.task, check, check / static_cast<double>(std::max<std::uint64_t>(1, n)));
+        if (!hint.is_slice)
+            teller->set_later(hint.task, check, check / static_cast<double>(std::max<std::uint64_t>(1, n)));
         if (n == 0)
             return check;
         const std::uint64_t at_once = std::min<std::uint64_t>(n, std::max(1u, threads));
@@ -1727,7 +1736,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                         then += {s / static_cast<double>(conc), s};
                     samples_time += i == 0 ? s : 0;
                 }
-                teller->run(hint.task, now, then + time_of_samples() + time_after_samples());
+                tell(now, then + time_of_samples() + time_after_samples());
             }
             if (n == 1) {
                 fn(trials[todo[i]]);
@@ -2044,9 +2053,9 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         std::vector<Result<EncodedBlock>> encoded;
         encoded.reserve(batch);
         if (teller)
-            teller->run(hint.task, time_of_whole(std::span(need_full).subspan(pos, batch), batch),
-                        time_of_whole(std::span(need_full).subspan(pos + batch), full_par) +
-                            time_from_check(foreseen_winner(contenders), contenders));
+            tell(time_of_whole(std::span(need_full).subspan(pos, batch), batch),
+                 time_of_whole(std::span(need_full).subspan(pos + batch), full_par) +
+                     time_from_check(foreseen_winner(contenders), contenders));
         // Packs the block and measures the time for the display.
         auto pack_whole = [&raw, &hint, meter](const std::vector<StageSpec>& specs, const BlockContext& bc,
                                                const std::string& kind, double expected) {
@@ -2158,13 +2167,13 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                           t.r.method, size_text(t.r.stored_cost), size_text(raw_cost)));
         }
         if (teller)
-            teller->run(hint.task, time_from_check(t, contenders), 0);
+            tell(time_from_check(t, contenders), 0);
         const double check_began = sysinfo::thread_cpu_seconds();
         const Status checked = verify_encoded(raw, *t.full, ctx_for(t));
         if (meter && checked) {
             const double took = sysinfo::thread_cpu_seconds() - check_began;
             meter->measured(hint.task, "decode " + kind_of(t), t.r.decode_seconds, took);
-            if (teller)
+            if (teller && !hint.is_slice)
                 teller->set_later(hint.task, took, took);
         }
         if (const Status& v = checked; !v) {
@@ -2252,11 +2261,12 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                 const std::size_t batch = std::min(plan.at_once, n_slices - s_pos);
                 const std::size_t rounds_left = (n_slices - s_pos - batch + plan.at_once - 1) / plan.at_once;
                 const auto round_began = Clock::now();
-                if (teller)
-                    teller->run(hint.task,
-                                {slice_time.clock, slice_time.threads * static_cast<double>(batch)},
-                                {slice_time.clock * static_cast<double>(rounds_left),
-                                 slice_time.threads * static_cast<double>(n_slices - s_pos - batch)});
+                if (teller) {
+                    const WorkTime after(slice_time.clock * static_cast<double>(rounds_left),
+                                         slice_time.threads * static_cast<double>(n_slices - s_pos - batch));
+                    tell({slice_time.clock, slice_time.threads * static_cast<double>(batch)}, after);
+                    slice_hint.after_slice = batch == 1 ? std::optional(after) : std::nullopt;
+                }
                 auto run_slice = [&](std::size_t si) {
                     return optimize_slice(raw, slice_hint, slice_cfg, stop, cap, si, plan.memory);
                 };
@@ -2271,8 +2281,12 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                     for (auto& f : fs)
                         slice_results.push_back(f.get());
                 }
-                if (const double took = seconds_since(round_began); slice_time.clock > 0)
-                    slice_time = {took, slice_time.threads * took / slice_time.clock};
+                // Those to come take the mean of what was expected and of what the rounds so far took.
+                if (const double took = seconds_since(round_began); slice_time.clock > 0) {
+                    const double mean = slice_time.clock + (took - slice_time.clock) /
+                                                               static_cast<double>(s_pos / plan.at_once + 2);
+                    slice_time = {mean, slice_time.threads * mean / slice_time.clock};
+                }
                 for (std::size_t k = 0; k < batch; ++k) {
                     const auto& sr = slice_results[s_pos + k];
                     if (!sr) {

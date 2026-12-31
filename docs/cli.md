@@ -266,7 +266,8 @@ verification failure, `5` resource limit or cancelled, `6` internal error).
 
 `delete <archive> <entry>...` writes a new archive without the named entries and
 everything below them ([names and patterns](#names-and-patterns)), verifies it in
-full, and moves it onto the old one. The input folders are not needed.
+full, and moves it onto the old one. The input folders are not needed. A folder
+stays as long as something in it does, as with `--exclude`.
 
 | Option | Meaning |
 |---|---|
