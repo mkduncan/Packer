@@ -7,7 +7,7 @@
 
 **Packer** is an intelligent, content-aware lossless archiver and repacker written in modern C++23. It ships as two fully static, zero-dependency, completely offline executables — a command-line tool (`packer`) and a desktop application (`packer-gui`) — backed by a shared static engine (`packer_engine`).
 
-Unlike conventional archivers that treat every input as an opaque byte stream, Packer inspects files across **1,979 recognized formats** (126 hand-written detectors, 1,415 content signatures and refinements, 433 text formats by extension, and 5 extension-hint/fallback keys; about 94 select format-specific processing), recursively unpacks supported containers and **17 reversible stream transforms** (DEFLATE across zlib/libdeflate/Zopfli, Zstandard, LZ4, XZ, bzip2, Brotli, Snappy framed, lzip, `.lzma`, JPEG via Brunsli and JPEG XL `jBRD`, PNG, lossless WebP, lossless JPEG XL, BMP/TGA/PGM/PPM, WAV/AIFF/AIFC, ZIP/ZIP64, TAR/PAX, CPIO, ISO 9660, `.deb`, RPM, `.pak`, `.wad`, `.pck`, `ar`/`.lib`, and embedded compressed asset frames), deduplicates identical and similar content across files and containers, and runs a ten-stage adaptive per-block optimizer over **16 codecs** and **16 reversible block filters** to produce compact, independently decodable `.pkra` archives.
+Unlike conventional archivers that treat every input as an opaque byte stream, Packer inspects files across **1,980 recognized formats** (127 hand-written detectors, 1,415 content signatures and refinements, 433 text formats by extension, and 5 extension-hint/fallback keys; about 94 select format-specific processing), recursively unpacks supported containers and **21 reversible stream transforms** (DEFLATE across zlib/libdeflate/Zopfli, Zstandard, LZ4, XZ, bzip2, Brotli, Snappy framed, lzip, `.lzma`, JPEG via Brunsli and JPEG XL `jBRD`, PNG, lossless WebP, lossless JPEG XL, GIF, BMP/TGA/PGM/PPM, WAV/AIFF/AIFC, Base64 inside texts, the columns of CSV and JSON lines, ZIP/ZIP64, TAR/PAX, CPIO, ISO 9660, `.deb`, RPM, `.pak`, `.wad`, `.pck`, `ar`/`.lib`, and embedded compressed asset frames), deduplicates identical and similar content across files and containers, and runs a ten-stage adaptive per-block optimizer over **16 codecs** and **16 reversible block filters** to produce compact, independently decodable `.pkra` archives.
 
 Every transformed representation is inverted and verified against the original bytes before it is committed, and every file is BLAKE3-256 verified on extraction before receiving its final name.
 
@@ -26,27 +26,27 @@ Measured at `0.2.0` (`scripts/bench-baselines.py`, 3 interleaved rounds on Intel
 | **`public-text`** *(UTF-8 prose)* | 2,928,371 B | **706,381 B** (24.12%) · 9.6 s / 1.0 s | `brotli -q 11`: 769,539 B (26.28%) · 10.3 s / 0.06 s | **-8.21%** (-9.09% vs. 7-Zip) |
 | **`sources`** *(C/C++/docs/assets)* | 33,283,838 B | **6,319,738 B** (18.99%) · 181.5 s / 9.1 s | `7-Zip -mx=9`: 6,493,651 B (19.51%) · 14.0 s / 8.5 s | **-2.68%** |
 
-In the `0.2.0` laptop 6-corpus comparison above (which excluded `zpaq` and `precomp+7z`), `packer Maximum` was **-0.48% to -16.16%** smaller than those tested external settings while restoring every file bit-exactly. **On the 12 pinned CI corpora below** (`0.8.0`, run `52722874417`, `docs/reports/bench-ci.json`), `packer Maximum` is smaller than `7-Zip -mx=9` on 11 of 12 corpora (by `17.28%` on `docs-office`, `11,365,599 B` vs `13,739,709 B`; `+1.62%` larger on `binaries`, `14,801,259 B` vs `14,565,149 B`) and is the smallest of every tested tool on 4 of 12 corpora (`base64-text` `-34.73%`, `gif-docs` `-8.99%`, `mixed` `-4.40%`, `wav-cc0` `-10.44%`), while `zpaq -m5` produces smaller archives on `silesia` and the text corpora (`enwik8`, `logs`, `public-text`, `sources`, `tables`) and `precomp+7z` is smaller on `binaries` (`+2.27%`) and `docs-office` (`+19.92%`). The size on `docs-office` comes from repacking the pictures inside PDF and old Office files, and it has a price: `0.4.0` took 0.52 s to extract this archive where `0.3.0`, which does not repack them, took 0.15 s, with 104 MiB of memory instead of 61 MiB ([every corpus against `0.3.0`](docs/reports/release-0.4.0-against-0.3.0.md)). `0.5.0` recovers part of that: 0.49 s and 77 MiB where `0.4.0` takes 0.64 s and 106 MiB on the same machine ([every corpus against `0.4.0`](docs/reports/release-0.5.0-against-0.4.0.md)). The trade-off in the `0.2.0` laptop measurements is compression and extraction speed: `7-Zip -mx=9` creates archives 2.9–12.9× faster on `binaries`, `mixed`, and `sources` and extracts `silesia` 4.3× faster. On `silesia` (`0.2.0` laptop), `packer Maximum` and `7-Zip -mx=9` have comparable creation times within run-to-run variance (119.4 ± 6.2 s vs. 126.5 ± 39.8 s) with lower peak creation memory for Packer (1,840 MiB vs. 2,088 MiB), while on `logs` `packer Maximum` had a lower 3-run mean than `7-Zip -mx=9` (26.2 ± 3.8 s vs. 36.4 ± 3.5 s, ~1.96 SD).
+In the `0.2.0` laptop 6-corpus comparison above (which excluded `zpaq` and `precomp+7z`), `packer Maximum` was **-0.48% to -16.16%** smaller than those tested external settings while restoring every file bit-exactly. **On the 12 pinned CI corpora below** (`0.9.0`, run `52971612278`, `docs/reports/bench-ci.json`), `packer Maximum` is smaller than `7-Zip -mx=9` on 11 of 12 corpora (by `17.28%` on `docs-office`, `11,365,597 B` vs `13,739,709 B`; `+1.62%` larger on `binaries`, `14,801,259 B` vs `14,565,149 B`) and is the smallest of every tested tool on 4 of 12 corpora (`base64-text` `-34.73%`, `gif-docs` `-8.99%`, `mixed` `-4.40%`, `wav-cc0` `-13.16%`), while `zpaq -m5` produces smaller archives on `silesia` and the text corpora (`enwik8`, `logs`, `public-text`, `sources`, `tables`) and `precomp+7z` is smaller on `binaries` (`+2.27%`) and `docs-office` (`+19.92%`). The size on `docs-office` comes from repacking the pictures inside PDF and old Office files, and it has a price: `0.4.0` took 0.52 s to extract this archive where `0.3.0`, which does not repack them, took 0.15 s, with 104 MiB of memory instead of 61 MiB ([every corpus against `0.3.0`](docs/reports/release-0.4.0-against-0.3.0.md)). `0.5.0` recovers part of that: 0.49 s and 77 MiB where `0.4.0` takes 0.64 s and 106 MiB on the same machine ([every corpus against `0.4.0`](docs/reports/release-0.5.0-against-0.4.0.md)). The trade-off in the `0.2.0` laptop measurements is compression and extraction speed: `7-Zip -mx=9` creates archives 2.9–12.9× faster on `binaries`, `mixed`, and `sources` and extracts `silesia` 4.3× faster. On `silesia` (`0.2.0` laptop), `packer Maximum` and `7-Zip -mx=9` have comparable creation times within run-to-run variance (119.4 ± 6.2 s vs. 126.5 ± 39.8 s) with lower peak creation memory for Packer (1,840 MiB vs. 2,088 MiB), while on `logs` `packer Maximum` had a lower 3-run mean than `7-Zip -mx=9` (26.2 ± 3.8 s vs. 36.4 ± 3.5 s, ~1.96 SD).
 
 <!-- BENCH-CI-START -->
 ### Reproducible CI Size & Deflate-Reconstruction Tables
 
-Generated from committed CI benchmark results (`docs/reports/bench-ci.json`, commit `13d7bea`, produced by `.github/workflows/bench.yml` on `ubuntu-24.04`, `--deterministic --no-verify --no-security`; every extracted file verified by SHA-256). No absolute wall-clock times from hosted runners are quoted here.
+Generated from committed CI benchmark results (`docs/reports/bench-ci.json`, commit `fa4e577`, produced by `.github/workflows/bench.yml` on `ubuntu-24.04`, `--deterministic --no-verify --no-security`; every extracted file verified by SHA-256). No absolute wall-clock times from hosted runners are quoted here.
 
 | Corpus | Files | Raw Size | `packer Maximum` | Best External Baseline | Size vs. Best | `deflate-rebuild` Share |
 |---|---:|---:|---:|---:|---:|---:|
-| **`base64-text`** | 19 | 48,095,273 B | **15,881,249 B** (33.02%) | `zpaq` (zpaq -m5): 24,331,415 B (50.59%) | **-34.73%** | n/a |
+| **`base64-text`** | 19 | 48,095,273 B | **15,881,251 B** (33.02%) | `zpaq` (zpaq -m5): 24,331,415 B (50.59%) | **-34.73%** | n/a |
 | **`binaries`** | 4 | 78,922,688 B | **14,801,259 B** (18.75%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 14,473,329 B (18.34%) | **+2.27%** | n/a |
-| **`docs-office`** | 14 | 18,274,218 B | **11,365,599 B** (62.19%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 9,477,921 B (51.86%) | **+19.92%** | 37.7% |
+| **`docs-office`** | 14 | 18,274,218 B | **11,365,597 B** (62.19%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 9,477,921 B (51.86%) | **+19.92%** | 37.7% |
 | **`enwik8`** | 1 | 100,000,000 B | **21,630,360 B** (21.63%) | `zpaq` (zpaq -m5): 19,625,098 B (19.63%) | **+10.22%** | n/a |
 | **`gif-docs`** | 115 | 24,272,407 B | **16,488,687 B** (67.93%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 18,117,596 B (74.64%) | **-8.99%** | n/a |
 | **`logs`** | 4 | 33,554,674 B | **4,599,479 B** (13.71%) | `zpaq` (zpaq -m5): 4,182,760 B (12.47%) | **+9.96%** | n/a |
-| **`mixed`** | 16 | 22,535,126 B | **7,786,114 B** (34.55%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 8,144,839 B (36.14%) | **-4.40%** | 99.4% |
+| **`mixed`** | 16 | 22,535,126 B | **7,786,120 B** (34.55%) | `precomp+7z` (precomp -cn \| 7z -mx=9): 8,144,839 B (36.14%) | **-4.40%** | 99.4% |
 | **`public-text`** | 11 | 2,928,371 B | **706,185 B** (24.12%) | `zpaq` (zpaq -m5): 668,302 B (22.82%) | **+5.67%** | 0.0% |
-| **`silesia`** | 12 | 211,938,580 B | **43,157,947 B** (20.36%) | `zpaq` (zpaq -m5): 40,070,701 B (18.91%) | **+7.70%** | 92.2% |
+| **`silesia`** | 12 | 211,938,580 B | **43,131,423 B** (20.35%) | `zpaq` (zpaq -m5): 40,070,701 B (18.91%) | **+7.64%** | 92.2% |
 | **`sources`** | 2,317 | 33,283,514 B | **6,274,452 B** (18.85%) | `zpaq` (zpaq -m5): 5,533,890 B (16.63%) | **+13.38%** | 69.6% |
-| **`tables`** | 7 | 69,377,345 B | **9,043,729 B** (13.04%) | `zpaq` (zpaq -m5): 7,403,653 B (10.67%) | **+22.15%** | n/a |
-| **`wav-cc0`** | 11 | 32,482,096 B | **16,738,068 B** (51.53%) | `zpaq` (zpaq -m5): 18,688,276 B (57.53%) | **-10.44%** | n/a |
+| **`tables`** | 7 | 69,377,345 B | **8,819,685 B** (12.71%) | `zpaq` (zpaq -m5): 7,403,653 B (10.67%) | **+19.13%** | n/a |
+| **`wav-cc0`** | 11 | 32,482,096 B | **16,228,926 B** (49.96%) | `zpaq` (zpaq -m5): 18,688,276 B (57.53%) | **-13.16%** | n/a |
 
 <details><summary>Full per-tool deterministic size table</summary>
 
@@ -56,8 +56,8 @@ Generated from committed CI benchmark results (`docs/reports/bench-ci.json`, com
 
 | Tool | Setting | Archive bytes | Ratio | Bit-exact | Note |
 |---|---|---:|---:|---|---|
-| packer | Maximum | 15,881,249 | 33.02% | yes |  |
-| packer | Balanced | 18,939,827 | 39.38% | yes |  |
+| packer | Maximum | 15,881,251 | 33.02% | yes |  |
+| packer | Balanced | 18,939,831 | 39.38% | yes |  |
 | zpaq | tar \| zpaq -m5 | 24,331,415 | 50.59% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 24,914,124 | 51.80% | yes |  |
 | brotli | tar \| brotli -q 11 -w 24 | 25,091,428 | 52.17% | yes |  |
@@ -89,7 +89,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 | 7-Zip | 7z PPMd -mx=9 | 24,507,278 | 31.05% | yes |  |
 | packer | Balanced | 26,617,371 | 33.73% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 29,112,010 | 36.89% | yes |  |
-| packer | Fast Extraction | 35,033,657 | 44.39% | yes |  |
+| packer | Fast Extraction | 35,033,659 | 44.39% | yes |  |
 | packer | Quick | 43,929,646 | 55.66% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
@@ -99,8 +99,8 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 | Tool | Setting | Archive bytes | Ratio | Bit-exact | Note |
 |---|---|---:|---:|---|---|
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 9,477,921 | 51.86% | yes | precompressed |
-| packer | Maximum | 11,365,599 | 62.19% | yes |  |
-| packer | Balanced | 12,473,350 | 68.26% | yes |  |
+| packer | Maximum | 11,365,597 | 62.19% | yes |  |
+| packer | Balanced | 12,473,348 | 68.26% | yes |  |
 | zpaq | tar \| zpaq -m5 | 13,575,261 | 74.29% | yes |  |
 | brotli | tar \| brotli -q 11 -w 24 | 13,689,876 | 74.91% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 13,711,123 | 75.03% | yes |  |
@@ -152,8 +152,8 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 | bsc | tar \| bsc -b64p | 22,771,050 | 93.81% | yes |  |
 | 7-Zip | 7z PPMd -mx=9 | 22,796,645 | 93.92% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 23,135,170 | 95.31% | yes |  |
-| packer | Fast Extraction | 23,819,286 | 98.13% | yes |  |
-| packer | Quick | 24,285,753 | 100.05% | yes |  |
+| packer | Fast Extraction | 23,819,284 | 98.13% | yes |  |
+| packer | Quick | 24,285,751 | 100.05% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 
@@ -182,7 +182,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 
 | Tool | Setting | Archive bytes | Ratio | Bit-exact | Note |
 |---|---|---:|---:|---|---|
-| packer | Maximum | 7,786,114 | 34.55% | yes |  |
+| packer | Maximum | 7,786,120 | 34.55% | yes |  |
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 8,144,839 | 36.14% | yes | precompressed |
 | kanzi | tar \| kanzi -l 9 | 8,236,579 | 36.55% | yes |  |
 | zpaq | tar \| zpaq -m5 | 8,422,762 | 37.38% | yes |  |
@@ -194,7 +194,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 | 7-Zip | 7z PPMd -mx=9 | 9,928,920 | 44.06% | yes |  |
 | bsc | tar \| bsc -b64p | 10,551,124 | 46.82% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 10,741,159 | 47.66% | yes |  |
-| packer | Fast Extraction | 12,398,165 | 55.02% | yes |  |
+| packer | Fast Extraction | 12,398,167 | 55.02% | yes |  |
 | packer | Quick | 14,526,293 | 64.46% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 3,304,565 / 3,325,669 bytes (99.37%), 105 / 110 streams.
@@ -226,7 +226,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 21,104 bytes (0.00%), 0 / 5 stre
 |---|---|---:|---:|---|---|
 | zpaq | tar \| zpaq -m5 | 40,070,701 | 18.91% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 41,857,637 | 19.75% | yes |  |
-| packer | Maximum | 43,157,947 | 20.36% | yes |  |
+| packer | Maximum | 43,131,423 | 20.35% | yes |  |
 | precomp+7z | tar \| precomp -cn \| 7z -mx=9 | 46,447,427 | 21.92% | yes | precompressed |
 | 7-Zip | 7z PPMd -mx=9 | 48,056,164 | 22.67% | yes |  |
 | bsc | tar \| bsc -b64p | 48,197,492 | 22.74% | yes |  |
@@ -235,9 +235,9 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 21,104 bytes (0.00%), 0 / 5 stre
 | brotli | tar \| brotli -q 11 -w 24 | 49,768,146 | 23.48% | yes |  |
 | zstd | tar \| zstd --ultra -22 --long=31 | 52,287,294 | 24.67% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 54,594,182 | 25.76% | yes |  |
-| packer | Balanced | 56,994,804 | 26.89% | yes |  |
-| packer | Fast Extraction | 74,336,754 | 35.07% | yes |  |
-| packer | Quick | 100,896,052 | 47.61% | yes |  |
+| packer | Balanced | 57,018,765 | 26.90% | yes |  |
+| packer | Fast Extraction | 74,336,748 | 35.07% | yes |  |
+| packer | Quick | 100,896,050 | 47.61% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 3,303,408 / 3,582,271 bytes (92.22%), 2,389 / 2,412 streams.
 
@@ -257,8 +257,8 @@ Deflate reconstruction (`deflate-rebuild`): 3,303,408 / 3,582,271 bytes (92.22%)
 | bsc | tar \| bsc -b64p | 7,304,864 | 21.95% | yes |  |
 | packer | Balanced | 7,461,195 | 22.42% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 8,115,113 | 24.38% | yes |  |
-| packer | Fast Extraction | 10,485,650 | 31.50% | yes |  |
-| packer | Quick | 14,229,403 | 42.75% | yes |  |
+| packer | Fast Extraction | 10,485,610 | 31.50% | yes |  |
+| packer | Quick | 14,229,391 | 42.75% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 996,809 / 1,432,449 bytes (69.59%), 76 / 85 streams.
 
@@ -268,7 +268,7 @@ Deflate reconstruction (`deflate-rebuild`): 996,809 / 1,432,449 bytes (69.59%), 
 |---|---|---:|---:|---|---|
 | zpaq | tar \| zpaq -m5 | 7,403,653 | 10.67% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 7,415,448 | 10.69% | yes |  |
-| packer | Maximum | 9,043,729 | 13.04% | yes |  |
+| packer | Maximum | 8,819,685 | 12.71% | yes |  |
 | 7-Zip | 7z PPMd -mx=9 | 9,941,626 | 14.33% | yes |  |
 | brotli | tar \| brotli -q 11 -w 24 | 10,274,305 | 14.81% | yes |  |
 | xz | tar \| xz -9 -T4 | 10,297,624 | 14.84% | yes |  |
@@ -277,8 +277,8 @@ Deflate reconstruction (`deflate-rebuild`): 996,809 / 1,432,449 bytes (69.59%), 
 | bsc | tar \| bsc -b64p | 10,409,306 | 15.00% | yes |  |
 | zstd | tar \| zstd --ultra -22 --long=31 | 10,800,129 | 15.57% | yes |  |
 | bzip2 | tar \| bzip2 -9 | 10,977,154 | 15.82% | yes |  |
-| packer | Balanced | 11,848,299 | 17.08% | yes |  |
-| packer | Fast Extraction | 16,756,107 | 24.15% | yes |  |
+| packer | Balanced | 11,877,288 | 17.12% | yes |  |
+| packer | Fast Extraction | 16,756,105 | 24.15% | yes |  |
 | packer | Quick | 24,602,671 | 35.46% | yes |  |
 
 Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
@@ -287,8 +287,8 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 
 | Tool | Setting | Archive bytes | Ratio | Bit-exact | Note |
 |---|---|---:|---:|---|---|
+| packer | Maximum | 16,228,926 | 49.96% | yes |  |
 | packer | Balanced | 16,738,040 | 51.53% | yes |  |
-| packer | Maximum | 16,738,068 | 51.53% | yes |  |
 | zpaq | tar \| zpaq -m5 | 18,688,276 | 57.53% | yes |  |
 | kanzi | tar \| kanzi -l 9 | 21,247,072 | 65.41% | yes |  |
 | brotli | tar \| brotli -q 11 -w 24 | 21,636,550 | 66.61% | yes |  |
@@ -313,7 +313,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 - **bsc:** `This is bsc, Block Sorting Compressor. Version 3.4.1, 18 November 2026.`
 - **bzip2:** `bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.`
 - **kanzi:** `Kanzi 2.6.0 (c) Frederic Langlet`
-- **packer:** `Packer 0.8.0 (GNU 14.2.0 release, C++23, permissive distribution, Linux-x86_64)`
+- **packer:** `Packer 0.9.0 (GNU 14.2.0 release, C++23, permissive distribution, Linux-x86_64)`
 - **precomp:** `Precomp v0.4.7 Unix 64-bit - ALPHA version - USE FOR TESTING ONLY`
 - **tar:** `tar (GNU tar) 1.35`
 - **xz:** `xz (XZ Utils) 5.8.4`
@@ -369,11 +369,12 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
   - `webp-rebuild` (libwebp 1.6.0): lossless WebP (`VP8L`) streams, including extended `VP8X` + `ICCP`/`EXIF`/`XMP ` containers
   - `jxl-rebuild` (libjxl 0.13.0): lossless JPEG XL (`.jxl`) bare codestreams and ISOBMFF containers (8/16-bit, 1–4 channels)
   - `gif-rebuild` (built in, bound to no encoder): GIF images and animations, stored as pixels
-- **9 format-aware reversible transforms** (20 reversible stream transforms total):
+- **10 format-aware reversible transforms** (21 reversible stream transforms total):
   - `jpeg-brunsli` (Brunsli) & `jpeg-jxl` (libjxl 0.13.0 ISO/IEC 18181 `jBRD`): lossless JPEG repacking (~20–22% smaller on typical JPEGs, including standardized ISO/IEC 18181 output usable in preservation profiles)
   - `png-unfilter` (native + CharLS 2.4.5 JPEG-LS): scanline unfiltering and lossless JPEG-LS coding for photographic PNGs
   - `image-filter` v2 (native + CharLS 2.4.5 + libwebp 1.6.0 + libjxl 0.13.0): lossless 2D MED + green subtraction, JPEG-LS, WebP `VP8L`, or 8/16-bit JPEG XL Modular coding for uncompressed BMP, TGA, binary PGM/PPM, and hinted rasters
   - `wav-flac` v2 (libFLAC 1.5.0): lossless PCM WAVE and AIFF/AIFC audio coding
+  - `wav-takx` (TAK-X 2.18.0): the same files about 3% smaller, in Maximum and Extreme; archives with it need `0.9.0` or later
   - `base64-split`: Base64 in e-mails, HTML, notebooks, and JSON, stored decoded and compressed as what it is
   - `column-split`: CSV, TSV, and JSON with a record in each line, stored by columns
   - `bcj2-x86` (LZMA SDK): 4-stream x86 executable call/jump separation
@@ -383,7 +384,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 ### Extensible Codec & Filter Portfolio
 - **16 compiled block codecs**: `store`, `zstd`, `lz4`, `deflate` (libdeflate), `deflate64` (native), `snappy`, `brotli` (including raw dictionaries & Large Window Brotli up to 1 GiB), `lzma2` (liblzma & 7-Zip LZMA SDK), `lzma` (raw LZMA1 with independent `lc`/`lp`/`pb`), `bzip2`, `bsc` (libbsc), `ppmd` (PPMd var.H), `zpaq`, `zopfli`, `lzfse`, and `kanzi`.
 - **16 reversible block filters**: `delta`, `delta-of-delta`, `int-delta`, `xor-delta`, `byte-shuffle`, `bit-shuffle`, `endian-swap`, `rle`, `bcj-x86`, `bcj-arm`, `bcj-armthumb`, `bcj-arm64`, `bcj-riscv`, `bcj-ppc`, `bcj-sparc`, and `bcj-ia64`.
-- **1,979 content-identification format keys**: 126 hand-written detectors, 1,415 content signatures and refinements, 433 text formats by extension, and 5 extension-hint/fallback keys (about 94 select format-specific processing), routing files into five content lanes (`text`, `executable`, `object`, `compressed`, `binary`).
+- **1,980 content-identification format keys**: 127 hand-written detectors, 1,415 content signatures and refinements, 433 text formats by extension, and 5 extension-hint/fallback keys (about 94 select format-specific processing), routing files into five content lanes (`text`, `executable`, `object`, `compressed`, `binary`).
 
 ### Deduplication, Dictionaries, Delta Coding & Adaptive Optimization
 - **Cross-file & intra-container deduplication**: whole-stream sharing plus FastCDC content-defined chunking addressed by BLAKE3-256.
@@ -394,9 +395,13 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 ### Desktop GUI & Automation-Ready CLI
 - **Desktop GUI (`packer-gui`)**: built on SDL3, Dear ImGui, and ImPlot (with automatic software-renderer fallback for VMs/RDP). Includes Dashboard, Create, Archive Explorer, Algorithms, Transformations, Resources, Strategy Planner, Format Policies, Profiles, Jobs Queue & History, Live Monitor charts, Benchmark suite, Messages log viewer, Self-test, Settings, and About/Notices.
 - **CLI (`packer`)**: scriptable subcommands with `--json` reports, `--no-names` redaction, `--explain` per-block decision records, `--background` process priority, stable exit codes (`0`–`6`), and `--existing resume` extraction recovery.
+- **Quick updates (`packer update`)**: every block that is still used is copied as it is, a changed file refers to what it still holds of its old version, and a block that has to be packed anew gets the method that won last time.
+- **Deleting (`packer delete`, `update --purge-deleted`)**: every block that holds a byte of a deleted file is packed anew without it, and the new archive replaces the old one in one step after it was verified. The bytes of the old archive file on the disk are out of reach ([docs/cli.md](docs/cli.md#delete)).
+- **Finding files**: `list`, `extract`, and `delete` take patterns (`"*.txt"`, `"docs/**"`) and `--exclude`; `list` shows the share of the archive that each file takes.
+- **Time left**: on a terminal, `create`, `update`, `extract`, `verify`, and `repair` show how long they will still take.
 
 ### Security, Integrity & Static Linkage
-- **Zero third-party DLLs & zero networking**: all 28 shipped third-party libraries (25 engine + 3 GUI; 29 pinned including test-only GoogleTest) are statically linked from SHA-256-pinned archives (`/MT` on Windows); both executables import only OS libraries and zero networking libraries.
+- **Zero third-party DLLs & zero networking**: all 29 shipped third-party libraries (26 engine + 3 GUI; 30 pinned including test-only GoogleTest) are statically linked from SHA-256-pinned archives (`/MT` on Windows); both executables import only OS libraries and zero networking libraries.
 - **Exploit mitigations**: 64-bit high-entropy ASLR, DEP/NX, Control Flow Guard, CET shadow-stack compatibility, and pre-committed 1 MiB thread stacks on Windows (`scripts/verify-hardening.ps1`); on Linux, `scripts/verify-hardening.sh` verifies PIE (`ET_DYN`), non-executable stack (`NX`), and Full RELRO + `BIND_NOW` on `linux-gui`, `linux-clang`, and the zero-glibc `-static-pie` `linux-musl-static` build in GitHub Actions CI ([docs/VERIFICATION.md](docs/VERIFICATION.md)).
 - **Fail-closed untrusted-archive handling**: pre-allocation bounds checks, archive-bomb output and free-space limits (`--max-output`), path-traversal/symlink/junction extraction guards, redundant archive indexes, optional parity that repairs a damaged archive (`--recovery`, `packer repair`), and optional authenticated encryption (`--encrypt`: Argon2id + XChaCha20-Poly1305 via libsodium).
 
@@ -421,9 +426,9 @@ The macOS program is **not notarized**: Apple has not checked it, and macOS refu
 
 <!-- macos-install -->
 ```bash
-tar -xzf packer-0.8.0-macos-arm64.tar.gz
-xattr -dr com.apple.quarantine packer-0.8.0-macos-arm64
-./packer-0.8.0-macos-arm64/packer version
+tar -xzf packer-0.9.0-macos-arm64.tar.gz
+xattr -dr com.apple.quarantine packer-0.9.0-macos-arm64
+./packer-0.9.0-macos-arm64/packer version
 ```
 
 If the browser has already unpacked the archive, leave out the first line. There is no desktop program for macOS.
@@ -439,6 +444,9 @@ packer create backup.pkra ./my-project
 
 # Update an existing archive, encoding only what changed (preview with --dry-run)
 packer update backup.pkra ./my-project
+
+# Delete files so that the new archive holds none of their bytes (the old file's bytes stay on the disk until overwritten)
+packer delete backup.pkra "*.tmp" my-project/private
 
 # Create a maximum-density deterministic repack with per-block optimizer explanations
 packer create release.pkra ./assets --profile Maximum --deterministic --explain
@@ -462,6 +470,10 @@ packer inspect release.pkra --entry assets/textures/hero.png
 
 # Extract safely (supports --existing fail|skip|overwrite|resume and selective paths)
 packer extract release.pkra --output ./restored
+
+# Find files by pattern, with the space each takes in the archive, and extract just those
+packer list release.pkra "*.png" "docs/**"
+packer extract release.pkra "*.png" --output ./restored
 
 # Benchmark codecs, profiles, or feature ablations with byte-for-byte round-trip verification
 packer bench ./my-project --compare-profile Quick --compare-profile Balanced --ablate all
@@ -490,23 +502,6 @@ created sample-project.pkra
   transforms: container-split applied to 1 of 1 streams
   transforms: deflate-rebuild applied to 1 of 1 streams
   transforms: jpeg-brunsli applied to 3 of 3 streams
-
-$ packer list sample-project.pkra
-dir                   0 2026-12-06 00:39:40 sample-project/
-dir                   0 2026-12-06 00:39:40 sample-project/assets/
-file              12002 2026-12-06 00:39:40 sample-project/assets/bundle.tar.gz
-dir                   0 2026-12-06 00:39:40 sample-project/assets/photos/
-file               3169 2026-12-06 00:39:40 sample-project/assets/photos/baseline-444.jpg
-file               2187 2026-12-06 00:39:40 sample-project/assets/photos/exif-comment.jpg
-file               2361 2026-12-06 00:39:40 sample-project/assets/photos/progressive.jpg
-dir                   0 2026-12-06 00:39:40 sample-project/data/
-file             487782 2026-12-06 00:39:40 sample-project/data/metrics.json
-file            2667114 2026-12-06 00:39:40 sample-project/data/service-backup.log
-file            2667114 2026-12-06 00:39:40 sample-project/data/service.log
-dir                   0 2026-12-06 00:39:40 sample-project/docs/
-file               3290 2026-12-06 00:39:40 sample-project/docs/CONTRIBUTING.md
-file               1065 2026-12-06 00:39:40 sample-project/docs/LICENSE
-file               3298 2026-12-06 00:39:40 sample-project/docs/README.md
 
 $ packer inspect sample-project.pkra --tree
 Archive:         sample-project.pkra
@@ -557,6 +552,21 @@ extracted to restored
   items: 15 restored, 0 restored with differences, 0 skipped, 0 failed
 ```
 
+`packer list` of 0.9.0 shows what each file takes of the archive. The five files are in one block, so each has its share of that block:
+
+```text
+$ packer list docs-sample.pkra
+type               size   packed share method       modified            name
+dir                   0              0 -            2026-12-31 09:11:52 docs-sample/
+file               1065            343 zstd         2026-12-31 09:11:52 docs-sample/LICENSE
+file              51780          16669 zstd         2026-12-31 09:11:52 docs-sample/README.md
+dir                   0              0 -            2026-12-31 09:11:52 docs-sample/format/
+file              15527           4998 zstd         2026-12-31 09:11:52 docs-sample/format/compatibility.md
+file              42276          13610 zstd         2026-12-31 09:11:52 docs-sample/format/format-v1.md
+file              95692          30805 zstd         2026-12-31 09:11:52 docs-sample/format/methods.md
+total: 5 files, 2 folders, 0 links, 206340 bytes, packed 66425 bytes (32.2%)
+```
+
 ### Desktop Application (`packer-gui`)
 
 ```powershell
@@ -592,7 +602,7 @@ All 7 built-in profiles enforce bit-exact restoration (`optimization.fidelity = 
 - **Linux x86-64 (Tier 2, verified in CI on Ubuntu 24.04 with GCC 14 & Clang 19 and Alpine 3.21 musl with GCC 14.2.0)**: GCC 13+ or Clang 19+, CMake 3.28+, Ninja, and X11/Wayland/OpenGL dev headers for `linux-gui`. All Linux presets — `linux-static-core`, `linux-gui` (including `fast.Gui.OffscreenSmoke`), `linux-clang`, `linux-musl-static` (`-static-pie` with `scripts/verify-static.sh` and `scripts/verify-hardening.sh`), `linux-asan-ubsan`, and `linux-tsan` — are verified in GitHub Actions CI ([docs/VERIFICATION.md](docs/VERIFICATION.md)); interactive desktop Wayland/X11 sessions remain manual ([L-001](docs/known-limitations.md#l-001)).
 - **macOS (Tier 3, CLI/engine verified in gating `macos-15` ARM64 CI; GUI out of scope)**: CMake preset (`macos-release`, `-DPACKER_BUILD_GUI=OFF`), Mach-O/APFS portability fixes, 682 tests (`679` passed, `3` skipped: the Windows-only security-descriptor test plus both POSIX `RLIMIT_AS` memory-cap tests because macOS `setrlimit` rejects `RLIMIT_AS` with `EINVAL`), and `scripts/verify-static.sh` run as a gating job on `macos-15` ARM64 CI, which also packages the CLI and tests the unpacked package; desktop GUI is out of scope ([L-002](docs/known-limitations.md#l-002)).
 
-All 29 pinned third-party libraries (28 shipped plus test-only GoogleTest) are downloaded automatically on first configure, verified by SHA-256 against [dependencies/manifest.cmake](dependencies/manifest.cmake), and cached under `.deps/dl/` for offline rebuilds.
+All 30 pinned third-party libraries (29 shipped plus test-only GoogleTest) are downloaded automatically on first configure, verified by SHA-256 against [dependencies/manifest.cmake](dependencies/manifest.cmake), and cached under `.deps/dl/` for offline rebuilds.
 
 ### Windows Build, Test & Portable Package
 
@@ -608,7 +618,7 @@ pwsh scripts/build.ps1 -Preset win-msvc-release -Tier full -Verify
 pwsh scripts/build.ps1 -Preset win-release-cxx26 -Tier full -Verify
 ```
 
-The portable package is written to `dist/packer-0.8.0-windows-x64.zip` (with `.sha256` checksum, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `sbom.spdx.json`, `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`). Published release binaries are currently unsigned (see [SECURITY.md](SECURITY.md) for SHA-256 verification instructions).
+The portable package is written to `dist/packer-0.9.0-windows-x64.zip` (with `.sha256` checksum, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `sbom.spdx.json`, `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`). Published release binaries are currently unsigned (see [SECURITY.md](SECURITY.md) for SHA-256 verification instructions).
 
 ### Linux Build (Tier 2)
 
@@ -636,14 +646,14 @@ See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsa
 ```text
 ├── .github/            # CI and tag-triggered release workflows, plus issue/PR templates
 ├── cmake/              # Toolchain policy, target hardening, SBOM, notices, and dep recipes
-├── dependencies/       # SHA-256-pinned third-party dependency manifest (29 pinned: 28 shipped, 1 test-only)
+├── dependencies/       # SHA-256-pinned third-party dependency manifest (30 pinned: 29 shipped, 1 test-only)
 ├── docs/               # User manual, format specs, benchmarks, screenshots, threat model, and reports
 ├── fuzz/               # 13 libFuzzer targets (incl. salvage, repair, and update), dictionaries, seedgen, regressions
 ├── packaging/          # OS dynamic-library import allowlists (Windows/Linux/macOS)
 ├── resources/          # Windows application manifest template and PE version resources
 ├── scripts/            # Build, static/hardening verification, doc-count check, packaging, fuzzing, benchmarks
 ├── src/
-│   ├── analysis/       # Content identification (1,979 format keys) and structural validators
+│   ├── analysis/       # Content identification (1,980 format keys) and structural validators
 │   ├── archive/        # .pkra v1.0-v1.2 container codec, crypto, graph, reader, writer, recovery record
 │   ├── cli/            # `packer` command-line interface
 │   ├── codecs/         # 16 block codec adapters and 16 block filters
@@ -653,8 +663,8 @@ See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsa
 │   ├── filesystem/     # Long-path I/O, atomic writes, metadata capture/restore, non-recursive scan
 │   ├── gui/            # `packer-gui` (SDL3 + Dear ImGui + ImPlot) and testable GUI model
 │   ├── registry/       # Permanent method IDs, parameter schemas, and capability registry
-│   └── transforms/     # 20 reversible stream transforms (11 bit-exact stream rebuilders) and 8 content-fidelity canonicalizers
-└── tests/              # GoogleTest unit/integration suites, CLI contract tests, and 173 reference archives
+│   └── transforms/     # 21 reversible stream transforms (11 bit-exact stream rebuilders) and 8 content-fidelity canonicalizers
+└── tests/              # GoogleTest unit/integration suites, CLI contract tests, and 174 reference archives
 ```
 
 ---
@@ -663,11 +673,11 @@ See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsa
 
 Verified in GitHub Actions CI on Windows x64 (`clang-cl 22.1.3` ThinLTO and `MSVC 19.51`, zero warnings under `/W4 /WX`; plus gating `clang-tidy` `22.1.3`), Linux x86-64 (`GCC 14`, `Clang 19`, and Alpine 3.21 musl `GCC 14.2.0`, zero compiler warnings under `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror`; plus gating `clang-tidy-19`), and macOS ARM64 (`macos-15`, Apple Clang, CLI/engine). All CI and local verification runs are logged in [docs/VERIFICATION.md](docs/VERIFICATION.md) and tracked per item in [docs/CONFORMANCE.md](docs/CONFORMANCE.md):
 
-- **Test suite**: generated CTest suite counts in [docs/reports/test-counts.md](docs/reports/test-counts.md) (including `fast.Docs.CountsAndLinksMatchCode`) + `>4 GiB` sparse round-trip test + `packer selftest` (148 passed, 0 failed, 3 skipped: license/toolchain-excluded `preflate`, `packmp3`, `packjpg`). On `ec0bcdc`, the release commit of `0.7.0` (CI run [`52577279869`](https://github.com/mkduncan/Packer/actions/runs/52577279869)), every test passed: `902/902` on `win-release`, `win-msvc-release`, `win-release-cxx26`, `win-debug`, and `win-coverage`, `853/853` on `win-clangcl-ubsan`, `849/849` on `win-asan`, `891/891` on `linux-gui` and `linux-clang`, `843/843` on `linux-static-core`, `842/842` on `linux-musl-static`, `887/887` on `linux-asan-ubsan` and `linux-tsan`, and `841/841` on `macos`. Tests that do not apply skip themselves: 5 on `macos`, and one each on `linux-asan-ubsan` and `linux-musl-static`. Counts differ between presets because some leave the GUI out, and because platform checks and the memory-cap tests do not apply everywhere. The runs on each tagged commit are linked from its release notes; all others are in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+- **Test suite**: generated CTest suite counts in [docs/reports/test-counts.md](docs/reports/test-counts.md) (including `fast.Docs.CountsAndLinksMatchCode`) + `>4 GiB` sparse round-trip test + `packer selftest` (150 passed, 0 failed, 3 skipped: license/toolchain-excluded `preflate`, `packmp3`, `packjpg`). On `25c3451`, the release commit of `0.8.0` (CI run [`52777144787`](https://github.com/mkduncan/Packer/actions/runs/52777144787)), every test passed: `916/916` on `win-release`, `win-msvc-release`, `win-release-cxx26`, `win-debug`, and `win-coverage`, `867/867` on `win-clangcl-ubsan`, `863/863` on `win-asan`, `905/905` on `linux-gui` and `linux-clang`, `857/857` on `linux-static-core`, `856/856` on `linux-musl-static`, `901/901` on `linux-asan-ubsan` and `linux-tsan`, and `855/855` on `macos`. Tests that do not apply skip themselves: 5 on `macos`, and one each on `linux-asan-ubsan` and `linux-musl-static`. Counts differ between presets because some leave the GUI out, and because platform checks and the memory-cap tests do not apply everywhere. The runs on each tagged commit are linked from its release notes; all others are in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 - **Cross-compiler determinism & reproducibility**: `scripts/cross-config.ps1` verifies in CI that Clang and MSVC builds write byte-identical deterministic archives on 1 and 8 threads, in all 7 built-in profiles and under a 200 MiB memory cap, and that each build extracts the other's archives. Benchmarks are reproducible by script; `clang-cl` release builds are byte-identical when built from the same source path ([L-031](docs/known-limitations.md#l-031)), while different checkout paths embed path-hashed anonymous-namespace RTTI names.
-- **Format compatibility**: 173 permanent reference archives (38 `format-1.0` + 53 `format-1.1` + 6 `compat-regressions` written by a build of the `0.1.0` commit (`2e66478`) and released `0.2.0`/`0.2.1` binaries + 69 `format-1.1b` covering all 49 methods of 0.2.2 and multi-segment encryption + 3 `format-1.1c` with `gif-rebuild`, `base64-split`, and `column-split` + 4 `format-1.2` with a recovery record; 754 files and links) verified bit-exact on every run. On every full CI run the released `v0.2.5` also lists, verifies, and extracts archives written by the current build, among them one with split blocks and one with reordered files.
-- **Sanitizers & fuzzing**: the same run (`52577279869`) reported nothing under Windows AddressSanitizer, fatal UndefinedBehaviorSanitizer on Windows, the Debug CRT leak check, Linux ASan + LSan + UBSan, and Linux ThreadSanitizer (engine and GUI). `clang-tidy` gates on Linux (19) and Windows (`22.1.3`) with `WarningsAsErrors: '*'` over all 93 `.cpp` files under `src/`; the `43` `NOLINT` directives each carry a reason, and `scripts/count-nolint.py` fails CI if their number rises. All 13 libFuzzer + ASan targets (`index`, `archive`, `profile`, `codec`, `identify`, `transform`, `extract`, `salvage`, `recovery`, `repair`, `update`, `cli`, `gui_files`) replay their corpus in every full run, and `.github/workflows/fuzz.yml` runs each for 300 s on Windows and Linux every week and on each release commit; the campaign on `v0.7.0` (`52577314279`, 13 targets, `31,903,424` executions) found no crash, hang, or timeout ([docs/reports/security-assessment.md](docs/reports/security-assessment.md)).
-- **Code coverage** of `0.7.0`: 87.8% line coverage, 94.5% function coverage, 86.3% region coverage, and 75.0% branch coverage across `54,107` lines in `src/` (902 tests on `win-coverage`, CI run `52577279869`; exact `87.84%` / `94.54%` / `86.28%` / `75.04%` in [docs/reports/coverage.md](docs/reports/coverage.md)). `v0.6.0` had `87.50%` / `94.42%` / `85.87%` / `74.39%`.
+- **Format compatibility**: 174 permanent reference archives (38 `format-1.0` + 53 `format-1.1` + 6 `compat-regressions` written by a build of the `0.1.0` commit (`2e66478`) and released `0.2.0`/`0.2.1` binaries + 69 `format-1.1b` covering all 49 methods of 0.2.2 and multi-segment encryption + 4 `format-1.1c` with `wav-takx`, `gif-rebuild`, `base64-split`, and `column-split` + 4 `format-1.2` with a recovery record; 754 files and links) verified bit-exact on every run. On every full CI run the released `v0.2.5` also lists, verifies, and extracts archives written by the current build, among them one with split blocks and one with reordered files.
+- **Sanitizers & fuzzing**: the same run (`52777144787`) reported nothing under Windows AddressSanitizer, fatal UndefinedBehaviorSanitizer on Windows, the Debug CRT leak check, Linux ASan + LSan + UBSan, and Linux ThreadSanitizer (engine and GUI). `clang-tidy` gates on Linux (19) and Windows (`22.1.3`) with `WarningsAsErrors: '*'` over all 99 `.cpp` files under `src/`; the `43` `NOLINT` directives each carry a reason, and `scripts/count-nolint.py` fails CI if their number rises. All 13 libFuzzer + ASan targets (`index`, `archive`, `profile`, `codec`, `identify`, `transform`, `extract`, `salvage`, `recovery`, `repair`, `update`, `cli`, `gui_files`) replay their corpus in every full run, and `.github/workflows/fuzz.yml` runs each for 300 s on Windows and Linux every week and on each release commit; the campaign on `v0.8.0` (`52777169946`, 13 targets, `39,786,942` executions) found no crash, hang, or timeout ([docs/reports/security-assessment.md](docs/reports/security-assessment.md)).
+- **Code coverage** of `0.9.0`: 88.3% line coverage, 94.8% function coverage, 86.7% region coverage, and 75.8% branch coverage across `57,242` lines in `src/` (964 tests on `win-coverage`, CI run `52972676978`; exact `88.27%` / `94.81%` / `86.69%` / `75.82%` in [docs/reports/coverage.md](docs/reports/coverage.md)). `v0.8.0` had `88.01%` / `94.68%` / `86.49%` / `75.42%`.
 
 ---
 
@@ -698,4 +708,4 @@ Packer is designed, specified, and verified by the project author, who directs A
 
 Packer is licensed under the [MIT License](LICENSE).
 
-Release binaries statically link 28 permissive third-party libraries (25 engine + 3 GUI: BSD, MIT, Apache-2.0, ISC, Zlib, 0BSD, CC0, public domain; GoogleTest is pinned as a 29th test-only dependency). Full license texts are generated into `THIRD_PARTY_NOTICES.txt`, embedded in `packer notices` and the GUI **About** view, and itemized in `sbom.spdx.json` and [docs/dependency-audit.md](docs/dependency-audit.md).
+Release binaries statically link 29 permissive third-party libraries (26 engine + 3 GUI: BSD, MIT, Apache-2.0, ISC, Zlib, 0BSD, CC0, public domain; GoogleTest is pinned as a 30th test-only dependency). Full license texts are generated into `THIRD_PARTY_NOTICES.txt`, embedded in `packer notices` and the GUI **About** view, and itemized in `sbom.spdx.json` and [docs/dependency-audit.md](docs/dependency-audit.md).

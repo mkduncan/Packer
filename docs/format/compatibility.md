@@ -21,6 +21,7 @@ identifiers and versions in [methods.md](methods.md).
 | 0.6.0 | 1.1, or 1.2 with a recovery record (still `min_reader` 1.1) | 1.0, 1.1, 1.2 | no archive format or method changes; adds incremental `packer update` (D-0097) and desktop GUI update with preview. CI has the released 0.4.0 verify and extract updated archives, and all 170 reference archives remain unchanged and bit-exact |
 | 0.7.0 | 1.1, or 1.2 with a recovery record (still `min_reader` 1.1) | 1.0, 1.1, 1.2 | no archive format changes; adds the stream transforms `gif-rebuild` (`0x0095`, D-0100) and `base64-split` (`0x0096`, D-0101), which every profile with transformations uses. 0.6.0 and older name them as unknown methods and refuse the files that use them. New reference set `format-1.1c`; the 170 archives before it are unchanged and bit-exact |
 | 0.8.0 | 1.1, or 1.2 with a recovery record (still `min_reader` 1.1) | 1.0, 1.1, 1.2 | no archive format changes; adds the stream transform `column-split` (`0x0097`, D-0103), which every profile with transformations uses. 0.7.0 and older name it as an unknown method and refuse the files that use it. New reference archive in `format-1.1c`; the 172 archives before it are unchanged and bit-exact |
+| 0.9.0 | 1.1, or 1.2 with a recovery record (still `min_reader` 1.1) | 1.0, 1.1, 1.2 | no archive format changes; adds the stream transform `wav-takx` (`0x0094`, D-0110), which only Maximum and Extreme use. 0.8.0 and older name it as an unknown method and refuse the files that use it. New reference archive in `format-1.1c`; the 173 archives before it are unchanged and bit-exact |
 
 An archive records the format version, the writing application
 (`Written by` in `packer inspect`), every method identifier and version its
@@ -35,7 +36,7 @@ Every method that format 1.0 defines is decoded by 0.1.0 and by every later
 1.x release. Method versions are permanent: a changed bitstream gets a new
 version or identifier, never a reinterpretation of an old one.
 
-| Method | Identifier, version | Kind | Decoder in 0.8.x |
+| Method | Identifier, version | Kind | Decoder in 0.9.x |
 |---|---|---|---|
 | store | 0x0000 v1 | codec | built in |
 | zstd | 0x0001 v1 | codec | Zstandard 1.6.0 |
@@ -71,6 +72,7 @@ version or identifier, never a reinterpretation of an old one.
 | image-filter | 0x0091 v1, v2 | stream transform | built in + CharLS 2.4.5 + libwebp 1.6.0 + libjxl 0.13.0 |
 | webp-rebuild | 0x0092 v1 | stream transform | libwebp 1.6.0 (pinned encoder rebuilds lossless `VP8L` WebP) |
 | jxl-rebuild | 0x0093 v1 | stream transform | libjxl 0.13.0 (pinned encoder rebuilds lossless JPEG XL) |
+| wav-takx | 0x0094 v1 | stream transform | any TAK-X decoder (TAK-X 2.18.0 in Packer; WAVE and AIFF/AIFC) |
 | gif-rebuild | 0x0095 v1 | stream transform | built in (GIF LZW, specified in methods.md) |
 | base64-split | 0x0096 v1 | stream transform | built in (RFC 4648 Base64) |
 | column-split | 0x0097 v1 | stream transform | built in (CSV and JSON lines, specified in methods.md) |
@@ -98,15 +100,15 @@ every application version from the one that wrote it on;
 | Reference set | Methods it exercises | 0.1.0 | 0.2.0 / 0.2.1 | 0.2.2–0.2.5 |
 |---|---|---|---|---|
 | `format-1.0` | all 24 methods of 0.1.0 (11 codecs, 10 block filters, 3 stream transforms): each codec alone (`codec-*`), each filter before store (`codec-*`), deflate-rebuild and jpeg-brunsli (`derived-*`), container-split with deflate-rebuild and jpeg-brunsli three levels deep (`derived-nested`), zstd and lz4 dictionary blocks, a zstd delta block; profile archives add solid lzma2 (Maximum), zpaq (Extreme), zstd and deflate (Archive Preservation), lz4 (Quick, Fast Extraction), shared streams, and directory trees | restores 38 of 38 archives, 190 files and links bit-exactly | restores 38 of 38 archives, 190 files and links bit-exactly | restores 38 of 38 archives, 190 files and links bit-exactly |
-| `format-1.1` | 35 of the 52 methods above (15 codecs, 10 block filters, 10 stream transforms, adding `deflate64`, `zopfli`, `lzfse`, `kanzi`, `bcj2-x86`, `png-unfilter` JPEG-LS and median modes, `bzip2-rebuild`, `wav-flac`, `zstd-rebuild`, `lz4-rebuild`, `xz-rebuild`), mandatory features `compact_index` and `encryption` (`encrypted-one`, `encrypted-several`), optional metadata record 14 (`content-origin`), dictionary and delta blocks, and all 7 built-in profiles | refuses cleanly (`min_reader` 1.1) | restores 53 of 53 archives, 220 files and links bit-exactly | restores 53 of 53 archives, 220 files and links bit-exactly |
+| `format-1.1` | 35 of the 53 methods above (15 codecs, 10 block filters, 10 stream transforms, adding `deflate64`, `zopfli`, `lzfse`, `kanzi`, `bcj2-x86`, `png-unfilter` JPEG-LS and median modes, `bzip2-rebuild`, `wav-flac`, `zstd-rebuild`, `lz4-rebuild`, `xz-rebuild`), mandatory features `compact_index` and `encryption` (`encrypted-one`, `encrypted-several`), optional metadata record 14 (`content-origin`), dictionary and delta blocks, and all 7 built-in profiles | refuses cleanly (`min_reader` 1.1) | restores 53 of 53 archives, 220 files and links bit-exactly | restores 53 of 53 archives, 220 files and links bit-exactly |
 | `compat-regressions` | 6 historical-binary compatibility guards: a build of the 0.1.0 commit (`2e66478`) 40 × 2 KiB level-9 `bzip2-rebuild` v1 (`v010-bzip2-multistream.pkra`), 0.2.0/0.2.1 empty-file-only compact-index archives (`v020-empty-compact.pkra`, `v021-empty-compact-20.pkra`, `v021-empty-compact-nodedup.pkra`), 0.2.1 `xor-delta` v1 `distance=8` (`v021-xor-delta-dist8.pkra`), and 0.2.1 streamed 1 MiB `zstd --long=27` `zstd-rebuild` v2 (`v021-zstd-v2-long27.pkra`) | restores 0.1.0 bzip2 archive; refuses format 1.1 archives | fails `v010-bzip2-multistream.pkra` and empty-file compact-index archives (fixed in 0.2.2) | restores 6 of 6 archives, 44 files bit-exactly |
 | `format-1.1b` | all 49 methods of 0.2.2 (16 codecs incl. `lzma`, 16 block filters incl. `xor-delta`/`int-delta`/`bcj-ppc`/`bcj-sparc`/`bcj-ia64`/`endian-swap`, 17 stream transforms incl. `jpeg-jxl`/`brotli-rebuild`/`snappy-rebuild`/`lzma-rebuild`/`image-filter` v2/`webp-rebuild`/`jxl-rebuild` plus `deflate-rebuild` v2, `png-unfilter` v2, `wav-flac` v2, `xz-rebuild` v2, and `zstd-rebuild` v3), `dictionary-brotli`/`lz4`/`zstd`, `delta`, `content-origin`, `encrypted-multisegment.pkra` (2 XChaCha20-Poly1305 AEAD segments), structure variants, and all 7 built-in profiles | refuses cleanly (`min_reader` 1.1) | refuses `zstd-rebuild` v3 (`derived-zstd-rebuild.pkra`) | restores 69 of 69 archives, 251 files and links bit-exactly |
 | `format-1.2` | archives with a recovery record of 1, 10, and 50 percent, and one of 10 percent in an encrypted archive (D-0096). The test also damages and repairs them | refuses cleanly (`min_reader` 1.1) | not tried | 0.2.5 (and 0.4.0) verifies the three that are not encrypted and ignores their records (CI job `linux-recovery`) |
-| `format-1.1c` | `gif-rebuild` on a GIF file with two images (D-0100), `base64-split` on a text with two runs (D-0101), `column-split` on JSON lines of two kinds (D-0103) | refuses cleanly (`min_reader` 1.1) | not tried | not tried |
+| `format-1.1c` | `gif-rebuild` on a GIF file with two images (D-0100), `base64-split` on a text with two runs (D-0101), `column-split` on JSON lines of two kinds (D-0103), `wav-takx` on an AIFF file (D-0110) | refuses cleanly (`min_reader` 1.1) | not tried | not tried |
 
-All six sets together: 173 archives, 754 files and links.
+All six sets together: 174 archives, 755 files and links.
 
-Every compiled method in Packer (all 16 codecs, 16 block filters, and 20 stream transforms = 52 methods) is covered by committed reference archives under `tests/reference-archives/`.
+Every compiled method in Packer (all 16 codecs, 16 block filters, and 21 stream transforms = 53 methods) is covered by committed reference archives under `tests/reference-archives/`.
 
 A new row is added for each release that writes a new set, and a new column
 for each release, filled by running the test on that release.

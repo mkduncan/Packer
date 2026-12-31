@@ -132,6 +132,8 @@ bool read_json(ByteSpan in, std::size_t at, std::size_t end, Record& r) {
         } else if (is_number(c) && c != 'e' && c != 'E') {
             while (q < end && is_number(in[q]))
                 ++q;
+            if (q < end && ((in[q] | 0x20) >= 'a' && (in[q] | 0x20) <= 'z')) // 0x41 is of a program
+                return false;
         } else if (c >= 'a' && c <= 'z') {
             while (q < end && in[q] >= 'a' && in[q] <= 'z')
                 ++q;
@@ -358,6 +360,7 @@ public:
             out.parts.push_back(std::move(rest_));
         out.terminal_parts = true;
         out.measure_parts = true;
+        out.columns = 1;
         return out;
     }
 

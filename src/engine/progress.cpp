@@ -48,6 +48,7 @@ void Progress::reset(JobPhase p) {
         0;
     temp_bytes = temp_limit = 0;
     started_ticks_.store(now().time_since_epoch().count(), std::memory_order_release);
+    meter_.reset(1);
     std::lock_guard lock(m_);
     paused_ns_ = 0;
     paused_since_.store(0, std::memory_order_relaxed);
@@ -86,6 +87,29 @@ double Progress::elapsed_seconds() const {
     using namespace std::chrono;
     const auto t = now();
     return std::max(0.0, duration<double>(t - started_at() - paused_duration()).count());
+}
+
+std::optional<double> Progress::remaining_seconds() const {
+    const JobPhase at = phase.load();
+    if (at == JobPhase::idle || at == JobPhase::scanning || at >= JobPhase::finished)
+        return std::nullopt;
+    const std::optional<double> by_blocks = meter_.remaining();
+    const auto done = static_cast<double>(done_bytes.load()), total = static_cast<double>(total_bytes.load());
+    std::optional<double> by_bytes;
+    if (const double gone = elapsed_seconds(); done > 0 && total >= done && gone > 0.5) {
+        double busy = gone;
+        {
+            // Reading goes on while blocks are packed; waiting for these says nothing about it.
+            std::lock_guard lock(m_);
+            for (const char* waits : {"scan", "wait for encoders", "write blocks"})
+                if (const auto it = stats_.stage_seconds.find(waits); it != stats_.stage_seconds.end())
+                    busy -= it->second;
+        }
+        by_bytes = std::max(0.0, busy) * (total - done) / done;
+    }
+    if (!by_blocks || *by_blocks <= 0)
+        return by_bytes;
+    return at == JobPhase::compressing ? std::max(*by_blocks, by_bytes.value_or(0)) : *by_blocks;
 }
 
 void Progress::pause_point(const std::stop_token& stop) {

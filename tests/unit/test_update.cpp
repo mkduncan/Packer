@@ -948,6 +948,59 @@ TEST(Update, WholeArchiveThreePercentDeadLimitReencodesDeadestBlocks) {
     verify_and_extract_matches(arc, src, t / "out");
 }
 
+TEST(Update, ABlockThatIsPackedAnewKeepsItsMethod) {
+    TempDir t("update-method");
+    const stdfs::path src = t / "folder";
+    std::mt19937 g(407);
+    for (int i = 0; i < 40; ++i)
+        write_bytes(src / ("part_" + std::to_string(i) + ".txt"), compressible_bytes(60'000, g));
+    const stdfs::path arc = t / "method.pkra";
+    ASSERT_TRUE(make_initial_archive(arc, {src}, "Balanced"));
+    std::vector<archive::Stage> before;
+    {
+        const auto rd = archive::ArchiveReader::open(arc);
+        ASSERT_TRUE(rd);
+        ASSERT_EQ(rd->index().blocks.size(), 1u);
+        before = rd->index().blocks[0].stages;
+    }
+    UpdateOptions uo;
+    uo.archive = arc;
+    uo.inputs = {src};
+    uo.profile = *config::find_builtin("Balanced");
+    uo.threads = 2;
+    Progress pr;
+    const auto by_the_old_method = [](const UpdateReport& r) {
+        return std::any_of(r.decisions.begin(), r.decisions.end(), [](const BlockDecision& d) {
+            return d.reason.find("the method of the old block") != std::string::npos;
+        });
+    };
+
+    // 12 of 40 files change: the block is packed anew, but most of its content is old.
+    for (int i = 0; i < 12; ++i)
+        write_bytes(src / ("part_" + std::to_string(3 * i) + ".txt"), compressible_bytes(61'000, g));
+    const auto some = update_archive(uo, pr);
+    ASSERT_TRUE(some) << some.error().message;
+    EXPECT_EQ(some->blocks_copied, 0u);
+    EXPECT_EQ(some->changed, 12u);
+    EXPECT_FALSE(some->rebuilt_fresh);
+    EXPECT_EQ(some->dead_bytes_kept, 0u);
+    EXPECT_TRUE(by_the_old_method(*some));
+    verify_and_extract_matches(arc, src, t / "out1");
+
+    // Every file changes, so only the last version of each names the old block.
+    for (int i = 0; i < 40; ++i)
+        write_bytes(src / ("part_" + std::to_string(i) + ".txt"), compressible_bytes(62'000, g));
+    const auto all = update_archive(uo, pr);
+    ASSERT_TRUE(all) << all.error().message;
+    EXPECT_EQ(all->blocks_copied, 0u);
+    EXPECT_TRUE(by_the_old_method(*all));
+    verify_and_extract_matches(arc, src, t / "out2");
+    const auto rd = archive::ArchiveReader::open(arc);
+    ASSERT_TRUE(rd);
+    ASSERT_EQ(rd->index().blocks.size(), 1u);
+    EXPECT_EQ(rd->index().blocks[0].stages.back().method, before.back().method);
+}
+
 TEST(Update, SmallBlocksFromEarlierUpdatesAreJoined) {
     TempDir t("update-join-small");
     const stdfs::path src = t / "folder";

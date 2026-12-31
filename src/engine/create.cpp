@@ -34,6 +34,7 @@
 #include <thread>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -271,7 +272,14 @@ Builder::Builder(ArchiveWriter& w, const OptimizerConfig& cfg, std::size_t block
       inflight_budget_(inflight_budget), open_budget_(open_budget), temp_limit_(temp_limit), dedup_(dedup),
       max_dedup_entries_(max_dedup_entries), chunker_(dedup.chunking, dedup.sizes), pr_(pr),
       stop_(std::move(stop)), base_chunk_id_(w_.index().chunks.size()), all_chunks_(w_.index().chunks),
-      owner_(base_chunk_id_, nullptr), expected_real_block_(w_.index().blocks.size()) {}
+      owner_(base_chunk_id_, nullptr), next_block_(w_.index().blocks.size()),
+      expected_real_block_(w_.index().blocks.size()) {
+    pr_.meter().reset(threads_);
+    // Blocks that are there already keep their numbers, for the chunks that are made of them.
+    logical_to_real_.reserve(static_cast<std::size_t>(next_block_));
+    for (std::uint64_t b = 0; b < next_block_; ++b)
+        logical_to_real_.push_back({{0, b}});
+}
 
 Builder::~Builder() {
     for (auto& [key, lane] : lanes_) {
@@ -301,6 +309,9 @@ void Builder::begin_stream(const BlockHint& route, analysis::Classification c) {
     if (inserted)
         it->second.hint = route;
     cur_ = &it->second;
+    for (const auto v : versions_)
+        if (std::find(cur_->versions.begin(), cur_->versions.end(), v) == cur_->versions.end())
+            cur_->versions.push_back(v);
     class_ = std::move(c);
     stream_first_ = all_chunks_.size();
     ranges_.clear();
@@ -520,8 +531,15 @@ Status Builder::emit(ByteSpan chunk) {
     const auto it = m.find(d);
     const bool own_block = it != m.end() && cur_->hint.max_block != 0 && it->second.chunk >= stream_first_ &&
                            owner_[static_cast<std::size_t>(it->second.chunk)] != cur_;
-    if (it != m.end() && !own_block && !codec_reaches(it->second, chunk)) {
-        extend_run(it->second, chunk);
+    const Where* earlier =
+        it != m.end() && !own_block && !codec_reaches(it->second, chunk) ? &it->second : nullptr;
+    if (it == m.end())
+        if (const auto old = old_pieces_.find(d); old != old_pieces_.end()) {
+            earlier = &old->second;
+            referred_.insert(d);
+        }
+    if (earlier) {
+        extend_run(*earlier, chunk);
         ++duplicate_chunks;
         duplicate_chunk_bytes += chunk.size();
         pr_.update_stats([&](LiveStats& st) {
@@ -651,12 +669,68 @@ void Builder::close_chunk(Lane& L) {
     ChunkDesc& c = all_chunks_[static_cast<std::size_t>(*L.open)];
     c.digest = Blake3::hash(
         ByteSpan(L.buf).subspan(static_cast<std::size_t>(c.offset), static_cast<std::size_t>(c.length)));
+    const auto old = old_chunks_.find(c.digest);
+    if (const auto& block = old != old_chunks_.end() ? old->second : last_version_)
+        L.hint.origins.push_back({c.offset, c.length, block});
     L.open.reset();
 }
 
 void Builder::close_current() {
     if (cur_)
         close_chunk(*cur_);
+}
+
+std::size_t Builder::add_old_version(OldVersion v) {
+    if (v.referred && chunked() && dedup_.scope != DedupScope::file)
+        for (const auto& p : v.pieces)
+            old_pieces_.try_emplace(p.digest, Where{p.chunk, p.offset, p.length});
+    old_versions_.push_back(std::move(v));
+    return old_versions_.size() - 1;
+}
+
+// The pieces of these versions that nothing new refers to, as a stream over the kept blocks that hold them.
+std::optional<BlockHint::Dictionary> Builder::old_dictionary(const std::vector<std::size_t>& versions) {
+    struct Part {
+        std::uint64_t chunk, offset;
+        Bytes content;
+    };
+    std::vector<Part> parts;
+    DigestSet taken;
+    std::uint64_t total = 0;
+    for (const auto v : versions)
+        for (const auto& p : old_versions_[v].pieces) {
+            if (p.content.empty() || total + p.length > kMaxVersionDictionary ||
+                referred_.contains(p.digest) || !taken.insert(p.digest).second)
+                continue;
+            total += p.length;
+            if (parts.empty() || parts.back().chunk != p.chunk ||
+                parts.back().offset + parts.back().content.size() != p.offset)
+                parts.push_back({p.chunk, p.offset, {}});
+            parts.back().content.insert(parts.back().content.end(), p.content.begin(), p.content.end());
+        }
+    if (parts.empty())
+        return std::nullopt;
+    StreamDesc s;
+    s.size = total;
+    auto content = std::make_shared<Bytes>();
+    content->reserve(static_cast<std::size_t>(total));
+    for (const auto& p : parts) {
+        ChunkDesc c = all_chunks_[static_cast<std::size_t>(p.chunk)];
+        std::uint64_t id = p.chunk;
+        if (p.offset != 0 || p.content.size() != c.length) {
+            id = all_chunks_.size();
+            c.offset += p.offset;
+            c.length = p.content.size();
+            c.digest = Blake3::hash(p.content);
+            all_chunks_.push_back(c);
+            owner_.push_back(nullptr);
+        }
+        s.chunks.push_back({id, 1});
+        content->insert(content->end(), p.content.begin(), p.content.end());
+    }
+    auto& streams = w_.index().streams;
+    streams.push_back(std::move(s));
+    return BlockHint::Dictionary{streams.size() - 1, std::move(content), true};
 }
 
 Builder::Lane& Builder::fullest() {
@@ -696,7 +770,7 @@ Status Builder::start_training(Lane& L) {
     if (cfg_.codec_memory_budget != 0) {
         const auto t0 = std::chrono::steady_clock::now();
         auto r = train_dictionary(*data, *sizes, cfg_.dictionary_size, cfg_.dictionary_effort,
-                                  L.hint.lane == "text");
+                                  analysis::holds_text(L.hint.lane));
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         L.training_seconds = seconds;
         pr_.add_stage_time("dictionary training", seconds);
@@ -716,7 +790,7 @@ Status Builder::start_training(Lane& L) {
         return {};
     }
     L.training = spawn_task([data, sizes, size = cfg_.dictionary_size, effort = cfg_.dictionary_effort,
-                             text = L.hint.lane == "text"] {
+                             text = analysis::holds_text(L.hint.lane)] {
         const auto t0 = std::chrono::steady_clock::now();
         auto r = train_dictionary(*data, *sizes, size, effort, text);
         return std::pair{std::move(r),
@@ -818,9 +892,14 @@ Status Builder::seal(Lane& L) {
     auto raw = std::make_shared<Bytes>(std::move(L.buf));
     L.buf = Bytes();
     BlockHint hint = L.hint;
+    // A large block is hardly made of small changes, and a dictionary would keep it from being cut.
+    if (!hint.dictionary && raw->size() <= 2 * kMaxVersionDictionary)
+        hint.dictionary = old_dictionary(L.versions);
+    L.versions = &L == cur_ ? versions_ : std::vector<std::size_t>{};
     hint.allow_split = (cfg_.slow_decode_block_cap != 0 && !hint.dictionary);
     L.hint.formats.clear();
     L.hint.filters.clear();
+    L.hint.origins.clear();
     open_bytes_ -= raw->size();
     pr_.memory_in_use -= raw->size();
     PACKER_TRY_STATUS(throttle_for(block_need(hint, raw->size())));
@@ -875,12 +954,18 @@ void Builder::launch(std::uint64_t id, std::shared_ptr<const Bytes> raw, BlockHi
     p.reserved_bytes = reserved;
     p.delta = delta;
     p.formats = hint.formats;
+    hint.meter = &pr_.meter();
+    hint.task = hint.meter->add(raw_bytes);
+    // What is still to be read, and what lies in the open blocks.
+    const std::uint64_t total = pr_.total_bytes.load();
+    hint.meter->set_waiting(total - std::min(total, pr_.done_bytes.load()) + open_bytes_);
     // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
     p.result = spawn_task([raw = std::move(raw), hint = std::move(hint), &cfg = cfg_, stop = stop_, &pr = pr_,
                            block_threads, task_budget]() mutable {
         const auto t0 = std::chrono::steady_clock::now();
         auto r = optimize_block(*raw, hint, cfg, stop, block_threads, task_budget);
         raw.reset();
+        hint.meter->finish(hint.task);
         pr.add_stage_time("optimize and encode", seconds_since(t0));
         return r;
     });
@@ -1454,6 +1539,135 @@ Result<ReadOutcome> copy_stream_reencode(ArchiveReader& reader, std::uint64_t ol
     }
     shared.add(digest, expected_size, route.lane, id);
     return ReadOutcome{id, expected_size, digest};
+}
+
+Result<std::uint64_t> copy_parts(ArchiveReader& reader, std::uint64_t old_stream,
+                                 const std::vector<std::uint64_t>& chunk_map,
+                                 std::vector<std::uint64_t>& stream_map, Builder& b, Index& index,
+                                 std::string_view name, const config::Profile& profile, Progress& pr,
+                                 const std::stop_token& stop) {
+    const Index& old = reader.index();
+    struct ReadBy {
+        const StreamDesc* stream;
+        std::size_t input;
+    };
+    std::map<std::uint64_t, ReadBy> reached{{old_stream, {nullptr, 0}}}; // inputs have smaller identifiers
+    for (std::vector<std::uint64_t> todo{old_stream}; !todo.empty();) {
+        const StreamDesc& d = old.streams[static_cast<std::size_t>(todo.back())];
+        todo.pop_back();
+        for (std::size_t i = 0; i < d.inputs.size(); ++i)
+            if (reached.try_emplace(d.inputs[i], ReadBy{&d, i}).second)
+                todo.push_back(d.inputs[i]);
+    }
+
+    const auto read_chunk = [&](std::uint64_t id, const auto& sink) -> Status {
+        pr.pause_point(stop);
+        if (stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
+        const ChunkDesc& ch = old.chunks[static_cast<std::size_t>(id)];
+        PACKER_TRY_ASSIGN(const auto block, reader.block(ch.block, stop));
+        const ByteSpan data = ByteSpan(*block).subspan(static_cast<std::size_t>(ch.offset),
+                                                       static_cast<std::size_t>(ch.length));
+        if (Blake3::hash(data) != ch.digest)
+            return make_error(ErrorCode::verification_failed,
+                              "chunk " + std::to_string(id) + " digest mismatch");
+        return sink(data);
+    };
+    const auto head_of = [&](const StreamDesc& d) -> Result<Bytes> {
+        Bytes head;
+        for (const auto& r : d.chunks)
+            for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+                if (head.size() >= analysis::kBase64HeadBytes)
+                    return head;
+                PACKER_TRY_STATUS(read_chunk(c, [&](ByteSpan data) -> Status {
+                    const auto part =
+                        data.first(std::min(data.size(), analysis::kBase64HeadBytes - head.size()));
+                    head.insert(head.end(), part.begin(), part.end());
+                    return {};
+                }));
+            }
+        return head;
+    };
+    // A part is classified as when the file was taken apart (Decomposer::apply and put).
+    const std::uint64_t item_size = old.streams[static_cast<std::size_t>(old_stream)].size;
+    std::optional<bool> document;
+    const auto classify = [&](const StreamDesc& d, const ReadBy& by) -> Result<analysis::Classification> {
+        PACKER_TRY_ASSIGN(const Bytes head, head_of(d));
+        if (!by.stream)
+            return analysis::classify(head, d.size, name);
+        const auto made_by = [&](const StreamTransform& tf) {
+            return by.input == 1 && by.stream->method.id == tf.info().id;
+        };
+        if (made_by(transforms::gif_rebuild()))
+            return analysis::pixel_classification();
+        analysis::Classification c = analysis::classify(head, d.size, {});
+        if (made_by(transforms::column_split()))
+            c.format = c.base_format = "columns";
+        if (d.size > kBulkBlock && d.size / 4 > item_size) {
+            if (!document) {
+                // The first part of a document begins as the document does.
+                const StreamDesc* first = &old.streams[static_cast<std::size_t>(old_stream)];
+                while (!first->inputs.empty())
+                    first = &old.streams[static_cast<std::size_t>(first->inputs.front())];
+                PACKER_TRY_ASSIGN(const Bytes start, head_of(*first));
+                const std::string format = analysis::classify(start, item_size, name).base_format;
+                document = format == "pdf" || format == "ole";
+            }
+            c.bulk = *document;
+        }
+        return c;
+    };
+
+    constexpr auto kNone = std::numeric_limits<std::uint64_t>::max();
+    for (const auto& [id, by] : reached) {
+        std::uint64_t& number = stream_map[static_cast<std::size_t>(id)];
+        if (number != kNone)
+            continue;
+        const StreamDesc& d = old.streams[static_cast<std::size_t>(id)];
+        StreamDesc s;
+        s.kind = d.kind;
+        s.size = d.size;
+        s.method = d.method;
+        s.params = d.params;
+        s.digest = d.digest;
+        for (const auto in : d.inputs)
+            s.inputs.push_back(stream_map[static_cast<std::size_t>(in)]);
+        const auto add = [&](const ChunkRange& r) {
+            if (!s.chunks.empty() && s.chunks.back().first + s.chunks.back().count == r.first)
+                s.chunks.back().count += r.count;
+            else
+                s.chunks.push_back(r);
+        };
+        const auto close = [&]() -> Status {
+            PACKER_TRY_ASSIGN(const std::vector<ChunkRange> made, b.end_stream());
+            for (const auto& r : made)
+                add(r);
+            return {};
+        };
+        std::optional<analysis::Classification> c;
+        bool open = false;
+        for (const auto& r : d.chunks)
+            for (std::uint64_t k = r.first; k < r.first + r.count; ++k) {
+                const std::uint64_t kept = chunk_map[static_cast<std::size_t>(k)];
+                if (kept != kNone) {
+                    if (std::exchange(open, false))
+                        PACKER_TRY_STATUS(close());
+                    add({kept, 1});
+                    continue;
+                }
+                if (!c) {
+                    PACKER_TRY_ASSIGN(c, classify(d, by));
+                }
+                if (!std::exchange(open, true))
+                    b.begin_stream(route_for(profile, *c, name), *c);
+                PACKER_TRY_STATUS(read_chunk(k, [&](ByteSpan data) { return b.append(data); }));
+            }
+        if (open)
+            PACKER_TRY_STATUS(close());
+        index.streams.push_back(std::move(s));
+        number = index.streams.size() - 1;
+    }
+    return stream_map[static_cast<std::size_t>(old_stream)];
 }
 
 bool same_path(const std::filesystem::path& a, const std::filesystem::path& b) {

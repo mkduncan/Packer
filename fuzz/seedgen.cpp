@@ -14,13 +14,17 @@
 #include "config/profile.hpp"
 #include "config/settings.hpp"
 #include "engine/create.hpp"
+#include "engine/optimizer.hpp"
 #include "engine/selftest.hpp"
+#include "engine/update.hpp"
 #include "filesystem/file.hpp"
 #include "identify_samples.hpp"
 #include "transform_input.hpp"
 #include "transforms/transforms.hpp"
+#include "update_input.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -32,6 +36,7 @@
 
 using namespace packer;
 using namespace packer::archive;
+using packer::fuzz::crc32_ieee;
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -241,16 +246,6 @@ std::uint32_t adler32(ByteSpan d) {
         b = (b + a) % 65521;
     }
     return (b << 16) | a;
-}
-
-std::uint32_t crc32_ieee(ByteSpan d) {
-    std::uint32_t c = 0xFFFFFFFFu;
-    for (const std::uint8_t x : d) {
-        c ^= x;
-        for (int b = 0; b < 8; ++b)
-            c = (c >> 1) ^ ((c & 1u) ? 0xEDB88320u : 0u);
-    }
-    return ~c;
 }
 
 void append_png_chunk(Bytes& png, const char* type, ByteSpan c) {
@@ -617,7 +612,7 @@ Bytes rpm_of(const Bytes& payload) {
 // hold it (container-split; nested in gzip for deflate-rebuild), x86
 // branches (the bcj2-x86 known-answer input), PNG image data (png-unfilter:
 // one image it stores as JPEG-LS, one it codes with the median predictor),
-// bzip2 streams (bzip2-rebuild), a WAVE file (wav-flac), and the known-answer
+// bzip2 streams (bzip2-rebuild), WAVE and AIFF files (wav-flac, wav-takx), and the known-answer
 // inputs of gif-rebuild, base64-split, and column-split.
 std::vector<std::pair<std::string, Bytes>> transform_samples() {
     std::vector<std::pair<std::string, Bytes>> v;
@@ -908,6 +903,24 @@ int main(int argc, char** argv) {
             ++failures;
         }
     }
+    // Methods that an update of the archive with Maximum would keep (see fuzz_archive.cpp).
+    const auto maximum = engine::make_optimizer_config(*config::find_builtin("Maximum"), true,
+                                                       std::chrono::steady_clock::now());
+    const auto* delta = Registry::instance().find("delta");
+    for (const auto& c : maximum.candidates)
+        for (const bool filtered : {false, true}) {
+            std::vector<StageSpec> stages;
+            if (filtered)
+                stages.push_back({delta->block, default_params(delta->info)});
+            stages.push_back({c.method->block, c.params});
+            const std::string name =
+                "maximum-" + std::string(c.method->info.key) + (filtered ? "-delta" : "") + ".pkra";
+            if (auto st = make_archive(out / "archive" / name, {"alpha", sample}, false, false, true, stages);
+                !st) {
+                std::fprintf(stderr, "seed archive %s: %s\n", name.c_str(), st.error().message.c_str());
+                ++failures;
+            }
+        }
     int n = 0;
     for (const auto& p : config::builtin_profiles()) {
         const std::string j = config::profile_to_json(p);
@@ -1079,13 +1092,16 @@ int main(int argc, char** argv) {
         ++failures;
     }
     const std::pair<std::string_view, std::string_view> derived[] = {
-        {"deflate-rebuild", "gzip"},   {"jpeg-brunsli", "jpeg"},      {"jpeg-jxl", "jpeg-jxl-in"},
-        {"bcj2-x86", "x86"},           {"png-unfilter", "png-image"}, {"bzip2-rebuild", "bzip2"},
-        {"wav-flac", "wav-audio"},     {"zstd-rebuild", "zstd"},      {"lz4-rebuild", "lz4"},
-        {"xz-rebuild", "xz"},          {"brotli-rebuild", "brotli"},  {"snappy-rebuild", "snappy"},
-        {"lzma-rebuild", "lzip"},      {"image-filter", "tga-rgba"},  {"webp-rebuild", "webp"},
-        {"jxl-rebuild", "jxl"},        {"gif-rebuild", "gif"},        {"base64-split", "base64"},
-        {"column-split", "json-lines"}};
+        {"deflate-rebuild", "gzip"},    {"jpeg-brunsli", "jpeg"},
+        {"jpeg-jxl", "jpeg-jxl-in"},    {"bcj2-x86", "x86"},
+        {"png-unfilter", "png-image"},  {"bzip2-rebuild", "bzip2"},
+        {"wav-flac", "wav-audio"},      {"zstd-rebuild", "zstd"},
+        {"lz4-rebuild", "lz4"},         {"xz-rebuild", "xz"},
+        {"brotli-rebuild", "brotli"},   {"snappy-rebuild", "snappy"},
+        {"lzma-rebuild", "lzip"},       {"image-filter", "tga-rgba"},
+        {"webp-rebuild", "webp"},       {"jxl-rebuild", "jxl"},
+        {"gif-rebuild", "gif"},         {"base64-split", "base64"},
+        {"column-split", "json-lines"}, {"wav-takx", "aiff-audio"}};
     for (const auto& [key, sample_name] : derived)
         for (const auto& [name, data] : samples) {
             if (name != sample_name)
@@ -1325,11 +1341,11 @@ int main(int argc, char** argv) {
         put(in / "b.bin", b_bin);
         put(in / "a.txt", Bytes{'a', 'l', 'p', 'h', 'a', '\n'});
         put(in / "old.txt", Bytes{'o', 'l', 'd', ' ', 'c', 'o', 'n', 't', 'e', 'n', 't', '\n'});
+        const std::string c_txt = fuzz::update_text(true);
+        put(in / "c.txt", Bytes(c_txt.begin(), c_txt.end()));
         auto write_seed = [&](const std::string& name, std::uint8_t mode, const Bytes& raw) {
-            Bytes b;
-            b.reserve(1 + raw.size());
-            b.push_back(mode);
-            b.insert(b.end(), raw.begin(), raw.end());
+            Bytes b(1 + raw.size(), mode);
+            std::copy(raw.begin(), raw.end(), b.begin() + 1);
             put(out / "update" / name, b);
         };
         engine::CreateOptions o;
@@ -1341,33 +1357,40 @@ int main(int argc, char** argv) {
         o.threads = 1;
         engine::Progress pr;
         Bytes bytes;
+        // Mode 16 repairs the checksums. One index that is stored uncompressed lets mutations of its fields
+        // through.
+        const auto with_open_index = [&]() -> std::optional<Bytes> {
+            const auto rd = archive::ArchiveReader::open(a);
+            const std::size_t end = rd ? static_cast<std::size_t>(rd->trailer().primary_index_offset) : 0;
+            if (!rd || end >= bytes.size())
+                return std::nullopt;
+            const Bytes body = archive::encode_index_body(rd->index());
+            archive::IndexHeader h;
+            h.raw_size = h.stored_size = body.size();
+            archive::Trailer tr = rd->trailer();
+            tr.secondary_index_offset = 0;
+            Bytes bare(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(end));
+            for (const Bytes& part : {archive::encode_index_header(h, 0), body, archive::encode_trailer(tr)})
+                bare.insert(bare.end(), part.begin(), part.end());
+            return bare;
+        };
         if (engine::create_archive(o, pr) && fs::read_whole_file(a, bytes, 1u << 20)) {
             write_seed("plain.update", 0, bytes);
             write_seed("check-content.update", 1, bytes);
             write_seed("keep-deleted.update", 2, bytes);
             write_seed("dry-run.update", 4, bytes);
+            write_seed("purge.update", 32, bytes);
+            write_seed("delete.update", 32 + 2, bytes);
             Bytes damaged = bytes;
             if (damaged.size() > 80)
                 damaged[70] ^= 0xFF;
             write_seed("damaged-block.update", 0, damaged);
-
-            // Mode 16 repairs the checksums. One index that is stored uncompressed lets mutations of its
-            // fields through.
-            const auto rd = archive::ArchiveReader::open(a);
-            const std::size_t end = rd ? static_cast<std::size_t>(rd->trailer().primary_index_offset) : 0;
-            if (rd && end < bytes.size()) {
-                const Bytes body = archive::encode_index_body(rd->index());
-                archive::IndexHeader h;
-                h.raw_size = h.stored_size = body.size();
-                archive::Trailer tr = rd->trailer();
-                tr.secondary_index_offset = 0;
-                Bytes bare(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(end));
-                for (const Bytes& part :
-                     {archive::encode_index_header(h, 0), body, archive::encode_trailer(tr)})
-                    bare.insert(bare.end(), part.begin(), part.end());
-                write_seed("open-index.update", 16, bare);
-                write_seed("open-index-check-content.update", 17, bare);
-                write_seed("open-index-keep-deleted.update", 18, bare);
+            if (const auto bare = with_open_index()) {
+                write_seed("open-index.update", 16, *bare);
+                write_seed("open-index-check-content.update", 17, *bare);
+                write_seed("open-index-keep-deleted.update", 18, *bare);
+                write_seed("open-index-purge.update", 16 + 32, *bare);
+                write_seed("open-index-delete.update", 16 + 32 + 2, *bare);
             } else {
                 std::fprintf(stderr, "seed update open index failed\n");
                 ++failures;
@@ -1389,6 +1412,33 @@ int main(int argc, char** argv) {
             write_seed("recovery.update", 0, bytes);
         } else {
             std::fprintf(stderr, "seed update recovery failed\n");
+            ++failures;
+        }
+        // Mode 64: the new c.txt refers to its old version, and a second version reads what the first one
+        // left.
+        o.recovery_percent = 0;
+        o.profile = fuzz::update_profile();
+        bool refers = engine::create_archive(o, pr) && fs::read_whole_file(a, bytes, 1u << 20);
+        for (int versions = 1; refers && versions <= 2; ++versions) {
+            const std::string name = "old-versions-" + std::to_string(versions);
+            write_seed(name + ".update", 64, bytes);
+            write_seed(name + "-purge.update", 64 + 32, bytes);
+            const auto bare = with_open_index();
+            refers = bare.has_value();
+            if (!bare || versions == 2)
+                break;
+            write_seed("open-index-" + name + ".update", 64 + 16, *bare);
+            const std::string next = c_txt + "a line of the version after it\n";
+            put(in / "c.txt", Bytes(next.begin(), next.end()));
+            engine::UpdateOptions u;
+            u.archive = a;
+            u.inputs = {in};
+            u.profile = o.profile;
+            u.threads = 1;
+            refers = engine::update_archive(u, pr) && fs::read_whole_file(a, bytes, 1u << 20);
+        }
+        if (!refers) {
+            std::fprintf(stderr, "seed update old versions failed\n");
             ++failures;
         }
         stdfs::remove_all(root, ec);

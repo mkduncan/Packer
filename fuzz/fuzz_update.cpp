@@ -1,20 +1,23 @@
 // Fuzz target: incremental update of a damaged or crafted old archive.
 // Byte 0 selects flags (check_content, keep_deleted, dry_run, encrypted
-// password, repaired checksums) and the remaining bytes are written as the old
-// archive file.
+// password, repaired checksums, purge or delete, a profile whose updates refer
+// to old versions) and the remaining bytes are written as the old archive file.
 // Invariants:
 //  - never crashes, leaks, hangs, or exceeds the configured read limits;
 //  - if update reports success and wrote a new archive, the new archive passes
-//    full verification;
+//    full verification, and after a deletion no entry that was to go is in it;
 //  - if update fails or runs in dry-run mode, the old archive file is unchanged
 //    byte for byte and no temporary file remains.
 #include "archive/crypto.hpp"
 #include "archive/format.hpp"
+#include "archive/reader.hpp"
 #include "config/profile.hpp"
 #include "core/hash.hpp"
+#include "engine/selection.hpp"
 #include "engine/update.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
+#include "update_input.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -47,6 +50,10 @@ struct FuzzDir {
             std::ofstream f(input / "b.bin", std::ios::binary);
             for (int i = 0; i < 256; ++i)
                 f.put(static_cast<char>(i));
+        }
+        {
+            std::ofstream f(input / "c.txt", std::ios::binary);
+            f << fuzz::update_text(false);
         }
     }
     ~FuzzDir() {
@@ -120,12 +127,22 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     engine::UpdateOptions o;
     o.archive = arc;
     o.inputs = {env.input};
-    o.profile = *config::find_builtin("Quick");
+    o.profile = (mode & 64u) != 0 ? fuzz::update_profile() : *config::find_builtin("Quick");
     o.profile.resources.max_threads = 1;
     o.threads = 1;
     o.check_content = (mode & 1u) != 0;
     o.keep_deleted = (mode & 2u) != 0;
     o.dry_run = (mode & 4u) != 0;
+    const engine::Selection gone{{"*.txt"}, {}, false};
+    if ((mode & 32u) != 0) {
+        if (o.keep_deleted) {
+            o.keep_deleted = false;
+            o.inputs.clear();
+            o.remove = gone;
+        } else {
+            o.purge_deleted = true;
+        }
+    }
     o.limits.max_index_raw = 4ull << 20;
     o.limits.max_block_memory = 16ull << 20;
     o.limits.max_whole_stream = 8ull << 20;
@@ -152,6 +169,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         const auto vr = engine::verify_archive(arc, vo, vp);
         if (!vr || !vr->ok())
             std::abort();
+        if (o.remove) {
+            const auto x = archive::ArchiveReader::open(arc, o.limits, o.password);
+            if (!x || engine::choose_entries(x->index(), gone))
+                std::abort();
+        }
     }
     return 0;
 }

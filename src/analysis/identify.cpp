@@ -639,7 +639,7 @@ std::optional<Match> detect_av(ByteSpan h, std::uint64_t size, bool head_is_text
                      size_ok ? "RIFF WAVE header; RIFF size within the file" : "RIFF WAVE header",
                      fmt == 1 || fmt == 3 || fmt == 0xfffe ? "none (PCM)" : "codec-specific", "RIFF chunks");
             if (fmt == 1 || fmt == 0xfffe)
-                m.transforms = {"wav-flac", "delta"};
+                m.transforms = {"wav-takx", "wav-flac", "delta"};
             return size_ok ? m : damaged(m, "RIFF size exceeds the file size");
         }
         if (has(h, 8, "AVI "))
@@ -701,6 +701,9 @@ std::optional<Match> detect_av(ByteSpan h, std::uint64_t size, bool head_is_text
             return damaged(m, "first metadata block is not STREAMINFO");
         return m;
     }
+    if (has(h, 0, "TKX2") && u8(h, 4) == 2)
+        return make("takx", "TAK-X audio", "audio/x-takx", Category::audio, Confidence::high,
+                    "TKX2 signature with container version 2", "lossless or lossy (TAK-X)", "TKX2 chunks");
     if (has(h, 0, "OggS") && u8(h, 4) == 0) {
         if (contains(h, "OpusHead", 128))
             return make("opus", "Opus audio (Ogg)", "audio/ogg", Category::audio, Confidence::high,
@@ -721,7 +724,7 @@ std::optional<Match> detect_av(ByteSpan h, std::uint64_t size, bool head_is_text
         Match m = make("aiff", "AIFF audio", "audio/aiff", Category::audio, Confidence::high,
                        "IFF FORM AIFF header", pcm ? "none (PCM)" : "codec-specific", "IFF chunks");
         if (pcm)
-            m.transforms = {"wav-flac", "delta"};
+            m.transforms = {"wav-takx", "wav-flac", "delta"};
         return m;
     }
     if (has(h, 0, "MThd") && be32(h, 4) == 6)
@@ -1777,6 +1780,8 @@ std::string_view content_group(const Classification& c) noexcept {
     // A small one is not worth a block of its own.
     if (varies && c.inspected_bytes >= kHeadBytes)
         return "mixed";
+    if (c.format == "columns")
+        return "columns";
     if (textual(c.category) || c.text_content)
         return "text";
     if (c.format == "coff" || c.format == "ar")
@@ -1786,6 +1791,10 @@ std::string_view content_group(const Classification& c) noexcept {
     if (c.format == "pixels")
         return "pixels";
     return "binary";
+}
+
+bool holds_text(std::string_view group) noexcept {
+    return group == "text" || group == "columns";
 }
 
 Classification pixel_classification() {
@@ -1811,7 +1820,7 @@ std::span<const std::string_view> codec_preference(std::string_view group) noexc
     static constexpr std::string_view general[] = {"lzma2",     "lzma",    "zstd",  "bsc",   "ppmd",
                                                    "kanzi",     "brotli",  "zpaq",  "bzip2", "zopfli",
                                                    "deflate64", "deflate", "lzfse", "lz4",   "snappy"};
-    if (group == "text")
+    if (holds_text(group))
         return text;
     if (group == "executable" || group == "object")
         return exe;

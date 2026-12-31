@@ -38,9 +38,11 @@ enum class LinkPolicy : std::uint8_t { skip, restore };
 struct ExtractOptions {
     std::filesystem::path archive;
     std::filesystem::path destination;
-    std::vector<std::string> select; // archive paths ('/'-separated); empty = everything
-    std::vector<std::uint64_t>
-        select_entries; // entry indices (with their descendants), in addition to `select`
+    std::vector<std::string> select;  // names and patterns (engine/selection.hpp); empty = everything
+    std::vector<std::string> exclude; // patterns of what is left out of that
+    bool literal = false;             // `select` holds names only
+    // Entry indices (with their descendants), in addition to `select`; alone without `select` and `exclude`.
+    std::vector<std::uint64_t> select_entries;
     ExistingPolicy existing = ExistingPolicy::fail;
     NamePolicy names = NamePolicy::reject;
     CollisionPolicy collisions = CollisionPolicy::reject;

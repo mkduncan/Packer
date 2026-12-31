@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.28)
 
 # Application version (semantic versioning). The archive format is versioned
 # independently in src/archive/format.hpp; see docs/format/README.md.
-project(Packer VERSION 0.8.0 LANGUAGES C CXX
+project(Packer VERSION 0.9.0 LANGUAGES C CXX
         DESCRIPTION "Lossless archiver with reversible precompression and adaptive compression")
 
 # ---- Project parameters (change in this one place) ---------------------------
@@ -42,7 +42,7 @@ if(PACKER_PREBUILT_DEPS_DIR AND EXISTS "${PACKER_PREBUILT_DEPS_DIR}/PrebuiltDeps
   include("${PACKER_PREBUILT_DEPS_DIR}/PrebuiltDeps.cmake")
 else()
   # Engine dependencies (Permissive Production Build set; docs/dependency-audit.md).
-  foreach(dep zstd lz4 brotli brunsli xz libdeflate zlib snappy libbsc bzip2 lzmasdk zpaq zopfli lzfse kanzi flac charls
+  foreach(dep zstd lz4 brotli brunsli xz libdeflate zlib snappy libbsc bzip2 lzmasdk zpaq zopfli lzfse kanzi flac takx charls
               libwebp highway skcms libjxl blake3 xxhash libsodium nlohmann_json)
     include(deps/${dep})
   endforeach()

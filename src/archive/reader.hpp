@@ -114,7 +114,12 @@ public:
     // first use. A block that reads streams as dependencies follows the
     // blocks those streams come from and is itself left out: it is decoded
     // on demand.
-    [[nodiscard]] std::vector<std::uint64_t> read_order(std::span<const std::uint64_t> streams) const;
+    [[nodiscard]] std::vector<std::uint64_t> read_order(std::span<const std::uint64_t> streams) const {
+        return blocks_read(streams, false);
+    }
+    // The same with the blocks that read streams as dependencies.
+    [[nodiscard]] std::vector<std::uint64_t> blocks_read(std::span<const std::uint64_t> streams,
+                                                         bool dependent = true) const;
     // Decodes `blocks` (as read_order lists them) ahead of use on `threads`
     // worker threads while the decode memory of the blocks decoded ahead
     // and not yet used stays within `budget` bytes (one block at a time when
@@ -129,6 +134,9 @@ public:
     // output. Self-contained: copies only the needed index metadata.
     void prefetch_derived(std::span<const std::uint64_t> streams, unsigned threads, std::uint64_t budget,
                           const std::stop_token& stop = {});
+    // Called as a block begins to be decoded and when it is, from any thread. Before anything is read.
+    using DecodeWatch = std::function<void(std::uint64_t block, bool done)>;
+    void watch_decoding(DecodeWatch watch) { watch_ = std::move(watch); }
     // Records the planned sequence of stream reads, so the cache drops blocks
     // that no remaining stream needs (D-0084). A derived stream rebuilt from
     // far more bytes than its own is read a block at a time: its blocks are
@@ -170,6 +178,7 @@ private:
     std::string index_warning_;
     std::uint64_t seed_ = 0;
     std::shared_ptr<const ArchiveKeys> keys_; // encrypted archives
+    DecodeWatch watch_;
     std::optional<EncryptionRecord> encryption_record_;
     std::uint64_t encryption_overhead_ = 0;
 

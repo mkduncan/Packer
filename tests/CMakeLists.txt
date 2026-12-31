@@ -44,6 +44,7 @@ packer_add_test_executable(packer_unit_tests fast
   unit/test_stream_rebuilders.cpp
   unit/test_webp_jxl.cpp
   unit/test_wav_flac.cpp
+  unit/test_wav_takx.cpp
   unit/test_gif_rebuild.cpp
   unit/test_base64_split.cpp
   unit/test_column_split.cpp
@@ -55,6 +56,10 @@ packer_add_test_executable(packer_unit_tests fast
   unit/test_memory_fit.cpp
   unit/test_oom_policy.cpp
   unit/test_optimizer.cpp
+  unit/test_selection.cpp
+  unit/test_delete.cpp
+  unit/test_old_versions.cpp
+  unit/test_work_meter.cpp
   unit/test_analyze.cpp
   unit/test_bench.cpp
   unit/test_selftest.cpp
@@ -92,6 +97,8 @@ target_link_libraries(packer_unit_tests PRIVATE packer_libdeflate)
 target_link_libraries(packer_unit_tests PRIVATE packer_zstd)
 # test_wav_flac: libFLAC decodes the stored stream independently of the transform.
 target_link_libraries(packer_unit_tests PRIVATE packer_flac)
+# test_wav_takx: TAK-X decodes the stored stream independently of the transform.
+target_link_libraries(packer_unit_tests PRIVATE packer_takx)
 # test_codecs: Brotli's encoder with a failing allocator.
 target_link_libraries(packer_unit_tests PRIVATE packer_brotli)
 # test_stream_rebuilders: Snappy raw block encoding for custom-flush framed tests.
@@ -109,7 +116,7 @@ add_dependencies(packer_unit_tests packer_cli)
 add_executable(packer_dep_link_probe tools/dep_link_probe.cpp)
 target_link_libraries(packer_dep_link_probe PRIVATE packer::options packer_zstd packer_lz4 packer_brotli
   packer_lzma packer_libdeflate packer_zlib packer_snappy packer_libbsc packer_bzip2 packer_ppmd packer_zpaq
-  packer_blake3 packer_xxhash packer_json packer_brunsli packer_zopfli packer_lzfse packer_kanzi packer_flac
+  packer_blake3 packer_xxhash packer_json packer_brunsli packer_zopfli packer_lzfse packer_kanzi packer_flac packer_takx
   packer_libsodium packer_charls packer_webp packer_jxl)
 add_test(NAME full.Deps.StaticLinkProbe COMMAND packer_dep_link_probe)
 set_tests_properties(full.Deps.StaticLinkProbe PROPERTIES LABELS full)
@@ -180,7 +187,7 @@ if(WIN32 AND MSVC)
   if(PACKER_LLVM_NM)
     set(_libs packer_engine packer_zstd packer_lz4 packer_brotli liblzma packer_libdeflate packer_zlib
               packer_snappy packer_libbsc packer_bzip2 packer_ppmd packer_lzma_filters packer_lzma_enc packer_zpaq
-              packer_blake3 packer_brunsli packer_zopfli packer_lzfse packer_kanzi packer_flac packer_libsodium
+              packer_blake3 packer_brunsli packer_zopfli packer_lzfse packer_kanzi packer_flac packer_takx packer_libsodium
               packer_charls packer_webp packer_highway packer_skcms packer_jxl)
     if(TARGET packer_imgui)
       list(APPEND _libs packer_imgui SDL3-static)
@@ -360,6 +367,10 @@ add_test(NAME full.Cli.UpdateContract
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
           "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/update-contract" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/update_contract.cmake")
 set_tests_properties(full.Cli.UpdateContract PROPERTIES LABELS full)
+add_test(NAME full.Cli.EntriesContract
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/entries-contract" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/entries_contract.cmake")
+set_tests_properties(full.Cli.EntriesContract PROPERTIES LABELS full)
 packer_cli_test(InspectArchive 0 ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --json
   REGEX "\"decodable\": true" FIXTURE fuzz_seeds)
 packer_cli_test(VerifyChunkRefLimitEnforced 5
@@ -442,7 +453,7 @@ packer_cli_test(AnalyzeRejectsBadSampleBudget 2
 packer_cli_test(OptionScopingRejectsForeignFlag 2
   ARGS version --deterministic REGEX "unknown option")
 packer_cli_test(FormatsListsBasisAndCount 0
-  ARGS formats REGEX "detector.*signature.*1979 formats")
+  ARGS formats REGEX "detector.*signature.*1980 formats")
 packer_cli_test(ReaderLimitsAcceptedOnInspect 0
   ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --index-limit 16 --chunk-ref-limit 100000 --kdf-memory-limit 64 --json
   REGEX "\"decodable\": true" FIXTURE fuzz_seeds)

@@ -15,6 +15,7 @@
 #include "engine/create.hpp"
 #include "engine/dedup.hpp"
 #include "engine/dictionary.hpp"
+#include "engine/old_version.hpp"
 #include "engine/optimizer.hpp"
 #include "engine/progress.hpp"
 #include "filesystem/file.hpp"
@@ -82,6 +83,20 @@ public:
 
     Status finish();
 
+    // Of an update: the blocks that are not kept, by the digests of their chunks. A new block then names the
+    // old blocks of its bytes (BlockHint::origins).
+    using OldChunks = std::unordered_map<Digest256, std::shared_ptr<const OldBlock>, DigestHash>;
+    void set_old_chunks(OldChunks chunks) { old_chunks_ = std::move(chunks); }
+    // An old version whose blocks are kept, with chunks as the new index numbers them. New content refers to
+    // its pieces when it holds them (`referred`); see set_last_version for the others.
+    std::size_t add_old_version(OldVersion v);
+    // The last version of the file that is appended next (none for a new file): the block that held it, when
+    // that is not kept, and the versions whose pieces are the dictionary for what is new in the file.
+    void set_last_version(std::shared_ptr<const OldBlock> block, std::vector<std::size_t> versions) {
+        last_version_ = std::move(block);
+        versions_ = std::move(versions);
+    }
+
     std::uint64_t blocks = 0, stored_blocks = 0;
     double blocked_seconds = 0;
     std::uint64_t duplicate_chunks = 0, duplicate_chunk_bytes = 0;
@@ -117,6 +132,7 @@ private:
         std::uint64_t dict_cost = 0, dict_gain = 0;
         std::uint32_t dict_tests = 0;
         std::uint64_t sealed = 0;
+        std::vector<std::size_t> versions; // of the files in `buf`
     };
     static constexpr std::uint32_t kMaxDictionaryTests = 8;
     struct Run {
@@ -151,6 +167,7 @@ private:
     Status dictionary_step(Lane& L);
     Status seal_dictionary(Lane& L);
     Status seal(Lane& L);
+    std::optional<BlockHint::Dictionary> old_dictionary(const std::vector<std::size_t>& versions);
     std::uint64_t block_need(const BlockHint& hint, std::uint64_t raw_bytes) const;
     Status drain_ready();
     Status drain_inflight();
@@ -193,6 +210,12 @@ private:
     std::uint64_t next_block_ = 0;
     std::uint64_t expected_real_block_ = 0;
     std::vector<std::vector<std::pair<std::uint64_t, std::uint64_t>>> logical_to_real_;
+    OldChunks old_chunks_;
+    std::shared_ptr<const OldBlock> last_version_;
+    std::vector<OldVersion> old_versions_;
+    std::vector<std::size_t> versions_; // of the file that is appended
+    ChunkMap old_pieces_;
+    DigestSet referred_; // pieces that new content refers to
 };
 
 struct ReadOutcome {
@@ -309,6 +332,16 @@ Result<ReadOutcome> copy_stream_reencode(archive::ArchiveReader& reader, std::ui
                                          archive::Index& index, std::string_view name,
                                          const config::Profile& profile, bool deterministic, Progress& pr,
                                          const std::stop_token& stop, unsigned threads);
+
+// Takes over a file of the old archive that has not changed, when not all of its blocks are kept. The way it
+// was taken apart stays. Of the parts that are stored, the chunks in kept blocks stay where they are, and the
+// others are read and packed again. `chunk_map` holds the new number of each kept chunk, and `stream_map`
+// that of each stream, or the largest number; what is made here is entered. Returns the new stream.
+Result<std::uint64_t> copy_parts(archive::ArchiveReader& reader, std::uint64_t old_stream,
+                                 const std::vector<std::uint64_t>& chunk_map,
+                                 std::vector<std::uint64_t>& stream_map, Builder& b, archive::Index& index,
+                                 std::string_view name, const config::Profile& profile, Progress& pr,
+                                 const std::stop_token& stop);
 
 bool same_path(const std::filesystem::path& a, const std::filesystem::path& b);
 

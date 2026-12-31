@@ -92,7 +92,7 @@ evaluated (`D-0049`) and not adopted for format v1:
 
 - Every decoder that sees archive bytes (zstd, LZ4, Brotli, liblzma,
   libdeflate, zlib, Snappy, libbsc, bzip2, PPMd, libzpaq, Brunsli, LZFSE,
-  Kanzi, libFLAC, CharLS, libwebp, libjxl with Highway/skcms, and the
+  Kanzi, libFLAC, TAK-X, CharLS, libwebp, libjxl with Highway/skcms, and the
   first-party filters and transforms) is built from pinned source, runs
   under the checks and allocation caps above, and is exercised by the fuzz
   targets under AddressSanitizer. libzpaq's interpreter, the one decoder
@@ -213,8 +213,14 @@ fails the operation with an error rather than continuing.
 - Third-party decoders run in-process (L-029).
 - Deleted or replaced file bytes can remain inside solid blocks copied by
   `packer update` while kept blocks stay within the 25% per-block and 3%
-  whole-archive dead-byte limits (L-040); users who need deleted content
-  removed for certain must write a fresh archive with `packer create`.
+  whole-archive dead-byte limits, and as the old version that a changed file
+  refers to (L-040). `packer delete` and `packer update --purge-deleted` write
+  an archive that holds none of them (D-0106). The old archive's bytes stay on
+  the disk until they are overwritten, and what a kept file has in common with
+  a deleted one stays in the archive.
+- An update reads the old archive's blocks and takes over their methods and
+  parameters. They pass the limits of extraction first, and the `update` and
+  `archive` fuzz targets cover that way.
 - Undefined behavior that the libraries rely on by design: the LZMA SDK's
   branch converters access memory at unaligned
   addresses, which x86, x64, and ARM64 support, and Brotli's encoder forms

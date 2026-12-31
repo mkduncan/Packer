@@ -938,8 +938,10 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
             }
         }
         const std::string sub = part.empty() ? std::to_string(i + 1) : part + "/" + std::to_string(i + 1);
-        const analysis::Classification c =
+        analysis::Classification c =
             out.pixels == i ? analysis::pixel_classification() : classify_part(out.parts[i]);
+        if (out.columns == i)
+            c.format = c.base_format = "columns";
         PACKER_TRY_ASSIGN(const std::uint64_t id, put(out.parts[i], c, nullptr, depth + 1, sub, h));
         inputs.push_back(id);
     }

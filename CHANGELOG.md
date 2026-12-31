@@ -5,6 +5,41 @@ the archive format is versioned independently (docs/format/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-31
+
+An archive you can work with: updates are quick, files can be deleted so that their content is gone, `list` and `extract` find files by pattern, and the command line says how long a job will still take.
+
+### Changed behaviour
+- **Archives with WAVE or AIFF audio that are made at Maximum or Extreme need `0.9.0` or later to extract these files.** They are stored with the new method `wav-takx`; `0.8.0` still extracts the rest of such an archive. *What you must do:* nothing if you extract with `0.9.0`. For archives that `0.8.0` must read whole, create with `--set transforms.wav-takx=false`, or at Balanced, where nothing changes ([D-0110](docs/decision-log.md#d-0110)).
+- **`packer list` prints a table with a heading.** Besides type, size, date and name, it now shows each file's share of the packed bytes and its methods, and ends with the totals. *What you must do:* nothing, unless a script reads this output; `--json` is meant for that, and its new fields are `packed_bytes` and `method`.
+- **`*` and `?` in a name for `extract` and `list` are now patterns.** *What you must do:* add `--literal` for an entry whose name really holds one of them ([cli.md](docs/cli.md#names-and-patterns)).
+- **An update keeps old versions of changed files as long as the new ones refer to them.** They can be read out of the archive with special tools, as deleted files can. *What you must do:* nothing, or give `--purge-deleted` when no byte of them may stay.
+
+### Added
+- **`packer delete <archive> <pattern>...` removes entries, and their content is really gone from the archive.** Every block that holds a byte of them is packed anew without it, also when a kept file shares a part of the block, and the archive replaces the old one in one step after it was verified. `--dry-run` lists what would go. `packer update --purge-deleted` does the same for files that are gone from the folder. What no program can erase for certain are the bytes of the old archive file on the disk ([cli.md](docs/cli.md#delete), [D-0106](docs/decision-log.md#d-0106)).
+- **`packer extract a.pkra "*.txt"`, `packer list a.pkra "docs/**" --exclude "*.tmp"`:** `list`, `extract` and `delete` take patterns ([D-0107](docs/decision-log.md#d-0107)).
+- **WAVE and AIFF audio is 3% smaller at Maximum:** the 11 files of `wav-cc0` (32,482,096 bytes) take 16,228,926 bytes instead of 16,738,068. It takes about twice as long, as shown below.
+- **On a terminal, `create`, `update`, `extract`, `verify` and `repair` show how long they will still take.** The display moves every second in every part of a job; in the CI runs it stood still for 1.04 seconds at most. In a job of a minute or more, the time that it shows at half of it was at most 24% off for `sources` and `silesia` at Maximum; at other times it can be further off. What `--progress` writes into a file has not changed ([D-0109](docs/decision-log.md#d-0109)).
+
+### Changed
+- **Updates are quick, also when the largest block has to be made anew.** With ten changed files of `sources`, the slowest of ten updates took 0.30 times as long as `create` at Balanced (ten series; `0.8.0`: 1.03) and 0.11 times at Maximum (`0.8.0`: 1.01), and ten updates made the archive at most 0.19% larger than a new one (`0.8.0`: 5.77%). Where a changed file is most of its block, as in `silesia`, an update still takes 0.66 times as long as `create` (`0.8.0`: 1.10). A changed file now refers to what it still holds of its old version, and a block that is packed anew gets the method that won last time. `0.8.0` reads the archives ([D-0105](docs/decision-log.md#d-0105)).
+- **The cells of CSV and JSON-lines files get blocks of their own.** At Maximum the 7 files of `tables` take 8,819,685 bytes instead of 9,043,729, in 47 instead of 78 seconds, and are extracted twice as fast; at Balanced they take 0.2% more. The rows of numbers in C headers are no longer taken for tables, and `silesia` takes 43,131,419 bytes at Maximum instead of 43,157,947 ([D-0108](docs/decision-log.md#d-0108)).
+
+### Slower than before, and more memory
+- **WAVE and AIFF audio takes twice as long at Maximum and Extreme,** to create and to extract, because TAK-X does more to make it smaller. **Tables need more memory to create at Maximum,** because their cells have blocks of their own now, and more is packed at once. Medians with four threads, `0.8.0` first; the memory is the highest of all runs:
+
+  | Files | Profile | Create, s | Extract, s | Memory to create, MiB | Memory to extract, MiB |
+  | :--- | :--- | ---: | ---: | ---: | ---: |
+  | `wav-cc0`, 32 MB | Maximum | 1.68 to 3.20 | 0.16 to 0.32 | 88 to 142 | 58 to 59 |
+  | `tables`, 69 MB | Balanced | 1.52 to 1.49 | 0.23 to 0.24 | 237 to 283 | 113 to 107 |
+  | | Maximum | 78.32 to 46.91 | 1.07 to 0.53 | 419 to 678 | 172 to 194 |
+
+### Performance
+- The other data sets keep their size and their speed ([every data set](docs/reports/release-0.9.0-against-0.8.0.md)).
+
+### Known limits
+- **At Balanced, some kinds of files take minutes to pack.** Measured with `0.8.0`, whose code for this has not changed, on a GitHub runner with four threads and up to two runs: 475 Office files (62.9 MB) took 309 and 506 seconds, for which 7-Zip at `-mx=9` needs 4; three `.tar.xz` files (34.1 MB) 117 and 123, and they did not get smaller; 466 files of game data, mostly PNG images (62.9 MB), 103; and an ISO image of Linux (64 MB) 46 and 51. Packer unpacks what is packed inside these files and looks for the settings that make the same bytes again, for small DEFLATE streams also with the slow encoder Zopfli. `--set transforms.xz-rebuild=false` leaves this out for xz data: the `.tar.xz` files then took 0.3 seconds and the ISO image 3.4, at the same size; at Maximum it would cost the 5% that such files get smaller there ([L-041](docs/known-limitations.md#l-041)).
+
 ## [0.8.0] - 2026-12-30
 
 CSV and JSON-lines files get smaller, GIF images are packed three and a half times as fast at Maximum, and e-mails with attachments are extracted twice as fast.

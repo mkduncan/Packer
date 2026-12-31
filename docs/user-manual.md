@@ -13,7 +13,7 @@ within your time and memory limits. Every archive it writes is read back and
 checked before it is kept, and every file it extracts is checked against the
 digest stored for it.
 
-This manual covers Packer version 0.8.0 (MIT License).
+This manual covers Packer version 0.9.0 (MIT License).
 
 ## Contents
 
@@ -49,8 +49,8 @@ Published release binaries are currently unsigned (no Authenticode or
 notarization certificate is configured; see `docs/release.md` and
 `SECURITY.md`). Check the download against the published checksum before use,
 for example in PowerShell:
-`Get-FileHash packer-0.8.0-windows-x64.zip -Algorithm SHA256`
-(or `sha256sum packer-0.8.0-linux-x64.tar.gz` / `sha256sum -c SHA256SUMS.txt` on
+`Get-FileHash packer-0.9.0-windows-x64.zip -Algorithm SHA256`
+(or `sha256sum packer-0.9.0-linux-x64.tar.gz` / `sha256sum -c SHA256SUMS.txt` on
 Linux, `shasum -a 256 -c --ignore-missing SHA256SUMS.txt` on macOS), and compare
 it with the `.sha256` file or `SHA256SUMS.txt` published next to the release
 archive. macOS refuses to start a program that was downloaded with a browser and
@@ -187,7 +187,9 @@ Common tasks:
 | Smaller, slower | `packer create photos.pkra D:\Photos --profile Maximum` |
 | Reproducible archive | `packer create out.pkra src --deterministic` |
 | Encrypted archive | `packer create private.pkra D:\Private --encrypt` (asks for the password twice) |
+| Delete files from an archive | `packer delete photos.pkra Photos/2019 "*.tmp"` |
 | See what is inside | `packer list photos.pkra` |
+| Find files in it | `packer list photos.pkra "*.jpg"` |
 | Structure and methods | `packer inspect photos.pkra` |
 | Check an archive | `packer verify photos.pkra` |
 | Archive that can be repaired later | `packer create photos.pkra D:\Photos --recovery 3%` |
@@ -195,6 +197,7 @@ Common tasks:
 | Rescue what is left without a record | `packer salvage photos.pkra --output D:\Rescued` |
 | Extract everything | `packer extract photos.pkra --output D:\Restore` |
 | Extract some entries | `packer extract photos.pkra Photos/2024 --output D:\Restore` |
+| Extract files by pattern | `packer extract photos.pkra "*.jpg" --output D:\Restore` |
 | Continue an interrupted extraction | `packer extract photos.pkra --output D:\Restore --existing resume` |
 | Estimate before archiving | `packer analyze D:\Photos --profile Quick --profile Maximum` |
 | Benchmark on your files | `packer bench D:\Sample --compare-profile Balanced --compare-profile Maximum` |
@@ -211,13 +214,24 @@ removes file and folder names from a report you want to share.
 unchanged blocks, verifies the new archive in full, and only then replaces
 the old file. To keep repeatedly updated archives compact, it re-encodes
 blocks over 25% dead, drops the deadest blocks whenever whole-archive dead
-bytes exceed 3%, and joins small solid blocks from earlier updates. If a
-deleted or replaced file sat in a kept block within those limits, its bytes
-can still sit inside the kept block; write a fresh archive with `create` when
-deleted content must be gone for certain. A changed large file is stored whole
-again. New content is compressed with the built-in profile that the archive was
+bytes exceed 3%, and joins small solid blocks from earlier updates. A changed
+file refers to what it still holds of its last version, so that a small change
+costs few bytes. New content is compressed with the built-in profile that the archive was
 made with; an archive that names none (from 0.6.0 or earlier, or made with
 changed settings) gets Balanced, unless `--profile` is given.
+
+After an update, bytes of a deleted file or of an old version can still sit in a
+block that holds other files too. `packer delete` and `packer update
+--purge-deleted` pack such blocks anew, so that the new archive holds none of
+them. Two things stay all the same: what a file you keep has in common with a
+deleted one, and the bytes of the old archive on the disk until something else
+takes their place. No program can promise to erase those; an archive that may
+have to lose content one day is best encrypted from the start.
+
+`packer extract`, `list`, and `delete` take paths as `list` prints them and
+patterns: `"*.txt"` is every text file in any folder, `"docs/**"` everything
+below `docs`. Put patterns in quotation marks. `packer list` also shows what
+each file takes in the archive; files that share a block share its bytes.
 
 ## 5. Profiles
 

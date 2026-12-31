@@ -42,6 +42,7 @@ add_library(packer_engine STATIC
   core/system_info.cpp
   core/unicode.cpp
   core/version.cpp
+  core/work_meter.cpp
   engine/content_map.cpp
   engine/create.cpp
   engine/decompose.cpp
@@ -53,10 +54,13 @@ add_library(packer_engine STATIC
   engine/policy.cpp
   engine/analyze.cpp
   engine/bench.cpp
+  engine/decode_times.cpp
   engine/progress.cpp
   engine/report_json.cpp
   engine/repair.cpp
   engine/salvage.cpp
+  engine/old_version.cpp
+  engine/selection.cpp
   engine/selftest.cpp
   engine/update.cpp
   engine/verify.cpp
@@ -76,7 +80,9 @@ add_library(packer_engine STATIC
   transforms/pixel_codecs.cpp
   transforms/reencode.cpp
   transforms/bzip2_rebuild.cpp
+  transforms/pcm_file.cpp
   transforms/wav_flac.cpp
+  transforms/wav_takx.cpp
   transforms/gif_rebuild.cpp
   transforms/base64_split.cpp
   transforms/column_split.cpp
@@ -92,7 +98,7 @@ add_library(packer_engine STATIC
 )
 target_include_directories(packer_engine PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(packer_engine PUBLIC packer::options PRIVATE packer_zstd packer_lz4 packer_libdeflate packer_snappy packer_brotli packer_lzma packer_bzip2 packer_libbsc packer_ppmd packer_lzma_filters packer_lzma_enc packer_libsodium packer_zlib packer_brunsli packer_zpaq packer_zopfli packer_lzfse packer_kanzi packer_flac packer_charls packer_webp packer_jxl packer_blake3 packer_xxhash packer_json)
+target_link_libraries(packer_engine PUBLIC packer::options PRIVATE packer_zstd packer_lz4 packer_libdeflate packer_snappy packer_brotli packer_lzma packer_bzip2 packer_libbsc packer_ppmd packer_lzma_filters packer_lzma_enc packer_libsodium packer_zlib packer_brunsli packer_zpaq packer_zopfli packer_lzfse packer_kanzi packer_flac packer_takx packer_charls packer_webp packer_jxl packer_blake3 packer_xxhash packer_json)
 
 add_library(packer_cli_lib STATIC cli/cli.cpp cli/password.cpp)
 target_link_libraries(packer_cli_lib PUBLIC packer_engine PRIVATE packer_json)

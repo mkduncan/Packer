@@ -751,7 +751,7 @@ Result<Estimate> estimate_profile(const config::Profile& p, const fs::ScanResult
             std::vector<std::size_t> lens(tbytes->size() / 4096, 4096);
             lens.back() += tbytes->size() % 4096;
             auto dict = train_dictionary(*tbytes, lens, cfg.dictionary_size, cfg.dictionary_effort,
-                                         L.hint.lane == "text");
+                                         analysis::holds_text(L.hint.lane));
             if (!dict) {
                 if (dict.error().code == ErrorCode::out_of_memory)
                     return std::unexpected(dict.error());

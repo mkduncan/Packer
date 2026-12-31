@@ -35,7 +35,12 @@ bool glob_match(std::string_view p, std::string_view s) noexcept {
     auto lower = [](char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); };
     std::size_t pi = 0, si = 0, star = std::string_view::npos, mark = 0;
     while (si < s.size()) {
-        if (pi < p.size() && (p[pi] == '?' || lower(p[pi]) == lower(s[si]))) {
+        if (pi < p.size() && p[pi] == '?') {
+            ++pi;
+            ++si;
+            while (si < s.size() && (static_cast<unsigned char>(s[si]) & 0xC0) == 0x80)
+                ++si; // the rest of a UTF-8 character
+        } else if (pi < p.size() && p[pi] != '*' && lower(p[pi]) == lower(s[si])) {
             ++pi;
             ++si;
         } else if (pi < p.size() && p[pi] == '*') {
