@@ -164,9 +164,9 @@ TEST(Notices, ListEveryLinkedLibraryWithItsLicenseText) {
     const std::string_view text = notices::third_party_notices();
     ASSERT_FALSE(text.empty());
     EXPECT_TRUE(text.starts_with("Third-party notices for "));
-    const char* libraries[] = {"zstd",   "lz4",   "brotli",  "xz",     "libdeflate",   "zlib",   "snappy",
-                               "libbsc", "bzip2", "lzmasdk", "zpaq",   "brunsli",      "zopfli", "lzfse",
-                               "kanzi",  "flac",  "blake3",  "xxhash", "nlohmann_json"};
+    const char* libraries[] = {"zstd",   "lz4",   "brotli",  "xz",     "libdeflate", "zlib",         "snappy",
+                               "libbsc", "bzip2", "lzmasdk", "zpaq",   "brunsli",    "zopfli",       "lzfse",
+                               "kanzi",  "flac",  "takx",    "blake3", "xxhash",     "nlohmann_json"};
     for (const char* name : libraries) {
         SCOPED_TRACE(name);
         const auto at = text.find(std::string("\n==== ") + name + " ");
