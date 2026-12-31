@@ -1,0 +1,41 @@
+# Temporary: how the sample of a block compares with the whole block (0.9.0). Never merged.
+name: exp-samples
+on:
+  push:
+    branches: [exp/0.9.0-samples]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: exp-samples-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        corpora: [sources silesia, enwik8 logs, mixed docs-office, public-text binaries]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: program
+          path: program
+          run-id: 52948575449
+          github-token: ${{ github.token }}
+      - run: |
+          set -uo pipefail
+          chmod +x program/packer
+          for c in ${{ matrix.corpora }}; do
+            python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only $c > /dev/null
+            echo "=== $c"
+            program/packer create /tmp/$c.pkra /tmp/corpora/$c/data --profile maximum --json > /tmp/$c.json
+            python3 scripts/exp-samples.py /tmp/$c.json
+          done
