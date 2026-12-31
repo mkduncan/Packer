@@ -4,15 +4,20 @@
   {
    "name": "kinds-a",
    "corpora": "",
-   "run": "bash research/fetch.sh office pdf mail sqlite disk qcow iso 2>&1 | grep -v Cloning; python3 research/kinds.py office pdf mail sqlite disk qcow iso"
+   "run": "bash research/fetch.sh pdf office 2>&1 | grep -v Cloning; python3 research/kinds.py pdf office"
   },
   {
    "name": "kinds-b",
    "corpora": "",
-   "run": "bash research/fetch.sh node python jar deb apk xz 2>&1 | grep -v Cloning; python3 research/kinds.py node python jar deb apk xz"
+   "run": "bash research/fetch.sh mail sqlite disk qcow iso 2>&1 | grep -v Cloning; python3 research/kinds.py mail sqlite disk qcow iso"
   },
   {
    "name": "kinds-c",
+   "corpora": "",
+   "run": "bash research/fetch.sh node python jar deb apk xz 2>&1 | grep -v Cloning; python3 research/kinds.py node python jar deb apk xz"
+  },
+  {
+   "name": "kinds-d",
    "corpora": "",
    "run": "bash research/fetch.sh game kart netcdf model mesh video photo 2>&1 | grep -v Cloning; python3 research/kinds.py game kart netcdf model mesh video photo"
   },

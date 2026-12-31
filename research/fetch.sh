@@ -17,7 +17,15 @@ for p in fs:
 P
 }
 for k in "$@"; do mkdir -p $K/$k; cd $K/$k; case $k in
-  office) sparse apache/poi test-data office; find $K/office -type f ! \( -iname '*.docx' -o -iname '*.xlsx' -o -iname '*.pptx' -o -iname '*.doc' -o -iname '*.xls' -o -iname '*.ppt' -o -iname '*.xlsm' -o -iname '*.vsdx' \) -delete; cap $K/office 60;;
+  office) sparse apache/poi test-data office; find $K/office -type f ! \( -iname '*.docx' -o -iname '*.xlsx' -o -iname '*.pptx' -o -iname '*.doc' -o -iname '*.xls' -o -iname '*.ppt' -o -iname '*.xlsm' -o -iname '*.vsdx' \) -delete; python3 - $K/office <<'P'
+import sys, pathlib, zipfile
+for p in pathlib.Path(sys.argv[1]).rglob('*'): # test files made to be broken or to inflate without end are no example of what people keep
+    if p.is_file():
+        try:
+            if p.suffix.lower() in ('.docx', '.xlsx', '.pptx', '.xlsm', '.vsdx') and sum(i.file_size for i in zipfile.ZipFile(p).infolist()) > 30 << 20: p.unlink()
+        except Exception: p.unlink()
+P
+  cap $K/office 60;;
   pdf) sparse mozilla/pdf.js test/pdfs pdf; find $K/pdf -type f ! -iname '*.pdf' -delete; cap $K/pdf 60;;
   mail) for m in 2010-January 2010-February 2010-March 2010-April 2012-May 2012-June; do get https://stat.ethz.ch/pipermail/r-help/$m.txt.gz $m.gz; done; gunzip -f *.gz;;
   sqlite) get https://github.com/jpwhite3/northwind-SQLite3/raw/main/dist/northwind.db northwind.db; get https://github.com/lerocha/chinook-database/raw/master/ChinookDatabase/DataSources/Chinook_Sqlite.sqlite chinook.sqlite;;
