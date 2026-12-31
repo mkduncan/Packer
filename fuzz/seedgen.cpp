@@ -1092,12 +1092,15 @@ int main(int argc, char** argv) {
         ++failures;
     }
     const std::pair<std::string_view, std::string_view> derived[] = {
-        {"deflate-rebuild", "gzip"},   {"jpeg-brunsli", "jpeg"},      {"jpeg-jxl", "jpeg-jxl-in"},
-        {"bcj2-x86", "x86"},           {"png-unfilter", "png-image"}, {"bzip2-rebuild", "bzip2"},
-        {"wav-flac", "wav-audio"},     {"zstd-rebuild", "zstd"},      {"lz4-rebuild", "lz4"},
-        {"xz-rebuild", "xz"},          {"brotli-rebuild", "brotli"},  {"snappy-rebuild", "snappy"},
-        {"lzma-rebuild", "lzip"},      {"image-filter", "tga-rgba"},  {"webp-rebuild", "webp"},
-        {"jxl-rebuild", "jxl"},        {"gif-rebuild", "gif"},        {"base64-split", "base64"},
+        {"deflate-rebuild", "gzip"},    {"jpeg-brunsli", "jpeg"},
+        {"jpeg-jxl", "jpeg-jxl-in"},    {"bcj2-x86", "x86"},
+        {"png-unfilter", "png-image"},  {"bzip2-rebuild", "bzip2"},
+        {"wav-flac", "wav-audio"},      {"zstd-rebuild", "zstd"},
+        {"lz4-rebuild", "lz4"},         {"xz-rebuild", "xz"},
+        {"brotli-rebuild", "brotli"},   {"snappy-rebuild", "snappy"},
+        {"lzma-rebuild", "lzip"},       {"image-filter", "tga-rgba"},
+        {"webp-rebuild", "webp"},       {"jxl-rebuild", "jxl"},
+        {"gif-rebuild", "gif"},         {"base64-split", "base64"},
         {"column-split", "json-lines"}, {"wav-takx", "aiff-audio"}};
     for (const auto& [key, sample_name] : derived)
         for (const auto& [name, data] : samples) {
