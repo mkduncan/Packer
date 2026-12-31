@@ -29,12 +29,14 @@ P
   pdf) sparse mozilla/pdf.js test/pdfs pdf; find $K/pdf -type f ! -iname '*.pdf' -delete; cap $K/pdf 60;;
   mail) for m in 2010-January 2010-February 2010-March 2010-April 2012-May 2012-June; do get https://stat.ethz.ch/pipermail/r-help/$m.txt.gz $m.gz; done; gunzip -f *.gz;;
   sqlite) get https://github.com/jpwhite3/northwind-SQLite3/raw/main/dist/northwind.db northwind.db; get https://github.com/lerocha/chinook-database/raw/master/ChinookDatabase/DataSources/Chinook_Sqlite.sqlite chinook.sqlite;;
+  sqlite2) for p in proj-data qgis-providers-common; do apt-get download $p 2>/dev/null; done; for d in *.deb; do dpkg-deb -x $d x; done; rm -f *.deb; find x -type f \( -name '*.db' -o -name '*.sqlite' \) -exec mv {} . \; ; rm -rf x; for f in /var/lib/command-not-found/commands.db; do [ -s $f ] && cp $f .; done; ls -l;;
   disk) get https://download.cirros-cloud.net/0.6.2/cirros-0.6.2-x86_64-disk.img cirros.qcow2; qemu-img convert -O raw cirros.qcow2 cirros.raw;;
   qcow) get https://download.cirros-cloud.net/0.6.2/cirros-0.6.2-x86_64-disk.img cirros.qcow2;;
   iso) get https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/x86_64/alpine-virt-3.20.3-x86_64.iso alpine.iso;;
   node) npm init -y >/dev/null; npm install --ignore-scripts --no-audit --no-fund --silent typescript@5.4.5 webpack@5.91.0 eslint@8.57.0 react-scripts@5.0.1 >/dev/null 2>&1; find . -type l -delete; find . -type f | wc -l;;
   python) python3 -m pip install -q --target . --only-binary=:all: numpy==1.26.4 pandas==2.2.2 matplotlib==3.8.4 requests==2.31.0 2>&1 | tail -1; find . -type l -delete;;
   jar) for u in org/springframework/spring-core/6.1.6/spring-core-6.1.6 com/google/guava/guava/33.1.0-jre/guava-33.1.0-jre org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0 com/fasterxml/jackson/core/jackson-databind/2.17.0/jackson-databind-2.17.0 org/hibernate/orm/hibernate-core/6.4.4.Final/hibernate-core-6.4.4.Final io/netty/netty-common/4.1.109.Final/netty-common-4.1.109.Final org/scala-lang/scala-library/2.13.13/scala-library-2.13.13; do get https://repo1.maven.org/maven2/$u.jar $(basename $u).jar; done;;
+  srczip) get https://github.com/git/git/archive/refs/tags/v2.45.0.zip git.zip; get https://github.com/redis/redis/archive/refs/tags/7.2.4.zip redis.zip; get https://github.com/django/django/archive/refs/tags/5.0.6.zip django.zip; for z in *.zip; do echo "$z $(unzip -Z1 $z | wc -l) members"; done;;
   deb) for p in vim-common git python3.12-minimal libicu74 perl-base openssl curl gdb; do apt-get download $p 2>/dev/null; done;;
   game) apt-get download openarena-data 2>/dev/null || true; for d in *.deb; do dpkg-deb -x $d x; done; rm -f *.deb; find x -type f -name '*.pk3' -exec mv {} . \; ; rm -rf x; cap $K/game 90;;
   kart) apt-get download supertuxkart-data 2>/dev/null; for d in *.deb; do dpkg-deb -x $d x; done; rm -f *.deb; find . -type l -delete; cap $K/kart 60;;
