@@ -1,0 +1,193 @@
+# Experiment, never merged: what the quick checks do not cover, before the full run of 0.9.0.
+name: exp-early
+on:
+  push:
+    branches: ["exp/0.9.0-early"]
+permissions:
+  contents: read
+jobs:
+  linux-asan-ubsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/linux-asan-ubsan
+          key: thirdparty-linux-asan-ubsan-d63641d3b7e73576815efb69
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/linux-asan-ubsan
+          key: ccache-linux-asan-ubsan-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-asan-ubsan-
+      - run: bash scripts/apt-install.sh ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev ccache pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - name: Configure, build, and test (linux-asan-ubsan)
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/linux-asan-ubsan
+          CCACHE_MAXSIZE: 300M
+          CCACHE_COMPILERCHECK: content
+        run: |
+          set -euo pipefail
+          prebuilt="$PWD/.deps/prebuilt/linux-asan-ubsan"
+          if [ "${{ steps.tp-cache.outputs.cache-hit }}" = "true" ] && [ -f "$prebuilt/PrebuiltDeps.cmake" ]; then
+            cmake --preset linux-asan-ubsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+              -DPACKER_PREBUILT_DEPS_DIR="$prebuilt" \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-asan-ubsan
+          else
+            cmake --preset linux-asan-ubsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-asan-ubsan
+            python3 scripts/thirdparty-cache.py export --build-dir build/linux-asan-ubsan --out "$prebuilt"
+          fi
+          ctest --preset linux-asan-ubsan-full
+          ccache -s
+
+  linux-tsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/linux-tsan
+          key: thirdparty-linux-tsan-d63641d3b7e73576815efb69
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/linux-tsan
+          key: ccache-linux-tsan-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-tsan-
+      - run: bash scripts/apt-install.sh ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev ccache pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - name: Configure, build, and test (linux-tsan full suite)
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/linux-tsan
+          CCACHE_MAXSIZE: 300M
+          CCACHE_COMPILERCHECK: content
+        run: |
+          set -euo pipefail
+          prebuilt="$PWD/.deps/prebuilt/linux-tsan"
+          if [ "${{ steps.tp-cache.outputs.cache-hit }}" = "true" ] && [ -f "$prebuilt/PrebuiltDeps.cmake" ]; then
+            cmake --preset linux-tsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+              -DPACKER_PREBUILT_DEPS_DIR="$prebuilt" \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-tsan
+          else
+            cmake --preset linux-tsan -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset linux-tsan
+            python3 scripts/thirdparty-cache.py export --build-dir build/linux-tsan --out "$prebuilt"
+          fi
+          ctest --preset linux-tsan-full --output-on-failure
+          ccache -s
+
+  clang-tidy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/prebuilt/linux-clang
+          key: thirdparty-linux-clang-d63641d3b7e73576815efb69
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/tidy-cache/linux
+          key: tidy-linux-d63641d3b7e73576815efb69-${{ github.run_id }}
+          restore-keys: |
+            tidy-linux-d63641d3b7e73576815efb69-
+            tidy-linux-
+      - run: bash scripts/apt-install.sh ninja-build cmake clang-19 clang-tidy-19 libstdc++-14-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - name: Configure compile_commands.json and run clang-tidy on src/
+        run: |
+          set -euo pipefail
+          prebuilt="$PWD/.deps/prebuilt/linux-clang"
+          pb_arg=""
+          if [ -f "$prebuilt/PrebuiltDeps.cmake" ]; then
+            pb_arg="-DPACKER_PREBUILT_DEPS_DIR=$prebuilt"
+          else
+            echo "WARNING: prebuilt cache missing at $prebuilt; falling back to source configure." >&2
+          fi
+          cmake --preset linux-clang -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+            $pb_arg -DPACKER_BUILD_GUI=ON -DPACKER_BUILD_TESTS=OFF
+          python3 scripts/run-clang-tidy.py --build-dir build/linux-clang --tidy clang-tidy-19 \
+            --cache-dir .deps/tidy-cache/linux --jobs 4
+          python3 scripts/count-nolint.py --self-test --max-file scripts/nolint-budget.txt src
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/macos-release
+          key: thirdparty-macos-release-d63641d3b7e73576815efb69
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/macos-release
+          key: ccache-macos-release-${{ github.run_id }}
+          restore-keys: |
+            ccache-macos-release-
+      - name: Install ninja and ccache (bounded)
+        run: perl -e 'alarm 600; exec @ARGV' brew install ninja ccache
+      - name: Build and test macos-release
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/macos-release
+          CCACHE_MAXSIZE: 300M
+          CCACHE_COMPILERCHECK: content
+        run: |
+          set -euo pipefail
+          prebuilt="$PWD/.deps/prebuilt/macos-release"
+          if [ "${{ steps.tp-cache.outputs.cache-hit }}" = "true" ] && [ -f "$prebuilt/PrebuiltDeps.cmake" ]; then
+            cmake --preset macos-release -DPACKER_BUILD_GUI=OFF \
+              -DPACKER_PREBUILT_DEPS_DIR="$prebuilt" \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset macos-release -- -k 0  # list every error, not the first one
+          else
+            cmake --preset macos-release -DPACKER_BUILD_GUI=OFF \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset macos-release -- -k 0  # list every error, not the first one
+            python3 scripts/thirdparty-cache.py export --build-dir build/macos-release --out "$prebuilt"
+          fi
+          ctest --preset macos-release-full
+          ccache -s
+      - run: bash scripts/verify-static.sh build/macos-release
+      - name: Package the macOS CLI and smoke-test the unpacked package
+        run: |
+          set -euo pipefail
+          cmake -DBUILD_DIR=build/macos-release -DSOURCE_DIR=. -P scripts/package.cmake
+          ver="$(sed -n 's/^project(Packer VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt)"
+          python3 scripts/smoke-package.py --archive "dist/packer-${ver}-macos-arm64.tar.gz" --version "${ver}" \
+            --timeout 120 --work "${RUNNER_TEMP}/pkg-smoke-macos"
