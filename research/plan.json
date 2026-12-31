@@ -2,14 +2,9 @@
  "tools_run": "52911968552",
  "jobs": [
   {
-   "name": "dfx-corpora",
-   "corpora": "",
-   "run": "g++-14 -std=c++20 -O2 -mavx2 research/dfx.cpp -o /tmp/dfx-bin && python3 research/zself.py; mkdir -p /tmp/art; gh run download 52911968552 -n out-small -D /tmp/art; gh run download 52911968552 -n out-large -D /tmp/art; for c in docs-office sources mixed silesia; do python3 research/deflate.py $c /tmp/art/blocks-$c; done"
-  },
-  {
-   "name": "dfx-kinds",
-   "corpora": "",
-   "run": "g++-14 -std=c++20 -O2 -mavx2 research/dfx.cpp -o /tmp/dfx-bin && python3 research/zself.py; bash research/fetch.sh office pdf apk qcow jar 2>&1 | grep -v Cloning; for k in office pdf apk qcow jar; do mkdir -p /tmp/d-$k /tmp/work; rm -f /tmp/work/k.pkra; (cd /tmp/kinds/$k && PACKER_DUMP=/tmp/d-$k $GITHUB_WORKSPACE/stage/packer-counted create /tmp/work/k.pkra * --profile Maximum --deterministic --no-security --no-verify --threads 4 | tail -1); echo ROW $k $(du -sb /tmp/kinds/$k | cut -f1) bytes, archive $(stat -c %s /tmp/work/k.pkra); rm -f /tmp/d-$k/*block*; python3 research/deflate.py $k /tmp/d-$k; done"
+   "name": "dfx-proto",
+   "corpora": "docs-office sources mixed silesia",
+   "run": "sudo apt-get install -y -qq ninja-build cmake gcc-14 >/dev/null; python3 research/patch_dfx.py && cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DPACKER_BUILD_TESTS=OFF -DPACKER_WARNINGS_AS_ERRORS=OFF > /tmp/out/cfg.txt 2>&1; cmake --build --preset linux-static-core --target packer_cli > /tmp/out/build.txt 2>&1 || { grep -E 'error|Error' /tmp/out/build.txt | head -20; exit 1; }; cp build/linux-static-core/src/packer stage/packer-dfx; ls -l stage/packer-dfx; python3 research/cells.py 'docs-office|packer-0.8.0|Maximum||max|r3' 'docs-office|packer-dfx|Maximum||max-dfx|r3' 'docs-office|packer-0.8.0|Balanced||bal|r3' 'docs-office|packer-dfx|Balanced||bal-dfx|r3' 'sources|packer-0.8.0|Maximum||max|r3' 'sources|packer-dfx|Maximum||max-dfx|r3' 'sources|packer-0.8.0|Balanced||bal|r3' 'sources|packer-dfx|Balanced||bal-dfx|r3' 'mixed|packer-0.8.0|Maximum||max|r3' 'mixed|packer-dfx|Maximum||max-dfx|r3' 'mixed|packer-0.8.0|Balanced||bal|r3' 'mixed|packer-dfx|Balanced||bal-dfx|r3' 'silesia|packer-0.8.0|Balanced||bal|r3' 'silesia|packer-dfx|Balanced||bal-dfx|r3' 'silesia|packer-dfx|Maximum||max-dfx'"
   }
  ]
 }
