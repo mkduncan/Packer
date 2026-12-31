@@ -31,15 +31,22 @@ for seed in seeds:
     rng = random.Random(seed)
     slowest = dict.fromkeys(chains, 0.0); growth = dict.fromkeys(chains, 0.0); against = dict.fromkeys(chains, -1.0); rows = {c: [] for c in chains}
     for step in range(1, 11):
-        for f in rng.sample(files, changes): cu.mutate_corpus_file(f, step, rng)
-        size = {}
+        touched = rng.sample(files, changes)
+        for f in touched: cu.mutate_corpus_file(f, step, rng)
+        size = {}; report = {}
         for c, (packer, env) in chains.items():
             arc = g / f"{c}.pkra"
             t, r = run(packer, ["update", str(arc), str(tree), *base], env)
-            size[c] = arc.stat().st_size
+            size[c] = arc.stat().st_size; report[c] = (t, r)
             slowest[c] = max(slowest[c], t / create)
             against[c] = max(against[c], size[c] / size["0.8.0"] - 1)
             rows[c].append(f"{t:.2f}s{'F' if r['rebuilt_fresh'] else ''}/{r['blocks_copied']}+{r['blocks_encoded']}")
+        t, r = report["branch"]
+        if t > 0.3 * create or size["branch"] > 1.003 * size["0.8.0"]:
+            print(f"-- seed {seed} step {step}: {t:.2f} s, {size['branch']} against {size['0.8.0']} bytes, dead {r['dead_bytes_kept']} of {r['raw_bytes_kept']}")
+            for f in touched: print("     changed", f.relative_to(tree).as_posix(), f.stat().st_size)
+            for d in r["decisions"]: print("     block", d["lane"], d["raw_size"], d.get("stored_cost"), d["chosen"], "|", d["reason"][:160], "|", len(d.get("candidates", [])), "candidates")
+            for x in r["transforms"]: print("     transform", x["item"], x["method"], x["applied"], x["note"][:120])
         if step % every == 0:
             run(new, ["create", str(fresh), str(tree), *base, "--overwrite"])
             for c in chains:
