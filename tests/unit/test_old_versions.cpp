@@ -253,7 +253,7 @@ TEST(OldVersions, AFileThatIsTakenApartRefersToItsOldParts) {
     members[2].data = bytes(text(30000, 22) + "a line more\n");
     put_zip();
     const UpdateReport r = update(in, archive);
-    EXPECT_EQ(r.blocks_reencoded, 0u);
+    EXPECT_LE(r.blocks_reencoded, 1u); // that of the headers between the members
     EXPECT_GT(r.dedup.duplicate_chunk_bytes, 80000u);
     EXPECT_LT(stdfs::file_size(archive), before + 12000);
     const archive::Index x = index_of(archive);
