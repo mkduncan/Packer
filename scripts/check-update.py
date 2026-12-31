@@ -33,6 +33,8 @@ Modes:
        - Ten updates in a row of `sources` with ten changed files each, at Balanced
          and Maximum, and of `mixed` with one: none takes more than half the time of
          `create`, and in the end the archive is at most 2% larger than a new one.
+       - In an archive with 100,000 entries, a pattern finds a file in less than
+         twice the time that its name does.
 
   2. Single-corpus speed benchmark (`bench.yml` mode=update):
        python3 scripts/check-update.py --packer path/to/packer \\
@@ -824,6 +826,46 @@ def run_full_disk(packer: pathlib.Path, testtool: pathlib.Path, work: pathlib.Pa
     shutil.rmtree(d)
 
 
+def run_pattern_check(packer: pathlib.Path, work: pathlib.Path, max_ratio: float) -> None:
+    """In an archive with 100,000 entries, a pattern finds a file in less than twice the time that its name does."""
+    d = work / "patterns"
+    tree = d / "many"
+    for i in range(1000):
+        folder = tree / f"d{i // 40:02d}" / f"e{i % 40:02d}"
+        folder.mkdir(parents=True)
+        for k in range(99):
+            (folder / f"f{k:02d}.{'txt' if k % 10 == 0 else 'dat'}").write_bytes(b"%d %d\n" % (i, k))
+    (tree / "d07/e07/only-this.log").write_bytes(b"the one\n")
+    arc = d / "many.pkra"
+    run_cmd([str(packer), "create", str(arc), str(tree), "--profile", "Quick", "--quiet"])
+    entries = json.loads(run_cmd([str(packer), "list", str(arc), "--json"]).stdout)
+    blocks = json.loads(run_cmd([str(packer), "inspect", str(arc), "--json"]).stdout)["stored_block_bytes"]
+    if len(entries) < 100_000 or sum(e["packed_bytes"] for e in entries) != blocks:
+        raise RuntimeError(f"{len(entries)} entries share {sum(e['packed_bytes'] for e in entries)} of {blocks} bytes")
+    times: dict[str, list[float]] = {"many/d07/e07/only-this.log": [], "only-*.log": []}
+    for _ in range(5):
+        for name, taken in times.items():
+            shutil.rmtree(d / "x", ignore_errors=True)
+            t0 = time.perf_counter()
+            run_cmd([str(packer), "extract", str(arc), name, "--output", str(d / "x"), "--quiet"])
+            taken.append(time.perf_counter() - t0)
+            found = [p.relative_to(d / "x").as_posix() for p in (d / "x").rglob("*") if p.is_file()]
+            if found != ["many/d07/e07/only-this.log"]:
+                raise RuntimeError(f"{name}: {found}")
+    by_name, by_pattern = (sorted(t)[2] for t in times.values())
+    ratio, passed = check_speed_ratio(by_name, by_pattern, max_ratio)
+    if not passed:
+        raise RuntimeError(f"a pattern takes {by_pattern:.3f} s, the name {by_name:.3f} s ({ratio:.2f}x)")
+    shutil.rmtree(d / "x")
+    run_cmd([str(packer), "extract", str(arc), "*.txt", "--output", str(d / "x"), "--quiet"])
+    want = {p.relative_to(tree): p.read_bytes() for p in tree.rglob("*.txt")}
+    if {p.relative_to(d / "x/many"): p.read_bytes() for p in (d / "x/many").rglob("*") if p.is_file()} != want:
+        raise RuntimeError("*.txt did not restore exactly the text files")
+    print(f"[patterns] PASS: {len(entries)} entries: one file by pattern in {by_pattern:.3f} s, by name in {by_name:.3f} s "
+          f"({ratio:.2f}x, limit {max_ratio:.1f}); *.txt restored exactly the {len(want)} text files", flush=True)
+    shutil.rmtree(d)
+
+
 def pick_change_file(tree: pathlib.Path, requested: str | None) -> pathlib.Path:
     if requested:
         direct = tree / requested
@@ -1263,6 +1305,7 @@ def main() -> int:
         run_kill_safety(packer, testtool, work, a.kills_before_rename * 2 // 5, mode)
     run_kill_steps(packer, testtool, work)
     run_full_disk(packer, testtool, work)
+    run_pattern_check(packer, work, 2.0)
 
     # Materialize `sources` and `mixed` corpora from .deps/dl and verify:
     #  1) `sources` Maximum single-file update <= 0.10x create time
