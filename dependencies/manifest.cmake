@@ -131,6 +131,13 @@ packer_dep(NAME flac VERSION 1.5.0
   HOMEPAGE https://xiph.org/flac/ MECHANISM "${_M}; libFLAC only (no libFLAC++, tools, or Ogg support)"
   PURPOSE "WAVE PCM audio as FLAC (wav-flac transform)")
 
+packer_dep(NAME takx VERSION 2.18.0
+  URL https://github.com/mkduncan/TAKX-Audio-Codec/archive/refs/tags/v2.18.0.tar.gz
+  SHA256 c4f581f549812fe9934666ac8fc74a077522607b5f61afd322ef787d34cb5d95
+  SPDX MIT TIER extended DIST permissive
+  HOMEPAGE https://github.com/mkduncan/TAKX-Audio-Codec MECHANISM "${_M}; TAK-X library sources only, all MIT (no TAK 2.3.3 compatibility code, programs, or converters)"
+  PURPOSE "WAVE PCM audio as TAK-X (wav-takx transform)")
+
 packer_dep(NAME blake3 VERSION 1.8.2
   URL https://github.com/BLAKE3-team/BLAKE3/archive/refs/tags/1.8.2.tar.gz
   SHA256 6b51aefe515969785da02e87befafc7fdc7a065cd3458cf1141f29267749e81f

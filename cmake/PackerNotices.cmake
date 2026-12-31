@@ -23,6 +23,7 @@ set(_packer_license_zopfli COPYING)
 set(_packer_license_lzfse LICENSE)
 set(_packer_license_kanzi LICENSE)
 set(_packer_license_flac COPYING.Xiph)          # libFLAC (the tools are GPL)
+set(_packer_license_takx LICENSE)               # MIT (LICENSE-LGPL-2.1 is for parts not built)
 set(_packer_license_blake3 LICENSE_CC0)         # CC0-1.0 branch of CC0-1.0 OR Apache-2.0
 set(_packer_license_xxhash LICENSE)
 set(_packer_license_charls LICENSE.md)           # BSD-3-Clause

@@ -42,7 +42,7 @@ if(PACKER_PREBUILT_DEPS_DIR AND EXISTS "${PACKER_PREBUILT_DEPS_DIR}/PrebuiltDeps
   include("${PACKER_PREBUILT_DEPS_DIR}/PrebuiltDeps.cmake")
 else()
   # Engine dependencies (Permissive Production Build set; docs/dependency-audit.md).
-  foreach(dep zstd lz4 brotli brunsli xz libdeflate zlib snappy libbsc bzip2 lzmasdk zpaq zopfli lzfse kanzi flac charls
+  foreach(dep zstd lz4 brotli brunsli xz libdeflate zlib snappy libbsc bzip2 lzmasdk zpaq zopfli lzfse kanzi flac takx charls
               libwebp highway skcms libjxl blake3 xxhash libsodium nlohmann_json)
     include(deps/${dep})
   endforeach()

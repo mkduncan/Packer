@@ -56,8 +56,8 @@ Every work item has its own row (Rule 17). No row is closed on compile-only or s
 | App1-B10 | `codec.cpp`, `crypto.cpp` | Writer enforces all reader limits (`entry_name`, `link_target`, `writer_name`, `sparse_ranges`, `meta_records`, `xattr_value`) before commit + finish->open invariant | verified | `14fec0c`, `01578dc` | `ConformanceFormat.WriterEnforcesReaderLimitsBeforeCommit` |
 | App1-B11 | `writer.cpp` | Generate non-deterministic archive UUID via libsodium `randombytes_buf` (`sodium_init()` checked at `writer.cpp:48-49`) | verified | `fd5a88a`, `cbcd307` | `Archive.*` & `ConformanceFormat.*` |
 | App1-B12 | `cli.cpp`, `views.cpp` | Expose `max_index_raw`, `max_chunk_references`, `max_kdf_memory` on CLI (`--index-limit`, `--chunk-ref-limit`, `--kdf-memory-limit`) and GUI (Decision `4b-A`) | verified | `fd5a88a`, `1d5a446`, `a0b7de8` | `full.Cli.VerifyChunkRefLimitEnforced`, `full.Cli.VerifyIndexAndKdfLimitsAccepted`, `GuiModel.ReadLimitsEnforcedOnOpenAndVerify` |
-| App1-E | `test_conformance_format.cpp`, `reference-archives` | Format negative tests + permanent reference archives (`173` archives total, covering all `52/52` compiled methods + multi-segment encryption) | verified | `4cdf4b7`, `01578dc`, `6d8b0dd` | `fast.Compat.ReferenceArchivesRestoreBitExactly` (173 archives, 754 items bit-exact) + `ConformanceFormat.*` (10/10) |
-| App1-F | `docs/format/format-v1.md`, `compatibility.md` | Bring container/index/compatibility docs into exact agreement with code and reference archives | closed-doc | `39f0fb2`, `4cdf4b7`, `cbcd307`, `3c099d8` | Backed by 173 permanent reference archives (`format-1.0`, `format-1.1`, `compat-regressions`, `format-1.1b`, `format-1.1c`, `format-1.2`) |
+| App1-E | `test_conformance_format.cpp`, `reference-archives` | Format negative tests + permanent reference archives (`174` archives total, covering all `53/53` compiled methods + multi-segment encryption) | verified | `4cdf4b7`, `01578dc`, `6d8b0dd` | `fast.Compat.ReferenceArchivesRestoreBitExactly` (174 archives, 755 items bit-exact) + `ConformanceFormat.*` (10/10) |
+| App1-F | `docs/format/format-v1.md`, `compatibility.md` | Bring container/index/compatibility docs into exact agreement with code and reference archives | closed-doc | `39f0fb2`, `4cdf4b7`, `cbcd307`, `3c099d8` | Backed by 174 permanent reference archives (`format-1.0`, `format-1.1`, `compat-regressions`, `format-1.1b`, `format-1.1c`, `format-1.2`) |
 
 ---
 
@@ -244,6 +244,7 @@ Every work item has its own row (Rule 17). No row is closed on compile-only or s
 
 | ID | Area | Summary | Status | Commit(s) | Guard / Evidence |
 |---|---|---|---|---|---|
+| TRF-01 | `wav_takx.cpp` | WAVE and AIFF audio is stored as TAK-X at Maximum and Extreme and comes back byte for byte (D-0110) | verified | `ce70fe1` | `WavTakx.*`; reference archive in `format-1.1c`; run `52484869091` |
 | TRF-02 | `gif_rebuild.cpp` | GIF images are stored as pixels and written again byte for byte; another encoder's image stays as it is (D-0100) | verified | `ebd9375` | `GifRebuild.*`; reference archive in `format-1.1c`; run `52484869091` |
 | TRF-03 | `base64_split.cpp` | Base64 in a text is stored decoded and comes back byte for byte (D-0101) | verified | `ebd9375` | `Base64Split.*`; reference archive in `format-1.1c`; run `52484869091` |
 | TRF-04 | `column_split.cpp` | CSV and JSON lines are stored by columns and come back byte for byte (D-0103) | verified | `4e16b8f` | `ColumnSplit.*`; reference archive in `format-1.1c`; run `52699294195` |
