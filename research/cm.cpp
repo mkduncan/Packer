@@ -144,7 +144,7 @@ public:
         sm_.resize(static_cast<std::size_t>(n_)); for (auto& m : sm_) m.init();
         o0_.assign(256, 32768u << 16);
         nx_ = 2 * n_ + 4; pad_ = (nx_ + 15) & ~15;
-        for (int k = 0; k < kSets; ++k) { w_[k].resize(static_cast<std::size_t>(kSel[k]) * kIn / 16 + 4); wp_[k] = reinterpret_cast<i16*>((reinterpret_cast<std::uintptr_t>(w_[k].data()) + 31) & ~std::uintptr_t{31}); for (int i = 0; i < kSel[k] * kIn; ++i) wp_[k][i] = i % kIn < nx_ ? static_cast<i16>((1 << 14) * 5 / (2 * n_ + 2) / 2) : 0; }
+        for (int k = 0; k < kSets; ++k) { w_[k].resize(static_cast<std::size_t>(kSel[k]) * kIn / 8 + 4); wp_[k] = reinterpret_cast<i16*>((reinterpret_cast<std::uintptr_t>(w_[k].data()) + 31) & ~std::uintptr_t{31}); for (int i = 0; i < kSel[k] * kIn; ++i) wp_[k][i] = i % kIn < nx_ ? static_cast<i16>((1 << 14) * 5 / (2 * n_ + 2) / 2) : 0; }
         fw_.assign(2048 * kSets, 65536 / kSets);
         a1_.init(65536); a2_.init(65536); mh_.assign(1u << 20, 0); mh2_.assign(1u << 20, 0);
         for (auto& v : mp_) v = 32768;

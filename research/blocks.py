@@ -17,19 +17,18 @@ def one(name, path, codec):
     kind, _, arg = codec.partition(":")
     d = tempfile.mkdtemp(dir=W)
     try:
-        f = pathlib.Path(d) / "in"; os.symlink(path, f)
+        f = pathlib.Path(d) / "in"; shutil.copyfile(path, f) if kind == "zpaq" else os.symlink(path, f)
         o, x = pathlib.Path(d) / "o", pathlib.Path(d) / "x"
-        if kind == "bsc": c, u = [B / "bsc", "e", "in", "o", "-b1000", "-T", *arg.split()], [B / "bsc", "d", "o", "x", "-T"]
+        if kind == "bsc": c, u = [B / "bsc", "e", "in", "o", "-b1000", *arg.split()], [B / "bsc", "d", "o", "x"]
         elif kind == "7zz": c, u = [B / "7zz", "a", "-t7z", "-mx9", "-ms=on", "-mmt1", f"-m0={arg}", "o.7z", str(path)], None
         elif kind == "xz": c, u = ["sh", "-c", f"{B}/xz -k -c -T1 --format=xz {arg} < in > o"], ["sh", "-c", f"{B}/xz -d -c < o > x"]
         elif kind == "zstd": c, u = [B / "zstd", "-q", *arg.split(), "in", "-o", "o", "-f"], [B / "zstd", "-q", "-d", "--long=31", "o", "-o", "x", "-f"]
         elif kind == "brotli": c, u = ["sh", "-c", f"{B}/brotli -q 11 --large_window={arg} -c in > o"], ["sh", "-c", f"{B}/brotli -d --large_window={arg} -c o > x"]
         elif kind == "zpaq": c, u = [B / "zpaq", "a", "o.zpaq", "in", f"-m{arg}", "-t1", "-noattributes"], [B / "zpaq", "x", "o.zpaq", "in", "-to", "x", "-f", "-t1"]
         elif kind == "kanzi": c, u = [B / "kanzi", "-c", "-i", str(path), "-o", "o", "-b", "256m", "-j", "1", "-f", "-l", arg], [B / "kanzi", "-d", "-i", "o", "-o", "x", "-j", "1", "-f"]
-        elif kind == "cm":
-            r, w, cpu, mem, out = sh([CM, "t", "in", *arg.split(";")], d)
+        elif kind in ("cm", "cme"):
+            r, w, cpu, mem, out = sh([CM, "t" if kind == "cm" else "e", "in", *arg.split(";")], d)
             return f"ROW {name:22} {codec:44} {out.strip()} {mem} MiB" + ("" if r == 0 else f"  FAILED {r}")
-        for a, b in (("o.7z", None), ("o.zpaq", None)): pass
         r, w, cpu, mem, out = sh(c, d)
         if r: return f"ROW {name:22} {codec:44} FAILED {r} {out[-300:]!r}"
         res = next(p for p in (o, pathlib.Path(d) / "o.7z", pathlib.Path(d) / "o.zpaq") if p.exists())
@@ -48,6 +47,7 @@ args = sys.argv[1:]; k = args.index("--")
 blocks, codecs = [], args[k + 1:]
 for a in args[:k]:
     name, _, g = a.partition("=")
+    g, _, cut = g.partition("@") # @n: the first n MiB
     files = [p for q in g.split("+") for p in sorted(glob.glob(q))]
     if not files: print("ROW", name, "FAILED no file", g); continue
     if len(files) > 1:
@@ -55,6 +55,8 @@ for a in args[:k]:
         with open(j, "wb") as o:
             for p in files: o.write(open(p, "rb").read())
         files = [str(j)]
+    if cut:
+        j = W / (name + ".cut"); j.write_bytes(open(files[0], "rb").read(int(cut) << 20)); files = [str(j)]
     blocks.append((name, os.path.abspath(files[0])))
 with cf.ThreadPoolExecutor(JOBS) as ex:
     for line in ex.map(lambda t: one(*t), [(n, p, c) for n, p in blocks for c in codecs]):
