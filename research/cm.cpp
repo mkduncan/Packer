@@ -18,7 +18,7 @@ using i16 = std::int16_t; using i32 = std::int32_t; using i64 = std::int64_t;
 // ---------- tables ----------
 static i16 kStretch[4096];
 static u16 kSquash[4096]; // stretch domain + 2048 -> 16-bit probability
-static u8 kNext[256][2], kN0[256], kN1[256];
+static u8 kNext[256][2], kN0[256], kN1[256], kShift[256], kSeen[256];
 static i32 kRec[1024];
 
 static int num_states(int a, int b) {
@@ -64,6 +64,7 @@ static void init_tables() {
                 for (int bit = 0; bit < 2; ++bit) { int c = a, d = b; next_state(c, d, bit); kNext[q][bit] = id[c][d][bit]; }
                 kN0[q] = static_cast<u8>(a); kN1[q] = static_cast<u8>(b);
             }
+    for (int i = 0; i < 256; ++i) { kShift[i] = kN0[i] && kN1[i]; kSeen[i] = i ? static_cast<u8>(kN0[i] + kN1[i] + 1) : 0; }
     for (int i = 0; i < 1024; ++i) kRec[i] = 65536 / (i + 2);
 }
 static inline int squash(int x) { return kSquash[std::clamp(x, -2047, 2047) + 2048]; }
@@ -71,15 +72,17 @@ static inline int squash(int x) { return kSquash[std::clamp(x, -2047, 2047) + 20
 // ---------- parts ----------
 // Probability of a 1 after a bit history: 22 bits, with a count of 10 bits.
 struct StateMap {
-    u32 t[256];
+    u32 t[256]; u32 in[256]; // the two inputs of the mixer, packed: stretch(p) and p - 1/2
+    void set(int s, u32 v) { t[s] = v; const int p = static_cast<int>(v >> 20); in[s] = static_cast<u16>(kStretch[p]) | static_cast<u32>(static_cast<u16>(static_cast<i16>((p - 2048) >> kShift[s]))) << 16; }
     void init() {
-        for (int i = 0; i < 256; ++i) t[i] = (static_cast<u32>((u64{kN1[i] * 2u + 1} << 22) / (kN0[i] + kN1[i] + 1) / 2) << 10);
+        for (int i = 0; i < 256; ++i) set(i, static_cast<u32>((u64{kN1[i] * 2u + 1} << 22) / (kN0[i] + kN1[i] + 1) / 2) << 10);
+        in[0] = 0;
     }
-    int p(u8 s) const { return static_cast<int>(t[s] >> 20); }
     void update(u8 s, int y, u32 limit) {
-        u32& v = t[s]; const u32 n = v & 1023, p = v >> 10;
-        if (n < limit) ++v; 
+        u32 v = t[s]; const u32 n = v & 1023, p = v >> 10;
+        v += n < limit;
         v += static_cast<u32>(((static_cast<i32>(y << 22) - static_cast<i32>(p)) >> 3) * (kRec[n] >> 3) >> 10) << 10; // 22 + 14 - 3 bits
+        set(s, v); if (!s) in[0] = 0;
     }
 };
 static constexpr int kIn = 48;
@@ -116,7 +119,7 @@ struct Apm { // refines a probability in a context: 33 points, interpolated
 };
 struct alignas(64) Line { u8 b[64]; };
 
-struct Config { std::vector<std::string> cx; int bits = 22; int limit = 255; int lr = 14, lr0 = 60; int mm = 6; int ord = 0, sm2 = 0, e = 3, ab = 0, sse = 0, wsh = 14; };
+struct Config { std::vector<std::string> cx; int bits = 22; int limit = 255; int lr = 14, lr0 = 60; int mm = 6; int ord = 0, sm2 = 0, skip = 0, fld = 1, e = 3, ab = 0, sse = 0, wsh = 14; };
 static Config parse(const std::string& s, int bits) {
     Config c; c.bits = bits;
     std::size_t i = 0;
@@ -127,7 +130,8 @@ static Config parse(const std::string& s, int bits) {
         else if (k.rfind("lr", 0) == 0) c.lr = std::atoi(k.c_str() + 2);
         else if (k.rfind("mm", 0) == 0) c.mm = std::atoi(k.c_str() + 2);
         else if (k.rfind("ord", 0) == 0) c.ord = 1;
-        else if (k.rfind("sm2", 0) == 0) c.sm2 = 1;
+        else if (k.rfind("skip", 0) == 0) c.skip = std::atoi(k.c_str() + 4);
+        else if (k.rfind("nofld", 0) == 0) c.fld = 0;
         else if (k.rfind("sse", 0) == 0) c.sse = std::atoi(k.c_str() + 3);
         else if (k.rfind("wsh", 0) == 0) c.wsh = std::atoi(k.c_str() + 3);
         else c.cx.push_back(k);
@@ -145,17 +149,23 @@ public:
         n_ = static_cast<int>(kinds_.size());
         mask_ = (u32{1} << (c.bits - 6)) - 1; ks_ = c.ord ? 4 : 3;
         mem_.resize(std::size_t{mask_} + 1); std::memset(mem_.data(), 0, mem_.size() * 64);
-        sm_.resize(static_cast<std::size_t>(n_)); for (auto& m : sm_) m.init(); fm_.resize(static_cast<std::size_t>(n_)); for (auto& m : fm_) m.init();
+        sm_.resize(static_cast<std::size_t>(n_)); for (auto& m : sm_) m.init();
         o0_.assign(256, 32768u << 16);
-        nx_ = (c.sm2 ? 3 : 2) * n_ + 4; pad_ = (nx_ + 15) & ~15;
+        nx_ = 2 * n_ + 4; pad_ = (nx_ + 15) & ~15;
         for (int k = 0; k < ks_; ++k) { w_[k].resize(static_cast<std::size_t>(kSel[k]) * kIn / 8 + 4); wp_[k] = reinterpret_cast<i16*>((reinterpret_cast<std::uintptr_t>(w_[k].data()) + 31) & ~std::uintptr_t{31}); for (int i = 0; i < kSel[k] * kIn; ++i) wp_[k][i] = i % kIn < nx_ ? static_cast<i16>((1 << c.wsh) * 5 / (2 * n_ + 2) / 2) : 0; }
         fw_.assign(2048 * kSets, 65536 / ks_);
         a1_.init(65536); a2_.init(65536); mh_.assign(1u << 20, 0); mh2_.assign(1u << 20, 0);
         for (auto& v : mp_) v = 32768;
+        for (auto& v : fp_) v = 65000;
         std::memset(ind_, 0, sizeof ind_);
-        byte_boundary();
-        predict();
+        upkeep();
     }
+    // Repeats: whole bytes under one flag while the match is long.
+    bool sure() const { return cfg_.skip && mlen_ >= static_cast<u32>(cfg_.skip); }
+    int guess() const { return buf_[mptr_]; }
+    int flag() const { return std::clamp<int>(fp_[std::min<u32>(mlen_ / 16, 63)], 16, 65535 - 16); }
+    void flag_update(int hit) { u16& q = fp_[std::min<u32>(mlen_ / 16, 63)]; q = static_cast<u16>(q + (((hit << 16) - hit - q) >> 6)); if (hit) { ++pos_; upkeep(); } else { mlen_ = 0; miss_ = 0; } }
+    void begin() { contexts(); predict(); }
     int p() const { return pr_; } // 16 bits
     void update(int y) {
         // learn
@@ -165,13 +175,13 @@ public:
             if (err) train(x_, wp_[k] + sel_[k] * kIn, pad_, std::clamp(err, -32767, 32767));
         }
         { const int err = (e16 - pm_) >> 2; i32* f = &fw_[fsel_ * kSets]; for (int k = 0; k < ks_; ++k) f[k] += (st_[k] * err + (1 << 13)) >> 14; }
-        for (int i = 0; i < n_; ++i) { u8& s = *cur_[i]; sm_[static_cast<std::size_t>(i)].update(s, y, static_cast<u32>(cfg_.limit)); if (cfg_.sm2) fm_[static_cast<std::size_t>(i)].update(s, y, 30); s = kNext[s][y]; }
+        for (int i = 0; i < n_; ++i) { u8& s = *cur_[i]; sm_[static_cast<std::size_t>(i)].update(s, y, static_cast<u32>(cfg_.limit)); s = kNext[s][y]; }
         { u32& v = o0_[c0_]; v = static_cast<u32>(static_cast<i64>(v) + (((static_cast<i64>(y) << 32) - y - static_cast<i64>(v)) >> 6)); }
         a1_.update(y, 7); a2_.update(y, 7);
         if (mlen_) { u16& q = mp_[mctx_]; const int hit = y == mbit_; q = static_cast<u16>(q + (((hit << 16) - hit - q) >> 6)); if (!hit) { mlen_ = 0; miss_ = 0; } }
         // move on
         c0_ = (c0_ << 1) | static_cast<u32>(y); ++bpos_;
-        if (bpos_ == 8) { c0_ = 1; bpos_ = 0; ++pos_; byte_boundary(); if (lr_ > cfg_.lr && (pos_ & 255) == 0) --lr_; }
+        if (bpos_ == 8) { c0_ = 1; bpos_ = 0; ++pos_; upkeep(); if (lr_ > cfg_.lr && (pos_ & 255) == 0) --lr_; ready_ = false; return; }
         else if (bpos_ == 4) nibble();
         else { const u32 node = bpos_ < 4 ? c0_ : ((c0_ & ((1u << (bpos_ - 4)) - 1)) | (1u << (bpos_ - 4))); for (int i = 0; i < n_; ++i) cur_[i] = slot_[i] + node; }
         predict();
@@ -186,8 +196,8 @@ private:
         for (int i = 0; i < 4; ++i) {
             u8* s = l + ((i ^ (h >> 22 & 3)) << 4);
             if (s[0] == chk && s[1]) return s;
-            const int n = s[1] ? kN0[s[1]] + kN1[s[1]] + 1 : 0;
-            if (n < wn) { wn = n; worst = static_cast<int>(s - l); }
+            const int n = kSeen[s[1]]; const bool less = n < wn;
+            wn = less ? n : wn; worst = less ? static_cast<int>(s - l) : worst;
         }
         u8* s = l + worst; std::memset(s, 0, 16); s[0] = chk; return s;
     }
@@ -196,7 +206,7 @@ private:
         for (int i = 0; i < n_; ++i) { slot_[i] = find(h2_[i]); cur_[i] = slot_[i] + 1; }
     }
     static bool delim(u8 c) { return c == ' ' || c == ',' || c == ';' || c == '\t' || c == '|' || c == '=' || c == '"' || c == ':' || c == '\n'; }
-    void byte_boundary() {
+    void upkeep() {
         const u64 c8 = pos_ >= 8 ? load(pos_ - 8) : 0;
         const u32 c4 = static_cast<u32>(c8), c1 = c4 & 255;
         if (pos_) {
@@ -227,6 +237,10 @@ private:
                 mh2_[hl] = pos_; mh_[hs] = pos_;
             }
         }
+    }
+    void contexts() {
+        const u64 c8 = pos_ >= 8 ? load(pos_ - 8) : 0;
+        const u32 c4 = static_cast<u32>(c8), c1 = c4 & 255;
         u32 above = 0, above2 = 0, up = 0;
         { const u32 in = pos_ - fpos_; if (fi_ < pn_) { const u32 q = prev_[static_cast<std::size_t>(fi_)] + in; if (q <= prev_end_) { above = buf_[q]; above2 = q < prev_end_ ? buf_[q + 1] : 10; } up = prev_[static_cast<std::size_t>(fi_)]; } }
         const u32 in = std::min(pos_ - fpos_, 31u);
@@ -267,10 +281,7 @@ private:
         int k = 0, seen = 0;
         for (int i = 0; i < n_; ++i) {
             const u8 s = *cur_[i];
-            if (s) { const int p = sm_[static_cast<std::size_t>(i)].p(s); x_[k] = kStretch[p]; x_[k + 1] = static_cast<i16>((p - 2048) >> (kN0[s] && kN1[s] ? 1 : 0)); }
-            else { x_[k] = 0; x_[k + 1] = 0; }
-            k += 2;
-            if (cfg_.sm2) x_[k++] = s ? kStretch[fm_[static_cast<std::size_t>(i)].p(s)] : i16{0};
+            std::memcpy(x_ + k, &sm_[static_cast<std::size_t>(i)].in[s], 4); k += 2;
             seen += s != 0;
         }
         x_[k++] = kStretch[o0_[c0_] >> 20]; x_[k++] = 256;
@@ -304,12 +315,12 @@ private:
 
     const u8* buf_; Config cfg_; std::vector<Kind> kinds_; int n_ = 0, nx_ = 0, pad_ = 0;
     std::vector<Line> mem_; u32 mask_ = 0;
-    std::vector<StateMap> sm_, fm_; int ks_ = 3; std::vector<u32> o0_;
+    std::vector<StateMap> sm_; int ks_ = 3; std::vector<u32> o0_;
     alignas(32) i16 x_[kIn] = {};
     std::vector<__m128i> w_[kSets]; i16* wp_[kSets] = {}; int sel_[kSets] = {}, st_[kSets] = {}, ps_[kSets] = {}; int pm_ = 0;
     std::vector<i32> fw_; u32 fsel_ = 0;
     Apm a1_, a2_;
-    std::vector<u32> mh_, mh2_; u32 mptr_ = 0, mlen_ = 0, miss_ = 0; int mbit_ = 0; u32 mctx_ = 0; u16 mp_[64];
+    std::vector<u32> mh_, mh2_; u32 mptr_ = 0, mlen_ = 0, miss_ = 0; int mbit_ = 0; u32 mctx_ = 0; u16 mp_[64], fp_[64]; bool ready_ = false;
     u32 h_[16] = {}, h2_[16] = {}; u8* slot_[16] = {}; u8* cur_[16] = {};
     u32 c0_ = 1, c1_ = 0, c2h_ = 0, above_ = 0; int bpos_ = 0; u32 pos_ = 0; int pr_ = 32768;
     int lr_ = 60;
@@ -320,14 +331,16 @@ private:
 static std::vector<u8> encode(const std::vector<u8>& in, const Config& c) {
     std::vector<u8> out; out.reserve(in.size() / 3);
     Model m(in.data(), c); u32 lo = 0, hi = ~0u;
-    for (std::size_t i = 0; i < in.size(); ++i)
-        for (int b = 7; b >= 0; --b) {
-            const int y = in[i] >> b & 1; const u32 mid = lo + static_cast<u32>((u64{hi - lo} * static_cast<u32>(m.p())) >> 16);
-            if (y) hi = mid; else lo = mid + 1;
-            while (((lo ^ hi) >> 24) == 0) { out.push_back(static_cast<u8>(hi >> 24)); lo <<= 8; hi = hi << 8 | 255; }
-            if (i + 1 == in.size() && b == 0) break;
-            m.update(y);
-        }
+    auto put = [&](int y, int p) {
+        const u32 mid = lo + static_cast<u32>((u64{hi - lo} * static_cast<u32>(p)) >> 16);
+        if (y) hi = mid; else lo = mid + 1;
+        while (((lo ^ hi) >> 24) == 0) { out.push_back(static_cast<u8>(hi >> 24)); lo <<= 8; hi = hi << 8 | 255; }
+    };
+    for (std::size_t i = 0; i < in.size(); ++i) {
+        if (m.sure()) { const int hit = in[i] == m.guess(); put(hit, m.flag()); m.flag_update(hit); if (hit) continue; }
+        m.begin();
+        for (int b = 7; b >= 0; --b) { const int y = in[i] >> b & 1; put(y, m.p()); m.update(y); }
+    }
     for (int k = 0; k < 4; ++k) { out.push_back(static_cast<u8>(hi >> 24)); hi <<= 8; }
     return out;
 }
@@ -336,17 +349,17 @@ static std::vector<u8> decode(const std::vector<u8>& in, std::size_t n, const Co
     Model m(out.data(), c); u32 lo = 0, hi = ~0u, x = 0; std::size_t at = 0;
     auto get = [&] { return at < in.size() ? in[at++] : u8{0}; };
     for (int k = 0; k < 4; ++k) x = x << 8 | get();
+    auto take = [&](int p) {
+        const u32 mid = lo + static_cast<u32>((u64{hi - lo} * static_cast<u32>(p)) >> 16);
+        const int y = x <= mid; if (y) hi = mid; else lo = mid + 1;
+        while (((lo ^ hi) >> 24) == 0) { lo <<= 8; hi = hi << 8 | 255; x = x << 8 | get(); }
+        return y;
+    };
     for (std::size_t i = 0; i < n; ++i) {
+        if (m.sure()) { const u8 g = static_cast<u8>(m.guess()); const int hit = take(m.flag()); if (hit) out[i] = g; m.flag_update(hit); if (hit) continue; }
+        m.begin();
         u32 v = 1;
-        for (int b = 7; b >= 0; --b) {
-            const u32 mid = lo + static_cast<u32>((u64{hi - lo} * static_cast<u32>(m.p())) >> 16);
-            const int y = x <= mid; if (y) hi = mid; else lo = mid + 1;
-            while (((lo ^ hi) >> 24) == 0) { lo <<= 8; hi = hi << 8 | 255; x = x << 8 | get(); }
-            v = v << 1 | static_cast<u32>(y);
-            if (b == 0) out[i] = static_cast<u8>(v);
-            if (i + 1 == n && b == 0) break;
-            m.update(y);
-        }
+        for (int b = 7; b >= 0; --b) { const int y = take(m.p()); v = v << 1 | static_cast<u32>(y); if (b == 0) out[i] = static_cast<u8>(v); m.update(y); }
     }
     out.resize(n);
     return out;
