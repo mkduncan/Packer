@@ -996,9 +996,8 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                                     std::stop_token stop, unsigned threads, std::uint64_t memory_budget,
                                     const Recorded* recorded);
 
-// Packs a block of an update with the method of the old block that held most of it. Nothing when the archive
-// names no method that the profile would try, or when the result is more than kRecordedMaxWorseBps larger
-// than the same bytes were.
+} // namespace
+
 Result<std::optional<OptimizedBlock>> pack_as_before(const Bytes& raw, const BlockHint& hint,
                                                      const OptimizerConfig& cfg, const std::stop_token& stop,
                                                      unsigned threads, std::uint64_t memory_budget) {
@@ -1027,8 +1026,9 @@ Result<std::optional<OptimizedBlock>> pack_as_before(const Bytes& raw, const Blo
     }
     if (known == 0 || known < raw.size() / 2)
         return std::nullopt;
-    // New bytes count at the ratio of the others.
-    const double expected = before * static_cast<double>(raw.size()) / static_cast<double>(known);
+    // New bytes count at the ratio of the others. The sizes come from the archive, so there is a most.
+    const double expected = std::min(before * static_cast<double>(raw.size()) / static_cast<double>(known),
+                                     static_cast<double>(raw.size()));
     const auto allowed =
         static_cast<std::uint64_t>(expected * (1.0 + static_cast<double>(kRecordedMaxWorseBps) / 10000.0)) +
         64;
@@ -1132,8 +1132,6 @@ Result<std::optional<OptimizedBlock>> pack_as_before(const Bytes& raw, const Blo
     as_before(*r, r->block.payload.size());
     return std::move(*r);
 }
-
-} // namespace
 
 Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, const OptimizerConfig& cfg,
                                       std::stop_token stop, unsigned threads, std::uint64_t memory_budget) {

@@ -14,6 +14,7 @@
 #include "config/profile.hpp"
 #include "config/settings.hpp"
 #include "engine/create.hpp"
+#include "engine/optimizer.hpp"
 #include "engine/selftest.hpp"
 #include "filesystem/file.hpp"
 #include "identify_samples.hpp"
@@ -21,6 +22,7 @@
 #include "transforms/transforms.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -908,6 +910,24 @@ int main(int argc, char** argv) {
             ++failures;
         }
     }
+    // Methods that an update of the archive with Maximum would keep (see fuzz_archive.cpp).
+    const auto maximum = engine::make_optimizer_config(*config::find_builtin("Maximum"), true,
+                                                       std::chrono::steady_clock::now());
+    const auto* delta = Registry::instance().find("delta");
+    for (const auto& c : maximum.candidates)
+        for (const bool filtered : {false, true}) {
+            std::vector<StageSpec> stages;
+            if (filtered)
+                stages.push_back({delta->block, default_params(delta->info)});
+            stages.push_back({c.method->block, c.params});
+            const std::string name =
+                "maximum-" + std::string(c.method->info.key) + (filtered ? "-delta" : "") + ".pkra";
+            if (auto st = make_archive(out / "archive" / name, {"alpha", sample}, false, false, true, stages);
+                !st) {
+                std::fprintf(stderr, "seed archive %s: %s\n", name.c_str(), st.error().message.c_str());
+                ++failures;
+            }
+        }
     int n = 0;
     for (const auto& p : config::builtin_profiles()) {
         const std::string j = config::profile_to_json(p);
