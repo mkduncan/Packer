@@ -7,6 +7,7 @@
 #include "core/async.hpp"
 #include "core/unicode.hpp"
 #include "engine/create_internal.hpp"
+#include "engine/old_version.hpp"
 #include "engine/policy.hpp"
 #include "engine/report_json.hpp"
 #include "engine/verify.hpp"
@@ -74,7 +75,14 @@ using detail::SimilarStreams;
 namespace stdfs = std::filesystem;
 
 // The share of an updated archive that may be bytes of files that are gone, in hundredths of a percent.
-constexpr std::uint64_t kMaxDeadBps = 150;
+constexpr std::uint64_t kMaxDeadBps = 300;
+// The share that may be bytes which only other blocks read, as the old versions of what they hold, in
+// percent.
+constexpr std::uint64_t kMaxReadOnlyPercent = 10;
+// How much of a changed file may count as a dictionary for what is new in it, before that is known.
+constexpr std::uint64_t kMaxSpentPerFile = 256u << 10;
+// How many blocks a block may read one after the other that others read in turn.
+constexpr std::uint32_t kMaxReadDepth = 2;
 
 Error damaged_archive_error(const Error& err) {
     if (err.code == ErrorCode::corrupt || err.code == ErrorCode::verification_failed) {
@@ -279,6 +287,7 @@ struct PlannedEntry {
     std::optional<ContentOrigin> old_origin;
     std::vector<PlannedAlt> alts;
     std::string display_path;
+    bool was_kept = false; // unchanged, and packed again because a block of it is not kept
 };
 
 void mark_stream_recursive(const Index& old_idx, std::uint64_t stream_id, std::vector<bool>& stream_used,
@@ -308,6 +317,85 @@ void mark_stream_recursive(const Index& old_idx, std::uint64_t stream_id, std::v
             }
         }
     }
+}
+
+// Takes chunks and streams out of an index that nothing in it reads.
+void drop_unread(Index& x) {
+    std::vector<bool> read(x.streams.size());
+    for (const auto& e : x.entries) {
+        if (e.type == EntryType::file)
+            read[static_cast<std::size_t>(e.stream)] = true;
+        for (const auto& a : e.meta.alt_streams)
+            read[static_cast<std::size_t>(a.stream)] = true;
+    }
+    for (const auto& b : x.blocks)
+        for (const auto dep : b.dependencies)
+            read[static_cast<std::size_t>(dep)] = true;
+    std::vector<bool> chunk_read(x.chunks.size());
+    for (std::size_t s = x.streams.size(); s-- > 0;) {
+        if (!read[s])
+            continue;
+        for (const auto in : x.streams[s].inputs) // smaller identifiers
+            read[static_cast<std::size_t>(in)] = true;
+        for (const auto& r : x.streams[s].chunks)
+            std::fill_n(chunk_read.begin() + static_cast<std::ptrdiff_t>(r.first), r.count, true);
+    }
+    const auto renumber = [](auto& items, const std::vector<bool>& keep) {
+        std::vector<std::uint64_t> to(items.size());
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (!keep[i])
+                continue;
+            to[i] = n;
+            if (n != i)
+                items[n] = std::move(items[i]);
+            ++n;
+        }
+        items.resize(n);
+        return to;
+    };
+    const auto chunk_to = renumber(x.chunks, chunk_read);
+    const auto stream_to = renumber(x.streams, read);
+    for (auto& s : x.streams) {
+        for (auto& in : s.inputs)
+            in = stream_to[static_cast<std::size_t>(in)];
+        for (auto& r : s.chunks) // all of a range is read, so it stays in one piece
+            r.first = chunk_to[static_cast<std::size_t>(r.first)];
+    }
+    for (auto& b : x.blocks)
+        for (auto& dep : b.dependencies)
+            dep = stream_to[static_cast<std::size_t>(dep)];
+    for (auto& e : x.entries) {
+        if (e.type == EntryType::file)
+            e.stream = stream_to[static_cast<std::size_t>(e.stream)];
+        for (auto& a : e.meta.alt_streams)
+            a.stream = stream_to[static_cast<std::size_t>(a.stream)];
+    }
+}
+
+// How many blocks have to be decoded one after the other for each: 0 for one that reads no other.
+std::vector<std::uint32_t> block_depths(const Index& x) {
+    std::vector<std::uint32_t> blocks(x.blocks.size());
+    std::vector<std::int64_t> streams(x.streams.size(), -1);
+    const auto stream_depth = [&](auto& self, std::uint64_t id) -> std::uint32_t {
+        auto& memo = streams[static_cast<std::size_t>(id)];
+        if (memo >= 0)
+            return static_cast<std::uint32_t>(memo);
+        const StreamDesc& s = x.streams[static_cast<std::size_t>(id)];
+        std::uint32_t depth = 0;
+        for (const auto in : s.inputs)
+            depth = std::max(depth, self(self, in));
+        for (const auto& r : s.chunks)
+            for (std::uint64_t c = r.first; c < r.first + r.count; ++c)
+                depth = std::max(
+                    depth, blocks[static_cast<std::size_t>(x.chunks[static_cast<std::size_t>(c)].block)]);
+        memo = depth;
+        return depth;
+    };
+    for (std::size_t b = 0; b < blocks.size(); ++b)
+        for (const auto dep : x.blocks[b].dependencies) // of blocks before it
+            blocks[b] = std::max(blocks[b], stream_depth(stream_depth, dep) + 1);
+    return blocks;
 }
 
 bool stream_touches_dropped(const Index& old_idx, std::uint64_t stream_id,
@@ -511,8 +599,9 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         eff_recovery = *o.recovery_percent;
     rep.recovery_percent = eff_recovery;
     if ((reader->header().optional_features & optional_feature::deterministic) != 0)
-        rep.notes.push_back("the archive was made with --deterministic; the new one gets an identifier of its "
-                            "own, so the same inputs do not make it again");
+        rep.notes.push_back(
+            "the archive was made with --deterministic; the new one gets an identifier of its "
+            "own, so the same inputs do not make it again");
 
     const Index& old_idx = reader->index();
 
@@ -964,7 +1053,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
 
     // Phase A: untouched top-level subtrees from the old archive.
     std::vector<std::size_t> old_untouched_to_plan(old_n, std::numeric_limits<std::size_t>::max());
-    std::unordered_map<std::size_t, std::size_t> file_for_target; // links whose file goes: the first becomes it
+    std::unordered_map<std::size_t, std::size_t>
+        file_for_target; // links whose file goes: the first becomes it
     for (std::size_t i = 0; i < old_n; ++i) {
         if (!old_untouched[i])
             continue;
@@ -1316,14 +1406,90 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     const std::size_t old_blocks = old_idx.blocks.size();
     const std::size_t old_streams = old_idx.streams.size();
     std::vector<bool> drop_block(old_blocks, false);
+
+    OptimizerConfig cfg = make_optimizer_config(o.profile, false, pr.started_at());
+    cfg.progress = &pr;
+    const BuilderBudgets bb = detail::compute_builder_budgets(o.profile, cfg);
+
+    // What changed files hold of their last versions. Nothing refers to old bytes when they are to go.
+    const bool refer = bb.dedup.chunked() && bb.dedup.scope != DedupScope::file && !o.purge_deleted;
+    std::vector<std::optional<OldVersion>> last_versions(plan.size());
+    std::size_t max_pieces = static_cast<std::size_t>(bb.dedup_budget / 128);
+    const auto file_size = [&](const PlannedEntry& pe) {
+        return pe.scan_idx ? scan.entries[*pe.scan_idx].entry.size : pe.old_size;
+    };
+    // The entry is packed again. What cannot be read is no version to refer to; a stop is noticed later.
+    const auto read_last_version = [&](std::size_t p, bool changed) {
+        const PlannedEntry& pe = plan[p];
+        const std::uint64_t size = file_size(pe);
+        std::optional<DigestSet> now;
+        const bool plain =
+            old_idx.streams[static_cast<std::size_t>(pe.old_stream)].kind == StreamKind::stored;
+        if (changed && plain && std::min(size, pe.old_size) >= kMinReferred) {
+            auto pieces =
+                pieces_of_file(scan.entries[*pe.scan_idx].source, bb.dedup, max_pieces, [&]() -> Status {
+                    pr.pause_point(stop);
+                    if (stop.stop_requested())
+                        return make_error(ErrorCode::cancelled, "cancelled");
+                    return {};
+                });
+            if (!pieces)
+                return;
+            now = std::move(*pieces);
+        }
+        auto v = read_old_version(*reader, pe.old_stream, bb.dedup, now ? &*now : nullptr,
+                                  size + size / 2 + (1u << 20), max_pieces, stop);
+        if (!v)
+            return;
+        // The parts of a file that is taken apart are compared when it is; much of them stays when it has the
+        // size it had.
+        const std::uint64_t was = pe.old_origin ? pe.old_origin->size : pe.old_size;
+        if (changed && (!v->referred || (!plain && std::max(size, was) - std::min(size, was) > was / 8)))
+            for (auto& piece : v->pieces)
+                piece.kept = false;
+        max_pieces -= v->pieces.size();
+        last_versions[p] = std::move(*v);
+    };
+    if (refer) {
+        std::vector<std::pair<std::uint64_t, std::size_t>> changed; // in the order of the blocks
+        for (std::size_t p = 0; p < plan.size(); ++p) {
+            const PlannedEntry& pe = plan[p];
+            if (pe.source != ContentSource::encode_disk_file || !pe.scan_idx || !pe.old_entry_idx ||
+                pe.old_size == 0 || file_size(pe) == 0)
+                continue;
+            const StreamDesc& s = old_idx.streams[static_cast<std::size_t>(pe.old_stream)];
+            changed.emplace_back(s.chunks.empty() ? 0 : s.chunks.front().first, p);
+        }
+        std::sort(changed.begin(), changed.end());
+        std::vector<std::uint64_t> streams;
+        for (const auto& [chunk, p] : changed)
+            streams.push_back(plan[p].old_stream);
+        reader->decode_ahead(reader->read_order(streams), threads, VerifyOptions{}.decode_ahead_bytes, stop);
+        for (const auto& [chunk, p] : changed) {
+            pr.pause_point(stop);
+            if (stop.stop_requested())
+                return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+            pr.set_item(plan[p].display_path);
+            read_last_version(p, true);
+        }
+        reader->decode_ahead({}, 0, 0);
+    }
     std::vector<bool> block_used(old_blocks, false);
     std::vector<bool> stream_used(old_streams, false);
     std::vector<std::uint64_t> block_live_bytes(old_blocks, 0);
+    // Of the live bytes, those that no entry holds: other blocks read them. When there are too many, they
+    // count as dead where entries have bytes too.
+    std::uint64_t only_read_bytes = 0;
+    bool only_entries_count = false;
 
     auto recompute_liveness = [&]() {
         std::fill(block_used.begin(), block_used.end(), false);
         std::fill(stream_used.begin(), stream_used.end(), false);
         std::vector<std::vector<std::pair<std::uint64_t, std::uint64_t>>> used_ranges(old_blocks);
+        const auto use = [&](const ChunkDesc& ch, std::uint64_t offset, std::uint64_t length) {
+            used_ranges[static_cast<std::size_t>(ch.block)].emplace_back(ch.offset + offset,
+                                                                         ch.offset + offset + length);
+        };
 
         for (const auto& pe : plan) {
             if (pe.source == ContentSource::keep_old_stream)
@@ -1332,13 +1498,39 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
                 if (a.keep_old)
                     mark_stream_recursive(old_idx, a.old_stream, stream_used, block_used, used_ranges);
         }
+        if (refer) {
+            // What an entry that is packed again finds in kept blocks.
+            for (std::size_t p = 0; p < plan.size(); ++p) {
+                const PlannedEntry& pe = plan[p];
+                if (last_versions[p]) {
+                    for (const auto& piece : last_versions[p]->pieces) {
+                        const ChunkDesc& ch = old_idx.chunks[static_cast<std::size_t>(piece.chunk)];
+                        if (!piece.kept || drop_block[static_cast<std::size_t>(ch.block)])
+                            continue;
+                        block_used[static_cast<std::size_t>(ch.block)] = true;
+                        use(ch, piece.offset, piece.length);
+                    }
+                } else if (pe.was_kept && pe.source != ContentSource::keep_old_stream &&
+                           pe.old_size >= kMinReferred) {
+                    for (const auto s : stored_streams(old_idx, pe.old_stream))
+                        for (const auto& r : old_idx.streams[static_cast<std::size_t>(s)].chunks)
+                            for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+                                const ChunkDesc& ch = old_idx.chunks[static_cast<std::size_t>(c)];
+                                if (ch.length == 0 || drop_block[static_cast<std::size_t>(ch.block)])
+                                    continue;
+                                block_used[static_cast<std::size_t>(ch.block)] = true;
+                                use(ch, 0, ch.length);
+                            }
+                }
+            }
+        }
         const auto measure = [&] {
+            std::vector<std::uint64_t> bytes(old_blocks);
             for (std::size_t b = 0; b < old_blocks; ++b)
-                block_live_bytes[b] = block_used[b] ? interval_union_bytes(used_ranges[b]) : 0;
+                bytes[b] = block_used[b] ? interval_union_bytes(used_ranges[b]) : 0;
+            return bytes;
         };
-        // What only another block reads, as a dictionary or a base, can be a deleted file's.
-        if (o.purge_deleted)
-            measure();
+        std::vector<std::uint64_t> entry_bytes = measure();
         // Dependencies of a kept block count as used (reverse order: deps use blocks < b).
         for (std::size_t b = old_blocks; b-- > 0;) {
             if (!block_used[b])
@@ -1346,8 +1538,43 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             for (const auto dep : old_idx.blocks[b].dependencies)
                 mark_stream_recursive(old_idx, dep, stream_used, block_used, used_ranges);
         }
-        if (!o.purge_deleted)
-            measure();
+        if (refer) {
+            // The pieces that a file has lost become the dictionary for what is new in it, and what a block
+            // read that is packed again is that block's still. Neither is a reason to keep a block.
+            std::uint64_t spent = 0;
+            const auto spend = [&](const ChunkDesc& ch, std::uint64_t offset, std::uint64_t length) {
+                if (!block_used[static_cast<std::size_t>(ch.block)] || spent + length > kMaxVersionDictionary)
+                    return;
+                spent += length;
+                use(ch, offset, length);
+            };
+            for (const auto& v : last_versions) {
+                std::uint64_t of_file = 0;
+                for (std::size_t i = 0; v && i < v->pieces.size(); ++i) {
+                    const auto& piece = v->pieces[i];
+                    if (piece.kept || piece.content.empty() || of_file + piece.length > kMaxSpentPerFile)
+                        continue;
+                    of_file += piece.length;
+                    spend(old_idx.chunks[static_cast<std::size_t>(piece.chunk)], piece.offset, piece.length);
+                }
+            }
+            for (std::size_t b = 0; b < old_blocks; ++b)
+                if (drop_block[b])
+                    for (const auto dep : old_idx.blocks[b].dependencies)
+                        for (const auto& r : old_idx.streams[static_cast<std::size_t>(dep)].chunks)
+                            for (std::uint64_t c = r.first; c < r.first + r.count; ++c)
+                                if (const auto& ch = old_idx.chunks[static_cast<std::size_t>(c)]; ch.length)
+                                    spend(ch, 0, ch.length);
+        }
+        block_live_bytes = o.purge_deleted ? std::move(entry_bytes) : measure();
+        only_read_bytes = 0;
+        for (std::size_t b = 0; b < old_blocks && !o.purge_deleted; ++b) {
+            if (entry_bytes[b] == 0) // it is there to be read by others, as a dictionary
+                continue;
+            only_read_bytes += block_live_bytes[b] - entry_bytes[b];
+            if (only_entries_count)
+                block_live_bytes[b] = entry_bytes[b];
+        }
     };
 
     auto propagate_drops = [&]() {
@@ -1370,6 +1597,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
                 const bool disk_ok =
                     pe.scan_idx.has_value() && scan_match[*pe.scan_idx] != ScanMatch::unreadable_keep_old;
                 pe.source = disk_ok ? ContentSource::encode_disk_file : ContentSource::reencode_old_stream;
+                pe.was_kept = true;
             }
             for (auto& a : pe.alts) {
                 if (a.keep_old && stream_touches_dropped(old_idx, a.old_stream, drop_block, memo)) {
@@ -1411,7 +1639,15 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     // Before any block is made anew: what is new in the plan, and what the old blocks hold of it.
     recompute_liveness();
     const std::vector<std::uint64_t> first_live = block_live_bytes;
-    const auto [plan_bytes, new_bytes] = plan_byte_totals();
+    auto [plan_bytes, new_bytes] = plan_byte_totals();
+    for (std::size_t p = 0; p < plan.size(); ++p) {
+        if (!last_versions[p])
+            continue;
+        std::uint64_t kept = 0;
+        for (const auto& piece : last_versions[p]->pieces)
+            kept += piece.kept ? piece.length : 0;
+        new_bytes -= std::min(kept, file_size(plan[p]));
+    }
     const bool mostly_new = plan_bytes > 0 && new_bytes > plan_bytes / 2;
 
     // Pass 1: drop any kept block with >25% dead raw bytes, or with any (to fixed point).
@@ -1478,6 +1714,11 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
                 kept_dead_packed += est_block_dead_packed(b);
                 if (dead > 0 && raw > 0)
                     dead_candidates.push_back(b);
+            }
+            if (refer && !only_entries_count && only_read_bytes > kept_raw / 100 * kMaxReadOnlyPercent) {
+                only_entries_count = true;
+                drop_dead_blocks();
+                continue;
             }
             const bool raw_over = over_dead_limit(kept_dead_raw, kept_raw);
             const bool packed_over = over_dead_limit(kept_dead_packed, kept_packed);
@@ -1805,12 +2046,72 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             return std::unexpected(failed(damaged_archive_error(st.error())));
     }
 
+    // The old versions that new content may refer to or read, as far as their blocks are kept.
+    std::vector<OldVersion> old_versions;
+    std::vector<std::vector<std::size_t>> versions_of(plan.size());
+    if (refer && kept_block_count > 0) {
+        const std::vector<std::uint32_t> depth = block_depths(old_idx);
+        const auto block_of = [&](std::uint64_t chunk) {
+            return static_cast<std::size_t>(old_idx.chunks[static_cast<std::size_t>(chunk)].block);
+        };
+        // Blocks that read others are read in turn, but not without end.
+        const auto readable = [&](std::uint64_t chunk) {
+            return block_used[block_of(chunk)] && depth[block_of(chunk)] <= kMaxReadDepth;
+        };
+        std::map<std::uint64_t, std::size_t> read_before; // streams that blocks read
+        for (std::size_t p = 0; p < plan.size(); ++p) {
+            const PlannedEntry& pe = plan[p];
+            const bool again =
+                (pe.source == ContentSource::encode_disk_file && pe.old_entry_idx) || pe.was_kept;
+            if (!again || pe.source == ContentSource::keep_old_stream || pe.old_size == 0)
+                continue;
+            pr.pause_point(stop);
+            if (stop.stop_requested())
+                return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
+            std::set<std::size_t> held; // by these blocks
+            for (const auto s : stored_streams(old_idx, pe.old_stream))
+                for (const auto& r : old_idx.streams[static_cast<std::size_t>(s)].chunks)
+                    for (std::uint64_t c = r.first; c < r.first + r.count; ++c)
+                        held.insert(block_of(c));
+            if (pe.was_kept && !last_versions[p] && pe.old_size >= kMinReferred &&
+                std::ranges::any_of(held, [&](std::size_t b) { return block_used[b]; }))
+                read_last_version(p, false);
+            if (auto& v = last_versions[p]) {
+                std::erase_if(v->pieces,
+                              [&](const OldPiece& piece) { return !block_used[block_of(piece.chunk)]; });
+                for (auto& piece : v->pieces)
+                    if (!readable(piece.chunk))
+                        piece.content = {};
+                if (!v->pieces.empty()) {
+                    versions_of[p].push_back(old_versions.size());
+                    old_versions.push_back(std::move(*v));
+                }
+                v.reset();
+            }
+            for (const auto b : held) {
+                if (block_used[b] && depth[b] <= kMaxReadDepth)
+                    continue;
+                for (const auto dep : old_idx.blocks[b].dependencies) {
+                    const auto [it, first] = read_before.try_emplace(dep, old_versions.size());
+                    if (first) {
+                        auto v = read_old_dictionary(*reader, dep, stop);
+                        if (!v)
+                            return std::unexpected(failed(damaged_archive_error(v.error())));
+                        std::erase_if(v->pieces,
+                                      [&](const OldPiece& piece) { return !readable(piece.chunk); });
+                        old_versions.push_back(std::move(*v));
+                    }
+                    versions_of[p].push_back(it->second);
+                }
+            }
+        }
+    }
+    last_versions.clear();
+
     pr.phase = JobPhase::compressing;
     pr.total_items = plan.size();
     pr.total_bytes = encode_content_bytes;
 
-    OptimizerConfig cfg = make_optimizer_config(o.profile, false, pr.started_at());
-    cfg.progress = &pr;
     rep.objective = std::string(config::objective_name(opt.objective)) + ": " + objective_formula(cfg);
     rep.target_ratio = opt.target_archive_ratio;
 
@@ -1846,7 +2147,6 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         o.archive.has_parent_path() ? o.archive.parent_path() : ".", {o.archive.filename()});
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(o.archive, wo));
 
-    const BuilderBudgets bb = detail::compute_builder_budgets(o.profile, cfg);
     pr.temp_limit = bb.temp_limit;
 
     // Remap kept blocks, chunks, and streams in strictly increasing order.
@@ -1876,6 +2176,9 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             for (std::uint64_t c = r.first; c < r.first + r.count; ++c)
                 chunk_used[static_cast<std::size_t>(c)] = true;
     }
+    for (const auto& v : old_versions) // what is not read in the end is taken out again
+        for (const auto& piece : v.pieces)
+            chunk_used[static_cast<std::size_t>(piece.chunk)] = true;
     std::vector<std::uint64_t> chunk_map(old_idx.chunks.size(), std::numeric_limits<std::uint64_t>::max());
     std::vector<ChunkDesc> kept_chunks;
     for (std::size_t c = 0; c < old_idx.chunks.size(); ++c) {
@@ -1986,6 +2289,11 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         dropped_chunks.try_emplace(ch.digest, dropped_blocks[bi]);
     }
     b.set_old_chunks(std::move(dropped_chunks));
+    for (auto& v : old_versions) {
+        for (auto& piece : v.pieces)
+            piece.chunk = chunk_map[static_cast<std::size_t>(piece.chunk)];
+        (void)b.add_old_version(std::move(v)); // numbered from 0, as here
+    }
     // The block of a changed file's last version, when it was stored as it is.
     const auto last_version = [&](const PlannedEntry& pe) -> std::shared_ptr<const OldBlock> {
         if (!pe.old_entry_idx || pe.old_size == 0 || pe.old_stream >= old_streams)
@@ -2243,11 +2551,11 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         pr.set_item(pe.display_path);
         if (pe.source == ContentSource::encode_disk_file) {
             const fs::ScanEntry& se = scan.entries[*pe.scan_idx];
-            b.set_last_version(last_version(pe));
+            b.set_last_version(last_version(pe), versions_of[p]);
             auto r = read_stream_into(b, shared, similar, out_idx, se.source, pe.display_path, o.profile,
                                       false, o.profile.optimization.fidelity == config::Fidelity::content,
                                       se.stamp, nullptr, pr, stop, threads);
-            b.set_last_version(nullptr);
+            b.set_last_version(nullptr, {});
             if (!r) {
                 PACKER_TRY_STATUS(fallback_to_old_entry(p, r.error()));
                 continue;
@@ -2256,9 +2564,11 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             PACKER_TRY_STATUS(encode_alts_for(p, er.alt_streams, er.alt_bytes));
             er.ok = true;
         } else {
+            b.set_last_version(nullptr, versions_of[p]);
             auto r =
                 copy_stream_reencode(*reader, pe.old_stream, pe.old_size, pe.old_digest, b, shared, similar,
                                      out_idx, pe.display_path, o.profile, false, pr, stop, threads);
+            b.set_last_version(nullptr, {});
             if (!r) {
                 w.abandon();
                 return std::unexpected(failed(damaged_archive_error(r.error())));
@@ -2425,6 +2735,15 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         w.abandon();
         return std::unexpected(failed(fin.error()));
     }
+    drop_unread(out_idx);
+    std::vector<std::vector<std::pair<std::uint64_t, std::uint64_t>>> read_ranges(
+        static_cast<std::size_t>(kept_block_count));
+    for (const auto& c : out_idx.chunks)
+        if (c.block < kept_block_count && c.length > 0)
+            read_ranges[static_cast<std::size_t>(c.block)].emplace_back(c.offset, c.offset + c.length);
+    rep.dead_bytes_kept = rep.raw_bytes_kept;
+    for (auto& r : read_ranges)
+        rep.dead_bytes_kept -= interval_union_bytes(r);
     for (auto& n : b.notes)
         rep.issues.push_back({fs::os::display(o.archive), n, false});
     detail::append_skip_summaries(o.archive, b, rep.issues);

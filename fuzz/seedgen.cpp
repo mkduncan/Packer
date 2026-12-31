@@ -16,10 +16,12 @@
 #include "engine/create.hpp"
 #include "engine/optimizer.hpp"
 #include "engine/selftest.hpp"
+#include "engine/update.hpp"
 #include "filesystem/file.hpp"
 #include "identify_samples.hpp"
 #include "transform_input.hpp"
 #include "transforms/transforms.hpp"
+#include "update_input.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -1345,6 +1347,8 @@ int main(int argc, char** argv) {
         put(in / "b.bin", b_bin);
         put(in / "a.txt", Bytes{'a', 'l', 'p', 'h', 'a', '\n'});
         put(in / "old.txt", Bytes{'o', 'l', 'd', ' ', 'c', 'o', 'n', 't', 'e', 'n', 't', '\n'});
+        const std::string c_txt = fuzz::update_text(true);
+        put(in / "c.txt", Bytes(c_txt.begin(), c_txt.end()));
         auto write_seed = [&](const std::string& name, std::uint8_t mode, const Bytes& raw) {
             Bytes b;
             b.reserve(1 + raw.size());
@@ -1361,33 +1365,40 @@ int main(int argc, char** argv) {
         o.threads = 1;
         engine::Progress pr;
         Bytes bytes;
+        // Mode 16 repairs the checksums. One index that is stored uncompressed lets mutations of its fields
+        // through.
+        const auto with_open_index = [&]() -> std::optional<Bytes> {
+            const auto rd = archive::ArchiveReader::open(a);
+            const std::size_t end = rd ? static_cast<std::size_t>(rd->trailer().primary_index_offset) : 0;
+            if (!rd || end >= bytes.size())
+                return std::nullopt;
+            const Bytes body = archive::encode_index_body(rd->index());
+            archive::IndexHeader h;
+            h.raw_size = h.stored_size = body.size();
+            archive::Trailer tr = rd->trailer();
+            tr.secondary_index_offset = 0;
+            Bytes bare(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(end));
+            for (const Bytes& part : {archive::encode_index_header(h, 0), body, archive::encode_trailer(tr)})
+                bare.insert(bare.end(), part.begin(), part.end());
+            return bare;
+        };
         if (engine::create_archive(o, pr) && fs::read_whole_file(a, bytes, 1u << 20)) {
             write_seed("plain.update", 0, bytes);
             write_seed("check-content.update", 1, bytes);
             write_seed("keep-deleted.update", 2, bytes);
             write_seed("dry-run.update", 4, bytes);
+            write_seed("purge.update", 32, bytes);
+            write_seed("delete.update", 32 + 2, bytes);
             Bytes damaged = bytes;
             if (damaged.size() > 80)
                 damaged[70] ^= 0xFF;
             write_seed("damaged-block.update", 0, damaged);
-
-            // Mode 16 repairs the checksums. One index that is stored uncompressed lets mutations of its
-            // fields through.
-            const auto rd = archive::ArchiveReader::open(a);
-            const std::size_t end = rd ? static_cast<std::size_t>(rd->trailer().primary_index_offset) : 0;
-            if (rd && end < bytes.size()) {
-                const Bytes body = archive::encode_index_body(rd->index());
-                archive::IndexHeader h;
-                h.raw_size = h.stored_size = body.size();
-                archive::Trailer tr = rd->trailer();
-                tr.secondary_index_offset = 0;
-                Bytes bare(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(end));
-                for (const Bytes& part :
-                     {archive::encode_index_header(h, 0), body, archive::encode_trailer(tr)})
-                    bare.insert(bare.end(), part.begin(), part.end());
-                write_seed("open-index.update", 16, bare);
-                write_seed("open-index-check-content.update", 17, bare);
-                write_seed("open-index-keep-deleted.update", 18, bare);
+            if (const auto bare = with_open_index()) {
+                write_seed("open-index.update", 16, *bare);
+                write_seed("open-index-check-content.update", 17, *bare);
+                write_seed("open-index-keep-deleted.update", 18, *bare);
+                write_seed("open-index-purge.update", 16 + 32, *bare);
+                write_seed("open-index-delete.update", 16 + 32 + 2, *bare);
             } else {
                 std::fprintf(stderr, "seed update open index failed\n");
                 ++failures;
@@ -1409,6 +1420,33 @@ int main(int argc, char** argv) {
             write_seed("recovery.update", 0, bytes);
         } else {
             std::fprintf(stderr, "seed update recovery failed\n");
+            ++failures;
+        }
+        // Mode 64: the new c.txt refers to its old version, and a second version reads what the first one
+        // left.
+        o.recovery_percent = 0;
+        o.profile = fuzz::update_profile();
+        bool refers = engine::create_archive(o, pr) && fs::read_whole_file(a, bytes, 1u << 20);
+        for (int versions = 1; refers && versions <= 2; ++versions) {
+            const std::string name = "old-versions-" + std::to_string(versions);
+            write_seed(name + ".update", 64, bytes);
+            write_seed(name + "-purge.update", 64 + 32, bytes);
+            const auto bare = with_open_index();
+            refers = bare.has_value();
+            if (!bare || versions == 2)
+                break;
+            write_seed("open-index-" + name + ".update", 64 + 16, *bare);
+            const std::string next = c_txt + "a line of the version after it\n";
+            put(in / "c.txt", Bytes(next.begin(), next.end()));
+            engine::UpdateOptions u;
+            u.archive = a;
+            u.inputs = {in};
+            u.profile = o.profile;
+            u.threads = 1;
+            refers = engine::update_archive(u, pr) && fs::read_whole_file(a, bytes, 1u << 20);
+        }
+        if (!refers) {
+            std::fprintf(stderr, "seed update old versions failed\n");
             ++failures;
         }
         stdfs::remove_all(root, ec);

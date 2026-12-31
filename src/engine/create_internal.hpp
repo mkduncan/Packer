@@ -15,6 +15,7 @@
 #include "engine/create.hpp"
 #include "engine/dedup.hpp"
 #include "engine/dictionary.hpp"
+#include "engine/old_version.hpp"
 #include "engine/optimizer.hpp"
 #include "engine/progress.hpp"
 #include "filesystem/file.hpp"
@@ -86,8 +87,15 @@ public:
     // old blocks of its bytes (BlockHint::origins).
     using OldChunks = std::unordered_map<Digest256, std::shared_ptr<const OldBlock>, DigestHash>;
     void set_old_chunks(OldChunks chunks) { old_chunks_ = std::move(chunks); }
-    // The block that held the last version of the file that is appended next; none for a new file.
-    void set_last_version(std::shared_ptr<const OldBlock> block) { last_version_ = std::move(block); }
+    // An old version whose blocks are kept, with chunks as the new index numbers them. New content refers to
+    // its pieces when it holds them (`referred`); see set_last_version for the others.
+    std::size_t add_old_version(OldVersion v);
+    // The last version of the file that is appended next (none for a new file): the block that held it, when
+    // that is not kept, and the versions whose pieces are the dictionary for what is new in the file.
+    void set_last_version(std::shared_ptr<const OldBlock> block, std::vector<std::size_t> versions) {
+        last_version_ = std::move(block);
+        versions_ = std::move(versions);
+    }
 
     std::uint64_t blocks = 0, stored_blocks = 0;
     double blocked_seconds = 0;
@@ -124,6 +132,7 @@ private:
         std::uint64_t dict_cost = 0, dict_gain = 0;
         std::uint32_t dict_tests = 0;
         std::uint64_t sealed = 0;
+        std::vector<std::size_t> versions; // of the files in `buf`
     };
     static constexpr std::uint32_t kMaxDictionaryTests = 8;
     struct Run {
@@ -158,6 +167,7 @@ private:
     Status dictionary_step(Lane& L);
     Status seal_dictionary(Lane& L);
     Status seal(Lane& L);
+    std::optional<BlockHint::Dictionary> old_dictionary(const std::vector<std::size_t>& versions);
     std::uint64_t block_need(const BlockHint& hint, std::uint64_t raw_bytes) const;
     Status drain_ready();
     Status drain_inflight();
@@ -202,6 +212,10 @@ private:
     std::vector<std::vector<std::pair<std::uint64_t, std::uint64_t>>> logical_to_real_;
     OldChunks old_chunks_;
     std::shared_ptr<const OldBlock> last_version_;
+    std::vector<OldVersion> old_versions_;
+    std::vector<std::size_t> versions_; // of the file that is appended
+    ChunkMap old_pieces_;
+    DigestSet referred_; // pieces that new content refers to
 };
 
 struct ReadOutcome {

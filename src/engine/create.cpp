@@ -271,7 +271,13 @@ Builder::Builder(ArchiveWriter& w, const OptimizerConfig& cfg, std::size_t block
       inflight_budget_(inflight_budget), open_budget_(open_budget), temp_limit_(temp_limit), dedup_(dedup),
       max_dedup_entries_(max_dedup_entries), chunker_(dedup.chunking, dedup.sizes), pr_(pr),
       stop_(std::move(stop)), base_chunk_id_(w_.index().chunks.size()), all_chunks_(w_.index().chunks),
-      owner_(base_chunk_id_, nullptr), expected_real_block_(w_.index().blocks.size()) {}
+      owner_(base_chunk_id_, nullptr), next_block_(w_.index().blocks.size()),
+      expected_real_block_(w_.index().blocks.size()) {
+    // Blocks that are there already keep their numbers, for the chunks that are made of them.
+    logical_to_real_.reserve(static_cast<std::size_t>(next_block_));
+    for (std::uint64_t b = 0; b < next_block_; ++b)
+        logical_to_real_.push_back({{0, b}});
+}
 
 Builder::~Builder() {
     for (auto& [key, lane] : lanes_) {
@@ -301,6 +307,9 @@ void Builder::begin_stream(const BlockHint& route, analysis::Classification c) {
     if (inserted)
         it->second.hint = route;
     cur_ = &it->second;
+    for (const auto v : versions_)
+        if (std::find(cur_->versions.begin(), cur_->versions.end(), v) == cur_->versions.end())
+            cur_->versions.push_back(v);
     class_ = std::move(c);
     stream_first_ = all_chunks_.size();
     ranges_.clear();
@@ -520,8 +529,15 @@ Status Builder::emit(ByteSpan chunk) {
     const auto it = m.find(d);
     const bool own_block = it != m.end() && cur_->hint.max_block != 0 && it->second.chunk >= stream_first_ &&
                            owner_[static_cast<std::size_t>(it->second.chunk)] != cur_;
-    if (it != m.end() && !own_block && !codec_reaches(it->second, chunk)) {
-        extend_run(it->second, chunk);
+    const Where* earlier =
+        it != m.end() && !own_block && !codec_reaches(it->second, chunk) ? &it->second : nullptr;
+    if (it == m.end())
+        if (const auto old = old_pieces_.find(d); old != old_pieces_.end()) {
+            earlier = &old->second;
+            referred_.insert(d);
+        }
+    if (earlier) {
+        extend_run(*earlier, chunk);
         ++duplicate_chunks;
         duplicate_chunk_bytes += chunk.size();
         pr_.update_stats([&](LiveStats& st) {
@@ -660,6 +676,59 @@ void Builder::close_chunk(Lane& L) {
 void Builder::close_current() {
     if (cur_)
         close_chunk(*cur_);
+}
+
+std::size_t Builder::add_old_version(OldVersion v) {
+    if (v.referred && chunked() && dedup_.scope != DedupScope::file)
+        for (const auto& p : v.pieces)
+            old_pieces_.try_emplace(p.digest, Where{p.chunk, p.offset, p.length});
+    old_versions_.push_back(std::move(v));
+    return old_versions_.size() - 1;
+}
+
+// The pieces of these versions that nothing new refers to, as a stream over the kept blocks that hold them.
+std::optional<BlockHint::Dictionary> Builder::old_dictionary(const std::vector<std::size_t>& versions) {
+    struct Part {
+        std::uint64_t chunk, offset;
+        Bytes content;
+    };
+    std::vector<Part> parts;
+    DigestSet taken;
+    std::uint64_t total = 0;
+    for (const auto v : versions)
+        for (const auto& p : old_versions_[v].pieces) {
+            if (p.content.empty() || total + p.length > kMaxVersionDictionary ||
+                referred_.contains(p.digest) || !taken.insert(p.digest).second)
+                continue;
+            total += p.length;
+            if (parts.empty() || parts.back().chunk != p.chunk ||
+                parts.back().offset + parts.back().content.size() != p.offset)
+                parts.push_back({p.chunk, p.offset, {}});
+            parts.back().content.insert(parts.back().content.end(), p.content.begin(), p.content.end());
+        }
+    if (parts.empty())
+        return std::nullopt;
+    StreamDesc s;
+    s.size = total;
+    auto content = std::make_shared<Bytes>();
+    content->reserve(static_cast<std::size_t>(total));
+    for (const auto& p : parts) {
+        ChunkDesc c = all_chunks_[static_cast<std::size_t>(p.chunk)];
+        std::uint64_t id = p.chunk;
+        if (p.offset != 0 || p.content.size() != c.length) {
+            id = all_chunks_.size();
+            c.offset += p.offset;
+            c.length = p.content.size();
+            c.digest = Blake3::hash(p.content);
+            all_chunks_.push_back(c);
+            owner_.push_back(nullptr);
+        }
+        s.chunks.push_back({id, 1});
+        content->insert(content->end(), p.content.begin(), p.content.end());
+    }
+    auto& streams = w_.index().streams;
+    streams.push_back(std::move(s));
+    return BlockHint::Dictionary{streams.size() - 1, std::move(content), true};
 }
 
 Builder::Lane& Builder::fullest() {
@@ -821,6 +890,10 @@ Status Builder::seal(Lane& L) {
     auto raw = std::make_shared<Bytes>(std::move(L.buf));
     L.buf = Bytes();
     BlockHint hint = L.hint;
+    // A large block is hardly made of small changes, and a dictionary would keep it from being cut.
+    if (!hint.dictionary && raw->size() <= 2 * kMaxVersionDictionary)
+        hint.dictionary = old_dictionary(L.versions);
+    L.versions = &L == cur_ ? versions_ : std::vector<std::size_t>{};
     hint.allow_split = (cfg_.slow_decode_block_cap != 0 && !hint.dictionary);
     L.hint.formats.clear();
     L.hint.filters.clear();
