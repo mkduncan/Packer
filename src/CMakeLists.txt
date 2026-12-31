@@ -42,6 +42,7 @@ add_library(packer_engine STATIC
   core/system_info.cpp
   core/unicode.cpp
   core/version.cpp
+  core/work_meter.cpp
   engine/content_map.cpp
   engine/create.cpp
   engine/decompose.cpp
@@ -53,10 +54,13 @@ add_library(packer_engine STATIC
   engine/policy.cpp
   engine/analyze.cpp
   engine/bench.cpp
+  engine/decode_times.cpp
   engine/progress.cpp
   engine/report_json.cpp
   engine/repair.cpp
   engine/salvage.cpp
+  engine/old_version.cpp
+  engine/selection.cpp
   engine/selftest.cpp
   engine/update.cpp
   engine/verify.cpp

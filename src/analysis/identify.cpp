@@ -1777,6 +1777,8 @@ std::string_view content_group(const Classification& c) noexcept {
     // A small one is not worth a block of its own.
     if (varies && c.inspected_bytes >= kHeadBytes)
         return "mixed";
+    if (c.format == "columns")
+        return "columns";
     if (textual(c.category) || c.text_content)
         return "text";
     if (c.format == "coff" || c.format == "ar")
@@ -1786,6 +1788,10 @@ std::string_view content_group(const Classification& c) noexcept {
     if (c.format == "pixels")
         return "pixels";
     return "binary";
+}
+
+bool holds_text(std::string_view group) noexcept {
+    return group == "text" || group == "columns";
 }
 
 Classification pixel_classification() {
@@ -1811,7 +1817,7 @@ std::span<const std::string_view> codec_preference(std::string_view group) noexc
     static constexpr std::string_view general[] = {"lzma2",     "lzma",    "zstd",  "bsc",   "ppmd",
                                                    "kanzi",     "brotli",  "zpaq",  "bzip2", "zopfli",
                                                    "deflate64", "deflate", "lzfse", "lz4",   "snappy"};
-    if (group == "text")
+    if (holds_text(group))
         return text;
     if (group == "executable" || group == "object")
         return exe;

@@ -157,6 +157,7 @@ jobs:
             @("scripts/check-prev-release-compat.py", "--self-test"),
             @("scripts/check-recovery.py", "--self-test"),
             @("scripts/check-update.py", "--self-test"),
+            @("scripts/check-progress.py", "--self-test"),
             @("scripts/trim-caches.py", "--self-test")
           )
           foreach ($c in $checks) {
@@ -869,6 +870,7 @@ jobs:
         with:
           path: .deps/update-corpus-cache
           key: update-corpus-cache-${{ hashFiles('scripts/bench-corpora.json') }}
+      - run: bash scripts/apt-install.sh strace
       - name: Verify packer update chains, random SIGKILL safety, speed, and 10-update growth
         run: |
           set -euo pipefail
@@ -880,6 +882,13 @@ jobs:
           python3 scripts/check-update.py --package "$pkg" --testtool "$tool" \
             --work-dir "$RUNNER_TEMP" --prev-cache .deps/recovery-releases \
             --deps-cache .deps/dl --corpus-cache .deps/update-corpus-cache
+      - name: Check that the display on a terminal moves in every part of a job
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/display"
+          tar xf "$(find stage-pkg -name 'packer-*-linux-x64-static.tar.gz' -print -quit)" -C "$RUNNER_TEMP/display"
+          python3 scripts/check-progress.py "$(find "$RUNNER_TEMP/display" -type f -name packer -print -quit)" \
+            "$RUNNER_TEMP/progress"
 
   linux-asan-ubsan:
     needs: format

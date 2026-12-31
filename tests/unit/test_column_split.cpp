@@ -228,6 +228,12 @@ TEST(ColumnSplit, ArchiveUsesItForTablesAndJsonLines) {
     EXPECT_EQ(wanted(json, "a.jsonl"), 1);
     EXPECT_EQ(wanted(csv.substr(0, 20000), "a.csv"), 0); // too small to have a block of its own
     EXPECT_EQ(wanted(std::string(40000, 'a') + "\n", "a.csv"), 0);
+    // A table of a C program looks like records, but its numbers are not those of JSON.
+    std::string header;
+    for (int i = 0; i < 4000; ++i)
+        header += std::format("{{ 0x{:04X}, 0x{:04X}, 0x{:04X} }},\n", i, i + 1, i * 7 % 65536);
+    EXPECT_EQ(wanted(header, ""), 0);
+    EXPECT_TRUE(rebuilt(header).parts.empty());
 
     TempDir t;
     stdfs::create_directories(t / "in");
@@ -250,6 +256,10 @@ TEST(ColumnSplit, ArchiveUsesItForTablesAndJsonLines) {
                                 [](const auto& x) { return x.method == "column-split" && x.applied; }),
                   on ? 2 : 0);
         size[on] = stdfs::file_size(t / "x.pkra");
+        // The cells have blocks of their own, so that they do not shift other texts.
+        EXPECT_EQ(std::count_if(r->decisions.begin(), r->decisions.end(),
+                                [](const auto& d) { return d.lane == "columns"; }),
+                  on ? 1 : 0);
         engine::ExtractOptions e;
         e.archive = t / "x.pkra";
         e.destination = t / (on ? "with" : "without");

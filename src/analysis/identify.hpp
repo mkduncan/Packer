@@ -97,8 +97,12 @@ double entropy(ByteSpan data) noexcept;
 // libraries), "compressed" (already compressed or encoded media), "mixed"
 // (formats such as TIFF and DICOM that hold compressed or plain data, from
 // 64 KiB and when their bytes are not those of compressed data), "pixels"
-// (palette indices of pictures), or "binary".
+// (palette indices of pictures), "columns" (the cells of tables, column by
+// column), or "binary".
 std::string_view content_group(const Classification& c) noexcept;
+
+// Whether a content group holds text.
+bool holds_text(std::string_view content_group) noexcept;
 
 // The classification of palette indices that a transform unpacked: nothing in
 // the bytes themselves shows what they are.

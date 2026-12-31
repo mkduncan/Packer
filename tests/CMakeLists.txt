@@ -55,6 +55,10 @@ packer_add_test_executable(packer_unit_tests fast
   unit/test_memory_fit.cpp
   unit/test_oom_policy.cpp
   unit/test_optimizer.cpp
+  unit/test_selection.cpp
+  unit/test_delete.cpp
+  unit/test_old_versions.cpp
+  unit/test_work_meter.cpp
   unit/test_analyze.cpp
   unit/test_bench.cpp
   unit/test_selftest.cpp
@@ -360,6 +364,10 @@ add_test(NAME full.Cli.UpdateContract
   COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
           "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/update-contract" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/update_contract.cmake")
 set_tests_properties(full.Cli.UpdateContract PROPERTIES LABELS full)
+add_test(NAME full.Cli.EntriesContract
+  COMMAND ${CMAKE_COMMAND} "-DPACKER=$<TARGET_FILE:packer_cli>" "-DTOOL=$<TARGET_FILE:packer_testtool>"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/entries-contract" -P "${CMAKE_CURRENT_SOURCE_DIR}/cli/entries_contract.cmake")
+set_tests_properties(full.Cli.EntriesContract PROPERTIES LABELS full)
 packer_cli_test(InspectArchive 0 ARGS inspect "${CMAKE_BINARY_DIR}/fuzz-corpus/archive/several.pkra" --json
   REGEX "\"decodable\": true" FIXTURE fuzz_seeds)
 packer_cli_test(VerifyChunkRefLimitEnforced 5

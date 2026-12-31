@@ -11,10 +11,12 @@
 #include "registry/registry.hpp"
 #include "test_support.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <memory>
 #include <random>
 #include <set>
 
@@ -1458,4 +1460,216 @@ TEST(Optimizer, SlowDecodeBlockCapEarlyAbortDeterminism) {
     EXPECT_NE(r4->decision.reason.find("kept single block"), std::string::npos) << r4->decision.reason;
     EXPECT_NE(r1->decision.reason.find("early"), std::string::npos) << r1->decision.reason;
     expect_decodes(raw, *r1);
+}
+
+namespace {
+
+std::shared_ptr<const OldBlock> old_block(const archive::EncodedBlock& b) {
+    return std::make_shared<const OldBlock>(OldBlock{b.stages, b.raw_size, b.payload.size(), false});
+}
+
+archive::Stage stage_of(std::string_view key, const ParamValues& v, std::uint64_t input) {
+    const MethodInfo& info = Registry::instance().find(key)->info;
+    return {{info.id, info.version}, serialize_params(info, v), input};
+}
+
+bool same_stages(const std::vector<archive::Stage>& a, const std::vector<archive::Stage>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const auto& x, const auto& y) {
+        return x.method == y.method && x.params == y.params;
+    });
+}
+
+} // namespace
+
+TEST(Optimizer, AnUpdateTriesTheMethodOfTheOldBlockFirst) {
+    const Bytes before = text(256u << 10, 21);
+    Bytes after = before;
+    const Bytes changed = text(4096, 22);
+    std::copy(changed.begin(), changed.end(), after.begin() + 100'000);
+    for (const char* name : {"Balanced", "Maximum"}) {
+        OptimizerConfig cfg = cfg_for(builtin(name));
+        cfg.min_recorded = 0;
+        BlockHint h = lane("text");
+        const auto first = optimize_block(before, h, cfg, {});
+        ASSERT_TRUE(first) << first.error().message;
+        ASSERT_GT(first->decision.candidates.size(), 1u) << name;
+
+        h.origins = {{0, 100'000, old_block(first->block)},
+                     {104'096, after.size() - 104'096, old_block(first->block)}};
+        const auto again = optimize_block(after, h, cfg, {});
+        ASSERT_TRUE(again) << again.error().message;
+        EXPECT_EQ(again->decision.candidates.size(), 1u) << name;
+        EXPECT_NE(again->decision.reason.find("the method of the old block"), std::string::npos)
+            << again->decision.reason;
+        EXPECT_EQ(again->block.stages.back().method, first->block.stages.back().method) << name;
+        expect_decodes(after, *again);
+
+        const auto four = optimize_block(after, h, cfg, {}, /*threads=*/4);
+        ASSERT_TRUE(four) << four.error().message;
+        EXPECT_EQ(four->block.payload, again->block.payload) << name;
+    }
+}
+
+TEST(Optimizer, TheMethodOfTheOldBlockIsNotKeptWhenItPacksWorse) {
+    const Bytes raw = text(256u << 10, 23);
+    OptimizerConfig cfg = cfg_for(builtin("Balanced"));
+    cfg.min_recorded = 0;
+    BlockHint h = lane("text");
+    const auto searched = optimize_block(raw, h, cfg, {});
+    ASSERT_TRUE(searched) << searched.error().message;
+    const auto known = old_block(searched->block);
+    h.origins = {{0, raw.size(), known}};
+    const auto kept = pack_as_before(raw, h, cfg, {}, 1, 0);
+    ASSERT_TRUE(kept) << kept.error().message;
+    ASSERT_TRUE(*kept);
+    EXPECT_EQ((*kept)->block.payload, searched->block.payload);
+
+    const auto falls_back = [&](const char* what, const BlockHint& hint, const OptimizerConfig& c) {
+        const auto r = pack_as_before(raw, hint, c, {}, 1, 0);
+        ASSERT_TRUE(r) << what << ": " << r.error().message;
+        EXPECT_FALSE(*r) << what;
+        const auto full = optimize_block(raw, hint, c, {});
+        ASSERT_TRUE(full) << what << ": " << full.error().message;
+        expect_decodes(raw, *full);
+    };
+    // 1% and 64 bytes above the size at the old block's ratio is the most that is taken.
+    OldBlock smaller = *known;
+    smaller.stored_size = (searched->block.payload.size() - 64) * 100 / 101 - 2;
+    BlockHint worse = h;
+    worse.origins[0].block = std::make_shared<const OldBlock>(smaller);
+    falls_back("larger than before", worse, cfg);
+    smaller.stored_size += 4;
+    worse.origins[0].block = std::make_shared<const OldBlock>(smaller);
+    const auto within = pack_as_before(raw, worse, cfg, {}, 1, 0);
+    ASSERT_TRUE(within) << within.error().message;
+    EXPECT_TRUE(*within);
+
+    BlockHint mostly_new = h;
+    mostly_new.origins[0].length = raw.size() / 2 - 1;
+    falls_back("more than half is new", mostly_new, cfg);
+    OptimizerConfig usual = cfg;
+    usual.min_recorded = kMinRecorded;
+    falls_back("a small block", h, usual);
+    BlockHint with_dictionary = h;
+    with_dictionary.dictionary = BlockHint::Dictionary{0, std::make_shared<const Bytes>(raw), false};
+    const auto dict = pack_as_before(raw, with_dictionary, cfg, {}, 1, 0);
+    ASSERT_TRUE(dict) << dict.error().message;
+    EXPECT_FALSE(*dict);
+}
+
+// Anybody can have made the archive that is updated: its blocks choose among the methods, levels and filters
+// that the profile would try, and its parameters reach no encoder.
+TEST(Optimizer, AnOldArchiveOnlyChoosesAmongTheMethodsOfTheProfile) {
+    const Bytes raw = text(256u << 10, 24);
+    config::Profile p = builtin("Balanced");
+    for (auto& [key, method] : p.codecs)
+        method.enabled = key == "zstd" || key == "store" || key == "delta";
+    OptimizerConfig cfg = cfg_for(p);
+    cfg.min_recorded = 0;
+    BlockHint h = lane("text");
+    const auto searched = optimize_block(raw, h, cfg, {});
+    ASSERT_TRUE(searched) << searched.error().message;
+    ASSERT_EQ(searched->block.stages.size(), 1u);
+    const auto profiles_zstd = std::find_if(cfg.candidates.begin(), cfg.candidates.end(),
+                                            [](const auto& c) { return c.method->info.key == "zstd"; });
+    ASSERT_NE(profiles_zstd, cfg.candidates.end());
+    const std::int64_t level = profiles_zstd->params.at(0);
+
+    const auto packed_as = [&](std::vector<archive::Stage> stages, bool reads_dependency = false) {
+        // A size that any result passes: only the method decides.
+        h.origins = {{0, raw.size(),
+                      std::make_shared<const OldBlock>(
+                          OldBlock{std::move(stages), raw.size(), raw.size() * 2, reads_dependency})}};
+        auto r = pack_as_before(raw, h, cfg, {}, 1, 0);
+        EXPECT_TRUE(r) << r.error().message;
+        return r ? std::move(*r) : std::nullopt;
+    };
+    const auto n = raw.size();
+    // The largest window, which no block here needs, does not reach the encoder.
+    const auto wide = packed_as({stage_of("zstd", {level, 31, 1}, n)});
+    ASSERT_TRUE(wide);
+    EXPECT_TRUE(same_stages(wide->block.stages, searched->block.stages));
+    EXPECT_EQ(wide->block.decode_memory, searched->block.decode_memory);
+    EXPECT_EQ(wide->block.payload, searched->block.payload);
+
+    EXPECT_FALSE(packed_as({stage_of("zstd", {level + 1, 0, 0}, n)})) << "another level";
+    EXPECT_FALSE(packed_as({stage_of("lzma2", default_params(Registry::instance().find("lzma2")->info), n)}))
+        << "a method that the profile does not have";
+    EXPECT_FALSE(packed_as({stage_of("zstd", {level, 0, 0}, n)}, true)) << "a block that reads a dictionary";
+    EXPECT_FALSE(packed_as({})) << "no stage";
+    auto broken = stage_of("zstd", {level, 0, 0}, n);
+    broken.params.clear();
+    EXPECT_FALSE(packed_as({broken})) << "no parameters";
+    broken.params.assign(20, 0xFF);
+    EXPECT_FALSE(packed_as({broken})) << "parameters out of range";
+    auto newer = stage_of("zstd", {level, 0, 0}, n);
+    ++newer.method.version;
+    EXPECT_FALSE(packed_as({newer})) << "another version";
+    EXPECT_FALSE(packed_as({archive::Stage{{0xFFFE, 1}, {}, n}})) << "an unknown method";
+
+    const auto zstd = stage_of("zstd", {level, 0, 0}, n);
+    const auto delta = stage_of("delta", {4}, n);
+    const auto filtered = packed_as({delta, zstd});
+    ASSERT_TRUE(filtered);
+    EXPECT_EQ(filtered->block.stages.size(), 2u);
+    expect_decodes(raw, *filtered);
+    EXPECT_FALSE(packed_as({delta, delta, zstd})) << "a chain that the profile does not build";
+    EXPECT_FALSE(packed_as({zstd, zstd})) << "a codec as a filter";
+    EXPECT_FALSE(packed_as({delta})) << "a filter as a codec";
+    EXPECT_FALSE(packed_as({stage_of("byte-shuffle", {4}, n), zstd})) << "a filter that is not enabled";
+}
+
+TEST(Optimizer, ABlockThatWasCutIsCutAgainWithTheMethodOfEachPart) {
+    constexpr std::uint64_t cap = 128u << 10;
+    Bytes raw = text(2 * cap, 25);
+    const Bytes tail = noise(cap / 2, 26);
+    raw.insert(raw.end(), tail.begin(), tail.end());
+    config::Profile p = builtin("Maximum");
+    p.dictionaries.enabled = false;
+    for (auto& [key, method] : p.codecs)
+        method.enabled = key == "bsc" || key == "zstd" || key == "store";
+    OptimizerConfig cfg = cfg_for(p);
+    cfg.min_recorded = 0;
+    cfg.slow_decode_block_cap = 0;
+    BlockHint part = lane("text");
+    const Bytes first(raw.begin(), raw.begin() + cap);
+    const auto old = optimize_block(first, part, cfg, {});
+    ASSERT_TRUE(old) << old.error().message;
+
+    cfg.slow_decode_block_cap = cap;
+    BlockHint h = lane("text");
+    h.allow_split = true;
+    h.origins = {{0, 2 * cap, old_block(old->block)}};
+    const auto r = pack_as_before(raw, h, cfg, {}, 1, 0);
+    ASSERT_TRUE(r) << r.error().message;
+    ASSERT_FALSE(*r) << "the noise at the end packs worse than the old block did";
+
+    raw.resize(2 * cap + cap / 2);
+    std::copy(first.begin(), first.begin() + cap / 2, raw.begin() + 2 * cap);
+    h.origins = {{0, raw.size(), old_block(old->block)}};
+    const auto one = pack_as_before(raw, h, cfg, {}, 1, 0);
+    const auto four = pack_as_before(raw, h, cfg, {}, 4, 0);
+    ASSERT_TRUE(one && four);
+    ASSERT_TRUE(*one && *four);
+    ASSERT_EQ((*one)->extra_blocks.size(), 2u);
+    EXPECT_EQ((*one)->block.raw_size, cap);
+    EXPECT_EQ((*one)->extra_blocks[1].raw_size, cap / 2);
+    EXPECT_NE((*one)->decision.reason.find("cut into 3 blocks"), std::string::npos)
+        << (*one)->decision.reason;
+    Bytes back;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const auto& b = i == 0 ? (*one)->block : (*one)->extra_blocks[i - 1];
+        const auto& c = i == 0 ? (*four)->block : (*four)->extra_blocks[i - 1];
+        EXPECT_EQ(b.payload, c.payload) << i;
+        EXPECT_EQ(b.stages.back().method, old->block.stages.back().method) << i;
+        archive::BlockDesc d;
+        d.raw_size = b.raw_size;
+        d.stored_size = b.payload.size();
+        d.stages = b.stages;
+        d.decode_memory = b.decode_memory;
+        Bytes piece(static_cast<std::size_t>(b.raw_size));
+        ASSERT_TRUE(archive::decode_block(b.payload, d, piece, {}));
+        back.insert(back.end(), piece.begin(), piece.end());
+    }
+    EXPECT_EQ(back, raw);
 }

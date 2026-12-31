@@ -5,6 +5,8 @@
 #include "core/hash.hpp"
 #include "core/system_info.hpp"
 #include "core/unicode.hpp"
+#include "engine/decode_times.hpp"
+#include "engine/selection.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
 #include "filesystem/os.hpp"
@@ -491,21 +493,6 @@ std::string with_counter(const std::string& name, unsigned n, bool is_dir) {
     return name.substr(0, dot) + suffix + name.substr(dot);
 }
 
-std::vector<std::string> split_selection(std::string_view s) {
-    std::vector<std::string> parts;
-    std::size_t i = 0;
-    while (i <= s.size()) {
-        const auto j = s.find_first_of("/\\", i);
-        const auto part = s.substr(i, j == std::string_view::npos ? std::string_view::npos : j - i);
-        if (!part.empty() && part != ".")
-            parts.emplace_back(part);
-        if (j == std::string_view::npos)
-            break;
-        i = j + 1;
-    }
-    return parts;
-}
-
 struct Item {
     bool included = false;
     bool ok = false; // directory available / file written
@@ -634,10 +621,13 @@ void Job::record_items() {
 
 Status Job::select() {
     const auto n = x_.entries.size();
-    if (o_.select.empty() && o_.select_entries.empty()) {
-        for (auto& it : items_)
-            it.included = true;
-    } else {
+    if (!o_.select.empty() || !o_.exclude.empty() || o_.select_entries.empty()) {
+        PACKER_TRY_ASSIGN(const std::vector<bool> chosen,
+                          choose_entries(x_, {o_.select, o_.exclude, o_.literal}));
+        for (std::size_t i = 0; i < n; ++i)
+            items_[i].included = chosen[i];
+    }
+    if (!o_.select_entries.empty()) {
         for (const auto id : o_.select_entries) {
             if (id >= n)
                 return make_error(ErrorCode::invalid_argument, "entry index out of range");
@@ -648,37 +638,11 @@ Status Job::select() {
             if (x_.entries[i].parent != 0 &&
                 items_[static_cast<std::size_t>(x_.entries[i].parent - 1)].included)
                 items_[i].included = true;
-        // Component paths of every entry, compared exactly (names are lossless).
-        std::vector<std::vector<std::string_view>> paths(n);
-        for (std::size_t i = 0; i < n; ++i) {
-            const Entry& e = x_.entries[i];
-            if (e.parent != 0)
-                paths[i] = paths[static_cast<std::size_t>(e.parent - 1)];
-            paths[i].push_back(e.name);
-        }
-        for (const auto& sel : o_.select) {
-            const auto want = split_selection(sel);
-            if (want.empty()) {
-                for (auto& it : items_)
-                    it.included = true;
-                continue;
-            }
-            bool matched = false;
-            for (std::size_t i = 0; i < n; ++i) {
-                const auto& p = paths[i];
-                if (p.size() >= want.size() && std::equal(want.begin(), want.end(), p.begin())) {
-                    items_[i].included = true;
-                    matched = true;
-                }
-            }
-            if (!matched)
-                return make_error(ErrorCode::not_found, "no archive entry matches '" + sel + "'");
-        }
-        // Ancestors of selected entries are created too (parents precede children).
-        for (std::size_t i = n; i-- > 0;)
-            if (items_[i].included && x_.entries[i].parent != 0)
-                items_[static_cast<std::size_t>(x_.entries[i].parent - 1)].included = true;
     }
+    // Ancestors of selected entries are created too (parents precede children).
+    for (std::size_t i = n; i-- > 0;)
+        if (items_[i].included && x_.entries[i].parent != 0)
+            items_[static_cast<std::size_t>(x_.entries[i].parent - 1)].included = true;
     for (std::size_t i = 0; i < leave_out_.size(); ++i)
         if (leave_out_[i])
             items_[i].included = false;
@@ -1316,6 +1280,7 @@ Status Job::run() {
             }
         }
         r_.plan_streams(streams);
+        watch_decoding(r_, r_.blocks_read(streams), threads, pr_.meter());
         if (o_.last_job && r_.plans_large_buffers())
             sysinfo::return_large_buffers();
         if (threads > 1) {

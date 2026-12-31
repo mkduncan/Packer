@@ -40,7 +40,7 @@ struct EntryDetails {
     // References to chunks referenced more than once (by other entries or
     // again within this one), and their bytes.
     std::uint64_t shared_refs = 0, shared_bytes = 0;
-    std::uint64_t attributed = 0;          // archive bytes attributed: the sum over its blocks
+    std::uint64_t attributed = 0;          // archive bytes attributed: ContentMap::attributed()
     std::vector<std::string> same_content; // other entries stored as the same stream (at most kMaxListed)
     std::uint64_t same_content_count = 0;
     std::vector<std::string>
@@ -52,7 +52,8 @@ struct EntryDetails {
 // Archive bytes are attributed per chunk reference: a block's stored size is
 // divided among its chunk descriptors in proportion to their lengths, and a
 // chunk's share is divided equally among the references to it. Blocks no
-// entry reads (shared dictionaries) stay unattributed.
+// entry reads (shared dictionaries) stay unattributed. The shares of all
+// entries and what is unattributed add up to the stored bytes of all blocks.
 class ContentMap {
 public:
     // `index` must outlive the map.

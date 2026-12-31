@@ -23,6 +23,7 @@
 #include "engine/repair.hpp"
 #include "engine/report_json.hpp"
 #include "engine/salvage.hpp"
+#include "engine/selection.hpp"
 #include "engine/selftest.hpp"
 #include "engine/update.hpp"
 #include "engine/verify.hpp"
@@ -30,6 +31,7 @@
 #include "registry/registry.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <condition_variable>
@@ -37,6 +39,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -727,6 +730,13 @@ int cmd_inspect(const Args& a) {
 
 // ------------------------------------------------------------ archive jobs
 
+// "1:05", or "2:01:05" from an hour on.
+std::string clock_text(double seconds) {
+    const auto s = static_cast<std::uint64_t>(std::max(0.0, seconds));
+    return s < 3600 ? std::format("{}:{:02}", s / 60, s % 60)
+                    : std::format("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+}
+
 // Progress on stderr: a refreshing line on a terminal, plain lines once per
 // second with --progress when stderr is not a terminal, nothing otherwise.
 class ProgressPrinter {
@@ -758,15 +768,41 @@ private:
             const double done = static_cast<double>(p_.done_bytes.load());
             const double pct = total > 0 ? 100.0 * done / total : 0.0;
             std::string item = p_.item();
+            if (tty_) {
+                err("\r\x1b[K" + line_for_terminal(pct, done, total, std::move(item)));
+                continue;
+            }
             if (item.size() > 48)
                 item = "..." + item.substr(item.size() - 45);
-            const std::string line =
-                std::format("{:<11} {:5.1f}%  {:.1f}/{:.1f} MiB  {}", engine::job_phase_name(p_.phase.load()),
-                            pct, done / 1048576.0, total / 1048576.0, item);
-            err(tty_ ? "\r\x1b[K" + line : line + "\n");
+            err(std::format("{:<11} {:5.1f}%  {:.1f}/{:.1f} MiB  {}\n",
+                            engine::job_phase_name(p_.phase.load()), pct, done / 1048576.0, total / 1048576.0,
+                            item));
         }
     }
+    // The per cent of the time where the time left is known, else of the bytes; and the time gone, which
+    // moves in every part of a job.
+    std::string line_for_terminal(double pct, double done, double total, std::string item) {
+        const double gone = p_.elapsed_seconds();
+        const std::optional<double> left = p_.remaining_seconds();
+        if (left)
+            pct = gone + *left > 0 ? 100.0 * gone / (gone + *left) : 0.0;
+        most_ = std::max(most_, std::min(pct, 100.0));
+        std::string line =
+            std::format("{:<11} {:3.0f}%  {:.1f}/{:.1f} MiB  {}{}  ", engine::job_phase_name(p_.phase.load()),
+                        most_, done / 1048576.0, total / 1048576.0, clock_text(gone),
+                        left ? ", about " + clock_text(*left + 0.5) + " left" : "");
+        // One line of a terminal of 80 columns: the end of a longer name, from the start of a character on.
+        constexpr std::size_t kColumns = 79;
+        if (const std::size_t room = kColumns - std::min(kColumns, line.size()); item.size() > room) {
+            std::size_t from = item.size() - (room > 3 ? room - 3 : 0);
+            while (from < item.size() && (static_cast<unsigned char>(item[from]) & 0xC0) == 0x80)
+                ++from;
+            item = room > 3 ? "..." + item.substr(from) : std::string();
+        }
+        return line + item;
+    }
     const engine::Progress& p_;
+    double most_ = 0;
     bool tty_ = false;
     StopThread thread_;
 };
@@ -1098,9 +1134,10 @@ int cmd_create(const Args& a) {
                : exit_warnings;
 }
 
-int cmd_update(const Args& a) {
+// `packer update`, and `packer delete` when `remove`: an update that takes entries out and looks at no files.
+int cmd_update(const Args& a, bool remove) {
     if (a.positional.size() < 2)
-        return usage_error("update <archive> <input>...");
+        return usage_error(remove ? "delete <archive> <entry>..." : "update <archive> <input>...");
     const stdfs::path cfg = config_dir(a);
     std::vector<config::Issue> issues;
     auto prof = [&]() -> Result<config::Profile> {
@@ -1130,11 +1167,18 @@ int cmd_update(const Args& a) {
         };
     }
     o.archive = to_path(a.positional[0]);
-    for (std::size_t i = 1; i < a.positional.size(); ++i)
-        o.inputs.push_back(to_path(a.positional[i]));
+    if (remove) {
+        o.remove = engine::Selection{
+            {a.positional.begin() + 1, a.positional.end()}, a.all("exclude"), a.has("literal")};
+    } else {
+        for (std::size_t i = 1; i < a.positional.size(); ++i)
+            o.inputs.push_back(to_path(a.positional[i]));
+        o.scan.exclude = a.all("exclude");
+    }
     o.profile = std::move(*prof);
     o.check_content = a.has("check-content");
     o.keep_deleted = a.has("keep-deleted");
+    o.purge_deleted = a.has("purge-deleted");
     o.dry_run = a.has("dry-run");
     if (auto u = a.value("on-unreadable")) {
         if (*u == "skip")
@@ -1149,7 +1193,6 @@ int cmd_update(const Args& a) {
     o.scan.capture_xattrs = !a.has("no-security");
     o.scan.capture_alt_streams = !a.has("no-alt-streams");
     o.scan.capture_atime = a.has("atime");
-    o.scan.exclude = a.all("exclude");
     if (auto m = a.value("memory-limit")) {
         std::uint64_t mib = 0;
         if (!parse_number(*m, mib) || mib == 0 || mib > (1ull << 24))
@@ -1202,16 +1245,17 @@ int cmd_update(const Args& a) {
         leftovers_text(rep.leftovers);
         for (const auto& i : rep.issues)
             err(std::format("warning: {}: {}{}\n", i.path, i.message, i.skipped ? " (skipped)" : ""));
+        std::string counts = remove
+                                 ? std::format("  deleted: {}", rep.deleted)
+                                 : std::format("  new: {}, changed: {}, moved: {}, deleted: {}, "
+                                               "unchanged: {}",
+                                               rep.added, rep.changed, rep.moved, rep.deleted, rep.unchanged);
+        if (rep.kept_deleted)
+            counts += std::format(", kept deleted: {}", rep.kept_deleted);
+        if (rep.untouched_files)
+            counts += std::format(", untouched: {}", rep.untouched_files);
         if (rep.dry_run) {
-            out(std::format("dry run for {} (profile: {})\n"
-                            "  new: {}, changed: {}, moved: {}, deleted: {}, unchanged: {}",
-                            path_text(rep.archive), profile, rep.added, rep.changed, rep.moved, rep.deleted,
-                            rep.unchanged));
-            if (rep.kept_deleted)
-                out(std::format(", kept deleted: {}", rep.kept_deleted));
-            if (rep.untouched_files)
-                out(std::format(", untouched: {}", rep.untouched_files));
-            out("\n");
+            out(std::format("dry run for {} (profile: {})\n{}\n", path_text(rep.archive), profile, counts));
             for (const auto& c : rep.changes) {
                 if (c.action == engine::UpdateAction::moved)
                     out(std::format("  moved     {} -> {}\n", c.from_path, c.path));
@@ -1229,15 +1273,8 @@ int cmd_update(const Args& a) {
             std::string methods;
             for (const auto& m : rep.methods)
                 methods += (methods.empty() ? "" : ", ") + m;
-            out(std::format("updated {} (profile: {})\n"
-                            "  new: {}, changed: {}, moved: {}, deleted: {}, unchanged: {}",
-                            path_text(rep.archive), profile, rep.added, rep.changed, rep.moved, rep.deleted,
-                            rep.unchanged));
-            if (rep.kept_deleted)
-                out(std::format(", kept deleted: {}", rep.kept_deleted));
-            if (rep.untouched_files)
-                out(std::format(", untouched: {}", rep.untouched_files));
-            out(std::format("\n  {} files, {} directories, {} links, {} hard links\n"
+            out(std::format("updated {} (profile: {})\n{}\n", path_text(rep.archive), profile, counts));
+            out(std::format("  {} files, {} directories, {} links, {} hard links\n"
                             "  {} bytes -> {} bytes ({:.2f}%) in {:.2f} s\n"
                             "  {} blocks ({} copied, {} encoded, {} stored raw): {}\n"
                             "  post-write verification: {}\n",
@@ -1470,10 +1507,12 @@ bool pick(const Args& a, const std::string& opt,
 
 int cmd_extract(const Args& a) {
     if (a.positional.empty())
-        return usage_error("extract <archive> [entry...] [--output <dir>]");
+        return usage_error("extract <archive> [entry or pattern...] [--output <dir>]");
     engine::ExtractOptions o;
     o.archive = to_path(a.positional[0]);
     o.select.assign(a.positional.begin() + 1, a.positional.end());
+    o.exclude = a.all("exclude");
+    o.literal = a.has("literal");
     std::error_code ec;
     const auto out_opt = a.value("output");
     o.destination = out_opt ? to_path(*out_opt) : stdfs::current_path(ec);
@@ -1577,8 +1616,8 @@ std::string time_text(const std::optional<std::int64_t>& ns) {
 }
 
 int cmd_list(const Args& a) {
-    if (a.positional.size() != 1)
-        return usage_error("list needs exactly one archive");
+    if (a.positional.empty())
+        return usage_error("list <archive> [entry or pattern...]");
     archive::ReadLimits limits;
     std::string error;
     if (!parse_read_limits(a, limits, error))
@@ -1587,15 +1626,32 @@ int cmd_list(const Args& a) {
     if (!r)
         return fail(r.error());
     const auto& x = r->index();
+    const auto chosen = engine::choose_entries(
+        x, {{a.positional.begin() + 1, a.positional.end()}, a.all("exclude"), a.has("literal")});
+    if (!chosen)
+        return fail(chosen.error());
+    const engine::ContentMap map(x);
     static constexpr std::string_view type_names[] = {"file", "dir", "symlink", "hardlink", "special"};
+    std::array<std::uint64_t, std::size(type_names)> count{};
+    std::uint64_t bytes = 0, packed = 0;
     json arr = json::array();
-    std::string text;
+    std::string text = std::format("{:<8} {:>14} {:>14} {:<12} {:<19} {}\n", "type", "size", "packed share",
+                                   "method", "modified", "name");
     for (std::size_t i = 0; i < x.entries.size(); ++i) {
+        if (!(*chosen)[i])
+            continue;
         const auto& e = x.entries[i];
         const std::string path = engine::entry_display_path(x, i);
         const auto type = type_names[static_cast<std::size_t>(e.type)];
+        ++count[static_cast<std::size_t>(e.type)];
+        bytes += e.size;
+        packed += map.attributed(i);
         if (a.has("json")) {
-            json j = {{"path", path}, {"type", type}, {"size", e.size}};
+            json j = {{"path", path},
+                      {"type", type},
+                      {"size", e.size},
+                      {"packed_bytes", map.attributed(i)},
+                      {"method", map.codecs(i)}};
             if (e.meta.mtime_ns)
                 j["mtime_ns"] = *e.meta.mtime_ns;
             if (e.type == archive::EntryType::file)
@@ -1627,11 +1683,25 @@ int cmd_list(const Args& a) {
                 extra = " => " + engine::entry_display_path(x, e.hardlink_target);
             if (const auto& o = e.meta.content_origin)
                 extra += std::format("  (re-encoded from {} bytes)", o->size);
-            text += std::format("{:<8} {:>14} {:<19} {}{}{}\n", type, e.size, time_text(e.meta.mtime_ns),
-                                path, e.type == archive::EntryType::directory ? "/" : "", extra);
+            text += std::format("{:<8} {:>14} {:>14} {:<12} {:<19} {}{}{}\n", type, e.size, map.attributed(i),
+                                map.codecs(i), time_text(e.meta.mtime_ns), path,
+                                e.type == archive::EntryType::directory ? "/" : "", extra);
         }
     }
-    out(a.has("json") ? arr.dump(2) + "\n" : text);
+    if (a.has("json")) {
+        out(arr.dump(2) + "\n");
+    } else {
+        text += std::format("total: {} files, {} folders, {} links, {} bytes, packed {} bytes{}\n", count[0],
+                            count[1], count[2] + count[3], bytes, packed,
+                            bytes ? std::format(" ({:.1f}%)", 100.0 * static_cast<double>(packed) /
+                                                                  static_cast<double>(bytes))
+                                  : "");
+        if (const auto rest = map.unattributed(); rest != 0 && a.positional.size() == 1 && !a.has("exclude"))
+            text += std::format("       {} bytes more in blocks that no entry reads by itself (dictionaries, "
+                                "and what updates left behind)\n",
+                                rest);
+        out(text);
+    }
     return r->index_warning().empty() ? exit_success : exit_warnings;
 }
 
@@ -2128,13 +2198,15 @@ Commands:
       --no-verify              skip the post-write archive verification pass
       --explain                print each block's decision record (candidates, costs, reason)
   update <archive> <input>...  write a new archive from the old one, encoding only what changed
-      --profile <p>            profile for new blocks (default: Balanced)
+      --profile <p>            profile for new blocks (default: the archive's own)
       --codec <key> [--level <n>]  use one codec for new blocks ("store" for none)
       --set <key>=<value>      override any profile key for new blocks (repeatable)
       --threads <n>            worker threads (default: profile, then all)
       --exclude <glob>         skip matching names (repeatable)
       --check-content          compare BLAKE3 digests instead of file size and time
       --keep-deleted           keep archive entries whose paths are gone from disk
+      --purge-deleted          leave no bytes of deleted files and old versions in the archive;
+                               without it a block that also holds kept files may keep some
       --dry-run                show what would change without writing a new archive
       --encrypt                encrypt an unencrypted archive (encrypted archives stay encrypted)
       --recovery <n>%          override the recovery record percentage (0 to remove, or 1 to 50)
@@ -2142,7 +2214,21 @@ Commands:
       --no-security --no-alt-streams --atime   metadata capture switches
       --memory-limit <MiB> --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
       --explain                print each new block's decision record
-  extract <archive> [entry...] restore everything, or the named entries
+  delete <archive> <entry>...  write a new archive without these entries (names and patterns as
+                               for extract), each with everything below it; none of their bytes
+                               stay in it, and every other entry stays as it is. The space that
+                               the old archive took on the disk is not overwritten
+      --exclude <glob> --literal   as for extract
+      --dry-run                list what would go without writing a new archive
+      --profile --codec --level --set --threads   as for update, for the blocks packed anew
+      --recovery <n>%          override the recovery record percentage (0 to remove, or 1 to 50)
+      --memory-limit <MiB> --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
+      --explain                print each new block's decision record
+  extract <archive> [entry...] restore everything, or the entries with these paths, each with
+                               everything below it; "*.txt" names files in any folder,
+                               "docs/**" everything below docs (? is any one character)
+      --exclude <glob>         leave out matching names or paths (repeatable)
+      --literal                the names hold no patterns: * and ? are characters of them
       --output <dir>           destination (default: current directory)
       --existing fail|skip|overwrite|resume   existing destination files (default: fail;
                                resume keeps files whose content matches and replaces the rest)
@@ -2165,7 +2251,10 @@ Commands:
                                (default: one per logical processor; 1: none)
       --items                  list every selected item with its outcome (restored, restored
                                with differences, skipped, failed, not reached)
-  list <archive>           list entries
+  list <archive> [entry...]    list all entries or those named (names and patterns as for
+                               extract), with the bytes each takes in the archive: files that
+                               share a block share its bytes
+      --exclude <glob> --literal   as for extract
       --index-limit <MiB> --chunk-ref-limit <n> --kdf-memory-limit <MiB>
   verify <archive>         decode everything to a null sink and check digests
       --structure              check headers, index, and block checksums only
@@ -2234,8 +2323,8 @@ Commands:
 
 Common options:
   --json                   machine-readable output
-  --no-names               with --json (create, update, analyze, extract, verify, bench): file and folder
-                           names replaced by "<name N>"
+  --no-names               with --json (create, update, delete, analyze, extract, verify, bench): file and
+                           folder names replaced by "<name N>"
   --config-dir <dir>       configuration directory (default: per-user location)
   --overwrite              allow replacing existing files
   --progress               progress lines on stderr even when it is not a terminal
@@ -2245,7 +2334,7 @@ Common options:
                            standard input (UTF-8) instead of asking on the console; a
                            password is never an argument
 
-extract, list, verify, and inspect ask for the password when the archive is encrypted.
+update, delete, extract, list, verify, and inspect ask for the password when the archive is encrypted.
 
 Exit codes: 0 success, 1 warnings, 2 usage, 3 input/archive error (also a wrong password),
             4 verification failure, 5 resource limit/cancelled, 6 internal error.
@@ -2319,20 +2408,27 @@ bool command_options(const std::string& cmd, std::set<std::string>& flags, std::
     } else if (cmd == "update") {
         cancellable = true;
         flags.insert({"json", "no-names", "progress", "quiet", "encrypt", "password-stdin", "check-content",
-                      "keep-deleted", "dry-run", "no-security", "no-alt-streams", "atime", "explain"});
+                      "keep-deleted", "purge-deleted", "dry-run", "no-security", "no-alt-streams", "atime",
+                      "explain"});
         values.insert({"config-dir", "profile", "codec", "level", "set", "threads", "exclude",
                        "on-unreadable", "recovery", "memory-limit", "index-limit", "chunk-ref-limit",
                        "kdf-memory-limit"});
+    } else if (cmd == "delete") {
+        cancellable = true;
+        flags.insert(
+            {"json", "no-names", "progress", "quiet", "password-stdin", "dry-run", "literal", "explain"});
+        values.insert({"config-dir", "profile", "codec", "level", "set", "threads", "exclude", "recovery",
+                       "memory-limit", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
     } else if (cmd == "extract") {
         cancellable = true;
         flags.insert({"json", "no-names", "overwrite", "progress", "quiet", "password-stdin", "no-timestamps",
                       "no-attributes", "no-alt-streams", "restore-security", "restore-special-bits",
-                      "continue-on-error", "dry-run", "sync", "no-space-check", "items"});
-        values.insert({"output", "existing", "names", "collisions", "links", "memory-limit", "index-limit",
-                       "chunk-ref-limit", "kdf-memory-limit", "max-output", "threads"});
+                      "continue-on-error", "dry-run", "sync", "no-space-check", "items", "literal"});
+        values.insert({"output", "exclude", "existing", "names", "collisions", "links", "memory-limit",
+                       "index-limit", "chunk-ref-limit", "kdf-memory-limit", "max-output", "threads"});
     } else if (cmd == "list") {
-        flags.insert({"json", "password-stdin"});
-        values.insert({"index-limit", "chunk-ref-limit", "kdf-memory-limit"});
+        flags.insert({"json", "password-stdin", "literal"});
+        values.insert({"exclude", "index-limit", "chunk-ref-limit", "kdf-memory-limit"});
     } else if (cmd == "verify") {
         cancellable = true;
         flags.insert({"json", "no-names", "progress", "quiet", "password-stdin", "structure"});
@@ -2402,7 +2498,8 @@ int fuzz_parse_args(const std::vector<std::string>& args) {
         archive::ReadLimits lim;
         if (!parse_read_limits(*a, lim, error))
             return exit_usage;
-        if (cmd == "create" || cmd == "update" || cmd == "analyze" || cmd == "rules" || cmd == "bench") {
+        if (cmd == "create" || cmd == "update" || cmd == "delete" || cmd == "analyze" || cmd == "rules" ||
+            cmd == "bench") {
             const auto base_opt = config::find_builtin("Balanced");
             if (!base_opt)
                 return exit_internal;
@@ -2499,7 +2596,9 @@ int run(const std::vector<std::string>& args) {
         if (cmd == "create")
             return cmd_create(*a);
         if (cmd == "update")
-            return cmd_update(*a);
+            return cmd_update(*a, false);
+        if (cmd == "delete")
+            return cmd_update(*a, true);
         if (cmd == "analyze")
             return cmd_analyze(*a);
         if (cmd == "rules")

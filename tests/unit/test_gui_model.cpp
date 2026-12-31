@@ -639,8 +639,7 @@ TEST(GuiModel, ExplorerTreeDetailsAndDamagedEntries) {
         for (const auto& blk : r->index().blocks)
             blocks += blk.stored_size;
     }
-    EXPECT_NEAR(static_cast<double>(es[in].stored + m.unattributed_bytes()), static_cast<double>(blocks),
-                7.0);
+    EXPECT_EQ(es[in].stored + m.unattributed_bytes(), blocks);
     EXPECT_NEAR(static_cast<double>(es[a].stored), static_cast<double>(es[copy].stored),
                 1.0); // one stream, shared
     EXPECT_GE(es[b].stored, noise.size() / 2);

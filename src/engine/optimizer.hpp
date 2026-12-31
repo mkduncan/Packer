@@ -28,6 +28,10 @@
 #include <string>
 #include <vector>
 
+namespace packer {
+class WorkMeter;
+}
+
 namespace packer::engine {
 
 struct Progress;
@@ -108,6 +112,9 @@ struct BlockHint {
         std::shared_ptr<const OldBlock> block;
     };
     std::vector<Origin> origins;
+    // For the display alone: where this block says how long it will take, as which task.
+    WorkMeter* meter = nullptr;
+    std::size_t task = 0;
 
     // Streams with equal keys share a solid lane.
     std::string key() const { return max_block ? lane + " (bulk)" : lane; }
@@ -286,6 +293,13 @@ std::uint64_t estimate_block_encode_memory(const OptimizerConfig& cfg, const Blo
 Result<OptimizedBlock> optimize_block(const Bytes& raw, const BlockHint& hint, const OptimizerConfig& cfg,
                                       std::stop_token stop, unsigned threads = 1,
                                       std::uint64_t memory_budget = 0);
+
+// The first step of optimize_block for a block of an update (BlockHint::origins): packs it with the method of
+// the old block that held most of it. Nothing when the profile's search would not try that method, or when
+// the result is more than kRecordedMaxWorseBps larger than the same bytes were.
+Result<std::optional<OptimizedBlock>> pack_as_before(const Bytes& raw, const BlockHint& hint,
+                                                     const OptimizerConfig& cfg, const std::stop_token& stop,
+                                                     unsigned threads, std::uint64_t memory_budget);
 
 // Archive bytes a block occupies besides its payload: the block header plus
 // its descriptor in one or two index copies (offset varint counted as 5 bytes).

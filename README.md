@@ -440,6 +440,9 @@ packer create backup.pkra ./my-project
 # Update an existing archive, encoding only what changed (preview with --dry-run)
 packer update backup.pkra ./my-project
 
+# Delete files so that the new archive holds none of their bytes (the old file's bytes stay on the disk until overwritten)
+packer delete backup.pkra "*.tmp" my-project/private
+
 # Create a maximum-density deterministic repack with per-block optimizer explanations
 packer create release.pkra ./assets --profile Maximum --deterministic --explain
 
@@ -462,6 +465,10 @@ packer inspect release.pkra --entry assets/textures/hero.png
 
 # Extract safely (supports --existing fail|skip|overwrite|resume and selective paths)
 packer extract release.pkra --output ./restored
+
+# Find files by pattern, with the space each takes in the archive, and extract just those
+packer list release.pkra "*.png" "docs/**"
+packer extract release.pkra "*.png" --output ./restored
 
 # Benchmark codecs, profiles, or feature ablations with byte-for-byte round-trip verification
 packer bench ./my-project --compare-profile Quick --compare-profile Balanced --ablate all
@@ -666,7 +673,7 @@ Verified in GitHub Actions CI on Windows x64 (`clang-cl 22.1.3` ThinLTO and `MSV
 - **Test suite**: generated CTest suite counts in [docs/reports/test-counts.md](docs/reports/test-counts.md) (including `fast.Docs.CountsAndLinksMatchCode`) + `>4 GiB` sparse round-trip test + `packer selftest` (148 passed, 0 failed, 3 skipped: license/toolchain-excluded `preflate`, `packmp3`, `packjpg`). On `ec0bcdc`, the release commit of `0.7.0` (CI run [`52577279869`](https://github.com/mkduncan/Packer/actions/runs/52577279869)), every test passed: `902/902` on `win-release`, `win-msvc-release`, `win-release-cxx26`, `win-debug`, and `win-coverage`, `853/853` on `win-clangcl-ubsan`, `849/849` on `win-asan`, `891/891` on `linux-gui` and `linux-clang`, `843/843` on `linux-static-core`, `842/842` on `linux-musl-static`, `887/887` on `linux-asan-ubsan` and `linux-tsan`, and `841/841` on `macos`. Tests that do not apply skip themselves: 5 on `macos`, and one each on `linux-asan-ubsan` and `linux-musl-static`. Counts differ between presets because some leave the GUI out, and because platform checks and the memory-cap tests do not apply everywhere. The runs on each tagged commit are linked from its release notes; all others are in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 - **Cross-compiler determinism & reproducibility**: `scripts/cross-config.ps1` verifies in CI that Clang and MSVC builds write byte-identical deterministic archives on 1 and 8 threads, in all 7 built-in profiles and under a 200 MiB memory cap, and that each build extracts the other's archives. Benchmarks are reproducible by script; `clang-cl` release builds are byte-identical when built from the same source path ([L-031](docs/known-limitations.md#l-031)), while different checkout paths embed path-hashed anonymous-namespace RTTI names.
 - **Format compatibility**: 173 permanent reference archives (38 `format-1.0` + 53 `format-1.1` + 6 `compat-regressions` written by a build of the `0.1.0` commit (`2e66478`) and released `0.2.0`/`0.2.1` binaries + 69 `format-1.1b` covering all 49 methods of 0.2.2 and multi-segment encryption + 3 `format-1.1c` with `gif-rebuild`, `base64-split`, and `column-split` + 4 `format-1.2` with a recovery record; 754 files and links) verified bit-exact on every run. On every full CI run the released `v0.2.5` also lists, verifies, and extracts archives written by the current build, among them one with split blocks and one with reordered files.
-- **Sanitizers & fuzzing**: the same run (`52577279869`) reported nothing under Windows AddressSanitizer, fatal UndefinedBehaviorSanitizer on Windows, the Debug CRT leak check, Linux ASan + LSan + UBSan, and Linux ThreadSanitizer (engine and GUI). `clang-tidy` gates on Linux (19) and Windows (`22.1.3`) with `WarningsAsErrors: '*'` over all 93 `.cpp` files under `src/`; the `43` `NOLINT` directives each carry a reason, and `scripts/count-nolint.py` fails CI if their number rises. All 13 libFuzzer + ASan targets (`index`, `archive`, `profile`, `codec`, `identify`, `transform`, `extract`, `salvage`, `recovery`, `repair`, `update`, `cli`, `gui_files`) replay their corpus in every full run, and `.github/workflows/fuzz.yml` runs each for 300 s on Windows and Linux every week and on each release commit; the campaign on `v0.7.0` (`52577314279`, 13 targets, `31,903,424` executions) found no crash, hang, or timeout ([docs/reports/security-assessment.md](docs/reports/security-assessment.md)).
+- **Sanitizers & fuzzing**: the same run (`52577279869`) reported nothing under Windows AddressSanitizer, fatal UndefinedBehaviorSanitizer on Windows, the Debug CRT leak check, Linux ASan + LSan + UBSan, and Linux ThreadSanitizer (engine and GUI). `clang-tidy` gates on Linux (19) and Windows (`22.1.3`) with `WarningsAsErrors: '*'` over all 97 `.cpp` files under `src/`; the `43` `NOLINT` directives each carry a reason, and `scripts/count-nolint.py` fails CI if their number rises. All 13 libFuzzer + ASan targets (`index`, `archive`, `profile`, `codec`, `identify`, `transform`, `extract`, `salvage`, `recovery`, `repair`, `update`, `cli`, `gui_files`) replay their corpus in every full run, and `.github/workflows/fuzz.yml` runs each for 300 s on Windows and Linux every week and on each release commit; the campaign on `v0.7.0` (`52577314279`, 13 targets, `31,903,424` executions) found no crash, hang, or timeout ([docs/reports/security-assessment.md](docs/reports/security-assessment.md)).
 - **Code coverage** of `0.7.0`: 87.8% line coverage, 94.5% function coverage, 86.3% region coverage, and 75.0% branch coverage across `54,107` lines in `src/` (902 tests on `win-coverage`, CI run `52577279869`; exact `87.84%` / `94.54%` / `86.28%` / `75.04%` in [docs/reports/coverage.md](docs/reports/coverage.md)). `v0.6.0` had `87.50%` / `94.42%` / `85.87%` / `74.39%`.
 
 ---

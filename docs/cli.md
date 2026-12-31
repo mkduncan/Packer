@@ -98,8 +98,9 @@ running Packer process is still writing is kept and reported as a warning
 | `help [command]` | available | general usage, or help for one command (also `<command> --help`) |
 | `create <archive> <input>...` | available | build an archive; options below |
 | `update <archive> <input>...` | available | write a new archive from the old one, encoding only what changed; options below |
-| `extract <archive> [entry...]` | available | restore everything or the named entries (and their contents); options below |
-| `list <archive> [--json]` | available | entries with type, size, times; JSON adds BLAKE3 digests, link targets, alternate streams, sparse ranges |
+| `delete <archive> <entry>...` | available | write a new archive without the named entries, of which it holds no byte; options below |
+| `extract <archive> [entry...]` | available | restore everything or the named entries (and their contents); [names and patterns](#names-and-patterns), options below |
+| `list <archive> [entry...] [--exclude <glob>] [--literal] [--json]` | available | every entry or the named ones ([names and patterns](#names-and-patterns)) with type, size, packed share, method, and time, and a line with the totals. `packed share` (`packed_bytes` in `--json`) is what the file takes in the archive: a block is divided among the files in it by their bytes there, and what several files share among those files; so the shares of all entries, and the bytes that the last line names as read by no entry, add up to the bytes of the blocks. JSON adds BLAKE3 digests, link targets, alternate streams, sparse ranges |
 | `verify <archive> [--structure] [--threads <n>] [--json]` | available | full: decode every block and check every digest (`--threads`: decoding ahead as for `extract`); `--structure`: index, block headers, and payload checksums without decoding, and for each damaged block the entries whose content it holds or that read it through a dependent block (one problem per entry, at most 1,000; `affected_entries` in `--json` counts all). Both modes also compare the index copy with the index, and a recovery record with its checksums, and warn (exit 1) when one is damaged (`recovery_warning` in `--json`) |
 | `repair <archive> [--output <file>] [--overwrite] [--dry-run] [--threads <n>] [--json]` | available | write a whole copy of a damaged archive that was created with `--recovery`; the damaged file is only read, and an encrypted archive needs no password (D-0096); options below |
 | `salvage <archive> [--output <dir>] [--overwrite] [--links <skip\|restore>] [--dry-run] [--no-space-check] [--memory-limit <MiB>] [--index-limit <MiB>] [--chunk-ref-limit <n>] [--kdf-memory-limit <MiB>] [--max-output <MiB>] [--password-stdin] [--json]` | available | best-effort recovery from a damaged `.pkra` archive: walks for `PKBL` block headers, verifies header and payload XXH3-64 checksums, recovers the index (primary copy, secondary copy, one merged from two copies with zeroed holes in different places, or one found by a `PKIX` scan), and extracts every file whose blocks and dependencies survive the way `extract --names map --collisions rename --continue-on-error` does: same digest checks, times and attributes, link policy, and output limits. A file that only loses an alternate data stream is restored without it, with a warning. Lists every lost file with its damaged block IDs. Only the first 100,000 damaged block headers are listed, and records whose checksum fails are read up to four times the size of the file in total; a warning says when one of these limits was reached. When no index can be recovered, writes verified intact block payloads, up to `--max-output` (decoding self-framing `store`, `zstd`, and `bzip2` payloads matching `raw_size`, otherwise writing `.pkbl-payload`) to `_salvaged_blocks/` (format 1.1 stores filenames, chunk offsets, codec parameters, and file BLAKE3 digests only in the index). Exit 0 if fully intact with primary index, 1 on partial recovery or warnings, 3 if unreadable or nothing recoverable, 5 on cancellation or when the restored files would exceed `--max-output` or the free space |
@@ -125,7 +126,14 @@ running Packer process is still writing is kept and reported as a warning
 | `--no-verify` | skip the post-write verification pass (blocks are always verified before they are written) |
 | `--explain` | print each block's decision record: content, entropy, every candidate with its stage, sample and stored sizes, and the reason for the choice, after one line per stream transform attempt (`transform <method> on <item>[ part <path>] (depth <n>): <note>`) and any `skipped candidates:` entries skipped on out-of-memory (always included in `--json` under `decisions`, `transforms`, and `skipped_candidates`) |
 | `--overwrite` | replace an existing archive (otherwise refused before any work, exit 3) |
-| `--progress`, `--quiet` | line-mode progress once per second / no progress |
+| `--progress`, `--quiet` | progress as a line per second also when the output is not a terminal / no progress |
+
+**On a terminal** every command that reads or writes an archive shows one line that
+moves: the step, the per cent, the megabytes read, the time gone, and about how long
+the rest should take. The per cent are those of the time once that is known, and of
+the bytes before. `create` and `update` estimate the time from the methods they try,
+corrected by how long the first blocks took on this computer, and count the check of
+the written archive. The estimate changes nothing in the archive (since 0.9.0, D-0109).
 
 The summary includes `deduplication (<strategy>): N repeated chunks (B bytes),
 M shared streams (B bytes)` when deduplication is on (`deduplication` in
@@ -183,6 +191,12 @@ left by earlier updates. The new archive is written to a temporary file,
 verified in full before renaming, and then moved onto `<archive>` (there is no
 `--no-verify`).
 
+A changed file refers to what it still holds of its last version, and the rest
+is packed with that version as a dictionary, so that a line added to a large
+file costs a few hundred bytes (since 0.9.0, D-0105). What the new version reads
+counts as used. Quick and Fast Extraction do not cut files into pieces, and pack
+a changed file whole.
+
 | Option | Meaning |
 |---|---|
 | `--profile <name\|file>` | profile for newly encoded blocks (default: the archive's own, see below) |
@@ -192,6 +206,7 @@ verified in full before renaming, and then moved onto `<archive>` (there is no
 | `--exclude <glob>` | skip matching input names (repeatable) |
 | `--check-content` | compare BLAKE3-256 digests instead of file size and modification time |
 | `--keep-deleted` | keep archive entries whose paths are gone from the input folders |
+| `--purge-deleted` | leave no byte of deleted files and of old versions in the archive (see below); not with `--keep-deleted` |
 | `--dry-run` | report what would be added, changed, moved, deleted, or kept without writing |
 | `--encrypt` | encrypt an unencrypted archive (an already-encrypted archive stays encrypted and is re-sealed under a fresh identifier, salt, and data key) |
 | `--recovery <n>%` | override the recovery record percentage (`0` to remove, or whole numbers `1` to `50`; omitted keeps the old archive's percentage) |
@@ -203,9 +218,8 @@ verified in full before renaming, and then moved onto `<archive>` (there is no
 Untouched top-level folders in the archive stay intact and are named in the
 summary (`untouched_roots` in `--json`). Moves and renames are detected among
 new and missing files of the same size and reuse their old blocks. When more
-than half of the archive's bytes would be encoded, `update` rebuilds the whole
-archive fresh. A changed large file is stored whole again rather than diffed
-inside an old block.
+than half of the archive's bytes are new, `update` rebuilds the whole
+archive fresh.
 
 **The archive's profile.** Since 0.7.0 an archive names the built-in profile
 that it was made with, and `update` compresses new content with it. The report
@@ -236,8 +250,10 @@ unless `--keep-deleted` is given.
 **Deleted files and kept blocks.** When a file is deleted or changed and its
 solid block stays within the per-block (25%) and whole-archive (3%) dead-byte
 limits, that block is copied as it is; the deleted file disappears from the
-archive index, but its bytes can still sit inside the kept block. If deleted
-content must be gone for certain, write a fresh archive with `create`.
+archive index, but its bytes can still sit inside the kept block. The old
+version of a changed file can stay as well. `--purge-deleted` packs every such
+block anew without them, and so takes longer; for single files there is
+[`delete`](#delete).
 
 **Refused inputs.** `update` refuses deterministic archives (created with
 `create --deterministic`; exit 2, use `create`), damaged archives (exit 3,
@@ -245,6 +261,61 @@ use `repair` or `salvage` first), missing inputs (exit 3), and an empty input
 folder when the archive is not empty (exit 2). Exit codes otherwise follow
 `create` (`0` success, `1` warnings, `2` usage, `3` input/archive error, `4`
 verification failure, `5` resource limit or cancelled, `6` internal error).
+
+### delete
+
+`delete <archive> <entry>...` writes a new archive without the named entries and
+everything below them ([names and patterns](#names-and-patterns)), verifies it in
+full, and moves it onto the old one. The input folders are not needed.
+
+| Option | Meaning |
+|---|---|
+| `--exclude <glob>`, `--literal` | as for `extract` |
+| `--dry-run` | list what would go without writing |
+| `--profile`, `--codec`, `--level`, `--set`, `--threads` | as for `update`, for the blocks that are packed anew |
+| `--recovery <n>%` | as for `update` |
+| `--memory-limit <MiB>`, `--index-limit <MiB>`, `--chunk-ref-limit <n>`, `--kdf-memory-limit <MiB>` | reader limits when opening the old archive |
+| `--explain` | print the optimizer's decision record for each newly encoded block |
+
+**What is gone.** No block, dictionary, delta base, part of a transformed file,
+name, or metadata record of the new archive holds a byte that only deleted
+entries had. A block that holds one is packed anew without it; every other block
+is copied as it is. The index and the recovery record are written anew, and an
+encrypted archive gets a fresh key.
+
+**What stays:**
+
+- Content that an entry you keep has too: a copy of the file, or a passage that
+  both contain.
+- The bytes of the old archive on the disk. The file is replaced, not
+  overwritten: until the system uses the space again, they can be read with
+  special tools, and longer on a solid-state disk, in a snapshot, or in a backup.
+  No program can promise to erase them. If this matters, the old archive should
+  have been encrypted.
+- What the size of the new archive says about what is gone.
+
+An archive made with `--deterministic` can lose entries. It then has an
+identifier of its own and can no longer be made again byte for byte.
+
+### Names and patterns
+
+`extract`, `list`, and `delete` take the same names. One means an entry and
+everything below it, and one that means nothing is an error (exit 3).
+
+| Written | Means |
+|---|---|
+| `docs/readme.txt` | the entry with exactly this path, as `list` prints it |
+| `*.txt` | without a slash: the entries of this name in any folder |
+| `docs/*.txt` | with a slash: the path from the top, folder by folder |
+| `docs/**` | everything in `docs`; `**` stands for any number of folders |
+| `**/test/*.c` | the C files in every folder named `test` |
+
+`*` stands for any characters of a name and `?` for one. Upper and lower case of
+A to Z are the same in patterns, not in names. Put a pattern in quotation marks,
+or a Unix shell replaces it with files of the current folder. `--exclude`
+(repeatable) leaves out what matches it, with everything below; it is always a
+pattern, as for `create`. `--literal` takes `*` and `?` as characters of the
+names, for entries that are called so.
 
 ### analyze
 
@@ -297,6 +368,7 @@ inputs are reported as warnings (exit 1), as `create` would skip them.
 | Option | Meaning |
 |---|---|
 | `--output <dir>` | destination (default: current directory) |
+| `--exclude <glob>`, `--literal` | see [names and patterns](#names-and-patterns) |
 | `--existing fail\|skip\|overwrite\|resume`, `--overwrite` | existing destination files (default `fail`: the item fails, exit 3; `skip` reports a warning, exit 1; `resume` continues an interrupted extraction: a regular file whose size and BLAKE3 digest match the entry is kept and still gets its metadata and alternate streams, anything else is replaced; the archive that is being read is never replaced; files are renamed into place only once complete, so a kept file is never a partial one) |
 | `--names reject\|map` | names the destination cannot hold safely (`..`, device names, reserved characters, trailing dot/space); `map` renames and reports each change |
 | `--collisions reject\|rename` | entries whose names are equal on this file system |
@@ -410,7 +482,7 @@ packer create private.pkra D:\Private --encrypt
 Get-Content key.txt | packer create private.pkra D:\Private --encrypt --password-stdin
 ```
 
-`extract`, `list`, `verify`, `inspect`, and `update` ask for the password when the
+`extract`, `list`, `verify`, `inspect`, `update`, and `delete` ask for the password when the
 archive is encrypted, or read it from standard input with
 `--password-stdin`. When `update` updates an encrypted archive, it opens each
 copied block and re-seals it under a fresh archive identifier, salt, and data
