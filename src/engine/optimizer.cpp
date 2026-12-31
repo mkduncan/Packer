@@ -351,7 +351,8 @@ std::vector<FilterChoice> pick_filters(const Bytes& sample, const BlockHint& hin
     if (slice.size() < 4096)
         return out;
     const bool recommended = hint.filters.contains("delta");
-    if (recommended || (hint.lane != "text" && hint.lane != "compressed" && hint.lane != "pixels")) {
+    if (recommended ||
+        (!analysis::holds_text(hint.lane) && hint.lane != "compressed" && hint.lane != "pixels")) {
         const double h0 = analysis::entropy(slice);
         struct Scored {
             double gain;
@@ -1391,7 +1392,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         double factor = typical_size_factor(e->info.key, t.params);
         const bool context_model = e->info.key == "ppmd" || e->info.key == "bsc" ||
                                    (e->info.key == "kanzi" && !t.params.empty() && t.params[0] >= 6);
-        if (context_model && hint.lane == "text")
+        if (context_model && analysis::holds_text(hint.lane))
             factor *= 0.9;
         if (context_model && hint.lane == "executable")
             factor *= 1.15;

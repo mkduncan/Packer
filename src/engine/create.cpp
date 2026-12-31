@@ -768,7 +768,7 @@ Status Builder::start_training(Lane& L) {
     if (cfg_.codec_memory_budget != 0) {
         const auto t0 = std::chrono::steady_clock::now();
         auto r = train_dictionary(*data, *sizes, cfg_.dictionary_size, cfg_.dictionary_effort,
-                                  L.hint.lane == "text");
+                                  analysis::holds_text(L.hint.lane));
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         L.training_seconds = seconds;
         pr_.add_stage_time("dictionary training", seconds);
@@ -788,7 +788,7 @@ Status Builder::start_training(Lane& L) {
         return {};
     }
     L.training = spawn_task([data, sizes, size = cfg_.dictionary_size, effort = cfg_.dictionary_effort,
-                             text = L.hint.lane == "text"] {
+                             text = analysis::holds_text(L.hint.lane)] {
         const auto t0 = std::chrono::steady_clock::now();
         auto r = train_dictionary(*data, *sizes, size, effort, text);
         return std::pair{std::move(r),

@@ -19,8 +19,9 @@ Creation reads the inputs in scan order and routes each stream to a **lane**
    otherwise, with `solid.group_by_type`, it joins its content group, so
    text, executables, object files and static libraries, already-compressed
    data, formats that hold compressed or plain data (such as TIFF and
-   DICOM, from 64 KiB and when their bytes look plain), and the pixels that
-   `gif-rebuild` unpacks fill separate solid blocks; otherwise all streams
+   DICOM, from 64 KiB and when their bytes look plain), the pixels that
+   `gif-rebuild` unpacks, and the cells that `column-split` puts together
+   fill separate solid blocks; otherwise all streams
    share `all`. The lane `pixels` is not tried with Brotli or block filters,
    and above 16 MiB with one LZMA2 encoder only (D-0102).
 3. A rule forcing the method (`store`, `codec:<key>`) gives the stream a
