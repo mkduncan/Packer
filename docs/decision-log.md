@@ -5279,7 +5279,10 @@ decision gets a new entry that supersedes the old one.
 
 - **What changed since [D-0099](#d-0099):** TAK-X 2.18.0 makes its tables when a
   stream first needs them. A program that links it no longer takes 2.5 MiB of
-  memory at every start, and the memory tests at 12 MiB pass in every build.
+  memory at every start. With 12 MiB of memory, 900 of 900 runs of `verify` and
+  `extract` in three Windows builds, the coverage build among them, ended with exit
+  code 5 (run [`52972676978`](https://github.com/mkduncan/Packer/actions/runs/52972676978));
+  for D-0099, 238 of 720 runs of the coverage build had ended with 3.
 - **Method:** as in D-0099: stream transform `wav-takx` (`0x0094` v1, extended
   tier). It takes the files that `wav-flac` takes, and the samples are a TAK-X
   stream of preset 1 instead of a FLAC stream. Only TAK-X's library is built, not
