@@ -351,9 +351,10 @@ TEST(OldVersions, TheirPiecesAreFoundInTheBlocks) {
         EXPECT_TRUE(std::equal(held.begin(), held.end(), old.begin() + static_cast<std::ptrdiff_t>(at),
                                [](std::uint8_t a, char b) { return a == static_cast<std::uint8_t>(b); }));
         EXPECT_EQ(p.digest, Blake3::hash(held));
-        if (p.kept) // the first piece after the change may be cut differently
+        if (p.kept) { // the first piece after the change may be cut differently
             EXPECT_NE(now.find(old.substr(static_cast<std::size_t>(at), static_cast<std::size_t>(p.length))),
                       std::string::npos);
+        }
         lost += !p.kept;
         at += p.length;
     }
