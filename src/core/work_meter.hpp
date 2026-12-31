@@ -1,5 +1,5 @@
-// How long a job will still take. Its tasks say what they expect and what they measured. The answer is for the
-// display only: nothing that the engine decides or writes depends on it.
+// How long a job will still take. Its tasks say what they expect and what they measured. The answer is for
+// the display only: nothing that the engine decides or writes depends on it.
 #pragma once
 
 #include <chrono>
@@ -23,8 +23,8 @@ public:
     // Bytes that have no task yet. They should take as long per byte as the tasks known so far.
     void set_waiting(std::uint64_t bytes);
 
-    // A task on `bytes` bytes. It should take as long per byte as the others, or `expected` seconds of a `kind`
-    // of work.
+    // A task on `bytes` bytes. It should take as long per byte as the others, or `expected` seconds of a
+    // `kind` of work.
     std::size_t add(std::uint64_t bytes, std::string kind = {}, double expected = 0);
     // The task has reached a step that should take `step` seconds, and the rest of the task `after` seconds.
     void run(std::size_t task, double step, double after);

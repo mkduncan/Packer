@@ -1312,8 +1312,8 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         return meter->expect("pack " + kind_of(t), t.r.encode_seconds * sample_share);
     };
     auto full_time = [&](const Trial& t) {
-        return meter->expect("whole " + kind_of(t),
-                             t.sample_took > 0 ? t.sample_took / sample_share : sample_time(t) / sample_share);
+        return meter->expect("whole " + kind_of(t), t.sample_took > 0 ? t.sample_took / sample_share
+                                                                      : sample_time(t) / sample_share);
     };
     auto check_time = [&](const Trial& t) {
         return meter->expect("decode " + kind_of(t), t.r.decode_seconds);
@@ -1337,8 +1337,8 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         }
         return std::max(longest, sum / static_cast<double>(std::max<std::size_t>(1, at_once)));
     };
-    // The seconds that one of `n` slices takes: each looks at samples as large as those of the block, and packs
-    // its part with as many trials.
+    // The seconds that one of `n` slices takes: each looks at samples as large as those of the block, and
+    // packs its part with as many trials.
     auto time_of_slice = [&](const Trial& best, std::span<const std::size_t> whole, std::uint64_t n) {
         double sum = check_time(best);
         for (const std::size_t i : whole)
@@ -2012,14 +2012,13 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
             fs.reserve(batch - 1);
             for (std::size_t k = 1; k < batch; ++k) {
                 const Trial& tk = trials[need_full[pos + k]];
-                fs.push_back(spawn_task([&pack_whole, specs = stage_specs(tk), bc = full_ctx_for(tk),
-                                         what = kind(tk), expected = unscaled(tk)]() {
-                    return pack_whole(specs, bc, what, expected);
-                }));
+                fs.push_back(spawn_task(
+                    [&pack_whole, specs = stage_specs(tk), bc = full_ctx_for(tk), what = kind(tk),
+                     expected = unscaled(tk)]() { return pack_whole(specs, bc, what, expected); }));
             }
             const Trial& first_trial = trials[need_full[pos]];
-            encoded.push_back(pack_whole(stage_specs(first_trial), full_ctx_for(first_trial), kind(first_trial),
-                                         unscaled(first_trial)));
+            encoded.push_back(pack_whole(stage_specs(first_trial), full_ctx_for(first_trial),
+                                         kind(first_trial), unscaled(first_trial)));
             for (auto& f : fs)
                 encoded.push_back(f.get());
         }
@@ -2200,8 +2199,9 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                 const auto round_began = Clock::now();
                 if (meter)
                     meter->run(hint.task, round_time,
-                               round_time * static_cast<double>((n_slices - s_pos - batch + plan.at_once - 1) /
-                                                                plan.at_once));
+                               round_time *
+                                   static_cast<double>((n_slices - s_pos - batch + plan.at_once - 1) /
+                                                       plan.at_once));
                 auto run_slice = [&](std::size_t si) {
                     return optimize_slice(raw, slice_hint, slice_cfg, stop, cap, si, plan.memory);
                 };

@@ -775,22 +775,22 @@ private:
             if (item.size() > 48)
                 item = "..." + item.substr(item.size() - 45);
             err(std::format("{:<11} {:5.1f}%  {:.1f}/{:.1f} MiB  {}\n",
-                            engine::job_phase_name(p_.phase.load()), pct, done / 1048576.0,
-                            total / 1048576.0, item));
+                            engine::job_phase_name(p_.phase.load()), pct, done / 1048576.0, total / 1048576.0,
+                            item));
         }
     }
-    // The per cent of the time where the time left is known, else of the bytes; and the time gone, which moves
-    // in every part of a job.
+    // The per cent of the time where the time left is known, else of the bytes; and the time gone, which
+    // moves in every part of a job.
     std::string line_for_terminal(double pct, double done, double total, std::string item) {
         const double gone = p_.elapsed_seconds();
         const std::optional<double> left = p_.remaining_seconds();
         if (left)
             pct = gone + *left > 0 ? 100.0 * gone / (gone + *left) : 0.0;
         most_ = std::max(most_, std::min(pct, 100.0));
-        std::string line = std::format("{:<11} {:3.0f}%  {:.1f}/{:.1f} MiB  {}{}  ",
-                                       engine::job_phase_name(p_.phase.load()), most_, done / 1048576.0,
-                                       total / 1048576.0, clock_text(gone),
-                                       left ? ", about " + clock_text(*left + 0.5) + " left" : "");
+        std::string line =
+            std::format("{:<11} {:3.0f}%  {:.1f}/{:.1f} MiB  {}{}  ", engine::job_phase_name(p_.phase.load()),
+                        most_, done / 1048576.0, total / 1048576.0, clock_text(gone),
+                        left ? ", about " + clock_text(*left + 0.5) + " left" : "");
         // One line of a terminal of 80 columns: the end of a longer name, from the start of a character on.
         constexpr std::size_t kColumns = 79;
         if (const std::size_t room = kColumns - std::min(kColumns, line.size()); item.size() > room) {

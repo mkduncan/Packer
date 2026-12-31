@@ -115,10 +115,11 @@ struct Progress {
     std::chrono::nanoseconds paused_duration() const;
     // Seconds since the job started, without the time it spent paused.
     double elapsed_seconds() const;
-    // Where blocks say how long they will take; those of an inner step (post-write verification) say it to the
-    // job.
+    // Where blocks say how long they will take; those of an inner step (post-write verification) say it to
+    // the job.
     WorkMeter& meter() { return pause_from ? pause_from->meter_ : meter_; }
-    // Seconds until the job is done: by its blocks, or by the bytes done so far. Nothing while neither says it.
+    // Seconds until the job is done: by its blocks, or by the bytes done so far. Nothing while neither says
+    // it.
     std::optional<double> remaining_seconds() const;
     // Whether the engine is waiting at a safe point.
     bool paused() const { return paused_since_.load() != 0; }
