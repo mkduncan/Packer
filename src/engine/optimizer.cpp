@@ -1056,6 +1056,7 @@ Result<std::optional<OptimizedBlock>> pack_as_before(const Bytes& raw, const Blo
         BlockHint slice_hint = hint;
         slice_hint.allow_split = false;
         slice_hint.origins.clear();
+        slice_hint.meter = nullptr; // this block speaks for its slices
         const SlicePlan plan =
             plan_slices(slice_cfg, slice_hint, raw.size(), cap, threads, block_memory(cfg, memory_budget));
         std::vector<BlockHint> hints(plan.count, slice_hint);
