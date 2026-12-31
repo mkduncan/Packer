@@ -53,3 +53,12 @@ for seed in seeds:
         out = g / "x"; shutil.rmtree(out, ignore_errors=True)
         run(new, ["extract", str(g / f"{c}.pkra"), "--output", str(out)])
         assert subprocess.run(["diff", "-r", str(tree), str(out / name)]).returncode == 0, c
+    # 0.8.0 reads what the branch wrote, and updates it.
+    arc = g / "branch.pkra"
+    run(old, ["verify", str(arc)])
+    for f in rng.sample(files, changes): cu.mutate_corpus_file(f, 11, rng)
+    run(old, ["update", str(arc), str(tree), *base])
+    out = g / "x"; shutil.rmtree(out, ignore_errors=True)
+    run(old, ["extract", str(arc), "--output", str(out)])
+    assert subprocess.run(["diff", "-r", str(tree), str(out / name)]).returncode == 0, "0.8.0"
+    print("0.8.0 verified, updated and extracted the branch's archive", flush=True)
