@@ -186,10 +186,10 @@ private:
 
 // Reads one data stream (file content or alternate stream) into the builder
 '''),
-("        for (const std::size_t i : ingest_indices) {\n            read_time();", """        std::vector<SideBySide::Item> side_items;
+("        for (const std::size_t i : ingest_indices) {\n            read_time();", """        std::vector<detail::SideBySide::Item> side_items;
         for (const std::size_t i : ingest_indices)
             side_items.push_back({scan.entries[i].source, paths[i], scan.entries[i].entry.size});
-        SideBySide side_by_side(std::move(side_items), o.profile, b.cfg(), stop, threads);
+        detail::SideBySide side_by_side(std::move(side_items), o.profile, b.cfg(), stop, threads);
         std::size_t side_at = 0;
         for (const std::size_t i : ingest_indices) {
             read_time();"""),
