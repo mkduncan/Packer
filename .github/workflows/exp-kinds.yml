@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
     name: measure ${{ matrix.job.name }}

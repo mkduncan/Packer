@@ -2,9 +2,14 @@
  "tools_run": "52911968552",
  "jobs": [
   {
-   "name": "brotli",
-   "corpora": "sources docs-office tables",
-   "run": "sudo apt-get install -y -qq ninja-build cmake gcc-14 >/dev/null; B(){ cmake --build --preset linux-static-core --target packer_cli > /tmp/out/build-$1.txt 2>&1 || { grep -E 'error|Error|undefined' /tmp/out/build-$1.txt | head -20; exit 1; }; cp build/linux-static-core/src/packer stage/packer-$1; }; cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DPACKER_BUILD_TESTS=OFF -DPACKER_WARNINGS_AS_ERRORS=OFF > /tmp/out/cfg.txt 2>&1; python3 research/patch_fast.py; B fast; python3 research/patch_brotli.py; B fastb; python3 research/patch_grow.py repeats-only; python3 research/patch_table.py moved; python3 research/patch_zop.py; python3 research/patch_dfx.py; B all; ls -l stage; bash research/fetch.sh mail srczip 2>&1 | grep -v Cloning; for k in mail srczip; do ln -s /tmp/kinds/$k /tmp/corpora/$k; done; python3 research/why.py stage/packer-all Balanced /tmp/kinds/srczip; python3 research/duel.py 3 mail,sources,docs-office,tables 'fast=packer-fast|Maximum' 'fast+brotli=packer-fastb|Maximum'"
+   "name": "side",
+   "corpora": "docs-office sources",
+   "run": "sudo apt-get install -y -qq ninja-build cmake gcc-14 >/dev/null; B(){ cmake --build --preset linux-static-core --target packer_cli > /tmp/out/build-$1.txt 2>&1 || { grep -E 'error|Error|undefined' /tmp/out/build-$1.txt | head -20; exit 1; }; cp build/linux-static-core/src/packer stage/packer-$1; }; cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DPACKER_BUILD_TESTS=OFF -DPACKER_WARNINGS_AS_ERRORS=OFF > /tmp/out/cfg.txt 2>&1; python3 research/patch_zop.py; B zop; cp src/engine/decompose.cpp src/engine/decompose.hpp src/engine/create.cpp /tmp/; python3 research/patch_side.py; B side; ls -l stage; bash research/fetch.sh office pdf kart photo apk jar 2>&1 | grep -v Cloning; for k in office pdf kart photo apk jar; do ln -s /tmp/kinds/$k /tmp/corpora/$k; done; python3 research/duel.py 3 docs-office,sources,office,pdf,photo,apk,jar,kart 'zop=packer-zop|Balanced' 'zop+side=packer-side|Balanced'"
+  },
+  {
+   "name": "side-dfx",
+   "corpora": "docs-office",
+   "run": "sudo apt-get install -y -qq ninja-build cmake gcc-14 >/dev/null; B(){ cmake --build --preset linux-static-core --target packer_cli > /tmp/out/build-$1.txt 2>&1 || { grep -E 'error|Error|undefined' /tmp/out/build-$1.txt | head -20; exit 1; }; cp build/linux-static-core/src/packer stage/packer-$1; }; cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DPACKER_BUILD_TESTS=OFF -DPACKER_WARNINGS_AS_ERRORS=OFF > /tmp/out/cfg.txt 2>&1; python3 research/patch_fast.py; python3 research/patch_zop.py; python3 research/patch_dfx.py; B dfx; python3 research/patch_side.py; B dfxside; ls -l stage; bash research/fetch.sh office pdf 2>&1 | grep -v Cloning; for k in office pdf; do ln -s /tmp/kinds/$k /tmp/corpora/$k; done; python3 research/duel.py 2 docs-office,office,pdf 'dfx=packer-dfx|Balanced' 'dfx+side=packer-dfxside|Balanced'; python3 research/duel.py 1 docs-office,office,pdf 'dfx=packer-dfx|Maximum' 'dfx+side=packer-dfxside|Maximum'"
   }
  ]
 }
