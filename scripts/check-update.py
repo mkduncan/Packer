@@ -752,7 +752,8 @@ def replacing_commands(packer: pathlib.Path, d: pathlib.Path) -> list[Replacing]
         Replacing("update", ["update", live, str(new), *options], new),
         Replacing("update --purge-deleted", ["update", live, str(new), "--purge-deleted", *options], new),
         Replacing("delete", ["delete", live, "t3.*", "dataset/text/t4.txt", "--threads", "1", "--quiet"], rest),
-        Replacing("repair --overwrite", ["repair", str(damaged), "--output", live, "--overwrite", "--quiet"], new),
+        Replacing("repair --overwrite", ["repair", str(damaged), "--output", live, "--overwrite", "--threads", "1", "--quiet"],
+                  new),
     ]
 
 
