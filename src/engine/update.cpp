@@ -1462,6 +1462,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
         }
         std::sort(changed.begin(), changed.end());
         std::vector<std::uint64_t> streams;
+        streams.reserve(changed.size());
         for (const auto& [chunk, p] : changed)
             streams.push_back(plan[p].old_stream);
         reader->decode_ahead(reader->read_order(streams), threads, VerifyOptions{}.decode_ahead_bytes, stop);
@@ -1566,9 +1567,13 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
                                 if (const auto& ch = old_idx.chunks[static_cast<std::size_t>(c)]; ch.length)
                                     spend(ch, 0, ch.length);
         }
-        block_live_bytes = o.purge_deleted ? std::move(entry_bytes) : measure();
         only_read_bytes = 0;
-        for (std::size_t b = 0; b < old_blocks && !o.purge_deleted; ++b) {
+        if (o.purge_deleted) {
+            block_live_bytes = std::move(entry_bytes);
+            return;
+        }
+        block_live_bytes = measure();
+        for (std::size_t b = 0; b < old_blocks; ++b) {
             if (entry_bytes[b] == 0) // it is there to be read by others, as a dictionary
                 continue;
             only_read_bytes += block_live_bytes[b] - entry_bytes[b];
