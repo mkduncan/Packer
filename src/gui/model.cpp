@@ -530,7 +530,7 @@ const std::vector<TransformCategory>& transform_categories() {
         {"Bit shuffling", {"bit-shuffle"}, ""},
         {"Delta encoding", {"delta", "delta-of-delta", "int-delta", "xor-delta"}, ""},
         {"Predictive coding",
-         {"delta", "delta-of-delta", "int-delta", "png-unfilter", "image-filter", "wav-flac"},
+         {"delta", "delta-of-delta", "int-delta", "png-unfilter", "image-filter", "wav-flac", "wav-takx"},
          ""},
         {"Executable BCJ filters",
          {"bcj-x86", "bcj2-x86", "bcj-arm", "bcj-armthumb", "bcj-arm64", "bcj-riscv", "bcj-ppc", "bcj-sparc",

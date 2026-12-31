@@ -1,7 +1,8 @@
 // Fuzz target: stream transforms, whose inverse parses stored
 // parameters and parts from archives. Inverse mode feeds arbitrary
 // parameters, parts, and recorded size; the inverse must fail cleanly or
-// produce exactly the recorded size, never crash or hang. Forward mode runs
+// produce exactly the recorded size, never crash or hang. A TAK-X stream is
+// decoded once more with its checksums repaired. Forward mode runs
 // the parsers on an arbitrary stream; when the transform applies, its parts
 // must stay within the expansion limit and the inverse must rebuild the
 // stream exactly; png-unfilter takes its image header from the input's first
@@ -123,5 +124,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     auto back = tf.inverse(parts, params, expected, tc);
     if (back && back->size() != expected)
         std::abort();
+    if (e.info.key == "wav-takx" && parts.size() == 2) {
+        const Bytes repaired = fuzz::with_right_takx_checksums(parts[1]);
+        parts[1] = repaired;
+        back = tf.inverse(parts, params, expected, tc);
+        if (back && back->size() != expected)
+            std::abort();
+    }
     return 0;
 }

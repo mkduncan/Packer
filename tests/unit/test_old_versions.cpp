@@ -313,6 +313,29 @@ TEST(OldVersions, AnUnchangedFileKeepsItsPartsWhenTheBlockOfOneGoes) {
     expect_holds(archive, in);
 }
 
+TEST(OldVersions, ALostVersionThatTakesMuchOfTheArchiveGoesAtOnce) {
+    TempDir t;
+    const stdfs::path in = t / "in", archive = t / "a.pkra";
+    std::mt19937 g(6);
+    const auto codes = [&](std::size_t n) {
+        std::string s(n, '\0');
+        for (auto& c : s)
+            c = static_cast<char>(g() % 16);
+        return s;
+    };
+    put(in / "text.txt", text(4000000, 1));
+    put(in / "a.bin", codes(60000));
+    put(in / "b.bin", codes(300000));
+    make(in, archive);
+    const auto before = stdfs::file_size(archive);
+    put(in / "a.bin", codes(60000));
+    const UpdateReport r = update(in, archive);
+    EXPECT_GE(r.blocks_copied, 1u); // that of the text
+    EXPECT_EQ(r.dead_bytes_kept, 0u);
+    EXPECT_LT(stdfs::file_size(archive), before + 2000); // a.bin takes 30,000
+    expect_holds(archive, in);
+}
+
 TEST(OldVersions, AFileThatIsNotTakenApartAnyMoreLeavesNothingBehind) {
     TempDir t;
     const stdfs::path in = t / "in", archive = t / "a.pkra", fresh = t / "fresh.pkra";

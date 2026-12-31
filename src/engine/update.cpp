@@ -1676,9 +1676,34 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     }
     const bool mostly_new = plan_bytes > 0 && new_bytes > plan_bytes / 2;
 
-    std::uint64_t old_packed = 0;
-    for (const auto& b : old_idx.blocks)
+    std::uint64_t old_packed = 0, old_raw = 0;
+    for (const auto& b : old_idx.blocks) {
         old_packed += b.stored_size;
+        old_raw += b.raw_size;
+    }
+    // What a changed file has lost costs space until its block is made anew. That happens at once when the
+    // lost bytes take more than a 400th of the archive and the block is small.
+    if (refer) {
+        std::vector<std::uint64_t> lost(old_blocks);
+        for (const auto& v : last_versions)
+            for (std::size_t i = 0; v && i < v->pieces.size(); ++i)
+                if (const auto& piece = v->pieces[i]; !piece.kept)
+                    lost[static_cast<std::size_t>(
+                        old_idx.chunks[static_cast<std::size_t>(piece.chunk)].block)] += piece.length;
+        std::uint64_t raw_left = old_raw / 8;
+        for (std::size_t b = 0; b < old_blocks; ++b) {
+            const auto& d = old_idx.blocks[b];
+            if (!block_used[b] || d.raw_size == 0 || d.raw_size > raw_left)
+                continue;
+            const double packed = static_cast<double>(std::min(lost[b], d.raw_size)) *
+                                  static_cast<double>(d.stored_size) / static_cast<double>(d.raw_size);
+            if (packed > static_cast<double>(old_packed) / 400) {
+                drop_block[b] = true;
+                raw_left -= d.raw_size;
+            }
+        }
+        propagate_drops();
+    }
     const auto too_much_dead = [&](std::size_t b, std::uint64_t dead) {
         const std::uint64_t raw = old_idx.blocks[b].raw_size;
         if (o.purge_deleted)
