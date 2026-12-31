@@ -2,9 +2,14 @@
  "tools_run": "52911968552",
  "jobs": [
   {
-   "name": "balanced2",
+   "name": "libc",
    "corpora": "public-text logs docs-office sources mixed tables binaries enwik8 silesia",
-   "run": "python3 research/bal2.py public-text logs docs-office sources mixed tables binaries enwik8 silesia; python3 research/cells.py 'sources|packer-counted|Balanced||bal|c' 'enwik8|packer-counted|Balanced||bal|c' 'silesia|packer-counted|Balanced||bal|c' 'mixed|packer-counted|Balanced||bal|c' 'binaries|packer-counted|Balanced||bal|c'"
+   "run": "sudo apt-get install -y -qq libmimalloc2.0 >/dev/null; M=$(find /usr/lib -name 'libmimalloc.so*' | head -1); echo mimalloc $M; python3 research/duel.py 5 public-text,logs,docs-office,sources,mixed,tables,binaries,enwik8,silesia 'musl=packer-0.8.0|Balanced' 'glibc=packer-glibc|Balanced' \"glibc+mi=packer-glibc|Balanced||LD_PRELOAD=$M\"; python3 research/duel.py 3 logs,docs-office,sources,mixed,binaries 'musl-max=packer-0.8.0|Maximum' 'glibc-max=packer-glibc|Maximum' \"glibc+mi-max=packer-glibc|Maximum||LD_PRELOAD=$M\""
+  },
+  {
+   "name": "quick",
+   "corpora": "public-text logs docs-office sources mixed tables binaries enwik8 silesia",
+   "run": "python3 research/duel.py 5 public-text,logs,docs-office,sources,mixed,tables,binaries,enwik8,silesia 'balanced=packer-glibc|Balanced' 'bal-long-128M=packer-glibc|Balanced|codecs.zstd.long=1,solid.block_mib=128' 'bal-long-128M-8=packer-glibc|Balanced|codecs.zstd.long=1,solid.block_mib=128,codecs.zstd.level=8'; python3 research/duel.py 5 public-text,logs,docs-office,sources,mixed,tables,binaries,enwik8,silesia 'quick=packer-glibc|Quick' 'quick-z1=packer-glibc|Quick|codecs.lz4.enabled=false,codecs.zstd.level=1' 'quick-z1-long=packer-glibc|Quick|codecs.lz4.enabled=false,codecs.zstd.level=1,codecs.zstd.window_log=27,codecs.zstd.long=1,solid.block_mib=64' 'quick-z3-long=packer-glibc|Quick|codecs.lz4.enabled=false,codecs.zstd.window_log=27,codecs.zstd.long=1,solid.block_mib=64'; python3 research/duel.py 5 public-text,logs,docs-office,sources,mixed,tables,binaries,enwik8,silesia 'fast-extr=packer-glibc|Fast Extraction' 'fe-no-lz4=packer-glibc|Fast Extraction|codecs.lz4.enabled=false' 'fe-no-lz4-19=packer-glibc|Fast Extraction|codecs.lz4.enabled=false,codecs.zstd.level=19'"
   }
  ]
 }
