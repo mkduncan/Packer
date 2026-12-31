@@ -440,6 +440,9 @@ packer create backup.pkra ./my-project
 # Update an existing archive, encoding only what changed (preview with --dry-run)
 packer update backup.pkra ./my-project
 
+# Delete files so that the new archive holds none of their bytes (the old file's bytes stay on the disk until overwritten)
+packer delete backup.pkra "*.tmp" my-project/private
+
 # Create a maximum-density deterministic repack with per-block optimizer explanations
 packer create release.pkra ./assets --profile Maximum --deterministic --explain
 
@@ -462,6 +465,10 @@ packer inspect release.pkra --entry assets/textures/hero.png
 
 # Extract safely (supports --existing fail|skip|overwrite|resume and selective paths)
 packer extract release.pkra --output ./restored
+
+# Find files by pattern, with the space each takes in the archive, and extract just those
+packer list release.pkra "*.png" "docs/**"
+packer extract release.pkra "*.png" --output ./restored
 
 # Benchmark codecs, profiles, or feature ablations with byte-for-byte round-trip verification
 packer bench ./my-project --compare-profile Quick --compare-profile Balanced --ablate all
