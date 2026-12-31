@@ -2283,8 +2283,9 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                 }
                 // Those to come take the mean of what was expected and of what the rounds so far took.
                 if (const double took = seconds_since(round_began); slice_time.clock > 0) {
-                    const double mean = slice_time.clock + (took - slice_time.clock) /
-                                                               static_cast<double>(s_pos / plan.at_once + 2);
+                    const std::size_t counted = s_pos / plan.at_once + 2;
+                    const double mean =
+                        slice_time.clock + (took - slice_time.clock) / static_cast<double>(counted);
                     slice_time = {mean, slice_time.threads * mean / slice_time.clock};
                 }
                 for (std::size_t k = 0; k < batch; ++k) {
