@@ -2,9 +2,9 @@
  "tools_run": "52911968552",
  "jobs": [
   {
-   "name": "text",
+   "name": "slices",
    "corpora": "",
-   "run": "g++-14 -std=c++20 -O3 -mavx2 research/cm.cpp -o /tmp/cm || exit 1; mkdir -p /tmp/art; for a in out-small out-large; do gh run download 52911968552 -n $a -D /tmp/art/$a; done; python3 research/logt.py $(ls /tmp/art/out-small/blocks-logs/0000*); bash research/dict.sh"
+   "run": "g++-14 -std=c++20 -O3 -mavx2 research/cm.cpp -o /tmp/cm || exit 1; mkdir -p /tmp/art; for a in out-small out-large; do gh run download 52911968552 -n $a -D /tmp/art/$a; done; bash research/slices.sh"
   }
  ]
 }
