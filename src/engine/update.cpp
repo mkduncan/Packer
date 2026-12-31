@@ -14,6 +14,7 @@
 #include "filesystem/file.hpp"
 #include "filesystem/os.hpp"
 #include "filesystem/scan.hpp"
+#include "registry/method_ids.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1500,6 +1501,12 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     std::uint64_t only_read_bytes = 0;
     bool only_entries_count = false;
 
+    // A block stored as it is, like that of a video, is made anew by copying. So few dead bytes stay in it.
+    const auto stored_as_is = [&](std::size_t b) {
+        const auto& stages = old_idx.blocks[b].stages;
+        return stages.size() == 1 && stages[0].method.id == method_id::store;
+    };
+
     auto recompute_liveness = [&]() {
         std::fill(block_used.begin(), block_used.end(), false);
         std::fill(stream_used.begin(), stream_used.end(), false);
@@ -1557,7 +1564,8 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             // read that is packed again is that block's still. Neither is a reason to keep a block.
             std::uint64_t spent = 0;
             const auto spend = [&](const ChunkDesc& ch, std::uint64_t offset, std::uint64_t length) {
-                if (!block_used[static_cast<std::size_t>(ch.block)] || spent + length > kMaxVersionDictionary)
+                const auto b = static_cast<std::size_t>(ch.block);
+                if (!block_used[b] || stored_as_is(b) || spent + length > kMaxVersionDictionary)
                     return;
                 spent += length;
                 use(ch, offset, length);
@@ -1668,6 +1676,16 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
     }
     const bool mostly_new = plan_bytes > 0 && new_bytes > plan_bytes / 2;
 
+    std::uint64_t old_packed = 0;
+    for (const auto& b : old_idx.blocks)
+        old_packed += b.stored_size;
+    const auto too_much_dead = [&](std::size_t b, std::uint64_t dead) {
+        const std::uint64_t raw = old_idx.blocks[b].raw_size;
+        if (o.purge_deleted)
+            return dead > 0;
+        return stored_as_is(b) ? dead > raw / 20 || dead > old_packed / 400 : dead * 4 > raw;
+    };
+
     // Pass 1: drop any kept block with >25% dead raw bytes, or with any (to fixed point).
     auto drop_dead_blocks = [&]() {
         for (;;) {
@@ -1678,7 +1696,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
                     continue;
                 const std::uint64_t raw = old_idx.blocks[b].raw_size;
                 const std::uint64_t dead = raw > block_live_bytes[b] ? raw - block_live_bytes[b] : 0;
-                if (o.purge_deleted ? dead > 0 : dead * 4 > raw) {
+                if (too_much_dead(b, dead)) {
                     drop_block[b] = true;
                     newly_dropped = true;
                 }
