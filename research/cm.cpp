@@ -72,9 +72,10 @@ static inline int squash(int x) { return kSquash[std::clamp(x, -2047, 2047) + 20
 // ---------- parts ----------
 // Probability of a 1 after a bit history: 22 bits, with a count of 10 bits.
 struct StateMap {
-    u32 t[256]; u32 in[256]; // the two inputs of the mixer, packed: stretch(p) and p - 1/2
+    u32 t[256]; u32* in = nullptr; // the two inputs of the mixer, packed: stretch(p) and p - 1/2
     void set(int s, u32 v) { t[s] = v; const int p = static_cast<int>(v >> 20); in[s] = static_cast<u16>(kStretch[p]) | static_cast<u32>(static_cast<u16>(static_cast<i16>((p - 2048) >> kShift[s]))) << 16; }
-    void init() {
+    void init(u32* row) {
+        in = row;
         for (int i = 0; i < 256; ++i) set(i, static_cast<u32>((u64{kN1[i] * 2u + 1} << 22) / (kN0[i] + kN1[i] + 1) / 2) << 10);
         in[0] = 0;
     }
@@ -149,7 +150,8 @@ public:
         n_ = static_cast<int>(kinds_.size());
         mask_ = (u32{1} << (c.bits - 6)) - 1; ks_ = c.ord ? 4 : 3;
         mem_.resize(std::size_t{mask_} + 1); std::memset(mem_.data(), 0, mem_.size() * 64);
-        sm_.resize(static_cast<std::size_t>(n_)); for (auto& m : sm_) m.init();
+        sm_.resize(static_cast<std::size_t>(n_)); in_.assign(24 * 256, 0); for (int i = 0; i < n_; ++i) sm_[static_cast<std::size_t>(i)].init(&in_[static_cast<std::size_t>(i) * 256]);
+        for (int i = n_; i < 24; ++i) cur_[i] = &zero_;
         o0_.assign(256, 32768u << 16);
         nx_ = 2 * n_ + 4; pad_ = (nx_ + 15) & ~15;
         for (int k = 0; k < ks_; ++k) { w_[k].resize(static_cast<std::size_t>(kSel[k]) * kIn / 8 + 4); wp_[k] = reinterpret_cast<i16*>((reinterpret_cast<std::uintptr_t>(w_[k].data()) + 31) & ~std::uintptr_t{31}); for (int i = 0; i < kSel[k] * kIn; ++i) wp_[k][i] = i % kIn < nx_ ? static_cast<i16>((1 << c.wsh) * 5 / (2 * n_ + 2) / 2) : 0; }
@@ -202,6 +204,7 @@ private:
         u8* s = l + worst; std::memset(s, 0, 16); s[0] = chk; return s;
     }
     void nibble() {
+        a2n_ = (c2h_ ^ c0_ * 0x9E3Bu) & 0xFFF0;
         for (int i = 0; i < n_; ++i) { h2_[i] = mix(h_[i], c0_ + 0x100); _mm_prefetch(reinterpret_cast<const char*>(&mem_[h2_[i] & mask_]), _MM_HINT_T0); }
         for (int i = 0; i < n_; ++i) { slot_[i] = find(h2_[i]); cur_[i] = slot_[i] + 1; }
     }
@@ -227,7 +230,7 @@ private:
             if (pos_ >= 24) {
                 const u32 hl = static_cast<u32>((load(pos_ - 8) * 0x9E3779B97F4A7C15ull ^ load(pos_ - 16) * 0xC2B2AE3D27D4EB4Full ^ load(pos_ - 24)) * 0xD6E8FEB86659FD93ull >> 44);
                 const u32 hs = static_cast<u32>(((load(pos_ - 8) << (64 - 8 * cfg_.mm)) * 0x9E3779B97F4A7C15ull) >> 44);
-                if (!mlen_ || mlen_ < 24) {
+                if (!mlen_ || (mlen_ < 24 && (pos_ & 3) == 0)) {
                     for (const u32 cand : {mh2_[hl], mh_[hs]}) {
                         if (!cand) continue;
                         u32 l = 0; while (l < 400 && l < cand && buf_[cand - 1 - l] == buf_[pos_ - 1 - l]) ++l;
@@ -275,16 +278,12 @@ private:
             _mm_prefetch(reinterpret_cast<const char*>(&mem_[h_[i] & mask_]), _MM_HINT_T0);
         }
         for (int i = 0; i < n_; ++i) { slot_[i] = find(h_[i]); cur_[i] = slot_[i] + 1; }
-        c1_ = c1; c2h_ = mix(c4 & 0xFFFFFF, 7) >> 16; above_ = above;
+        c1_ = c1; c2h_ = mix(c4 & 0xFFFFFF, 7) >> 16; above_ = above; a2n_ = c2h_ & 0xFFF0;
     }
     void predict() {
-        int k = 0, seen = 0;
-        for (int i = 0; i < n_; ++i) {
-            const u8 s = *cur_[i];
-            std::memcpy(x_ + k, &sm_[static_cast<std::size_t>(i)].in[s], 4); k += 2;
-            seen += s != 0;
-        }
-        x_[k++] = kStretch[o0_[c0_] >> 20]; x_[k++] = 256;
+        auto pack = [](int a, int b) { return static_cast<u32>(static_cast<u16>(static_cast<i16>(a))) | static_cast<u32>(static_cast<u16>(static_cast<i16>(b))) << 16; };
+        in_[static_cast<std::size_t>(n_) * 256] = pack(kStretch[o0_[c0_] >> 20], 256);
+        u32 mpk = 0;
         int mst = 0;
         if (mlen_) {
             const u32 eb = buf_[mptr_] | 256u;
@@ -294,10 +293,20 @@ private:
                 mctx_ = lb * 2 + (above_ == buf_[mptr_]);
                 const int st = kStretch[mp_[mctx_] >> 4];
                 mst = mlen_ < 16 ? 1 : mlen_ < 32 ? 2 : mlen_ < 400 ? 3 : 4;
-                x_[k] = static_cast<i16>(mbit_ ? st : -st); x_[k + 1] = static_cast<i16>((mbit_ ? 1 : -1) * std::min<int>(static_cast<int>(mlen_), 32) * 32);
-            } else { mlen_ = 0; miss_ = 0; x_[k] = x_[k + 1] = 0; }
-        } else x_[k] = x_[k + 1] = 0;
-        k += 2;
+                mpk = pack(mbit_ ? st : -st, (mbit_ ? 1 : -1) * std::min<int>(static_cast<int>(mlen_), 32) * 32);
+            } else { mlen_ = 0; miss_ = 0; }
+        }
+        in_[static_cast<std::size_t>(n_ + 1) * 256] = mpk;
+        // registers, not memory: many small stores under one wide load stall the pipeline
+        int seen = 0;
+        for (int i = 0; i < pad_ / 2; i += 8) {
+            const u32* row = &in_[static_cast<std::size_t>(i) * 256];
+            auto v = [&](int j) { return static_cast<int>(row[j * 256 + *cur_[i + j]]); };
+            const __m256i q = _mm256_set_epi32(v(7), v(6), v(5), v(4), v(3), v(2), v(1), v(0));
+            _mm256_store_si256(reinterpret_cast<__m256i*>(x_ + 2 * i), q);
+            seen += 8 - __builtin_popcount(static_cast<unsigned>(_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(q, _mm256_setzero_si256())))));
+        }
+        seen -= 1 + (mpk != 0);
         sel_[0] = static_cast<int>(c0_ + 256u * static_cast<u32>(mst == 0 ? 0 : mst < 3 ? 1 : 2));
         sel_[1] = static_cast<int>(c1_ * 8 + static_cast<u32>(bpos_));
         sel_[2] = static_cast<int>(std::min<u32>(static_cast<u32>(fi_), 15) * 128 + std::min<u32>(pos_ - fpos_, 15) * 8 + static_cast<u32>(bpos_));
@@ -307,7 +316,7 @@ private:
         for (int j = 0; j < ks_; ++j) { st_[j] = std::clamp(dot(x_, wp_[j] + sel_[j] * kIn, pad_) >> (cfg_.wsh - 6), -2047, 2047); ps_[j] = kSquash[st_[j] + 2048]; f += static_cast<i64>(st_[j]) * fw[j]; }
         const int st = std::clamp(static_cast<int>(f >> 16), -2047, 2047);
         pm_ = kSquash[st + 2048];
-        const int q1 = a1_.p(st, c0_ | c1_ << 8), q2 = a2_.p(st, (c2h_ ^ c0_ * 0x9E3Bu) & 0xFFFF);
+        const int q1 = a1_.p(st, c0_ | c1_ << 8), q2 = a2_.p(st, a2n_ | (bpos_ < 4 ? c0_ : (c0_ & ((1u << (bpos_ - 4)) - 1)) | (1u << (bpos_ - 4))));
         pr_ = cfg_.sse == 0 ? (pm_ * 2 + q1 * 3 + q2 * 3) >> 3 : cfg_.sse == 1 ? (pm_ + q1) >> 1 : cfg_.sse == 2 ? (pm_ * 2 + q1 + q2) >> 2 : pm_;
         pr_ = std::clamp(pr_, 16, 65535 - 16);
     }
@@ -321,8 +330,8 @@ private:
     std::vector<i32> fw_; u32 fsel_ = 0;
     Apm a1_, a2_;
     std::vector<u32> mh_, mh2_; u32 mptr_ = 0, mlen_ = 0, miss_ = 0; int mbit_ = 0; u32 mctx_ = 0; u16 mp_[64], fp_[64]; bool ready_ = false;
-    u32 h_[16] = {}, h2_[16] = {}; u8* slot_[16] = {}; u8* cur_[16] = {};
-    u32 c0_ = 1, c1_ = 0, c2h_ = 0, above_ = 0; int bpos_ = 0; u32 pos_ = 0; int pr_ = 32768;
+    u32 h_[16] = {}, h2_[16] = {}; u8* slot_[24] = {}; u8* cur_[24] = {}; u8 zero_ = 0; std::vector<u32> in_;
+    u32 c0_ = 1, c1_ = 0, c2h_ = 0, above_ = 0, a2n_ = 0; int bpos_ = 0; u32 pos_ = 0; int pr_ = 32768;
     int lr_ = 60;
     u32 word_ = 0, word1_ = 0, word2_ = 0, word3_ = 0, num_ = 0, cell_ = 0; u8 sep_ = 0; u32 ind_[256];
     std::vector<u32> prev_ = std::vector<u32>(256), cur_f_ = std::vector<u32>(256); int fi_ = 0, pn_ = 0; u32 fpos_ = 0, prev_end_ = 0;
