@@ -62,6 +62,39 @@ TEST(WorkMeter, TasksShareTheThreadsAndTheLongestDecides) {
     EXPECT_DOUBLE_EQ(*m.remaining(), 30);
 }
 
+TEST(WorkMeter, AStepOfManyThreadsIsWorkForAll) {
+    WorkMeter m;
+    SetClock c;
+    c.on(m);
+    m.reset(4);
+    const auto a = m.add(100), b = m.add(100);
+    m.run(a, {10, 40}, 0);
+    EXPECT_DOUBLE_EQ(*m.remaining(), 10);
+    m.run(b, {10, 40}, 0);
+    EXPECT_DOUBLE_EQ(*m.remaining(), 20);
+    c.at = 5;
+    EXPECT_DOUBLE_EQ(*m.remaining(), 10); // both are half done, as far as anybody knows
+}
+
+TEST(WorkMeter, IdleThreadsStayIdle) {
+    WorkMeter m;
+    SetClock c;
+    c.on(m);
+    m.reset(4);
+    const auto a = m.add(100);
+    m.set_waiting(200);
+    m.run(a, 60, 0); // one thread; for 200 bytes more there is no memory yet
+    EXPECT_DOUBLE_EQ(*m.remaining(), 60);
+    c.at = 45;
+    // 15 + 120 seconds of work. In 45 seconds one thread was busy, and all four count for the first five.
+    EXPECT_DOUBLE_EQ(*m.remaining(), 135 / ((45 + 5 * 4) / 50.0));
+    m.measured(a, "whole-lzma2:9", 60, 60);
+    m.finish(a);
+    m.set_waiting(0);
+    m.run(m.add(200), 100, 0);
+    EXPECT_DOUBLE_EQ(*m.remaining(), 100);
+}
+
 TEST(WorkMeter, WaitingBytesTakeAsLongAsTheOthers) {
     WorkMeter m;
     SetClock c;
@@ -95,13 +128,15 @@ TEST(WorkMeter, GoesByWhatWasMeasured) {
     c.on(m);
     m.reset(1);
     EXPECT_DOUBLE_EQ(m.expect("decode zstd:9", 2), 2);
-    m.measured("decode zstd:9", 1, 3);
+    m.measured(0, "decode zstd:9", 1, 3);
     EXPECT_DOUBLE_EQ(m.expect("decode zstd:9", 2), 6);
     EXPECT_DOUBLE_EQ(m.expect("decode lz4:1", 2), 6) << "the only other of its group";
     EXPECT_DOUBLE_EQ(m.expect("pack zstd:9", 2), 2);
-    m.measured("decode lz4:1", 1, 1);
+    m.measured(0, "decode lz4:1", 1, 1);
     EXPECT_DOUBLE_EQ(m.expect("decode zstd:9", 2), 6);
     EXPECT_DOUBLE_EQ(m.expect("decode brotli:4", 2), 4);
+    m.measured(0, "whole-lzma2:9", 1, 3);
+    EXPECT_DOUBLE_EQ(m.expect("whole-brotli:11", 2), 2) << "no group";
     // A task that waits goes by it too, and measurements outlast the tasks.
     m.reset(1);
     m.add(100, "decode zstd:9", 2);

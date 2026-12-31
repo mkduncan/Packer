@@ -112,9 +112,11 @@ struct BlockHint {
         std::shared_ptr<const OldBlock> block;
     };
     std::vector<Origin> origins;
-    // For the display alone: where this block says how long it will take, as which task.
+    // For the display alone: where this block says how long it will take, as which task. It speaks for its
+    // slices, which only say what they measured.
     WorkMeter* meter = nullptr;
     std::size_t task = 0;
+    bool is_slice = false;
 
     // Streams with equal keys share a solid lane.
     std::string key() const { return max_block ? lane + " (bulk)" : lane; }

@@ -198,6 +198,8 @@ TEST(SystemInfo, DescribesTheHostAndThisProcess) {
             x = x + i;
     }
     EXPECT_GT(sysinfo::process_cpu_seconds(), before);
+    EXPECT_GE(sysinfo::process_cpu_seconds() + 0.05, sysinfo::thread_cpu_seconds());
+    EXPECT_GT(sysinfo::thread_cpu_seconds(), 0);
 }
 
 #if defined(__GLIBC__)

@@ -55,7 +55,7 @@ void watch_decoding(archive::ArchiveReader& r, std::span<const std::uint64_t> bl
         if (!done)
             meter.run(x.task, meter.expect(x.kind, x.modeled), 0);
         else if (const auto took = meter.finish(x.task))
-            meter.measured(x.kind, x.modeled, *took);
+            meter.measured(x.task, x.kind, x.modeled, *took);
     });
 }
 

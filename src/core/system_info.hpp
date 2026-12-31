@@ -29,6 +29,8 @@ SystemInfo system_info();
 std::uint64_t process_resident_bytes();
 // User plus kernel processor time this process has used.
 double process_cpu_seconds();
+// The same of the calling thread.
+double thread_cpu_seconds();
 struct MemoryLimit {
     std::uint64_t bytes = 0; // 0 when unlimited or unknown
     bool from_cgroup = false;
