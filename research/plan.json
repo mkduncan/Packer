@@ -1,0 +1,25 @@
+{
+ "tools_run": "52911968552",
+ "jobs": [
+  {
+   "name": "kinds-a",
+   "corpora": "",
+   "run": "bash research/fetch.sh office pdf mail sqlite disk qcow iso 2>&1 | grep -v Cloning; python3 research/kinds.py office pdf mail sqlite disk qcow iso"
+  },
+  {
+   "name": "kinds-b",
+   "corpora": "",
+   "run": "bash research/fetch.sh node python jar deb apk xz 2>&1 | grep -v Cloning; python3 research/kinds.py node python jar deb apk xz"
+  },
+  {
+   "name": "kinds-c",
+   "corpora": "",
+   "run": "bash research/fetch.sh game kart netcdf model mesh video photo 2>&1 | grep -v Cloning; python3 research/kinds.py game kart netcdf model mesh video photo"
+  },
+  {
+   "name": "order",
+   "corpora": "sources",
+   "run": "python3 -m pip install -q --break-system-packages numpy; bash research/fetch.sh node doc 2>&1 | grep -v Cloning; python3 research/order.py /tmp/corpora/sources/data sources 60; python3 research/order.py /tmp/kinds/node node 60; python3 research/order.py /tmp/kinds/doc doc 60"
+  }
+ ]
+}
