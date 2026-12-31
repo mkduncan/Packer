@@ -333,6 +333,16 @@ Result<ReadOutcome> copy_stream_reencode(archive::ArchiveReader& reader, std::ui
                                          const config::Profile& profile, bool deterministic, Progress& pr,
                                          const std::stop_token& stop, unsigned threads);
 
+// Takes over a file of the old archive that has not changed, when not all of its blocks are kept. The way it
+// was taken apart stays. Of the parts that are stored, the chunks in kept blocks stay where they are, and the
+// others are read and packed again. `chunk_map` holds the new number of each kept chunk, and `stream_map`
+// that of each stream, or the largest number; what is made here is entered. Returns the new stream.
+Result<std::uint64_t> copy_parts(archive::ArchiveReader& reader, std::uint64_t old_stream,
+                                 const std::vector<std::uint64_t>& chunk_map,
+                                 std::vector<std::uint64_t>& stream_map, Builder& b, archive::Index& index,
+                                 std::string_view name, const config::Profile& profile, Progress& pr,
+                                 const std::stop_token& stop);
+
 bool same_path(const std::filesystem::path& a, const std::filesystem::path& b);
 
 void append_skip_summaries(const std::filesystem::path& output, const Builder& b,

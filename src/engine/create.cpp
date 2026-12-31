@@ -34,6 +34,7 @@
 #include <thread>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -1538,6 +1539,135 @@ Result<ReadOutcome> copy_stream_reencode(ArchiveReader& reader, std::uint64_t ol
     }
     shared.add(digest, expected_size, route.lane, id);
     return ReadOutcome{id, expected_size, digest};
+}
+
+Result<std::uint64_t> copy_parts(ArchiveReader& reader, std::uint64_t old_stream,
+                                 const std::vector<std::uint64_t>& chunk_map,
+                                 std::vector<std::uint64_t>& stream_map, Builder& b, Index& index,
+                                 std::string_view name, const config::Profile& profile, Progress& pr,
+                                 const std::stop_token& stop) {
+    const Index& old = reader.index();
+    struct ReadBy {
+        const StreamDesc* stream;
+        std::size_t input;
+    };
+    std::map<std::uint64_t, ReadBy> reached{{old_stream, {nullptr, 0}}}; // inputs have smaller identifiers
+    for (std::vector<std::uint64_t> todo{old_stream}; !todo.empty();) {
+        const StreamDesc& d = old.streams[static_cast<std::size_t>(todo.back())];
+        todo.pop_back();
+        for (std::size_t i = 0; i < d.inputs.size(); ++i)
+            if (reached.try_emplace(d.inputs[i], ReadBy{&d, i}).second)
+                todo.push_back(d.inputs[i]);
+    }
+
+    const auto read_chunk = [&](std::uint64_t id, const auto& sink) -> Status {
+        pr.pause_point(stop);
+        if (stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
+        const ChunkDesc& ch = old.chunks[static_cast<std::size_t>(id)];
+        PACKER_TRY_ASSIGN(const auto block, reader.block(ch.block, stop));
+        const ByteSpan data = ByteSpan(*block).subspan(static_cast<std::size_t>(ch.offset),
+                                                       static_cast<std::size_t>(ch.length));
+        if (Blake3::hash(data) != ch.digest)
+            return make_error(ErrorCode::verification_failed,
+                              "chunk " + std::to_string(id) + " digest mismatch");
+        return sink(data);
+    };
+    const auto head_of = [&](const StreamDesc& d) -> Result<Bytes> {
+        Bytes head;
+        for (const auto& r : d.chunks)
+            for (std::uint64_t c = r.first; c < r.first + r.count; ++c) {
+                if (head.size() >= analysis::kBase64HeadBytes)
+                    return head;
+                PACKER_TRY_STATUS(read_chunk(c, [&](ByteSpan data) -> Status {
+                    const auto part =
+                        data.first(std::min(data.size(), analysis::kBase64HeadBytes - head.size()));
+                    head.insert(head.end(), part.begin(), part.end());
+                    return {};
+                }));
+            }
+        return head;
+    };
+    // A part is classified as when the file was taken apart (Decomposer::apply and put).
+    const std::uint64_t item_size = old.streams[static_cast<std::size_t>(old_stream)].size;
+    std::optional<bool> document;
+    const auto classify = [&](const StreamDesc& d, const ReadBy& by) -> Result<analysis::Classification> {
+        PACKER_TRY_ASSIGN(const Bytes head, head_of(d));
+        if (!by.stream)
+            return analysis::classify(head, d.size, name);
+        const auto made_by = [&](const StreamTransform& tf) {
+            return by.input == 1 && by.stream->method.id == tf.info().id;
+        };
+        if (made_by(transforms::gif_rebuild()))
+            return analysis::pixel_classification();
+        analysis::Classification c = analysis::classify(head, d.size, {});
+        if (made_by(transforms::column_split()))
+            c.format = c.base_format = "columns";
+        if (d.size > kBulkBlock && d.size / 4 > item_size) {
+            if (!document) {
+                // The first part of a document begins as the document does.
+                const StreamDesc* first = &old.streams[static_cast<std::size_t>(old_stream)];
+                while (!first->inputs.empty())
+                    first = &old.streams[static_cast<std::size_t>(first->inputs.front())];
+                PACKER_TRY_ASSIGN(const Bytes start, head_of(*first));
+                const std::string format = analysis::classify(start, item_size, name).base_format;
+                document = format == "pdf" || format == "ole";
+            }
+            c.bulk = *document;
+        }
+        return c;
+    };
+
+    constexpr auto kNone = std::numeric_limits<std::uint64_t>::max();
+    for (const auto& [id, by] : reached) {
+        std::uint64_t& number = stream_map[static_cast<std::size_t>(id)];
+        if (number != kNone)
+            continue;
+        const StreamDesc& d = old.streams[static_cast<std::size_t>(id)];
+        StreamDesc s;
+        s.kind = d.kind;
+        s.size = d.size;
+        s.method = d.method;
+        s.params = d.params;
+        s.digest = d.digest;
+        for (const auto in : d.inputs)
+            s.inputs.push_back(stream_map[static_cast<std::size_t>(in)]);
+        const auto add = [&](const ChunkRange& r) {
+            if (!s.chunks.empty() && s.chunks.back().first + s.chunks.back().count == r.first)
+                s.chunks.back().count += r.count;
+            else
+                s.chunks.push_back(r);
+        };
+        const auto close = [&]() -> Status {
+            PACKER_TRY_ASSIGN(const std::vector<ChunkRange> made, b.end_stream());
+            for (const auto& r : made)
+                add(r);
+            return {};
+        };
+        std::optional<analysis::Classification> c;
+        bool open = false;
+        for (const auto& r : d.chunks)
+            for (std::uint64_t k = r.first; k < r.first + r.count; ++k) {
+                const std::uint64_t kept = chunk_map[static_cast<std::size_t>(k)];
+                if (kept != kNone) {
+                    if (std::exchange(open, false))
+                        PACKER_TRY_STATUS(close());
+                    add({kept, 1});
+                    continue;
+                }
+                if (!c) {
+                    PACKER_TRY_ASSIGN(c, classify(d, by));
+                }
+                if (!std::exchange(open, true))
+                    b.begin_stream(route_for(profile, *c, name), *c);
+                PACKER_TRY_STATUS(read_chunk(k, [&](ByteSpan data) { return b.append(data); }));
+            }
+        if (open)
+            PACKER_TRY_STATUS(close());
+        index.streams.push_back(std::move(s));
+        number = index.streams.size() - 1;
+    }
+    return stream_map[static_cast<std::size_t>(old_stream)];
 }
 
 bool same_path(const std::filesystem::path& a, const std::filesystem::path& b) {

@@ -262,6 +262,57 @@ TEST(OldVersions, AFileThatIsTakenApartRefersToItsOldParts) {
     expect_holds(archive, in);
 }
 
+TEST(OldVersions, AnUnchangedFileKeepsItsPartsWhenTheBlockOfOneGoes) {
+    TempDir t;
+    const stdfs::path in = t / "in", archive = t / "a.pkra";
+    std::mt19937 g(5);
+    std::string log;
+    while (log.size() < 4000000)
+        log += "2026-12-31 12:00:00 request " + std::to_string(g() % 1000) + " took " +
+               std::to_string(g() % 50) + " ms\n";
+    const Bytes gz = testdata::gzip_member(Bytes(log.begin(), log.end()));
+    put(in / "log.gz", std::string(gz.begin(), gz.end()));
+    const auto noise = [&](unsigned values) {
+        std::string s(40000, '\0');
+        for (auto& c : s)
+            c = static_cast<char>(g() % values);
+        return s;
+    };
+    put(in / "random.bin", noise(256));
+    put(in / "codes.bin", noise(16));
+    make(in, archive);
+    const archive::Index old = index_of(archive);
+    const auto first_block = [&](std::uint64_t stream) {
+        const auto& s = old.streams[static_cast<std::size_t>(stream)];
+        return s.chunks.empty() ? UINT64_MAX
+                                : old.chunks[static_cast<std::size_t>(s.chunks.front().first)].block;
+    };
+    std::map<std::string, std::uint64_t> stream_of;
+    for (const auto& e : old.entries)
+        if (e.type == archive::EntryType::file)
+            stream_of[e.name] = e.stream;
+    const auto& parts = old.streams[static_cast<std::size_t>(stream_of["log.gz"])].inputs;
+    ASSERT_EQ(parts.size(), 2u) << "not taken apart";
+    const std::uint64_t rest = first_block(parts[0]);
+    ASSERT_TRUE(rest == first_block(stream_of["random.bin"]) || rest == first_block(stream_of["codes.bin"]))
+        << "what is left of the gzip file has a block of its own";
+    ASSERT_NE(rest, first_block(parts[1]));
+
+    const auto before = stdfs::file_size(archive);
+    put(in / "random.bin", noise(256));
+    put(in / "codes.bin", noise(16));
+    const UpdateReport r = update(in, archive);
+    EXPECT_GE(r.blocks_reencoded, 1u);
+    EXPECT_GE(r.blocks_copied, 1u); // that of the log
+    EXPECT_EQ(r.dead_bytes_kept, 0u);
+    EXPECT_TRUE(r.transforms.empty()) << "taken apart again";
+    EXPECT_LT(stdfs::file_size(archive), before + 2000);
+    const archive::Index x = index_of(archive);
+    EXPECT_EQ(derived(x), derived(old));
+    expect_all_read(x);
+    expect_holds(archive, in);
+}
+
 TEST(OldVersions, AFileThatIsNotTakenApartAnyMoreLeavesNothingBehind) {
     TempDir t;
     const stdfs::path in = t / "in", archive = t / "a.pkra", fresh = t / "fresh.pkra";

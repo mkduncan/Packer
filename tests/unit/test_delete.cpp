@@ -354,7 +354,10 @@ TEST(Delete, ColumnsAndPartsOfRebuiltFilesGo) {
     EXPECT_EQ(places(archive, kMarker).all(), 0u);
     EXPECT_EQ(places(archive, "gone.").all(), 0u);
     expect_rest(archive, in, {"gone.csv", "gone.gz"});
-    // The kept files are still taken apart.
+    // The kept files are still taken apart, and were not taken apart again for it.
+    EXPECT_TRUE(r->transforms.empty());
+    EXPECT_TRUE(std::any_of(r->decisions.begin(), r->decisions.end(),
+                            [](const auto& d) { return d.lane == "columns"; }));
     const auto x = archive::ArchiveReader::open(archive);
     ASSERT_TRUE(x);
     EXPECT_GE(std::count_if(x->index().streams.begin(), x->index().streams.end(),
