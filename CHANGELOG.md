@@ -37,6 +37,9 @@ An archive you can work with: updates are quick, files can be deleted so that th
 ### Performance
 - The other data sets keep their size and their speed ([every data set](docs/reports/release-0.9.0-against-0.8.0.md)).
 
+### Known limits
+- **At Balanced, some kinds of files take minutes to pack.** Measured with `0.8.0`, whose code for this has not changed, on a GitHub runner with four threads and up to two runs: 475 Office files (62.9 MB) took 309 and 506 seconds, for which 7-Zip at `-mx=9` needs 4; three `.tar.xz` files (34.1 MB) 117 and 123, and they did not get smaller; 466 files of game data, mostly PNG images (62.9 MB), 103; and an ISO image of Linux (64 MB) 46 and 51. Packer unpacks what is packed inside these files and looks for the settings that make the same bytes again, for small DEFLATE streams also with the slow encoder Zopfli. `--set transforms.xz-rebuild=false` leaves this out for xz data: the `.tar.xz` files then took 0.3 seconds and the ISO image 3.4, at the same size; at Maximum it would cost the 5% that such files get smaller there ([L-041](docs/known-limitations.md#l-041)).
+
 ## [0.8.0] - 2026-12-30
 
 CSV and JSON-lines files get smaller, GIF images are packed three and a half times as fast at Maximum, and e-mails with attachments are extracted twice as fast.
