@@ -1,0 +1,10 @@
+{
+ "tools_run": "52911968552",
+ "jobs": [
+  {
+   "name": "fast",
+   "corpora": "public-text logs docs-office sources mixed tables binaries enwik8 silesia",
+   "run": "mkdir -p /tmp/art; gh run download 52911968552 -n out-large -D /tmp/art/out-large; bash research/merge.sh; rm -rf /tmp/art; sudo apt-get install -y -qq ninja-build cmake gcc-14 >/dev/null; python3 research/patch_fast.py && cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DPACKER_BUILD_TESTS=OFF -DPACKER_WARNINGS_AS_ERRORS=OFF > /tmp/out/cfg.txt 2>&1; cmake --build --preset linux-static-core --target packer_cli > /tmp/out/build.txt 2>&1 || { grep -E 'error|Error|undefined' /tmp/out/build.txt | head -20; exit 1; }; cp build/linux-static-core/src/packer stage/packer-fast; ls -l stage/packer-fast; python3 research/cells.py 'public-text|packer-0.8.0|Maximum||max|r3' 'public-text|packer-fast|Maximum||fast|r3' 'logs|packer-0.8.0|Maximum||max|r3' 'logs|packer-fast|Maximum||fast|r3' 'docs-office|packer-0.8.0|Maximum||max|r3' 'docs-office|packer-fast|Maximum||fast|r3' 'sources|packer-0.8.0|Maximum||max|r3' 'sources|packer-fast|Maximum||fast|r3' 'mixed|packer-0.8.0|Maximum||max|r3' 'mixed|packer-fast|Maximum||fast|r3' 'tables|packer-0.8.0|Maximum||max|r3' 'tables|packer-fast|Maximum||fast|r3' 'binaries|packer-0.8.0|Maximum||max|r3' 'binaries|packer-fast|Maximum||fast|r3' 'binaries|packer-fast|Maximum|solid.block_mib=256,resources.max_memory_mib=8192,codecs.lzma2.dict_log=28|fast-256M|r3' 'enwik8|packer-0.8.0|Maximum||max|r3' 'enwik8|packer-fast|Maximum||fast|r3' 'enwik8|packer-fast|Maximum|solid.block_mib=256,resources.max_memory_mib=8192,codecs.lzma2.dict_log=28|fast-256M|r3' 'silesia|packer-0.8.0|Maximum||max' 'silesia|packer-fast|Maximum||fast'"
+  }
+ ]
+}
