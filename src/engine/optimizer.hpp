@@ -16,6 +16,7 @@
 #include "analysis/identify.hpp"
 #include "archive/pipeline.hpp"
 #include "config/profile.hpp"
+#include "core/work_meter.hpp"
 #include "registry/registry.hpp"
 
 #include <chrono>
@@ -27,10 +28,6 @@
 #include <stop_token>
 #include <string>
 #include <vector>
-
-namespace packer {
-class WorkMeter;
-}
 
 namespace packer::engine {
 
@@ -113,10 +110,12 @@ struct BlockHint {
     };
     std::vector<Origin> origins;
     // For the display alone: where this block says how long it will take, as which task. It speaks for its
-    // slices, which only say what they measured.
+    // slices when several are packed at once. One that is packed alone speaks itself, and `after_slice` is
+    // what the block has to do then.
     WorkMeter* meter = nullptr;
     std::size_t task = 0;
     bool is_slice = false;
+    std::optional<WorkTime> after_slice;
 
     // Streams with equal keys share a solid lane.
     std::string key() const { return max_block ? lane + " (bulk)" : lane; }
