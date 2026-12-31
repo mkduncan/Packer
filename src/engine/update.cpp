@@ -1449,10 +1449,9 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
             return;
         for (const auto& piece : v->pieces)
             max_content -= piece.content.size();
-        // The parts of a file that is taken apart are compared when it is; much of them stays when it has the
-        // size it had.
-        const std::uint64_t was = pe.old_origin ? pe.old_origin->size : pe.old_size;
-        if (changed && (!v->referred || (!plain && std::max(size, was) - std::min(size, was) > was / 8)))
+        // What a file that is taken apart still holds of its parts is known only when it is, and a change can
+        // leave one that is not taken apart any more. So they are no reason to keep a block.
+        if (changed && (!v->referred || !plain))
             for (auto& piece : v->pieces)
                 piece.kept = false;
         max_pieces -= v->pieces.size();

@@ -114,6 +114,11 @@ std::vector<unsigned> depths(const archive::Index& x) {
     return depth;
 }
 
+std::ptrdiff_t derived(const archive::Index& x) {
+    return std::count_if(x.streams.begin(), x.streams.end(),
+                         [](const auto& s) { return s.kind == archive::StreamKind::derived; });
+}
+
 // Every stream and chunk of the index is read by something in it.
 void expect_all_read(const archive::Index& x) {
     std::vector<bool> streams(x.streams.size()), chunks(x.chunks.size());
@@ -234,30 +239,46 @@ TEST(OldVersions, AFileThatIsTakenApartRefersToItsOldParts) {
     const auto bytes = [](const std::string& s) { return Bytes(s.begin(), s.end()); };
     std::vector<testdata::ZipEntry> members;
     for (unsigned i = 0; i < 4; ++i)
-        members.push_back({"m" + std::to_string(i) + ".txt", bytes(text(300000, 20 + i))});
+        members.push_back({"m" + std::to_string(i) + ".txt", bytes(text(30000, 20 + i))});
     const auto put_zip = [&] {
         const Bytes z = testdata::zip_file(members);
         put(in / "a.zip", std::string(z.begin(), z.end()));
     };
     put_zip();
-    put(in / "other.txt", text(400000, 9));
+    put(in / "other.txt", text(6000000, 9));
     make(in, archive);
-    const auto derived = [](const archive::Index& x) {
-        return std::count_if(x.streams.begin(), x.streams.end(),
-                             [](const auto& s) { return s.kind == archive::StreamKind::derived; });
-    };
     ASSERT_GT(derived(index_of(archive)), 0) << "not taken apart";
     const auto before = stdfs::file_size(archive);
 
-    members[2].data = bytes(text(300000, 22) + "a line more\n");
+    members[2].data = bytes(text(30000, 22) + "a line more\n");
     put_zip();
     const UpdateReport r = update(in, archive);
     EXPECT_EQ(r.blocks_reencoded, 0u);
-    EXPECT_GT(r.dedup.duplicate_chunk_bytes, 800000u);
-    EXPECT_LT(stdfs::file_size(archive), before + before / 20);
+    EXPECT_GT(r.dedup.duplicate_chunk_bytes, 80000u);
+    EXPECT_LT(stdfs::file_size(archive), before + 12000);
     const archive::Index x = index_of(archive);
     EXPECT_GT(derived(x), 0);
     expect_all_read(x);
+    expect_holds(archive, in);
+}
+
+TEST(OldVersions, AFileThatIsNotTakenApartAnyMoreLeavesNothingBehind) {
+    TempDir t;
+    const stdfs::path in = t / "in", archive = t / "a.pkra", fresh = t / "fresh.pkra";
+    const std::string content = text(2000000, 3);
+    const Bytes gz = testdata::gzip_member(Bytes(content.begin(), content.end()));
+    std::string packed(gz.begin(), gz.end());
+    put(in / "a.gz", packed);
+    put(in / "other.txt", text(4000000, 9));
+    make(in, archive);
+    ASSERT_GT(derived(index_of(archive)), 0) << "not taken apart";
+    for (std::size_t i = 0; i < 64; ++i)
+        packed[packed.size() / 2 + i] = static_cast<char>(i * 37);
+    put(in / "a.gz", packed);
+    make(in, fresh);
+    ASSERT_EQ(derived(index_of(fresh)), 0) << "still taken apart";
+    update(in, archive);
+    EXPECT_LT(stdfs::file_size(archive), stdfs::file_size(fresh) + stdfs::file_size(fresh) / 200);
     expect_holds(archive, in);
 }
 
