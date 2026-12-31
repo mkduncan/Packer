@@ -82,6 +82,13 @@ public:
 
     Status finish();
 
+    // Of an update: the blocks that are not kept, by the digests of their chunks. A new block then names the
+    // old blocks of its bytes (BlockHint::origins).
+    using OldChunks = std::unordered_map<Digest256, std::shared_ptr<const OldBlock>, DigestHash>;
+    void set_old_chunks(OldChunks chunks) { old_chunks_ = std::move(chunks); }
+    // The block that held the last version of the file that is appended next; none for a new file.
+    void set_last_version(std::shared_ptr<const OldBlock> block) { last_version_ = std::move(block); }
+
     std::uint64_t blocks = 0, stored_blocks = 0;
     double blocked_seconds = 0;
     std::uint64_t duplicate_chunks = 0, duplicate_chunk_bytes = 0;
@@ -193,6 +200,8 @@ private:
     std::uint64_t next_block_ = 0;
     std::uint64_t expected_real_block_ = 0;
     std::vector<std::vector<std::pair<std::uint64_t, std::uint64_t>>> logical_to_real_;
+    OldChunks old_chunks_;
+    std::shared_ptr<const OldBlock> last_version_;
 };
 
 struct ReadOutcome {

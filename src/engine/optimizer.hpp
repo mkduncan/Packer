@@ -69,6 +69,15 @@ struct BlockDecision {
     std::vector<CandidateResult> candidates;
 };
 
+// A block of the archive that an update replaces: what packed it, and how small it got. Anybody can have made
+// that archive, so this only picks one of the configurations that the profile's own search would try.
+struct OldBlock {
+    std::vector<archive::Stage> stages;
+    std::uint64_t raw_size = 0;
+    std::uint64_t stored_size = 0; // payload bytes
+    bool reads_dependency = false; // a dictionary or a delta base
+};
+
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC STL _Throw_bad_array_new_length
 struct BlockHint {
     std::string lane = "all";
@@ -91,6 +100,14 @@ struct BlockHint {
         bool delta = false;
     };
     std::optional<Dictionary> dictionary;
+    // The parts of this block that an old block held, in order (updates only). The method of the block that
+    // held most of them is tried first, and the search is left out when it packs them as well as before.
+    struct Origin {
+        std::uint64_t offset = 0;
+        std::uint64_t length = 0;
+        std::shared_ptr<const OldBlock> block;
+    };
+    std::vector<Origin> origins;
 
     // Streams with equal keys share a solid lane.
     std::string key() const { return max_block ? lane + " (bulk)" : lane; }
@@ -128,6 +145,12 @@ inline constexpr std::uint64_t kSlowDecodeBlockCap = 12ull << 20;
 // replacing a slow-decode solid block with independently optimized slices of
 // up to `kSlowDecodeBlockCap` bytes.
 inline constexpr std::uint64_t kSlowDecodeSplitMaxOverheadBps = 35;
+
+// How much larger than at its old blocks' ratio (in basis points; 100 = 1%) a block may get before an update
+// looks for a better method than theirs. Blocks below kMinRecorded are searched in any case: their sample is
+// the whole block.
+inline constexpr std::uint64_t kRecordedMaxWorseBps = 100;
+inline constexpr std::uint64_t kMinRecorded = 1ull << 20;
 
 // Skip post-winner slow-decode splitting when one identified format makes up
 // at least this share (basis points; 9500 = 95%) of the block's bytes, since
@@ -205,6 +228,8 @@ struct OptimizerConfig {
     std::uint32_t dictionary_effort = 2;
     bool redundant_index = true;
     bool deterministic = false;
+    std::uint64_t min_recorded =
+        kMinRecorded; // smaller blocks do not try the method of their old block first
     std::optional<std::chrono::steady_clock::time_point> soft_deadline;
     const Progress* progress = nullptr; // optional: excludes paused time from soft_deadline
     // Optional clock injection for deterministic tests (falls back to progress->now(), then

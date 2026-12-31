@@ -651,6 +651,9 @@ void Builder::close_chunk(Lane& L) {
     ChunkDesc& c = all_chunks_[static_cast<std::size_t>(*L.open)];
     c.digest = Blake3::hash(
         ByteSpan(L.buf).subspan(static_cast<std::size_t>(c.offset), static_cast<std::size_t>(c.length)));
+    const auto old = old_chunks_.find(c.digest);
+    if (const auto& block = old != old_chunks_.end() ? old->second : last_version_)
+        L.hint.origins.push_back({c.offset, c.length, block});
     L.open.reset();
 }
 
@@ -821,6 +824,7 @@ Status Builder::seal(Lane& L) {
     hint.allow_split = (cfg_.slow_decode_block_cap != 0 && !hint.dictionary);
     L.hint.formats.clear();
     L.hint.filters.clear();
+    L.hint.origins.clear();
     open_bytes_ -= raw->size();
     pr_.memory_in_use -= raw->size();
     PACKER_TRY_STATUS(throttle_for(block_need(hint, raw->size())));
