@@ -4867,6 +4867,9 @@ decision gets a new entry that supersedes the old one.
 - **Cost accepted:** Deleted or replaced file bytes can remain inside kept
   blocks while at most 25% of a block is dead (L-040; use `create` for certain
   removal), and changed large files are stored whole again.
+- **Since 0.9.0:** `packer delete` and `update --purge-deleted` leave no such byte
+  ([D-0106](#d-0106)), and a changed file refers to what it still holds of its old
+  version ([D-0105](#d-0105)).
 - **Verification:** `fast.Update.*` (including 10 randomized update chains and
   block-dependency propagation), CLI contract tests, fuzz target `update`, CI
   job `linux-update` (`scripts/check-update.py`: 20 chains, 50+ random
@@ -4932,6 +4935,7 @@ decision gets a new entry that supersedes the old one.
   used. The code is at `refs/pull/79/head`, commit `d810c9f`: preset 1, in
   Maximum and Extreme only, because creation misses the limit of half the speed
   that Balanced has. The number `0x0094` stays reserved for it.
+- **Since 0.9.0:** it is in Packer, in that form ([D-0110](#d-0110)).
 
 <a id="d-0100"></a>
 ## D-0100 GIF images as pixels (0.7.0)
@@ -5092,8 +5096,8 @@ decision gets a new entry that supersedes the old one.
   Maximum than without this method (runs
   [`52697721060`](https://github.com/mkduncan/Packer/actions/runs/52697721060) and
   [`52709859360`](https://github.com/mkduncan/Packer/actions/runs/52709859360)), which
-  takes back what D-0102 gained there. Which of its files that is has not been
-  examined.
+  takes back what D-0102 gained there. Which of its files that is was examined for
+  0.9.0 ([D-0108](#d-0108)).
 - **Rejected:** storing the difference to the line before in columns of whole
   numbers. That made eight tables 1.5% smaller at Balanced and 3.4% larger at
   Maximum (run [`52694983727`](https://github.com/mkduncan/Packer/actions/runs/52694983727)).
@@ -5128,4 +5132,167 @@ decision gets a new entry that supersedes the old one.
   series up to 7.0% with four parts, in two of them up to 8.7% with six. In one
   more series no block was made anew, and the archive ended 5.8% larger.
 - **What may help:** most of that time goes into trying methods for a block whose
-  old one names the method that won.
+  old one names the method that won. That alone was not enough ([D-0105](#d-0105)).
+
+<a id="d-0105"></a>
+## D-0105 Updates use the old version of a changed file, and the method that won before (0.9.0)
+
+- **Problem:** some updates of a small archive took as long as `create`, or longer
+  ([D-0104](#d-0104)). Ten changed files leave dead bytes in the largest block, and
+  once these pass 3% of the archive, the block is made anew with a full search.
+- **Tried first:** taking over the method of the old block, and other limits for
+  dead bytes. With a limit of 1.5% the slowest of ten updates still took 0.92 of the time
+  of `create` at Maximum, and as long as `create` at Balanced (run [`52907356632`](https://github.com/mkduncan/Packer/actions/runs/52907356632)):
+  one large block that is packed once takes most of that time by itself.
+- **Decision:**
+  1. A block that is packed anew gets the method that won for the old block that
+     held most of it. The profile's search runs only when the result is more than
+     1% larger than at the old block's ratio, or when the block holds mostly new
+     bytes, is smaller than 1 MiB, or has a dictionary.
+  2. A changed file of 64 KiB or more refers to the pieces of its old version that
+     it still holds, and what is new is packed with the lost pieces as a dictionary.
+     A smaller file is packed with its whole old version as the dictionary. What a
+     new block reads counts as used, so the old block stays.
+  3. Bytes that only other blocks read count as dead once they pass a tenth of
+     what is kept. A file that has cost 256 KiB in this way, or whose version is
+     read through two others, is packed whole again.
+  4. An unchanged file keeps the parts that it was made of when one of its blocks
+     goes. What the other blocks hold of it stays there, and the rest is read from
+     the old archive. Nothing is taken apart again. The first version did that, and
+     kept the blocks as well, so an archive could hold a large part twice: ten
+     updates of `mixed` grew by up to 17% (run
+     [`52930271850`](https://github.com/mkduncan/Packer/actions/runs/52930271850)).
+  5. A block that is stored as it is, like that of a video, is made anew by copying.
+     It goes when a twentieth of it is dead, or a 400th of the archive.
+  6. A block whose lost pieces take more than a 400th of the archive is made anew at
+     once, as long as such blocks hold no more than an eighth of the content.
+- **Trust:** anybody can have made the archive. What it says about methods only
+  chooses among the methods, levels, and filters that the profile would try, and
+  every limit of the search and of extraction applies to the choice. The fuzz
+  target for archives updates and deletes with such archives.
+- **Measured** against 0.8.0 (run [`52954763019`](https://github.com/mkduncan/Packer/actions/runs/52954763019)):
+
+| Ten updates of | Slowest against `create`, 0.8.0 | 0.9.0 | Largest against a new archive, 0.8.0 | 0.9.0 |
+|---|---|---|---|---|
+| ten files of `sources`, Balanced, ten series | 0.15 to 1.03 | 0.15 to 0.30 | +5.77% | +0.16% |
+| ten files of `sources`, Maximum | 1.01 | 0.11 | +1.81% | +0.19% |
+| one file of `mixed`, Balanced, four series | 0.21 to 1.08 | 0.22 to 0.49 | +2.02% | +0.14% |
+| two files of `silesia`, Balanced, two series | 1.02 to 1.10 | 0.64 to 0.66 | 0.00% | +0.02% |
+
+`silesia` has twelve files. Two of them are most of a block or more, and that is packed anew.
+
+- **Cost accepted:** an archive is at most 0.14% larger than 0.8.0 makes it, and the smallest updates of `sources` take 0.41 s instead of 0.37 s, because the old versions are read.
+- **Compatibility:** no new method. 0.8.0 reads and updates these archives.
+
+<a id="d-0106"></a>
+## D-0106 `packer delete` and `update --purge-deleted` leave no byte of what is gone (0.9.0)
+
+- **Problem:** `update` copies a block with up to a quarter of dead bytes, so
+  deleted content could stay in the archive, and nothing removed an entry whose
+  input folder is gone.
+- **Decision:** a block stays only when a kept entry uses each of its bytes. Any
+  other block is packed anew from the parts that are still used, and so is a block
+  that reads one of those as a dictionary or as a delta base. The parts of a file
+  that was taken apart are treated in the same way. A part that a kept file shares
+  stays: it is content of that file. Nothing refers to old versions in this mode.
+- **Safety:** as with `update`, the new archive is written beside the old one,
+  verified in full, and renamed onto it.
+- **What stays outside the archive:** the bytes of the old file on the disk. The
+  documentation says so, because no program can erase them reliably on solid-state
+  disks, in snapshots, or in backups.
+- **Evidence:** the tests give entries markers and look for them in every decoded
+  block, dictionary, and name: `Delete.*` in `tests/unit/test_delete.cpp`, for solid
+  blocks, shared pieces, deltas, tables stored by columns, and rebuilt streams. The
+  kills at every step and the full disk are in `linux-update`
+  (`scripts/check-update.py`).
+- **Rejected:** overwriting the old archive before it is removed. It would give up
+  the only good copy, and would promise what a solid-state disk does not do.
+
+<a id="d-0107"></a>
+## D-0107 One set of patterns for `list`, `extract`, and `delete` (0.9.0)
+
+- **Decision:** a pattern without a slash means the name of an entry in any folder,
+  as for `create --exclude`. One with a slash goes from the top, folder by folder,
+  and `**` stands for any number of folders. A name without `*` and `?` is compared
+  exactly, as before. A pattern that matches nothing is an error: a typing mistake
+  must not look like an empty result.
+- **`list` shows shares:** in a solid block no file has a size of its own. A block's
+  bytes are divided in proportion to the content that each file has in it, and
+  rounded so that the shares of all files add up to the bytes of the blocks.
+- **Measured** with 100,000 entries: one file by a pattern takes 0.198 s, and by its name 0.206 s (run [`52952215025`](https://github.com/mkduncan/Packer/actions/runs/52952215025)).
+- **Compatibility:** an entry whose name holds `*` or `?` needs `--literal`.
+
+<a id="d-0108"></a>
+## D-0108 The cells of tables get blocks of their own (0.9.0)
+
+- **Question of [D-0103](#d-0103):** which files of `silesia` grew through
+  `column-split`. The answer is `samba`, and not its tables: alone, it is 54,277
+  bytes smaller with the method. In the whole of `silesia` the cells of two of its
+  parts joined the block of the texts, moved about 811 KB from one block to
+  another, and made the archive 75,068 bytes larger (run
+  [`52908494648`](https://github.com/mkduncan/Packer/actions/runs/52908494648)).
+  One of the two parts is a C header with 71,785 numbers, which had been taken for
+  JSON lines.
+- **Decision:** the cells go into blocks of their own, as the pixels of pictures do
+  ([D-0102](#d-0102)), with the same methods as texts. A number that is followed by
+  a letter, as in `0x41`, is not JSON.
+- **Measured:** five rounds against 0.8.0 with four threads (run [`52959743755`](https://github.com/mkduncan/Packer/actions/runs/52959743755) and [`52959755764`](https://github.com/mkduncan/Packer/actions/runs/52959755764)): `silesia` at Maximum takes 43,131,419 bytes instead of 43,157,947 (0.7.0: 43,156,466), and `tables` 8,819,685 instead of 9,043,729, in 47 instead of 78 seconds. Creating `tables` needs 678 MiB instead of 419. At Balanced `tables` is 0.24% larger.
+- **Compatibility:** no new method.
+
+<a id="d-0109"></a>
+## D-0109 How long a job will still take (0.9.0)
+
+- **Problem:** `create` showed the per cent of the bytes read. At Maximum all bytes
+  are read after a few seconds, so the display stood at 100% for a minute or more,
+  first while the blocks were packed and then while the archive was checked.
+- **Decision:** each block tells a meter how long its next step and the rest of it
+  should take. The expected times are the modeled ones that choose the methods
+  ([D-0022](#d-0022)), corrected by what this computer needed for the samples, for
+  whole blocks, and for the checks so far. It counts processor time. The rest of the
+  job is the longest block, or the work of all blocks at the rate that the job has
+  had, whichever is longer, and then the check of the archive. While a step runs,
+  the clock counts it down.
+- **Tried first:** the work divided among all threads. At half of the time that was
+  up to 182% off for `sources` and 76% for `silesia` (run
+  [`52939908584`](https://github.com/mkduncan/Packer/actions/runs/52939908584)): blocks
+  that wait for memory leave threads idle, and one slow codec corrected all others.
+  With processor time, `sources` was still 128% off (run
+  [`52948575449`](https://github.com/mkduncan/Packer/actions/runs/52948575449)): PPMd
+  had the best sample of the largest block, and its blocks are cut and packed again,
+  but Brotli won the whole block. A codec with a large window now counts 5% less than
+  its sample says. `silesia` was up to 45% off (run
+  [`52957805079`](https://github.com/mkduncan/Packer/actions/runs/52957805079)), because
+  two of the six slices of a block take five times as long as the others. A slice that
+  is packed alone now speaks for itself.
+- **What it must not do:** the measured times are for the display only. No decision
+  of the optimizer reads them, so archives stay the same bytes on every computer.
+- **Measured** at half of the time of `create` at Maximum with four threads, on two
+  computers with three rounds each (run
+  [`52965337622`](https://github.com/mkduncan/Packer/actions/runs/52965337622)): 5% to 18%
+  off for `sources`, and 1% to 24% for `silesia`. At other times it can be further off:
+  after 80% of `silesia` the display said two minutes where 37 seconds were left. Jobs
+  of a few seconds, as at Balanced, end before the meter has learned anything.
+- **Output into a file** (`--progress`) has not changed.
+
+<a id="d-0110"></a>
+## D-0110 WAVE audio through TAK-X at Maximum and Extreme (0.9.0)
+
+- **What changed since [D-0099](#d-0099):** TAK-X 2.18.0 makes its tables when a
+  stream first needs them. A program that links it no longer takes 2.5 MiB of
+  memory at every start, and the memory tests at 12 MiB pass in every build.
+- **Method:** as in D-0099: stream transform `wav-takx` (`0x0094` v1, extended
+  tier). It takes the files that `wav-flac` takes, and the samples are a TAK-X
+  stream of preset 1 instead of a FLAC stream. Only TAK-X's library is built, not
+  its compatibility code for TAK 2.3.3 (LGPL).
+- **Measured** on `wav-cc0` (11 files, 32,482,096 bytes) against 0.8.0, five rounds
+  in turns with four threads (run
+  [`52930985996`](https://github.com/mkduncan/Packer/actions/runs/52930985996)):
+  16,228,926 bytes instead of 16,738,068 (-3.0%). Creation is 0.52 times as fast,
+  extraction 0.50 times, and creation takes 142 MiB of memory at most instead of 88.
+- **Decision:** on in Maximum and Extreme. Creation takes about twice as long, so
+  Balanced keeps `wav-flac`.
+- **Not in a preservation profile:** no encoder is bound, but TAK-X has a single
+  implementation, while many programs decode FLAC.
+- **Compatibility:** 0.8.0 and older name the unknown method and refuse the files
+  that use it; the rest of the archive extracts. `--set transforms.wav-takx=false`
+  makes archives that they read whole.

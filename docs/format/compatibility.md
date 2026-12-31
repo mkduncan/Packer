@@ -21,6 +21,7 @@ identifiers and versions in [methods.md](methods.md).
 | 0.6.0 | 1.1, or 1.2 with a recovery record (still `min_reader` 1.1) | 1.0, 1.1, 1.2 | no archive format or method changes; adds incremental `packer update` (D-0097) and desktop GUI update with preview. CI has the released 0.4.0 verify and extract updated archives, and all 170 reference archives remain unchanged and bit-exact |
 | 0.7.0 | 1.1, or 1.2 with a recovery record (still `min_reader` 1.1) | 1.0, 1.1, 1.2 | no archive format changes; adds the stream transforms `gif-rebuild` (`0x0095`, D-0100) and `base64-split` (`0x0096`, D-0101), which every profile with transformations uses. 0.6.0 and older name them as unknown methods and refuse the files that use them. New reference set `format-1.1c`; the 170 archives before it are unchanged and bit-exact |
 | 0.8.0 | 1.1, or 1.2 with a recovery record (still `min_reader` 1.1) | 1.0, 1.1, 1.2 | no archive format changes; adds the stream transform `column-split` (`0x0097`, D-0103), which every profile with transformations uses. 0.7.0 and older name it as an unknown method and refuse the files that use it. New reference archive in `format-1.1c`; the 172 archives before it are unchanged and bit-exact |
+| 0.9.0 | 1.1, or 1.2 with a recovery record (still `min_reader` 1.1) | 1.0, 1.1, 1.2 | no archive format changes; adds the stream transform `wav-takx` (`0x0094`, D-0110), which only Maximum and Extreme use. 0.8.0 and older name it as an unknown method and refuse the files that use it. New reference archive in `format-1.1c`; the 173 archives before it are unchanged and bit-exact |
 
 An archive records the format version, the writing application
 (`Written by` in `packer inspect`), every method identifier and version its
@@ -35,7 +36,7 @@ Every method that format 1.0 defines is decoded by 0.1.0 and by every later
 1.x release. Method versions are permanent: a changed bitstream gets a new
 version or identifier, never a reinterpretation of an old one.
 
-| Method | Identifier, version | Kind | Decoder in 0.8.x |
+| Method | Identifier, version | Kind | Decoder in 0.9.x |
 |---|---|---|---|
 | store | 0x0000 v1 | codec | built in |
 | zstd | 0x0001 v1 | codec | Zstandard 1.6.0 |

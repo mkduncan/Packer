@@ -395,6 +395,10 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
 ### Desktop GUI & Automation-Ready CLI
 - **Desktop GUI (`packer-gui`)**: built on SDL3, Dear ImGui, and ImPlot (with automatic software-renderer fallback for VMs/RDP). Includes Dashboard, Create, Archive Explorer, Algorithms, Transformations, Resources, Strategy Planner, Format Policies, Profiles, Jobs Queue & History, Live Monitor charts, Benchmark suite, Messages log viewer, Self-test, Settings, and About/Notices.
 - **CLI (`packer`)**: scriptable subcommands with `--json` reports, `--no-names` redaction, `--explain` per-block decision records, `--background` process priority, stable exit codes (`0`–`6`), and `--existing resume` extraction recovery.
+- **Quick updates (`packer update`)**: every block that is still used is copied as it is, a changed file refers to what it still holds of its old version, and a block that has to be packed anew gets the method that won last time.
+- **Deleting (`packer delete`, `update --purge-deleted`)**: every block that holds a byte of a deleted file is packed anew without it, and the new archive replaces the old one in one step after it was verified. The bytes of the old archive file on the disk are out of reach ([docs/cli.md](docs/cli.md#delete)).
+- **Finding files**: `list`, `extract`, and `delete` take patterns (`"*.txt"`, `"docs/**"`) and `--exclude`; `list` shows the share of the archive that each file takes.
+- **Time left**: on a terminal, `create`, `update`, `extract`, `verify`, and `repair` show how long they will still take.
 
 ### Security, Integrity & Static Linkage
 - **Zero third-party DLLs & zero networking**: all 29 shipped third-party libraries (26 engine + 3 GUI; 30 pinned including test-only GoogleTest) are statically linked from SHA-256-pinned archives (`/MT` on Windows); both executables import only OS libraries and zero networking libraries.
@@ -422,9 +426,9 @@ The macOS program is **not notarized**: Apple has not checked it, and macOS refu
 
 <!-- macos-install -->
 ```bash
-tar -xzf packer-0.8.0-macos-arm64.tar.gz
-xattr -dr com.apple.quarantine packer-0.8.0-macos-arm64
-./packer-0.8.0-macos-arm64/packer version
+tar -xzf packer-0.9.0-macos-arm64.tar.gz
+xattr -dr com.apple.quarantine packer-0.9.0-macos-arm64
+./packer-0.9.0-macos-arm64/packer version
 ```
 
 If the browser has already unpacked the archive, leave out the first line. There is no desktop program for macOS.
@@ -499,23 +503,6 @@ created sample-project.pkra
   transforms: deflate-rebuild applied to 1 of 1 streams
   transforms: jpeg-brunsli applied to 3 of 3 streams
 
-$ packer list sample-project.pkra
-dir                   0 2026-12-06 00:39:40 sample-project/
-dir                   0 2026-12-06 00:39:40 sample-project/assets/
-file              12002 2026-12-06 00:39:40 sample-project/assets/bundle.tar.gz
-dir                   0 2026-12-06 00:39:40 sample-project/assets/photos/
-file               3169 2026-12-06 00:39:40 sample-project/assets/photos/baseline-444.jpg
-file               2187 2026-12-06 00:39:40 sample-project/assets/photos/exif-comment.jpg
-file               2361 2026-12-06 00:39:40 sample-project/assets/photos/progressive.jpg
-dir                   0 2026-12-06 00:39:40 sample-project/data/
-file             487782 2026-12-06 00:39:40 sample-project/data/metrics.json
-file            2667114 2026-12-06 00:39:40 sample-project/data/service-backup.log
-file            2667114 2026-12-06 00:39:40 sample-project/data/service.log
-dir                   0 2026-12-06 00:39:40 sample-project/docs/
-file               3290 2026-12-06 00:39:40 sample-project/docs/CONTRIBUTING.md
-file               1065 2026-12-06 00:39:40 sample-project/docs/LICENSE
-file               3298 2026-12-06 00:39:40 sample-project/docs/README.md
-
 $ packer inspect sample-project.pkra --tree
 Archive:         sample-project.pkra
 Format:          1.1  (uuid 1bdc253ffae66f954526f429ac0a5645)
@@ -563,6 +550,21 @@ extracted to restored
   10 files, 5 directories, 0 links, 0 hard links, 0 alternate streams
   5849382 bytes written, 0.10 s
   items: 15 restored, 0 restored with differences, 0 skipped, 0 failed
+```
+
+`packer list` of 0.9.0 shows what each file takes of the archive. The five files are in one block, so each has its share of that block:
+
+```text
+$ packer list docs-sample.pkra
+type               size   packed share method       modified            name
+dir                   0              0 -            2026-12-31 09:11:52 docs-sample/
+file               1065            343 zstd         2026-12-31 09:11:52 docs-sample/LICENSE
+file              51780          16669 zstd         2026-12-31 09:11:52 docs-sample/README.md
+dir                   0              0 -            2026-12-31 09:11:52 docs-sample/format/
+file              15527           4998 zstd         2026-12-31 09:11:52 docs-sample/format/compatibility.md
+file              42276          13610 zstd         2026-12-31 09:11:52 docs-sample/format/format-v1.md
+file              95692          30805 zstd         2026-12-31 09:11:52 docs-sample/format/methods.md
+total: 5 files, 2 folders, 0 links, 206340 bytes, packed 66425 bytes (32.2%)
 ```
 
 ### Desktop Application (`packer-gui`)
@@ -616,7 +618,7 @@ pwsh scripts/build.ps1 -Preset win-msvc-release -Tier full -Verify
 pwsh scripts/build.ps1 -Preset win-release-cxx26 -Tier full -Verify
 ```
 
-The portable package is written to `dist/packer-0.8.0-windows-x64.zip` (with `.sha256` checksum, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `sbom.spdx.json`, `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`). Published release binaries are currently unsigned (see [SECURITY.md](SECURITY.md) for SHA-256 verification instructions).
+The portable package is written to `dist/packer-0.9.0-windows-x64.zip` (with `.sha256` checksum, `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `sbom.spdx.json`, `USER-MANUAL.md`, `README.md`, `CHANGELOG.md`, and `portable.txt`). Published release binaries are currently unsigned (see [SECURITY.md](SECURITY.md) for SHA-256 verification instructions).
 
 ### Linux Build (Tier 2)
 
