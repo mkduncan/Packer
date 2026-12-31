@@ -5,6 +5,7 @@
 //   dfx x <file> <out data> <out fix> [skip <n>]   writes inflated data and corrections
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -22,14 +23,19 @@ static const u8 kLenExtra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
 static const u16 kDistBase[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
 static const u8 kDistExtra[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
 static const u8 kOrder[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
-static int len_code(int l) { int c = 28; while (kLenBase[c] > l) --c; return c; }
-static int dist_code(int d) { int c = 29; while (kDistBase[c] > d) --c; return c; }
+struct CodeTables { u8 len[259], near[257], far[257];
+    CodeTables() { for (int l = 3; l < 259; ++l) { int c = 28; while (kLenBase[c] > l) --c; len[l] = static_cast<u8>(c); } len[0] = len[1] = len[2] = 0; auto d = [](int v) { int c = 29; while (kDistBase[c] > v) --c; return static_cast<u8>(c); }; for (int i = 1; i < 257; ++i) near[i] = d(i); near[0] = 0; for (int i = 0; i < 256; ++i) far[i] = d((i << 7) + 1); far[256] = 29; } };
+static const CodeTables kCodes;
+static int len_code(int l) { return kCodes.len[l]; }
+static int dist_code(int d) { return d <= 256 ? kCodes.near[d] : kCodes.far[(d - 1) >> 7]; }
 
 struct BitIn { const u8* p; std::size_t n, at = 0; u64 v = 0; int k = 0; bool bad = false;
     u32 get(int c) { while (k < c) { if (at < n) v |= u64{p[at++]} << k; else { bad = true; } k += 8; } const u32 r = static_cast<u32>(v & ((u64{1} << c) - 1)); v >>= c; k -= c; return r; }
     std::size_t bits() const { return at * 8 - static_cast<std::size_t>(k); } };
 struct BitOut { Bytes b; u64 v = 0; int k = 0;
-    void put(u32 x, int c) { v |= u64{x} << k; k += c; while (k >= 8) { b.push_back(static_cast<u8>(v)); v >>= 8; k -= 8; } } };
+    void put(u32 x, int c) { v |= u64{x} << k; k += c; if (k >= 32) { const std::size_t n = b.size(); b.resize(n + 4); const u32 w = static_cast<u32>(v); std::memcpy(b.data() + n, &w, 4); v >>= 32; k -= 32; } }
+    int part() const { return k & 7; }
+    void flush() { while (k > 0) { b.push_back(static_cast<u8>(v)); v >>= 8; k -= 8; } } };
 struct Huff { u16 count[16], sym[320];
     bool init(const u8* l, int n) { std::memset(count, 0, sizeof count); for (int i = 0; i < n; ++i) ++count[l[i]]; count[0] = 0; int left = 1; for (int i = 1; i < 16; ++i) { left = left * 2 - count[i]; if (left < 0) return false; } u16 o[16]; o[1] = 0; for (int i = 1; i < 15; ++i) o[i + 1] = static_cast<u16>(o[i] + count[i]); for (int i = 0; i < n; ++i) if (l[i]) sym[o[l[i]]++] = static_cast<u16>(i); return true; }
     int get(BitIn& in) const { int code = 0, first = 0, idx = 0; for (int i = 1; i < 16; ++i) { code |= static_cast<int>(in.get(1)); const int c = count[i]; if (code - c < first) return sym[idx + (code - first)]; idx += c; first = (first + c) << 1; code <<= 1; if (in.bad) return -1; } return -1; } };
@@ -118,8 +124,8 @@ static const Params kParams[] = {
 constexpr int kNumParams = static_cast<int>(sizeof kParams / sizeof kParams[0]);
 class Search {
 public:
-    Search(const u8* d, u32 n, const Params& p) : d_(d), n_(n), p_(p), head_(p.hash == 24 ? 1u << 18 : 1u << p.hash, -1), prev_(n) {}
-    void insert_to(u32 q) { for (; ins_ < q; ++ins_) if (ins_ + 3 <= n_) { i32& h = head_[hash(ins_)]; prev_[ins_] = h; h = static_cast<i32>(ins_); } }
+    Search(const u8* d, u32 n, const Params& p) : d_(d), n_(n), p_(p), head_(p.hash == 24 ? 1u << 16 : 1u << p.hash, -1), prev_(std::min<u32>(n, 32768)) {}
+    void insert_to(u32 q) { for (; ins_ < q; ++ins_) if (ins_ + 3 <= n_) { i32& h = head_[hash(ins_)]; prev_[ins_ & 32767] = h; h = static_cast<i32>(ins_); } }
     void skip_to(u32 q) { ins_ = std::max(ins_, q); }
     // the best match at q longer than `base`
     Tok find(u32 q, int base, bool shorter) {
@@ -127,19 +133,22 @@ public:
         if (q + 3 > n_) return {0, 0};
         int left = shorter ? p_.chain >> 2 : p_.chain; const int look = static_cast<int>(std::min<u32>(258, n_ - q)), nice = std::min(p_.nice, look);
         int best = base; u32 bd = 0;
-        for (i32 c = head_[hash(q)]; c >= 0 && q - static_cast<u32>(c) <= static_cast<u32>(p_.maxd); c = prev_[static_cast<std::size_t>(c)]) {
+        const u8* const s = d_ + q; const i32 low = q > static_cast<u32>(p_.maxd) ? static_cast<i32>(q - static_cast<u32>(p_.maxd)) : 0;
+        for (i32 c = head_[hash(q)]; c >= low; c = prev_[static_cast<std::size_t>(c) & 32767]) {
             if (left-- <= 0) break;
-            if (best < look && d_[c + best] == d_[q + static_cast<u32>(best)]) { int l = 0; while (l < look && d_[c + l] == d_[q + static_cast<u32>(l)]) ++l; if (l > best && l >= 3) { best = l; bd = q - static_cast<u32>(c); if (l >= nice) break; } }
+            const u8* const m = d_ + c;
+            if (best < look && m[best] == s[best] && m[best - 1] == s[best - 1] && m[0] == s[0] && m[1] == s[1]) { const int l = same(m, s, look); if (l > best && l >= 3) { best = l; bd = q - static_cast<u32>(c); if (l >= nice) break; } }
         }
         if (!bd) return {0, 0};
         if (p_.too_far && best == 3 && bd > 4096) return {0, 0};
         return {static_cast<u16>(best), static_cast<u16>(bd)};
     }
     // which of the earlier places that match over `len` bytes lies `dist` back
-    std::optional<u32> hops(u32 q, int len, u32 dist) { insert_to(q); u32 k = 0; int left = 1 << 15; for (i32 c = head_[hash(q)]; c >= 0 && left--; c = prev_[static_cast<std::size_t>(c)]) { const u32 d = q - static_cast<u32>(c); if (d > 32768 || d > dist) break; if (d == dist) return k; if (std::memcmp(d_ + c, d_ + q, static_cast<std::size_t>(len)) == 0) ++k; } return std::nullopt; }
-    u32 dist_of(u32 q, int len, u32 k) { insert_to(q); for (i32 c = head_[hash(q)]; c >= 0; c = prev_[static_cast<std::size_t>(c)]) { if (std::memcmp(d_ + c, d_ + q, static_cast<std::size_t>(len)) == 0 && k-- == 0) return q - static_cast<u32>(c); } return 0; }
+    std::optional<u32> hops(u32 q, int len, u32 dist) { insert_to(q); u32 k = 0; int left = 1 << 15; for (i32 c = head_[hash(q)]; c >= 0 && left--; c = prev_[static_cast<std::size_t>(c) & 32767]) { const u32 d = q - static_cast<u32>(c); if (d > 32768 || d > dist) break; if (d == dist) return k; if (std::memcmp(d_ + c, d_ + q, static_cast<std::size_t>(len)) == 0) ++k; } return std::nullopt; }
+    u32 dist_of(u32 q, int len, u32 k) { insert_to(q); for (i32 c = head_[hash(q)]; c >= 0; c = prev_[static_cast<std::size_t>(c) & 32767]) { if (q - static_cast<u32>(c) > 32768) return 0; if (std::memcmp(d_ + c, d_ + q, static_cast<std::size_t>(len)) == 0 && k-- == 0) return q - static_cast<u32>(c); } return 0; }
 private:
-    u32 hash(u32 q) const { const u32 a = d_[q], b = d_[q + 1], c = d_[q + 2]; return p_.hash == 24 ? (a | b << 8 | c << 16) * 0x9E3779B1u >> 14 : p_.hash == 16 ? ((a << 12) ^ (b << 6) ^ c) & 0xFFFF: ((a << 10) ^ (b << 5) ^ c) & 0x7FFF; }
+    static int same(const u8* a, const u8* b, int most) { int l = 0; while (l + 8 <= most) { u64 x, y; std::memcpy(&x, a + l, 8); std::memcpy(&y, b + l, 8); if (x ^= y) return l + (std::countr_zero(x) >> 3); l += 8; } while (l < most && a[l] == b[l]) ++l; return l; }
+    u32 hash(u32 q) const { const u32 a = d_[q], b = d_[q + 1], c = d_[q + 2]; return p_.hash == 24 ? (a | b << 8 | c << 16) * 0x9E3779B1u >> 16 : p_.hash == 16 ? ((a << 12) ^ (b << 6) ^ c) & 0xFFFF: ((a << 10) ^ (b << 5) ^ c) & 0x7FFF; }
     const u8* d_; u32 n_; const Params& p_; std::vector<i32> head_, prev_; u32 ins_ = 0;
 };
 
@@ -234,10 +243,10 @@ static void code_header(Coder& c, Models& m, Block& b, const u32* fl, const u32*
     else { b.hclen = static_cast<int>(c.tree(m.b8 + 64, 4, static_cast<u32>(b.hclen - 4))) + 4; for (int i = 0; i < b.hclen; ++i) b.cl[kOrder[i]] = static_cast<u8>(c.tree(m.cl[pc[kOrder[i]]], 3, b.cl[kOrder[i]])); }
 }
 static Bytes write(const Parsed& r) {
-    BitOut o; std::size_t t = 0, at = 0;
+    BitOut o; o.b.reserve(r.data.size() / 3 + 64); std::size_t t = 0, at = 0;
     for (const auto& b : r.blocks) {
         o.put(static_cast<u32>(b.last), 1); o.put(static_cast<u32>(b.type), 2);
-        if (!b.type) { if (o.k) o.put(static_cast<u32>(b.pad), 8 - o.k); o.put(b.raw, 16); o.put(b.raw ^ 0xFFFF, 16); for (u32 i = 0; i < b.raw; ++i) o.put(r.data[at++], 8); continue; }
+        if (!b.type) { if (o.part()) o.put(static_cast<u32>(b.pad), 8 - o.part()); o.put(b.raw, 16); o.put(b.raw ^ 0xFFFF, 16); for (u32 i = 0; i < b.raw; ++i) o.put(r.data[at++], 8); continue; }
         u8 l[320]; std::memcpy(l, b.lens, 320); u16 lc[288] = {}, dc[30] = {};
         if (b.type == 1) fixed_lens(l);
         else { u16 cc[19] = {}; codes(b.cl, 19, cc); o.put(static_cast<u32>(b.hlit - 257), 5); o.put(static_cast<u32>(b.hdist - 1), 5); o.put(static_cast<u32>(b.hclen - 4), 4); for (int i = 0; i < b.hclen; ++i) o.put(b.cl[kOrder[i]], 3); for (const u16 v : b.ops) { const int s = v & 31; o.put(cc[s], b.cl[s]); if (s > 15) o.put(v >> 5, s == 16 ? 2 : s == 17 ? 3 : 7); } }
@@ -245,8 +254,9 @@ static Bytes write(const Parsed& r) {
         for (u32 i = 0; i < b.toks; ++i, ++t) { const Tok k = r.toks[t]; if (!k.dist) { const u8 v = r.data[at]; o.put(lc[v], l[v]); } else { const int a = len_code(k.len), e = dist_code(k.dist); o.put(lc[257 + a], l[257 + a]); o.put(static_cast<u32>(k.len - kLenBase[a]), kLenExtra[a]); o.put(dc[e], l[288 + e]); o.put(static_cast<u32>(k.dist - kDistBase[e]), kDistExtra[e]); } at += k.len; }
         o.put(lc[256], l[256]);
     }
-    if (o.k) o.put(static_cast<u32>(r.pad), 8 - o.k);
-    return o.b;
+    if (o.part()) o.put(static_cast<u32>(r.pad), 8 - o.part());
+    o.flush();
+    return std::move(o.b);
 }
 static void counts(const Parsed& r, const Block& b, std::size_t t, std::size_t at, u32* fl, u32* fd) {
     for (u32 i = 0; i < b.toks; ++i) { const Tok k = r.toks[t + i]; if (!k.dist) ++fl[r.data[at]]; else { ++fl[257 + len_code(k.len)]; ++fd[dist_code(k.dist)]; } at += k.len; } fl[256] = 1; }
