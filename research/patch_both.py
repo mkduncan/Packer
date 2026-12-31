@@ -3,7 +3,7 @@ import pathlib
 p = pathlib.Path("src/codecs/zstd.cpp"); s = p.read_text(encoding="utf-8")
 a = "    Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const override {\n"
 assert s.count(a) == 1
-s = s.replace(a, """    Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const override {
+s = s.replace(a, r"""    Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const override {
         if (p[p_long] == 0 || in.size() <= (std::size_t{48} << 20))
             return encode_one(in, p, ctx);
         ParamValues q = p;
