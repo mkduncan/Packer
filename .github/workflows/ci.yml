@@ -869,6 +869,7 @@ jobs:
         with:
           path: .deps/update-corpus-cache
           key: update-corpus-cache-${{ hashFiles('scripts/bench-corpora.json') }}
+      - run: bash scripts/apt-install.sh strace
       - name: Verify packer update chains, random SIGKILL safety, speed, and 10-update growth
         run: |
           set -euo pipefail

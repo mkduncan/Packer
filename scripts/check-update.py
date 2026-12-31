@@ -22,10 +22,17 @@ Modes:
          every kill before rename must keep the exact old archive intact,
          every kill after rename must leave a complete verified new archive,
          and the next update cleans up leftover .packer-tmp files.
+       - Every command that replaces an archive (`create --overwrite`, `update`,
+         `update --purge-deleted`, `delete`, `repair --overwrite`) killed at each
+         kind of step it takes on the disk (strace), and with file systems too
+         small for the new archive: the old archive or the new one is there.
        - Lasting speed check on `sources` at Maximum: changing 1 file must take
          <= 0.10x the time of a fresh `create`.
        - An archive of `sources` made at Maximum and updated without options must
          stay within 64 bytes of one updated with `--profile Maximum`.
+       - Ten updates in a row of `sources` with ten changed files each, at Balanced
+         and Maximum, and of `mixed` with one: none takes more than half the time of
+         `create`, and in the end the archive is at most 2% larger than a new one.
 
   2. Single-corpus speed benchmark (`bench.yml` mode=update):
        python3 scripts/check-update.py --packer path/to/packer \\
@@ -47,6 +54,7 @@ import json
 import os
 import pathlib
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -670,6 +678,152 @@ def run_kill_safety(
     )
 
 
+# The calls by which a program changes what is on the disk, and the one by which it ends.
+DISK_CALLS = ("open", "openat", "write", "pwrite64", "writev", "pwritev", "ftruncate", "fallocate", "fsync", "fdatasync",
+              "rename", "renameat", "renameat2", "link", "linkat", "unlink", "unlinkat", "exit_group")
+WRITES = ("write", "pwrite64", "writev", "pwritev")
+
+
+def steps_on_disk(log: str, most_writes: int = 24) -> list[tuple[str, int]]:
+    """The steps from the temporary archive's creation on, as (call, how many of its kind its thread made until then).
+
+    Of many writes, the first, the last four, and some between them.
+    """
+    calls = re.findall(r"^(\d+) +(\w+)\((.*)$", log, re.M)
+    main = next((pid for pid, name, args in calls if name.startswith("rename") and ".packer-tmp" in args), None)
+    if main is None:
+        raise RuntimeError("the command renamed no temporary archive")
+    count: dict[str, int] = {}
+    steps = []
+    for pid, name, args in calls:
+        if pid != main or name not in DISK_CALLS:
+            continue
+        count[name] = count.get(name, 0) + 1
+        if steps or (name in ("open", "openat") and ".packer-tmp" in args and "O_CREAT" in args):
+            steps.append((name, count[name]))
+    writes = [i for i, (name, _) in enumerate(steps) if name in WRITES]
+    if len(writes) > most_writes:
+        between = most_writes - 5
+        keep = {writes[0], *writes[-4:], *(writes[1 + k * (len(writes) - 5) // between] for k in range(between))}
+        steps = [s for i, s in enumerate(steps) if s[0] not in WRITES or i in keep]
+    return steps
+
+
+@dataclasses.dataclass
+class Replacing:
+    """A command that replaces `live.pkra`, and the tree that the archive holds afterwards."""
+
+    name: str
+    args: list[str]
+    tree: pathlib.Path
+
+
+def replacing_commands(packer: pathlib.Path, d: pathlib.Path) -> list[Replacing]:
+    """Makes `base.pkra`, which `live.pkra` starts as, from d/old/dataset, and the trees after each command."""
+    rng = random.Random(20260731)
+    old = d / "old" / "dataset"
+    old.mkdir(parents=True)
+    for i in range(8):
+        write_tree_file(old, f"text/t{i}.txt", make_compressible(rng, 400_000), rng)
+    for i in range(3):
+        write_tree_file(old, f"bin/b{i}.bin", rng.randbytes(700_000), rng)
+    options = ["--profile", "Balanced", "--threads", "1", "--quiet"]
+    live = str(d / "live.pkra")
+    run_cmd([str(packer), "create", str(d / "base.pkra"), str(old), "--recovery", "3%", *options])
+    new = d / "new" / "dataset"
+    shutil.copytree(old, new)
+    write_tree_file(new, "text/t1.txt", (new / "text/t1.txt").read_bytes() + b"one line more\n", rng)
+    write_tree_file(new, "bin/added.bin", rng.randbytes(500_000), rng)
+    (new / "text/t2.txt").unlink()
+    rest = d / "rest" / "dataset"
+    shutil.copytree(old, rest)
+    for name in ("text/t3.txt", "text/t4.txt"):
+        (rest / name).unlink()
+    damaged = d / "damaged.pkra"
+    run_cmd([str(packer), "create", str(damaged), str(new), "--recovery", "3%", *options])
+    raw = bytearray(damaged.read_bytes())
+    raw[len(raw) // 2 : len(raw) // 2 + 64] = bytes(64)
+    damaged.write_bytes(raw)
+    return [
+        Replacing("create --overwrite", ["create", live, str(new), "--overwrite", "--recovery", "3%", *options], new),
+        Replacing("update", ["update", live, str(new), *options], new),
+        Replacing("update --purge-deleted", ["update", live, str(new), "--purge-deleted", *options], new),
+        Replacing("delete", ["delete", live, "t3.txt", "dataset/text/t4.*", "--threads", "1", "--quiet"], rest),
+        Replacing("repair --overwrite", ["repair", str(damaged), "--output", live, "--overwrite", "--quiet"], new),
+    ]
+
+
+def run_kill_steps(packer: pathlib.Path, testtool: pathlib.Path, work: pathlib.Path) -> None:
+    """Kill each command at each kind of step it takes on the disk."""
+    d = work / "kill-steps"
+    d.mkdir(parents=True)
+    commands = replacing_commands(packer, d)
+    base, live, log = d / "base.pkra", d / "live.pkra", d / "strace.txt"
+    old_sha = sha256_file(base)
+    for c in commands:
+        shutil.copyfile(base, live)
+        run_cmd(["strace", "-f", "-o", str(log), "-e", "trace=" + ",".join(DISK_CALLS), str(packer), *c.args])
+        verify_and_extract(packer, testtool, live, c.tree, d / "x")
+        steps = steps_on_disk(log.read_text(errors="replace"))
+        outcomes = []
+        for name, k in steps:
+            shutil.copyfile(base, live)
+            p = subprocess.run(
+                ["strace", "-f", "-o", "/dev/null", "-e", f"trace={name}", "-e", f"inject={name}:signal=KILL:when={k}",
+                 str(packer), *c.args],
+                capture_output=True,
+            )
+            if p.returncode == 0:
+                raise RuntimeError(f"{c.name}: was not killed at {name} {k}")
+            leftovers = sorted(d.glob("live.pkra.*.packer-tmp"))
+            kind, _ = classify_kill_outcome(live, old_sha, leftovers)
+            outcomes.append(kind)
+            if kind == "after_rename":
+                verify_and_extract(packer, testtool, live, c.tree, d / "x")
+            for lf in leftovers:
+                lf.unlink()
+        if len(set(outcomes)) != 2 or outcomes != sorted(outcomes, key="before_rename after_rename".split().index):
+            raise RuntimeError(f"{c.name}: outcomes of the kills: {list(zip(steps, outcomes))}")
+        print(f"[kill-steps] PASS: {c.name}: killed at {len(steps)} steps ({', '.join(sorted({s for s, _ in steps}))}): "
+              f"{outcomes.count('before_rename')} left the old archive, {outcomes.count('after_rename')} the new one",
+              flush=True)
+    shutil.rmtree(d)
+
+
+def run_full_disk(packer: pathlib.Path, testtool: pathlib.Path, work: pathlib.Path) -> None:
+    """Run each command on file systems that have too little space for the new archive beside the old one."""
+    d = work / "full-disk"
+    d.mkdir(parents=True)
+    commands = replacing_commands(packer, d)
+    base, live = d / "base.pkra", d / "live.pkra"
+    old_sha = sha256_file(base)
+    small = d / "small"
+    small.mkdir()
+    for c in commands:
+        shutil.copyfile(base, live)
+        run_cmd([str(packer), *c.args])
+        new_size = live.stat().st_size
+        live.unlink()
+        args = [str(small / "live.pkra") if a == str(live) else a for a in c.args]
+        for share in (0.0, 0.05, 0.3, 0.6, 0.9, 0.97, 1.5):
+            pages = (base.stat().st_size + 4095) // 4096 + int(new_size * share) // 4096 + 2
+            run_cmd(["sudo", "mount", "-t", "tmpfs", "-o", f"size={pages * 4096},mode=0777", "tmpfs", str(small)])
+            try:
+                shutil.copyfile(base, small / "live.pkra")
+                p = subprocess.run([str(packer), *args], capture_output=True, text=True)
+                left = [f.name for f in small.iterdir()]
+                same = sha256_file(small / "live.pkra") == old_sha
+                if (p.returncode == 0) != (share > 1) or same != (share < 1) or left != ["live.pkra"]:
+                    raise RuntimeError(f"{c.name} with room for {share:.0%} of the new archive: exit {p.returncode}, "
+                                       f"old archive {'kept' if same else 'gone'}, files {left}: {p.stderr[-500:]}")
+                if share > 1:
+                    verify_and_extract(packer, testtool, small / "live.pkra", c.tree, d / "x")
+            finally:
+                run_cmd(["sudo", "umount", str(small)])
+        print(f"[full-disk] PASS: {c.name}: 6 file systems too small for the new archive left the old one", flush=True)
+    shutil.rmtree(d)
+
+
 def pick_change_file(tree: pathlib.Path, requested: str | None) -> pathlib.Path:
     if requested:
         direct = tree / requested
@@ -784,6 +938,7 @@ def run_growth_check(
     changes_per_update: int,
     profile: str,
     max_ratio: float,
+    max_time_ratio: float,
     seed: int,
 ) -> dict:
     src_data = corpus_dir / "data" if (corpus_dir / "data").is_dir() else corpus_dir
@@ -795,7 +950,13 @@ def run_growth_check(
     arc = gdir / f"{corpus_dir.name}-updated.pkra"
     fresh = gdir / f"{corpus_dir.name}-fresh.pkra"
 
-    create_res = run_cmd([str(packer), "create", str(arc), str(tree), "--profile", profile, "--overwrite", "--quiet", "--json"])
+    create_command = [str(packer), "create", str(arc), str(tree), "--profile", profile, "--overwrite", "--quiet", "--json"]
+    create_times = []
+    for _ in range(1 if profile == "Maximum" else 3):
+        t0 = time.perf_counter()
+        create_res = run_cmd(create_command)
+        create_times.append(time.perf_counter() - t0)
+    t_create = sorted(create_times)[len(create_times) // 2]
     create_rep = json.loads(create_res.stdout)
     initial_size = arc.stat().st_size
 
@@ -809,7 +970,7 @@ def run_growth_check(
     rng = random.Random(seed)
     print(
         f"[growth] {corpus_dir.name} ({profile}, seed={seed}, {updates} updates x {changes_per_update} files): "
-        f"initial={initial_size} B blocks={create_rep.get('blocks')}",
+        f"initial={initial_size} B blocks={create_rep.get('blocks')} create={t_create:.2f}s",
         flush=True,
     )
     steps = []
@@ -817,12 +978,15 @@ def run_growth_check(
         picked = rng.sample(all_files, changes_per_update)
         for fp in picked:
             mutate_corpus_file(fp, step, rng)
+        t0 = time.perf_counter()
         ures = run_cmd([str(packer), "update", str(arc), str(tree), "--profile", profile, "--quiet", "--json"])
+        t_update = time.perf_counter() - t0
         urep = json.loads(ures.stdout)
         if not urep.get("post_write_verified"):
             raise RuntimeError(f"growth {corpus_dir.name} step {step}: post_write_verified false: {urep}")
         step_info = {
             "step": step,
+            "seconds": round(t_update, 3),
             "archive_bytes": arc.stat().st_size,
             "blocks": urep.get("blocks"),
             "blocks_copied": urep.get("blocks_copied"),
@@ -837,7 +1001,7 @@ def run_growth_check(
             f"[growth]   step {step:2d}/{updates}: size={step_info['archive_bytes']} B "
             f"blocks={step_info['blocks']} (copied={step_info['blocks_copied']} encoded={step_info['blocks_encoded']} "
             f"joined={step_info['blocks_joined']}) dead={step_info['dead_bytes_kept']}/{step_info['raw_bytes_kept']} "
-            f"fresh={step_info['rebuilt_fresh']}",
+            f"fresh={step_info['rebuilt_fresh']} {t_update:.2f}s ({t_update / t_create:.2f}x create)",
             flush=True,
         )
 
@@ -847,6 +1011,7 @@ def run_growth_check(
     fresh_bytes = fresh.stat().st_size
     ratio, passed = check_growth_ratio(fresh_bytes, updated_bytes, max_ratio)
     growth_pct = (ratio - 1.0) * 100.0
+    slowest, quick = check_speed_ratio(t_create, max(s["seconds"] for s in steps), max_time_ratio)
 
     summary = {
         "corpus": corpus_dir.name,
@@ -860,15 +1025,21 @@ def run_growth_check(
         "ratio": round(ratio, 5),
         "growth_pct": round(growth_pct, 3),
         "max_ratio": max_ratio,
-        "passed": passed,
+        "slowest_ratio": round(slowest, 4),
+        "max_time_ratio": max_time_ratio,
+        "passed": passed and quick,
         "steps": steps,
     }
     print(
         f"[growth] {corpus_dir.name} ({profile}): updated={updated_bytes} B fresh={fresh_bytes} B "
-        f"ratio={ratio:.5f} ({growth_pct:+.2f}%, limit +{(max_ratio - 1.0) * 100.0:.1f}%)",
+        f"ratio={ratio:.5f} ({growth_pct:+.2f}%, limit +{(max_ratio - 1.0) * 100.0:.1f}%), "
+        f"slowest update {slowest:.2f}x create (limit {max_time_ratio:.2f})",
         flush=True,
     )
     shutil.rmtree(gdir)
+    if not quick:
+        raise RuntimeError(f"an update of {corpus_dir.name} ({profile}) took {slowest:.2f}x the time of create "
+                           f"(limit {max_time_ratio:.2f})")
     if not passed:
         raise RuntimeError(
             f"{corpus_dir.name} after {updates} updates grew by {growth_pct:+.2f}% "
@@ -952,6 +1123,20 @@ def self_test() -> int:
         assert not payload_was_written([]) and not payload_was_written([tmp])
         tmp.write_bytes(bytes(65_536))
         assert payload_was_written([tmp])
+        log = "\n".join([
+            '7 openat(AT_FDCWD, "a.pkra", O_RDONLY) = 3',
+            '7 openat(AT_FDCWD, "a.pkra.01.packer-tmp", O_RDWR|O_CREAT|O_EXCL, 0600) = 4',
+            '8 write(1, "x", 1) = 1',
+            *['7 pwrite64(4, "x"..., 1048576, 0) = 1048576'] * 40,
+            '7 fsync(4) = 0',
+            '7 rename("a.pkra.01.packer-tmp", "a.pkra") = 0',
+            '7 exit_group(0) = ?',
+        ])
+        steps = steps_on_disk(log)
+        assert steps[0] == ("openat", 2) and steps[-3:] == [("fsync", 1), ("rename", 1), ("exit_group", 1)]
+        writes = [k for name, k in steps if name == "pwrite64"]
+        assert len(writes) == 24 and writes[0] == 1 and writes[-4:] == [37, 38, 39, 40]
+        assert not any(name == "write" for name, _ in steps)
 
         # 3. Speed & growth ratio gates.
         assert check_speed_ratio(100.0, 9.5, 0.10) == (0.095, True)
@@ -1020,7 +1205,8 @@ def main() -> int:
     ap.add_argument("--changes-per-update", type=int, default=10)
     ap.add_argument("--kills-before-rename", type=int, default=50)
     ap.add_argument("--sources-max-ratio", type=float, default=0.10)
-    ap.add_argument("--growth-max-ratio", type=float, default=1.05)
+    ap.add_argument("--growth-max-ratio", type=float, default=1.02)
+    ap.add_argument("--update-max-ratio", type=float, default=0.5, help="slowest of ten updates against create")
     ap.add_argument("--only-speed-corpus", type=pathlib.Path, help="run only speed check on this materialized corpus")
     ap.add_argument("--change-file", default=None, help="file to modify in speed check")
     ap.add_argument("--profile", default="Maximum", help="profile for speed check")
@@ -1075,12 +1261,14 @@ def main() -> int:
     run_kill_safety(packer, testtool, work, a.kills_before_rename)
     for mode in ("encrypted", "recovery3%"):
         run_kill_safety(packer, testtool, work, a.kills_before_rename * 2 // 5, mode)
+    run_kill_steps(packer, testtool, work)
+    run_full_disk(packer, testtool, work)
 
     # Materialize `sources` and `mixed` corpora from .deps/dl and verify:
     #  1) `sources` Maximum single-file update <= 0.10x create time
     #  2) `sources` Maximum 3 updates without options within 64 B of --profile Maximum, plain and encrypted
-    #  3) `sources` Balanced 10 updates x 10 changed files <= 1.05x fresh create size
-    #  4) `mixed` Balanced 10 updates x 1 changed file <= 1.05x fresh create size
+    #  3) `sources` Balanced and Maximum 10 updates x 10 changed files <= 1.02x fresh create size, each <= 0.5x its time
+    #  4) `mixed` Balanced 10 updates x 1 changed file, the same
     corpora_out = work / "corpora"
     corpus_cache = a.corpus_cache.resolve() if a.corpus_cache else (work / "corpus-cache")
     run_cmd([
@@ -1109,17 +1297,19 @@ def main() -> int:
         json_out=a.json_out,
     )
     run_profile_check(packer, work, corpora_out / "sources", updates=3, max_bytes=64, seed=20260652)
-    run_growth_check(
-        packer,
-        testtool,
-        work,
-        corpora_out / "sources",
-        updates=10,
-        changes_per_update=10,
-        profile="Balanced",
-        max_ratio=a.growth_max_ratio,
-        seed=20260650,
-    )
+    for profile in ("Balanced", "Maximum"):
+        run_growth_check(
+            packer,
+            testtool,
+            work,
+            corpora_out / "sources",
+            updates=10,
+            changes_per_update=10,
+            profile=profile,
+            max_ratio=a.growth_max_ratio,
+            max_time_ratio=a.update_max_ratio,
+            seed=20260650,
+        )
     run_growth_check(
         packer,
         testtool,
@@ -1129,6 +1319,7 @@ def main() -> int:
         changes_per_update=1,
         profile="Balanced",
         max_ratio=a.growth_max_ratio,
+        max_time_ratio=a.update_max_ratio,
         seed=20260651,
     )
     shutil.rmtree(work, ignore_errors=True)
