@@ -25,7 +25,9 @@ jobs:
           sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 gcc-14
           mkdir out
           for ref in v0.8.0 HEAD; do
-            git worktree add --detach "/tmp/src-$ref" "$ref"
+            commit=$ref; [ "$ref" = HEAD ] && commit=origin/feat/0.9.0
+            git worktree add --detach "/tmp/src-$ref" "$commit"
+            git -C "/tmp/src-$ref" log -1 --format="$ref: %H %s"
             mkdir -p "/tmp/src-$ref/.deps"; ln -s "$PWD/.deps/dl" "/tmp/src-$ref/.deps/dl"
             (cd "/tmp/src-$ref"
              cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 > /dev/null
@@ -45,12 +47,11 @@ jobs:
       fail-fast: false
       matrix:
         args:
-          - sources Balanced 10 1 100,150,200,300 20260650,1,2,3,4
-          - sources Balanced 10 1 100,150,200,300 5,6,7,8,9
-          - sources Maximum 10 5 150 20260650
-          - sources Maximum 10 5 150 1
-          - mixed Balanced 1 1 150 1,2
-          - silesia Balanced 2 2 150 1
+          - sources Balanced 10 1 20260650,1,2,3,4,5,6,7,8,9
+          - sources Maximum 10 5 20260650
+          - sources Maximum 10 5 1
+          - mixed Balanced 1 1 1,2
+          - silesia Balanced 2 2 1,2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -68,3 +69,30 @@ jobs:
           set -- ${{ matrix.args }}
           python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only "$1"
           python3 scripts/exp-quick.py programs/packer-v0.8.0 programs/packer-HEAD /tmp/corpora "$@"
+  sizes:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        corpus: [silesia, tables]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: programs
+          path: programs
+      - run: |
+          set -euo pipefail
+          chmod +x programs/*
+          python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only ${{ matrix.corpus }}
+          for profile in Balanced Maximum; do for p in v0.8.0 HEAD; do
+            /usr/bin/time -f "%e s, %M KiB" programs/packer-$p create /tmp/a.pkra /tmp/corpora/${{ matrix.corpus }}/data --profile $profile --threads 4 --overwrite --quiet --json > /tmp/r.json
+            echo "$profile $p $(stat -c %s /tmp/a.pkra)"
+            python3 -c "import json; r = json.load(open('/tmp/r.json')); [print('   ', d['lane'], d['raw_size'], d.get('stored_cost'), d['chosen']) for d in r.get('block_decisions') or r.get('decisions', [])]"
+          done; done

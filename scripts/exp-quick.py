@@ -1,13 +1,13 @@
 """Temporary: times and sizes of ten updates, 0.8.0 against the branch. Never merged.
 
-exp-quick.py <old program> <new program> <corpora> <corpus> <profile> <changes> <fresh every> <limits> <seeds>
+exp-quick.py <old program> <new program> <corpora> <corpus> <profile> <changes> <fresh every> <seeds>
 """
 import importlib.util, json, os, pathlib, random, shutil, subprocess, sys, time
 spec = importlib.util.spec_from_file_location("cu", pathlib.Path(__file__).with_name("check-update.py"))
 cu = importlib.util.module_from_spec(spec); sys.modules["cu"] = cu; spec.loader.exec_module(cu)
 old, new, corpora, name, profile = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]), sys.argv[4], sys.argv[5]
 changes, every = int(sys.argv[6]), int(sys.argv[7])
-limits = sys.argv[8].split(","); seeds = [int(s) for s in sys.argv[9].split(",")]
+seeds = [int(s) for s in sys.argv[8].split(",")]
 
 
 def run(packer, args, env=None):
@@ -22,9 +22,9 @@ for seed in seeds:
     g = pathlib.Path("/tmp/quick"); shutil.rmtree(g, ignore_errors=True)
     tree = g / name; shutil.copytree(corpora / name / "data", tree)
     fresh = g / "fresh.pkra"
-    creates = sorted(run(new, ["create", str(fresh), str(tree), *base, "--overwrite"])[0] for _ in range(1 if profile != "Balanced" else 3))
+    creates = sorted(run(new, ["create", str(fresh), str(tree), *base, "--overwrite"])[0] for _ in range(1 if profile != "Balanced" and name != "samba" else 3))
     create = creates[len(creates) // 2]
-    chains = {"0.8.0": (old, {}), **{f"dead {l}": (new, {"PACKER_EXP_DEAD": l}) for l in limits}}
+    chains = {"0.8.0": (old, {}), "branch": (new, {})}
     for c in chains:
         shutil.copy2(fresh, g / f"{c}.pkra")
     files = sorted((p for p in tree.rglob("*") if p.is_file()), key=lambda p: p.relative_to(tree).as_posix())
