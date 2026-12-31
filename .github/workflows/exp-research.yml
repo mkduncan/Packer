@@ -1,0 +1,105 @@
+# Temporary: where bytes and time go at Maximum. Never merged.
+name: exp-research
+on:
+  push:
+    branches: ['exp/research-oracle']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: exp-research-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.p.outputs.jobs }}
+      tools_run: ${{ steps.p.outputs.tools_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: p
+        run: |
+          echo "jobs=$(jq -c .jobs research/plan.json)" >> "$GITHUB_OUTPUT"
+          echo "tools_run=$(jq -r .tools_run research/plan.json)" >> "$GITHUB_OUTPUT"
+  tools:
+    needs: plan
+    if: needs.plan.outputs.tools_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/baselines
+          key: bench-baselines-v1-${{ hashFiles('dependencies/manifest.cmake', 'scripts/bench-corpora.json') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++-14 gcc-14
+      - name: Build the program with counters
+        run: |
+          python3 research/patch.py
+          cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DPACKER_BUILD_TESTS=OFF -DPACKER_WARNINGS_AS_ERRORS=OFF
+          cmake --build --preset linux-static-core --target packer_cli
+          mkdir -p stage && cp build/linux-static-core/src/packer stage/packer-counted
+          cp -r build/baselines stage/baselines && ls -la stage stage/baselines
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: research-tools
+          path: stage
+          retention-days: 10
+  measure:
+    needs: [plan, tools]
+    if: always() && needs.plan.result == 'success' && (needs.tools.result == 'success' || needs.tools.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    name: measure ${{ matrix.job.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .bench-cache
+          key: bench-ext-all-${{ hashFiles('scripts/bench-corpora.json') }}-${{ github.run_id }}
+          restore-keys: bench-ext-all-${{ hashFiles('scripts/bench-corpora.json') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: research-tools
+          path: stage
+          run-id: ${{ needs.plan.outputs.tools_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Programs and corpora
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          chmod +x stage/packer-counted stage/baselines/*
+          sudo apt-get update -qq && sudo apt-get install -y -qq flac time g++-14 >/dev/null
+          mkdir -p /tmp/r && gh release download v0.8.0 --repo "$GITHUB_REPOSITORY" --pattern 'packer-0.8.0-linux-x64-static.tar.gz' --dir /tmp/r
+          tar -xzf /tmp/r/*.tar.gz -C /tmp/r
+          cp "$(find /tmp/r -type f -name packer -perm -u+x | head -n 1)" stage/packer-0.8.0
+          lscpu | grep -E 'Model name|^CPU\(s\)'; stage/packer-0.8.0 --version
+          if [ -n "${{ matrix.job.corpora }}" ]; then
+            python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --sevenzip stage/baselines/7zz --only ${{ matrix.job.corpora }} | tail -5
+          fi
+      - name: Measure
+        run: |
+          mkdir -p /tmp/out
+          ${{ matrix.job.run }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: out-${{ matrix.job.name }}
+          path: /tmp/out
+          retention-days: 10
+          if-no-files-found: ignore

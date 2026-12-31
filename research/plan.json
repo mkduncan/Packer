@@ -1,0 +1,11 @@
+{
+  "tools_run": "",
+  "jobs": [
+    {"name": "small", "corpora": "public-text logs docs-office sources mixed tables",
+     "run": "python3 research/cells.py 'public-text|packer-counted|Maximum||max|cd' 'logs|packer-counted|Maximum||max|cd' 'docs-office|packer-counted|Maximum||max|cd' 'sources|packer-counted|Maximum||max|cd' 'mixed|packer-counted|Maximum||max|cd' 'tables|packer-counted|Maximum||max|cd'"},
+    {"name": "large", "corpora": "binaries enwik8 silesia",
+     "run": "python3 research/cells.py 'binaries|packer-counted|Maximum||max|cd' 'enwik8|packer-counted|Maximum||max|cd' 'silesia|packer-counted|Maximum||max|cd'"},
+    {"name": "extreme", "corpora": "public-text logs docs-office sources mixed tables binaries",
+     "run": "python3 research/cells.py 'public-text|packer-0.8.0|Extreme||extreme' 'docs-office|packer-0.8.0|Extreme||extreme' 'mixed|packer-0.8.0|Extreme||extreme' 'sources|packer-0.8.0|Extreme||extreme' 'tables|packer-0.8.0|Extreme||extreme' 'logs|packer-0.8.0|Extreme||extreme' 'binaries|packer-0.8.0|Extreme||extreme'"}
+  ]
+}
