@@ -666,9 +666,14 @@ TEST(DeflateRebuild, EightZopfliMissesEndItsSearchInAFile) {
     for (std::size_t at = 16000; near.size() < 4 && at + 16000 <= full.size(); at += 16000) {
         const Bytes in(full.begin() + static_cast<std::ptrdiff_t>(at),
                        full.begin() + static_cast<std::ptrdiff_t>(at + 16000));
-        const Bytes one = zopfli(in, 1);
-        if (one != zopfli(in, 5) && one != zopfli(in, 15))
-            near.push_back(as_gzip(one, in));
+        const Bytes five = zopfli(in, 5), fifteen = zopfli(in, 15);
+        for (const std::int64_t iterations : {4, 6, 7, 8, 10, 12}) {
+            const Bytes other = zopfli(in, iterations);
+            if (other == five || other == fifteen)
+                continue;
+            near.push_back(as_gzip(other, in));
+            break;
+        }
     }
     ASSERT_EQ(near.size(), 4u);
     const Bytes in(full.begin(), full.begin() + 16000);

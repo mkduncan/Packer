@@ -9,10 +9,13 @@
 #include <algorithm>
 #include <brotli/decode.h>
 #include <brotli/encode.h>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <gtest/gtest.h>
+#include <map>
 #include <random>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -632,6 +635,66 @@ TEST(Lzma2, SevenZipEncoderWritesAStreamLiblzmaDecodes) {
     ASSERT_EQ(alts.size(), 1u);
     EXPECT_EQ(alts[0][enc], 1);
     EXPECT_EQ(alts[0][extreme], 1);
+    EXPECT_TRUE(e->block->alternatives(alts[0]).empty()); // liblzma's is none to it (D-0113)
+}
+
+// 7-Zip's encoder looks for matches on a thread of its own when it may, and
+// writes the same stream (D-0113). Hash chains have no such thread.
+TEST(Lzma2, ASecondThreadDoesNotChangeTheStream) {
+    const MethodEntry* e = Registry::instance().find("lzma2");
+    ASSERT_TRUE(e && e->block);
+    Bytes in = text_bytes(3u << 20, 4);
+    std::mt19937 g(5);
+    for (std::size_t i = in.size() / 2; i < in.size() / 2 + (1u << 20); ++i)
+        in[i] = static_cast<std::uint8_t>(g());
+    for (const auto& settings :
+         {std::map<std::string, std::int64_t>{{"preset", 9}, {"extreme", 1}, {"encoder", 1}},
+          std::map<std::string, std::int64_t>{{"preset", 6}, {"dict_log", 18}, {"encoder", 1}},
+          std::map<std::string, std::int64_t>{{"preset", 2}, {"encoder", 1}}}) {
+        ParamValues p = default_params(e->info);
+        for (const auto& [key, value] : settings)
+            p[*param_index(e->info, key)] = value;
+        for (const std::size_t n : {std::size_t{0}, std::size_t{1}, std::size_t{70000}, in.size()}) {
+            const ByteSpan data = ByteSpan(in).first(n);
+            BlockContext two;
+            two.second_thread = true;
+            const auto a = e->block->encode(data, p, {});
+            const auto b = e->block->encode(data, p, two);
+            ASSERT_TRUE(a && b) << (a ? b.error().message : a.error().message);
+            EXPECT_EQ(*a, *b) << n;
+            Bytes back(n);
+            ASSERT_TRUE(e->block->decode(*b, back, p, {}));
+            EXPECT_TRUE(std::ranges::equal(back, data));
+        }
+    }
+}
+
+// A block of 64 MiB takes this encoder a minute. It ends at the next chunk
+// after a stop, with one thread and with two.
+TEST(Lzma2, SevenZipEncoderCanBeStopped) {
+    using clock = std::chrono::steady_clock;
+    const MethodEntry* e = Registry::instance().find("lzma2");
+    ASSERT_TRUE(e && e->block);
+    ParamValues p = default_params(e->info);
+    for (const auto& [key, value] :
+         std::map<std::string, std::int64_t>{{"preset", 9}, {"extreme", 1}, {"encoder", 1}})
+        p[*param_index(e->info, key)] = value;
+    const Bytes in = text_bytes(4u << 20, 6);
+    for (const bool second : {false, true}) {
+        std::stop_source source;
+        BlockContext ctx;
+        ctx.stop = source.get_token();
+        ctx.second_thread = second;
+        source.request_stop();
+        const auto start = clock::now();
+        const auto stopped = e->block->encode(in, p, ctx);
+        const auto took = clock::now() - start;
+        ASSERT_FALSE(stopped);
+        EXPECT_EQ(stopped.error().code, ErrorCode::cancelled) << stopped.error().message;
+        const auto begun = clock::now();
+        ASSERT_TRUE(e->block->encode(ByteSpan(in).first(2u << 20), p, {}));
+        EXPECT_LT(took, clock::now() - begun) << "half of the block takes longer than the stop";
+    }
 }
 
 TEST(Lzma, LiblzmaAndSdkEncodersAndWordAlignedContextRoundTrip) {

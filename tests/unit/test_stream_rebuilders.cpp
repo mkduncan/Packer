@@ -947,6 +947,7 @@ TEST(StreamRebuilders, ContentFidelityReencodesBzip2XzAndStreamingZipWithProvena
     co.inputs = {dir / "in"};
     co.output = dir / "content.pkra";
     co.profile = *config::find_builtin("Maximum");
+    co.profile.transforms["xz-rebuild"] = true;
     co.profile.optimization.fidelity = config::Fidelity::content;
     co.deterministic = true;
     co.overwrite = true;

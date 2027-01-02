@@ -1418,6 +1418,7 @@ Result<UpdateReport> update_archive(const UpdateOptions& options, Progress& pr,
 
     OptimizerConfig cfg = make_optimizer_config(o.profile, false, pr.started_at());
     cfg.progress = &pr;
+    cfg.second_thread = threads > 1;
     const BuilderBudgets bb = detail::compute_builder_budgets(o.profile, cfg);
 
     // What changed files hold of their last versions. Nothing refers to old bytes when they are to go.

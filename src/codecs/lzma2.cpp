@@ -129,10 +129,20 @@ void sdk_free(ISzAllocPtr, void* p) {
 }
 const ISzAlloc kSdkAlloc = {sdk_alloc, sdk_free};
 
+// 7-Zip's encoder asks after each chunk of at most 2 MiB whether to go on.
+struct SdkProgress {
+    ICompressProgress vt;
+    const std::stop_token* stop;
+};
+SRes sdk_progress(ICompressProgressPtr p, UInt64, UInt64) {
+    return reinterpret_cast<const SdkProgress*>(p)->stop->stop_requested() ? SZ_ERROR_PROGRESS : SZ_OK;
+}
+
 // The same settings for 7-Zip's encoder: match length (fb), search depth (mc;
-// 0 = its default), match finder, literal and position bits, and a
-// single-threaded solid stream with the dictionary as given.
-Result<Bytes> sdk_encode(ByteSpan in, const lzma_options_lzma& o) {
+// 0 = its default), match finder, literal and position bits, and one solid
+// stream with the dictionary as given. With two threads the second looks for
+// the matches, which changes no byte of the stream (D-0113).
+Result<Bytes> sdk_encode(ByteSpan in, const lzma_options_lzma& o, int threads, const std::stop_token& stop) {
     CLzma2EncProps p;
     Lzma2EncProps_Init(&p);
     p.lzmaProps.dictSize = o.dict_size;
@@ -144,11 +154,11 @@ Result<Bytes> sdk_encode(ByteSpan in, const lzma_options_lzma& o) {
     p.lzmaProps.btMode = (o.mf & 0x10) ? 1 : 0;
     p.lzmaProps.numHashBytes = static_cast<int>(o.mf & 0x0F);
     p.lzmaProps.mc = o.depth;
-    p.lzmaProps.numThreads = 1;
+    p.lzmaProps.numThreads = threads;
     p.blockSize = LZMA2_ENC_PROPS_BLOCK_SIZE_SOLID;
     p.numBlockThreads_Reduced = 1;
     p.numBlockThreads_Max = 1;
-    p.numTotalThreads = 1;
+    p.numTotalThreads = threads;
     CLzma2EncHandle h = Lzma2Enc_Create(&kSdkAlloc, &kSdkAlloc);
     if (!h)
         return make_error(ErrorCode::out_of_memory, "lzma2: out of memory");
@@ -157,9 +167,14 @@ Result<Bytes> sdk_encode(ByteSpan in, const lzma_options_lzma& o) {
     std::size_t n = out.size() - 1;
     if (r == SZ_OK) {
         out[0] = Lzma2Enc_WriteProperties(h);
-        r = Lzma2Enc_Encode2(h, nullptr, out.data() + 1, &n, nullptr, in.data(), in.size(), nullptr);
+        const SdkProgress progress{{sdk_progress}, &stop};
+        r = Lzma2Enc_Encode2(h, nullptr, out.data() + 1, &n, nullptr, in.data(), in.size(), &progress.vt);
     }
     Lzma2Enc_Destroy(h);
+    if (r == SZ_ERROR_THREAD && threads > 1) // the system starts no more threads
+        return sdk_encode(in, o, 1, stop);
+    if (r == SZ_ERROR_PROGRESS)
+        return make_error(ErrorCode::cancelled, "cancelled");
     if (r == SZ_ERROR_MEM)
         return make_error(ErrorCode::out_of_memory, "lzma2: out of memory");
     if (r != SZ_OK)
@@ -232,7 +247,7 @@ public:
         lzma_options_lzma o = options_for(p);
         o.dict_size = effective_dict(p, in.size());
         if (p[p_encoder] == 1)
-            return sdk_encode(in, o);
+            return sdk_encode(in, o, ctx.second_thread ? 2 : 1, ctx.stop);
         lzma_filter filters[] = {{LZMA_FILTER_LZMA2, &o}, {LZMA_VLI_UNKNOWN, nullptr}};
         std::uint32_t props_size = 0;
         if (lzma_properties_size(&props_size, filters) != LZMA_OK || props_size != 1)
@@ -359,13 +374,15 @@ public:
         return std::nullopt;
     }
 
-    // The other encoder; 7-Zip's with the extreme preset's longest matches
+    // Beside liblzma's encoder 7-Zip's, with the extreme preset's longest matches
     // and deeper search, which paid on executables and source code (D-0066).
+    // liblzma's is no alternative to it: it made no block smaller (D-0113).
     std::vector<ParamValues> alternatives(const ParamValues& p) const override {
+        if (p[p_encoder] == 1)
+            return {};
         ParamValues q = p;
-        q[p_encoder] = 1 - p[p_encoder];
-        if (q[p_encoder] == 1)
-            q[p_extreme] = 1;
+        q[p_encoder] = 1;
+        q[p_extreme] = 1;
         return {q};
     }
 };

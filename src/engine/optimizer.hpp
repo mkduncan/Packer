@@ -214,6 +214,7 @@ struct OptimizerConfig {
     };
     std::vector<Candidate> candidates;              // enabled codecs
     std::vector<Candidate> filters;                 // enabled block filters (stage 6)
+    std::vector<Candidate> delta_readers;           // for delta blocks, when no enabled codec reads a base
     std::map<std::string, ParamValues> rule_codecs; // codecs named by format rules
     config::Objective objective = config::Objective::balanced;
     config::Profile::Optimization::Weights weights;
@@ -236,6 +237,7 @@ struct OptimizerConfig {
     std::uint32_t dictionary_effort = 2;
     bool redundant_index = true;
     bool deterministic = false;
+    bool second_thread = false; // BlockContext::second_thread
     std::uint64_t min_recorded =
         kMinRecorded; // smaller blocks do not try the method of their old block first
     std::optional<std::chrono::steady_clock::time_point> soft_deadline;

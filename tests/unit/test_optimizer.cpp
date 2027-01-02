@@ -282,12 +282,18 @@ TEST(Optimizer, ExplorationTriesParameterVariants) {
 }
 
 TEST(Optimizer, ExplorationTriesTheCodecsOtherEncoder) {
-    // Maximum also samples the same stream format written by the other
-    // encoder the codec offers (D-0066).
+    // From depth 2 on, the same stream format is also written by the other
+    // encoder the codec offers (D-0066). Maximum names that one, and has no
+    // other to try (D-0113).
     config::Profile p = builtin("Maximum");
     for (auto& [k, ms] : p.codecs)
         if (k != "store")
             ms.enabled = (k == "lzma2");
+    const auto one = optimize_block(text(256u << 10), lane("text"), cfg_for(p), {});
+    ASSERT_TRUE(one) << one.error().message;
+    ASSERT_EQ(one->decision.candidates.size(), 1u);
+    EXPECT_EQ(one->decision.chosen, "lzma2(preset=9,extreme=1,dict_log=0,encoder=1)");
+    p.codecs["lzma2"].params = {{"preset", 9}};
     auto r = optimize_block(text(256u << 10), lane("text"), cfg_for(p), {});
     ASSERT_TRUE(r) << r.error().message;
     const CandidateResult* alt = nullptr;

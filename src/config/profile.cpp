@@ -807,19 +807,19 @@ std::vector<Profile> builtin_profiles() {
     // block. 2^27 is the largest window a zstd decoder accepts by default
     // (D-0076).
     v.back().codecs["zstd"].params["window_log"] = 27;
-    v.push_back(materialize(
-        "Maximum", "Explores reversible transformations, codec alternatives, dictionaries, and high levels.",
-        Objective::minimize_size, 2,
-        {{"zstd", "level", 19},
-         {"lzma2", "preset", 9},
-         {"brotli", "quality", 11},
-         {"bsc", "", 0},
-         {"ppmd", "order", 8}},
-        true, false, 64, true));
-    // Similar streams in earlier blocks are delta-coded; within a block the
-    // long codec histories cover the full 64 MiB solid block (D-0036, D-0086).
-    v.back().codecs["zstd"].params["window_log"] = 26;
-    v.back().codecs["brotli"].params["lgwin"] = 26;
+    v.push_back(materialize("Maximum", "Explores reversible transformations, strong codecs, and high levels.",
+                            Objective::minimize_size, 2,
+                            {{"lzma2", "preset", 9}, {"bsc", "", 0}, {"ppmd", "order", 8}}, true, false, 64,
+                            true));
+    // 7-Zip's encoder alone: liblzma's made no block smaller (D-0113).
+    v.back().codecs["lzma2"].params["extreme"] = 1;
+    v.back().codecs["lzma2"].params["encoder"] = 1;
+    // Similar streams in earlier blocks are delta-coded, by zstd, which is off
+    // for everything else like Brotli: both take longer than the rest together
+    // and make only mail 6% smaller (D-0113). Within a block the long codec
+    // histories cover the full 64 MiB solid block (D-0036, D-0086).
+    v.back().codecs["zstd"] = {false, {{"level", 19}, {"window_log", 26}}};
+    v.back().codecs["brotli"] = {false, {{"quality", 11}, {"lgwin", 26}}};
     v.back().codecs["ppmd"].params["memory_mib"] = 64;
     v.back().deduplication.similarity_detection = true;
     v.back().transforms["xz-rebuild"] = false; // as at Balanced: 60 KB for each second of extraction

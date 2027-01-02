@@ -144,11 +144,11 @@ TEST(TransformGuard, KeepsATransformOnlyWhenItsPartsAreSmaller) {
 // which took the whole for it and made the archive larger (D-0112).
 TEST(TransformGuard, ALargeZipFileIsMeasuredOnEightMiB) {
     TempDir t;
-    constexpr std::size_t kSize = std::size_t{16} << 20, kNear = std::size_t{400} << 10;
+    constexpr std::size_t kSize = std::size_t{16} << 20, kNear = std::size_t{32} << 10;
     Bytes raw(kSize);
     std::mt19937 g(3);
     for (auto& b : raw)
-        b = static_cast<std::uint8_t>(g() & 0x7F);
+        b = static_cast<std::uint8_t>(g() & 0x3F);
     for (std::size_t k = 0; k < 4; ++k) {
         const std::size_t window = std::size_t{256} << 10, at = k * (kSize - window) / 3;
         const std::size_t lo = at < kNear ? 0 : at - kNear, hi = std::min(kSize, at + window + kNear);

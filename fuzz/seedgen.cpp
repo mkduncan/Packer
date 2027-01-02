@@ -903,7 +903,7 @@ int main(int argc, char** argv) {
             ++failures;
         }
     }
-    // Methods that an update of the archive with Maximum would keep (see fuzz_archive.cpp).
+    // Methods that an update of the archive with Maximum would keep (see fuzz_repack.cpp).
     const auto maximum = engine::make_optimizer_config(*config::find_builtin("Maximum"), true,
                                                        std::chrono::steady_clock::now());
     const auto* delta = Registry::instance().find("delta");
@@ -1490,7 +1490,7 @@ int main(int argc, char** argv) {
     }
 
     // repack packs with the methods that these archives name.
-    stdfs::copy(out / "archive", out / "repack", stdfs::copy_options::overwrite_existing, ec);
+    stdfs::copy(out / "archive", out / "repack", stdfs::copy_options::recursive, ec);
     if (ec) {
         std::fprintf(stderr, "seeds of repack: %s\n", ec.message().c_str());
         ++failures;

@@ -40,7 +40,7 @@ jobs:
           B new
           for p in $(jq -r '.variants[]?' exp/plan.json); do git apply "exp/$p.patch"; B "$p"; git apply -R "exp/$p.patch"; done
           cmake --build --preset linux-static-core --target packer_baseline_zstd >/dev/null 2>&1 && cp build/linux-static-core/baselines/zstd stage/baselines/ || true
-          gh release download v0.9.0 --repo "$GITHUB_REPOSITORY" --pattern 'packer-0.9.0-linux-x64-static.tar.gz' --dir /tmp/r
+          gh release download v0.9.0 --repo "$GITHUB_REPOSITORY" --pattern 'packer-0.9.0-linux-x64.tar.gz' --dir /tmp/r
           tar -xzf /tmp/r/*.tar.gz -C /tmp/r
           cp "$(find /tmp/r -type f -name packer -perm -u+x | head -n 1)" stage/packer-0.9.0
           ccache -s | head -5; ls -l stage

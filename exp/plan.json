@@ -1,7 +1,37 @@
-{"variants": [], "jobs": [
- {"name": "slow", "corpora": "office tar-xz iso", "run": "python3 exp/duel.py 3 office,tar-xz,iso 'base=packer-0.9.0|Balanced||r1' 'new=packer-new|Balanced'"},
- {"name": "jar", "corpora": "jar", "run": "bash exp/srczip.sh; python3 exp/duel.py 3 jar,srczip 'base=packer-0.9.0|Balanced' 'new=packer-new|Balanced'; python3 exp/duel.py 3 jar 'base=packer-0.9.0|Maximum||r1' 'new=packer-new|Maximum||r1'; python3 exp/duel.py 1 srczip 'base=packer-0.9.0|Maximum' 'new=packer-new|Maximum'"},
- {"name": "old", "corpora": "public-text logs binaries mixed sources wav-cc0 docs-office gif-docs base64-text tables enwik8 silesia", "run": "python3 exp/duel.py 5 public-text,logs,binaries,mixed,sources,wav-cc0,docs-office,gif-docs,base64-text,tables,enwik8,silesia 'base=packer-0.9.0|Balanced' 'new=packer-new|Balanced'"},
- {"name": "rest", "corpora": "pdf game-data sqlite mail", "run": "python3 exp/duel.py 3 pdf,game-data,sqlite,mail 'base=packer-0.9.0|Balanced' 'new=packer-new|Balanced'"},
- {"name": "zopfli", "corpora": "game-data sources public-text docs-office", "run": "python3 exp/zopf.py .deps/dl && python3 exp/duel.py 1 zopfli 'base=packer-0.9.0|Balanced' 'new=packer-new|Balanced'"}
-]}
+{
+ "variants": [
+  "pix"
+ ],
+ "jobs": [
+  {
+   "name": "bal",
+   "corpora": "enwik8 silesia gif-docs docs-office jar office",
+   "run": "python3 exp/duel.py 3 enwik8,silesia,gif-docs,docs-office,jar 'base=packer-0.9.0|Balanced' 'new=packer-new|Balanced'; python3 exp/duel.py 1 office 'base=packer-0.9.0|Balanced' 'new=packer-new|Balanced'"
+  },
+  {
+   "name": "max-small",
+   "corpora": "public-text logs mixed sources wav-cc0 docs-office tables",
+   "run": "python3 exp/duel.py 3 docs-office,sources,mixed,tables,public-text,logs,wav-cc0 'base=packer-0.9.0|Maximum' 'new=packer-new|Maximum' 'one=packer-new|Maximum||r1,t1' 'two=packer-new|Maximum||r1,t2' 'eight=packer-new|Maximum||r1,t8'"
+  },
+  {
+   "name": "max-large",
+   "corpora": "silesia enwik8 binaries",
+   "run": "python3 exp/duel.py 2 binaries,silesia,enwik8 'base=packer-0.9.0|Maximum||r1' 'new=packer-new|Maximum' 'one=packer-new|Maximum||r1,t1' 'eight=packer-new|Maximum||r1,t8'"
+  },
+  {
+   "name": "max-pixels",
+   "corpora": "gif-docs base64-text game-data",
+   "run": "python3 exp/duel.py 1 gif-docs,base64-text,game-data 'base=packer-0.9.0|Maximum' 'new=packer-new|Maximum' 'pix=packer-pix|Maximum'"
+  },
+  {
+   "name": "max-new",
+   "corpora": "mail sqlite jar pdf office",
+   "run": "python3 exp/duel.py 1 mail,sqlite,jar,pdf 'base=packer-0.9.0|Maximum' 'new=packer-new|Maximum'; python3 exp/duel.py 1 office 'new=packer-new|Maximum'"
+  },
+  {
+   "name": "extreme",
+   "corpora": "docs-office mail",
+   "run": "python3 exp/duel.py 1 docs-office,mail 'base=packer-0.9.0|Extreme' 'new=packer-new|Extreme'"
+  }
+ ]
+}
