@@ -15,9 +15,9 @@ namespace {
 
 // Smaller files are searched faster than they are handed over.
 constexpr std::uint64_t kMinFile = 512;
-// The search holds a file, its inflated parts and, for pictures, their
-// coefficients: this many times the file, for most.
-constexpr std::uint64_t kHeldPerByte = 8;
+// The search holds a file and its inflated parts: this many times the file, for
+// most. For a JPEG image Brunsli keeps the coefficients and a word for each symbol.
+constexpr std::uint64_t kHeldPerByte = 8, kHeldPerJpegByte = 48;
 // Text below this size has no transform that is worth reading it twice.
 constexpr std::uint64_t kSmallText = 64u << 10;
 
@@ -54,12 +54,17 @@ SearchAhead::SearchAhead(std::vector<File> files, const config::Profile& profile
     : files_(std::move(files)), profile_(profile), guard_(guard), shares_parts_(shares_parts),
       deadline_(deadline), budget_(budget) {
     guard_.second_thread = false; // the threads have files of their own
-    const auto many = std::ranges::count_if(files_, [&](const File& f) { return worthwhile(f); });
+    std::size_t many = 0;
+    for (const File& f : files_)
+        if (worthwhile(f)) {
+            ++many;
+            left_ += f.size;
+        }
     if (threads < 2 || many < 2)
         return;
     thread_count_ = threads;
     on_stop_.emplace(stop, Wake{this});
-    const auto n = std::min<std::size_t>(threads, static_cast<std::size_t>(many));
+    const auto n = std::min<std::size_t>(threads, many);
     threads_.reserve(n);
     try {
         for (std::size_t i = 0; i < n; ++i)
@@ -106,17 +111,34 @@ std::shared_ptr<Findings> SearchAhead::take(std::size_t i) {
         it = work_.erase(it);
         freed = true;
     }
+    if (freed)
+        cv_.notify_all();
     std::shared_ptr<Findings> found;
     if (next_ <= i) {
-        next_ = i + 1;
+        for (; next_ <= i; ++next_)
+            left_ -= worthwhile(files_[next_]) ? files_[next_].size : 0;
     } else if (const auto it = work_.find(i); it != work_.end()) {
         cv_.wait(lock, [&] { return it->second.done; });
         found = it->second.found;
     }
-    lock.unlock();
-    if (freed)
-        cv_.notify_all();
     return found;
+}
+
+// Counts `bytes` for file `i`, which a thread is at work on, as soon as there is
+// room. The first file that is not done does not wait, since the caller may wait
+// for it. False when the job ends.
+bool SearchAhead::claim(std::size_t i, std::uint64_t bytes) {
+    std::unique_lock lock(m_);
+    Work& w = work_.at(i);
+    if (bytes > w.held) {
+        cv_.wait(lock, [&] {
+            return stop_.stop_requested() || held_ - w.held + bytes <= budget_ ||
+                   std::ranges::find_if(work_, [](const auto& o) { return !o.second.done; })->first == i;
+        });
+        held_ += bytes - w.held;
+        w.held = bytes;
+    }
+    return !stop_.stop_requested();
 }
 
 void SearchAhead::work() {
@@ -137,13 +159,12 @@ void SearchAhead::work() {
         held_ += w.held;
         expansion_ += w.expansion;
         ++running_;
-        // The caller is at work too. Where few files are left, each gets more threads.
-        const auto threads = static_cast<unsigned>(
-            std::max<std::size_t>(1, thread_count_ / (running_ + 1 + (files_.size() - next_))));
+        // As many threads as the file is of what is left, so that it does not end last.
+        const auto threads = static_cast<unsigned>((f.size * thread_count_ + left_ - 1) / left_);
         lock.unlock();
         std::shared_ptr<Findings> found;
         try {
-            found = search(f, threads);
+            found = search(i, threads);
         } catch (const std::exception&) { // the caller meets the same, or has more memory
             found = nullptr;
         }
@@ -152,6 +173,7 @@ void SearchAhead::work() {
         held_ = held_ - w.held + held;
         w.held = held;
         expansion_ -= w.expansion;
+        left_ -= f.size;
         --running_;
         w.found = std::move(found);
         w.done = true;
@@ -159,8 +181,8 @@ void SearchAhead::work() {
     }
 }
 
-std::shared_ptr<Findings> SearchAhead::search(const File& f, unsigned threads) {
-    const auto start = std::chrono::steady_clock::now();
+std::shared_ptr<Findings> SearchAhead::search(std::size_t i, unsigned threads) {
+    const File& f = files_[i];
     const auto file = fs::InputFile::open_source(*f.path);
     if (!file)
         return nullptr;
@@ -176,6 +198,9 @@ std::shared_ptr<Findings> SearchAhead::search(const File& f, unsigned threads) {
     const auto cls = analysis::classify(ByteSpan(whole).first(head), f.size, f.name);
     if (!stream_transform_for(profile_, cls, f.name, f.size))
         return nullptr;
+    if (cls.base_format == "jpeg" && !claim(i, f.size * kHeldPerJpegByte))
+        return nullptr;
+    const auto start = std::chrono::steady_clock::now();
     if (!file->read_exact_at(head, MutableByteSpan(whole).subspan(head)))
         return nullptr;
     std::optional<std::chrono::steady_clock::time_point> deadline;

@@ -282,19 +282,23 @@ bool repeats_far(ByteSpan block) {
             h = (h ^ load(i + k)) * 0xC2B2AE3D27D4EB4Fu + (h >> 29);
         return h;
     };
+    const auto windows = [&](std::size_t from, std::size_t to) {
+        std::vector<std::uint64_t> out;
+        out.reserve((to - from) / 200);
+        for (std::size_t i = from; i + kWindow <= to; ++i)
+            if (const auto h = chosen(i))
+                out.push_back(h);
+        std::ranges::sort(out);
+        return out;
+    };
     const std::size_t half = block.size() / 2;
-    std::vector<std::uint64_t> first;
-    first.reserve(half / 200);
-    for (std::size_t i = 0; i + kWindow <= half; ++i)
-        if (const auto h = chosen(i))
-            first.push_back(h);
-    std::ranges::sort(first);
-    std::size_t seen = 0, all = 0;
-    for (std::size_t i = half; i + kWindow <= block.size(); ++i)
-        if (const auto h = chosen(i)) {
-            ++all;
-            seen += std::ranges::binary_search(first, h) ? 1 : 0;
-        }
+    const auto first = windows(0, half);
+    auto second = windows(half, block.size());
+    const std::size_t all = second.size();
+    // What comes again within the second half needs no larger block.
+    second.erase(std::ranges::unique(second).begin(), second.end());
+    const auto seen = static_cast<std::size_t>(
+        std::ranges::count_if(second, [&](std::uint64_t h) { return std::ranges::binary_search(first, h); }));
     return all >= 64 && seen * 8 >= all;
 }
 
@@ -1847,7 +1851,7 @@ void apply_deterministic_stripping(fs::ScanResult& scan, const CreateOptions& o,
 }
 
 // Bytes that the search of the next files may hold.
-constexpr std::uint64_t kSearchedAhead = 128ull << 20;
+constexpr std::uint64_t kSearchedAhead = 96ull << 20;
 
 // Phase 2: read, classify, transform, deduplicate, and ingest every scanned
 // entry and its alternate streams into the block builder and index.

@@ -1712,6 +1712,10 @@ TEST(GrownBlocks, RepeatsAreLookedForInTheFirstHalf) {
     EXPECT_FALSE(packer::engine::detail::repeats_far(little));
     std::copy_n(little.begin(), 256u << 10, little.end() - (256u << 10)); // a quarter
     EXPECT_TRUE(packer::engine::detail::repeats_far(little));
+    Bytes frames = versions(2u << 20, 1); // the same 64 KiB, which are never far
+    for (std::size_t at = 64u << 10; at < frames.size(); at += 64u << 10)
+        std::copy_n(frames.begin(), 64u << 10, frames.begin() + static_cast<std::ptrdiff_t>(at));
+    EXPECT_FALSE(packer::engine::detail::repeats_far(frames));
 }
 
 // Its samples do not show the repeats it was grown for.

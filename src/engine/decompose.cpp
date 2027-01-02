@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <format>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <new>
 #include <unordered_set>
@@ -136,11 +137,23 @@ std::vector<ByteSpan> deduplicated(const std::vector<ByteSpan>& pieces, const De
     return out;
 }
 
-// What an output of `tf` depends on besides the number of threads.
+// A budget above this changes nothing in an output of `tf` for `size` bytes:
+// DEFLATE packs to a 1032nd at best, and transforms that do not decompress keep
+// the size, or nearly.
+std::uint64_t most_expansion(const StreamTransform& tf, std::uint64_t size) {
+    const std::string_view key = tf.info().key;
+    if (key == "deflate-rebuild")
+        return size * 1040;
+    return key.ends_with("-rebuild") ? std::numeric_limits<std::uint64_t>::max() : size * 2;
+}
+
+// What an output of `tf` depends on besides the number of threads. What is left
+// of the budget is less for a part that stands behind one the archive holds.
 Digest256 output_key(const StreamTransform& tf, ByteSpan data, const TransformContext& tc, bool can_cut) {
     Blake3 h;
     const std::string head = std::format("{} {} {} {} {} {}|", tf.info().key, data.size(), tc.hint.size(),
-                                         tc.max_expansion, tc.max_stream_inflation, can_cut);
+                                         std::min(tc.max_expansion, most_expansion(tf, data.size())),
+                                         tc.max_stream_inflation, can_cut);
     h.update(as_bytes(head));
     h.update(data);
     h.update(tc.hint);
