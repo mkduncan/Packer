@@ -82,8 +82,9 @@ struct Classification {
     bool extension_mismatch = false; // content contradicts the extension's usual format
     bool text_content = false;       // the format was found in text (its content group is "text")
     bool bulk = false;               // inflated to many times its document's size (set by Decomposer)
-    // Bytes of one unit of the content, where the format says so: 2 for UTF-16
-    // text, the width of a sample, a number, or a pixel of plain data; else 0.
+    // What plain data is made of, where the format says so, and the bytes of one of them; else none and 0.
+    enum class Unit : std::uint8_t { none, utf16, integer, real, sample, pixel };
+    Unit unit = Unit::none;
     std::uint8_t unit_bytes = 0;
 };
 

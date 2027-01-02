@@ -21,8 +21,14 @@ std::string name_of(const Content& c) {
         return "DNA";
     case Kind::font:
         return "fonts";
-    case Kind::numbers:
-        return std::format("units of {} bytes", c.unit);
+    case Kind::integers:
+        return std::format("{}-byte integers", c.unit);
+    case Kind::reals:
+        return std::format("{}-byte floating-point numbers", c.unit);
+    case Kind::samples:
+        return std::format("{}-byte samples", c.unit);
+    case Kind::pixels:
+        return std::format("{}-byte pixels", c.unit);
     case Kind::x86:
         return "x86 code";
     case Kind::arm64:
@@ -70,18 +76,21 @@ struct Value {
 // The settings of the LZMA codecs for a kind of content; empty for the general ones (lc 3, lp 0, pb 2).
 std::span<const Value> lzma_settings(const Content& c) {
     static constexpr Value text[] = {{"lc", 4}, {"lp", 0}, {"pb", 0}};
-    static constexpr Value utf16[] = {{"lc", 3}, {"lp", 1}, {"pb", 1}};
+    static constexpr Value font[] = {{"lc", 3}, {"lp", 0}, {"pb", 1}};
+    static constexpr Value x86[] = {{"lc", 4}, {"lp", 0}, {"pb", 2}};
     static constexpr Value words[] = {{"lc", 2}, {"lp", 2}, {"pb", 2}};
     static constexpr Value halves[] = {{"lc", 3}, {"lp", 1}, {"pb", 1}};
-    static constexpr Value bundles[] = {{"lc", 0}, {"lp", 4}, {"pb", 4}};
-    static constexpr Value doubles[] = {{"lc", 1}, {"lp", 3}, {"pb", 3}};
-    static constexpr Value triples[] = {{"lc", 3}, {"lp", 0}, {"pb", 0}};
+    static constexpr Value bundles[] = {{"lc", 0}, {"lp", 4}, {"pb", 3}};
+    static constexpr Value shorts[] = {{"lc", 1}, {"lp", 1}, {"pb", 1}};
+    static constexpr Value sound[] = {{"lc", 0}, {"lp", 1}, {"pb", 1}};
+    static constexpr Value reals[] = {{"lc", 1}, {"lp", 3}, {"pb", 3}};
     switch (c.kind) {
     case Kind::text:
-    case Kind::dna:
         return text;
-    case Kind::utf16:
-        return utf16;
+    case Kind::font:
+        return font;
+    case Kind::x86:
+        return x86;
     case Kind::arm64:
     case Kind::arm:
     case Kind::powerpc:
@@ -92,10 +101,20 @@ std::span<const Value> lzma_settings(const Content& c) {
         return halves;
     case Kind::ia64:
         return bundles;
-    case Kind::numbers:
-        return c.unit == 2 ? halves : c.unit == 4 ? words : c.unit == 8 ? doubles : triples;
-    case Kind::font:
-    case Kind::x86:
+    case Kind::integers:
+        return c.unit == 2   ? shorts
+               : c.unit == 4 ? std::span<const Value>(words)
+               : c.unit == 8 ? std::span<const Value>(reals)
+                             : std::span<const Value>();
+    case Kind::reals:
+        return c.unit == 4 || c.unit == 8 ? reals : std::span<const Value>();
+    case Kind::samples:
+        // Behind a filter 4 is the distance to the sample before of the same side.
+        return c.unit == 2 || (c.filtered && c.unit == 4) ? sound : std::span<const Value>();
+    case Kind::pixels:
+        return c.unit == 3 ? text : std::span<const Value>();
+    case Kind::utf16:
+    case Kind::dna:
     case Kind::general:
         break;
     }
@@ -130,7 +149,8 @@ std::span<const Value> brotli_settings(const Content& c, std::int64_t quality) {
         return finds ? std::span<const Value>() : x86;
     case Kind::utf16:
         return finds ? std::span<const Value>() : halves;
-    case Kind::numbers:
+    case Kind::integers:
+    case Kind::reals:
         if (finds)
             return {};
         if (c.unit == 2)
@@ -142,6 +162,8 @@ std::span<const Value> brotli_settings(const Content& c, std::int64_t quality) {
         break;
     case Kind::text:
     case Kind::dna:
+    case Kind::samples:
+    case Kind::pixels:
     case Kind::general:
         break;
     }
@@ -162,14 +184,27 @@ Content content_of(const analysis::Classification& c) {
     if (c.format == "fasta")
         return {Kind::dna, 0};
     if (analysis::holds_text(analysis::content_group(c)))
-        return {c.unit_bytes == 2 ? Kind::utf16 : Kind::text, 0};
+        return {c.unit == analysis::Classification::Unit::utf16 ? Kind::utf16 : Kind::text, 0};
     if (c.format == "font" || c.format == "ttc")
         return {Kind::font, 0};
     for (const std::string& t : c.recommended_transforms)
         if (const auto machine = code_behind(t))
             return {*machine, 0};
-    if (c.unit_bytes > 1)
-        return {Kind::numbers, c.unit_bytes};
+    if (c.unit_bytes < 2)
+        return {};
+    switch (c.unit) {
+    case analysis::Classification::Unit::integer:
+        return {Kind::integers, c.unit_bytes};
+    case analysis::Classification::Unit::real:
+        return {Kind::reals, c.unit_bytes};
+    case analysis::Classification::Unit::sample:
+        return {Kind::samples, c.unit_bytes};
+    case analysis::Classification::Unit::pixel:
+        return {Kind::pixels, c.unit_bytes};
+    case analysis::Classification::Unit::utf16:
+    case analysis::Classification::Unit::none:
+        break;
+    }
     return {};
 }
 
@@ -184,15 +219,22 @@ Content most_of(const std::map<Content, std::uint64_t>& bytes) {
 }
 
 Content behind(const Content& content, const MethodInfo& filter, const ParamValues& params) {
-    if (const auto machine = code_behind(filter.key))
-        return {*machine, 0};
-    // These put the bytes of a value, or its bits, far from each other.
-    if (filter.key == "byte-shuffle" || filter.key == "bit-shuffle")
-        return {Kind::numbers, 1};
-    if (!params.empty() && (filter.key == "delta" || filter.key == "xor-delta" || filter.key == "int-delta" ||
-                            filter.key == "delta-of-delta" || filter.key == "endian-swap"))
-        return {Kind::numbers, static_cast<std::uint8_t>(params[0])};
-    return content;
+    Content c = content;
+    c.filtered = true;
+    if (const auto machine = code_behind(filter.key)) {
+        c.kind = *machine;
+        c.unit = 0;
+    } else if (filter.key == "byte-shuffle" || filter.key == "bit-shuffle") {
+        c.kind = Kind::general; // the bytes of a value, or its bits, are far from each other
+        c.unit = 0;
+    } else if (!params.empty() &&
+               (filter.key == "delta" || filter.key == "xor-delta" || filter.key == "int-delta" ||
+                filter.key == "delta-of-delta" || filter.key == "endian-swap")) {
+        if (c.kind != Kind::reals && c.kind != Kind::samples && c.kind != Kind::pixels)
+            c.kind = Kind::integers;
+        c.unit = static_cast<std::uint8_t>(params[0]);
+    }
+    return c;
 }
 
 std::string settle_by_content(const BlockMethod& codec, ParamValues& params, const Content& content) {

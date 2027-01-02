@@ -1,7 +1,7 @@
 // Settings that compressors have for kinds of content (D-0117): the bits that
 // LZMA gives to a byte's place and to the byte before it, Brotli's mode for
-// fonts and its distance codes. What a block holds decides them, unless the
-// profile gives a value.
+// fonts and its distance codes, and the transforms that Kanzi puts before its
+// own. What a block holds decides them, unless the profile gives a value.
 #pragma once
 
 #include "analysis/identify.hpp"
@@ -22,7 +22,10 @@ struct Content {
         utf16,
         dna,
         font,
-        numbers, // or samples, or pixels: units of `unit` bytes
+        integers, // of `unit` bytes, as the next three
+        reals,
+        samples, // of sound
+        pixels,
         x86,
         arm64,
         arm,
@@ -34,13 +37,14 @@ struct Content {
     };
     Kind kind = Kind::general;
     std::uint8_t unit = 0;
+    bool filtered = false; // a block filter has changed it
 
     auto operator<=>(const Content&) const = default;
 };
 
 Content content_of(const analysis::Classification& c);
 
-// The content that makes up at least three quarters of the bytes, or the general one.
+// The content that makes up more than three quarters of the bytes, or the general one.
 Content most_of(const std::map<Content, std::uint64_t>& bytes);
 
 // What `content` is behind a block filter with these parameters.
