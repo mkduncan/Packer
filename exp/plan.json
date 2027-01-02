@@ -1,11 +1,11 @@
 {
  "variants": [
   "pix",
-  "pixn"
+  "pixn",
+  "nogrow"
  ],
  "refs": [
-  "i3=8e005366a6941b75cb7218ed09f2d42c6c08a96d",
-  "i5=a93193da26971ccf7968981675ad159112844e80"
+  "i3=8e005366a6941b75cb7218ed09f2d42c6c08a96d"
  ],
  "san": [
   {
@@ -64,12 +64,12 @@
   {
    "name": "grow-bal",
    "corpora": "enwik8 silesia public-text binaries logs mixed sources wav-cc0 tables gif-docs base64-text docs-office office jar pdf game-data mail sqlite tar-xz iso",
-   "run": "python3 exp/duel.py 5 enwik8,silesia,public-text,binaries,logs,mixed,sources,wav-cc0,tables,gif-docs,base64-text,docs-office,mail,sqlite,tar-xz,iso,jar,pdf 'i5=packer-i5|Balanced||' 'new=packer-new|Balanced||'; python3 exp/duel.py 3 office,game-data 'i5=packer-i5|Balanced||' 'new=packer-new|Balanced||'"
+   "run": "python3 exp/duel.py 5 enwik8,silesia,public-text,binaries,logs,mixed,sources,wav-cc0,tables,gif-docs,base64-text,docs-office,mail,sqlite,tar-xz,iso,jar,pdf 'nogrow=packer-nogrow|Balanced||' 'new=packer-new|Balanced||'; python3 exp/duel.py 3 office,game-data 'nogrow=packer-nogrow|Balanced||' 'new=packer-new|Balanced||'"
   },
   {
    "name": "grow-max",
    "corpora": "enwik8 silesia public-text binaries logs mixed sources wav-cc0 tables gif-docs base64-text docs-office jar pdf mail sqlite tar-xz iso",
-   "run": "python3 exp/duel.py 3 enwik8,silesia,public-text,binaries,logs,mixed,sources,wav-cc0,tables,gif-docs,base64-text,docs-office,mail,sqlite,tar-xz,iso,jar,pdf 'i5=packer-i5|Maximum||' 'new=packer-new|Maximum||'"
+   "run": "python3 exp/duel.py 3 enwik8,silesia,public-text,binaries,logs,mixed,sources,wav-cc0,tables,gif-docs,base64-text,docs-office,mail,sqlite,tar-xz,iso,jar,pdf 'nogrow=packer-nogrow|Maximum||' 'new=packer-new|Maximum||'"
   }
  ]
 }

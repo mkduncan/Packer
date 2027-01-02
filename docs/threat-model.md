@@ -80,6 +80,7 @@ decode memory.
 | Name length, path depth | 64 KiB, 4,096 parent directory links (at most 4,097 path components) |
 | Metadata value, records per entry | 64 MiB, 65,536 (at most `2^24` sparse ranges per entry) |
 | Blocks decoded ahead | 512 MiB of decode memory |
+| Files rebuilt ahead (D-0114) | 32 MiB of results, 96 MiB for the work on them, and 128 MiB of blocks, over all threads; a file that needs more is rebuilt by the thread that writes |
 | Memory to repair an archive | 128 MiB for the sectors of a part, 40 MiB for its checksums, and 256 KiB for each thread (17 at most) |
 | Chunk references an index implies | `2^28` default (`--chunk-ref-limit`), each stored stream's ranges once and every file's through derived streams per use, where an empty stream counts as one (D-0064) |
 | Bytes an extraction writes | the destination's free space (`--no-space-check` turns this off), and `--max-output` when set, checked before anything is written (D-0062) |
