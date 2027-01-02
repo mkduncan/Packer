@@ -39,7 +39,7 @@ jobs:
           find $KZ -type f -name 'kanzi*' -perm -u+x | head; cp "$(find $KZ -type f -name kanzi -perm -u+x | head -1)" /tmp/kanzi
       - name: Files
         run: |
-          python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only silesia,sources,tables,wav-cc0,game-data
+          python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only silesia sources tables wav-cc0 game-data
           python3 exp/mk.py /tmp/corpora /tmp/k
       - name: Measure
         run: |
