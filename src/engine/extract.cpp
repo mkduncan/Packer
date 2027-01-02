@@ -1280,17 +1280,14 @@ Status Job::run() {
             }
         }
         r_.plan_streams(streams);
-        watch_decoding(r_, r_.blocks_read(streams), threads, pr_.meter());
+        watch_decoding(r_, r_.read_order(streams), threads, pr_.meter());
         if (o_.last_job && r_.plans_large_buffers())
             sysinfo::return_large_buffers();
         if (threads > 1) {
             r_.decode_ahead(r_.read_order(streams), threads, o_.decode_ahead_bytes, stop_);
-            if (o_.existing != ExistingPolicy::resume) {
-                const std::uint64_t derived_budget =
-                    std::min<std::uint64_t>(o_.decode_ahead_bytes / 4, 16ull << 20);
-                if (derived_budget >= (1ull << 20))
-                    r_.prefetch_derived(streams, threads, derived_budget, stop_);
-            }
+            if (o_.existing != ExistingPolicy::resume)
+                r_.prefetch_derived(streams, threads,
+                                    archive::ArchiveReader::rebuild_ahead(o_.decode_ahead_bytes), stop_);
         }
     }
 

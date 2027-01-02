@@ -13,6 +13,7 @@
 #include "core/error.hpp"
 #include "core/hash.hpp"
 #include "engine/create.hpp"
+#include "engine/decompose.hpp"
 #include "engine/dedup.hpp"
 #include "engine/dictionary.hpp"
 #include "engine/old_version.hpp"
@@ -53,6 +54,12 @@ struct BuilderBudgets {
 };
 
 BuilderBudgets compute_builder_budgets(const config::Profile& profile, OptimizerConfig& cfg);
+
+// Whether 16% or more of the second half of `block` occurs in its first
+// half, by one 32-byte window in 256, chosen by its content. What occurs in the
+// second half several times counts once. Two threads, if there are, look at a
+// half each.
+bool repeats_far(ByteSpan block, unsigned threads = 1);
 
 class Builder {
 public:
@@ -132,6 +139,7 @@ private:
         std::uint64_t dict_cost = 0, dict_gain = 0;
         std::uint32_t dict_tests = 0;
         std::uint64_t sealed = 0;
+        std::uint64_t grown = 0;           // raw bytes of the open block, when more than the profile's
         std::vector<std::size_t> versions; // of the files in `buf`
     };
     static constexpr std::uint32_t kMaxDictionaryTests = 8;
@@ -166,6 +174,7 @@ private:
     Status start_training(Lane& L);
     Status dictionary_step(Lane& L);
     Status seal_dictionary(Lane& L);
+    bool may_grow(const Lane& L) const;
     Status seal(Lane& L);
     std::optional<BlockHint::Dictionary> old_dictionary(const std::vector<std::size_t>& versions);
     std::uint64_t block_need(const BlockHint& hint, std::uint64_t raw_bytes) const;
@@ -324,7 +333,8 @@ Result<ReadOutcome>
 read_stream_into(Builder& b, SharedStreams& shared, SimilarStreams& similar, archive::Index& index,
                  const std::filesystem::path& path, std::string_view name, const config::Profile& profile,
                  bool deterministic, bool reencode, const std::optional<fs::FileStamp>& expected_identity,
-                 fs::FileStamp* stamp_out, Progress& pr, const std::stop_token& stop, unsigned threads);
+                 fs::FileStamp* stamp_out, Progress& pr, const std::stop_token& stop, unsigned threads,
+                 Findings* found = nullptr); // what a SearchAhead found in the file
 
 Result<ReadOutcome> copy_stream_reencode(archive::ArchiveReader& reader, std::uint64_t old_stream,
                                          std::uint64_t expected_size, const Digest256& expected_digest,

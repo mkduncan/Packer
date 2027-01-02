@@ -23,7 +23,8 @@ Creation reads the inputs in scan order and routes each stream to a **lane**
    `gif-rebuild` unpacks, and the cells that `column-split` puts together
    fill separate solid blocks; otherwise all streams
    share `all`. The lane `pixels` is not tried with Brotli or block filters,
-   and above 16 MiB with one LZMA2 encoder only (D-0102).
+   and above 16 MiB with one LZMA2 encoder only (D-0102); 7-Zip's encoder runs
+   there without `extreme` (D-0113).
 3. A rule forcing the method (`store`, `codec:<key>`) gives the stream a
    lane of its own within that group, named
    `rule <n> (<pattern> -> <action>)` with `n` counted from 1 as the rules
@@ -32,7 +33,7 @@ Creation reads the inputs in scan order and routes each stream to a **lane**
 
 Within a lane, files keep the scan order (depth first) unless the lane holds
 parallel trees, for example two releases of one project side by side, and is
-larger than two solid blocks. Then files with the same path below their tree
+larger than two solid blocks of the profile. Then files with the same path below their tree
 are placed next to each other, so both versions fall into one solid block
 (`src/engine/create.cpp`, D-0093). Two solid blocks are 64 MiB in Balanced and
 128 MiB in Maximum; smaller lanes are not reordered. On two releases of Go
@@ -55,6 +56,20 @@ compression is off). A lane's open block may also be sealed early when the
 open-block memory budget (`max_memory_mib / 3`) is reached or when an earlier
 open block holds bytes needed by a delta base. Every full block is optimized on
 a worker thread.
+
+### Blocks that grow (D-0116)
+
+A block that is full may become twice as large, up to 128 MiB, when its second
+half repeats its first (`repeats_far`, src/engine/create.cpp): of the windows of
+32 bytes one in 256 is chosen by its content, and 16% or more of those in
+the second half must occur in the first. One that occurs in the second half
+several times counts once, because what repeats nearby, as in the pictures of an
+animation, needs no larger block. Several versions of a program then share
+a block instead of starting anew every 32 MiB. This needs blocks of 32 or 64 MiB,
+an analysis depth of 1 or more, and a lane whose codec looks for repeats, and it
+keeps to `resources.max_decode_memory_mib`, to the budget for open blocks, and to
+the memory of the encoders. A grown block is not offered to `lz4`, which would not
+see the repeats, and above 48 MiB `zstd` uses its long matcher.
 
 ## Stored cost
 
@@ -106,8 +121,8 @@ never by the rolling fingerprint that finds chunk boundaries.
   bytes with an order-0 entropy of at least 7.9 bits per byte (blocks like
   that are stored when a fast probe saves under 1%, stage 2). A profile
   with a small-window codec (LZ4, DEFLATE, Snappy) references every repeat;
-  Maximum (`brotli.lgwin = 26`) and Extreme (`brotli.lgwin = 28`) leave repeats
-  across their entire 64 MiB and 256 MiB solid blocks to their codecs
+  Maximum and Extreme, whose codecs all reach as far as their blocks of 64 MiB
+  and 256 MiB, leave repeats across the entire block to their codecs
   (`fast.Dedup.InBlockRepeatsTheCodecReachesAreLeftToIt`; D-0034, D-0086).
 - **Streams:** a stream identical (size and digest) to an earlier one is
   not stored again: entries, alternate streams, and decomposition parts
@@ -239,7 +254,7 @@ differences. Within the file scope there is none.
   is smaller — and, when making the delta would force an open block holding
   the base to seal early, saves at least 1/32 of the unsaved stream size.
 - **Delta block:** the stream gets a block of its own (lane `delta
-  (<lane>)`). Open blocks holding part of the base are sealed first, since a
+  (<lane>)`), which `zstd` packs in Maximum, where it is off for all other blocks (D-0113). Open blocks holding part of the base are sealed first, since a
   block reads only earlier blocks. The optimizer measures the lane's
   candidates as usual and every admitted candidate that reads a raw
   dictionary (zstd, lz4, brotli) also with the base, with zstd's window widened
@@ -312,7 +327,7 @@ machine and are not compared here.
 |---|---|---|
 | 1 | Lightweight inspection | Each stream is classified from at most 64 KiB of its head (below); the block records its most common formats. |
 | 2 | Compressibility estimation | Order-0 entropy of the block sample. For the `compressed` lane, or entropy of at least 7.9 bits/byte, a fast LZ4 probe on 64 KiB decides: if it saves less than 1%, the block is stored. |
-| 3 | Candidate filtering | Enabled codecs, ordered by the lane's preference (`analysis::codec_preference`). `admit` applies hard limits with three parameter rewrites where supported: lowering dictionary/window size to fit `max_dictionary_mib`, lowering memory/window parameters to fit `max_decode_memory_mib`, and enforcing codec-specific parameter rules; codecs that still exceed decoder memory, `max_input`, or `check_params` are excluded. The best `max_candidates` by modeled cost are kept. |
+| 3 | Candidate filtering | Enabled codecs (`zstd` also for a delta block in a profile without a codec that reads one, D-0113), ordered by the lane's preference (`analysis::codec_preference`). `admit` applies hard limits with three parameter rewrites where supported: lowering dictionary/window size to fit `max_dictionary_mib`, lowering memory/window parameters to fit `max_decode_memory_mib`, and enforcing codec-specific parameter rules; codecs that still exceed decoder memory, `max_input`, or `check_params` are excluded. The best `max_candidates` by modeled cost are kept. |
 | 4 | Representative sampling | Skipped when `analysis_depth == 0` or when there is only one candidate and no filter candidates. Otherwise the block (or 4 evenly spaced 256 KiB slices when larger than 1 MiB) is compressed by each candidate (`max_concurrent_candidates` at a time), skipping candidates whose modeled time alone cannot beat the best measured score (`D-0046`). When the sample is the whole block, the result is kept and reused in stage 7. |
 | 5 | Parameter exploration | Depth 2 or more: the level of the best sampled candidate is varied (halfway toward its maximum for size-leaning objectives and the maximum itself at depth 3, or halfway toward its minimum otherwise), and any codec-defined `alternatives` (such as alternative encoders or strategies) are sampled as well. |
 | 6 | Reversible transformation evaluation | Block filters before the best sampled codec (below). A filter+codec chain is kept only when its sample is at least 1% smaller than the codec's alone; it then competes in stage 7 by measured cost. |
@@ -331,6 +346,61 @@ Every block gets a decision record (`BlockDecision`) with:
 `packer create --explain` prints these records. `packer analyze --explain`
 prints them for the sample blocks. The GUI planner shows them under
 "Candidate strategies per sample".
+
+## Settings that fit the content (D-0117)
+
+LZMA, Brotli, and Kanzi have settings for kinds of content. `settle_by_content`
+(src/engine/content_settings.cpp) sets them for a candidate before it is sampled, by what
+identification says of the streams in the block. More than three quarters of the block
+have to be of one kind (the first five rows together make text), and the setting is
+for what the codec is given: behind a block
+filter that is its output, so `bcj-x86 + lzma2` gets the setting for x86 code, and
+behind `byte-shuffle` and `bit-shuffle` nothing is set.
+
+| Content | `lzma`, `lzma2` (`lc`/`lp`/`pb`) | `brotli` at quality 4-9 | `brotli` at 10 and 11 | `kanzi` (`content`) at levels |
+|---|---|---|---|---|
+| General, and what no row names | 3/0/2 | generic, NPOSTFIX 0, NDIRECT 0 | the same | `general` |
+| Text | 4/0/0 | - | - | `text` at 1, 2, 7 |
+| Source code | 4/0/0 | - | - | `text` at 1, 2; `binary` at 5-7 |
+| HTML | 3/0/0 | - | - | `text` at 1, 2; `binary` at 5-7 |
+| XML, SVG | 3/0/0 | - | - | `text` at 1, 2, 5, 7 |
+| Tables in text (CSV, TSV, JSON) | 4/0/1 | - | - | `text` at 1, 2 |
+| UTF-16 text | - | NPOSTFIX 1 | - | `text` at 1, 2, 5 |
+| DNA (FASTA) | - | - | - | `DNA` at 1, 5-7; `binary` at 4 |
+| Fonts (TrueType, OpenType, and the tables inside WOFF) | 3/0/1 | mode `font` | - | `binary` at 3-7 |
+| x86 code | 4/0/2 | - | mode `font` at 10 | `programs` at 1-3, 5-7; behind a filter `binary` at 4-7 |
+| ARM64 code | 2/2/2 | NPOSTFIX 3 | mode `font` | `programs` at 1-3, 5-7; behind a filter `binary` at 5-7 |
+| ARM code | 2/2/2 | NPOSTFIX 2 | mode `font` | `binary` at 4, 5, 7; behind a filter at 6, 7 |
+| PowerPC code | 2/2/2 | NPOSTFIX 2 | mode `font` | `binary` at 4, 5, 7; behind a filter at 4-7 |
+| SPARC code | 2/2/2 | NPOSTFIX 2 | mode `font` | `binary` at 4, 7; behind a filter at 4-7 |
+| ARM Thumb code | 3/1/1 | NPOSTFIX 2 | mode `font` at 11 | `binary` at 7 |
+| RISC-V code | 3/1/1 | NPOSTFIX 3 | mode `font` at 10 | `binary` at 4, 7 |
+| IA-64 code | 0/4/4 | NPOSTFIX 3 | mode `font` | `binary` at 4-7 |
+| Integers of 2 bytes | 1/1/1 | NPOSTFIX 1 | - | `samples` at 1, 2; `binary` at 7 |
+| Integers of 4 bytes | 1/2/1; behind a filter 2/1/2 | NPOSTFIX 3, NDIRECT 120 | mode `font` | `samples` at 1; `binary` at 3-7 |
+| Integers of 8 bytes | 1/2/1; behind a filter 2/1/2 | NPOSTFIX 3, NDIRECT 120 | - | `samples` at 1; `binary` at 3-6 |
+| Floating-point numbers of 4 bytes | 0/4/3 | NPOSTFIX 3, NDIRECT 120 | mode `font` | `samples` at 1, 2, 5-7 |
+| Floating-point numbers of 8 bytes | 0/4/3 | NPOSTFIX 3, NDIRECT 120 | mode `font` at 11 | `binary` at 3-6 |
+| Sound of 16 bits | 0/1/1 | - | - | `samples` at 1, 2, 5-7 |
+| Sound of 24 bits | - | - | - | `samples` at 2, 5 |
+| Pixels of 3 bytes | 4/0/0 | - | - | `samples` at 1, 2, 5-7 |
+| Pixels of 4 bytes | 4/0/2 | NPOSTFIX 3, NDIRECT 120 | mode `font` | `samples` at 1-4; `binary` at 5-7 |
+
+"-" is the general setting: no other made such content at least 0.1% smaller in the
+measurements ([benchmarks.md](benchmarks.md#kinds)), or not reliably. Brotli's qualities
+10 and 11 search NPOSTFIX and NDIRECT themselves, and its mode `text` is never chosen
+because it changes nothing in this version of the library.
+
+- At an analysis depth of 0 or 1 (Quick, Fast Extraction, Balanced, and Custom) one
+  setting is tried for each block and method, which takes no time of its own.
+- From depth 2 on (Maximum, Extreme) the candidates that stage 7 would pack completely
+  have their sample packed with the general setting too, and the smaller one is used. The
+  note of the candidate has both sizes. The transform guard's measurements leave this out.
+- A value that the profile gives (`--set codecs.lzma2.pb=0`) is used as it is. Values
+  that the content decides and that do not go with it (`lc` + `lp` above 4) leave the
+  general setting.
+- The decision record names the setting and why: `text: lc 4, pb 0`. `packer create
+  --explain`, `packer analyze`, `packer inspect`, and the desktop program show it.
 
 ## Splitting blocks won by a slow decoder
 
@@ -361,7 +431,7 @@ block sample before stage 4, at most three:
 1. **Branch converters** that identification recommends for machine code
    making up at least a quarter of the block (x86/x86-64 PE and ELF:
    `bcj-x86`; AArch64: `bcj-arm64`; 32-bit ARM: `bcj-armthumb` and
-   `bcj-arm`; RISC-V: `bcj-riscv`; PowerPC: `bcj-ppc`; SPARC: `bcj-sparc`;
+   `bcj-arm`, in the other order when the entry point is in ARM code; RISC-V: `bcj-riscv`; PowerPC: `bcj-ppc`; SPARC: `bcj-sparc`;
    IA-64: `bcj-ia64`). At most two.
 2. **Numeric filters** (skipped when `analysis_depth == 0` or the block sample
    is smaller than 4096 bytes) for lanes that are neither `text` nor
@@ -432,6 +502,26 @@ format rules), so the block optimizer chooses codecs and filters for the
 inflated data like any other data. The file's stream is a derived stream
 listing the parts (docs/format/methods.md "Stream transforms").
 
+### Files searched side by side (D-0114)
+
+With more than one thread and no memory limit for the encoders, each thread
+searches one of the next files for what can be unpacked (`SearchAhead`,
+src/engine/search_ahead.cpp). The outputs of transforms and the guard's
+measurements are kept under a digest of everything that they were made from, and
+the thread that walks through the files in order takes them from there instead of
+computing them again. A file that is a large part of what is left is searched with
+several threads, so that it does not end last. The threads decide nothing, and the
+archive is the same with any number of them. What is found and not yet used, and
+what the threads take, stays within 96 MiB beside the file that comes next, which
+takes what it needs. A thread waits before it takes more, and at least eight times
+its size is counted for a file in work and 48 times for a JPEG image, for which
+Brunsli needs that much, so large photos are packed nearly one after another. A file
+of more than 12 MiB is left to the walk, which has all threads for it.
+
+An extraction rebuilds the next files ahead of their turn in the same way, in a
+window of 32 MiB that moves along the archive (`DerivedPrefetcher`,
+src/archive/reader.cpp). The blocks under them take at most 128 MiB.
+
 ### Keeping the original (D-0061)
 
 A transform that inflates data (deflate-rebuild, bzip2-rebuild) can make an
@@ -446,7 +536,8 @@ reaches total more than the file and a 64th, the file is measured:
   deduplication (repeated chunks of the group cost a chunk descriptor) and
   then its block selection (`optimize_block`, the same candidates and
   objective as the blocks) on a sample: all of it up to 1 MiB, else four
-  windows of 256 KiB spread over it, scaled to its size. With more than
+  windows of 256 KiB spread over it, scaled to its size; of a ZIP file whose parts
+  are larger than 4 MiB, 8 MiB are looked at (D-0112). With more than
   1 MiB of pixels among the parts it is scaled by what zstd's fastest level
   makes of the sample and of the whole. When every group has to be measured,
   the groups are measured side by side (D-0102).
@@ -505,8 +596,8 @@ Three more rules keep the memory of both directions low:
   more while it is rebuilt. Those inside a document, a newer Office file or a ZIP
   archive are rebuilt on all threads, as many at a time as fit into 24 MiB with
   their coefficients; a larger one is rebuilt alone, and so is one repacked with
-  `jpeg-jxl`, which does not tell its size (`D-0095`). Single pictures are not
-  limited.
+  `jpeg-jxl`, which does not tell its size (`D-0095`). Files that
+  are pictures share 160 MiB (`D-0114`).
 
 The guard above measures documents a second time on up to 8 MiB when the first
 sample speaks against splitting them narrowly. This second measurement leaves

@@ -699,8 +699,10 @@ TEST(ConformanceCodecs, XorDeltaUsesDistanceParameterAcrossRange1To64) {
 TEST(ConformanceCodecs, ForgedZeroDecodeMemoryBrotliLgwin30IsRecomputedAndRefused) {
     const auto* e = Registry::instance().find("brotli");
     ASSERT_TRUE(e && e->block);
-    // Brotli parameters: {quality, lgwin, mode}; quality >= 3 enables Large Window lgwin=30 (~1 GiB).
-    const ParamValues brotli_params{3, 30, 0};
+    // Quality >= 3 enables Large Window lgwin=30 (~1 GiB).
+    ParamValues brotli_params = default_params(e->info);
+    brotli_params[*param_index(e->info, "quality")] = 3;
+    brotli_params[*param_index(e->info, "lgwin")] = 30;
     const Bytes encoded_params = serialize_params(e->info, brotli_params);
     BlockDesc bd;
     bd.raw_size = 1024;

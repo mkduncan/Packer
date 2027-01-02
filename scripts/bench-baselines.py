@@ -621,7 +621,8 @@ def render_readme_md(res: dict) -> str:
             ds_s = f"{100.0 * ds['deflate_bytes_rebuilt'] / ds['deflate_bytes_total']:.1f}%"
         else:
             ds_s = "n/a"
-        lines.append(f"| **`{cname}`** | {c['files']:,} | {raw:,} B | {pm_s} | {b_s} | {diff_s} | {ds_s} |")
+        new = f" (new in {c['since']})" if c.get("since") else ""
+        lines.append(f"| **`{cname}`**{new} | {c['files']:,} | {raw:,} B | {pm_s} | {b_s} | {diff_s} | {ds_s} |")
     lines.append("")
     # Full per-tool comparison table (every pinned tool row)
     lines.append("<details><summary>Full per-tool deterministic size table</summary>")
@@ -942,6 +943,7 @@ def main() -> None:
             "description": mf.get("description", ""),
             "license": mf.get("license", ""),
             "source": mf.get("source", ""),
+            "since": mf.get("since", ""),
             "pinned_sha256": mf.get("pinned_sha256", ""),
             "tree_sha256": mf.get("tree_sha256", ""),
         }

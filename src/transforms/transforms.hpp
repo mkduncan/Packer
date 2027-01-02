@@ -13,6 +13,15 @@ namespace packer::transforms {
 
 // DEFLATE reconstruction on the pinned reference zlib 1.3.1 (deflate_rebuild.cpp).
 const StreamTransform& deflate_rebuild();
+// Like its forward() when one stream table holds all DEFLATE streams of `input`.
+// When they need more, nothing, and `sections` are the input in consecutive
+// pieces, each with its own output (D-0112).
+struct DeflateSection {
+    std::uint64_t offset = 0, length = 0;
+    TransformOutput out;
+};
+Result<std::optional<TransformOutput>> deflate_rebuild_sections(ByteSpan input, const TransformContext& ctx,
+                                                                std::vector<DeflateSection>& sections);
 
 // Lossless JPEG repacking with the pinned Brunsli decoder (jpeg_brunsli.cpp).
 const StreamTransform& jpeg_brunsli();

@@ -29,7 +29,7 @@ Result<ResolvedStage> resolve(const Stage& st) {
                                                       std::to_string(st.method.version) +
                                                       " is not available in this build" + why);
     }
-    PACKER_TRY_ASSIGN(ParamValues p, parse_params(m->info(), st.params));
+    PACKER_TRY_ASSIGN(ParamValues p, parse_params(m->info(), st.params, st.method.version));
     if (auto st_ok = m->check_params(p); !st_ok)
         return make_error(ErrorCode::corrupt, st_ok.error().message);
     return ResolvedStage{m, std::move(p)};
@@ -81,10 +81,10 @@ Result<EncodedBlock> encode_block(ByteSpan raw, std::span<const StageSpec> stage
         // Round-trip the parameters through their stored form so the encoder
         // sees exactly what a decoder will see.
         Stage st;
-        st.method = {info.id, info.version};
+        st.method = {info.id, version_for(info, spec.params)};
         st.params = serialize_params(info, spec.params);
         st.input_size = input.size();
-        PACKER_TRY_STATUS(parse_params(info, st.params));
+        PACKER_TRY_STATUS(parse_params(info, st.params, st.method.version));
         if (ctx.stop.stop_requested())
             return make_error(ErrorCode::cancelled, "cancelled");
         if (::packer::testing::should_inject_oom(::packer::testing::OomPoint::block_encode, info.key,

@@ -4,15 +4,20 @@
 // rejected without crashing.
 #include "archive/pipeline.hpp"
 #include "codecs/codecs.hpp"
+#include "core/oom_inject.hpp"
 #include "registry/registry.hpp"
 
 #include <algorithm>
+#include <array>
 #include <brotli/decode.h>
 #include <brotli/encode.h>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <gtest/gtest.h>
+#include <map>
 #include <random>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -409,6 +414,49 @@ TEST_P(EveryCodec, ThroughThePipeline) {
     EXPECT_GE(*mem, raw.size());
 }
 
+// Each allocation that a decoder's library makes is refused once. The block is
+// whole, so the error has to say that memory ran out: what is called corrupt
+// makes `create` throw away a good archive, and `verify` call it damaged.
+TEST_P(EveryCodec, ARefusedAllocationIsNotDamage) {
+    using packer::testing::OomPoint;
+    struct NoHook {
+        ~NoHook() { packer::testing::set_oom_inject_hook({}); }
+    } no_hook;
+    const Bytes raw = mixed_bytes(40000, 4000, 27);
+    const Bytes base = text_bytes(20000, 27);
+    const ByteSpan deps[] = {ByteSpan(base)};
+    const ParamValues p = default_params(m().info());
+    for (const bool with_dictionary : {false, true}) {
+        if (with_dictionary && !m().info().raw_dictionary)
+            continue;
+        BlockContext ctx;
+        if (with_dictionary)
+            ctx.dependencies = deps;
+        const auto enc = m().encode(raw, p, ctx);
+        ASSERT_TRUE(enc) << enc.error().message;
+        for (std::size_t refused = 0;; ++refused) {
+            ASSERT_LT(refused, 10000u);
+            std::size_t n = 0;
+            packer::testing::set_oom_inject_hook([&](OomPoint at, std::string_view, std::size_t) {
+                return at == OomPoint::library_allocation && n++ == refused;
+            });
+            Bytes out(raw.size());
+            const Status s = m().decode(*enc, out, p, ctx);
+            packer::testing::set_oom_inject_hook({});
+            if (s)
+                EXPECT_EQ(out, raw) << "allocation " << refused;
+            else
+                EXPECT_EQ(s.error().code, ErrorCode::out_of_memory)
+                    << "allocation " << refused << ", dictionary " << with_dictionary << ": "
+                    << s.error().message;
+            if (n <= refused) { // there are no more
+                EXPECT_TRUE(s);
+                break;
+            }
+        }
+    }
+}
+
 INSTANTIATE_TEST_SUITE_P(Codecs, EveryCodec, ::testing::ValuesIn(codec_keys()),
                          [](const ::testing::TestParamInfo<std::string>& i) { return i.param; });
 
@@ -632,6 +680,66 @@ TEST(Lzma2, SevenZipEncoderWritesAStreamLiblzmaDecodes) {
     ASSERT_EQ(alts.size(), 1u);
     EXPECT_EQ(alts[0][enc], 1);
     EXPECT_EQ(alts[0][extreme], 1);
+    EXPECT_TRUE(e->block->alternatives(alts[0]).empty()); // liblzma's is none to it (D-0113)
+}
+
+// 7-Zip's encoder looks for matches on a thread of its own when it may, and
+// writes the same stream (D-0113). Hash chains have no such thread.
+TEST(Lzma2, ASecondThreadDoesNotChangeTheStream) {
+    const MethodEntry* e = Registry::instance().find("lzma2");
+    ASSERT_TRUE(e && e->block);
+    Bytes in = text_bytes(3u << 20, 4);
+    std::mt19937 g(5);
+    for (std::size_t i = in.size() / 2; i < in.size() / 2 + (1u << 20); ++i)
+        in[i] = static_cast<std::uint8_t>(g());
+    for (const auto& settings :
+         {std::map<std::string, std::int64_t>{{"preset", 9}, {"extreme", 1}, {"encoder", 1}},
+          std::map<std::string, std::int64_t>{{"preset", 6}, {"dict_log", 18}, {"encoder", 1}},
+          std::map<std::string, std::int64_t>{{"preset", 2}, {"encoder", 1}}}) {
+        ParamValues p = default_params(e->info);
+        for (const auto& [key, value] : settings)
+            p[*param_index(e->info, key)] = value;
+        for (const std::size_t n : {std::size_t{0}, std::size_t{1}, std::size_t{70000}, in.size()}) {
+            const ByteSpan data = ByteSpan(in).first(n);
+            BlockContext two;
+            two.second_thread = true;
+            const auto a = e->block->encode(data, p, {});
+            const auto b = e->block->encode(data, p, two);
+            ASSERT_TRUE(a && b) << (a ? b.error().message : a.error().message);
+            EXPECT_EQ(*a, *b) << n;
+            Bytes back(n);
+            ASSERT_TRUE(e->block->decode(*b, back, p, {}));
+            EXPECT_TRUE(std::ranges::equal(back, data));
+        }
+    }
+}
+
+// A block of 64 MiB takes this encoder a minute. It ends at the next chunk
+// after a stop, with one thread and with two.
+TEST(Lzma2, SevenZipEncoderCanBeStopped) {
+    using clock = std::chrono::steady_clock;
+    const MethodEntry* e = Registry::instance().find("lzma2");
+    ASSERT_TRUE(e && e->block);
+    ParamValues p = default_params(e->info);
+    for (const auto& [key, value] :
+         std::map<std::string, std::int64_t>{{"preset", 9}, {"extreme", 1}, {"encoder", 1}})
+        p[*param_index(e->info, key)] = value;
+    const Bytes in = text_bytes(4u << 20, 6);
+    for (const bool second : {false, true}) {
+        std::stop_source source;
+        BlockContext ctx;
+        ctx.stop = source.get_token();
+        ctx.second_thread = second;
+        source.request_stop();
+        const auto start = clock::now();
+        const auto stopped = e->block->encode(in, p, ctx);
+        const auto took = clock::now() - start;
+        ASSERT_FALSE(stopped);
+        EXPECT_EQ(stopped.error().code, ErrorCode::cancelled) << stopped.error().message;
+        const auto begun = clock::now();
+        ASSERT_TRUE(e->block->encode(ByteSpan(in).first(2u << 20), p, {}));
+        EXPECT_LT(took, clock::now() - begun) << "half of the block takes longer than the stop";
+    }
 }
 
 TEST(Lzma, LiblzmaAndSdkEncodersAndWordAlignedContextRoundTrip) {
@@ -667,7 +775,98 @@ TEST(Lzma, LiblzmaAndSdkEncodersAndWordAlignedContextRoundTrip) {
     invalid[lc] = 3;
     invalid[lp] = 2; // lc + lp == 5 > 4
     EXPECT_FALSE(e->block->check_params(invalid));
+    invalid[lc] = -1; // 3, where the content says nothing
+    EXPECT_FALSE(e->block->check_params(invalid));
     EXPECT_EQ(e->block->alternatives(default_params(e->info)).size(), 2u);
+}
+
+// D-0117: lc, lp, and pb are in the stream alone, so an archive is read by the versions that did not know
+// them.
+TEST(Lzma2, LiteralAndPositionBitsAreSettingsOfTheEncoderAlone) {
+    const MethodEntry* e = Registry::instance().find("lzma2");
+    ASSERT_NE(e, nullptr);
+    const std::size_t lc = *param_index(e->info, "lc");
+    const std::size_t lp = *param_index(e->info, "lp");
+    const std::size_t pb = *param_index(e->info, "pb");
+    const Bytes in = text_bytes(200000, 32);
+    const ParamValues general = default_params(e->info);
+    const auto as_before = e->block->encode(in, general, {});
+    ASSERT_TRUE(as_before);
+    for (const std::int64_t encoder : {0, 1})
+        for (const auto& [c, l, b] :
+             {std::array<std::int64_t, 3>{4, 0, 0}, {0, 2, 2}, {1, 3, 3}, {3, 0, 2}}) {
+            ParamValues p = general;
+            p[*param_index(e->info, "encoder")] = encoder;
+            p[lc] = c;
+            p[lp] = l;
+            p[pb] = b;
+            const auto enc = e->block->encode(in, p, {});
+            ASSERT_TRUE(enc) << enc.error().message;
+            ParamValues seen = general;
+            e->block->read_from_data(ByteSpan(*enc).first(BlockMethod::kPeek), seen);
+            EXPECT_EQ((std::array{seen[lc], seen[lp], seen[pb]}), (std::array{c, l, b}));
+            p[*param_index(e->info, "encoder")] = 0;
+            EXPECT_EQ(serialize_params(e->info, p), serialize_params(e->info, general));
+            Bytes out(in.size());
+            ASSERT_TRUE(e->block->decode(*enc, out, general, {}));
+            EXPECT_EQ(out, in);
+            if (encoder == 0) {
+                EXPECT_EQ(*enc == *as_before, c == 3 && l == 0 && b == 2);
+            }
+        }
+    ParamValues seen = general;
+    e->block->read_from_data(ByteSpan(*as_before).first(3), seen);
+    EXPECT_EQ(seen, general);
+}
+
+// D-0117: what the help says of 'text'. A Brotli that makes something of the mode fails here, and then text
+// should get it.
+TEST(Brotli, TheTextModeChangesNothingAndTheFontModeDoesFromQualityFour) {
+    const auto& br = codecs::brotli();
+    const std::size_t mode = *param_index(br.info(), "mode");
+    for (const Bytes& in : {text_bytes(300000, 43), mixed_bytes(100000, 100000, 44)})
+        for (std::int64_t quality = 0; quality <= 11; ++quality) {
+            ParamValues p = default_params(br.info());
+            p[0] = quality;
+            const auto by_content = br.encode(in, p, {});
+            p[mode] = 0;
+            const auto generic = br.encode(in, p, {});
+            p[mode] = 1;
+            const auto text = br.encode(in, p, {});
+            p[mode] = 2;
+            const auto font = br.encode(in, p, {});
+            ASSERT_TRUE(by_content && generic && text && font);
+            EXPECT_EQ(*text, *generic) << "quality " << quality;
+            EXPECT_EQ(*by_content, *generic) << "quality " << quality;
+            if (quality >= 4 && quality <= 9) {
+                EXPECT_NE(*font, *generic) << "quality " << quality;
+            }
+            expect_round_trip(br, in, p);
+        }
+}
+
+TEST(Brotli, DistanceCodesAreSettingsOfTheEncoderAlone) {
+    const auto& br = codecs::brotli();
+    const std::size_t postfix = *param_index(br.info(), "npostfix");
+    const std::size_t direct = *param_index(br.info(), "ndirect");
+    const Bytes in = mixed_bytes(200000, 50000, 45);
+    ParamValues p = default_params(br.info());
+    p[0] = 9;
+    const auto as_before = br.encode(in, p, {});
+    const Bytes stored = serialize_params(br.info(), p);
+    p[postfix] = 2;
+    p[direct] = 12;
+    const auto special = br.encode(in, p, {});
+    ASSERT_TRUE(as_before && special);
+    EXPECT_NE(*special, *as_before);
+    EXPECT_EQ(serialize_params(br.info(), p), stored);
+    expect_round_trip(br, in, p);
+    for (const auto& [n, d] : {std::pair{2, 13}, {1, 32}, {0, 16}}) { // no multiple, or too many
+        p[postfix] = n;
+        p[direct] = d;
+        EXPECT_FALSE(br.check_params(p)) << n << " " << d;
+        EXPECT_FALSE(br.encode(in, p, {}));
+    }
 }
 
 TEST(Brotli, RawDictionaryAndLargeWindowRoundTrip) {
@@ -678,7 +877,13 @@ TEST(Brotli, RawDictionaryAndLargeWindowRoundTrip) {
     const ByteSpan deps[] = {ByteSpan(base)};
     BlockContext ctx;
     ctx.dependencies = deps;
-    ParamValues p = {9, 22, 0};
+    auto params = [&](std::int64_t quality, std::int64_t lgwin) {
+        ParamValues q = default_params(br.info());
+        q[0] = quality;
+        q[1] = lgwin;
+        return q;
+    };
+    const ParamValues p = params(9, 22);
     auto without = br.encode(in, p, {});
     auto enc = br.encode(in, p, ctx);
     ASSERT_TRUE(without && enc);
@@ -695,7 +900,7 @@ TEST(Brotli, RawDictionaryAndLargeWindowRoundTrip) {
 
     // Large Window Brotli (lgwin = 26 > 24).
     const Bytes large_in = text_bytes(120000, 42);
-    ParamValues lw = {4, 26, 0};
+    const ParamValues lw = params(4, 26);
     expect_round_trip(br, large_in, lw);
     // Decoding a large-window stream when parameters only allow lgwin=22 is rejected.
     auto lw_enc = br.encode(large_in, lw, {});

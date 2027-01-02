@@ -58,27 +58,33 @@ constexpr ParamSpec kParams[] = {
      .stored = true},
     {.key = "lc",
      .label = "Literal context bits (lc)",
-     .help = "High bits of the previous byte used to predict literals (0-4, with lc + lp <= 4). 3 suits text "
-             "and x86; "
-             "0 with lp=2 suits 4-byte-aligned tables and RISC code.",
-     .min = 0,
+     .help =
+         "High bits of the previous byte that help to predict the next one (0-4, with lc + lp <= 4). -1 = "
+         "by content; 3 where that says nothing. Text gains from 4.",
+     .min = -1,
      .max = 4,
-     .def = 3,
-     .stored = true},
+     .def = -1,
+     .stored = true,
+     .general = 3},
     {.key = "lp",
      .label = "Literal position bits (lp)",
-     .help = "Alignment bits (2^lp bytes) used when coding literals (0-4, with lc + lp <= 4).",
-     .min = 0,
+     .help = "Bytes are predicted apart for each place within units of 2^lp bytes (0-4, with lc + lp <= 4). "
+             "-1 = by content; 0 where that says nothing. Machine code of 4-byte instructions and tables of "
+             "numbers gain from 2 or 3.",
+     .min = -1,
      .max = 4,
-     .def = 0,
-     .stored = true},
+     .def = -1,
+     .stored = true,
+     .general = 0},
     {.key = "pb",
      .label = "Position bits (pb)",
-     .help = "Assumed alignment (2^pb bytes) for match and state coding (0-4; 2 = 4-byte alignment).",
-     .min = 0,
+     .help = "Matches are coded apart for each place within units of 2^pb bytes (0-4). -1 = by content; 2 "
+             "where that says nothing. Text, which has no such units, gains from 0.",
+     .min = -1,
      .max = 4,
-     .def = 2,
-     .stored = true},
+     .def = -1,
+     .stored = true,
+     .general = 2},
     {.key = "match_finder",
      .label = "Match finder",
      .help = "Hash chains are faster; binary trees find better matches. 'preset default' keeps the preset's "
@@ -125,9 +131,9 @@ lzma_options_lzma options_for(const ParamValues& p) {
     lzma_lzma_preset(&o, preset);
     if (p[p_dict_log])
         o.dict_size = 1u << p[p_dict_log];
-    o.lc = static_cast<std::uint32_t>(p[p_lc]);
-    o.lp = static_cast<std::uint32_t>(p[p_lp]);
-    o.pb = static_cast<std::uint32_t>(p[p_pb]);
+    o.lc = static_cast<std::uint32_t>(settled(kParams[p_lc], p[p_lc]));
+    o.lp = static_cast<std::uint32_t>(settled(kParams[p_lp], p[p_lp]));
+    o.pb = static_cast<std::uint32_t>(settled(kParams[p_pb], p[p_pb]));
     if (p[p_mf])
         o.mf = kMf[p[p_mf]];
     if (p[p_depth])
@@ -216,12 +222,12 @@ public:
     Status check_params(const ParamValues& p) const override {
         if (p[p_dict_log] != 0 && p[p_dict_log] < 12)
             return make_error(ErrorCode::invalid_argument, "dict_log must be 0 (from the preset) or 12..30");
-        if (p[p_lc] + p[p_lp] > 4)
-            return make_error(ErrorCode::invalid_argument,
-                              "lc + lp must be at most 4 (liblzma decoder limit)");
         if (p[p_nice] == 1)
             return make_error(ErrorCode::invalid_argument, "nice_len must be 0 (from the preset) or 2..273");
         const lzma_options_lzma o = options_for(p);
+        if (o.lc + o.lp > LZMA_LCLP_MAX)
+            return make_error(ErrorCode::invalid_argument,
+                              "lc + lp must be at most 4 (liblzma decoder limit)");
         const std::uint32_t need = o.mf == LZMA_MF_HC3 || o.mf == LZMA_MF_BT3 ? 3
                                    : o.mf == LZMA_MF_BT2                      ? 2
                                                                               : 4;
@@ -272,8 +278,8 @@ public:
         const unsigned lc = in[0] % 9;
         const unsigned lp = (in[0] / 9) % 5;
         const unsigned pb = in[0] / 45;
-        if (lc + lp > 4 || lc != static_cast<unsigned>(p[p_lc]) || lp != static_cast<unsigned>(p[p_lp]) ||
-            pb != static_cast<unsigned>(p[p_pb]))
+        const lzma_options_lzma recorded = options_for(p);
+        if (lc + lp > 4 || lc != recorded.lc || lp != recorded.lp || pb != recorded.pb)
             return make_error(ErrorCode::corrupt,
                               "lzma: lc/lp/pb properties differ from the recorded parameters");
         const std::uint32_t dict = read_le32(in.data() + 1);
@@ -284,8 +290,11 @@ public:
         CappedAllocator cap(decode_memory(p, out.size()) - out.size());
         const lzma_allocator alloc{&CappedAllocator::calloc_cb, &CappedAllocator::free_cb, &cap};
         lzma_filter filters[] = {{LZMA_FILTER_LZMA1, nullptr}, {LZMA_VLI_UNKNOWN, nullptr}};
-        if (lzma_properties_decode(&filters[0], &alloc, in.data(), 5) != LZMA_OK)
+        if (lzma_properties_decode(&filters[0], &alloc, in.data(), 5) != LZMA_OK) {
+            if (cap.out_of_memory())
+                return make_error(ErrorCode::out_of_memory, "lzma: out of memory");
             return make_error(ErrorCode::corrupt, "lzma: invalid property header");
+        }
         auto* opts = static_cast<lzma_options_lzma*>(filters[0].options);
         std::size_t in_pos = 5, out_pos = 0;
         std::uint8_t none = 0;
@@ -384,7 +393,7 @@ public:
         // Word-aligned literal position coding (lc=0, lp=2, pb=2) often beats
         // byte-context (lc=3, lp=0) on 4-byte-aligned RISC instructions, floats,
         // and structured binary asset tables.
-        if (p[p_lc] == 3 && p[p_lp] == 0) {
+        if (const auto o = options_for(p); o.lc == 3 && o.lp == 0) {
             ParamValues aligned = p;
             aligned[p_lc] = 0;
             aligned[p_lp] = 2;

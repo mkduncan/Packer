@@ -361,7 +361,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
   - `deflate-rebuild` v2 (zlib 1.3.1, libdeflate 1.24, Zopfli 1.0.3): ZIP, PNG, zlib, and standalone or arbitrary-offset embedded gzip streams
   - `zstd-rebuild` v3 (zstd 1.6.0): standalone and embedded Zstandard frames, including custom `windowLog` and `LDM`
   - `lz4-rebuild` (lz4 1.10.0): standalone and embedded LZ4 frames
-  - `xz-rebuild` v2 (liblzma 5.8.4): standalone and embedded XZ streams, including BCJ/Delta filters and custom dictionary sizes
+  - `xz-rebuild` v2 (liblzma 5.8.4): standalone and embedded XZ streams, including BCJ/Delta filters and custom dictionary sizes; on in Extreme, elsewhere with `--set transforms.xz-rebuild=true`, because it takes long
   - `bzip2-rebuild` (libbzip2 1.0.8): bzip2 streams
   - `brotli-rebuild` (brotli 1.2.1): standard RFC 7932 and Large Window `.br` streams
   - `snappy-rebuild` (snappy 1.3.1): standalone and embedded Snappy framed streams (`sNaPpY`)
@@ -580,15 +580,17 @@ packer-gui ./my-project --software-renderer
 
 ## Built-in Profiles
 
-| Profile | Objective | Solid Block | Typical Use Case |
+| Profile | Objective | Solid Block* | Typical Use Case |
 |---|---|---:|---|
-| **`Quick`** | `maximize_speed` | 16 MiB | Fast staging backups and scratch archives |
+| **`Quick`** | `maximize_speed` | 16 MiB | Fast staging backups and scratch archives (zstd 3 with long matches) |
 | **`Balanced`** *(default)* | `balanced` | 32 MiB | General-purpose archival balancing ratio and throughput |
 | **`Maximum`** | `minimize_archive_size` | 64 MiB | High-density distribution and repacking |
 | **`Extreme`** | `minimize_archive_size` | 256 MiB | Maximum density with 256 MiB LZMA2/LZMA/Zstd/Brotli windows and ZPAQ |
 | **`Archive Preservation`** | `balanced` | 16 MiB | Long-term archival using only stable public formats (ISO/IEC 18181 `jpeg-jxl` allowed; no pinned rebuilders) |
-| **`Fast Extraction`** | `fast_extraction` | 4 MiB | Write-once, extract-many distributions prioritizing decode speed |
+| **`Fast Extraction`** | `fast_extraction` | 4 MiB | Write-once, extract-many distributions prioritizing decode speed (zstd 12) |
 | **`Custom`** | `balanced` | 32 MiB | Starting template (configurable to `custom_weighted` or any objective and policy) |
+
+\* In Balanced, Maximum, and Custom a block grows to at most 128 MiB while its content repeats, as in several versions of one program ([D-0116](docs/decision-log.md#d-0116)).
 
 All 7 built-in profiles enforce bit-exact restoration (`optimization.fidelity = "bytes"`). See [docs/profiles.md](docs/profiles.md) for the complete schema and `--set` override reference.
 
@@ -648,7 +650,7 @@ See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsa
 ├── cmake/              # Toolchain policy, target hardening, SBOM, notices, and dep recipes
 ├── dependencies/       # SHA-256-pinned third-party dependency manifest (30 pinned: 29 shipped, 1 test-only)
 ├── docs/               # User manual, format specs, benchmarks, screenshots, threat model, and reports
-├── fuzz/               # 13 libFuzzer targets (incl. salvage, repair, and update), dictionaries, seedgen, regressions
+├── fuzz/               # 14 libFuzzer targets (incl. salvage, repair, and update), dictionaries, seedgen, regressions
 ├── packaging/          # OS dynamic-library import allowlists (Windows/Linux/macOS)
 ├── resources/          # Windows application manifest template and PE version resources
 ├── scripts/            # Build, static/hardening verification, doc-count check, packaging, fuzzing, benchmarks
@@ -664,7 +666,7 @@ See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsa
 │   ├── gui/            # `packer-gui` (SDL3 + Dear ImGui + ImPlot) and testable GUI model
 │   ├── registry/       # Permanent method IDs, parameter schemas, and capability registry
 │   └── transforms/     # 21 reversible stream transforms (11 bit-exact stream rebuilders) and 8 content-fidelity canonicalizers
-└── tests/              # GoogleTest unit/integration suites, CLI contract tests, and 174 reference archives
+└── tests/              # GoogleTest unit/integration suites, CLI contract tests, and 201 reference archives
 ```
 
 ---
@@ -673,11 +675,11 @@ See [docs/build.md](docs/build.md) for sanitizers (`win-asan`, `win-clangcl-ubsa
 
 Verified in GitHub Actions CI on Windows x64 (`clang-cl 22.1.3` ThinLTO and `MSVC 19.51`, zero warnings under `/W4 /WX`; plus gating `clang-tidy` `22.1.3`), Linux x86-64 (`GCC 14`, `Clang 19`, and Alpine 3.21 musl `GCC 14.2.0`, zero compiler warnings under `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror`; plus gating `clang-tidy-19`), and macOS ARM64 (`macos-15`, Apple Clang, CLI/engine). All CI and local verification runs are logged in [docs/VERIFICATION.md](docs/VERIFICATION.md) and tracked per item in [docs/CONFORMANCE.md](docs/CONFORMANCE.md):
 
-- **Test suite**: generated CTest suite counts in [docs/reports/test-counts.md](docs/reports/test-counts.md) (including `fast.Docs.CountsAndLinksMatchCode`) + `>4 GiB` sparse round-trip test + `packer selftest` (150 passed, 0 failed, 3 skipped: license/toolchain-excluded `preflate`, `packmp3`, `packjpg`). On `25c3451`, the release commit of `0.8.0` (CI run [`52777144787`](https://github.com/mkduncan/Packer/actions/runs/52777144787)), every test passed: `916/916` on `win-release`, `win-msvc-release`, `win-release-cxx26`, `win-debug`, and `win-coverage`, `867/867` on `win-clangcl-ubsan`, `863/863` on `win-asan`, `905/905` on `linux-gui` and `linux-clang`, `857/857` on `linux-static-core`, `856/856` on `linux-musl-static`, `901/901` on `linux-asan-ubsan` and `linux-tsan`, and `855/855` on `macos`. Tests that do not apply skip themselves: 5 on `macos`, and one each on `linux-asan-ubsan` and `linux-musl-static`. Counts differ between presets because some leave the GUI out, and because platform checks and the memory-cap tests do not apply everywhere. The runs on each tagged commit are linked from its release notes; all others are in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+- **Test suite**: generated CTest suite counts in [docs/reports/test-counts.md](docs/reports/test-counts.md) (including `fast.Docs.CountsAndLinksMatchCode`) + `>4 GiB` sparse round-trip test + `packer selftest` (151 passed, 0 failed, 3 skipped: license/toolchain-excluded `preflate`, `packmp3`, `packjpg`). On `648faa7`, the release commit of `0.9.0` (CI run [`53003816825`](https://github.com/mkduncan/Packer/actions/runs/53003816825)), every test passed: `964/964` on `win-release`, `win-msvc-release`, `win-release-cxx26`, `win-debug`, and `win-coverage`, `915/915` on `win-clangcl-ubsan`, `911/911` on `win-asan`, `952/952` on `linux-gui` and `linux-clang`, `904/904` on `linux-static-core`, `903/903` on `linux-musl-static`, `948/948` on `linux-asan-ubsan` and `linux-tsan`, and `902/902` on `macos`. Tests that do not apply skip themselves: 5 on `macos`, and one each on `linux-asan-ubsan` and `linux-musl-static`. Counts differ between presets because some leave the GUI out, and because platform checks and the memory-cap tests do not apply everywhere. The runs on each tagged commit are linked from its release notes; all others are in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 - **Cross-compiler determinism & reproducibility**: `scripts/cross-config.ps1` verifies in CI that Clang and MSVC builds write byte-identical deterministic archives on 1 and 8 threads, in all 7 built-in profiles and under a 200 MiB memory cap, and that each build extracts the other's archives. Benchmarks are reproducible by script; `clang-cl` release builds are byte-identical when built from the same source path ([L-031](docs/known-limitations.md#l-031)), while different checkout paths embed path-hashed anonymous-namespace RTTI names.
-- **Format compatibility**: 174 permanent reference archives (38 `format-1.0` + 53 `format-1.1` + 6 `compat-regressions` written by a build of the `0.1.0` commit (`2e66478`) and released `0.2.0`/`0.2.1` binaries + 69 `format-1.1b` covering all 49 methods of 0.2.2 and multi-segment encryption + 4 `format-1.1c` with `wav-takx`, `gif-rebuild`, `base64-split`, and `column-split` + 4 `format-1.2` with a recovery record; 754 files and links) verified bit-exact on every run. On every full CI run the released `v0.2.5` also lists, verifies, and extracts archives written by the current build, among them one with split blocks and one with reordered files.
-- **Sanitizers & fuzzing**: the same run (`52777144787`) reported nothing under Windows AddressSanitizer, fatal UndefinedBehaviorSanitizer on Windows, the Debug CRT leak check, Linux ASan + LSan + UBSan, and Linux ThreadSanitizer (engine and GUI). `clang-tidy` gates on Linux (19) and Windows (`22.1.3`) with `WarningsAsErrors: '*'` over all 99 `.cpp` files under `src/`; the `43` `NOLINT` directives each carry a reason, and `scripts/count-nolint.py` fails CI if their number rises. All 13 libFuzzer + ASan targets (`index`, `archive`, `profile`, `codec`, `identify`, `transform`, `extract`, `salvage`, `recovery`, `repair`, `update`, `cli`, `gui_files`) replay their corpus in every full run, and `.github/workflows/fuzz.yml` runs each for 300 s on Windows and Linux every week and on each release commit; the campaign on `v0.8.0` (`52777169946`, 13 targets, `39,786,942` executions) found no crash, hang, or timeout ([docs/reports/security-assessment.md](docs/reports/security-assessment.md)).
-- **Code coverage** of `0.9.0`: 88.3% line coverage, 94.8% function coverage, 86.7% region coverage, and 75.8% branch coverage across `57,242` lines in `src/` (964 tests on `win-coverage`, CI run `52972676978`; exact `88.27%` / `94.81%` / `86.69%` / `75.82%` in [docs/reports/coverage.md](docs/reports/coverage.md)). `v0.8.0` had `88.01%` / `94.68%` / `86.49%` / `75.42%`.
+- **Format compatibility**: 201 permanent reference archives (38 `format-1.0` + 53 `format-1.1` + 6 `compat-regressions` written by a build of the `0.1.0` commit (`2e66478`) and released `0.2.0`/`0.2.1` binaries + 69 `format-1.1b` covering all 49 methods of 0.2.2 and multi-segment encryption + 4 `format-1.1c` with `wav-takx`, `gif-rebuild`, `base64-split`, and `column-split` + 27 `format-1.1d` with the transforms of `kanzi` for kinds of content + 4 `format-1.2` with a recovery record; 836 files and links) verified bit-exact on every run. On every full CI run the released `v0.2.5` also lists, verifies, and extracts archives written by the current build, among them one with split blocks and one with reordered files.
+- **Sanitizers & fuzzing**: the same run (`53003816825`) reported nothing under Windows AddressSanitizer, fatal UndefinedBehaviorSanitizer on Windows, the Debug CRT leak check, Linux ASan + LSan + UBSan, and Linux ThreadSanitizer (engine and GUI). `clang-tidy` gates on Linux (19) and Windows (`22.1.3`) with `WarningsAsErrors: '*'` over all 101 `.cpp` files under `src/`; the `43` `NOLINT` directives each carry a reason, and `scripts/count-nolint.py` fails CI if their number rises. All 14 libFuzzer + ASan targets (`index`, `archive`, `profile`, `codec`, `identify`, `transform`, `extract`, `salvage`, `recovery`, `repair`, `update`, `repack`, `cli`, `gui_files`) replay their corpus in every full run, and `.github/workflows/fuzz.yml` runs each for 300 s on Windows and Linux every week and on each release commit; the campaign on `v0.9.0` (`53003825917`, 13 targets, `24,887,269` executions) found no crash, hang, or timeout ([docs/reports/security-assessment.md](docs/reports/security-assessment.md)).
+- **Code coverage** of `0.9.0`: 88.3% line coverage, 94.8% function coverage, 86.7% region coverage, and 75.8% branch coverage across `57,242` lines in `src/` (964 tests on `win-coverage`, CI run `53003816825`; exact `88.29%` / `94.81%` / `86.72%` / `75.83%` in [docs/reports/coverage.md](docs/reports/coverage.md)). `v0.8.0` had `88.01%` / `94.68%` / `86.49%` / `75.42%`.
 
 ---
 

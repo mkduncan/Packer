@@ -10,12 +10,15 @@
 #include "test_support.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <format>
 #include <gtest/gtest.h>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <random>
 #include <tuple>
@@ -473,6 +476,91 @@ TEST(Pipeline, RejectsMalformedPipelines) {
     ASSERT_FALSE(unsupported.has_value());
     EXPECT_EQ(unsupported.error().code, ErrorCode::unsupported);
     EXPECT_NE(unsupported.error().message.find("bzip3"), std::string::npos);
+}
+
+// Blocks that read a dictionary are decoded ahead like others, with the same bytes and errors.
+TEST(Archive, BlocksThatReadADictionaryAreDecodedAhead) {
+    constexpr std::size_t kBlocks = 12;
+    TempDir dir;
+    const Bytes dictionary = pattern(4096, 1);
+    for (const bool damaged : {false, true}) {
+        const auto path = dir.path() / (damaged ? "damaged.pkra" : "a.pkra");
+        WriterOptions opts;
+        opts.uuid = fixed_uuid();
+        auto w = ArchiveWriter::create(path, opts);
+        ASSERT_TRUE(w.has_value());
+        auto add = [&](const Bytes& b, std::string_view codec, std::vector<std::uint64_t> reads) {
+            const auto* e = Registry::instance().find(codec);
+            const StageSpec spec{e->block, default_params(e->info)};
+            const ByteSpan dependency(dictionary);
+            BlockContext ctx;
+            if (!reads.empty())
+                ctx.dependencies = std::span(&dependency, 1);
+            auto eb = encode_block(b, std::span(&spec, 1), ctx);
+            ASSERT_TRUE(eb.has_value());
+            const bool other = damaged && reads.empty();
+            auto id = w->add_block(*eb, std::move(reads));
+            ASSERT_TRUE(id.has_value());
+            const std::uint64_t chunk = w->index().chunks.size();
+            w->index().chunks.push_back({*id, 0, b.size(), Blake3::hash(other ? Bytes{1} : b)});
+            StreamDesc s;
+            s.size = b.size();
+            s.chunks = {{chunk, 1}};
+            w->index().streams.push_back(s);
+        };
+        add(dictionary, "store", {});
+        std::vector<Bytes> files;
+        for (std::size_t i = 0; i < kBlocks; ++i) {
+            files.push_back(pattern(1000 + i, static_cast<std::uint32_t>(i + 2)));
+            files.back().insert(files.back().end(), dictionary.begin() + static_cast<std::ptrdiff_t>(64 * i),
+                                dictionary.end());
+            add(files.back(), "zstd", {0});
+            Entry e;
+            e.name = "file" + std::to_string(i);
+            e.size = files.back().size();
+            e.stream = i + 1;
+            e.digest = Blake3::hash(files.back());
+            w->index().entries.push_back(e);
+        }
+        ASSERT_TRUE(w->finish().has_value());
+
+        auto r = ArchiveReader::open(path);
+        ASSERT_TRUE(r.has_value()) << r.error().message;
+        ASSERT_LT(r->index().blocks[3].stored_size, 2000u) << "it reads the dictionary";
+        std::vector<std::uint64_t> streams(kBlocks);
+        std::iota(streams.begin(), streams.end(), std::uint64_t{1});
+        std::mutex m;
+        std::condition_variable cv;
+        std::size_t done = 0;
+        r->watch_decoding([&](std::uint64_t, bool ended) {
+            std::lock_guard lock(m);
+            done += ended;
+            cv.notify_all();
+        });
+        r->decode_ahead(r->read_order(streams), 4, 64u << 20);
+        if (!damaged) {
+            std::unique_lock lock(m);
+            ASSERT_TRUE(cv.wait_for(lock, std::chrono::seconds(60), [&] { return done == kBlocks + 1; }))
+                << done << " decoded before any was asked for";
+        }
+        auto plain = ArchiveReader::open(path);
+        ASSERT_TRUE(plain.has_value());
+        for (std::size_t i = 0; i < kBlocks; ++i) {
+            const auto ahead = r->stream_bytes(i + 1);
+            const auto want = plain->stream_bytes(i + 1);
+            ASSERT_EQ(ahead.has_value(), !damaged);
+            ASSERT_EQ(want.has_value(), !damaged);
+            if (damaged) {
+                EXPECT_EQ(ahead.error().code, want.error().code);
+                EXPECT_EQ(ahead.error().message, want.error().message);
+            } else {
+                EXPECT_EQ(*ahead, files[i]);
+            }
+        }
+        if (!damaged) {
+            EXPECT_EQ(done, kBlocks + 1);
+        }
+    }
 }
 
 // D-0046: blocks decoded ahead on worker threads give the same bytes and the

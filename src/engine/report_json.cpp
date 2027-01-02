@@ -50,15 +50,18 @@ json decision_json(const BlockDecision& d) {
     json cands = json::array();
     for (const auto& c : d.candidates)
         cands.push_back(candidate_json(c));
-    return {{"block", d.block},
-            {"raw_size", d.raw_size},
-            {"lane", d.lane},
-            {"content", d.content},
-            {"entropy", d.entropy},
-            {"chosen", d.chosen},
-            {"stored_cost", d.stored_cost},
-            {"reason", d.reason},
-            {"candidates", std::move(cands)}};
+    json j = {{"block", d.block},
+              {"raw_size", d.raw_size},
+              {"lane", d.lane},
+              {"content", d.content},
+              {"entropy", d.entropy},
+              {"chosen", d.chosen},
+              {"stored_cost", d.stored_cost},
+              {"reason", d.reason},
+              {"candidates", std::move(cands)}};
+    if (!d.setting.empty())
+        j["setting"] = d.setting;
+    return j;
 }
 
 json classification_json(const analysis::Classification& c) {

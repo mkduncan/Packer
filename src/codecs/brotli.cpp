@@ -19,9 +19,10 @@
 namespace packer::codecs {
 namespace {
 
-enum : std::size_t { p_quality, p_lgwin, p_mode };
+enum : std::size_t { p_quality, p_lgwin, p_mode, p_npostfix, p_ndirect };
 
-constexpr std::string_view kModes[] = {"generic", "text (UTF-8)", "font (WOFF 2.0)"};
+constexpr std::string_view kModes[] = {"generic", "text (UTF-8)", "font (WOFF 2.0)", "by content"};
+constexpr std::int64_t kMaxPostfix = 3; // BROTLI_MAX_NPOSTFIX, which no public header has
 
 constexpr ParamSpec kParams[] = {
     {.key = "quality",
@@ -42,12 +43,36 @@ constexpr ParamSpec kParams[] = {
      .stored = true},
     {.key = "mode",
      .label = "Input mode",
-     .help = "Tunes the encoder for the expected input: generic, UTF-8 text, or WOFF 2.0 font data.",
+     .help =
+         "What the encoder is told of its input. By content: 'font' for fonts, else 'generic'. 'font' sets "
+         "how distances are coded, from quality 4 on. 'text' changes nothing in this version of Brotli: "
+         "it finds out by itself whether its input is text.",
      .min = 0,
-     .max = 2,
-     .def = 0,
+     .max = 3,
+     .def = 3,
      .stored = true,
-     .choices = kModes},
+     .choices = kModes,
+     .general = 0},
+    {.key = "npostfix",
+     .label = "Distance postfix bits",
+     .help =
+         "Codes apart the lowest 0-3 bits of a distance, for data made of units of 2, 4, or 8 bytes. -1 = "
+         "by content. Qualities 4-9 use it; 10 and 11 find the best value themselves, and so does 'font'.",
+     .min = -1,
+     .max = kMaxPostfix,
+     .def = -1,
+     .stored = false,
+     .general = 0},
+    {.key = "ndirect",
+     .label = "Direct distances",
+     .help =
+         "So many of the shortest distances get a code of their own: a multiple of 2^n, at most 15 x 2^n, "
+         "with n distance postfix bits. -1 = by content. Qualities 4-9 use it, as with the postfix bits.",
+     .min = -1,
+     .max = 15 << kMaxPostfix,
+     .def = -1,
+     .stored = false,
+     .general = 0},
 };
 
 struct EncoderDeleter {
@@ -126,7 +151,18 @@ public:
         return i;
     }
 
+    Status check_params(const ParamValues& p) const override {
+        const auto postfix = settled(kParams[p_npostfix], p[p_npostfix]);
+        const auto direct = settled(kParams[p_ndirect], p[p_ndirect]);
+        const auto step = std::int64_t{1} << postfix;
+        if (direct > 15 * step || direct % step != 0)
+            return make_error(ErrorCode::invalid_argument,
+                              "ndirect must be a multiple of 2^npostfix and at most 15 x 2^npostfix");
+        return {};
+    }
+
     Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const override {
+        PACKER_TRY_STATUS(check_params(p));
         if (ctx.dependencies.size() > 1)
             return make_error(ErrorCode::invalid_argument,
                               "brotli: at most one raw dictionary dependency is supported");
@@ -152,7 +188,14 @@ public:
             return make_error(ErrorCode::invalid_argument, "brotli: cannot enable large window");
         if (!BrotliEncoderSetParameter(s.get(), BROTLI_PARAM_QUALITY, quality) ||
             !BrotliEncoderSetParameter(s.get(), BROTLI_PARAM_LGWIN, lgwin) ||
-            !BrotliEncoderSetParameter(s.get(), BROTLI_PARAM_MODE, modes[p[p_mode]]) ||
+            !BrotliEncoderSetParameter(s.get(), BROTLI_PARAM_MODE,
+                                       modes[settled(kParams[p_mode], p[p_mode])]) ||
+            !BrotliEncoderSetParameter(
+                s.get(), BROTLI_PARAM_NPOSTFIX,
+                static_cast<std::uint32_t>(settled(kParams[p_npostfix], p[p_npostfix]))) ||
+            !BrotliEncoderSetParameter(
+                s.get(), BROTLI_PARAM_NDIRECT,
+                static_cast<std::uint32_t>(settled(kParams[p_ndirect], p[p_ndirect]))) ||
             !BrotliEncoderSetParameter(
                 s.get(), BROTLI_PARAM_SIZE_HINT,
                 static_cast<std::uint32_t>(std::min<std::size_t>(in.size(), 1u << 30))))
@@ -205,7 +248,8 @@ public:
         if (!ctx.dependencies.empty() && !ctx.dependencies[0].empty()) {
             const ByteSpan dep = ctx.dependencies[0];
             if (!BrotliDecoderAttachDictionary(s.get(), BROTLI_SHARED_DICTIONARY_RAW, dep.size(), dep.data()))
-                return make_error(ErrorCode::corrupt, "brotli: cannot attach dictionary");
+                return make_error(cap.out_of_memory() ? ErrorCode::out_of_memory : ErrorCode::corrupt,
+                                  "brotli: cannot attach dictionary");
         }
         std::size_t avail_in = in.size(), avail_out = out.size();
         const std::uint8_t* next_in = in.data();
