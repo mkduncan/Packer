@@ -1492,8 +1492,7 @@ int main(int argc, char** argv) {
     // repack packs with the methods that these archives name.
     stdfs::copy(out / "archive", out / "repack", stdfs::copy_options::overwrite_existing, ec);
     if (ec) {
-        std::fprintf(stderr, "seeds of repack: %s
-", ec.message().c_str());
+        std::fprintf(stderr, "seeds of repack: %s\n", ec.message().c_str());
         ++failures;
     }
 
