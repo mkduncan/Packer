@@ -2,8 +2,8 @@
 """Verify that released Packer binaries (v0.2.5 and v0.9.0) extract archives
 created by the current Packer build bit-exactly, and assert that the archives
 actually exercise slow-decode block splitting, parallel-tree file reordering,
-documents that get blocks of their own, blocks that grow, and ZIP files that are
-opened in sections.
+documents that get blocks of their own, blocks that grow, ZIP files that are
+opened in sections, and settings for kinds of content.
 
 Modes:
   1. Real check:
@@ -55,6 +55,7 @@ SOLID_BLOCK_BYTES = {"grown-balanced": 32 * 1024 * 1024, "grown-maximum": 64 * 1
 SLOW_DECODE_CAP_BYTES = 12 * 1024 * 1024
 BULK_BLOCK_BYTES = 16 * 1024 * 1024
 SLOW_DECODE_CODECS = ("bsc", "ppmd", "kanzi", "zpaq")
+PROFILES = ("Quick", "Fast Extraction", "Balanced", "Maximum", "Extreme", "Archive Preservation", "Custom")
 
 Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
@@ -522,6 +523,60 @@ def build_large_corpus(root: pathlib.Path, part: int = 11 * 1024 * 1024, members
     return corpus
 
 
+def build_kinds_corpus(root: pathlib.Path, size: int = 200_000) -> pathlib.Path:
+    """A file of each kind of content that LZMA, Brotli, and Kanzi have a setting for (D-0117)."""
+    corpus = root / "kinds-corpus"
+    if corpus.exists():
+        shutil.rmtree(corpus)
+    corpus.mkdir(parents=True)
+    rng = random.Random(20270102)
+    words = [rng.randbytes(rng.randrange(2, 5)).hex() for _ in range(3000)]
+    n = size // 8
+    text = " ".join(rng.choices(words, k=n // 4)).encode()
+    steps = [0]
+    for _ in range(2 * n - 1):
+        steps.append(steps[-1] + rng.randrange(-90, 100))
+    integers = struct.pack(f"<{2 * n}i", *steps)
+    shorts = struct.pack(f"<{2 * n}h", *(s % 20000 - 10000 for s in steps))
+
+    def npy(kind: str, data: bytes, width: int) -> bytes:
+        head = f"{{'descr': '{kind}', 'fortran_order': False, 'shape': ({len(data) // width},), }}"
+        return b"\x93NUMPY\x01\x00" + struct.pack("<H", 118) + head.ljust(117).encode() + b"\n" + data
+
+    def elf(machine: int, data: bytes) -> bytes:
+        head = struct.pack("<4sBBB9xHH", b"\x7fELF", 2, 1, 1, 3, machine)
+        return head.ljust(64, b"\0") + data
+
+    def bmp(bits: int, width: int = 200) -> bytes:
+        body = bytes(s >> 4 & 255 for s in steps[:width * 100 * (bits // 8)])
+        return (b"BM" + struct.pack("<IHHI", 54 + len(body), 0, 0, 54)
+                + struct.pack("<IiiHHIIiiII", 40, width, 100, 1, bits, 0, len(body), 2835, 2835, 0, 0) + body)
+
+    files = {
+        "text.txt": text,
+        "code.c": text,
+        "data.xml": b"<?xml version=\"1.0\"?>\n<all><a>" + text.replace(b" ", b"</a>\n<a>") + b"</a></all>\n",
+        "table.csv": b"id,name\n" + b"".join(b"%d,%s\n" % (i, w) for i, w in enumerate(text.split())),
+        "utf16.txt": text.decode().encode("utf-16"),
+        "genome.fa": b">chrI\n" + "".join(rng.choices("ACGT", k=n)).encode() + b"\n",
+        "font.ttf": b"\0\1\0\0\0\x0a\0\x80\0\3\0\x20" + b"glyf".ljust(16, b"\0") * 10 + shorts,
+        "x86": elf(0x3E, b"".join(b"\x55\x48\x89\xe5\xe8" + integers[i:i + 4] + b"\x5d\xc3"
+                                  for i in range(0, 4 * n, 4))),
+        "arm64": elf(0xB7, integers),
+        "i4.npy": npy("<i4", integers, 4),
+        "i8.npy": npy("<i8", struct.pack(f"<{n}q", *steps[:n]), 8),
+        "f8.npy": npy("<f8", struct.pack(f"<{n}d", *(s / 64 for s in steps[:n])), 8),
+        "sound.wav": (b"RIFF" + struct.pack("<I", 36 + len(shorts)) + b"WAVEfmt "
+                      + struct.pack("<IHHIIHH", 16, 1, 1, 44100, 88200, 2, 16)
+                      + b"data" + struct.pack("<I", len(shorts)) + shorts),
+        "24.bmp": bmp(24),
+        "32.bmp": bmp(32),
+    }
+    for name, data in files.items():
+        (corpus / name).write_bytes(data)
+    return corpus
+
+
 def collect_tree(root: pathlib.Path) -> dict[str, tuple[int, str]]:
     out: dict[str, tuple[int, str]] = {}
     if not root.is_dir():
@@ -772,6 +827,60 @@ def check_large(
     return True, "; ".join(summaries)
 
 
+def check_kinds(
+    new_packer: pathlib.Path,
+    reader: pathlib.Path,
+    work: pathlib.Path,
+    run_cmd: Runner | None = None,
+    verbose: bool = False,
+    size: int = 200_000,
+) -> tuple[bool, str]:
+    """The last release reads what each profile and each of the methods makes of each kind of content. Kanzi's
+    transforms for a kind are newer than it: it refuses them, and reads the general ones."""
+    run_cmd = run_cmd or default_runner
+    corpus = build_kinds_corpus(work, size)
+    cases = [(name, ["--profile", name]) for name in PROFILES]
+    cases += [(codec, ["--profile", "Balanced", "--codec", codec, "--set", "resources.max_nesting_depth=0"])
+              for codec in ("lzma2", "lzma", "brotli")]
+    kanzi = ["--profile", "Balanced", "--codec", "kanzi", "--set", "codecs.kanzi.level=5", "--set",
+             "resources.max_nesting_depth=0"]
+    cases += [("kanzi", kanzi), ("kanzi-general", [*kanzi, "--set", "codecs.kanzi.content=1"])]
+    summaries: list[str] = []
+    for name, args in cases:
+        settings: set[str] = set()
+        refused = 0
+        for file in sorted(corpus.iterdir()):
+            arc = work / f"kinds-{name.replace(' ', '-')}.pkra"
+            cr = run_cmd([str(new_packer), "create", str(arc), str(file), *args, "--deterministic", "--json"])
+            if cr.returncode != 0:
+                detail = ((cr.stdout or "") + "\n" + (cr.stderr or "")).strip()[-500:]
+                return False, f"{name}, {file.name}: new create exited {cr.returncode}: {detail}"
+            own = {d["setting"] for d in json.loads(cr.stdout).get("decisions", []) if d.get("setting")}
+            settings |= own
+            out_dir = work / "out-kinds"
+            shutil.rmtree(out_dir, ignore_errors=True)
+            vr = run_cmd([str(reader), "verify", str(arc), "--quiet"])
+            if name == "kanzi" and own:
+                if vr.returncode == 0 or "kanzi" not in (vr.stdout or "") + (vr.stderr or ""):
+                    return False, f"{name}, {file.name}: v{LAST_VERSION} did not refuse {own}: {vr.stderr}"
+                refused += 1
+            else:
+                if vr.returncode == 0:
+                    vr = run_cmd([str(reader), "extract", str(arc), "--output", str(out_dir), "--quiet"])
+                if vr.returncode != 0:
+                    return False, f"{name}, {file.name}: v{LAST_VERSION} exited {vr.returncode}: {vr.stderr}"
+                if (out_dir / file.name).read_bytes() != file.read_bytes():
+                    return False, f"{name}, {file.name}: v{LAST_VERSION} extracted something else"
+            arc.unlink()
+        least = {"lzma2": 7, "lzma": 7, "brotli": 5, "kanzi": 5}.get(name, 0)
+        if len(settings) < least or (name == "kanzi-general" and settings):
+            return False, f"{name}: {len(settings)} settings for kinds of content: {sorted(settings)}"
+        summaries.append(f"{name}: {len(settings)} settings" + (f", {refused} files refused" if refused else ""))
+        if verbose:
+            print(f"[compat] kinds, {summaries[-1]}", flush=True)
+    return True, "kinds=PASS (" + "; ".join(summaries) + ")"
+
+
 def default_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
@@ -929,6 +1038,8 @@ def self_test() -> int:
             scan_in_one_block: bool = False,
             not_grown: bool = False,
             not_cut: bool = False,
+            general_only: bool = False,
+            kanzi_read: bool = False,
             mutate: Callable[[pathlib.Path], None] | None = None,
         ) -> Runner:
             cached_list: dict[str, str] = {}
@@ -941,7 +1052,9 @@ def self_test() -> int:
                     if create_rc == 0:
                         pathlib.Path(cmd[2]).write_bytes(b"PKRA-FAKE")
                     tables = [{"item": "large-corpus/members.zip", "method": "deflate-rebuild", "applied": True}]
-                    out = json.dumps({"transforms": tables * (1 if not_cut else 3)})
+                    forced = "codecs.kanzi.content=1" in cmd
+                    setting = "" if general_only or forced else f"{pathlib.Path(cmd[3]).name}: lc 4"
+                    out = json.dumps({"transforms": tables * (1 if not_cut else 3), "decisions": [{"setting": setting}]})
                     return subprocess.CompletedProcess(cmd, create_rc, out, "create fail" if create_rc else "")
                 if op == "inspect":
                     if inspect_rc != 0:
@@ -1004,11 +1117,19 @@ def self_test() -> int:
                         items.append({"path": f"{src_corpus.name}/{rel}", "type": "file", "blake3": dg})
                     return subprocess.CompletedProcess(cmd, 0, json.dumps(items), "")
                 if op == "verify":
+                    if pathlib.Path(cmd[2]).name == "kinds-kanzi.pkra" and not kanzi_read:
+                        return subprocess.CompletedProcess(cmd, 5, "", "error: this build cannot decode: kanzi")
                     return subprocess.CompletedProcess(cmd, verify_rc, "", "verify fail" if verify_rc else "")
                 if op == "extract":
                     if extract_rc == 0:
                         out_dir = pathlib.Path(cmd[cmd.index("--output") + 1])
-                        large = pathlib.Path(cmd[2]).name.startswith("grown-")
+                        name = pathlib.Path(cmd[2]).name
+                        if name.startswith("kinds-"):
+                            shutil.copytree(tmp / "work" / "kinds-corpus", out_dir)
+                            if mutate is not None:
+                                mutate(out_dir)
+                            return subprocess.CompletedProcess(cmd, 0, "", "")
+                        large = name.startswith("grown-")
                         src_corpus = tmp / "work" / ("large-corpus" if large else "compat-corpus")
                         shutil.copytree(src_corpus, out_dir / src_corpus.name)
                         if mutate is not None:
@@ -1076,6 +1197,18 @@ def self_test() -> int:
                 print(f"SELF-TEST FAIL: good large case rejected: {msg}", file=sys.stderr)
                 return 1
 
+            def kinds(runner: Runner) -> tuple[bool, str]:
+                return check_kinds(tmp / "new", tmp / "last", reset_work(), runner, size=800)
+
+            ok, msg = kinds(make_runner())
+            if not ok:
+                print(f"SELF-TEST FAIL: good kinds case rejected: {msg}", file=sys.stderr)
+                return 1
+
+            def flip_kinds(root: pathlib.Path) -> None:
+                p = root / "f8.npy"
+                p.write_bytes(p.read_bytes()[:-1] + b"?")
+
             def flip_large(root: pathlib.Path) -> None:
                 p = root / "programs.txt"
                 p.write_bytes(p.read_bytes()[:-1] + b"?")
@@ -1108,6 +1241,12 @@ def self_test() -> int:
                 ("large_verify_nonzero", lambda: large(make_runner(verify_rc=4))),
                 ("large_extract_nonzero", lambda: large(make_runner(extract_rc=4))),
                 ("large_corrupted_byte", lambda: large(make_runner(mutate=flip_large))),
+                ("kinds_general_only", lambda: kinds(make_runner(general_only=True))),
+                ("kinds_kanzi_read", lambda: kinds(make_runner(kanzi_read=True))),
+                ("kinds_create_nonzero", lambda: kinds(make_runner(create_rc=2))),
+                ("kinds_verify_nonzero", lambda: kinds(make_runner(verify_rc=4))),
+                ("kinds_extract_nonzero", lambda: kinds(make_runner(extract_rc=4))),
+                ("kinds_corrupted_byte", lambda: kinds(make_runner(mutate=flip_kinds))),
             ]
             for label, fn in fast_neg_asserts:
                 got_ok, _ = fn()
@@ -1135,7 +1274,7 @@ def self_test() -> int:
             globals()["build_corpus"] = orig_build
             globals()["collect_blake3"] = orig_b3
 
-    print("check-prev-release-compat self-test PASSED (BLAKE3 vectors + 2 passing + 25 failing cases).")
+    print("check-prev-release-compat self-test PASSED (BLAKE3 vectors + 3 passing + 31 failing cases).")
     return 0
 
 
@@ -1188,6 +1327,10 @@ def main() -> int:
             ok, large_msg = check_large(new_bin, {PREV_VERSION: prev_bin, LAST_VERSION: last_bin}, work / "large",
                                         verbose=True)
             msg = f"{msg}; {large_msg}" if ok else large_msg
+        if ok:
+            (work / "kinds").mkdir()
+            ok, kinds_msg = check_kinds(new_bin, last_bin, work / "kinds", verbose=True)
+            msg = f"{msg}; {kinds_msg}" if ok else kinds_msg
         if not ok:
             print(f"PREV-RELEASE COMPAT FAIL: {msg}", file=sys.stderr)
             return 1
