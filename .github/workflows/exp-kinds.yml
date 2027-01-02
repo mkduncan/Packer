@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [more6, more9]
+        part: [kanzi2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -40,12 +40,13 @@ jobs:
       - name: Files
         run: |
           python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only silesia sources tables wav-cc0 game-data
-          python3 exp/mk.py /tmp/corpora /tmp/k; python3 exp/mk2.py /tmp/k /tmp/k2 /tmp/corpora
+          python3 exp/mk.py /tmp/corpora /tmp/k; python3 exp/mk3.py /tmp/k /tmp/k3
       - name: Measure
         run: |
           touch /tmp/rows.txt; F=$(ls /tmp/k)
           lz() { for f in $F; do case $f in x86|x64|elf-i386) s="none x86";; arm64*|elf-arm64) s="none arm64";; elf-arm) s="none arm";; elf-thumb) s="none armthumb";; elf-ppc) s="none powerpc";; elf-sparc) s="none sparc";; elf-ia64) s="none ia64";; elf-riscv64) s="none riscv";; i32*|f32*) s="none delta4";; f64*) s="none delta8";; wav16) s="none delta2 delta4";; wav24) s="none delta3 delta6";; bmp*) s="none delta3";; sil-x-ray|sil-mr) s="none delta2";; *) s=none;; esac; for x in $s; do echo "lzma /tmp/k/$f $x $1"; done; done; }
           case ${{ matrix.part }} in
+            kanzi2) for f in $(ls /tmp/k3); do echo "exp/kz2.sh /tmp/kanzi /tmp/k3/$f"; done | xargs -P4 -L1 bash >> /tmp/rows.txt;;
             lzma6) lz 6 | xargs -P4 -L1 /tmp/grid >> /tmp/rows.txt;;
             lzma9) lz 9e | xargs -P4 -L1 /tmp/grid >> /tmp/rows.txt;;
             more*) for f in $(ls /tmp/k2); do case $f in elf-ia64) s="none ia64";; i64*) s="none delta8";; bmp32*) s="none delta4";; *) s=none;; esac; for x in $s; do p=6; [ ${{ matrix.part }} = more9 ] && p=9e; echo "lzma /tmp/k2/$f $x $p"; done; done | xargs -P4 -L1 /tmp/grid >> /tmp/rows.txt;;

@@ -456,11 +456,12 @@ measurements are kept under a digest of everything that they were made from, and
 the thread that walks through the files in order takes them from there instead of
 computing them again. A file that is a large part of what is left is searched with
 several threads, so that it does not end last. The threads decide nothing, and the
-archive is the same with any number of them. What is found and not yet used takes
-96 MiB at most, with eight times its size counted for a file in work and 48 times
-for a JPEG image, for which Brunsli needs that much. One file may be above this, so
-large photos are packed nearly one after another. A file of more than 12 MiB is left
-to the walk, which has all threads for it.
+archive is the same with any number of them. What is found and not yet used, and
+what the threads take, stays within 96 MiB beside the file that comes next, which
+takes what it needs. A thread waits before it takes more, and at least eight times
+its size is counted for a file in work and 48 times for a JPEG image, for which
+Brunsli needs that much, so large photos are packed nearly one after another. A file
+of more than 12 MiB is left to the walk, which has all threads for it.
 
 An extraction rebuilds the next files ahead of their turn in the same way, in a
 window of 32 MiB that moves along the archive (`DerivedPrefetcher`,
