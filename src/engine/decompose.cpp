@@ -265,6 +265,8 @@ private:
 } // namespace
 
 void Findings::keep(const Digest256& key, Outputs o) {
+    for (Made& m : o.made)
+        m.key.reset(); // whoever takes it does not keep it again
     const std::lock_guard lock(m_);
     outputs_.insert_or_assign(key, std::move(o));
 }
