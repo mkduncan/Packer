@@ -1,0 +1,55 @@
+# Temporary: where memory and time go, for 0.10.0. Never merged.
+name: exp-diag
+on:
+  push:
+    branches: ['exp/0.10.0-diag']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [heap, fe, grow, max]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: exp-diag-ccache-${{ github.run_id }}-${{ matrix.part }}
+          restore-keys: exp-diag-ccache-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .bench-cache
+          key: exp-corpora-diag-${{ github.run_id }}
+          restore-keys: |
+            exp-corpora-old-grow-bal-
+            exp-corpora-old-
+            bench-ext-all-
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq flac time 7zip ninja-build cmake gcc-14 g++-14 ccache >/dev/null
+          lscpu | grep 'Model name'
+          if [ "${{ matrix.part }}" = max ]; then mkdir -p stage; gh run download 53254825828 -R "$GITHUB_REPOSITORY" -n stage -D stage; chmod +x stage/packer-*; else
+          python3 exp/patch.py
+          cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DPACKER_BUILD_TESTS=OFF -DCMAKE_EXE_LINKER_FLAGS= -DCMAKE_CXX_FLAGS="-g1 -fno-omit-frame-pointer" -DCMAKE_C_FLAGS="-g1 -fno-omit-frame-pointer" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > cfg.txt 2>&1 || { tail -40 cfg.txt; exit 1; }
+          cmake --build --preset linux-static-core --target packer_cli > build.txt 2>&1 || { grep -E 'error|Error|undefined' build.txt | head -40; exit 1; }
+          fi
+          case ${{ matrix.part }} in heap) C="gif-docs base64-text docs-office jar";; fe) C=enwik8;; max) C=docs-office;; grow) C="binaries base64-text gif-docs two-releases two-releases-large silesia office sources mail tables game-data";; esac
+          mkdir -p .bench-cache; python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only $C
+          bash exp/diag.sh ${{ matrix.part }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'heap'
+        with:
+          path: ~/.cache/ccache
+          key: exp-diag-ccache-${{ github.run_id }}-${{ matrix.part }}
