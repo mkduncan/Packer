@@ -814,15 +814,16 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .deps/prev-release
-          key: prev-release-v0.2.5-5d0710da
-      - name: Verify released v0.2.5 extracts split and reordered archives
+          key: prev-release-v0.2.5-5d0710da-v0.9.0-ab7d04f9
+      - name: Verify that released v0.2.5 and v0.9.0 extract split, reordered, and grown archives
         run: |
           set -euo pipefail
           pkg="$(find stage-pkg -name 'packer-*-linux-x64-static.tar.gz' -print -quit)"
           test -n "$pkg"
           python3 scripts/check-prev-release-compat.py \
             --package "$pkg" \
-            --prev-cache .deps/prev-release/packer-0.2.5-linux-x64-static.tar.gz
+            --prev-cache .deps/prev-release/packer-0.2.5-linux-x64-static.tar.gz \
+            --last-cache .deps/prev-release/packer-0.9.0-linux-x64-static.tar.gz
 
   linux-recovery:
     needs: [format, linux-musl-static]

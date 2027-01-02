@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Verify that the previous released Packer binary (v0.2.5) extracts archives
+"""Verify that released Packer binaries (v0.2.5 and v0.9.0) extract archives
 created by the current Packer build bit-exactly, and assert that the archives
-actually exercise slow-decode block splitting, parallel-tree file reordering, and
-documents that get blocks of their own.
+actually exercise slow-decode block splitting, parallel-tree file reordering,
+documents that get blocks of their own, blocks that grow, and ZIP files that are
+opened in sections.
 
 Modes:
   1. Real check:
        python3 scripts/check-prev-release-compat.py \\
            (--package dist/packer-X.Y.Z-linux-x64-static.tar.gz | --packer path/to/packer) \\
            [--prev-package path/to/prev.tar.gz | --prev-cache path/to/cached.tar.gz]
+           [--last-cache path/to/cached-0.9.0.tar.gz]
 
   2. Self-test (offline, no network required):
        python3 scripts/check-prev-release-compat.py --self-test
@@ -31,6 +33,7 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+import zipfile
 import zlib
 from typing import Callable
 
@@ -41,6 +44,14 @@ PREV_URL = (
     "packer-0.2.5-linux-x64-static.tar.gz"
 )
 PREV_SHA256 = "5d0710da97f33a8297c3d517d207d2558cc463e7e390048dd7c7b8f218921b08"
+LAST_VERSION = "0.9.0"
+LAST_URL = (
+    "https://github.com/mkduncan/Packer/releases/download/v0.9.0/"
+    "packer-0.9.0-linux-x64-static.tar.gz"
+)
+LAST_SHA256 = "ab7d04f917a10038fe84fdee6ec723257fab00adc72120024c44ed3a47c5c58b"
+# The largest block of Balanced and of Maximum that has not grown.
+SOLID_BLOCK_BYTES = {"grown-balanced": 32 * 1024 * 1024, "grown-maximum": 64 * 1024 * 1024}
 SLOW_DECODE_CAP_BYTES = 12 * 1024 * 1024
 BULK_BLOCK_BYTES = 16 * 1024 * 1024
 SLOW_DECODE_CODECS = ("bsc", "ppmd", "kanzi", "zpaq")
@@ -484,6 +495,33 @@ def build_corpus(root: pathlib.Path) -> pathlib.Path:
     return corpus
 
 
+def build_large_corpus(root: pathlib.Path, part: int = 11 * 1024 * 1024, members: int = 4000) -> pathlib.Path:
+    """Six versions of one program in a file, each with a letter changed in every 400,
+    and a ZIP file with more members than one table of DEFLATE streams holds."""
+    corpus = root / "large-corpus"
+    if corpus.exists():
+        shutil.rmtree(corpus)
+    corpus.mkdir(parents=True)
+    rng = random.Random(20270102)
+    letters = bytes(10 if b == 0 else 32 + b % 64 for b in range(256))
+    first = rng.randbytes(part).translate(letters)
+    with (corpus / "programs.txt").open("wb") as f:
+        for i in range(6):
+            version = bytearray(first)
+            at = rng.randrange(400)
+            while i and at < part:
+                version[at] = 126
+                at += 1 + rng.randrange(800)
+            f.write(version)
+    words = [rng.randbytes(6).hex() for _ in range(500)]
+    with zipfile.ZipFile(corpus / "members.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        for i in range(members):
+            text = " ".join(rng.choices(words, k=120)) + f" member {i}\n"
+            z.writestr(zipfile.ZipInfo(f"m/{i:05d}.txt", (2027, 1, 2, 0, 0, 0)), text.encode(),
+                       zipfile.ZIP_DEFLATED, 6)
+    return corpus
+
+
 def collect_tree(root: pathlib.Path) -> dict[str, tuple[int, str]]:
     out: dict[str, tuple[int, str]] = {}
     if not root.is_dir():
@@ -671,6 +709,69 @@ def assert_bulk_archive(
     return True, f"scan.pdf({len(raw)} blocks, {sum(raw.values()) / (1024 * 1024):.2f}MiB)"
 
 
+def read_back(
+    reader: pathlib.Path,
+    version: str,
+    arc: pathlib.Path,
+    corpus: pathlib.Path,
+    out_dir: pathlib.Path,
+    run_cmd: Runner,
+) -> tuple[bool, str]:
+    """Let a released program verify and extract `arc`, and compare the files."""
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True)
+    for cmd in (["verify", str(arc), "--quiet"], ["extract", str(arc), "--output", str(out_dir), "--quiet"]):
+        r = run_cmd([str(reader), *cmd])
+        if r.returncode != 0:
+            detail = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()[-500:]
+            return False, f"v{version} {cmd[0]} exited {r.returncode}: {detail}"
+    ok, msg = compare_trees(corpus, out_dir / corpus.name)
+    shutil.rmtree(out_dir)
+    return ok, msg if ok else f"v{version} extracted tree mismatch: {msg}"
+
+
+def check_large(
+    new_packer: pathlib.Path,
+    readers: dict[str, pathlib.Path],
+    work: pathlib.Path,
+    run_cmd: Runner | None = None,
+    verbose: bool = False,
+    **size: int,
+) -> tuple[bool, str]:
+    run_cmd = run_cmd or default_runner
+    corpus = build_large_corpus(work, **size)
+    summaries: list[str] = []
+    for name, solid in SOLID_BLOCK_BYTES.items():
+        arc = work / f"{name}.pkra"
+        cr = run_cmd([str(new_packer), "create", str(arc), str(corpus), "--profile", name.removeprefix("grown-"),
+                      "--deterministic", "--json"])
+        if cr.returncode != 0:
+            detail = ((cr.stdout or "") + "\n" + (cr.stderr or "")).strip()[-500:]
+            return False, f"{name}: new create exited {cr.returncode}: {detail}"
+        sections = sum(1 for t in json.loads(cr.stdout).get("transforms", [])
+                       if t["applied"] and t["method"] == "deflate-rebuild" and "members.zip" in t["item"])
+        if sections < 2:
+            return False, f"{name}: members.zip was not opened in sections ({sections} tables)"
+        ok, blocks, _shared, err = inspect_entry_blocks(new_packer, arc, f"{corpus.name}/programs.txt", run_cmd)
+        if not ok:
+            return False, f"{name}: {err}"
+        largest = max(int(b["raw_size"]) for b in blocks)
+        if largest <= solid:
+            return False, f"{name}: no block has grown beyond {solid} bytes (the largest has {largest})"
+        for version, reader in readers.items():
+            ok, msg = read_back(reader, version, arc, corpus, work / f"out-{name}", run_cmd)
+            if not ok:
+                return False, f"{name}: {msg}"
+        line = (f"{name}=PASS (block of {largest / (1024 * 1024):.2f}MiB, {sections} sections, "
+                f"read by {', '.join(readers)})")
+        if verbose:
+            print(f"[compat] {line}", flush=True)
+        summaries.append(line)
+        arc.unlink()
+    return True, "; ".join(summaries)
+
+
 def default_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
@@ -682,6 +783,7 @@ def check_compat(
     run_cmd: Runner = default_runner,
     expected_prev_version: str = PREV_VERSION,
     verbose: bool = False,
+    more_readers: dict[str, pathlib.Path] | None = None,
 ) -> tuple[bool, str]:
     vr = run_cmd([str(prev_packer), "version"])
     if vr.returncode != 0:
@@ -703,6 +805,8 @@ def check_compat(
         ("balanced", ["--profile", "Balanced", "--deterministic", "--quiet"]),
         ("maximum", ["--profile", "Maximum", "--deterministic", "--quiet"]),
         ("ordered", ["--profile", "Balanced", "--set", "solid.block_mib=1", "--deterministic", "--quiet"]),
+        ("quick", ["--profile", "Quick", "--deterministic", "--quiet"]),
+        ("fast", ["--profile", "Fast Extraction", "--deterministic", "--quiet"]),
     ]
     summaries: list[str] = []
     for name, create_args in cases:
@@ -762,6 +866,10 @@ def check_compat(
         ok, msg = compare_trees(corpus, extracted_root)
         if not ok:
             return False, f"{name}: extracted tree mismatch: {msg}"
+        for version, reader in (more_readers or {}).items():
+            ok, err = read_back(reader, version, arc, corpus, out_dir, run_cmd)
+            if not ok:
+                return False, f"{name}: {err}"
         extra = f", {feature_msg}" if feature_msg else ""
         line = f"{name}=PASS ({msg}, {len(src_blake3)} BLAKE3 equal{extra})"
         if verbose:
@@ -819,6 +927,8 @@ def self_test() -> int:
             fast_codec_max: bool = False,
             scan_not_inflated: bool = False,
             scan_in_one_block: bool = False,
+            not_grown: bool = False,
+            not_cut: bool = False,
             mutate: Callable[[pathlib.Path], None] | None = None,
         ) -> Runner:
             cached_list: dict[str, str] = {}
@@ -830,7 +940,9 @@ def self_test() -> int:
                 if op == "create":
                     if create_rc == 0:
                         pathlib.Path(cmd[2]).write_bytes(b"PKRA-FAKE")
-                    return subprocess.CompletedProcess(cmd, create_rc, "", "create fail" if create_rc else "")
+                    tables = [{"item": "large-corpus/members.zip", "method": "deflate-rebuild", "applied": True}]
+                    out = json.dumps({"transforms": tables * (1 if not_cut else 3)})
+                    return subprocess.CompletedProcess(cmd, create_rc, out, "create fail" if create_rc else "")
                 if op == "inspect":
                     if inspect_rc != 0:
                         return subprocess.CompletedProcess(cmd, inspect_rc, "", "inspect fail")
@@ -851,6 +963,8 @@ def self_test() -> int:
                     elif arc_name == "balanced.pkra":
                         sizes = [300_000] if scan_not_inflated else [18 << 20] if scan_in_one_block else [16 << 20, 2 << 20]
                         blocks = [{"block": i, "method": "zstd", "raw_size": n} for i, n in enumerate(sizes)]
+                    elif arc_name.startswith("grown-"):
+                        blocks = [{"block": 0, "method": "zstd", "raw_size": 64 << (19 if not_grown else 21)}]
                     else:  # maximum.pkra
                         method = "zstd" if fast_codec_max else "bsc"
                         if unsplit_max:
@@ -894,7 +1008,8 @@ def self_test() -> int:
                 if op == "extract":
                     if extract_rc == 0:
                         out_dir = pathlib.Path(cmd[cmd.index("--output") + 1])
-                        src_corpus = tmp / "work" / "compat-corpus"
+                        large = pathlib.Path(cmd[2]).name.startswith("grown-")
+                        src_corpus = tmp / "work" / ("large-corpus" if large else "compat-corpus")
                         shutil.copytree(src_corpus, out_dir / src_corpus.name)
                         if mutate is not None:
                             mutate(out_dir / src_corpus.name)
@@ -946,10 +1061,24 @@ def self_test() -> int:
         globals()["build_corpus"] = _fake_build
         globals()["collect_blake3"] = lambda _r: dict(small_b3)
         try:
-            ok, msg = check_compat(tmp / "new", tmp / "prev", reset_work(), make_runner())
+            ok, msg = check_compat(tmp / "new", tmp / "prev", reset_work(), make_runner(),
+                                   more_readers={LAST_VERSION: tmp / "last"})
             if not ok:
                 print(f"SELF-TEST FAIL: good case rejected: {msg}", file=sys.stderr)
                 return 1
+
+            def large(runner: Runner) -> tuple[bool, str]:
+                return check_large(tmp / "new", {LAST_VERSION: tmp / "last"}, reset_work(), runner,
+                                   part=8192, members=3)
+
+            ok, msg = large(make_runner())
+            if not ok:
+                print(f"SELF-TEST FAIL: good large case rejected: {msg}", file=sys.stderr)
+                return 1
+
+            def flip_large(root: pathlib.Path) -> None:
+                p = root / "programs.txt"
+                p.write_bytes(p.read_bytes()[:-1] + b"?")
 
             def flip_byte(root: pathlib.Path) -> None:
                 p = root / "pattern.bin"
@@ -973,6 +1102,12 @@ def self_test() -> int:
                 ("scan_not_inflated", lambda: assert_bulk_archive(tmp / "new", tmp / "balanced.pkra", "compat-corpus", make_runner(scan_not_inflated=True))),
                 ("scan_in_one_block", lambda: assert_bulk_archive(tmp / "new", tmp / "balanced.pkra", "compat-corpus", make_runner(scan_in_one_block=True))),
                 ("inspect_nonzero", lambda: assert_split_archive(tmp / "new", tmp / "maximum.pkra", "compat-corpus", make_runner(inspect_rc=2))),
+                ("large_not_grown", lambda: large(make_runner(not_grown=True))),
+                ("large_not_cut", lambda: large(make_runner(not_cut=True))),
+                ("large_create_nonzero", lambda: large(make_runner(create_rc=2))),
+                ("large_verify_nonzero", lambda: large(make_runner(verify_rc=4))),
+                ("large_extract_nonzero", lambda: large(make_runner(extract_rc=4))),
+                ("large_corrupted_byte", lambda: large(make_runner(mutate=flip_large))),
             ]
             for label, fn in fast_neg_asserts:
                 got_ok, _ = fn()
@@ -1000,7 +1135,7 @@ def self_test() -> int:
             globals()["build_corpus"] = orig_build
             globals()["collect_blake3"] = orig_b3
 
-    print("check-prev-release-compat self-test PASSED (BLAKE3 vectors + 1 passing + 19 failing cases).")
+    print("check-prev-release-compat self-test PASSED (BLAKE3 vectors + 2 passing + 25 failing cases).")
     return 0
 
 
@@ -1011,6 +1146,7 @@ def main() -> int:
     ap.add_argument("--packer", type=pathlib.Path)
     ap.add_argument("--prev-package", type=pathlib.Path)
     ap.add_argument("--prev-cache", type=pathlib.Path)
+    ap.add_argument("--last-cache", type=pathlib.Path)
     args = ap.parse_args()
 
     if args.self_test:
@@ -1041,12 +1177,21 @@ def main() -> int:
         else:
             prev_pkg = download_prev_tarball(work / f"packer-{PREV_VERSION}-linux-x64-static.tar.gz")
 
+        last_pkg = download_prev_tarball(
+            (args.last_cache or work / f"packer-{LAST_VERSION}-linux-x64-static.tar.gz").resolve(),
+            LAST_URL, LAST_SHA256)
         prev_bin = unpack_packer_from_tarball(prev_pkg, work / "prev-pkg")
-        ok, msg = check_compat(new_bin, prev_bin, work / "run", verbose=True)
+        last_bin = unpack_packer_from_tarball(last_pkg, work / "last-pkg")
+        ok, msg = check_compat(new_bin, prev_bin, work / "run", verbose=True, more_readers={LAST_VERSION: last_bin})
+        if ok:
+            (work / "large").mkdir()
+            ok, large_msg = check_large(new_bin, {PREV_VERSION: prev_bin, LAST_VERSION: last_bin}, work / "large",
+                                        verbose=True)
+            msg = f"{msg}; {large_msg}" if ok else large_msg
         if not ok:
             print(f"PREV-RELEASE COMPAT FAIL: {msg}", file=sys.stderr)
             return 1
-        print(f"PREV-RELEASE COMPAT PASS (v{PREV_VERSION} extracts current): {msg}")
+        print(f"PREV-RELEASE COMPAT PASS (v{PREV_VERSION} and v{LAST_VERSION} extract current): {msg}")
         return 0
 
 
