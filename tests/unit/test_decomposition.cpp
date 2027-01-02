@@ -8,7 +8,9 @@
 #include "config/profile.hpp"
 #include "engine/analyze.hpp"
 #include "engine/create.hpp"
+#include "engine/decompose.hpp"
 #include "engine/extract.hpp"
+#include "engine/search_ahead.hpp"
 #include "engine/selftest.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
@@ -20,6 +22,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -1828,4 +1831,205 @@ TEST(Decomposition, PicturesOfABulkyDocumentLeaveNoBlock) {
         EXPECT_EQ(before, x.blocks.size() - bulk.size()) << threads << " threads: pictures left for later";
         EXPECT_EQ(held, 0u) << threads << " threads: blocks held while another is read";
     }
+}
+
+// Files of the kinds whose transforms take time, with copies, text, and a file
+// that is larger than all others.
+void put_many_files(const stdfs::path& in) {
+    for (unsigned i = 0; i < 12; ++i) {
+        put(in / std::format("a/{}.docx", i),
+            zip_file({{"word/document.xml", page_mask(40000 + 1000 * i, i), true},
+                      {"word/media/image1.jpg", photo(20, 12, i), false}}));
+        put(in / std::format("b/{}.gz", i), gzip_member(page_mask(60000, 100 + i), 9));
+        put(in / std::format("c/{}.pdf", i),
+            pdf_with({zlib_stream(page_mask(50000, 200 + i)), photo(16, 12, i)}));
+        put(in / std::format("d/{}.txt", i), text(300 + i));
+    }
+    put(in / "b/copy.gz", read_file(in / "b/3.gz"));
+    put(in / "c/large.pdf", pdf_with({zlib_stream(page_mask(3u << 20, 1), 1), photo(128, 12, 77),
+                                      zlib_stream(pattern(300000, 5))}));
+    put(in / "e/outer.zip", zip_in_zip());
+}
+
+// Files are searched side by side, and the archive does not depend on it.
+TEST(SearchAhead, TheArchiveIsTheSameWithAnyNumberOfThreads) {
+    TempDir t;
+    put_many_files(t / "in");
+    for (const char* name : {"Balanced", "Maximum"}) {
+        const auto one = create(builtin(name), t / "in", t / "1.pkra", 1);
+        ASSERT_TRUE(one) << one.error().message;
+        EXPECT_GT(applied(*one).size(), 30u) << notes(*one);
+        const Bytes want = read_file(t / "1.pkra");
+        for (const unsigned threads : {2u, 3u, 8u}) {
+            const auto out = t.path() / std::format("{}.pkra", threads);
+            const auto many = create(builtin(name), t / "in", out, threads);
+            ASSERT_TRUE(many) << many.error().message;
+            EXPECT_TRUE(read_file(out) == want) << name << ", " << threads << " threads";
+            EXPECT_EQ(notes(*many), notes(*one)) << name << ", " << threads << " threads";
+            stdfs::remove(out);
+        }
+        restores(t / "1.pkra", t / "in", t.path() / name);
+        stdfs::remove(t / "1.pkra");
+    }
+}
+
+class SinkThatCounts final : public engine::DecompositionSink {
+public:
+    Result<std::uint64_t> store(const Bytes& b, const analysis::Classification&) override {
+        h_.update(b);
+        return next_++;
+    }
+    Result<std::uint64_t> derive(const StreamTransform& tf, Bytes params, std::vector<std::uint64_t> inputs,
+                                 std::uint64_t size, const Digest256& digest) override {
+        h_.update(as_bytes(std::format("{} {} {}", tf.info().key, inputs.size(), size)));
+        h_.update(params);
+        h_.update(digest);
+        return next_++;
+    }
+    Digest256 digest() { return h_.finalize(); }
+
+private:
+    Blake3 h_;
+    std::uint64_t next_ = 0;
+};
+
+struct Searched {
+    Digest256 digest{};
+    std::uint64_t left = 0; // bytes found and not used
+};
+
+Searched search_with(const Bytes& file, std::string_view name, const config::Profile& p,
+                     const engine::OptimizerConfig& guard, engine::Findings* found) {
+    SinkThatCounts sink;
+    std::vector<engine::TransformRecord> records;
+    std::vector<engine::SkippedCandidate> skipped;
+    engine::Decomposer d(sink, records, p, name, std::nullopt, {}, file.size(), 2, &guard, &skipped);
+    d.use(found);
+    const Digest256 digest = Blake3::hash(file);
+    const auto id = d.put(file, analysis::classify(file, file.size(), name), &digest, 0, {});
+    EXPECT_TRUE(id) << id.error().message;
+    return {sink.digest(), found ? found->bytes() : 0};
+}
+
+// What is found saves the caller its work, and changes nothing when the file is
+// another one by then. Text, and one of two copies, are left to the caller.
+TEST(SearchAhead, WhatIsFoundIsUsedForTheSameBytesOnly) {
+    TempDir t;
+    put_many_files(t / "in");
+    const config::Profile p = builtin("Balanced");
+    const auto guard = engine::make_optimizer_config(p, true, std::chrono::steady_clock::now());
+    const std::vector<std::string> names{"a/0.docx", "b/3.gz",   "d/5.txt",     "b/copy.gz",  "c/1.pdf",
+                                         "b/4.gz",   "a/7.docx", "c/large.pdf", "e/outer.zip"};
+    std::vector<stdfs::path> paths;
+    std::vector<engine::SearchAhead::File> files;
+    paths.reserve(names.size());
+    for (const auto& n : names) {
+        paths.push_back(t / "in" / n);
+        files.push_back({&paths.back(), n, stdfs::file_size(paths.back())});
+    }
+    for (const std::uint64_t budget : {std::uint64_t{1} << 30, std::uint64_t{600} << 10}) {
+        engine::SearchAhead ahead(files, p, guard, false, 0, 3, budget, {});
+        std::size_t found = 0, copies = 0;
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            SCOPED_TRACE(names[i] + std::format(", {} bytes", budget));
+            const auto f = ahead.take(i);
+            const bool large = files[i].size > budget / 8;
+            EXPECT_EQ(large, budget < (1u << 30) && i == 7);
+            if (names[i] == "d/5.txt" || large) {
+                EXPECT_EQ(f, nullptr);
+                continue;
+            }
+            const Bytes file = read_file(paths[i]);
+            const Searched plain = search_with(file, names[i], p, guard, nullptr);
+            if (!f) // the caller was first
+                continue;
+            ++found;
+            copies += names[i] == "b/3.gz" || names[i] == "b/copy.gz" ? 1 : 0;
+            const std::uint64_t held = f->bytes();
+            EXPECT_GT(held, 0u);
+            Bytes other = file;
+            other.back() ^= 1;
+            EXPECT_EQ(search_with(other, names[i], p, guard, f.get()).digest,
+                      search_with(other, names[i], p, guard, nullptr).digest);
+            const Searched with = search_with(file, names[i], p, guard, f.get());
+            EXPECT_EQ(with.digest, plain.digest);
+            EXPECT_LT(with.left, held);
+        }
+        EXPECT_GE(found, 4u);
+        EXPECT_LE(copies, 1u);
+    }
+}
+
+// Nothing is waited for when the caller skips files or the job ends.
+TEST(SearchAhead, EndsAtOnceWhenItIsNotNeeded) {
+    TempDir t;
+    put_many_files(t / "in");
+    const config::Profile p = builtin("Balanced");
+    const auto guard = engine::make_optimizer_config(p, true, std::chrono::steady_clock::now());
+    std::vector<stdfs::path> paths;
+    std::vector<engine::SearchAhead::File> files;
+    paths.reserve(12);
+    for (unsigned i = 0; i < 12; ++i) {
+        paths.push_back(t.path() / std::format("in/a/{}.docx", i));
+        files.push_back({&paths.back(), "x.docx", stdfs::file_size(paths.back())});
+    }
+    files[5].size += 9; // it was larger when it was listed
+    {
+        engine::SearchAhead ahead(files, p, guard, true, 0, 4, 4u << 20, {});
+        (void)ahead.take(2);
+        EXPECT_EQ(ahead.take(5), nullptr);
+        (void)ahead.take(11);
+    }
+    {
+        engine::SearchAhead one(files, p, guard, true, 0, 1, 4u << 20, {});
+        EXPECT_EQ(one.take(0), nullptr);
+    }
+    std::stop_source stop;
+    engine::SearchAhead ahead(files, p, guard, true, 0, 4, 4u << 20, stop.get_token());
+    stop.request_stop();
+    for (std::size_t i = 0; i < files.size(); ++i)
+        (void)ahead.take(i);
+}
+
+// The window moves on: files behind what it holds at once are rebuilt ahead
+// too, also when some of them are skipped or read twice.
+TEST(Decomposition, FilesAreRebuiltAheadToTheEnd) {
+    TempDir t;
+    constexpr unsigned kFiles = 40;
+    for (unsigned i = 0; i < kFiles; ++i)
+        put(t.path() / std::format("in/{}.gz", i),
+            gzip_member(pattern(50000 + i, static_cast<std::uint8_t>(i)), 9));
+    config::Profile p = builtin("Balanced");
+    p.optimization.transform_guard = false;
+    const auto c = create(p, t / "in", t / "x.pkra");
+    ASSERT_TRUE(c) << c.error().message;
+    ASSERT_EQ(applied(*c).size(), kFiles) << notes(*c);
+    for (const bool skip : {false, true})
+        for (const unsigned threads : {2u, 8u}) {
+            auto r = archive::ArchiveReader::open(t / "x.pkra");
+            ASSERT_TRUE(r) << r.error().message;
+            std::vector<std::uint64_t> streams;
+            std::map<std::uint64_t, std::string> names;
+            for (const auto& e : r->index().entries)
+                if (e.type == archive::EntryType::file) {
+                    streams.push_back(e.stream);
+                    names[e.stream] = e.name;
+                }
+            streams.push_back(streams[streams.size() - 3]);
+            r->plan_streams(streams);
+            r->decode_ahead(r->read_order(streams), threads, 64u << 20);
+            r->prefetch_derived(streams, threads, 256u << 10); // five files
+            std::size_t reads = 0;
+            for (std::size_t step = 0; step < streams.size(); ++step) {
+                r->set_stream_step(step);
+                if (skip && step % 4 == 1)
+                    continue;
+                const auto got = r->stream_bytes(streams[step]);
+                ASSERT_TRUE(got) << got.error().message;
+                EXPECT_TRUE(*got == read_file(t / "in" / names[streams[step]])) << step;
+                ++reads;
+            }
+            EXPECT_EQ(r->streams_ahead(), reads) << threads << " threads";
+            EXPECT_LE(r->blocks_decoded(), r->index().blocks.size());
+        }
 }

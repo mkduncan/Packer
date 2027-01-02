@@ -14,6 +14,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       jobs: ${{ steps.p.outputs.jobs }}
+      san: ${{ steps.p.outputs.san }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -26,7 +27,9 @@ jobs:
           key: exp-ccache-${{ github.run_id }}
           restore-keys: exp-ccache-
       - id: p
-        run: echo "jobs=$(jq -c .jobs exp/plan.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "jobs=$(jq -c .jobs exp/plan.json)" >> "$GITHUB_OUTPUT"
+          echo "san=$(jq -c '.san // []' exp/plan.json)" >> "$GITHUB_OUTPUT"
       - name: Build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,6 +42,11 @@ jobs:
           B() { cmake --build --preset linux-static-core --target packer_cli > build.txt 2>&1 || { grep -E 'error|Error|undefined' build.txt | head -40; exit 1; }; cp build/linux-static-core/src/packer "stage/packer-$1"; }
           B new
           for p in $(jq -r '.variants[]?' exp/plan.json); do git apply "exp/$p.patch"; B "$p"; git apply -R "exp/$p.patch"; done
+          for r in $(jq -r '.refs[]?' exp/plan.json); do
+            git fetch -q --depth 1 origin "${r#*=}"; rm -rf src; git checkout -q "${r#*=}" -- src cmake CMakeLists.txt
+            cmake --preset linux-static-core > cfg.txt 2>&1 || { tail -40 cfg.txt; exit 1; }
+            B "${r%%=*}"
+          done
           cmake --build --preset linux-static-core --target packer_baseline_zstd >/dev/null 2>&1 && cp build/linux-static-core/baselines/zstd stage/baselines/ || true
           gh release download v0.9.0 --repo "$GITHUB_REPOSITORY" --pattern 'packer-0.9.0-linux-x64.tar.gz' --dir /tmp/r
           tar -xzf /tmp/r/*.tar.gz -C /tmp/r
@@ -54,6 +62,43 @@ jobs:
           name: stage
           path: stage
           retention-days: 10
+  san:
+    needs: build
+    if: needs.build.outputs.san != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        san: ${{ fromJSON(needs.build.outputs.san) }}
+    name: san ${{ matrix.san.preset }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/${{ matrix.san.preset }}
+          key: ccache-${{ matrix.san.preset }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ matrix.san.preset }}-
+      - run: bash scripts/apt-install.sh ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev ccache pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - name: Build and test
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/${{ matrix.san.preset }}
+          CCACHE_MAXSIZE: 300M
+          CCACHE_COMPILERCHECK: content
+        run: |
+          set -euo pipefail
+          cmake --preset ${{ matrix.san.preset }} -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > cfg.txt 2>&1 || { tail -40 cfg.txt; exit 1; }
+          cmake --build --preset ${{ matrix.san.preset }} > build.txt 2>&1 || { grep -E 'error|undefined' build.txt | head -40; exit 1; }
+          ctest --preset ${{ matrix.san.test }} --output-on-failure -R '${{ matrix.san.filter }}'
   measure:
     needs: build
     runs-on: ubuntu-24.04
@@ -91,6 +136,7 @@ jobs:
           if [ -n "${{ matrix.job.corpora }}" ]; then
             python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only ${{ matrix.job.corpora }}
           fi
+          if [ -n "${{ matrix.job.kinds }}" ]; then bash exp/kinds.sh ${{ matrix.job.kinds }}; fi
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always()
         with:

@@ -1,0 +1,17 @@
+diff --git a/src/engine/optimizer.cpp b/src/engine/optimizer.cpp
+index ce7c892..b624fa2 100644
+--- a/src/engine/optimizer.cpp
++++ b/src/engine/optimizer.cpp
+@@ -797,6 +797,12 @@ std::vector<OptimizerConfig::Candidate> lane_candidates(const OptimizerConfig& c
+         out.insert(out.end(), cfg.delta_readers.begin(), cfg.delta_readers.end());
+     if (hint.lane == "pixels" && out.size() > 1)
+         std::erase_if(out, [](const auto& c) { return c.method && c.method->info.key == "brotli"; });
++    if (hint.lane == "pixels")
++        for (auto& c : out)
++            if (c.method && c.method->info.key == "lzma2")
++                for (std::size_t i = 0; i < c.method->info.params.size(); ++i)
++                    if (c.method->info.params[i].key == "extreme")
++                        c.params[i] = 0;
+     return out;
+ }
+ 

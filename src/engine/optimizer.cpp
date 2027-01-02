@@ -641,8 +641,9 @@ OptimizerConfig make_optimizer_config(const config::Profile& p, bool determinist
             const std::string key = r.action.substr(6);
             c.rule_codecs[key] = config::effective_params(p, key);
         }
-    // Maximum has no codec that reads a base, and zstd writes its delta blocks (D-0113).
-    if (p.deduplication.similarity_detection &&
+    // Maximum has no codec that reads a base, and zstd writes its delta blocks
+    // (D-0113). A codec that was chosen alone stays alone.
+    if (p.deduplication.similarity_detection && c.candidates.size() > 1 &&
         std::ranges::none_of(c.candidates, [](const auto& k) { return k.method->info.raw_dictionary; }))
         if (const MethodEntry* zstd = reg.find("zstd"); zstd && zstd->availability == Availability::available)
             c.delta_readers.push_back({zstd, config::effective_params(p, "zstd")});

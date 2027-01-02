@@ -13,6 +13,7 @@
 #include "core/error.hpp"
 #include "core/hash.hpp"
 #include "engine/create.hpp"
+#include "engine/decompose.hpp"
 #include "engine/dedup.hpp"
 #include "engine/dictionary.hpp"
 #include "engine/old_version.hpp"
@@ -324,7 +325,8 @@ Result<ReadOutcome>
 read_stream_into(Builder& b, SharedStreams& shared, SimilarStreams& similar, archive::Index& index,
                  const std::filesystem::path& path, std::string_view name, const config::Profile& profile,
                  bool deterministic, bool reencode, const std::optional<fs::FileStamp>& expected_identity,
-                 fs::FileStamp* stamp_out, Progress& pr, const std::stop_token& stop, unsigned threads);
+                 fs::FileStamp* stamp_out, Progress& pr, const std::stop_token& stop, unsigned threads,
+                 Findings* found = nullptr); // what a SearchAhead found in the file
 
 Result<ReadOutcome> copy_stream_reencode(archive::ArchiveReader& reader, std::uint64_t old_stream,
                                          std::uint64_t expected_size, const Digest256& expected_digest,
