@@ -582,13 +582,15 @@ packer-gui ./my-project --software-renderer
 
 | Profile | Objective | Solid Block | Typical Use Case |
 |---|---|---:|---|
-| **`Quick`** | `maximize_speed` | 16 MiB | Fast staging backups and scratch archives |
-| **`Balanced`** *(default)* | `balanced` | 32 MiB | General-purpose archival balancing ratio and throughput |
-| **`Maximum`** | `minimize_archive_size` | 64 MiB | High-density distribution and repacking |
+| **`Quick`** | `maximize_speed` | 64 MiB | Fast staging backups and scratch archives (zstd 3 with long matches) |
+| **`Balanced`** *(default)* | `balanced` | 32 MiB* | General-purpose archival balancing ratio and throughput |
+| **`Maximum`** | `minimize_archive_size` | 64 MiB* | High-density distribution and repacking |
 | **`Extreme`** | `minimize_archive_size` | 256 MiB | Maximum density with 256 MiB LZMA2/LZMA/Zstd/Brotli windows and ZPAQ |
 | **`Archive Preservation`** | `balanced` | 16 MiB | Long-term archival using only stable public formats (ISO/IEC 18181 `jpeg-jxl` allowed; no pinned rebuilders) |
-| **`Fast Extraction`** | `fast_extraction` | 4 MiB | Write-once, extract-many distributions prioritizing decode speed |
-| **`Custom`** | `balanced` | 32 MiB | Starting template (configurable to `custom_weighted` or any objective and policy) |
+| **`Fast Extraction`** | `fast_extraction` | 4 MiB | Write-once, extract-many distributions prioritizing decode speed (zstd 12) |
+| **`Custom`** | `balanced` | 32 MiB* | Starting template (configurable to `custom_weighted` or any objective and policy) |
+
+\* A block grows to at most 128 MiB while its content repeats, as in several versions of one program ([D-0116](docs/decision-log.md#d-0116)).
 
 All 7 built-in profiles enforce bit-exact restoration (`optimization.fidelity = "bytes"`). See [docs/profiles.md](docs/profiles.md) for the complete schema and `--set` override reference.
 

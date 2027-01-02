@@ -44,7 +44,7 @@ jobs:
           for p in $(jq -r '.variants[]?' exp/plan.json); do git apply "exp/$p.patch"; B "$p"; git apply -R "exp/$p.patch"; done
           for r in $(jq -r '.refs[]?' exp/plan.json); do
             git fetch -q --depth 1 origin "${r#*=}"; rm -rf src; git checkout -q "${r#*=}" -- src cmake CMakeLists.txt
-            cmake --preset linux-static-core > cfg.txt 2>&1 || { tail -40 cfg.txt; exit 1; }
+            cmake --preset linux-static-core -DPACKER_BUILD_TESTS=OFF > cfg.txt 2>&1 || { tail -40 cfg.txt; exit 1; }
             B "${r%%=*}"
           done
           cmake --build --preset linux-static-core --target packer_baseline_zstd >/dev/null 2>&1 && cp build/linux-static-core/baselines/zstd stage/baselines/ || true

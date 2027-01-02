@@ -294,9 +294,10 @@ small-file extraction time, and extraction memory:
   time (6,658,911 bytes in 3.43 s against 7,129,909 in 3.98 s); on `mixed`
   `7z -mx=9` is 5.3% smaller in similar time (7,332,635 in 4.91 s against
   7,739,285 in 5.01 s).
-- **Quick against `zstd -3`.** On every corpus `zstd -3 -T0` makes a smaller
-  archive than Packer Quick (which chooses `lz4` level 1 under
-  `maximize_speed`), with lower 3-run mean creation times on five of six
+- **Quick against `zstd -3`.** (Since 0.10.0 Quick packs with zstd at level 3 and
+  long matches itself, D-0115; these figures are of 0.2.0.) On every corpus
+  `zstd -3 -T0` makes a smaller archive than Packer Quick (which chose `lz4`
+  level 1 under `maximize_speed`), with lower 3-run mean creation times on five of six
   corpora (within ~2 SD of run-to-run spread; `mixed` means overlap at
   `0.87 ± 1.19 s` vs `0.76 ± 0.60 s`). On extraction, Quick and Fast Extraction
   had lower 3-run mean times than `zstd -3` on `silesia` (0.37 and 0.45 s vs

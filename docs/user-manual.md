@@ -237,10 +237,10 @@ each file takes in the archive; files that share a block share its bytes.
 
 | Profile | Choose it when |
 |---|---|
-| Quick | speed matters most: light analysis, fast codecs |
+| Quick | speed matters most: one fast codec (zstd), no search for a better one |
 | Balanced (default) | everyday use: adaptive choices, deduplication, efficient codecs |
 | Maximum | size matters more than time: transformations, dictionaries, high levels |
-| Extreme | smallest size within generous time and memory budgets |
+| Extreme | smallest size within generous time and memory budgets: every codec, also the slow ones |
 | Archive Preservation | long-term storage: only stable, publicly specified formats with independent decoders |
 | Fast Extraction | archives read often: fast decoding, short dependency chains |
 | Custom | a starting point where every feature can be configured |

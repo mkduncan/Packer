@@ -32,7 +32,7 @@ Creation reads the inputs in scan order and routes each stream to a **lane**
 
 Within a lane, files keep the scan order (depth first) unless the lane holds
 parallel trees, for example two releases of one project side by side, and is
-larger than two solid blocks. Then files with the same path below their tree
+larger than two solid blocks of the profile. Then files with the same path below their tree
 are placed next to each other, so both versions fall into one solid block
 (`src/engine/create.cpp`, D-0093). Two solid blocks are 64 MiB in Balanced and
 128 MiB in Maximum; smaller lanes are not reordered. On two releases of Go
@@ -55,6 +55,18 @@ compression is off). A lane's open block may also be sealed early when the
 open-block memory budget (`max_memory_mib / 3`) is reached or when an earlier
 open block holds bytes needed by a delta base. Every full block is optimized on
 a worker thread.
+
+### Blocks that grow (D-0116)
+
+A block that is full may become twice as large, up to 128 MiB, when its second
+half repeats its first (`repeats_far`, src/engine/create.cpp): of the windows of
+32 bytes one in 256 is chosen by its content, and an eighth or more of those in
+the second half must occur in the first. Several versions of a program then share
+a block instead of starting anew every 32 MiB. This needs blocks of 32 or 64 MiB,
+an analysis depth of 1 or more, and a lane whose codec looks for repeats, and it
+keeps to `resources.max_decode_memory_mib`, to the budget for open blocks, and to
+the memory of the encoders. A grown block is not offered to `lz4`, which would not
+see the repeats, and above 48 MiB `zstd` uses its long matcher.
 
 ## Stored cost
 
@@ -106,8 +118,8 @@ never by the rolling fingerprint that finds chunk boundaries.
   bytes with an order-0 entropy of at least 7.9 bits per byte (blocks like
   that are stored when a fast probe saves under 1%, stage 2). A profile
   with a small-window codec (LZ4, DEFLATE, Snappy) references every repeat;
-  Maximum (`brotli.lgwin = 26`) and Extreme (`brotli.lgwin = 28`) leave repeats
-  across their entire 64 MiB and 256 MiB solid blocks to their codecs
+  Maximum and Extreme, whose codecs all reach as far as their blocks of 64 MiB
+  and 256 MiB, leave repeats across the entire block to their codecs
   (`fast.Dedup.InBlockRepeatsTheCodecReachesAreLeftToIt`; D-0034, D-0086).
 - **Streams:** a stream identical (size and digest) to an earlier one is
   not stored again: entries, alternate streams, and decomposition parts
@@ -239,7 +251,7 @@ differences. Within the file scope there is none.
   is smaller — and, when making the delta would force an open block holding
   the base to seal early, saves at least 1/32 of the unsaved stream size.
 - **Delta block:** the stream gets a block of its own (lane `delta
-  (<lane>)`). Open blocks holding part of the base are sealed first, since a
+  (<lane>)`), which `zstd` packs in Maximum, where it is off for all other blocks (D-0113). Open blocks holding part of the base are sealed first, since a
   block reads only earlier blocks. The optimizer measures the lane's
   candidates as usual and every admitted candidate that reads a raw
   dictionary (zstd, lz4, brotli) also with the base, with zstd's window widened
@@ -312,7 +324,7 @@ machine and are not compared here.
 |---|---|---|
 | 1 | Lightweight inspection | Each stream is classified from at most 64 KiB of its head (below); the block records its most common formats. |
 | 2 | Compressibility estimation | Order-0 entropy of the block sample. For the `compressed` lane, or entropy of at least 7.9 bits/byte, a fast LZ4 probe on 64 KiB decides: if it saves less than 1%, the block is stored. |
-| 3 | Candidate filtering | Enabled codecs, ordered by the lane's preference (`analysis::codec_preference`). `admit` applies hard limits with three parameter rewrites where supported: lowering dictionary/window size to fit `max_dictionary_mib`, lowering memory/window parameters to fit `max_decode_memory_mib`, and enforcing codec-specific parameter rules; codecs that still exceed decoder memory, `max_input`, or `check_params` are excluded. The best `max_candidates` by modeled cost are kept. |
+| 3 | Candidate filtering | Enabled codecs (`zstd` also for a delta block in a profile without a codec that reads one, D-0113), ordered by the lane's preference (`analysis::codec_preference`). `admit` applies hard limits with three parameter rewrites where supported: lowering dictionary/window size to fit `max_dictionary_mib`, lowering memory/window parameters to fit `max_decode_memory_mib`, and enforcing codec-specific parameter rules; codecs that still exceed decoder memory, `max_input`, or `check_params` are excluded. The best `max_candidates` by modeled cost are kept. |
 | 4 | Representative sampling | Skipped when `analysis_depth == 0` or when there is only one candidate and no filter candidates. Otherwise the block (or 4 evenly spaced 256 KiB slices when larger than 1 MiB) is compressed by each candidate (`max_concurrent_candidates` at a time), skipping candidates whose modeled time alone cannot beat the best measured score (`D-0046`). When the sample is the whole block, the result is kept and reused in stage 7. |
 | 5 | Parameter exploration | Depth 2 or more: the level of the best sampled candidate is varied (halfway toward its maximum for size-leaning objectives and the maximum itself at depth 3, or halfway toward its minimum otherwise), and any codec-defined `alternatives` (such as alternative encoders or strategies) are sampled as well. |
 | 6 | Reversible transformation evaluation | Block filters before the best sampled codec (below). A filter+codec chain is kept only when its sample is at least 1% smaller than the codec's alone; it then competes in stage 7 by measured cost. |
@@ -432,6 +444,22 @@ format rules), so the block optimizer chooses codecs and filters for the
 inflated data like any other data. The file's stream is a derived stream
 listing the parts (docs/format/methods.md "Stream transforms").
 
+### Files searched side by side (D-0114)
+
+With more than one thread and no memory limit for the encoders, each thread
+searches one of the next files for what can be unpacked (`SearchAhead`,
+src/engine/search_ahead.cpp). The outputs of transforms and the guard's
+measurements are kept under a digest of everything that they were made from, and
+the thread that walks through the files in order takes them from there instead of
+computing them again. So the threads decide nothing, and the archive is the same
+with any number of them. What is found and not yet used takes 128 MiB at most, with
+eight times its size counted for a file in work; a file of more than 16 MiB is left
+to the walk, which has all threads for it.
+
+An extraction rebuilds the next files ahead of their turn in the same way, in a
+window of 32 MiB that moves along the archive (`DerivedPrefetcher`,
+src/archive/reader.cpp). The blocks under them take at most 128 MiB.
+
 ### Keeping the original (D-0061)
 
 A transform that inflates data (deflate-rebuild, bzip2-rebuild) can make an
@@ -446,7 +474,8 @@ reaches total more than the file and a 64th, the file is measured:
   deduplication (repeated chunks of the group cost a chunk descriptor) and
   then its block selection (`optimize_block`, the same candidates and
   objective as the blocks) on a sample: all of it up to 1 MiB, else four
-  windows of 256 KiB spread over it, scaled to its size. With more than
+  windows of 256 KiB spread over it, scaled to its size; of a ZIP file whose parts
+  are larger than 4 MiB, 8 MiB are looked at (D-0112). With more than
   1 MiB of pixels among the parts it is scaled by what zstd's fastest level
   makes of the sample and of the whole. When every group has to be measured,
   the groups are measured side by side (D-0102).
@@ -505,8 +534,8 @@ Three more rules keep the memory of both directions low:
   more while it is rebuilt. Those inside a document, a newer Office file or a ZIP
   archive are rebuilt on all threads, as many at a time as fit into 24 MiB with
   their coefficients; a larger one is rebuilt alone, and so is one repacked with
-  `jpeg-jxl`, which does not tell its size (`D-0095`). Single pictures are not
-  limited.
+  `jpeg-jxl`, which does not tell its size (`D-0095`). Files that
+  are pictures share 160 MiB (`D-0114`).
 
 The guard above measures documents a second time on up to 8 MiB when the first
 sample speaks against splitting them narrowly. This second measurement leaves
