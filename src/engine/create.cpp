@@ -12,6 +12,7 @@
 #include "engine/dedup.hpp"
 #include "engine/dictionary.hpp"
 #include "engine/policy.hpp"
+#include "engine/search_ahead.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
 #include "filesystem/os.hpp"
@@ -1207,7 +1208,7 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                                      const config::Profile& profile, bool deterministic, bool reencode,
                                      const std::optional<fs::FileStamp>& expected_identity,
                                      fs::FileStamp* stamp_out, Progress& pr, const std::stop_token& stop,
-                                     unsigned threads) {
+                                     unsigned threads, Findings* found) {
     for (int attempt = 0; attempt < 3; ++attempt) {
         const auto item_start = std::chrono::steady_clock::now();
         const auto item_paused0 = pr.paused_duration();
@@ -1348,6 +1349,7 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
             BuilderSink sink(b, shared, index, profile, name);
             Decomposer d(sink, b.transforms, profile, name, deadline, stop, before.size, threads,
                          profile.optimization.transform_guard ? &b.cfg() : nullptr, &b.skipped_candidates);
+            d.use(found);
             std::uint64_t origin_kind = 0;
             if (reencode) {
                 if (cls.format == "png") {
@@ -1792,6 +1794,9 @@ void apply_deterministic_stripping(fs::ScanResult& scan, const CreateOptions& o,
     wo.uuid = derive_uuid(scan, o.profile);
 }
 
+// Bytes that the search of the next files may hold.
+constexpr std::uint64_t kSearchedAhead = 128ull << 20;
+
 // Phase 2: read, classify, transform, deduplicate, and ingest every scanned
 // entry and its alternate streams into the block builder and index.
 Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, ArchiveWriter& w, Builder& b,
@@ -1882,7 +1887,7 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
             std::uint64_t alt_bytes = 0;
         };
         std::vector<FileIngest> ingested(scan.entries.size());
-        auto ingest_one_file = [&](std::size_t idx) -> Status {
+        auto ingest_one_file = [&](std::size_t idx, Findings* found) -> Status {
             fs::ScanEntry& se = scan.entries[idx];
             const std::string shown = fs::os::display(se.source);
             pr.set_item(shown);
@@ -1891,7 +1896,7 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
             auto r =
                 read_stream_into(b, shared, similar, x, se.source, paths[idx], o.profile, o.deterministic,
                                  o.profile.optimization.fidelity == config::Fidelity::content, se.stamp,
-                                 &fi.stamp, pr, stop, threads);
+                                 &fi.stamp, pr, stop, threads, found);
             if (!r)
                 return make_item_error(shown, r.error());
             fi.outcome = *r;
@@ -1918,7 +1923,16 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
             fi.ok = !fi.alt_failed;
             return {};
         };
-        for (const std::size_t i : ingest_indices) {
+        std::vector<SearchAhead::File> files;
+        files.reserve(ingest_indices.size());
+        for (const std::size_t i : ingest_indices)
+            files.push_back({&scan.entries[i].source, paths[i], scan.entries[i].entry.size});
+        // Under a memory limit one file after another is searched: how much is left
+        // for a transform must not depend on the files beside it.
+        SearchAhead ahead(std::move(files), o.profile, b.cfg(), shared.active(),
+                          o.deterministic ? 0 : o.profile.resources.item_deadline_seconds,
+                          b.cfg().codec_memory_budget ? 1 : threads, kSearchedAhead, stop);
+        for (std::size_t at = 0; at < ingest_indices.size(); ++at) {
             read_time();
             pr.pause_point(stop);
             (void)check_hard_limit();
@@ -1926,7 +1940,8 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
                 w.abandon();
                 return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
             }
-            PACKER_TRY_STATUS(ingest_one_file(i));
+            const auto found = ahead.take(at);
+            PACKER_TRY_STATUS(ingest_one_file(ingest_indices[at], found.get()));
         }
 
         for (std::size_t i = 0; i < scan.entries.size(); ++i) {
@@ -1985,7 +2000,7 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
                         continue;
                     }
                     // Canonical target was skipped; read this link directly as a fallback.
-                    PACKER_TRY_STATUS(ingest_one_file(i));
+                    PACKER_TRY_STATUS(ingest_one_file(i, nullptr));
                 }
                 FileIngest& fi = ingested[i];
                 if (!fi.ok)

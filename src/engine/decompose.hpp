@@ -11,6 +11,8 @@
 
 #include <chrono>
 #include <functional>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -40,6 +42,36 @@ public:
         return std::nullopt;
     }
     virtual void remember(const Digest256&, std::uint64_t, const analysis::Classification&, std::uint64_t) {}
+};
+
+// What taking a file apart found out, kept for a second Decomposer that takes
+// the same file apart: the outputs of its transforms, and what the guard
+// measured. It is looked up by a digest of everything it was made from, so it
+// changes no result (D-0114).
+class Findings {
+public:
+    // An output of a transform. `key` is set while it is being made for a Findings.
+    struct Made {
+        TransformOutput out;
+        bool proven = false; // the inverse gave the input back
+        std::optional<Digest256> key{};
+    };
+    // One for the whole input, or one for each of its sections; none when the
+    // transform does not apply.
+    struct Outputs {
+        std::vector<Made> made;
+        std::vector<transforms::Piece> sections;
+    };
+    void keep(const Digest256& key, Outputs o);
+    std::optional<Outputs> take(const Digest256& key);
+    void keep_size(const Digest256& key, std::uint64_t bytes);
+    [[nodiscard]] std::optional<std::uint64_t> size(const Digest256& key) const;
+    [[nodiscard]] std::uint64_t bytes() const; // that it holds
+
+private:
+    mutable std::mutex m_;
+    std::map<Digest256, Outputs> outputs_;
+    std::map<Digest256, std::uint64_t> sizes_;
 };
 
 // A stream is offered the transforms identification recommends, in order;
@@ -72,7 +104,7 @@ public:
         std::string_view transform;
         std::vector<std::string_view> next_transforms{};
         ByteSpan context{};
-        TransformOutput* ready = nullptr;
+        Findings::Made* ready = nullptr;
         const std::vector<std::uint64_t>* boundaries = nullptr;
         std::vector<const PartHint*> substreams{};
         bool remainder = false;
@@ -104,6 +136,10 @@ public:
     }
     const std::optional<Reencoded>& reencoded() const { return reencoded_; }
 
+    // Keeps what it finds out in `f`, or uses what another found out (null: nothing).
+    void fill(Findings& f) { filled_ = &f; }
+    void use(Findings* f) { used_ = f; }
+
 private:
     Result<std::uint64_t> item(const Bytes& data, const analysis::Classification& c, const Digest256* digest,
                                const std::string& part, const Hint& hint);
@@ -114,6 +150,8 @@ private:
                                    std::uint64_t sample_cap = 1u << 20) const;
     Result<std::uint64_t> measure(const std::vector<ByteSpan>& pieces, const BlockHint& hint,
                                   std::uint64_t sample_cap, std::vector<SkippedCandidate>& skipped) const;
+    Result<std::uint64_t> measure_now(const std::vector<ByteSpan>& pieces, const BlockHint& hint,
+                                      std::uint64_t sample_cap, std::vector<SkippedCandidate>& skipped) const;
     Result<std::uint64_t> place(const Bytes& data, const analysis::Classification& c, const Digest256* digest,
                                 std::uint32_t depth, const std::string& part, const Hint& hint);
     std::vector<const StreamTransform*> candidates(const Bytes& data, const analysis::Classification& c,
@@ -131,24 +169,23 @@ private:
                                                           const std::string& part);
     // With `sections`, deflate-rebuild may cut the data into sections instead
     // (transforms::deflate_rebuild_sections).
-    Result<std::optional<TransformOutput>>
-    run(const StreamTransform& tf, ByteSpan data, ByteSpan context, TransformRecord& rec,
-        std::vector<transforms::DeflateSection>* sections = nullptr) const;
-    Result<std::optional<std::uint64_t>> apply_sections(const Bytes& data,
-                                                        std::vector<transforms::DeflateSection> sections,
+    Result<std::optional<Findings::Made>> run(const StreamTransform& tf, ByteSpan data, ByteSpan context,
+                                              TransformRecord& rec,
+                                              Findings::Outputs* sections = nullptr) const;
+    Result<std::optional<std::uint64_t>> apply_sections(const Bytes& data, Findings::Outputs& sections,
                                                         const Digest256* digest, std::uint32_t depth,
                                                         const std::string& part);
     Result<std::optional<std::uint64_t>> attempt(const StreamTransform& tf, const Bytes& data,
                                                  const Digest256* digest, std::uint32_t depth,
                                                  const std::string& part, ByteSpan context,
-                                                 TransformOutput* ready,
+                                                 Findings::Made* ready,
                                                  std::span<const std::string_view> next_hints = {},
                                                  std::vector<std::string_view>* fallback_hints = nullptr);
     Result<std::optional<std::uint64_t>> apply(const StreamTransform& tf, const Bytes& data,
-                                               TransformOutput out, const Digest256* digest,
+                                               Findings::Made& made, const Digest256* digest,
                                                std::uint32_t depth, const std::string& part,
                                                std::span<const std::string_view> skeleton_hints,
-                                               std::vector<std::optional<TransformOutput>>* ready = nullptr);
+                                               std::vector<std::optional<Findings::Made>>* ready = nullptr);
 
     DecompositionSink* sink_;
     std::vector<TransformRecord>& records_;
@@ -173,6 +210,8 @@ private:
     std::uint64_t item_size_;
     std::function<std::optional<Bytes>(std::uint64_t)> reencode_;
     std::optional<Reencoded> reencoded_;
+    Findings* filled_ = nullptr;
+    Findings* used_ = nullptr;
 };
 
 // The profile settings a decomposition depends on: with the guard, block

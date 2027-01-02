@@ -69,7 +69,7 @@ public:
 
     [[nodiscard]] const Header& header() const noexcept { return header_; }
     [[nodiscard]] const Trailer& trailer() const noexcept { return trailer_; }
-    [[nodiscard]] const Index& index() const noexcept { return index_; }
+    [[nodiscard]] const Index& index() const noexcept { return *index_; }
     [[nodiscard]] const StreamGraph& graph() const noexcept { return graph_; }
     [[nodiscard]] std::uint64_t archive_size() const noexcept { return trailer_.archive_size; }
     [[nodiscard]] bool encrypted() const noexcept { return keys_ != nullptr; }
@@ -129,11 +129,17 @@ public:
     // errors are the same either way (D-0046).
     void decode_ahead(const std::vector<std::uint64_t>& blocks, unsigned threads, std::uint64_t budget,
                       const std::stop_token& stop = {});
-    // Reconstructs small eligible derived streams (e.g. deflate-rebuild /
-    // png-unfilter) ahead of use on `threads` workers within `budget` bytes of
-    // output. Self-contained: copies only the needed index metadata.
+    // Rebuilds derived streams (e.g. deflate-rebuild / png-unfilter) ahead of use
+    // on `threads` workers, in a window that moves along `streams` (as given to
+    // plan_streams) with set_stream_step and holds `budget` bytes of them. The
+    // blocks under them take up to four times as much, and rebuilding them three
+    // times (D-0114).
     void prefetch_derived(std::span<const std::uint64_t> streams, unsigned threads, std::uint64_t budget,
                           const std::stop_token& stop = {});
+    // That budget for an archive whose blocks are decoded ahead within `decode_ahead` bytes.
+    [[nodiscard]] static std::uint64_t rebuild_ahead(std::uint64_t decode_ahead) {
+        return std::min<std::uint64_t>(decode_ahead / 16, 32ull << 20);
+    }
     // Called as a block begins to be decoded and when it is, from any thread. Before anything is read.
     using DecodeWatch = std::function<void(std::uint64_t block, bool done)>;
     void watch_decoding(DecodeWatch watch) { watch_ = std::move(watch); }
@@ -144,10 +150,12 @@ public:
     void plan_streams(std::span<const std::uint64_t> streams);
     // With a plan: whether a planned stream is rebuilt from pictures or a block at a time.
     [[nodiscard]] bool plans_large_buffers() const noexcept { return large_buffers_; }
-    void set_stream_step(std::size_t step) noexcept { cur_step_ = step; }
+    void set_stream_step(std::size_t step);
 
     // Blocks decoded since open() (cache misses served by decode_ahead or load_block).
     [[nodiscard]] std::uint64_t blocks_decoded() const noexcept { return blocks_decoded_; }
+    // Streams that prefetch_derived() has served.
+    [[nodiscard]] std::uint64_t streams_ahead() const noexcept { return streams_ahead_; }
     // Raw bytes of the decoded blocks held now.
     [[nodiscard]] std::uint64_t cached_bytes() const noexcept { return cache_used_; }
     // How often a held block was looked at to find those to drop or to evict.
@@ -164,6 +172,7 @@ private:
     void cache_drop(std::uint64_t id);
     [[nodiscard]] std::uint64_t cache_victim();
     Result<std::shared_ptr<const Bytes>> take_derived(std::uint64_t id);
+    void move_window();
     Result<Bytes> rebuild(std::uint64_t id, const std::stop_token& stop);
     bool count_readers(std::uint64_t stream, std::unordered_set<std::uint64_t>& seen);
     void done_reading(std::uint64_t block);
@@ -172,7 +181,7 @@ private:
     fs::InputFile file_;
     Header header_;
     Trailer trailer_;
-    Index index_;
+    std::shared_ptr<const Index> index_;
     StreamGraph graph_;
     ReadLimits limits_;
     std::string index_warning_;
@@ -192,6 +201,7 @@ private:
     std::uint64_t use_clock_ = 0;
     std::uint64_t cache_used_ = 0;
     std::uint64_t blocks_decoded_ = 0;
+    std::uint64_t streams_ahead_ = 0;
     std::uint64_t expiry_checks_ = 0;
     std::uint64_t chunk_lookups_ = 0;
     std::uint64_t inputs_shared_ = 0;
