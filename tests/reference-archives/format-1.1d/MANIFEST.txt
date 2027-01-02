@@ -1,0 +1,111 @@
+# Packer reference archives, set format-1.1d; written by a build before Packer 0.10.0 (GNU 14.2.0 release, C++23, permissive distribution, Linux-x86_64)
+# archive<TAB>name<TAB>sha256<TAB>files and links; file<TAB>archive<TAB>path<TAB>size<TAB>sha256;
+# link<TAB>archive<TAB>path<TAB>target
+archive	codec-kanzi-content-2-level-1.pkra	561b9a54a061561aa435a055fdd8d7be225b161adb6f5340a7a1a063e470b013	3
+file	codec-kanzi-content-2-level-1.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-2-level-1.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-2-level-1.pkra	link	f1
+archive	codec-kanzi-content-2-level-2.pkra	7ccd7cbcad495ee5365f0a3b1ef2d122bb9b4df18d2440ca3ebaf04b6c93d52e	3
+file	codec-kanzi-content-2-level-2.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-2-level-2.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-2-level-2.pkra	link	f1
+archive	codec-kanzi-content-2-level-5.pkra	36a6582dd020280676e579d662a525028bd75bd303eec72ddf05cd7d7e3cba88	3
+file	codec-kanzi-content-2-level-5.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-2-level-5.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-2-level-5.pkra	link	f1
+archive	codec-kanzi-content-2-level-6.pkra	46c97666001e5ef8bf107dbfc8d6ea95945b6b1826545977a8ca75624bd08311	3
+file	codec-kanzi-content-2-level-6.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-2-level-6.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-2-level-6.pkra	link	f1
+archive	codec-kanzi-content-2-level-7.pkra	0cb7bd0d6ef395e68aa0a715b4c0d387b96f7e9a980f49db3725c3a1428549eb	3
+file	codec-kanzi-content-2-level-7.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-2-level-7.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-2-level-7.pkra	link	f1
+archive	codec-kanzi-content-3-level-1.pkra	a2d323895bbc77f801cc4b3c590adc01c0342b2032207bff8cedc8d5f9521a39	3
+file	codec-kanzi-content-3-level-1.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-3-level-1.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-3-level-1.pkra	link	f1
+archive	codec-kanzi-content-3-level-2.pkra	02d478795aaeff48043c5cc2ebf274b46355d26fc81017128b70fc5090a468b0	3
+file	codec-kanzi-content-3-level-2.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-3-level-2.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-3-level-2.pkra	link	f1
+archive	codec-kanzi-content-3-level-3.pkra	df83864b8af6ca7997d8355f678fac85ceb16768abd97dc90851b8d0eb6b93ac	3
+file	codec-kanzi-content-3-level-3.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-3-level-3.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-3-level-3.pkra	link	f1
+archive	codec-kanzi-content-3-level-5.pkra	5f7ffd762ae8c4f6659f07b7a60fa170af6f8ae71c8c52da2e573b0f5c309e96	3
+file	codec-kanzi-content-3-level-5.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-3-level-5.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-3-level-5.pkra	link	f1
+archive	codec-kanzi-content-3-level-6.pkra	45ab033aa75d2d5a8862506c463803a2344dd0d6c4a1b4ff5d86e2c3d0117d5b	3
+file	codec-kanzi-content-3-level-6.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-3-level-6.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-3-level-6.pkra	link	f1
+archive	codec-kanzi-content-3-level-7.pkra	687cceae3b936464126815284ad30c44a5c5c339a7c0ce5f397afd4fcc16f5ad	3
+file	codec-kanzi-content-3-level-7.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-3-level-7.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-3-level-7.pkra	link	f1
+archive	codec-kanzi-content-4-level-1.pkra	fe758c828c2ff491eaa5bde8bd26b1cca8c7b201b509f345656af7de71d6e584	3
+file	codec-kanzi-content-4-level-1.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-4-level-1.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-4-level-1.pkra	link	f1
+archive	codec-kanzi-content-4-level-2.pkra	643a9acc47bb536655947247e2967877903fd6c017ef2ffe9ae56550abfa9b32	3
+file	codec-kanzi-content-4-level-2.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-4-level-2.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-4-level-2.pkra	link	f1
+archive	codec-kanzi-content-4-level-3.pkra	073c3ee34bd61d43cf124a069920d48936ea04c6c115028db0ab2ea1d92956a6	3
+file	codec-kanzi-content-4-level-3.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-4-level-3.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-4-level-3.pkra	link	f1
+archive	codec-kanzi-content-4-level-4.pkra	eb986e812c7d25090819fec9125065a210ad9cc944cad70ecdf72d2d6b4dceef	3
+file	codec-kanzi-content-4-level-4.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-4-level-4.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-4-level-4.pkra	link	f1
+archive	codec-kanzi-content-4-level-5.pkra	632354edc89cbb69bfe4c54e6b0b4e87afeb0f796c5611be7544f4e8976ae5b3	3
+file	codec-kanzi-content-4-level-5.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-4-level-5.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-4-level-5.pkra	link	f1
+archive	codec-kanzi-content-4-level-6.pkra	7c084a0f4574f27eec2197b2ffc8a49a2e09d5d1cc1d49e04ce216d2c0dc7c71	3
+file	codec-kanzi-content-4-level-6.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-4-level-6.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-4-level-6.pkra	link	f1
+archive	codec-kanzi-content-4-level-7.pkra	f88a53df5edbda5731faca163ab5ed43ee4769151afbbc8422f885f671bbd424	3
+file	codec-kanzi-content-4-level-7.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-4-level-7.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-4-level-7.pkra	link	f1
+archive	codec-kanzi-content-5-level-1.pkra	502d79ccc85e4ec2bacf68a703a4bc456b06c34fef9eb8721cd154486e66fd84	3
+file	codec-kanzi-content-5-level-1.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-5-level-1.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-5-level-1.pkra	link	f1
+archive	codec-kanzi-content-5-level-5.pkra	bea4b8ffbc619fbcbecfa1b247a68e35c229eaac2444b87b92fe70ddf3d7aaf1	3
+file	codec-kanzi-content-5-level-5.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-5-level-5.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-5-level-5.pkra	link	f1
+archive	codec-kanzi-content-5-level-6.pkra	dbc3724abeb0ac9edee87a8facf6730ba45abfbab0e6a8017f3a846276e55f0f	3
+file	codec-kanzi-content-5-level-6.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-5-level-6.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-5-level-6.pkra	link	f1
+archive	codec-kanzi-content-5-level-7.pkra	4228d39c45a8a3aff74a7a508a5eb25d0f84908eb5251e2c4498029e4591f964	3
+file	codec-kanzi-content-5-level-7.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-5-level-7.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-5-level-7.pkra	link	f1
+archive	codec-kanzi-content-6-level-3.pkra	3793e0248077b21554bd18b16fdba381af493c9ce91a3819f2cb89ea8ad5e1de	3
+file	codec-kanzi-content-6-level-3.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-6-level-3.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-6-level-3.pkra	link	f1
+archive	codec-kanzi-content-6-level-4.pkra	321e7023a33346b72d7e5daa9596ccf567b98150ec2b7550cdec14c667dd4e72	3
+file	codec-kanzi-content-6-level-4.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-6-level-4.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-6-level-4.pkra	link	f1
+archive	codec-kanzi-content-6-level-5.pkra	d3fc70c2d367a37e0927c1b63d3c2b7e24308cc7ddd7d9586bf3614461da6a5c	3
+file	codec-kanzi-content-6-level-5.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-6-level-5.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-6-level-5.pkra	link	f1
+archive	codec-kanzi-content-6-level-6.pkra	10029bc766ee976fbf51a6cea3c27f77a04905f113de22f4bfaab6818e228488	3
+file	codec-kanzi-content-6-level-6.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-6-level-6.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-6-level-6.pkra	link	f1
+archive	codec-kanzi-content-6-level-7.pkra	a993c706a24a66655acf2ca60428b05ef4f22c5eb59860cf4eac544c5ac40f73	3
+file	codec-kanzi-content-6-level-7.pkra	f1	5	8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8
+file	codec-kanzi-content-6-level-7.pkra	f2	6221	acdd581a15dbed0133d32e1d8de8908777a3df724984c7a1107d9045bc85f606
+link	codec-kanzi-content-6-level-7.pkra	link	f1
