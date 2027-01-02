@@ -1987,10 +1987,14 @@ TEST(SearchAhead, WhatIsFoundServesAFileThatSharesAPart) {
     std::vector<Bytes> parts;
     for (unsigned i = 0; i < 4; ++i)
         parts.push_back(gzip_member(page_mask(60000, 300 + i), 9));
+    Bytes large(300000); // the file may expand to more than the parts can
+    std::mt19937 g(7);
+    std::ranges::generate(large, [&] { return static_cast<std::uint8_t>(g() >> 24); });
     const Bytes file = zip_file({{"0.gz", parts[0], false},
                                  {"1.gz", parts[1], false},
                                  {"2.gz", parts[2], false},
-                                 {"3.gz", parts[3], false}});
+                                 {"3.gz", parts[3], false},
+                                 {"large.bin", large, false}});
     const config::Profile p = builtin("Balanced");
     const auto cls = analysis::classify(file, file.size(), "x.zip");
     const Digest256 digest = Blake3::hash(file);
