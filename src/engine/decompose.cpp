@@ -152,7 +152,7 @@ std::uint64_t most_expansion(const StreamTransform& tf, std::uint64_t size) {
 Digest256 output_key(const StreamTransform& tf, ByteSpan data, const TransformContext& tc, bool can_cut) {
     Blake3 h;
     const std::string head = std::format("{} {} {} {} {} {}|", tf.info().key, data.size(), tc.hint.size(),
-                                         std::min(tc.max_expansion, most_expansion(tf, data.size())),
+                                         data.empty() ? most_expansion(tf, 0) : tc.max_expansion,
                                          tc.max_stream_inflation, can_cut);
     h.update(as_bytes(head));
     h.update(data);
@@ -278,8 +278,6 @@ private:
 } // namespace
 
 void Findings::keep(const Digest256& key, Outputs o) {
-    for (Made& m : o.made)
-        m.key.reset(); // whoever takes it does not keep it again
     const std::lock_guard lock(m_);
     outputs_.insert_or_assign(key, std::move(o));
 }
@@ -540,7 +538,7 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
     const bool wide_mem_ok =
         guard_->codec_memory_budget == 0 || guard_->codec_memory_budget >= kWideGuardSample * 4;
     const std::uint64_t sample =
-        zip_ && wide_mem_ok && raw > 4 * kGuardSample ? kWideGuardSample : kGuardSample;
+        zip_ && wide_mem_ok && raw == 0 ? kWideGuardSample : kGuardSample;
     // When the parts are larger than the item, all of them have to be measured:
     // side by side then, with the item itself.
     std::map<std::string, TaskHandle<Measured>> ahead;
@@ -896,7 +894,7 @@ Result<std::optional<Findings::Made>> Decomposer::run(const StreamTransform& tf,
         r = make_error(ErrorCode::out_of_memory, std::string(tf.info().key) + ": out of memory");
     } else {
         try {
-            r = sections && &tf == &transforms::deflate_rebuild()
+            r = sections && data.empty() && &tf == &transforms::deflate_rebuild()
                     ? transforms::deflate_rebuild_sections(data, tc, cut)
                     : tf.forward(data, tc);
         } catch (const std::bad_alloc&) {

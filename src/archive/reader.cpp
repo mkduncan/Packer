@@ -1554,7 +1554,7 @@ void ArchiveReader::decode_ahead(const std::vector<std::uint64_t>& blocks, unsig
         if (id < on_demand_.size() && on_demand_[static_cast<std::size_t>(id)] && !slow_to_decode(d))
             continue;
         // Anything the caller would refuse or that reads other dependencies is left to it.
-        if ((!dictionary && !d.dependencies.empty()) || !need || *need > limits_.max_block_memory)
+        if (!d.dependencies.empty() || !need || *need > limits_.max_block_memory)
             continue;
         plan.push_back({id, d, checked_add(*need, d.stored_size).value_or(UINT64_MAX), dictionary});
     }
@@ -1606,6 +1606,8 @@ void ArchiveReader::prefetch_derived(std::span<const std::uint64_t> streams, uns
 }
 
 void ArchiveReader::move_window() {
+    if (cur_step_ != 0)
+        return;
     try {
         derived_ahead_->advance(cur_step_, [this](std::uint64_t id) {
             const auto it = cache_.find(id);

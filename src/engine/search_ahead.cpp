@@ -227,7 +227,6 @@ std::shared_ptr<Findings> SearchAhead::search(std::size_t i, unsigned threads) {
             return nullptr; // the caller shares the stream of the first
     }
     auto found = std::make_shared<Findings>();
-    found->watch([this, i](std::int64_t more) { claim(i, more); });
     Nowhere sink(shares_parts_);
     std::vector<TransformRecord> records;
     std::vector<SkippedCandidate> skipped;

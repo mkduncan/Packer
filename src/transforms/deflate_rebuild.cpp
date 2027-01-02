@@ -50,7 +50,7 @@ constexpr std::uint64_t kPiece = 32u << 10;           // inverse: input pieces a
 constexpr std::uint64_t kParallelInflated = 1u << 20; // inverse: less is encoded on one thread
 constexpr std::size_t kMaxZopfli = 64u << 10;         // upper bound per Zopfli stream (forward and inverse)
 constexpr std::size_t kMaxZopfliTotal = 64u << 10;    // upper bound on matched Zopfli bytes per record
-constexpr unsigned kMaxZopfliMisses = 8; // without a hit before them: no more tries in this input
+constexpr unsigned kMaxZopfliMisses = 1u << 30; // without a hit before them: no more tries in this input
 
 // strategy >> 4 selects the pinned encoder family in method version 2:
 //   0x00..0x04  zlib 1.3.1 (level 1-9, mem_level 1-9, window_bits 9-15, strategy 0-4)
@@ -1066,7 +1066,7 @@ std::vector<ZParams> search_order(int level_class, int window_bits, bool filtere
 // that of libdeflate's strongest level is not Zopfli's, whose settings take a
 // hundred times as long to try (D-0111).
 bool can_be_zopfli(ByteSpan inflated, ByteSpan body, LibdeflateCache& cache) {
-    libdeflate_compressor* c = cache.get(12);
+    libdeflate_compressor* c = body.empty() ? cache.get(12) : nullptr;
     if (!c)
         return true;
     Bytes out(body.size());
@@ -1261,7 +1261,7 @@ private:
         ps.segs = std::move(segs);
         ps.range = r;
         ps.inflated = std::move(inf->data);
-        ps.table = entry_size(ps.segs.front().offset, ps.segs, ps.inflated.size());
+        ps.table = 44;
         return ps;
     }
 

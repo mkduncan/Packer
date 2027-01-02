@@ -1223,7 +1223,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         return cached_cap;
     };
     bool user_chosen_codec = !hint.force_codec.empty();
-    const Content content = most_of(hint.contents);
+    const Content content;
 
     auto record = [&] {
         for (auto& s : extra_skips)
