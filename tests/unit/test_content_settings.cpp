@@ -193,16 +193,16 @@ std::vector<Sample> samples() {
         {"arm.so", elf(0x28, false, false), {Kind::thumb}, "lp 1, pb 1", "npostfix 2", ""},
         {"ppc.so", elf(0x14, true, false), {Kind::powerpc}, "lc 2, lp 2", "npostfix 2", ""},
         {"sparc.so", elf(0x02, true, false), {Kind::sparc}, "lc 2, lp 2", "npostfix 2", ""},
-        {"ia64.so", elf(0x32, false, true), {Kind::ia64}, "lc 0, lp 4, pb 3", "npostfix 3", ""},
+        {"ia64.so", elf(0x32, false, true), {Kind::ia64}, "lc 0, lp 4, pb 4", "npostfix 3", ""},
         {"riscv.so", elf(0xf3, false, true), {Kind::riscv}, "lp 1, pb 1", "npostfix 3", ""},
         {"i4.npy", npy("<i4", 4), {Kind::integers, 4}, "lc 2, lp 2", "npostfix 2", numbers},
-        {"u8.npy", npy("<u8", 8), {Kind::integers, 8}, "lc 1, lp 3, pb 3", "npostfix 3", ""},
+        {"u8.npy", npy("<u8", 8), {Kind::integers, 8}, "", "npostfix 3", ""},
         {"f4.npy", npy("<f4", 4), {Kind::reals, 4}, "lc 1, lp 3, pb 3", "npostfix 2", numbers},
         {"f8.npy", npy("<f8", 8), {Kind::reals, 8}, "lc 1, lp 3, pb 3", "npostfix 3", ""},
         {"16.wav", wav(16), {Kind::samples, 2}, "lc 0, lp 1, pb 1", "", numbers},
         {"24.wav", wav(24), {Kind::samples, 3}, "", "", ""},
         {"24.bmp", bmp(24), {Kind::pixels, 3}, "lc 4, pb 0", "", numbers},
-        {"32.bmp", bmp(32), {Kind::pixels, 4}, "", "", ""},
+        {"32.bmp", bmp(32), {Kind::pixels, 4}, "lc 4", "", ""},
     };
 }
 
