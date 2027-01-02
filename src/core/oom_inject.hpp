@@ -21,6 +21,7 @@ enum class OomPoint : std::uint8_t {
     transform_guard,
     dictionary_train,
     create_buffer,
+    library_allocation, // one that a library makes through CappedAllocator
 };
 
 using OomInjectHook = std::function<bool(OomPoint point, std::string_view key, std::size_t input_size)>;
