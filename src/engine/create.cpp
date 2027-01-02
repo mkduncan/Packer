@@ -265,6 +265,39 @@ BuilderBudgets compute_builder_budgets(const config::Profile& profile, Optimizer
     return bb;
 }
 
+bool repeats_far(ByteSpan block) {
+    constexpr std::size_t kWindow = 32;
+    const auto load = [&](std::size_t i) {
+        std::uint64_t v = 0;
+        std::memcpy(&v, block.data() + i, 8);
+        return v;
+    };
+    // 0 for the windows that are not chosen, and for a byte or a pattern that repeats.
+    const auto chosen = [&](std::size_t i) -> std::uint64_t {
+        const std::uint64_t a = load(i);
+        if ((a * 0x9E3779B97F4A7C15u) >> 56 != 0 || a == load(i + 8))
+            return 0;
+        std::uint64_t h = a;
+        for (const std::size_t k : {8u, 16u, 24u})
+            h = (h ^ load(i + k)) * 0xC2B2AE3D27D4EB4Fu + (h >> 29);
+        return h;
+    };
+    const std::size_t half = block.size() / 2;
+    std::vector<std::uint64_t> first;
+    first.reserve(half / 200);
+    for (std::size_t i = 0; i + kWindow <= half; ++i)
+        if (const auto h = chosen(i))
+            first.push_back(h);
+    std::ranges::sort(first);
+    std::size_t seen = 0, all = 0;
+    for (std::size_t i = half; i + kWindow <= block.size(); ++i)
+        if (const auto h = chosen(i)) {
+            ++all;
+            seen += std::ranges::binary_search(first, h) ? 1 : 0;
+        }
+    return all >= 64 && seen * 8 >= all;
+}
+
 Builder::Builder(ArchiveWriter& w, const OptimizerConfig& cfg, std::size_t block_size, unsigned threads,
                  std::uint64_t inflight_budget, std::uint64_t open_budget, std::uint64_t temp_limit,
                  const DedupSettings& dedup, std::size_t max_dedup_entries, Progress& pr,
@@ -483,7 +516,7 @@ bool Builder::codec_sees(std::uint64_t stream, const BlockHint& route, std::uint
     if (it == lanes_.end() || !dedup_.longest_reach || !codec_lane(route))
         return false;
     const Lane& L = it->second;
-    if (L.buf.size() + size > route.block_size(block_size_))
+    if (L.buf.size() + size > std::max(L.grown, route.block_size(block_size_)))
         return false;
     std::uint64_t first = std::numeric_limits<std::uint64_t>::max();
     for (const auto& r : w_.index().streams[static_cast<std::size_t>(stream)].chunks)
@@ -623,7 +656,7 @@ Result<std::optional<Builder::Where>> Builder::append_new(ByteSpan data) {
         Lane& L = *cur_;
         const std::uint64_t id = L.open ? *L.open : open_chunk(L);
         ChunkDesc& c = all_chunks_[static_cast<std::size_t>(id)];
-        const auto block_size = static_cast<std::size_t>(L.hint.block_size(block_size_));
+        const auto block_size = static_cast<std::size_t>(L.grown ? L.grown : L.hint.block_size(block_size_));
         std::size_t take = std::min(block_size - L.buf.size(), data.size());
         if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size) {
             const std::size_t cap = static_cast<std::size_t>(cfg_.slow_decode_block_cap);
@@ -639,7 +672,10 @@ Result<std::optional<Builder::Where>> Builder::append_new(ByteSpan data) {
         open_bytes_ += take;
         pr_.memory_in_use += take;
         data = data.subspan(take);
-        if (L.buf.size() == block_size) {
+        if (L.buf.size() == block_size && may_grow(L)) {
+            L.grown = std::uint64_t{block_size} * 2;
+            L.buf.reserve(static_cast<std::size_t>(L.grown));
+        } else if (L.buf.size() == block_size) {
             PACKER_TRY_STATUS(seal(L));
         } else {
             if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size &&
@@ -881,6 +917,20 @@ Status Builder::seal_dictionary(Lane& L) {
     return {};
 }
 
+// Whether a full block becomes twice as large: its content repeats over a
+// distance that the next block would cut, a codec sees that, and the limits of
+// the profile hold for a block of that size (D-0116).
+bool Builder::may_grow(const Lane& L) const {
+    constexpr std::uint64_t kSmallest = 32ull << 20, kLargest = 128ull << 20;
+    const std::uint64_t size = std::uint64_t{L.buf.size()} * 2;
+    if (cfg_.depth == 0 || block_size_ < kSmallest || size > kLargest || size > open_budget_ ||
+        L.hint.max_block || !codec_lane(L.hint) ||
+        (cfg_.max_decode_memory && size * 2 > cfg_.max_decode_memory) ||
+        (cfg_.codec_memory_budget && block_need(L.hint, size) > cfg_.codec_memory_budget))
+        return false;
+    return repeats_far(L.buf);
+}
+
 Status Builder::seal(Lane& L) {
     close_chunk(L);
     PACKER_TRY_STATUS(dictionary_step(L));
@@ -893,6 +943,8 @@ Status Builder::seal(Lane& L) {
     auto raw = std::make_shared<Bytes>(std::move(L.buf));
     L.buf = Bytes();
     BlockHint hint = L.hint;
+    hint.grown = L.grown && raw->size() > hint.block_size(block_size_) ? raw->size() : 0;
+    L.grown = 0;
     // A large block is hardly made of small changes, and a dictionary would keep it from being cut.
     if (!hint.dictionary && raw->size() <= 2 * kMaxVersionDictionary)
         hint.dictionary = old_dictionary(L.versions);

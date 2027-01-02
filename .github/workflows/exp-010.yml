@@ -37,14 +37,15 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build cmake gcc-14 g++-14 ccache >/dev/null
           mkdir -p stage/baselines /tmp/r
-          cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DPACKER_BUILD_TESTS=OFF \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > cfg.txt 2>&1 || { tail -40 cfg.txt; exit 1; }
+          C() { cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DPACKER_BUILD_TESTS=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > cfg.txt 2>&1 || { tail -40 cfg.txt; exit 1; }; }
+          C
           B() { cmake --build --preset linux-static-core --target packer_cli > build.txt 2>&1 || { grep -E 'error|Error|undefined' build.txt | head -40; exit 1; }; cp build/linux-static-core/src/packer "stage/packer-$1"; }
           B new
           for p in $(jq -r '.variants[]?' exp/plan.json); do git apply "exp/$p.patch"; B "$p"; git apply -R "exp/$p.patch"; done
           for r in $(jq -r '.refs[]?' exp/plan.json); do
             git fetch -q --depth 1 origin "${r#*=}"; rm -rf src; git checkout -q "${r#*=}" -- src cmake CMakeLists.txt
-            cmake --preset linux-static-core -DPACKER_BUILD_TESTS=OFF > cfg.txt 2>&1 || { tail -40 cfg.txt; exit 1; }
+            C
             B "${r%%=*}"
           done
           cmake --build --preset linux-static-core --target packer_baseline_zstd >/dev/null 2>&1 && cp build/linux-static-core/baselines/zstd stage/baselines/ || true

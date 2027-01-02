@@ -790,10 +790,20 @@ std::vector<std::int64_t> explored_levels(const OptimizerConfig& cfg, const Para
 // Blocks of pixels above this size get one LZMA2 encoder (D-0102).
 constexpr std::size_t kPixelsOneEncoder = std::size_t{16} << 20;
 
+// Above this size zstd's own matcher does not look back far enough for what a
+// block was grown for.
+constexpr std::uint64_t kLongMatches = 48ull << 20;
+
 // The profile's candidates for a block. On the pixels of pictures Brotli takes
 // ten times as long as the other codecs together, for less than 1% (D-0102).
 std::vector<OptimizerConfig::Candidate> lane_candidates(const OptimizerConfig& cfg, const BlockHint& hint) {
     auto out = cfg.candidates;
+    if (hint.grown != 0 && out.size() > 1)
+        std::erase_if(out, [](const auto& c) { return c.method->info.key == "lz4"; });
+    if (hint.grown > kLongMatches)
+        for (auto& c : out)
+            if (c.method->info.key == "zstd")
+                c.params[*param_index(c.method->info, "long")] = 1;
     if (hint.dictionary && hint.dictionary->delta)
         out.insert(out.end(), cfg.delta_readers.begin(), cfg.delta_readers.end());
     if (hint.lane == "pixels" && out.size() > 1)

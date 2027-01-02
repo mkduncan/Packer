@@ -4,6 +4,7 @@
 #include "archive_builders.hpp"
 #include "config/profile.hpp"
 #include "engine/create.hpp"
+#include "engine/create_internal.hpp"
 #include "engine/extract.hpp"
 #include "engine/optimizer.hpp"
 #include "engine/policy.hpp"
@@ -1683,4 +1684,84 @@ TEST(Optimizer, ABlockThatWasCutIsCutAgainWithTheMethodOfEachPart) {
         back.insert(back.end(), piece.begin(), piece.end());
     }
     EXPECT_EQ(back, raw);
+}
+
+// Letters without meaning, and copies of them in which one of 200 is another.
+Bytes versions(std::size_t part, std::size_t copies) {
+    std::mt19937 g(11);
+    Bytes b(part * copies);
+    for (std::size_t i = 0; i < part; ++i)
+        b[i] = static_cast<std::uint8_t>(i % 80 == 79 ? '\n' : ' ' + (g() >> 8) % 64);
+    for (std::size_t i = part; i < b.size(); ++i)
+        b[i] = b[i - part];
+    for (std::size_t i = part; i < b.size(); i += 1 + g() % 400)
+        b[i] = '~';
+    return b;
+}
+
+// A block grows when an eighth of its second half was in its first.
+TEST(GrownBlocks, RepeatsAreLookedForInTheFirstHalf) {
+    EXPECT_TRUE(packer::engine::detail::repeats_far(versions(1u << 20, 2)));
+    EXPECT_FALSE(packer::engine::detail::repeats_far(versions(2u << 20, 1)));
+    EXPECT_FALSE(packer::engine::detail::repeats_far({}));
+    EXPECT_FALSE(packer::engine::detail::repeats_far(
+        Bytes(2u << 20, 7)));             // the codec sees that without a larger block
+    Bytes little = versions(2u << 20, 1); // a sixteenth
+    std::copy_n(little.begin(), 64u << 10, little.end() - (64u << 10));
+    EXPECT_FALSE(packer::engine::detail::repeats_far(little));
+    std::copy_n(little.begin(), 256u << 10, little.end() - (256u << 10)); // a quarter
+    EXPECT_TRUE(packer::engine::detail::repeats_far(little));
+}
+
+// Its samples do not show the repeats it was grown for.
+TEST(GrownBlocks, GetNoLz4AndLookFarBackWithZstd) {
+    config::Profile p = builtin("Quick");
+    p.codecs["lz4"].enabled = true;
+    p.codecs["zstd"].params["long"] = 0;
+    const Bytes raw = text(512u << 10);
+    for (const std::uint64_t grown : {0u, 40u << 20, 64u << 20}) {
+        BlockHint h = lane("text");
+        h.grown = grown;
+        const auto r = optimize_block(raw, h, cfg_for(p), {});
+        ASSERT_TRUE(r) << r.error().message;
+        EXPECT_EQ(r->decision.chosen.starts_with("lz4"), grown == 0) << r->decision.chosen;
+        if (grown == 0)
+            continue;
+        const auto& info = Registry::instance().find("zstd")->info;
+        const auto params = parse_params(info, r->block.stages.back().params);
+        ASSERT_TRUE(params) << r->decision.chosen;
+        EXPECT_EQ(params->at(*param_index(info, "long")), grown > (48u << 20) ? 1 : 0);
+    }
+}
+
+// Files that are versions of each other share a block that is larger than the
+// profile's, with any number of threads and within the limits of the profile.
+TEST(GrownBlocks, VersionsShareABlock) {
+    packer::testsupport::TempDir t("grown-blocks");
+    constexpr std::size_t kPart = 12u << 20, kCopies = 6;
+    put(t / "in/programs.txt", versions(kPart, kCopies));
+    config::Profile p = builtin("Balanced");
+    p.codecs["lzma2"].enabled = false;
+    p.codecs["lz4"].enabled = false;
+    p.codecs["zstd"].params["level"] = 1;
+    const auto blocks = [&](const config::Profile& profile, unsigned threads) {
+        const auto c = create(profile, {t / "in"}, t / "x.pkra", threads, true);
+        EXPECT_TRUE(c) << c.error().message;
+        const auto r = archive::ArchiveReader::open(t / "x.pkra");
+        EXPECT_TRUE(r) << r.error().message;
+        std::vector<std::uint64_t> sizes;
+        for (const auto& b : r->index().blocks)
+            sizes.push_back(b.raw_size);
+        return std::pair{sizes, stdfs::file_size(t / "x.pkra")};
+    };
+    const auto one = blocks(p, 1);
+    EXPECT_EQ(one.first, std::vector<std::uint64_t>{kPart * kCopies});
+    EXPECT_LT(one.second, kPart * 5 / 4);
+    EXPECT_EQ(blocks(p, 4), one);
+    p.resources.max_decode_memory_mib = 100;
+    const auto limited = blocks(p, 4);
+    EXPECT_GE(limited.first.size(), 3u);
+    for (const auto size : limited.first)
+        EXPECT_LE(size, 32u << 20);
+    EXPECT_GT(limited.second, one.second * 2);
 }
