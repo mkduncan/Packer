@@ -809,7 +809,7 @@ int main(int argc, char** argv) {
     // Emptied first, so seeds an earlier version wrote elsewhere do not stay.
     for (const char* d :
          {"index", "archive", "profile", "codec", "identify", "identify-signatures", "transform", "extract",
-          "salvage", "recovery", "repair", "update", "cli", "gui_files"}) {
+          "salvage", "recovery", "repair", "update", "repack", "cli", "gui_files"}) {
         stdfs::remove_all(out / d, ec);
         stdfs::create_directories(out / d, ec);
     }
@@ -1487,6 +1487,14 @@ int main(int argc, char** argv) {
         put_gui(
             "history.seed", 3,
             R"json({"schema_version":1,"jobs":[{"id":1,"kind":"create","state":"done","target":"a.pkra","summary":"ok","exit_code":0}]})json");
+    }
+
+    // repack packs with the methods that these archives name.
+    stdfs::copy(out / "archive", out / "repack", stdfs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        std::fprintf(stderr, "seeds of repack: %s
+", ec.message().c_str());
+        ++failures;
     }
 
     std::printf("seed corpora written to %s (%d failures)\n", out.string().c_str(), failures);

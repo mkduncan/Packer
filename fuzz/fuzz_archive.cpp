@@ -2,21 +2,11 @@
 // every stream under tight resource limits. Any outcome other than success or
 // a structured error (crash, hang, unbounded allocation) is a defect.
 // Encrypted archives are opened with the password of the encrypted seeds.
-// An update packs bytes with the methods that the archive names for its blocks.
-// That is done here too: what comes out must decode to what went in.
-#include "archive/codec.hpp"
-#include "archive/pipeline.hpp"
 #include "archive/reader.hpp"
-#include "config/profile.hpp"
-#include "engine/optimizer.hpp"
 #include "filesystem/file.hpp"
 
-#include <algorithm>
-#include <chrono>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <memory>
 #include <random>
 #include <string>
 
@@ -37,43 +27,6 @@ struct Scratch {
         std::filesystem::remove(path, ec);
     }
 } g_scratch;
-
-void append_decoded(Bytes& out, const EncodedBlock& b) {
-    BlockDesc d;
-    d.raw_size = b.raw_size;
-    d.stored_size = b.payload.size();
-    d.stages = b.stages;
-    d.decode_memory = b.decode_memory;
-    Bytes raw(static_cast<std::size_t>(b.raw_size));
-    if (!decode_block(b.payload, d, raw, {}))
-        std::abort();
-    out.insert(out.end(), raw.begin(), raw.end());
-}
-
-void pack_with_method_of(const BlockDesc& b, const Bytes& raw) {
-    static const engine::OptimizerConfig cfg = [] {
-        auto c = engine::make_optimizer_config(*config::find_builtin("Maximum"), true,
-                                               std::chrono::steady_clock::now());
-        c.min_recorded = 0;
-        c.slow_decode_block_cap = 1024;
-        return c;
-    }();
-    engine::BlockHint hint;
-    hint.lane = "all";
-    hint.allow_split = true;
-    hint.origins = {{0, raw.size(),
-                     std::make_shared<const engine::OldBlock>(
-                         engine::OldBlock{b.stages, b.raw_size, b.stored_size, !b.dependencies.empty()})}};
-    const auto r = engine::pack_as_before(raw, hint, cfg, {}, 1, 0);
-    if (!r || !*r)
-        return;
-    Bytes back;
-    append_decoded(back, (*r)->block);
-    for (const auto& extra : (*r)->extra_blocks)
-        append_decoded(back, extra);
-    if (back != raw)
-        std::abort();
-}
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
@@ -104,9 +57,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         }
         for (std::uint64_t b = 0; b < r->index().blocks.size(); ++b)
             (void)r->check_block(b);
-        const Bytes raw(data, data + std::min<std::size_t>(size, 3000));
-        for (std::size_t b = 0; b < std::min<std::size_t>(r->index().blocks.size(), 4); ++b)
-            pack_with_method_of(r->index().blocks[b], raw);
     }
     return 0;
 }
