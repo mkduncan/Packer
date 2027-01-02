@@ -1223,20 +1223,14 @@ Result<std::string> generate_known_answers() {
                 return make_error(ErrorCode::internal, "unexpected stage count");
             if (eb.stages[0].method.version != version)
                 continue;
-            s += std::format("{{\"{}\", {}, {}, \"{}\",
-                             ", e.info.key, eb.stages[0].method.id,
-                             eb.stages[0]
-                                 .method.version,
-                             to_hex(eb.stages[0].params));
+            s += std::format("{{\"{}\", {}, {}, \"{}\",\n", e.info.key, eb.stages[0].method.id,
+                             eb.stages[0].method.version, to_hex(eb.stages[0].params));
             const std::string hex = to_hex(eb.payload);
             for (std::size_t i = 0; i < hex.size(); i += 120)
-                s += " \"" + hex.substr(i, 120) +
-                     "\"
-                     ";
-                     if (hex.empty()) s += " \"\"
-                                           ";
-                    s += "},
-                         ";
+                s += " \"" + hex.substr(i, 120) + "\"\n";
+            if (hex.empty())
+                s += " \"\"\n";
+            s += "},\n";
         }
     }
     return s;
