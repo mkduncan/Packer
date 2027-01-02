@@ -495,7 +495,7 @@ def build_corpus(root: pathlib.Path) -> pathlib.Path:
     return corpus
 
 
-def build_large_corpus(root: pathlib.Path, part: int = 11 * 1024 * 1024, members: int = 4000) -> pathlib.Path:
+def build_large_corpus(root: pathlib.Path, part: int = 11 * 1024 * 1024, members: int = 9000) -> pathlib.Path:
     """Six versions of one program in a file, each with a letter changed in every 400,
     and a ZIP file with more members than one table of DEFLATE streams holds."""
     corpus = root / "large-corpus"
