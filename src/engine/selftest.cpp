@@ -195,35 +195,41 @@ void known_answer_checks(Runner& r, const BlockContext& ctx) {
             r.skip("known-answer", name, "not compiled: " + std::string(e.unavailable_reason));
             continue;
         }
-        const KnownAnswer* v = nullptr;
-        for (const auto& k : kVectors)
-            if (k.codec == e.info.key)
-                v = &k;
-        r.run("known-answer", name, [&](std::string& detail) -> Status {
-            if (!v)
+        bool found = false;
+        for (const KnownAnswer& v : kVectors) {
+            if (v.codec != e.info.key)
+                continue;
+            found = true;
+            r.run("known-answer", name, [&](std::string& detail) -> Status {
+                if (v.method_id != e.info.id)
+                    return make_error(ErrorCode::internal, std::format("vector method id {} differs from {}",
+                                                                       v.method_id, e.info.id));
+                PACKER_TRY_ASSIGN(Bytes params, from_hex(v.params_hex));
+                PACKER_TRY_ASSIGN(Bytes payload, from_hex(v.payload_hex));
+                archive::BlockDesc d;
+                d.raw_size = plain.size();
+                d.stages.push_back(
+                    {{static_cast<std::uint16_t>(v.method_id), static_cast<std::uint16_t>(v.method_version)},
+                     params,
+                     plain.size()});
+                if (e.info.kind == MethodKind::filter) // the filter's output is stored
+                    d.stages.push_back(
+                        {{store.id, store.version}, serialize_params(store, {}), payload.size()});
+                PACKER_TRY_ASSIGN(d.decode_memory, archive::block_decode_memory(d));
+                Bytes out(plain.size());
+                PACKER_TRY_STATUS(archive::decode_block(payload, d, out, ctx));
+                if (out != plain)
+                    return make_error(ErrorCode::verification_failed,
+                                      "decoded bytes differ from the plaintext");
+                detail = std::format("{} -> {} bytes (method version {})", payload.size(), plain.size(),
+                                     v.method_version);
+                return {};
+            });
+        }
+        if (!found)
+            r.run("known-answer", name, [](std::string&) -> Status {
                 return make_error(ErrorCode::internal, "no known-answer vector for this codec");
-            if (v->method_id != e.info.id)
-                return make_error(ErrorCode::internal, std::format("vector method id {} differs from {}",
-                                                                   v->method_id, e.info.id));
-            PACKER_TRY_ASSIGN(Bytes params, from_hex(v->params_hex));
-            PACKER_TRY_ASSIGN(Bytes payload, from_hex(v->payload_hex));
-            archive::BlockDesc d;
-            d.raw_size = plain.size();
-            d.stages.push_back(
-                {{static_cast<std::uint16_t>(v->method_id), static_cast<std::uint16_t>(v->method_version)},
-                 params,
-                 plain.size()});
-            if (e.info.kind == MethodKind::filter) // the filter's output is stored
-                d.stages.push_back({{store.id, store.version}, serialize_params(store, {}), payload.size()});
-            PACKER_TRY_ASSIGN(d.decode_memory, archive::block_decode_memory(d));
-            Bytes out(plain.size());
-            PACKER_TRY_STATUS(archive::decode_block(payload, d, out, ctx));
-            if (out != plain)
-                return make_error(ErrorCode::verification_failed, "decoded bytes differ from the plaintext");
-            detail = std::format("{} -> {} bytes (method version {})", payload.size(), plain.size(),
-                                 v->method_version);
-            return {};
-        });
+            });
     }
 }
 
@@ -1203,20 +1209,35 @@ Result<std::string> generate_known_answers() {
         if (!e.block || (e.info.kind != MethodKind::codec && e.info.kind != MethodKind::filter) ||
             e.info.key == "store" || e.availability != Availability::available)
             continue;
-        std::vector<archive::StageSpec> specs{{e.block, default_params(e.info)}};
-        if (e.info.kind == MethodKind::filter)
-            specs.push_back({reg.block_method(0), {}});
-        PACKER_TRY_ASSIGN(const archive::EncodedBlock eb, archive::encode_block(plain, specs, ctx));
-        if (eb.stages.size() != specs.size())
-            return make_error(ErrorCode::internal, "unexpected stage count");
-        s += std::format("{{\"{}\", {}, {}, \"{}\",\n", e.info.key, eb.stages[0].method.id,
-                         eb.stages[0].method.version, to_hex(eb.stages[0].params));
-        const std::string hex = to_hex(eb.payload);
-        for (std::size_t i = 0; i < hex.size(); i += 120)
-            s += " \"" + hex.substr(i, 120) + "\"\n";
-        if (hex.empty())
-            s += " \"\"\n";
-        s += "},\n";
+        // One for each version, with the last value of what it brought.
+        for (std::uint16_t version = 1; version <= e.info.version; ++version) {
+            ParamValues params = default_params(e.info);
+            for (std::size_t i = 0; i < params.size(); ++i)
+                if (version > 1 && e.info.params[i].since == version)
+                    params[i] = e.info.params[i].max;
+            std::vector<archive::StageSpec> specs{{e.block, params}};
+            if (e.info.kind == MethodKind::filter)
+                specs.push_back({reg.block_method(0), {}});
+            PACKER_TRY_ASSIGN(const archive::EncodedBlock eb, archive::encode_block(plain, specs, ctx));
+            if (eb.stages.size() != specs.size())
+                return make_error(ErrorCode::internal, "unexpected stage count");
+            if (eb.stages[0].method.version != version)
+                continue;
+            s += std::format("{{\"{}\", {}, {}, \"{}\",
+                             ", e.info.key, eb.stages[0].method.id,
+                             eb.stages[0]
+                                 .method.version,
+                             to_hex(eb.stages[0].params));
+            const std::string hex = to_hex(eb.payload);
+            for (std::size_t i = 0; i < hex.size(); i += 120)
+                s += " \"" + hex.substr(i, 120) +
+                     "\"
+                     ";
+                     if (hex.empty()) s += " \"\"
+                                           ";
+                    s += "},
+                         ";
+        }
     }
     return s;
 }
