@@ -121,8 +121,8 @@ TEST(Params, TheGeneralValueIsStoredAndALaterVersionOnlyWhereItIsNeeded) {
          .max = 3,
          .def = 0,
          .stored = true,
-         .general = 1,
-         .since = 2},
+         .since = 2,
+         .general = 1},
     };
     MethodInfo info;
     info.key = "test";
