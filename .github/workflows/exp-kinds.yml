@@ -58,3 +58,25 @@ jobs:
           name: rows-${{ matrix.part }}
           path: /tmp/rows.txt
           retention-days: 10
+  decisions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .bench-cache
+          key: exp-corpora-kinds-${{ github.run_id }}
+          restore-keys: |
+            exp-corpora-old-
+            exp-corpora-rest-
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .bench-cache .deps/dl
+          gh run download 53254825828 -R "$GITHUB_REPOSITORY" -n stage -D stage && chmod +x stage/packer-*
+          python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only base64-text mail
+          python3 exp/dec.py base64-text; python3 exp/dec.py mail
