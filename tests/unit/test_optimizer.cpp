@@ -1700,17 +1700,17 @@ Bytes versions(std::size_t part, std::size_t copies) {
     return b;
 }
 
-// A block grows when an eighth of its second half was in its first.
+// A block grows when 16% of its second half was in its first.
 TEST(GrownBlocks, RepeatsAreLookedForInTheFirstHalf) {
     EXPECT_TRUE(packer::engine::detail::repeats_far(versions(1u << 20, 2)));
     EXPECT_FALSE(packer::engine::detail::repeats_far(versions(2u << 20, 1)));
     EXPECT_FALSE(packer::engine::detail::repeats_far({}));
     EXPECT_FALSE(packer::engine::detail::repeats_far(
         Bytes(2u << 20, 7)));             // the codec sees that without a larger block
-    Bytes little = versions(2u << 20, 1); // a sixteenth
-    std::copy_n(little.begin(), 64u << 10, little.end() - (64u << 10));
+    Bytes little = versions(2u << 20, 1); // an eighth
+    std::copy_n(little.begin(), 128u << 10, little.end() - (128u << 10));
     EXPECT_FALSE(packer::engine::detail::repeats_far(little));
-    std::copy_n(little.begin(), 256u << 10, little.end() - (256u << 10)); // a quarter
+    std::copy_n(little.begin(), 208u << 10, little.end() - (208u << 10)); // a fifth
     EXPECT_TRUE(packer::engine::detail::repeats_far(little));
     Bytes frames = versions(2u << 20, 1); // the same 64 KiB, which are never far
     for (std::size_t at = 64u << 10; at < frames.size(); at += 64u << 10)
