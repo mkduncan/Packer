@@ -64,7 +64,9 @@ SearchAhead::SearchAhead(std::vector<File> files, const config::Profile& profile
     try {
         for (std::size_t i = 0; i < n; ++i)
             threads_.push_back(start_thread([this] { work(); }));
-    } catch (const std::exception&) { // those that started do it, or the caller alone
+    } catch (const std::exception&) { // no memory for threads: the caller searches the rest
+        const std::lock_guard lock(m_);
+        next_ = files_.size();
     }
 }
 
@@ -143,6 +145,7 @@ void SearchAhead::work() {
         try {
             found = search(f, threads);
         } catch (const std::exception&) { // the caller meets the same, or has more memory
+            found = nullptr;
         }
         lock.lock();
         const std::uint64_t held = found ? found->bytes() : 0;
