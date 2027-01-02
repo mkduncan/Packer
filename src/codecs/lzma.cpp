@@ -58,8 +58,9 @@ constexpr ParamSpec kParams[] = {
      .stored = true},
     {.key = "lc",
      .label = "Literal context bits (lc)",
-     .help = "High bits of the previous byte that help to predict the next one (0-4, with lc + lp <= 4). -1 = "
-             "by content; 3 where that says nothing. Text gains from 4.",
+     .help =
+         "High bits of the previous byte that help to predict the next one (0-4, with lc + lp <= 4). -1 = "
+         "by content; 3 where that says nothing. Text gains from 4.",
      .min = -1,
      .max = 4,
      .def = -1,

@@ -46,8 +46,8 @@ Content most_of(const std::map<Content, std::uint64_t>& bytes);
 // What `content` is behind a block filter with these parameters.
 Content behind(const Content& content, const MethodInfo& filter, const ParamValues& params);
 
-// Gives the parameters of `codec` that leave their value to the content the values for `content`. Returns what
-// it set and for what, as "text: lc 4, pb 0", or nothing when all keep their general values.
+// Gives the parameters of `codec` that leave their value to the content the values for `content`. Returns
+// what it set and for what, as "text: lc 4, pb 0", or nothing when all keep their general values.
 std::string settle_by_content(const BlockMethod& codec, ParamValues& params, const Content& content);
 
 // The values that differ from the general ones, as "lc 4, pb 0".
