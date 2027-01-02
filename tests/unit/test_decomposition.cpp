@@ -1844,6 +1844,7 @@ void put_many_files(const stdfs::path& in) {
         put(in / std::format("c/{}.pdf", i),
             pdf_with({zlib_stream(page_mask(50000, 200 + i)), photo(16, 12, i)}));
         put(in / std::format("d/{}.txt", i), text(300 + i));
+        put(in / std::format("f/{}.jpg", i), photo(40 + i, 12, 50 + i));
     }
     put(in / "b/copy.gz", read_file(in / "b/3.gz"));
     put(in / "c/large.pdf", pdf_with({zlib_stream(page_mask(3u << 20, 1), 1), photo(128, 12, 77),
@@ -1918,8 +1919,9 @@ TEST(SearchAhead, WhatIsFoundIsUsedForTheSameBytesOnly) {
     put_many_files(t / "in");
     const config::Profile p = builtin("Balanced");
     const auto guard = engine::make_optimizer_config(p, true, std::chrono::steady_clock::now());
-    const std::vector<std::string> names{"a/0.docx", "b/3.gz",   "d/5.txt",     "b/copy.gz",  "c/1.pdf",
-                                         "b/4.gz",   "a/7.docx", "c/large.pdf", "e/outer.zip"};
+    const std::vector<std::string> names{"a/0.docx",    "b/3.gz",  "d/5.txt",  "b/copy.gz",
+                                         "c/1.pdf",     "b/4.gz",  "a/7.docx", "c/large.pdf",
+                                         "e/outer.zip", "f/1.jpg", "f/2.jpg",  "f/3.jpg"};
     std::vector<stdfs::path> paths;
     std::vector<engine::SearchAhead::File> files;
     paths.reserve(names.size());
@@ -1960,6 +1962,57 @@ TEST(SearchAhead, WhatIsFoundIsUsedForTheSameBytesOnly) {
     }
 }
 
+// A sink that holds one part already.
+class SinkThatHolds final : public engine::DecompositionSink {
+public:
+    explicit SinkThatHolds(const Bytes& part) : held_(Blake3::hash(part)) {}
+    Result<std::uint64_t> store(const Bytes&, const analysis::Classification&) override { return ++next_; }
+    Result<std::uint64_t> derive(const StreamTransform&, Bytes, std::vector<std::uint64_t>, std::uint64_t,
+                                 const Digest256&) override {
+        return ++next_;
+    }
+    bool shares_parts() const override { return true; }
+    std::optional<std::uint64_t> find(const Digest256& d, std::uint64_t,
+                                      const analysis::Classification&) override {
+        return d == held_ ? std::optional<std::uint64_t>(0) : std::nullopt;
+    }
+
+private:
+    Digest256 held_;
+    std::uint64_t next_ = 0;
+};
+
+// The parts behind one that the archive holds are not searched again.
+TEST(SearchAhead, WhatIsFoundServesAFileThatSharesAPart) {
+    std::vector<Bytes> parts;
+    for (unsigned i = 0; i < 4; ++i)
+        parts.push_back(gzip_member(page_mask(60000, 300 + i), 9));
+    const Bytes file = zip_file({{"0.gz", parts[0], false},
+                                 {"1.gz", parts[1], false},
+                                 {"2.gz", parts[2], false},
+                                 {"3.gz", parts[3], false}});
+    const config::Profile p = builtin("Balanced");
+    const auto cls = analysis::classify(file, file.size(), "x.zip");
+    const Digest256 digest = Blake3::hash(file);
+    engine::Findings found;
+    const auto search = [&](const Bytes& held, bool fill) {
+        SinkThatHolds sink(held);
+        std::vector<engine::TransformRecord> records;
+        engine::Decomposer d(sink, records, p, "x.zip", std::nullopt, {}, file.size(), 1);
+        if (fill)
+            d.fill(found);
+        else
+            d.use(&found);
+        const auto id = d.put(file, cls, &digest, 0, {});
+        EXPECT_TRUE(id) << id.error().message;
+    };
+    search({}, true);
+    EXPECT_GE(found.bytes(), 4 * 60000u);
+    search(parts[1], false);
+    EXPECT_GE(found.bytes(), 60000u); // what was found for the part that is held
+    EXPECT_LT(found.bytes(), 2 * 60000u);
+}
+
 // Nothing is waited for when the caller skips files or the job ends.
 TEST(SearchAhead, EndsAtOnceWhenItIsNotNeeded) {
     TempDir t;
@@ -1996,11 +2049,16 @@ TEST(SearchAhead, EndsAtOnceWhenItIsNotNeeded) {
 TEST(Decomposition, FilesAreRebuiltAheadToTheEnd) {
     TempDir t;
     constexpr unsigned kFiles = 40;
-    for (unsigned i = 0; i < kFiles; ++i)
-        put(t.path() / std::format("in/{}.gz", i),
-            gzip_member(pattern(50000 + i, static_cast<std::uint8_t>(i)), 9));
+    for (unsigned i = 0; i < kFiles; ++i) {
+        Bytes b = pattern(100000 + i, static_cast<std::uint8_t>(i));
+        for (auto& c : b)
+            c &= 15; // packs to half of it
+        put(t.path() / std::format("in/{}.gz", i), gzip_member(b, 9));
+    }
     config::Profile p = builtin("Balanced");
     p.optimization.transform_guard = false;
+    p.dictionaries.enabled = false; // a stream whose block needs one is left to the reader
+    p.solid.block_mib = 1;
     const auto c = create(p, t / "in", t / "x.pkra");
     ASSERT_TRUE(c) << c.error().message;
     ASSERT_EQ(applied(*c).size(), kFiles) << notes(*c);
@@ -2018,7 +2076,7 @@ TEST(Decomposition, FilesAreRebuiltAheadToTheEnd) {
             streams.push_back(streams[streams.size() - 3]);
             r->plan_streams(streams);
             r->decode_ahead(r->read_order(streams), threads, 64u << 20);
-            r->prefetch_derived(streams, threads, 256u << 10); // five files
+            r->prefetch_derived(streams, threads, 768u << 10); // a third of the files
             std::size_t reads = 0;
             for (std::size_t step = 0; step < streams.size(); ++step) {
                 r->set_stream_step(step);

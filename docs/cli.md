@@ -172,7 +172,8 @@ ZIP/JAR/OOXML/EPUB/ODF archive, lossless `.webp`, or lossless `.jxl` file
 (D-0069, D-0085, D-0086, D-0087), the summary prints `re-encoded:
 N files (content fidelity)` (`reencoded_files` in `--json`), and `inspect
 --entry` displays the `re-encoded` provenance record (original size and
-BLAKE3-256 digest).
+BLAKE3-256 digest). `.xz` files are re-encoded only with
+`transforms.xz-rebuild=true`, which only Extreme sets by itself (D-0111).
 
 Each solid block's representation is chosen by the adaptive optimizer
 (docs/optimizer.md) among the codecs the profile enables, under the

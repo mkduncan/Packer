@@ -23,7 +23,8 @@ Creation reads the inputs in scan order and routes each stream to a **lane**
    `gif-rebuild` unpacks, and the cells that `column-split` puts together
    fill separate solid blocks; otherwise all streams
    share `all`. The lane `pixels` is not tried with Brotli or block filters,
-   and above 16 MiB with one LZMA2 encoder only (D-0102).
+   and above 16 MiB with one LZMA2 encoder only (D-0102); 7-Zip's encoder runs
+   there without `extreme` (D-0113).
 3. A rule forcing the method (`store`, `codec:<key>`) gives the stream a
    lane of its own within that group, named
    `rule <n> (<pattern> -> <action>)` with `n` counted from 1 as the rules
@@ -61,7 +62,9 @@ a worker thread.
 A block that is full may become twice as large, up to 128 MiB, when its second
 half repeats its first (`repeats_far`, src/engine/create.cpp): of the windows of
 32 bytes one in 256 is chosen by its content, and an eighth or more of those in
-the second half must occur in the first. Several versions of a program then share
+the second half must occur in the first. One that occurs in the second half
+several times counts once, because what repeats nearby, as in the pictures of an
+animation, needs no larger block. Several versions of a program then share
 a block instead of starting anew every 32 MiB. This needs blocks of 32 or 64 MiB,
 an analysis depth of 1 or more, and a lane whose codec looks for repeats, and it
 keeps to `resources.max_decode_memory_mib`, to the budget for open blocks, and to
@@ -451,9 +454,12 @@ searches one of the next files for what can be unpacked (`SearchAhead`,
 src/engine/search_ahead.cpp). The outputs of transforms and the guard's
 measurements are kept under a digest of everything that they were made from, and
 the thread that walks through the files in order takes them from there instead of
-computing them again. So the threads decide nothing, and the archive is the same
-with any number of them. What is found and not yet used takes 128 MiB at most, with
-eight times its size counted for a file in work; a file of more than 16 MiB is left
+computing them again. A file that is a large part of what is left is searched with
+several threads, so that it does not end last. The threads decide nothing, and the
+archive is the same with any number of them. What is found and not yet used takes
+96 MiB at most, with eight times its size counted for a file in work and 48 times
+for a JPEG image, for which Brunsli needs that much. One file may be above this, so
+large photos are packed nearly one after another. A file of more than 12 MiB is left
 to the walk, which has all threads for it.
 
 An extraction rebuilds the next files ahead of their turn in the same way, in a

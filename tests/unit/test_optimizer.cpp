@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <memory>
@@ -1711,6 +1712,10 @@ TEST(GrownBlocks, RepeatsAreLookedForInTheFirstHalf) {
     EXPECT_FALSE(packer::engine::detail::repeats_far(little));
     std::copy_n(little.begin(), 256u << 10, little.end() - (256u << 10)); // a quarter
     EXPECT_TRUE(packer::engine::detail::repeats_far(little));
+    Bytes frames = versions(2u << 20, 1); // the same 64 KiB, which are never far
+    for (std::size_t at = 64u << 10; at < frames.size(); at += 64u << 10)
+        std::copy_n(frames.begin(), 64u << 10, frames.begin() + static_cast<std::ptrdiff_t>(at));
+    EXPECT_FALSE(packer::engine::detail::repeats_far(frames));
 }
 
 // Its samples do not show the repeats it was grown for.
@@ -1744,15 +1749,17 @@ TEST(GrownBlocks, VersionsShareABlock) {
     p.codecs["lzma2"].enabled = false;
     p.codecs["lz4"].enabled = false;
     p.codecs["zstd"].params["level"] = 1;
+    unsigned archives = 0;
     const auto blocks = [&](const config::Profile& profile, unsigned threads) {
-        const auto c = create(profile, {t / "in"}, t / "x.pkra", threads, true);
+        const auto x = t.path() / std::format("{}.pkra", archives++);
+        const auto c = create(profile, {t / "in"}, x, threads, true);
         EXPECT_TRUE(c) << c.error().message;
-        const auto r = archive::ArchiveReader::open(t / "x.pkra");
+        const auto r = archive::ArchiveReader::open(x);
         EXPECT_TRUE(r) << r.error().message;
         std::vector<std::uint64_t> sizes;
         for (const auto& b : r->index().blocks)
             sizes.push_back(b.raw_size);
-        return std::pair{sizes, stdfs::file_size(t / "x.pkra")};
+        return std::pair{sizes, stdfs::file_size(x)};
     };
     const auto one = blocks(p, 1);
     EXPECT_EQ(one.first, std::vector<std::uint64_t>{kPart * kCopies});

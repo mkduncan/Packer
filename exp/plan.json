@@ -1,7 +1,5 @@
 {
  "variants": [
-  "pix",
-  "pixn",
   "nogrow"
  ],
  "refs": [
@@ -11,11 +9,11 @@
   {
    "preset": "linux-tsan",
    "test": "linux-tsan-full",
-   "filter": "SearchAhead|Decompos|Engine|Codec|Optimizer|Rebuild|Similar|Extract|Update|Memory"
+   "filter": "SearchAhead|Decompos|Engine|Codec|Optimizer|Rebuild|Similar|Extract|Update|Memory|Grown|Png|Wav|Jxl|Old|Lzma"
   },
   {
    "preset": "linux-asan-ubsan",
-   "test": "linux-asan-ubsan",
+   "test": "linux-asan-ubsan-full",
    "filter": "."
   }
  ],
@@ -48,26 +46,21 @@
   },
   {
    "name": "max",
-   "corpora": "game-data office docs-office",
-   "run": "python3 exp/duel.py 1 game-data,office,docs-office 'i3=packer-i3|Maximum' 'new=packer-new|Maximum'"
+   "corpora": "game-data office docs-office gif-docs base64-text tables",
+   "run": "python3 exp/duel.py 1 game-data,office,docs-office 'i3=packer-i3|Maximum' 'new=packer-new|Maximum'; python3 exp/duel.py 3 docs-office 'i3=packer-i3|Maximum' 'new=packer-new|Maximum'; python3 exp/duel.py 1 gif-docs,base64-text,tables 'base=packer-0.9.0|Maximum' 'new=packer-new|Maximum' 'eight=packer-new|Maximum||t8'"
   },
   {
    "name": "fast",
    "corpora": "logs sources tables binaries enwik8 silesia mixed docs-office public-text",
-   "run": "python3 exp/duel.py 9 logs,sources,tables,binaries,enwik8,silesia,mixed,docs-office,public-text 'base=packer-0.9.0|Quick' 'new=packer-new|Quick' 'one=packer-new|Quick||r1,t1' 'eight=packer-new|Quick||r1,t8'; python3 exp/duel.py 9 logs,sources,tables,binaries,enwik8,silesia,mixed,docs-office,public-text 'base=packer-0.9.0|Fast Extraction' 'new=packer-new|Fast Extraction' 'one=packer-new|Fast Extraction||r1,t1' 'eight=packer-new|Fast Extraction||r1,t8'"
+   "run": "python3 exp/duel.py 15 logs,sources,tables,binaries,enwik8,silesia,mixed,docs-office,public-text 'base=packer-0.9.0|Quick' 'new=packer-new|Quick' 'q32=packer-new|Quick|solid.block_mib=32' 'q16=packer-new|Quick|solid.block_mib=16' 'one=packer-new|Quick||r1,t1'; python3 exp/duel.py 15 logs,sources,tables,binaries,enwik8,silesia,mixed,docs-office,public-text 'base=packer-0.9.0|Fast Extraction' 'new=packer-new|Fast Extraction' 'one=packer-new|Fast Extraction||r1,t1'"
   },
   {
-   "name": "pix",
-   "corpora": "gif-docs pdf",
-   "run": "python3 exp/duel.py 1 gif-docs,pdf 'base=packer-0.9.0|Maximum' 'new=packer-new|Maximum' 'pix=packer-pix|Maximum' 'pixn=packer-pixn|Maximum'"
-  },
-  {
-   "name": "grow-bal",
+   "name": "old-grow-bal",
    "corpora": "enwik8 silesia public-text binaries logs mixed sources wav-cc0 tables gif-docs base64-text docs-office office jar pdf game-data mail sqlite tar-xz iso",
    "run": "python3 exp/duel.py 5 enwik8,silesia,public-text,binaries,logs,mixed,sources,wav-cc0,tables,gif-docs,base64-text,docs-office,mail,sqlite,tar-xz,iso,jar,pdf 'nogrow=packer-nogrow|Balanced||' 'new=packer-new|Balanced||'; python3 exp/duel.py 3 office,game-data 'nogrow=packer-nogrow|Balanced||' 'new=packer-new|Balanced||'"
   },
   {
-   "name": "grow-max",
+   "name": "old-grow-max",
    "corpora": "enwik8 silesia public-text binaries logs mixed sources wav-cc0 tables gif-docs base64-text docs-office jar pdf mail sqlite tar-xz iso",
    "run": "python3 exp/duel.py 3 enwik8,silesia,public-text,binaries,logs,mixed,sources,wav-cc0,tables,gif-docs,base64-text,docs-office,mail,sqlite,tar-xz,iso,jar,pdf 'nogrow=packer-nogrow|Maximum||' 'new=packer-new|Maximum||'"
   }

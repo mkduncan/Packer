@@ -25,9 +25,10 @@ namespace packer::engine {
 // arrives at that file, and there only saves work: the caller decides as it
 // would without it, so the archive is the same with any number of threads.
 // Two limits hold whatever the files are: what is found and not yet used, with
-// an estimate for the files in work, stays within `budget`; and the files in
-// work may expand together to what the profile allows for one. A file above
-// them is left to the caller, who searches it with all threads.
+// an estimate for the files in work, stays within `budget`, beside one file that
+// may need more; and the files in work may expand together to what the profile
+// allows for one. A file above them is left to the caller, who searches it with
+// all threads.
 class SearchAhead {
 public:
     struct File {
@@ -63,7 +64,8 @@ private:
     void work();
     bool worthwhile(const File& f) const;
     bool room_for(const File& f) const;
-    std::shared_ptr<Findings> search(const File& f, unsigned threads);
+    bool claim(std::size_t i, std::uint64_t bytes);
+    std::shared_ptr<Findings> search(std::size_t i, unsigned threads);
 
     std::vector<File> files_;
     const config::Profile& profile_;
@@ -77,6 +79,7 @@ private:
     std::size_t next_ = 0;             // the next file to start
     std::map<std::size_t, Work> work_; // files in work, and found and not yet used
     std::set<Digest256> searched_;     // the contents of the files that were started
+    std::uint64_t left_ = 0;           // bytes of the files in work and of those not started
     std::uint64_t held_ = 0;
     std::uint64_t expansion_ = 0;
     std::size_t running_ = 0;

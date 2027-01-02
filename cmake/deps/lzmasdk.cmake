@@ -19,9 +19,10 @@ packer_third_party_target(packer_lzma_filters)
 # 7-Zip's LZMA2 encoder, an alternative to liblzma's for the lzma2 codec
 # (D-0066); liblzma decodes its streams. Its match finder can run on a thread
 # of its own (D-0113). Z7_ST leaves out the threads that Lzma2Enc.c would start
-# for blocks of its own, which change the stream.
-add_library(packer_lzma_enc STATIC "${LS}/LzmaEnc.c" "${LS}/Lzma2Enc.c" "${LS}/LzFind.c" "${LS}/LzFindMt.c"
-  "${LS}/LzFindOpt.c" "${LS}/Threads.c" "${LS}/CpuArch.c")
+# for blocks of its own, which change the stream. LzFindMt.c is compiled through
+# a wrapper that makes the flag that its threads share atomic.
+add_library(packer_lzma_enc STATIC "${LS}/LzmaEnc.c" "${LS}/Lzma2Enc.c" "${LS}/LzFind.c"
+  "${CMAKE_CURRENT_LIST_DIR}/lzfindmt_atomic.c" "${LS}/LzFindOpt.c" "${LS}/Threads.c" "${LS}/CpuArch.c")
 set_source_files_properties("${LS}/Lzma2Enc.c" PROPERTIES COMPILE_DEFINITIONS Z7_ST)
 target_include_directories(packer_lzma_enc PRIVATE "${LS}")
 if(NOT WIN32)

@@ -329,6 +329,9 @@ TEST(GifRebuild, PixelsAreALaneOfTheirOwn) {
             const auto pixels = std::ranges::find(r->decisions, "pixels", &engine::BlockDecision::lane);
             ASSERT_NE(pixels, r->decisions.end());
             EXPECT_FALSE(pixels->chosen.starts_with("brotli")) << pixels->chosen;
+            // 7-Zip's encoder runs without its slowest setting.
+            EXPECT_TRUE(std::ranges::none_of(pixels->candidates,
+                                             [](const auto& c) { return c.method.contains("extreme=1"); }));
             std::ifstream f(o.output, std::ios::binary);
             archives.emplace_back(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
         }

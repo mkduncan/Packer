@@ -795,7 +795,8 @@ constexpr std::size_t kPixelsOneEncoder = std::size_t{16} << 20;
 constexpr std::uint64_t kLongMatches = 48ull << 20;
 
 // The profile's candidates for a block. On the pixels of pictures Brotli takes
-// ten times as long as the other codecs together, for less than 1% (D-0102).
+// ten times as long as the other codecs together, for less than 1% (D-0102), and
+// 7-Zip's encoder with `extreme` twice as long as without, for 2% (D-0113).
 std::vector<OptimizerConfig::Candidate> lane_candidates(const OptimizerConfig& cfg, const BlockHint& hint) {
     auto out = cfg.candidates;
     if (hint.grown != 0 && out.size() > 1)
@@ -806,8 +807,13 @@ std::vector<OptimizerConfig::Candidate> lane_candidates(const OptimizerConfig& c
                 c.params[*param_index(c.method->info, "long")] = 1;
     if (hint.dictionary && hint.dictionary->delta)
         out.insert(out.end(), cfg.delta_readers.begin(), cfg.delta_readers.end());
-    if (hint.lane == "pixels" && out.size() > 1)
+    if (hint.lane == "pixels" && out.size() > 1) {
         std::erase_if(out, [](const auto& c) { return c.method && c.method->info.key == "brotli"; });
+        for (auto& c : out)
+            if (c.method && c.method->info.key == "lzma2" &&
+                c.params[*param_index(c.method->info, "encoder")] == 1)
+                c.params[*param_index(c.method->info, "extreme")] = 0;
+    }
     return out;
 }
 
