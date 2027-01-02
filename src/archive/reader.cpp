@@ -1536,7 +1536,8 @@ void ArchiveReader::decode_ahead(const std::vector<std::uint64_t>& blocks, unsig
         const ChunkDesc& piece = index_->chunks[static_cast<std::size_t>(s.chunks[0].first)];
         const BlockDesc& held = index_->blocks[static_cast<std::size_t>(piece.block)];
         if (held.dependencies.empty() && held.raw_size <= kLargestDictionary)
-            it->second = std::make_shared<BlockPrefetcher::Dictionary>(s.chunks[0].first, piece, held);
+            it->second = std::make_shared<BlockPrefetcher::Dictionary>(
+                BlockPrefetcher::Dictionary{s.chunks[0].first, piece, held});
         return it->second;
     };
     std::vector<BlockPrefetcher::Planned> plan;
