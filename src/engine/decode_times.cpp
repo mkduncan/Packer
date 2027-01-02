@@ -23,7 +23,7 @@ Expected expected_for(const archive::BlockDesc& d) {
         const MethodEntry* e = Registry::instance().find(d.stages[i].method.id);
         if (!e)
             continue;
-        const auto params = parse_params(e->info, d.stages[i].params);
+        const auto params = parse_params(e->info, d.stages[i].params, d.stages[i].method.version);
         const ParamValues p = params ? *params : ParamValues{};
         x.modeled += static_cast<double>(d.raw_size) / 1e6 / modeled_speed(e->info.key, p).decode_mbps;
         x.kind += e->info.key;

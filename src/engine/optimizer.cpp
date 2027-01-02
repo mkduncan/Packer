@@ -189,19 +189,20 @@ std::string size_text(std::uint64_t b) {
 std::string describe_method(const MethodInfo& info, const ParamValues& p) {
     std::string s(info.key);
     std::string args;
+    const std::uint16_t version = version_for(info, p);
     for (std::size_t i = 0; i < info.params.size() && i < p.size(); ++i) {
-        if (!info.params[i].stored)
+        if (!info.params[i].stored || info.params[i].since > version)
             continue;
         if (!args.empty())
             args += ",";
-        args += std::format("{}={}", info.params[i].key, p[i]);
+        args += std::format("{}={}", info.params[i].key, settled(info.params[i], p[i]));
     }
     return args.empty() ? s : s + "(" + args + ")";
 }
 
 Stage stage_for(const MethodInfo& info, const ParamValues& p, std::uint64_t raw_size) {
     Stage st;
-    st.method = {info.id, info.version};
+    st.method = {info.id, version_for(info, p)};
     st.params = serialize_params(info, p);
     st.input_size = raw_size;
     return st;
@@ -256,6 +257,8 @@ double cost(const OptimizerConfig& c, double payload, double enc_s, double dec_s
 struct Trial {
     const MethodEntry* method = nullptr; // the codec
     ParamValues params;
+    ParamValues asked;                   // the same with what the content decided left to it again
+    std::string setting;                 // what it decided (D-0117)
     const MethodEntry* filter = nullptr; // optional block filter before the codec (stage 6)
     ParamValues filter_params;
     CandidateResult r;
@@ -534,6 +537,7 @@ std::string summarize_formats(const std::map<std::string, std::uint64_t>& f) {
 
 void BlockHint::add(const analysis::Classification& c, std::uint64_t bytes) {
     formats[c.format] += bytes;
+    contents[content_of(c)] += bytes;
     for (const auto& t : c.recommended_transforms)
         if (const auto* e = Registry::instance().find(t); e && e->block && e->info.kind == MethodKind::filter)
             filters[t] += bytes;
@@ -563,12 +567,16 @@ std::string describe_stages(const std::vector<Stage>& stages) {
             s += std::to_string(st.method.id);
             continue;
         }
-        if (auto p = parse_params(e->info, st.params); p && e->block)
+        if (auto p = parse_params(e->info, st.params, st.method.version); p && e->block)
             s += describe_method(e->info, *p);
         else
             s += std::string(e->info.key);
     }
     return s;
+}
+
+std::string chosen_text(const BlockDecision& d) {
+    return d.setting.empty() ? d.chosen : d.chosen + " [" + d.setting + "]";
 }
 
 BlockHint route_for(const config::Profile& p, const analysis::Classification& c, std::string_view path) {
@@ -950,15 +958,10 @@ void take_slices(OptimizedBlock& out, std::vector<Result<OptimizedBlock>>& slice
     out.extra_blocks.reserve(slices.size() - 1);
     for (std::size_t si = 1; si < slices.size(); ++si)
         out.extra_blocks.push_back(std::move(slices[si]->block));
-    auto stored = [](const EncodedBlock& eb) { return eb.stages.size() == 1 && eb.stages[0].method.id == 0; };
-    const EncodedBlock* rep_eb = &out.block;
-    if (stored(*rep_eb))
-        for (const auto& eb : out.extra_blocks)
-            if (!stored(eb)) {
-                rep_eb = &eb;
-                break;
-            }
-    out.decision.chosen = std::format("{} ({} blocks)", describe_stages(rep_eb->stages), slices.size());
+    const auto first = std::ranges::find_if(slices, [](const auto& s) { return !s->stored_raw; });
+    const BlockDecision& named = (first == slices.end() ? slices.front() : *first)->decision;
+    out.decision.chosen = std::format("{} ({} blocks)", named.chosen, slices.size());
+    out.decision.setting = named.setting;
 }
 
 // The configuration that packed an old block.
@@ -976,9 +979,9 @@ std::optional<Recorded> recorded_method(const OldBlock& b, const OptimizerConfig
         return std::nullopt;
     auto read = [](const Stage& st) -> std::pair<const MethodEntry*, ParamValues> {
         const MethodEntry* e = Registry::instance().find(st.method.id);
-        if (!e || !e->block || e->info.version != st.method.version)
+        if (!e || !e->block || e->info.version < st.method.version)
             return {nullptr, {}};
-        auto p = parse_params(e->info, st.params);
+        auto p = parse_params(e->info, st.params, st.method.version);
         if (!p || !e->block->check_params(*p))
             return {nullptr, {}};
         return {e, std::move(*p)};
@@ -1016,7 +1019,7 @@ std::optional<Recorded> recorded_method(const OldBlock& b, const OptimizerConfig
                 continue;
             std::size_t same = 1;
             for (std::size_t i = 0; i < q.size() && i < p.size(); ++i)
-                same += e->info.params[i].stored && q[i] == p[i];
+                same += e->info.params[i].stored && settled(e->info.params[i], q[i]) == p[i];
             if (same > most) {
                 most = same;
                 r.codec = {e, std::move(q)};
@@ -1219,6 +1222,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         return cached_cap;
     };
     bool user_chosen_codec = !hint.force_codec.empty();
+    const Content content = most_of(hint.contents);
 
     auto record = [&] {
         for (auto& s : extra_skips)
@@ -1339,8 +1343,13 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         teller->run(hint.task, step, after + hint.after_slice.value_or(WorkTime()));
     };
     double sample_share = 1; // of the block
+    // From Maximum on the sample shows whether the setting for its content suits a block.
+    const bool check_settings = cfg.depth >= 2;
     auto sample_time = [&](const Trial& t) {
         return meter->expect("pack " + kind_of(t), t.r.encode_seconds * sample_share);
+    };
+    auto sampling_time = [&](const Trial& t) {
+        return sample_time(t) * (check_settings && !t.setting.empty() ? 2 : 1);
     };
     // Of the whole block, going by the sample. The match finders of LZMA get slower as the dictionary fills.
     auto time_by_sample = [&](const Trial& t) {
@@ -1360,7 +1369,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
     auto time_of_samples = [&]() -> WorkTime {
         double sum = 0;
         for (const std::size_t i : to_sample)
-            sum += sample_time(trials[i]);
+            sum += sampling_time(trials[i]);
         const Trial* best = nullptr;
         for (const Trial& t : trials)
             if (t.r.stage != "failed" && (!best || rank(t) < rank(*best)))
@@ -1373,7 +1382,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                 if (!info.params.empty() && is_level_key(info.params[0].key))
                     n += explored_levels(cfg, info.params[0], best->params[0]).size();
             }
-            sum += static_cast<double>(n) * sample_time(*best);
+            sum += static_cast<double>(n) * sampling_time(*best);
         }
         return {sum / static_cast<double>(std::max(1u, cfg.concurrency)), sum};
     };
@@ -1517,6 +1526,13 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                 return std::nullopt;
             }
         }
+        ParamValues asked = params;
+        const std::string setting = settle_by_content(
+            m, params, filter ? behind(content, filter->method->info, filter->params) : content);
+        if (!setting.empty()) {
+            note += (note.empty() ? "" : "; ") + setting;
+            r.method = prefix + describe_method(e->info, params);
+        }
         r.decode_memory = m.decode_memory(params, raw.size());
         if (filter)
             r.decode_memory =
@@ -1540,6 +1556,8 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         Trial t;
         t.method = e;
         t.params = std::move(params);
+        t.asked = std::move(asked);
+        t.setting = setting;
         if (filter) {
             t.filter = filter->method;
             t.filter_params = filter->params;
@@ -1576,6 +1594,9 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                 (!fit_budget || m.encode_memory(q, raw.size()) + dict_bytes.size() <= fit_budget)) {
                 const std::uint64_t mem = m.decode_memory(q, raw.size());
                 if (!cfg.max_decode_memory || mem + dict_bytes.size() <= cfg.max_decode_memory) {
+                    for (std::size_t i = 0; i < q.size(); ++i)
+                        if (q[i] != t.params[i])
+                            t.asked[i] = q[i];
                     t.params = std::move(q);
                     t.r.decode_memory = mem;
                     t.r.method = describe_method(t.method->info, t.params);
@@ -1754,7 +1775,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
             if (teller) {
                 WorkTime now, then;
                 for (std::size_t k = i; k < todo.size(); ++k) {
-                    const double s = sample_time(trials[todo[k]]);
+                    const double s = sampling_time(trials[todo[k]]);
                     if (k < i + n)
                         now = {std::max(now.clock, s), now.threads + s};
                     else
@@ -1781,6 +1802,21 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         const double began = sysinfo::thread_cpu_seconds();
         auto enc = encode_block(sample, stage_specs(t), ctx_for(t));
         t.sample_took = sysinfo::thread_cpu_seconds() - began;
+        if (enc && check_settings && !t.setting.empty()) {
+            const ParamValues special = std::exchange(t.params, t.asked);
+            auto general = encode_block(sample, stage_specs(t), ctx_for(t));
+            if (general && general->payload.size() <= enc->payload.size()) {
+                t.r.note += std::format("; its sample is {} bytes, {} without that setting",
+                                        enc->payload.size(), general->payload.size());
+                t.r.method = (t.filter ? describe_method(t.filter->info, t.filter_params) + " + " : "") +
+                             describe_method(t.method->info, t.params) +
+                             (t.dict ? delta ? " + delta base" : " + dictionary" : "");
+                t.setting.clear();
+                enc = std::move(general);
+            } else {
+                t.params = special;
+            }
+        }
         if (meter && enc)
             meter->measured(hint.task, "pack " + kind_of(t), t.r.encode_seconds * sample_share,
                             t.sample_took);
@@ -1915,7 +1951,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
     if (sampling && cfg.depth >= 2 && hint.force_codec.empty() && !deadline_passed()) {
         if (auto b = best_index([](const Trial& t) { return t.r.stage == "sampled"; })) {
             const MethodEntry* e = trials[*b].method;
-            const ParamValues base_params = trials[*b].params;
+            const ParamValues base_params = trials[*b].asked;
             const std::string base_desc = trials[*b].r.method;
             if (!e->info.params.empty() && is_level_key(e->info.params[0].key)) {
                 std::vector<std::size_t> added;
@@ -1963,7 +1999,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
     if (sampling && !filter_choices.empty() && !deadline_passed()) {
         if (auto b = best_index([](const Trial& t) { return t.r.stage == "sampled"; })) {
             const MethodEntry* e = trials[*b].method;
-            const ParamValues base_params = trials[*b].params;
+            const ParamValues base_params = trials[*b].asked;
             const std::string base_desc = trials[*b].r.method;
             const std::uint64_t base_out = trials[*b].r.sample_out;
             const std::string_view family = e->info.key;
@@ -2225,6 +2261,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         const std::uint64_t whole_cost = t.r.stored_cost;
         t.r.stage = "selected";
         d.chosen = describe_stages(t.full->stages);
+        d.setting = t.setting;
         if (t.dict) {
             d.chosen += std::format(" + {} (stream {})", delta ? "delta base" : "dictionary", dict_stream);
             out.dependencies = {dict_stream};

@@ -265,7 +265,7 @@ BuilderBudgets compute_builder_budgets(const config::Profile& profile, Optimizer
     return bb;
 }
 
-bool repeats_far(ByteSpan block) {
+bool repeats_far(ByteSpan block, unsigned threads) {
     constexpr std::size_t kWindow = 32;
     const auto load = [&](std::size_t i) {
         std::uint64_t v = 0;
@@ -292,8 +292,15 @@ bool repeats_far(ByteSpan block) {
         return out;
     };
     const std::size_t half = block.size() / 2;
-    const auto first = windows(0, half);
-    auto second = windows(half, block.size());
+    std::vector<std::uint64_t> first, second;
+    if (threads > 1) {
+        auto other = spawn_task([&] { return windows(0, half); });
+        second = windows(half, block.size());
+        first = other.get();
+    } else {
+        first = windows(0, half);
+        second = windows(half, block.size());
+    }
     const std::size_t all = second.size();
     // What comes again within the second half needs no larger block.
     second.erase(std::ranges::unique(second).begin(), second.end());
@@ -456,6 +463,7 @@ Result<std::optional<std::vector<ChunkRange>>> Builder::try_delta(const std::sha
     hint.lane = "delta (" + route.lane + ")";
     hint.formats.clear();
     hint.filters.clear();
+    hint.contents.clear();
     hint.add(c, data->size());
     hint.dictionary = BlockHint::Dictionary{base_stream, std::move(base), true};
     ++delta_blocks;
@@ -932,7 +940,7 @@ bool Builder::may_grow(const Lane& L) const {
         (cfg_.max_decode_memory && size * 2 > cfg_.max_decode_memory) ||
         (cfg_.codec_memory_budget && block_need(L.hint, size) > cfg_.codec_memory_budget))
         return false;
-    return repeats_far(L.buf);
+    return repeats_far(L.buf, threads_);
 }
 
 Status Builder::seal(Lane& L) {
@@ -956,6 +964,7 @@ Status Builder::seal(Lane& L) {
     hint.allow_split = (cfg_.slow_decode_block_cap != 0 && !hint.dictionary);
     L.hint.formats.clear();
     L.hint.filters.clear();
+    L.hint.contents.clear();
     L.hint.origins.clear();
     open_bytes_ -= raw->size();
     pr_.memory_in_use -= raw->size();

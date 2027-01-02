@@ -16,4 +16,4 @@ def show(tag, d, gen, named=()):
         print(tag, *k, g, "| best", " ".join(f"{s} {pc(s)}" for s in best), "| named", " ".join(f"{s} {pc(s)}" for s in named if s in v))
 show("L", L, "3/0/2", ("3/0/0", "4/0/0", "3/0/1", "3/1/1", "2/2/2", "0/4/2", "0/2/2", "1/2/2", "0/3/3", "1/3/3", "3/0/3"))
 show("B", B, "mode0", ("mode1", "mode2", "1/2", "1/24", "2/0", "2/4", "3/0"))
-show("K", K, "level")
+show("K", K, "level", ("TEXT+tail","EXE+tail","MM+tail","DNA+tail","PACK+tail","RLT+tail","none+tail"))

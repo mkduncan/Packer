@@ -2,6 +2,8 @@
 
 #include "core/serialize.hpp"
 
+#include <algorithm>
+
 namespace packer {
 
 std::string_view method_kind_name(MethodKind k) noexcept {
@@ -36,35 +38,50 @@ ParamValues default_params(const MethodInfo& info) {
     return v;
 }
 
+std::int64_t settled(const ParamSpec& spec, std::int64_t v) noexcept {
+    return spec.general && v == spec.def ? *spec.general : v;
+}
+
+std::uint16_t version_for(const MethodInfo& info, const ParamValues& values) noexcept {
+    // A method with such a parameter has its later versions from nothing else.
+    if (std::ranges::none_of(info.params, [](const ParamSpec& s) { return s.since > 1; }))
+        return info.version;
+    std::uint16_t v = 1;
+    for (std::size_t i = 0; i < info.params.size() && i < values.size(); ++i)
+        if (const ParamSpec& s = info.params[i]; s.since > v && settled(s, values[i]) != s.general)
+            v = s.since;
+    return v;
+}
+
 Bytes serialize_params(const MethodInfo& info, const ParamValues& values) {
+    const std::uint16_t version = version_for(info, values);
+    auto written = [&](const ParamSpec& s) { return s.stored && s.since <= version; };
     Writer w;
-    std::uint64_t n = 0;
-    for (std::size_t i = 0; i < info.params.size(); ++i)
-        if (info.params[i].stored)
-            ++n;
-    w.varint(n);
+    w.varint(static_cast<std::uint64_t>(std::ranges::count_if(info.params, written)));
     for (std::size_t i = 0; i < info.params.size(); ++i) {
-        if (!info.params[i].stored)
+        const ParamSpec& spec = info.params[i];
+        if (!written(spec))
             continue;
         w.varint(i);
-        w.svarint(i < values.size() ? values[i] : info.params[i].def);
+        w.svarint(settled(spec, i < values.size() ? values[i] : spec.def));
     }
     return w.take();
 }
 
-Result<ParamValues> parse_params(const MethodInfo& info, ByteSpan stored) {
+Result<ParamValues> parse_params(const MethodInfo& info, ByteSpan stored, std::uint16_t version) {
     ParamValues v = default_params(info);
     Reader r(stored, "method parameters");
     PACKER_TRY_ASSIGN(const std::uint64_t n, r.varint_max(info.params.size(), "parameter count"));
     std::uint64_t last = 0;
     for (std::uint64_t k = 0; k < n; ++k) {
         PACKER_TRY_ASSIGN(const std::uint64_t idx, r.varint());
-        if (idx >= info.params.size() || !info.params[idx].stored || (k > 0 && idx <= last))
+        if (idx >= info.params.size() || !info.params[idx].stored || info.params[idx].since > version ||
+            (k > 0 && idx <= last))
             return r.fail("invalid parameter index for " + std::string(info.key));
         last = idx;
         PACKER_TRY_ASSIGN(const std::int64_t val, r.svarint());
         const auto& spec = info.params[idx];
-        if (val < spec.min || val > spec.max)
+        if (val < spec.min || val > spec.max || (spec.general && val == spec.def))
             return r.fail("parameter '" + std::string(spec.key) + "' out of range for " +
                           std::string(info.key));
         v[idx] = val;

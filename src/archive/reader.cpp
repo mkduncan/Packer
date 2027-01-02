@@ -1261,6 +1261,15 @@ Result<Bytes> ArchiveReader::read_block_payload(std::uint64_t id) const {
     return payload;
 }
 
+Result<Bytes> ArchiveReader::peek_block_payload(std::uint64_t id, std::uint64_t bytes) const {
+    if (id >= index_->blocks.size())
+        return make_error(ErrorCode::invalid_argument, "block id out of range");
+    if (keys_)
+        return Bytes{};
+    const BlockDesc& d = index_->blocks[static_cast<std::size_t>(id)];
+    return read_range(file_, d.offset + kBlockHeaderSize, std::min(bytes, d.stored_size));
+}
+
 Status ArchiveReader::check_block(std::uint64_t id) {
     if (id >= index_->blocks.size())
         return make_error(ErrorCode::invalid_argument, "block id out of range");

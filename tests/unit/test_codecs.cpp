@@ -7,6 +7,7 @@
 #include "registry/registry.hpp"
 
 #include <algorithm>
+#include <array>
 #include <brotli/decode.h>
 #include <brotli/encode.h>
 #include <chrono>
@@ -730,7 +731,98 @@ TEST(Lzma, LiblzmaAndSdkEncodersAndWordAlignedContextRoundTrip) {
     invalid[lc] = 3;
     invalid[lp] = 2; // lc + lp == 5 > 4
     EXPECT_FALSE(e->block->check_params(invalid));
+    invalid[lc] = -1; // 3, where the content says nothing
+    EXPECT_FALSE(e->block->check_params(invalid));
     EXPECT_EQ(e->block->alternatives(default_params(e->info)).size(), 2u);
+}
+
+// D-0117: lc, lp, and pb are in the stream alone, so an archive is read by the versions that did not know
+// them.
+TEST(Lzma2, LiteralAndPositionBitsAreSettingsOfTheEncoderAlone) {
+    const MethodEntry* e = Registry::instance().find("lzma2");
+    ASSERT_NE(e, nullptr);
+    const std::size_t lc = *param_index(e->info, "lc");
+    const std::size_t lp = *param_index(e->info, "lp");
+    const std::size_t pb = *param_index(e->info, "pb");
+    const Bytes in = text_bytes(200000, 32);
+    const ParamValues general = default_params(e->info);
+    const auto as_before = e->block->encode(in, general, {});
+    ASSERT_TRUE(as_before);
+    for (const std::int64_t encoder : {0, 1})
+        for (const auto& [c, l, b] :
+             {std::array<std::int64_t, 3>{4, 0, 0}, {0, 2, 2}, {1, 3, 3}, {3, 0, 2}}) {
+            ParamValues p = general;
+            p[*param_index(e->info, "encoder")] = encoder;
+            p[lc] = c;
+            p[lp] = l;
+            p[pb] = b;
+            const auto enc = e->block->encode(in, p, {});
+            ASSERT_TRUE(enc) << enc.error().message;
+            ParamValues seen = general;
+            e->block->read_from_data(ByteSpan(*enc).first(BlockMethod::kPeek), seen);
+            EXPECT_EQ((std::array{seen[lc], seen[lp], seen[pb]}), (std::array{c, l, b}));
+            p[*param_index(e->info, "encoder")] = 0;
+            EXPECT_EQ(serialize_params(e->info, p), serialize_params(e->info, general));
+            Bytes out(in.size());
+            ASSERT_TRUE(e->block->decode(*enc, out, general, {}));
+            EXPECT_EQ(out, in);
+            if (encoder == 0) {
+                EXPECT_EQ(*enc == *as_before, c == 3 && l == 0 && b == 2);
+            }
+        }
+    ParamValues seen = general;
+    e->block->read_from_data(ByteSpan(*as_before).first(3), seen);
+    EXPECT_EQ(seen, general);
+}
+
+// D-0117: what the help says of 'text'. A Brotli that makes something of the mode fails here, and then text
+// should get it.
+TEST(Brotli, TheTextModeChangesNothingAndTheFontModeDoesFromQualityFour) {
+    const auto& br = codecs::brotli();
+    const std::size_t mode = *param_index(br.info(), "mode");
+    for (const Bytes& in : {text_bytes(300000, 43), mixed_bytes(100000, 100000, 44)})
+        for (std::int64_t quality = 0; quality <= 11; ++quality) {
+            ParamValues p = default_params(br.info());
+            p[0] = quality;
+            const auto by_content = br.encode(in, p, {});
+            p[mode] = 0;
+            const auto generic = br.encode(in, p, {});
+            p[mode] = 1;
+            const auto text = br.encode(in, p, {});
+            p[mode] = 2;
+            const auto font = br.encode(in, p, {});
+            ASSERT_TRUE(by_content && generic && text && font);
+            EXPECT_EQ(*text, *generic) << "quality " << quality;
+            EXPECT_EQ(*by_content, *generic) << "quality " << quality;
+            if (quality >= 4 && quality <= 9) {
+                EXPECT_NE(*font, *generic) << "quality " << quality;
+            }
+            expect_round_trip(br, in, p);
+        }
+}
+
+TEST(Brotli, DistanceCodesAreSettingsOfTheEncoderAlone) {
+    const auto& br = codecs::brotli();
+    const std::size_t postfix = *param_index(br.info(), "npostfix");
+    const std::size_t direct = *param_index(br.info(), "ndirect");
+    const Bytes in = mixed_bytes(200000, 50000, 45);
+    ParamValues p = default_params(br.info());
+    p[0] = 9;
+    const auto as_before = br.encode(in, p, {});
+    const Bytes stored = serialize_params(br.info(), p);
+    p[postfix] = 2;
+    p[direct] = 12;
+    const auto special = br.encode(in, p, {});
+    ASSERT_TRUE(as_before && special);
+    EXPECT_NE(*special, *as_before);
+    EXPECT_EQ(serialize_params(br.info(), p), stored);
+    expect_round_trip(br, in, p);
+    for (const auto& [n, d] : {std::pair{2, 13}, {1, 32}, {0, 16}}) { // no multiple, or too many
+        p[postfix] = n;
+        p[direct] = d;
+        EXPECT_FALSE(br.check_params(p)) << n << " " << d;
+        EXPECT_FALSE(br.encode(in, p, {}));
+    }
 }
 
 TEST(Brotli, RawDictionaryAndLargeWindowRoundTrip) {
@@ -741,7 +833,13 @@ TEST(Brotli, RawDictionaryAndLargeWindowRoundTrip) {
     const ByteSpan deps[] = {ByteSpan(base)};
     BlockContext ctx;
     ctx.dependencies = deps;
-    ParamValues p = {9, 22, 0};
+    auto params = [&](std::int64_t quality, std::int64_t lgwin) {
+        ParamValues q = default_params(br.info());
+        q[0] = quality;
+        q[1] = lgwin;
+        return q;
+    };
+    const ParamValues p = params(9, 22);
     auto without = br.encode(in, p, {});
     auto enc = br.encode(in, p, ctx);
     ASSERT_TRUE(without && enc);
@@ -758,7 +856,7 @@ TEST(Brotli, RawDictionaryAndLargeWindowRoundTrip) {
 
     // Large Window Brotli (lgwin = 26 > 24).
     const Bytes large_in = text_bytes(120000, 42);
-    ParamValues lw = {4, 26, 0};
+    const ParamValues lw = params(4, 26);
     expect_round_trip(br, large_in, lw);
     // Decoding a large-window stream when parameters only allow lgwin=22 is rejected.
     auto lw_enc = br.encode(large_in, lw, {});

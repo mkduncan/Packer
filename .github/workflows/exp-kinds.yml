@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [lzma6, lzma9, rest]
+        part: [kanzi]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -36,7 +36,7 @@ jobs:
           (cd /tmp/s/brotli-1.2.1 && cmake -B b -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_C_COMPILER=gcc-14 >/dev/null && cmake --build b -j4 --target brotlienc >/dev/null)
           gcc-14 -O2 -o /tmp/grid exp/grid.c -I/tmp/s/xz-5.8.4/src/liblzma/api -I/tmp/s/brotli-1.2.1/c/include $(find /tmp/s/xz-5.8.4/b -name 'liblzma.a') $(find /tmp/s/brotli-1.2.1/b -name 'libbrotlienc*.a') $(find /tmp/s/brotli-1.2.1/b -name 'libbrotlicommon*.a') -lm -lpthread
           KZ=$(find /tmp/s -maxdepth 1 -name 'kanzi*'); (cd $KZ && cmake -B b -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14 >/tmp/kz.txt 2>&1 && cmake --build b -j4 >>/tmp/kz.txt 2>&1) || (cd $KZ/src && make -j4 kanzi CXX=g++-14 >>/tmp/kz.txt 2>&1) || tail -30 /tmp/kz.txt
-          find $KZ -type f -name 'kanzi*' -perm -u+x | head; cp "$(find $KZ -type f -name kanzi -perm -u+x | head -1)" /tmp/kanzi
+          find $KZ -type f -name 'kanzi*' -perm -u+x | head; cp "$(find $KZ -type f -name kanzi_static -perm -u+x | head -1)" /tmp/kanzi; /tmp/kanzi --version
       - name: Files
         run: |
           python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only silesia sources tables wav-cc0 game-data
@@ -48,8 +48,7 @@ jobs:
           case ${{ matrix.part }} in
             lzma6) lz 6 | xargs -P4 -L1 /tmp/grid >> /tmp/rows.txt;;
             lzma9) lz 9e | xargs -P4 -L1 /tmp/grid >> /tmp/rows.txt;;
-            rest) for f in $F; do for q in 4 5 6 9 11; do echo "brotli /tmp/k/$f $q"; done; done | xargs -P4 -L1 /tmp/grid >> /tmp/rows.txt
-              for f in $F; do echo "exp/kz.sh /tmp/kanzi /tmp/k/$f"; done | xargs -P4 -L1 bash >> /tmp/rows.txt;;
+            kanzi) for f in $F; do echo "exp/kz.sh /tmp/kanzi /tmp/k/$f"; done | xargs -P4 -L1 bash >> /tmp/rows.txt;;
           esac
           python3 exp/sum.py /tmp/rows.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -58,25 +57,3 @@ jobs:
           name: rows-${{ matrix.part }}
           path: /tmp/rows.txt
           retention-days: 10
-  decisions:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .bench-cache
-          key: exp-corpora-kinds-${{ github.run_id }}
-          restore-keys: |
-            exp-corpora-old-
-            exp-corpora-rest-
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p .bench-cache .deps/dl
-          gh run download 53254825828 -R "$GITHUB_REPOSITORY" -n stage -D stage && chmod +x stage/packer-*
-          python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only base64-text mail
-          python3 exp/dec.py base64-text; python3 exp/dec.py mail

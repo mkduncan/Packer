@@ -89,6 +89,9 @@ public:
     // Reads one block's payload, checks its header and payload checksum, and
     // opens it if the archive is encrypted, without decoding its stages.
     Result<Bytes> read_block_payload(std::uint64_t id) const;
+    // The first bytes of a block's payload as they are in the file, unchecked:
+    // for what the program shows, not for decoding. None when it is encrypted.
+    Result<Bytes> peek_block_payload(std::uint64_t id, std::uint64_t bytes) const;
     // Checks a block's header against the index.
     Status check_block(std::uint64_t id);
     // Checks the header and the payload checksum without decoding.

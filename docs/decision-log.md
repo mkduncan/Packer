@@ -5372,7 +5372,9 @@ decision gets a new entry that supersedes the old one.
   [`53242497096`](https://github.com/mkduncan/Packer/actions/runs/53242497096)).
 - **A flag of the SDK's threads** (`stopWriting`) is set by one thread while another reads
   it, and is a plain `int` there. `cmake/deps/lzfindmt_atomic.c` compiles the file with the
-  flag as an atomic one; ThreadSanitizer found it.
+  flag as an atomic one; ThreadSanitizer found it. `LzFindOpt.c` doubles a negative offset
+  with a shift, which C leaves undefined; `cmake/deps/lzmasdk.cmake` makes that a
+  multiplication, and UndefinedBehaviorSanitizer found it.
 - **Delta blocks** of similar files ([D-0036](#d-0036)) need a codec that reads a base.
   zstd still writes those, and nothing else, when similarity detection is on and no
   codec of the profile can do it. With a single codec chosen (`--codec`) it does not.
@@ -5421,9 +5423,14 @@ decision gets a new entry that supersedes the old one.
 
 - **Problem:** both profiles chose LZ4 for nearly every block. `zstd -3 --long` made
   smaller files than Quick in the same time, and `zstd -9 --long` than Fast Extraction.
-- **Decision:** Quick has zstd at level 3 with its long matcher, in blocks of 64 MiB
-  instead of 16. Fast Extraction has zstd at level 12 in blocks of 4 MiB as before. `--set
+- **Decision:** Quick has zstd at level 3 with its long matcher, in blocks of 16 MiB as
+  before. Fast Extraction has zstd at level 12 in blocks of 4 MiB as before. `--set
   codecs.lz4.enabled=true` brings LZ4 back in both, with the level it had.
+- **Larger blocks for Quick** were measured and left out (run
+  [`53254825828`](https://github.com/mkduncan/Packer/actions/runs/53254825828)): with 64 MiB
+  `binaries` is 23,926,280 bytes instead of 29,972,060, and the other corpora differ by
+  less than 0.5%; but fewer blocks are read at once, and `silesia` takes 0.32 seconds to
+  extract instead of 0.23, and 496 MiB to make instead of 265.
 - **Compatibility:** nothing changes in the format.
 
 <a id="d-0116"></a>
