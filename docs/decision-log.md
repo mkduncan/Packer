@@ -5372,7 +5372,9 @@ decision gets a new entry that supersedes the old one.
   [`53242497096`](https://github.com/mkduncan/Packer/actions/runs/53242497096)).
 - **A flag of the SDK's threads** (`stopWriting`) is set by one thread while another reads
   it, and is a plain `int` there. `cmake/deps/lzfindmt_atomic.c` compiles the file with the
-  flag as an atomic one; ThreadSanitizer found it.
+  flag as an atomic one; ThreadSanitizer found it. `LzFindOpt.c` doubles a negative offset
+  with a shift, which C leaves undefined; `cmake/deps/lzmasdk.cmake` makes that a
+  multiplication, and UndefinedBehaviorSanitizer found it.
 - **Delta blocks** of similar files ([D-0036](#d-0036)) need a codec that reads a base.
   zstd still writes those, and nothing else, when similarity detection is on and no
   codec of the profile can do it. With a single codec chosen (`--codec`) it does not.

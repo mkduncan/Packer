@@ -21,6 +21,21 @@ packer_third_party_target(packer_lzma_filters)
 # of its own (D-0113). Z7_ST leaves out the threads that Lzma2Enc.c would start
 # for blocks of its own, which change the stream. LzFindMt.c is compiled through
 # a wrapper that makes the flag that its threads share atomic.
+# LzFindOpt.c shifts a negative offset to the left, which C does not define. Twice
+# the offset is the same address.
+set(_lfo "${LS}/LzFindOpt.c")
+file(READ "${_lfo}" _lfo_old)
+string(REPLACE " ? cbs : 0)) << 1)" " ? cbs : 0)) * 2)" _lfo_src "${_lfo_old}")
+string(FIND "${_lfo_src}" " ? cbs : 0)) * 2)" _lfo_first)
+string(FIND "${_lfo_src}" " ? cbs : 0)) * 2)" _lfo_last REVERSE)
+if(_lfo_first EQUAL _lfo_last)
+  message(FATAL_ERROR "lzmasdk.cmake: the two shifts of a negative offset in LzFindOpt.c were not found")
+endif()
+if(NOT _lfo_src STREQUAL _lfo_old)
+  file(WRITE "${_lfo}" "${_lfo_src}")
+endif()
+set_property(GLOBAL APPEND PROPERTY PACKER_DEP_PATCHES_lzmasdk
+  "cmake/deps/lzmasdk.cmake: double a negative offset in LzFindOpt.c with * 2 instead of << 1, which C leaves undefined (the same machine code)")
 add_library(packer_lzma_enc STATIC "${LS}/LzmaEnc.c" "${LS}/Lzma2Enc.c" "${LS}/LzFind.c"
   "${CMAKE_CURRENT_LIST_DIR}/lzfindmt_atomic.c" "${LS}/LzFindOpt.c" "${LS}/Threads.c" "${LS}/CpuArch.c")
 set_source_files_properties("${LS}/Lzma2Enc.c" PROPERTIES COMPILE_DEFINITIONS Z7_ST)
