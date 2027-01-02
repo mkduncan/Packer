@@ -1,26 +1,35 @@
 {
- "refs": [
-  "pre=54df035187179a449d77cb50dc5451633623d70f"
+ "refs": [],
+ "san": [
+  {
+   "preset": "linux-tsan",
+   "test": "linux-tsan-full",
+   "filter": "SearchAhead|Decompos|Engine|Codec|Optimizer|Rebuild|Similar|Extract|Update|Memory|Grown|Png|Wav|Jxl|Old|Lzma|Archive|Kanzi|Content"
+  },
+  {
+   "preset": "linux-asan-ubsan",
+   "test": "linux-asan-ubsan-full",
+   "filter": "."
+  }
  ],
- "san": [],
  "jobs": [
   {
-   "name": "max",
-   "corpora": "mixed sources mail binaries silesia public-text logs wav-cc0 enwik8",
+   "name": "same",
+   "corpora": "enwik8 silesia public-text binaries logs mixed sources wav-cc0 tables gif-docs docs-office",
    "kinds": "",
-   "run": "python3 exp/duel.py 9 mixed,sources,mail,public-text 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'; python3 exp/duel.py 7 binaries 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'; python3 exp/duel.py 5 silesia,logs,wav-cc0,enwik8 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'"
+   "run": "python3 exp/duel.py 1 enwik8,silesia,public-text,binaries,logs,mixed,sources,wav-cc0,tables,gif-docs,docs-office 't1=packer-new|Balanced||t1' 't2=packer-new|Balanced||t2' 't8=packer-new|Balanced||t8'; python3 exp/duel.py 1 enwik8,silesia,public-text,binaries,logs,mixed,sources,wav-cc0,tables,gif-docs,docs-office 't1=packer-new|Maximum||t1' 't2=packer-new|Maximum||t2' 't8=packer-new|Maximum||t8'"
   },
   {
-   "name": "max2",
-   "corpora": "tables docs-office jar pdf sqlite tar-xz iso gif-docs office game-data base64-text",
+   "name": "same2",
+   "corpora": "jar pdf mail sqlite tar-xz iso game-data office base64-text",
    "kinds": "",
-   "run": "python3 exp/duel.py 5 tables,docs-office,jar,sqlite,tar-xz 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'; python3 exp/duel.py 3 pdf,iso,gif-docs,office,game-data 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'; python3 exp/duel.py 2 base64-text 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'"
+   "run": "python3 exp/duel.py 1 jar,pdf,mail,sqlite,tar-xz,iso,game-data,office,base64-text 't1=packer-new|Balanced||t1' 't2=packer-new|Balanced||t2' 't8=packer-new|Balanced||t8'; python3 exp/duel.py 1 jar,pdf,mail,sqlite,tar-xz,iso 't1=packer-new|Maximum||t1' 't2=packer-new|Maximum||t2' 't8=packer-new|Maximum||t8'; python3 exp/duel.py 1 office,game-data,base64-text 't2=packer-new|Maximum||t2' 't8=packer-new|Maximum||t8'"
   },
   {
-   "name": "extreme",
-   "corpora": "public-text mixed wav-cc0",
+   "name": "srczip",
+   "corpora": "",
    "kinds": "",
-   "run": "python3 exp/duel.py 1 public-text,mixed,wav-cc0 'pre=packer-pre|Extreme' 'new=packer-new|Extreme'"
+   "run": "bash exp/srczip.sh; python3 exp/duel.py 3 srczip 'base=packer-0.9.0|Balanced' 'new=packer-new|Balanced'; python3 exp/duel.py 3 srczip 'base=packer-0.9.0|Maximum' 'new=packer-new|Maximum'"
   }
  ]
 }

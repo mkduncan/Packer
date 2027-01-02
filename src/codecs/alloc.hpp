@@ -5,6 +5,8 @@
 // out_of_memory() tells an allocation the system refused from one over the cap.
 #pragma once
 
+#include "core/oom_inject.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -21,7 +23,9 @@ public:
             exceeded_ = true;
             return nullptr;
         }
-        auto* p = static_cast<unsigned char*>(std::malloc(n + kHeader));
+        auto* p = ::packer::testing::should_inject_oom(::packer::testing::OomPoint::library_allocation, {}, n)
+                      ? nullptr
+                      : static_cast<unsigned char*>(std::malloc(n + kHeader));
         if (!p) {
             out_of_memory_ = true;
             return nullptr;

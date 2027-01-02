@@ -318,8 +318,11 @@ public:
         const lzma_allocator alloc{&CappedAllocator::calloc_cb, &CappedAllocator::free_cb, &cap};
         lzma_options_lzma* opts = nullptr;
         lzma_filter filters[] = {{LZMA_FILTER_LZMA2, nullptr}, {LZMA_VLI_UNKNOWN, nullptr}};
-        if (lzma_properties_decode(&filters[0], &alloc, in.data(), 1) != LZMA_OK)
+        if (lzma_properties_decode(&filters[0], &alloc, in.data(), 1) != LZMA_OK) {
+            if (cap.out_of_memory())
+                return make_error(ErrorCode::out_of_memory, "lzma2: out of memory");
             return make_error(ErrorCode::corrupt, "lzma2: invalid property byte");
+        }
         opts = static_cast<lzma_options_lzma*>(filters[0].options);
         std::size_t in_pos = 1, out_pos = 0;
         std::uint8_t none = 0; // liblzma rejects a null output pointer even for zero bytes

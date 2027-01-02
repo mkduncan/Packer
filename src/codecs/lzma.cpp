@@ -290,8 +290,11 @@ public:
         CappedAllocator cap(decode_memory(p, out.size()) - out.size());
         const lzma_allocator alloc{&CappedAllocator::calloc_cb, &CappedAllocator::free_cb, &cap};
         lzma_filter filters[] = {{LZMA_FILTER_LZMA1, nullptr}, {LZMA_VLI_UNKNOWN, nullptr}};
-        if (lzma_properties_decode(&filters[0], &alloc, in.data(), 5) != LZMA_OK)
+        if (lzma_properties_decode(&filters[0], &alloc, in.data(), 5) != LZMA_OK) {
+            if (cap.out_of_memory())
+                return make_error(ErrorCode::out_of_memory, "lzma: out of memory");
             return make_error(ErrorCode::corrupt, "lzma: invalid property header");
+        }
         auto* opts = static_cast<lzma_options_lzma*>(filters[0].options);
         std::size_t in_pos = 5, out_pos = 0;
         std::uint8_t none = 0;
