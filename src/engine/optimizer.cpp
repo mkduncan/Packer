@@ -641,6 +641,11 @@ OptimizerConfig make_optimizer_config(const config::Profile& p, bool determinist
             const std::string key = r.action.substr(6);
             c.rule_codecs[key] = config::effective_params(p, key);
         }
+    // Maximum has no codec that reads a base, and zstd writes its delta blocks (D-0113).
+    if (p.deduplication.similarity_detection &&
+        std::ranges::none_of(c.candidates, [](const auto& k) { return k.method->info.raw_dictionary; }))
+        if (const MethodEntry* zstd = reg.find("zstd"); zstd && zstd->availability == Availability::available)
+            c.delta_readers.push_back({zstd, config::effective_params(p, "zstd")});
     const auto& o = p.optimization;
     c.objective = o.objective;
     c.weights = o.weights;
@@ -784,10 +789,12 @@ std::vector<std::int64_t> explored_levels(const OptimizerConfig& cfg, const Para
 // Blocks of pixels above this size get one LZMA2 encoder (D-0102).
 constexpr std::size_t kPixelsOneEncoder = std::size_t{16} << 20;
 
-// The profile's candidates for a lane. On the pixels of pictures Brotli takes
+// The profile's candidates for a block. On the pixels of pictures Brotli takes
 // ten times as long as the other codecs together, for less than 1% (D-0102).
 std::vector<OptimizerConfig::Candidate> lane_candidates(const OptimizerConfig& cfg, const BlockHint& hint) {
     auto out = cfg.candidates;
+    if (hint.dictionary && hint.dictionary->delta)
+        out.insert(out.end(), cfg.delta_readers.begin(), cfg.delta_readers.end());
     if (hint.lane == "pixels" && out.size() > 1)
         std::erase_if(out, [](const auto& c) { return c.method && c.method->info.key == "brotli"; });
     return out;
@@ -1171,6 +1178,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
     d.content = summarize_formats(hint.formats);
     BlockContext ctx;
     ctx.stop = stop;
+    ctx.second_thread = cfg.second_thread;
     // Trials that read the lane dictionary get it as the block's only
     // dependency; its stream id is part of the block descriptor.
     BlockContext dict_ctx = ctx;

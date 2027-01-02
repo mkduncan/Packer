@@ -1,7 +1,6 @@
 packer_fetch(lzmasdk)
-# Only the PPMd variant H, branch-converter (BCJ, BCJ2), delta, and
-# single-threaded LZMA2 encoder sources of the public-domain LZMA SDK are
-# compiled.
+# Only the PPMd variant H, branch-converter (BCJ, BCJ2), delta, and LZMA2
+# encoder sources of the public-domain LZMA SDK are compiled.
 set(LS "${lzmasdk_SOURCE_DIR}/C")
 # Ppmd7Enc.c is compiled through a wrapper that also exports the end-marker
 # encoder (static in the SDK); the SDK source itself is not modified.
@@ -18,10 +17,17 @@ packer_expose_headers(packer_lzma_filters "${LS}" "" Bra.h Bcj2.h Delta.h CpuArc
 packer_third_party_target(packer_lzma_filters)
 
 # 7-Zip's LZMA2 encoder, an alternative to liblzma's for the lzma2 codec
-# (D-0066); liblzma decodes its streams. Z7_ST leaves out the threaded parts.
-add_library(packer_lzma_enc STATIC "${LS}/LzmaEnc.c" "${LS}/Lzma2Enc.c" "${LS}/LzFind.c" "${LS}/LzFindOpt.c"
-  "${LS}/CpuArch.c")
+# (D-0066); liblzma decodes its streams. Its match finder can run on a thread
+# of its own (D-0113). Z7_ST leaves out the threads that Lzma2Enc.c would start
+# for blocks of its own, which change the stream.
+add_library(packer_lzma_enc STATIC "${LS}/LzmaEnc.c" "${LS}/Lzma2Enc.c" "${LS}/LzFind.c" "${LS}/LzFindMt.c"
+  "${LS}/LzFindOpt.c" "${LS}/Threads.c" "${LS}/CpuArch.c")
+set_source_files_properties("${LS}/Lzma2Enc.c" PROPERTIES COMPILE_DEFINITIONS Z7_ST)
 target_include_directories(packer_lzma_enc PRIVATE "${LS}")
-target_compile_definitions(packer_lzma_enc PRIVATE Z7_ST)
+if(NOT WIN32)
+  set(THREADS_PREFER_PTHREAD_FLAG ON)
+  find_package(Threads REQUIRED)
+  target_link_libraries(packer_lzma_enc PRIVATE Threads::Threads)
+endif()
 packer_expose_headers(packer_lzma_enc "${LS}" "" Lzma2Enc.h LzmaEnc.h 7zTypes.h Compiler.h)
 packer_third_party_target(packer_lzma_enc)

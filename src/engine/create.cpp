@@ -2342,6 +2342,7 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(o.output, wo));
 
     const unsigned threads = effective_threads(o.profile, o.threads);
+    cfg.second_thread = threads > 1;
     const detail::BuilderBudgets bb = detail::compute_builder_budgets(o.profile, cfg);
     const std::uint64_t capped_budget = bb.capped_budget;
     const std::size_t block_size = bb.block_size;

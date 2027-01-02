@@ -312,6 +312,8 @@ std::uint64_t dictionary_gain(ByteSpan block, ByteSpan dictionary, const Optimiz
 bool delta_lane(const OptimizerConfig& cfg, const BlockHint& hint) {
     if (cfg.depth < 1 || hint.force_store || hint.lane == "compressed")
         return false;
+    if (hint.force_codec.empty() && !cfg.delta_readers.empty())
+        return true;
     const auto codecs = dictionary_codecs(cfg, hint, 1u << 20);
     return std::any_of(codecs.begin(), codecs.end(), [](const auto& c) {
         return c.method->info.key == "zstd" || c.method->info.key == "brotli";
@@ -332,6 +334,10 @@ DeltaEstimate delta_estimate(ByteSpan target, ByteSpan fresh, ByteSpan base, con
             }
         if (e)
             break;
+    }
+    if (!e && !cfg.delta_readers.empty()) {
+        e = cfg.delta_readers.front().method;
+        p = cfg.delta_readers.front().params;
     }
     if (!e) {
         e = Registry::instance().find("zstd");

@@ -86,6 +86,8 @@ struct BlockContext {
     std::span<const ByteSpan> dependencies{};
     std::stop_token stop{};
     int threads = 1;
+    // The encoder may search for matches on a second thread, when its output stays the same.
+    bool second_thread = false;
 };
 
 class BlockMethod {
