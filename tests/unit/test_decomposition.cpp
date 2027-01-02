@@ -1996,11 +1996,16 @@ TEST(SearchAhead, EndsAtOnceWhenItIsNotNeeded) {
 TEST(Decomposition, FilesAreRebuiltAheadToTheEnd) {
     TempDir t;
     constexpr unsigned kFiles = 40;
-    for (unsigned i = 0; i < kFiles; ++i)
-        put(t.path() / std::format("in/{}.gz", i),
-            gzip_member(pattern(50000 + i, static_cast<std::uint8_t>(i)), 9));
+    for (unsigned i = 0; i < kFiles; ++i) {
+        Bytes b = pattern(100000 + i, static_cast<std::uint8_t>(i));
+        for (auto& c : b)
+            c &= 15; // packs to half of it
+        put(t.path() / std::format("in/{}.gz", i), gzip_member(b, 9));
+    }
     config::Profile p = builtin("Balanced");
     p.optimization.transform_guard = false;
+    p.dictionaries.enabled = false; // a stream whose block needs one is left to the reader
+    p.solid.block_mib = 1;
     const auto c = create(p, t / "in", t / "x.pkra");
     ASSERT_TRUE(c) << c.error().message;
     ASSERT_EQ(applied(*c).size(), kFiles) << notes(*c);
@@ -2018,7 +2023,7 @@ TEST(Decomposition, FilesAreRebuiltAheadToTheEnd) {
             streams.push_back(streams[streams.size() - 3]);
             r->plan_streams(streams);
             r->decode_ahead(r->read_order(streams), threads, 64u << 20);
-            r->prefetch_derived(streams, threads, 256u << 10); // five files
+            r->prefetch_derived(streams, threads, 768u << 10); // a third of the files
             std::size_t reads = 0;
             for (std::size_t step = 0; step < streams.size(); ++step) {
                 r->set_stream_step(step);

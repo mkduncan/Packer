@@ -361,7 +361,7 @@ Deflate reconstruction (`deflate-rebuild`): 0 / 0 bytes (n/a), 0 / 0 streams.
   - `deflate-rebuild` v2 (zlib 1.3.1, libdeflate 1.24, Zopfli 1.0.3): ZIP, PNG, zlib, and standalone or arbitrary-offset embedded gzip streams
   - `zstd-rebuild` v3 (zstd 1.6.0): standalone and embedded Zstandard frames, including custom `windowLog` and `LDM`
   - `lz4-rebuild` (lz4 1.10.0): standalone and embedded LZ4 frames
-  - `xz-rebuild` v2 (liblzma 5.8.4): standalone and embedded XZ streams, including BCJ/Delta filters and custom dictionary sizes
+  - `xz-rebuild` v2 (liblzma 5.8.4): standalone and embedded XZ streams, including BCJ/Delta filters and custom dictionary sizes; on in Extreme, elsewhere with `--set transforms.xz-rebuild=true`, because it takes long
   - `bzip2-rebuild` (libbzip2 1.0.8): bzip2 streams
   - `brotli-rebuild` (brotli 1.2.1): standard RFC 7932 and Large Window `.br` streams
   - `snappy-rebuild` (snappy 1.3.1): standalone and embedded Snappy framed streams (`sNaPpY`)
@@ -580,17 +580,17 @@ packer-gui ./my-project --software-renderer
 
 ## Built-in Profiles
 
-| Profile | Objective | Solid Block | Typical Use Case |
+| Profile | Objective | Solid Block* | Typical Use Case |
 |---|---|---:|---|
 | **`Quick`** | `maximize_speed` | 64 MiB | Fast staging backups and scratch archives (zstd 3 with long matches) |
-| **`Balanced`** *(default)* | `balanced` | 32 MiB* | General-purpose archival balancing ratio and throughput |
-| **`Maximum`** | `minimize_archive_size` | 64 MiB* | High-density distribution and repacking |
+| **`Balanced`** *(default)* | `balanced` | 32 MiB | General-purpose archival balancing ratio and throughput |
+| **`Maximum`** | `minimize_archive_size` | 64 MiB | High-density distribution and repacking |
 | **`Extreme`** | `minimize_archive_size` | 256 MiB | Maximum density with 256 MiB LZMA2/LZMA/Zstd/Brotli windows and ZPAQ |
 | **`Archive Preservation`** | `balanced` | 16 MiB | Long-term archival using only stable public formats (ISO/IEC 18181 `jpeg-jxl` allowed; no pinned rebuilders) |
 | **`Fast Extraction`** | `fast_extraction` | 4 MiB | Write-once, extract-many distributions prioritizing decode speed (zstd 12) |
-| **`Custom`** | `balanced` | 32 MiB* | Starting template (configurable to `custom_weighted` or any objective and policy) |
+| **`Custom`** | `balanced` | 32 MiB | Starting template (configurable to `custom_weighted` or any objective and policy) |
 
-\* A block grows to at most 128 MiB while its content repeats, as in several versions of one program ([D-0116](docs/decision-log.md#d-0116)).
+\* In Balanced, Maximum, and Custom a block grows to at most 128 MiB while its content repeats, as in several versions of one program ([D-0116](docs/decision-log.md#d-0116)).
 
 All 7 built-in profiles enforce bit-exact restoration (`optimization.fidelity = "bytes"`). See [docs/profiles.md](docs/profiles.md) for the complete schema and `--set` override reference.
 
