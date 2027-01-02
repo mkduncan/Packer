@@ -173,9 +173,9 @@ run).
 |---|---|---|---|---|
 | 0 | `quality` | 0..11 | 9 | yes |
 | 1 | `lgwin` | 10..30 | 22 | yes |
-| 2 | `mode` | 0..2 (0 = generic, 1 = text, 2 = font) | 3 = by content, never stored | yes |
-| 3 | `npostfix` | 0..3 (RFC 7932's NPOSTFIX) | -1 = by content | no |
-| 4 | `ndirect` | 0..120, a multiple of `2^npostfix`, at most `15 x 2^npostfix` (NDIRECT) | -1 = by content | no |
+| 2 | `mode` | 0..3 (0 = generic, 1 = text, 2 = font, 3 = by content) | 3 | yes, never 3 |
+| 3 | `npostfix` | -1..3 (RFC 7932's NPOSTFIX; -1 = by content) | -1 | no |
+| 4 | `ndirect` | -1..120 (NDIRECT, a multiple of `2^npostfix`, at most `15 x 2^npostfix`; -1 = by content) | -1 | no |
 
 `quality` is diagnostic apart from its effect on `w`, and `mode` is
 diagnostic: a decoder reads NPOSTFIX and NDIRECT from the stream. An encoder may
@@ -203,9 +203,9 @@ decoder rejects a property outside `[d, 1.5 d + 1]`.
 | 4 | `depth` | 0..1000 (0 = automatic) | 0 | no |
 | 5 | `nice_len` | 0..273 (0 = from the preset; otherwise at least the match finder's minimum: 2 for bt2, 3 for hc3/bt3, 4 for hc4/bt4; at least 5 with `encoder` 1) | 0 | no |
 | 6 | `encoder` | 0..1 (0 = liblzma, 1 = 7-Zip's encoder from the LZMA SDK) | 0 | yes (format 1.1) |
-| 7 | `lc` | 0..4 (`lc + lp <= 4`) | -1 = by content | no |
-| 8 | `lp` | 0..4 (`lc + lp <= 4`) | -1 = by content | no |
-| 9 | `pb` | 0..4 | -1 = by content | no |
+| 7 | `lc` | -1..4 (`lc + lp <= 4`; -1 = by content) | -1 | no |
+| 8 | `lp` | -1..4 (`lc + lp <= 4`; -1 = by content) | -1 | no |
+| 9 | `pb` | -1..4 (-1 = by content) | -1 | no |
 
 An LZMA2 stream says its own `lc`, `lp`, and `pb` in the property byte
 `(pb * 5 + lp) * 9 + lc` of a chunk; a decoder accepts every value in these ranges,
@@ -380,7 +380,7 @@ The entropy coder is that of Kanzi's compression level. So are the transforms wi
 |---|---|---|---|---|
 | 0 | `level` | 0..9 | 3 | yes |
 | 1 | `block_mib` | 0..256 (0 = the level's default) | 0 | yes |
-| 2 | `content` | 1 general, 2 text, 3 programs, 4 samples, 5 DNA, 6 binary | 1 | version 2 |
+| 2 | `content` | 0..6 (0 = by content, 1 = general, 2 = text, 3 = programs, 4 = samples, 5 = DNA, 6 = binary) | 0 | yes, in version 2, never 0 |
 
 Version 2 (0.10.0, D-0117) has the parameter `content`, which names the transforms.
 A block with `content` 1 is written as version 1, without the parameter, and is
@@ -436,9 +436,9 @@ is outside `[max(d, 4096), floor(1.5 * d) + 1]`.
 | 0 | `preset` | 0..9 | 6 | yes |
 | 1 | `extreme` | 0..1 | 0 | yes |
 | 2 | `dict_log` | 0..30 (0 = from preset; otherwise 12..30) | 0 | yes |
-| 3 | `lc` | 0..4 (`lc + lp <= 4`) | -1 = by content, never stored | yes |
-| 4 | `lp` | 0..4 (`lc + lp <= 4`) | -1 = by content, never stored | yes |
-| 5 | `pb` | 0..4 | -1 = by content, never stored | yes |
+| 3 | `lc` | -1..4 (`lc + lp <= 4`; -1 = by content) | -1 | yes, never -1 |
+| 4 | `lp` | -1..4 (`lc + lp <= 4`; -1 = by content) | -1 | yes, never -1 |
+| 5 | `pb` | -1..4 (-1 = by content) | -1 | yes, never -1 |
 | 6 | `match_finder` | 0..5 | 0 | no |
 | 7 | `depth` | 0..1000 | 0 | no |
 | 8 | `nice_len` | 0..273 | 0 | no |

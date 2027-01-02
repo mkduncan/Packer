@@ -105,8 +105,9 @@ every application version from the one that wrote it on;
 | `format-1.1b` | all 49 methods of 0.2.2 (16 codecs incl. `lzma`, 16 block filters incl. `xor-delta`/`int-delta`/`bcj-ppc`/`bcj-sparc`/`bcj-ia64`/`endian-swap`, 17 stream transforms incl. `jpeg-jxl`/`brotli-rebuild`/`snappy-rebuild`/`lzma-rebuild`/`image-filter` v2/`webp-rebuild`/`jxl-rebuild` plus `deflate-rebuild` v2, `png-unfilter` v2, `wav-flac` v2, `xz-rebuild` v2, and `zstd-rebuild` v3), `dictionary-brotli`/`lz4`/`zstd`, `delta`, `content-origin`, `encrypted-multisegment.pkra` (2 XChaCha20-Poly1305 AEAD segments), structure variants, and all 7 built-in profiles | refuses cleanly (`min_reader` 1.1) | refuses `zstd-rebuild` v3 (`derived-zstd-rebuild.pkra`) | restores 69 of 69 archives, 251 files and links bit-exactly |
 | `format-1.2` | archives with a recovery record of 1, 10, and 50 percent, and one of 10 percent in an encrypted archive (D-0096). The test also damages and repairs them | refuses cleanly (`min_reader` 1.1) | not tried | 0.2.5 (and 0.4.0) verifies the three that are not encrypted and ignores their records (CI job `linux-recovery`) |
 | `format-1.1c` | `gif-rebuild` on a GIF file with two images (D-0100), `base64-split` on a text with two runs (D-0101), `column-split` on JSON lines of two kinds (D-0103), `wav-takx` on an AIFF file (D-0110) | refuses cleanly (`min_reader` 1.1) | not tried | not tried |
+| `format-1.1d` | `kanzi` version 2: every chain of transforms that differs from its level's, at each level that has one (D-0117) | refuses cleanly (`min_reader` 1.1) | not tried | not tried; 0.9.0 says that it cannot decode `kanzi` |
 
-All six sets together: 174 archives, 755 files and links.
+All seven sets together: 201 archives, 836 files and links.
 
 Every compiled method in Packer (all 16 codecs, 16 block filters, and 21 stream transforms = 53 methods) is covered by committed reference archives under `tests/reference-archives/`.
 

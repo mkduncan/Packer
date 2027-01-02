@@ -51,69 +51,18 @@ jobs:
       - name: Tests
         run: |
           B=build/linux-static-core; T=$(find $B -name packer_unit_tests -type f | head -1)
-          $T --gtest_filter='GrownBlocks*:Archive*:Compat*:Kanzi*:ContentSettings*:SelfTest*:Selftest*:Method*:Params*:SearchAhead*:Brotli*:Lzma*:Registry*:Inspect*' > /tmp/t.txt 2>&1 || true
+          $T --gtest_filter='GrownBlocks*:Archive*:Compat*:Kanzi*:ContentSettings*:SelfTest*:Selftest*:Method*:Params*:SearchAhead*:Brotli*:Lzma*:Registry*:Inspect*:Conformance*:Optimizer*:Analysis*:Identif*:Classif*:Format*' > /tmp/t.txt 2>&1 || true
           grep -E '^\[  (FAILED|PASSED)|Failure|^  |Which|Expected' /tmp/t.txt | head -120; tail -5 /tmp/t.txt
-      - name: Reference set, and what 0.9.0 says to it
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ./scripts/make-reference-archives.ps1 -BuildDir build/linux-static-core -Name format-1.1d -Seeds "codec-kanzi-content-*.pkra"
-          Get-ChildItem tests/reference-archives/format-1.1d | Format-Table Name, Length | Out-String -Width 200
-          gh release download v0.9.0 -R mkduncan/Packer -p packer-0.9.0-linux-x64.tar.gz -D /tmp/old
-          tar -xzf /tmp/old/packer-0.9.0-linux-x64.tar.gz -C /tmp/old
-          $old = (Get-ChildItem /tmp/old -Recurse -File -Filter packer | Select-Object -First 1).FullName
-          foreach ($f in Get-ChildItem tests/reference-archives/format-1.1d -Filter *.pkra) {
-            $said = & $old verify $f.FullName 2>&1 | Out-String
-            "{0} exit {1}: {2}" -f $f.Name, $LASTEXITCODE, ($said.Trim() -replace "\s+", " ")
-          }
-          exit 0
       - name: Kinds
         run: |
           python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only silesia sources tables wav-cc0 game-data
-          python3 scripts/bench-kinds.py --packer build/linux-static-core/src/packer --corpora /tmp/corpora --cache .bench-cache --markdown /tmp/kinds.md || true
-          echo ==TABLE; cat /tmp/kinds.md
+          python3 exp/kgrid.py build/linux-static-core/src/packer /tmp/corpora .bench-cache > /tmp/grid.txt; grep '^F' /tmp/grid.txt
+          wc -l /tmp/grid.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kinds
           path: |
-            /tmp/kinds.md
+            /tmp/grid.txt
             /tmp/t.txt
             /tmp/kat.inc
-            tests/reference-archives/format-1.1d
           retention-days: 10
-  san:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        san: [{preset: linux-tsan, test: linux-tsan-full, filter: 'SearchAhead|Decompos|Engine|Codec|Optimizer|Rebuild|Similar|Extract|Update|Memory|Grown|Png|Wav|Jxl|Old|Lzma|Archive|Kanzi|Content'}, {preset: linux-asan-ubsan, test: linux-asan-ubsan-full, filter: '.'}]
-    name: san ${{ matrix.san.preset }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .deps/dl
-          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .deps/ccache/${{ matrix.san.preset }}
-          key: ccache-${{ matrix.san.preset }}-${{ github.run_id }}
-          restore-keys: |
-            ccache-${{ matrix.san.preset }}-
-      - run: bash scripts/apt-install.sh ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev ccache pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
-      - name: Build and test
-        env:
-          TSAN_OPTIONS: halt_on_error=1
-          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
-          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/${{ matrix.san.preset }}
-          CCACHE_MAXSIZE: 300M
-          CCACHE_COMPILERCHECK: content
-        run: |
-          set -euo pipefail
-          cmake --preset ${{ matrix.san.preset }} -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > cfg.txt 2>&1 || { tail -40 cfg.txt; exit 1; }
-          cmake --build --preset ${{ matrix.san.preset }} -- -k 0 > build.txt 2>&1 || { grep -E 'error:|undefined' build.txt | head -40; exit 1; }
-          ctest --preset ${{ matrix.san.test }} --output-on-failure -R '${{ matrix.san.filter }}'

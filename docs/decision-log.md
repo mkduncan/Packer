@@ -500,7 +500,8 @@ decision gets a new entry that supersedes the old one.
   three per block) so that blocks without structure pay no sampling cost.
 - **Identification:** 32-bit ARM now recommends `bcj-armthumb` before
   `bcj-arm` (PE `0x01c4` is Thumb-2, and most ELF ARM code is Thumb-2), and
-  RISC-V ELF recommends `bcj-riscv`.
+  RISC-V ELF recommends `bcj-riscv`. Since 0.10.0 `bcj-arm` comes first for an ELF
+  executable whose entry point is even, which is in ARM code ([D-0117](#d-0117)).
 - **Known answers:** self-test vectors for the filters are appended to
   `selftest_vectors.inc` (filter output stored behind `store`).
   Regenerating the table reproduced every existing codec entry byte for byte
@@ -5418,6 +5419,14 @@ decision gets a new entry that supersedes the old one.
   APK files had taken 1.45 times as long when each had one thread.
 - **With a memory limit** files are searched one after another as before, because a
   transform that finds no memory would otherwise depend on the file beside it.
+- **Measured** at Balanced with four threads (runs [`53254825828`](https://github.com/mkduncan/Packer/actions/runs/53254825828),
+  [`53274766156`](https://github.com/mkduncan/Packer/actions/runs/53274766156)): game data is made in 31 seconds instead of 81 and read in 5.7
+  instead of 17.9, the Office files are made in 7.8 seconds and read in 1.2 instead of 1.7, and
+  `docs-office` is made in 1.35 instead of 2.45. Reading takes 17 to 19 MiB more.
+- **The price is memory in making:** blocks now arrive fast enough to be packed four at a
+  time where the search used to hold them up. Against 0.9.0 the peak of `gif-docs` rises from
+  318 to 590 MiB and that of `base64-text` from 449 to 797; game data takes 88 MiB more and the
+  Office files 135.
 - **Compatibility:** nothing changes in the format, and archives are the same bytes as
   before this change.
 
@@ -5438,6 +5447,12 @@ decision gets a new entry that supersedes the old one.
   that read one were decoded one after another by the thread that writes, which LZ4 was
   fast enough to hide. They are now decoded ahead like others when the dictionary has at
   most 1 MiB.
+- **Measured** against 0.9.0 with four threads, 15 rounds (run [`53274766156`](https://github.com/mkduncan/Packer/actions/runs/53274766156)): Quick makes
+  logs, sources, tables, `binaries`, `enwik8`, `silesia`, and `public-text` 32 to 41% smaller,
+  `mixed` 24%, and `docs-office`, which holds packed files, 7%. It takes 1.3 to 1.8 times as
+  long to create, and at most 0.02 seconds longer to extract. Fast Extraction makes the same
+  seven 20 to 32% smaller, `mixed` 16%, and `docs-office` 0.3%, in at most 1.03 times the
+  time, and takes at most 0.04 seconds longer to extract; `enwik8` takes 0.10 instead of 0.14.
 - **Compatibility:** nothing changes in the format.
 
 <a id="d-0116"></a>
@@ -5459,6 +5474,10 @@ decision gets a new entry that supersedes the old one.
   LZ4 won the sample of a block of 134 MB that held Office files and made them 11% larger.
   So a grown block is not offered to LZ4, and above 48 MiB zstd uses its long matcher.
   [D-0076](#d-0076) left that matcher out for blocks of 32 MiB, where it still is not used.
+- **Measured** against 0.9.0 (runs [`53274766156`](https://github.com/mkduncan/Packer/actions/runs/53274766156), [`53254825828`](https://github.com/mkduncan/Packer/actions/runs/53254825828)): `binaries` takes 18,497,625
+  instead of 26,617,371 bytes at Balanced and 13,433,750 instead of 14,801,259 at Maximum. At Balanced
+  it is made in 1.8 seconds instead of 1.1 and read in 0.18 instead of 0.14, because one thread
+  packs and reads the large block. No other corpus has a block that grows.
 - **Idea:** rzip (A. Tridgell, 1999) and the long mode of zstd (2017).
 - **Compatibility:** nothing changes in the format. A grown block is read back by one
   thread, and its memory is that of a block of Extreme at most.

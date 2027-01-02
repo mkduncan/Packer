@@ -226,7 +226,8 @@ struct OptimizerConfig {
     config::Profile::Optimization::Weights weights;
     std::uint32_t depth = 1;
     std::uint32_t max_candidates = 4;
-    std::uint32_t max_full = 1; // candidates compressed in full
+    std::uint32_t max_full = 1;  // candidates compressed in full
+    bool check_settings = false; // those with a setting for their content only when a sample confirms it
     std::uint32_t concurrency = 1;
     std::uint32_t min_savings_percent = 0;
     std::uint32_t candidate_deadline_ms = 0;

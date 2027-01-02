@@ -386,8 +386,9 @@ because it changes nothing in this version of the library.
 
 - At an analysis depth of 0 or 1 (Quick, Fast Extraction, Balanced, and Custom) one
   setting is tried for each block and method, which takes no time of its own.
-- From depth 2 on (Maximum, Extreme) the sample is packed with the general setting too,
-  and the smaller one is used. The note of the candidate has both sizes.
+- From depth 2 on (Maximum, Extreme) the candidates that stage 7 would pack completely
+  have their sample packed with the general setting too, and the smaller one is used. The
+  note of the candidate has both sizes. The transform guard's measurements leave this out.
 - A value that the profile gives (`--set codecs.lzma2.pb=0`) is used as it is. Values
   that the content decides and that do not go with it (`lc` + `lp` above 4) leave the
   general setting.
@@ -423,7 +424,7 @@ block sample before stage 4, at most three:
 1. **Branch converters** that identification recommends for machine code
    making up at least a quarter of the block (x86/x86-64 PE and ELF:
    `bcj-x86`; AArch64: `bcj-arm64`; 32-bit ARM: `bcj-armthumb` and
-   `bcj-arm`; RISC-V: `bcj-riscv`; PowerPC: `bcj-ppc`; SPARC: `bcj-sparc`;
+   `bcj-arm`, in the other order when the entry point is in ARM code; RISC-V: `bcj-riscv`; PowerPC: `bcj-ppc`; SPARC: `bcj-sparc`;
    IA-64: `bcj-ia64`). At most two.
 2. **Numeric filters** (skipped when `analysis_depth == 0` or the block sample
    is smaller than 4096 bytes) for lanes that are neither `text` nor
