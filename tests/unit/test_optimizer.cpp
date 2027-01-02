@@ -140,11 +140,16 @@ Result<CreateReport> create(const config::Profile& p, const std::vector<stdfs::p
 
 TEST(Optimizer, ObjectiveDrivesTheChoice) {
     const Bytes raw = text(512u << 10);
-    auto quick = optimize_block(raw, lane("text"), cfg_for(builtin("Quick")), {});
+    config::Profile p = builtin("Quick");
+    auto quick = optimize_block(raw, lane("text"), cfg_for(p), {});
+    ASSERT_TRUE(quick) << quick.error().message;
+    EXPECT_TRUE(quick->decision.chosen.starts_with("zstd")) << quick->decision.chosen;
+    p.codecs["lz4"].enabled = true;
+    quick = optimize_block(raw, lane("text"), cfg_for(p), {});
     ASSERT_TRUE(quick) << quick.error().message;
     EXPECT_TRUE(quick->decision.chosen.starts_with("lz4")) << quick->decision.chosen;
 
-    config::Profile p = builtin("Maximum");
+    p = builtin("Maximum");
     auto max = optimize_block(raw, lane("text"), cfg_for(p), {});
     ASSERT_TRUE(max) << max.error().message;
     const BlockDecision& d = max->decision;

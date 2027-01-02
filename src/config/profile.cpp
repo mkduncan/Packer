@@ -786,7 +786,11 @@ std::vector<Profile> builtin_profiles() {
     std::vector<Profile> v;
     v.push_back(materialize(
         "Quick", "Prioritizes speed: light analysis, fast codecs, no expensive transformations.",
-        Objective::maximize_speed, 0, {{"lz4", "level", 1}, {"zstd", "level", 3}}, false, false, 16, true));
+        Objective::maximize_speed, 0, {{"zstd", "level", 3}}, false, false, 64, true));
+    // A third smaller and more than with LZ4, which stays a setting here and in
+    // Fast Extraction (D-0115).
+    v.back().codecs["zstd"].params["long"] = 1;
+    v.back().codecs["lz4"] = {false, {{"level", 1}}};
     v.back().deduplication.chunking = "whole-file";
     v.push_back(materialize(
         "Balanced", "Moderate analysis, adaptive selection, deduplication, efficient general-purpose codecs.",
@@ -852,7 +856,8 @@ std::vector<Profile> builtin_profiles() {
         false, true, 16, true));
     v.push_back(materialize(
         "Fast Extraction", "Rapid decompression, short dependency chains, and efficient random access.",
-        Objective::fast_extraction, 1, {{"lz4", "level", 9}, {"zstd", "level", 12}}, false, false, 4, true));
+        Objective::fast_extraction, 1, {{"zstd", "level", 12}}, false, false, 4, true));
+    v.back().codecs["lz4"] = {false, {{"level", 9}}};
     v.back().deduplication.chunking = "whole-file";
     Profile custom = v[1];
     custom.name = "Custom";
