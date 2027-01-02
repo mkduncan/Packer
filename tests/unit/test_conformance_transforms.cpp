@@ -583,7 +583,8 @@ TEST(ConformanceTransforms, VerifyBeforeCommitCatchesCorruptedTransformInverse) 
     Decomposer dec(sink, records, prof, "sample.gz", std::nullopt, {}, gz.size(), 1);
     Decomposer::Hint hint;
     hint.transform = "deflate-rebuild";
-    hint.ready = &tampered;
+    Findings::Made ready{std::move(tampered)};
+    hint.ready = &ready;
 
     const auto cls = analysis::classify(gz, gz.size(), "sample.gz");
     auto id = dec.put(gz, cls, nullptr, 0, "", hint);
