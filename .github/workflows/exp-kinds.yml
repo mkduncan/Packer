@@ -36,7 +36,7 @@ jobs:
           (cd /tmp/s/brotli-1.2.1 && cmake -B b -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_C_COMPILER=gcc-14 >/dev/null && cmake --build b -j4 --target brotlienc >/dev/null)
           gcc-14 -O2 -o /tmp/grid exp/grid.c -I/tmp/s/xz-5.8.4/src/liblzma/api -I/tmp/s/brotli-1.2.1/c/include $(find /tmp/s/xz-5.8.4/b -name 'liblzma.a') $(find /tmp/s/brotli-1.2.1/b -name 'libbrotlienc*.a') $(find /tmp/s/brotli-1.2.1/b -name 'libbrotlicommon*.a') -lm -lpthread
           KZ=$(find /tmp/s -maxdepth 1 -name 'kanzi*'); (cd $KZ && cmake -B b -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14 >/tmp/kz.txt 2>&1 && cmake --build b -j4 >>/tmp/kz.txt 2>&1) || (cd $KZ/src && make -j4 kanzi CXX=g++-14 >>/tmp/kz.txt 2>&1) || tail -30 /tmp/kz.txt
-          find $KZ -type f -name 'kanzi*' -perm -u+x | head; cp "$(find $KZ -type f -name kanzi_static -perm -u+x | head -1)" /tmp/kanzi; /tmp/kanzi --version
+          find $KZ -type f -name 'kanzi*' -perm -u+x | head; cp "$(find $KZ -type f -name kanzi_static -perm -u+x | head -1)" /tmp/kanzi
       - name: Files
         run: |
           python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only silesia sources tables wav-cc0 game-data
