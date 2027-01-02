@@ -202,7 +202,7 @@ KINDS = {
     "ARM Thumb code": (one("a", lambda s: s.largest("thumb")), "lc=3,lp=1,pb=1", "npostfix=2", "mode=2", "3"),
     "PowerPC code": (one("a", lambda s: s.largest("powerpc")), WORDS, "npostfix=2", "mode=2", "3"),
     "SPARC code": (one("a", lambda s: s.largest("sparc")), WORDS, "npostfix=2", "mode=2", "3"),
-    "IA-64 code": (one("a", lambda s: s.largest("ia64")), "lc=0,lp=4,pb=3", "npostfix=3", "mode=2", "3"),
+    "IA-64 code": (one("a", lambda s: s.largest("ia64")), "lc=0,lp=4,pb=4", "npostfix=3", "mode=2", "3"),
     "RISC-V code": (one("a", lambda s: s.largest("riscv")), "lc=3,lp=1,pb=1", "npostfix=3", "mode=2", "3"),
     "32-bit integers": (numbers("i"), WORDS, "npostfix=2", "mode=2", "4"),
     "64-bit integers": (numbers("q"), REALS, "npostfix=3", "mode=2", "4"),
@@ -213,7 +213,7 @@ KINDS = {
     "Sound, 24 bits": (one("a.wav", lambda s: s.read("wav-cc0", "*24b*.wav")), TEXT, "npostfix=1", "mode=2", "4"),
     "Bitmaps, 24 bits": (lambda s: [(f"{i}.bmp", s.bitmap(n, 24)) for i, n in enumerate(PICTURES)], TEXT, "npostfix=1",
                          "mode=2", "4"),
-    "Bitmaps, 32 bits": (lambda s: [(f"{i}.bmp", s.bitmap(n, 32)) for i, n in enumerate(PICTURES)], WORDS, "npostfix=2",
+    "Bitmaps, 32 bits": (lambda s: [(f"{i}.bmp", s.bitmap(n, 32)) for i, n in enumerate(PICTURES)], "lc=4,lp=0,pb=2", "npostfix=2",
                          "mode=2", "4"),
 }
 GENERAL = {"lzma2": "lc=3,lp=0,pb=2", "brotli": "mode=0,npostfix=0,ndirect=0", "kanzi": "content=1"}

@@ -1,7 +1,7 @@
 """kmat.py <chain,chain,..> <file prefix>...: change in % against the level for each level."""
 import sys, collections
 t=collections.defaultdict(dict)
-for l in open('kinds/rowsk/rows.txt'):
+for l in open(__import__('os').environ.get('ROWS','kinds/rowsk/rows.txt')):
     p=l.split()
     if p[0]=='K' and p[3]!='FAIL':
         lv,ch=p[2].split(':'); t[p[1]][(int(lv),ch)]=int(p[3])

@@ -77,10 +77,10 @@ struct Value {
 std::span<const Value> lzma_settings(const Content& c) {
     static constexpr Value text[] = {{"lc", 4}, {"lp", 0}, {"pb", 0}};
     static constexpr Value font[] = {{"lc", 3}, {"lp", 0}, {"pb", 1}};
-    static constexpr Value x86[] = {{"lc", 4}, {"lp", 0}, {"pb", 2}};
+    static constexpr Value wide[] = {{"lc", 4}, {"lp", 0}, {"pb", 2}};
     static constexpr Value words[] = {{"lc", 2}, {"lp", 2}, {"pb", 2}};
     static constexpr Value halves[] = {{"lc", 3}, {"lp", 1}, {"pb", 1}};
-    static constexpr Value bundles[] = {{"lc", 0}, {"lp", 4}, {"pb", 3}};
+    static constexpr Value bundles[] = {{"lc", 0}, {"lp", 4}, {"pb", 4}};
     static constexpr Value shorts[] = {{"lc", 1}, {"lp", 1}, {"pb", 1}};
     static constexpr Value sound[] = {{"lc", 0}, {"lp", 1}, {"pb", 1}};
     static constexpr Value reals[] = {{"lc", 1}, {"lp", 3}, {"pb", 3}};
@@ -90,7 +90,7 @@ std::span<const Value> lzma_settings(const Content& c) {
     case Kind::font:
         return font;
     case Kind::x86:
-        return x86;
+        return wide;
     case Kind::arm64:
     case Kind::arm:
     case Kind::powerpc:
@@ -102,17 +102,14 @@ std::span<const Value> lzma_settings(const Content& c) {
     case Kind::ia64:
         return bundles;
     case Kind::integers:
-        return c.unit == 2   ? shorts
-               : c.unit == 4 ? std::span<const Value>(words)
-               : c.unit == 8 ? std::span<const Value>(reals)
-                             : std::span<const Value>();
+        return c.unit == 2 ? shorts : c.unit == 4 ? words : std::span<const Value>();
     case Kind::reals:
         return c.unit == 4 || c.unit == 8 ? reals : std::span<const Value>();
     case Kind::samples:
         // Behind a filter 4 is the distance to the sample before of the same side.
         return c.unit == 2 || (c.filtered && c.unit == 4) ? sound : std::span<const Value>();
     case Kind::pixels:
-        return c.unit == 3 ? text : std::span<const Value>();
+        return c.unit == 3 ? text : c.unit == 4 ? wide : std::span<const Value>();
     case Kind::utf16:
     case Kind::dna:
     case Kind::general:
