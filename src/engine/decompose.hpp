@@ -67,8 +67,17 @@ public:
     void keep_size(const Digest256& key, std::uint64_t bytes);
     [[nodiscard]] std::optional<std::uint64_t> size(const Digest256& key) const;
     [[nodiscard]] std::uint64_t bytes() const; // that it holds
+    // `more` hears of the memory that filling it takes, before it is taken, and of what is given back: the
+    // outputs, their copies in a recording, and the encoders of a measurement. It may wait, and is called by
+    // several threads at once.
+    void watch(std::function<void(std::int64_t more)> more) { watch_ = std::move(more); }
+    void tell(std::int64_t more) const {
+        if (watch_)
+            watch_(more);
+    }
 
 private:
+    std::function<void(std::int64_t)> watch_;
     mutable std::mutex m_;
     std::map<Digest256, Outputs> outputs_;
     std::map<Digest256, std::uint64_t> sizes_;
@@ -172,6 +181,7 @@ private:
     Result<std::optional<Findings::Made>> run(const StreamTransform& tf, ByteSpan data, ByteSpan context,
                                               TransformRecord& rec,
                                               Findings::Outputs* sections = nullptr) const;
+    void keep(Findings::Made made); // for the one who decomposes the file again
     Result<std::optional<std::uint64_t>> apply_sections(const Bytes& data, Findings::Outputs& sections,
                                                         const Digest256* digest, std::uint32_t depth,
                                                         const std::string& part);

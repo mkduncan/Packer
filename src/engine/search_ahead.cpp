@@ -93,9 +93,22 @@ bool SearchAhead::worthwhile(const File& f) const {
     return f.size >= kMinFile && estimate(f.size) <= budget_;
 }
 
+// What the other files hold, without the first that is not done: the caller waits
+// for that one, and would need as much for it.
+std::uint64_t SearchAhead::beside(std::size_t i) const {
+    std::uint64_t n = 0;
+    bool first = true;
+    for (const auto& [at, w] : work_) {
+        if (at != i && (w.done || !first))
+            n += w.held;
+        first = first && w.done;
+    }
+    return n;
+}
+
 bool SearchAhead::room_for(const File& f) const {
     return running_ + work_.size() == 0 ||
-           (held_ + estimate(f.size) <= budget_ &&
+           (beside(next_) + estimate(f.size) <= budget_ &&
             (running_ == 0 || expansion_ + decomposition_budget(profile_, f.size) <=
                                   profile_.resources.max_expanded_mib << 20));
 }
@@ -107,7 +120,6 @@ std::shared_ptr<Findings> SearchAhead::take(std::size_t i) {
     bool freed = false;
     for (auto it = work_.begin(); it != work_.end() && it->first < i;) {
         cv_.wait(lock, [&] { return it->second.done; });
-        held_ -= it->second.held;
         it = work_.erase(it);
         freed = true;
     }
@@ -124,20 +136,25 @@ std::shared_ptr<Findings> SearchAhead::take(std::size_t i) {
     return found;
 }
 
-// Counts `bytes` for file `i`, which a thread is at work on, as soon as there is
-// room. The first file that is not done does not wait, since the caller may wait
-// for it. False when the job ends.
-bool SearchAhead::claim(std::size_t i, std::uint64_t bytes) {
+// Counts `more` bytes for file `i`, which a thread is at work on, or less, as soon
+// as there is room; at least `least` while it works. The first file that is not
+// done does not wait, since the caller may wait for it. False when the job ends.
+bool SearchAhead::claim(std::size_t i, std::int64_t more, std::uint64_t least) {
     std::unique_lock lock(m_);
     Work& w = work_.at(i);
-    if (bytes > w.held) {
-        cv_.wait(lock, [&] {
-            return stop_.stop_requested() || held_ - w.held + bytes <= budget_ ||
-                   std::ranges::find_if(work_, [](const auto& o) { return !o.second.done; })->first == i;
-        });
-        held_ += bytes - w.held;
-        w.held = bytes;
-    }
+    w.least = std::max(w.least, least);
+    const auto wanted = [&] {
+        return std::max(w.least, static_cast<std::uint64_t>(std::max<std::int64_t>(0, w.taken + more)));
+    };
+    cv_.wait(lock, [&] {
+        return stop_.stop_requested() || wanted() <= w.held || beside(i) + wanted() <= budget_ ||
+               std::ranges::find_if(work_, [](const auto& o) { return !o.second.done; })->first == i;
+    });
+    const bool less = wanted() < w.held;
+    w.held = wanted();
+    w.taken += more;
+    if (less)
+        cv_.notify_all();
     return !stop_.stop_requested();
 }
 
@@ -154,9 +171,8 @@ void SearchAhead::work() {
         const std::size_t i = next_++;
         const File& f = files_[i];
         Work& w = work_[i];
-        w.held = estimate(f.size);
+        w.held = w.least = estimate(f.size);
         w.expansion = decomposition_budget(profile_, f.size);
-        held_ += w.held;
         expansion_ += w.expansion;
         ++running_;
         // As many threads as the file is of what is left, so that it does not end last.
@@ -169,9 +185,7 @@ void SearchAhead::work() {
             found = nullptr;
         }
         lock.lock();
-        const std::uint64_t held = found ? found->bytes() : 0;
-        held_ = held_ - w.held + held;
-        w.held = held;
+        w.held = found ? found->bytes() : 0;
         expansion_ -= w.expansion;
         left_ -= f.size;
         --running_;
@@ -198,7 +212,7 @@ std::shared_ptr<Findings> SearchAhead::search(std::size_t i, unsigned threads) {
     const auto cls = analysis::classify(ByteSpan(whole).first(head), f.size, f.name);
     if (!stream_transform_for(profile_, cls, f.name, f.size))
         return nullptr;
-    if (cls.base_format == "jpeg" && !claim(i, f.size * kHeldPerJpegByte))
+    if (cls.base_format == "jpeg" && !claim(i, 0, f.size * kHeldPerJpegByte))
         return nullptr;
     const auto start = std::chrono::steady_clock::now();
     if (!file->read_exact_at(head, MutableByteSpan(whole).subspan(head)))
@@ -213,15 +227,16 @@ std::shared_ptr<Findings> SearchAhead::search(std::size_t i, unsigned threads) {
             return nullptr; // the caller shares the stream of the first
     }
     auto found = std::make_shared<Findings>();
+    found->watch([this, i](std::int64_t more) { claim(i, more); });
     Nowhere sink(shares_parts_);
     std::vector<TransformRecord> records;
     std::vector<SkippedCandidate> skipped;
     Decomposer d(sink, records, profile_, f.name, deadline, stop_.get_token(), f.size, threads,
                  profile_.optimization.transform_guard ? &guard_ : nullptr, &skipped);
     d.fill(*found);
-    if (!d.put(whole, cls, &digest, 0, {}))
-        return nullptr;
-    return found;
+    const bool done = d.put(whole, cls, &digest, 0, {}).has_value();
+    found->watch({});
+    return done ? found : nullptr;
 }
 
 } // namespace packer::engine

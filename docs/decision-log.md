@@ -5407,12 +5407,15 @@ decision gets a new entry that supersedes the old one.
   everything that it was made from, and the thread that walks through the files takes it
   from there instead of computing it again. A file gets as many of the threads as it is
   of the bytes that are left. Nothing is decided by the threads, and the
-  archive is the same with any number of them. What is found and not yet used takes
-  96 MiB at most, with eight times its size counted for a file that a thread is at work
-  on, and 48 times for a JPEG image, whose search needs about that. Beside this one file
-  may need more, as before. A file of more than 12 MiB is left to the walk with all
-  threads inside it: two APK files had taken 1.45 times as long when each had one thread. The files in work may
-  expand together to what the profile allows for one file.
+  archive is the same with any number of them.
+- **Memory:** the file that the walk comes to next takes what it needs, as before. What
+  the other threads take beside it, and what is found and not yet used, stays within
+  96 MiB: a thread says what it is about to take, for outputs, for their copies, and for
+  the encoders of a measurement, and waits until there is room. At least eight times its
+  size is counted for a file in work, and 48 times for a JPEG image, whose search needs
+  about that. The files in work may expand together to what the profile allows for one
+  file. A file of more than 12 MiB is left to the walk with all threads inside it: two
+  APK files had taken 1.45 times as long when each had one thread.
 - **With a memory limit** files are searched one after another as before, because a
   transform that finds no memory would otherwise depend on the file beside it.
 - **Compatibility:** nothing changes in the format, and archives are the same bytes as
