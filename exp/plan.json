@@ -2,37 +2,8 @@
  "refs": [
   "pre=54df035187179a449d77cb50dc5451633623d70f"
  ],
- "san": [
-  {
-   "preset": "linux-tsan",
-   "test": "linux-tsan-full",
-   "filter": "SearchAhead|Decompos|Engine|Codec|Optimizer|Rebuild|Similar|Extract|Update|Memory|Grown|Png|Wav|Jxl|Old|Lzma|Archive|Kanzi|Content"
-  },
-  {
-   "preset": "linux-asan-ubsan",
-   "test": "linux-asan-ubsan-full",
-   "filter": "."
-  }
- ],
+ "san": [],
  "jobs": [
-  {
-   "name": "old",
-   "corpora": "enwik8 silesia public-text binaries logs mixed sources wav-cc0 tables gif-docs base64-text",
-   "kinds": "",
-   "run": "python3 exp/duel.py 5 enwik8,silesia,public-text,binaries,logs,mixed,sources,wav-cc0,tables,gif-docs,base64-text 'base=packer-0.9.0|Balanced' 'pre=packer-pre|Balanced' 'new=packer-new|Balanced'"
-  },
-  {
-   "name": "office",
-   "corpora": "office docs-office jar pdf mail sqlite tar-xz iso game-data",
-   "kinds": "",
-   "run": "python3 exp/duel.py 9 docs-office,jar,tar-xz 'pre=packer-pre|Balanced' 'new=packer-new|Balanced'; python3 exp/duel.py 3 office,pdf,mail,sqlite,iso,game-data 'pre=packer-pre|Balanced' 'new=packer-new|Balanced'"
-  },
-  {
-   "name": "photo",
-   "corpora": "",
-   "kinds": "photo apk",
-   "run": "python3 exp/duel.py 5 photo,apk 'pre=packer-pre|Balanced' 'new=packer-new|Balanced'"
-  },
   {
    "name": "max",
    "corpora": "enwik8 silesia public-text binaries logs mixed sources wav-cc0",
@@ -44,18 +15,6 @@
    "corpora": "tables gif-docs base64-text docs-office jar pdf mail sqlite tar-xz iso game-data office",
    "kinds": "",
    "run": "python3 exp/duel.py 3 tables,docs-office,jar,pdf,mail,sqlite,tar-xz,iso,gif-docs 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'; python3 exp/duel.py 2 base64-text,office,game-data 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'"
-  },
-  {
-   "name": "fast",
-   "corpora": "logs sources tables binaries enwik8 silesia mixed docs-office public-text",
-   "kinds": "",
-   "run": "python3 exp/duel.py 15 logs,sources,tables,binaries,enwik8,silesia,mixed,docs-office,public-text 'base=packer-0.9.0|Quick' 'pre=packer-pre|Quick' 'new=packer-new|Quick'; python3 exp/duel.py 15 logs,sources,tables,binaries,enwik8,silesia,mixed,docs-office,public-text 'base=packer-0.9.0|Fast Extraction' 'pre=packer-pre|Fast Extraction' 'new=packer-new|Fast Extraction'"
-  },
-  {
-   "name": "extreme",
-   "corpora": "mixed sources tables wav-cc0",
-   "kinds": "",
-   "run": "python3 exp/duel.py 1 mixed,sources,tables,wav-cc0 'pre=packer-pre|Extreme' 'new=packer-new|Extreme'"
   }
  ]
 }

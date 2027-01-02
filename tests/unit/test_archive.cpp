@@ -557,8 +557,9 @@ TEST(Archive, BlocksThatReadADictionaryAreDecodedAhead) {
                 EXPECT_EQ(*ahead, files[i]);
             }
         }
-        if (!damaged)
+        if (!damaged) {
             EXPECT_EQ(done, kBlocks + 1);
+        }
     }
 }
 

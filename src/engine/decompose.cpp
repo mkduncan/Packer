@@ -712,6 +712,7 @@ Result<std::uint64_t> Decomposer::measure_now(const std::vector<ByteSpan>& piece
         return make_error(ErrorCode::out_of_memory, "transform guard sample: out of memory");
     }
     OptimizerConfig cfg = *guard_;
+    cfg.check_settings = false; // a few tenths of a percent decide nothing here
     if (sample_cap > kGuardSample || pixels_) {
         std::erase_if(cfg.candidates, [](const OptimizerConfig::Candidate& c) {
             return modeled_speed(c.method->info.key, c.params).encode_mbps < 2.0;

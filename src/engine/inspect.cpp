@@ -104,6 +104,7 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
     s.chunks = x.chunks.size();
     s.streams = x.streams.size();
     std::map<std::pair<std::uint16_t, std::uint16_t>, MethodUse> uses;
+    std::map<std::pair<std::uint16_t, std::uint16_t>, std::map<std::string, std::uint64_t>> settings;
     std::set<std::uint64_t> dep_streams;
     for (const auto& b : x.blocks) {
         if (!b.dependencies.empty())
@@ -125,8 +126,7 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
             s.max_block_decode_memory = std::max(s.max_block_decode_memory, est);
         }
         for (const auto& st : b.stages) {
-            MethodUse& use = uses[{st.method.id, st.method.version}];
-            ++use.blocks;
+            ++uses[{st.method.id, st.method.version}].blocks;
             const MethodEntry* e = Registry::instance().find(st.method.id);
             if (!e || !e->block || std::ranges::none_of(e->info.params, [](const ParamSpec& p) {
                     return p.general.has_value();
@@ -140,7 +140,7 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
                                                             BlockMethod::kPeek))
                     e->block->read_from_data(*start, *params);
             if (const std::string special = special_values(e->info, *params); !special.empty())
-                ++use.settings[special];
+                ++settings[{st.method.id, st.method.version}][special];
         }
     }
     s.dependency_streams = dep_streams.size();
@@ -218,6 +218,7 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
     for (auto& [k, u] : uses) {
         u.id = k.first;
         u.version = k.second;
+        u.settings.assign(settings[k].begin(), settings[k].end());
         const MethodEntry* e = reg.find(u.id);
         u.key = e ? std::string(e->info.key) : std::format("unknown-{:#06x}", u.id);
         u.available = reg.can_decode(u.id, u.version);
@@ -297,8 +298,8 @@ std::string summary_to_json(const ArchiveSummary& s) {
                             {"blocks", u.blocks}, {"streams", u.streams}};
         if (!u.available)
             o["reason"] = u.reason;
-        if (!u.settings.empty())
-            o["settings"] = u.settings;
+        for (const auto& [setting, blocks] : u.settings)
+            o["settings"][setting] = blocks;
         m.push_back(std::move(o));
     }
     j["methods"] = std::move(m);
