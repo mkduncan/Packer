@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [part, mem]
+        part: [mem]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -47,7 +47,7 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > cfg.txt 2>&1 || { tail -40 cfg.txt; exit 1; }
           cmake --build --preset linux-static-core --target packer_cli > build.txt 2>&1 || { grep -E 'error|Error|undefined' build.txt | head -40; exit 1; }
           fi
-          case ${{ matrix.part }} in heap) C="gif-docs base64-text docs-office jar";; fe) C=enwik8;; max) C=docs-office;; mem) C="gif-docs base64-text docs-office jar office photo mixed sources";; part) C="binaries base64-text game-data mail silesia";; grow) C="binaries base64-text gif-docs two-releases two-releases-large silesia office sources mail tables game-data";; esac
+          case ${{ matrix.part }} in heap) C="gif-docs base64-text docs-office jar";; fe) C=enwik8;; max) C=docs-office;; mem) C="gif-docs base64-text docs-office jar office mixed sources";; part) C="binaries base64-text game-data mail silesia";; grow) C="binaries base64-text gif-docs two-releases two-releases-large silesia office sources mail tables game-data";; esac
           mkdir -p .bench-cache; python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only $C
           bash exp/diag.sh ${{ matrix.part }}
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

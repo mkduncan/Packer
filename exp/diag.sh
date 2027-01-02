@@ -18,7 +18,7 @@ import json
 for d in json.load(open('/tmp/j'))['decisions']:
     if d['raw_size'] > 20<<20: print('DEC $c $p $g', d['block'], d['lane'], d['raw_size']>>20, d['stored_cost'], str(d['chosen'])[:110])
 "; cd - >/dev/null; done; done; done;;
-mem) ls stage; S=$PWD/stage; for c in gif-docs base64-text docs-office jar office photo mixed sources; do cd $(D $c); for i in 1 2 3; do for b in i3 new here; do e=$S/packer-$b; [ $b = here ] && e=$P; rm -f /tmp/a; /usr/bin/time -f "%e %M" -o /tmp/t $e create /tmp/a $(N .) --profile Balanced --deterministic --no-security --no-verify --threads 4 >/dev/null 2>&1; echo "MEM $c $b $i $(cat /tmp/t) $(stat -c %s /tmp/a)"; done; done; cd - >/dev/null; done;;
+mem) ls stage; S=$PWD/stage; for c in gif-docs base64-text docs-office jar office mixed sources; do cd $(D $c); for i in 1 2 3; do for b in i3 new here; do e=$S/packer-$b; [ $b = here ] && e=$P; rm -f /tmp/a; /usr/bin/time -f "%e %M" -o /tmp/t $e create /tmp/a $(N .) --profile Balanced --deterministic --no-security --no-verify --threads 4 >/dev/null 2>&1; echo "MEM $c $b $i $(cat /tmp/t) $(stat -c %s /tmp/a)"; done; done; cd - >/dev/null; done;;
 max) cd $(D docs-office); for b in i3 new nogrow; do for i in 1 2; do rm -f /tmp/a; $OLDPWD/stage/packer-$b create /tmp/a $(N .) --profile Maximum --deterministic --no-security --no-verify --threads 4 --json > /tmp/j-$b 2>/dev/null; python3 -c "
 import json,sys
 j=json.load(open('/tmp/j-$b'))
