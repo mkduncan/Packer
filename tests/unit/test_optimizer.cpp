@@ -4,6 +4,7 @@
 #include "archive_builders.hpp"
 #include "config/profile.hpp"
 #include "engine/create.hpp"
+#include "engine/create_internal.hpp"
 #include "engine/extract.hpp"
 #include "engine/optimizer.hpp"
 #include "engine/policy.hpp"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <memory>
@@ -140,11 +142,16 @@ Result<CreateReport> create(const config::Profile& p, const std::vector<stdfs::p
 
 TEST(Optimizer, ObjectiveDrivesTheChoice) {
     const Bytes raw = text(512u << 10);
-    auto quick = optimize_block(raw, lane("text"), cfg_for(builtin("Quick")), {});
+    config::Profile p = builtin("Quick");
+    auto quick = optimize_block(raw, lane("text"), cfg_for(p), {});
+    ASSERT_TRUE(quick) << quick.error().message;
+    EXPECT_TRUE(quick->decision.chosen.starts_with("zstd")) << quick->decision.chosen;
+    p.codecs["lz4"].enabled = true;
+    quick = optimize_block(raw, lane("text"), cfg_for(p), {});
     ASSERT_TRUE(quick) << quick.error().message;
     EXPECT_TRUE(quick->decision.chosen.starts_with("lz4")) << quick->decision.chosen;
 
-    config::Profile p = builtin("Maximum");
+    p = builtin("Maximum");
     auto max = optimize_block(raw, lane("text"), cfg_for(p), {});
     ASSERT_TRUE(max) << max.error().message;
     const BlockDecision& d = max->decision;
@@ -282,12 +289,18 @@ TEST(Optimizer, ExplorationTriesParameterVariants) {
 }
 
 TEST(Optimizer, ExplorationTriesTheCodecsOtherEncoder) {
-    // Maximum also samples the same stream format written by the other
-    // encoder the codec offers (D-0066).
+    // From depth 2 on, the same stream format is also written by the other
+    // encoder the codec offers (D-0066). Maximum names that one, and has no
+    // other to try (D-0113).
     config::Profile p = builtin("Maximum");
     for (auto& [k, ms] : p.codecs)
         if (k != "store")
             ms.enabled = (k == "lzma2");
+    const auto one = optimize_block(text(256u << 10), lane("text"), cfg_for(p), {});
+    ASSERT_TRUE(one) << one.error().message;
+    ASSERT_EQ(one->decision.candidates.size(), 1u);
+    EXPECT_EQ(one->decision.chosen, "lzma2(preset=9,extreme=1,dict_log=0,encoder=1)");
+    p.codecs["lzma2"].params = {{"preset", 9}};
     auto r = optimize_block(text(256u << 10), lane("text"), cfg_for(p), {});
     ASSERT_TRUE(r) << r.error().message;
     const CandidateResult* alt = nullptr;
@@ -1672,4 +1685,90 @@ TEST(Optimizer, ABlockThatWasCutIsCutAgainWithTheMethodOfEachPart) {
         back.insert(back.end(), piece.begin(), piece.end());
     }
     EXPECT_EQ(back, raw);
+}
+
+// Letters without meaning, and copies of them in which one of 200 is another.
+Bytes versions(std::size_t part, std::size_t copies) {
+    std::mt19937 g(11);
+    Bytes b(part * copies);
+    for (std::size_t i = 0; i < part; ++i)
+        b[i] = static_cast<std::uint8_t>(i % 80 == 79 ? '\n' : ' ' + (g() >> 8) % 64);
+    for (std::size_t i = part; i < b.size(); ++i)
+        b[i] = b[i - part];
+    for (std::size_t i = part; i < b.size(); i += 1 + g() % 400)
+        b[i] = '~';
+    return b;
+}
+
+// A block grows when 16% of its second half was in its first.
+TEST(GrownBlocks, RepeatsAreLookedForInTheFirstHalf) {
+    EXPECT_TRUE(packer::engine::detail::repeats_far(versions(1u << 20, 2)));
+    EXPECT_FALSE(packer::engine::detail::repeats_far(versions(2u << 20, 1)));
+    EXPECT_FALSE(packer::engine::detail::repeats_far({}));
+    EXPECT_FALSE(packer::engine::detail::repeats_far(
+        Bytes(2u << 20, 7)));             // the codec sees that without a larger block
+    Bytes little = versions(2u << 20, 1); // an eighth
+    std::copy_n(little.begin(), 128u << 10, little.end() - (128u << 10));
+    EXPECT_FALSE(packer::engine::detail::repeats_far(little));
+    std::copy_n(little.begin(), 208u << 10, little.end() - (208u << 10)); // a fifth
+    EXPECT_TRUE(packer::engine::detail::repeats_far(little));
+    Bytes frames = versions(2u << 20, 1); // the same 64 KiB, which are never far
+    for (std::size_t at = 64u << 10; at < frames.size(); at += 64u << 10)
+        std::copy_n(frames.begin(), 64u << 10, frames.begin() + static_cast<std::ptrdiff_t>(at));
+    EXPECT_FALSE(packer::engine::detail::repeats_far(frames));
+}
+
+// Its samples do not show the repeats it was grown for.
+TEST(GrownBlocks, GetNoLz4AndLookFarBackWithZstd) {
+    config::Profile p = builtin("Quick");
+    p.codecs["lz4"].enabled = true;
+    p.codecs["zstd"].params["long"] = 0;
+    const Bytes raw = text(512u << 10);
+    for (const std::uint64_t grown : {0u, 40u << 20, 64u << 20}) {
+        BlockHint h = lane("text");
+        h.grown = grown;
+        const auto r = optimize_block(raw, h, cfg_for(p), {});
+        ASSERT_TRUE(r) << r.error().message;
+        EXPECT_EQ(r->decision.chosen.starts_with("lz4"), grown == 0) << r->decision.chosen;
+        if (grown == 0)
+            continue;
+        const auto& info = Registry::instance().find("zstd")->info;
+        const auto params = parse_params(info, r->block.stages.back().params);
+        ASSERT_TRUE(params) << r->decision.chosen;
+        EXPECT_EQ(params->at(*param_index(info, "long")), grown > (48u << 20) ? 1 : 0);
+    }
+}
+
+// Files that are versions of each other share a block that is larger than the
+// profile's, with any number of threads and within the limits of the profile.
+TEST(GrownBlocks, VersionsShareABlock) {
+    packer::testsupport::TempDir t("grown-blocks");
+    constexpr std::size_t kPart = 12u << 20, kCopies = 6;
+    put(t / "in/programs.txt", versions(kPart, kCopies));
+    config::Profile p = builtin("Balanced");
+    p.codecs["lzma2"].enabled = false;
+    p.codecs["lz4"].enabled = false;
+    p.codecs["zstd"].params["level"] = 1;
+    unsigned archives = 0;
+    const auto blocks = [&](const config::Profile& profile, unsigned threads) {
+        const auto x = t.path() / std::format("{}.pkra", archives++);
+        const auto c = create(profile, {t / "in"}, x, threads, true);
+        EXPECT_TRUE(c) << c.error().message;
+        const auto r = archive::ArchiveReader::open(x);
+        EXPECT_TRUE(r) << r.error().message;
+        std::vector<std::uint64_t> sizes;
+        for (const auto& b : r->index().blocks)
+            sizes.push_back(b.raw_size);
+        return std::pair{sizes, stdfs::file_size(x)};
+    };
+    const auto one = blocks(p, 1);
+    EXPECT_EQ(one.first, std::vector<std::uint64_t>{kPart * kCopies});
+    EXPECT_LT(one.second, kPart * 5 / 4);
+    EXPECT_EQ(blocks(p, 4), one);
+    p.resources.max_decode_memory_mib = 100;
+    const auto limited = blocks(p, 4);
+    EXPECT_GE(limited.first.size(), 3u);
+    for (const auto size : limited.first)
+        EXPECT_LE(size, 32u << 20);
+    EXPECT_GT(limited.second, one.second * 2);
 }

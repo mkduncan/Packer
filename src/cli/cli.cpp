@@ -898,7 +898,7 @@ std::string decision_text(const engine::BlockDecision& d) {
     std::string s =
         std::format("  block {}: {} bytes, lane {}, {}; entropy {:.2f}\n    chosen {} -> {} bytes: {}\n",
                     d.block, d.raw_size, d.lane, d.content.empty() ? "no data" : d.content, d.entropy,
-                    d.chosen, d.stored_cost, d.reason);
+                    engine::chosen_text(d), d.stored_cost, d.reason);
     for (const auto& c : d.candidates) {
         s += std::format("      {:<10} {}", c.stage, c.method);
         if (c.sample_in)

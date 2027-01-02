@@ -181,7 +181,9 @@ void param_controls(const MethodInfo& info, std::vector<std::int64_t>& values) {
             if (ImGui::Checkbox(label.c_str(), &b))
                 values[i] = b ? 1 : 0;
         } else if (ImGui::SliderInt(label.c_str(), &v, static_cast<int>(ps.min), static_cast<int>(ps.max),
-                                    v == 0 && ps.def == 0 && ps.min == 0 ? T("automatic") : "%d",
+                                    ps.general && v == ps.def              ? T("by content")
+                                    : v == 0 && ps.def == 0 && ps.min == 0 ? T("automatic")
+                                                                           : "%d",
                                     ImGuiSliderFlags_AlwaysClamp)) {
             values[i] = v;
         }
@@ -1918,7 +1920,7 @@ const char* lane_source(const engine::LaneEstimate& l) {
 void decision_tree(const engine::BlockDecision& d) {
     if (!ImGui::TreeNode(&d, "sample %llu: %s, %s -> %s (%s)", static_cast<unsigned long long>(d.block),
                          d.lane.c_str(), format_bytes(d.raw_size).c_str(),
-                         format_bytes(d.stored_cost).c_str(), d.chosen.c_str()))
+                         format_bytes(d.stored_cost).c_str(), engine::chosen_text(d).c_str()))
         return;
     ImGui::TextWrapped("%s", d.reason.c_str());
     if (ImGui::BeginTable("cands", 5,

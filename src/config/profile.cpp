@@ -784,9 +784,13 @@ Profile materialize(std::string name, std::string description, Objective obj, st
 
 std::vector<Profile> builtin_profiles() {
     std::vector<Profile> v;
-    v.push_back(materialize(
-        "Quick", "Prioritizes speed: light analysis, fast codecs, no expensive transformations.",
-        Objective::maximize_speed, 0, {{"lz4", "level", 1}, {"zstd", "level", 3}}, false, false, 16, true));
+    v.push_back(materialize("Quick",
+                            "Prioritizes speed: light analysis, fast codecs, no expensive transformations.",
+                            Objective::maximize_speed, 0, {{"zstd", "level", 3}}, false, false, 16, true));
+    // A third smaller and more than with LZ4, which stays a setting here and in
+    // Fast Extraction (D-0115).
+    v.back().codecs["zstd"].params["long"] = 1;
+    v.back().codecs["lz4"] = {false, {{"level", 1}}};
     v.back().deduplication.chunking = "whole-file";
     v.push_back(materialize(
         "Balanced", "Moderate analysis, adaptive selection, deduplication, efficient general-purpose codecs.",
@@ -801,25 +805,28 @@ std::vector<Profile> builtin_profiles() {
     // 3% smaller than wav-flac, but creation takes twice as long and extraction
     // 1.9 times (D-0099).
     v.back().transforms["wav-takx"] = false;
+    // Minutes for the search and for extraction, and 5% of an xz file at best (D-0111).
+    v.back().transforms["xz-rebuild"] = false;
     // A window as large as the block: level 9 alone picks 4 MiB for a 32 MiB
     // block. 2^27 is the largest window a zstd decoder accepts by default
     // (D-0076).
     v.back().codecs["zstd"].params["window_log"] = 27;
-    v.push_back(materialize(
-        "Maximum", "Explores reversible transformations, codec alternatives, dictionaries, and high levels.",
-        Objective::minimize_size, 2,
-        {{"zstd", "level", 19},
-         {"lzma2", "preset", 9},
-         {"brotli", "quality", 11},
-         {"bsc", "", 0},
-         {"ppmd", "order", 8}},
-        true, false, 64, true));
-    // Similar streams in earlier blocks are delta-coded; within a block the
-    // long codec histories cover the full 64 MiB solid block (D-0036, D-0086).
-    v.back().codecs["zstd"].params["window_log"] = 26;
-    v.back().codecs["brotli"].params["lgwin"] = 26;
+    v.push_back(materialize("Maximum", "Explores reversible transformations, strong codecs, and high levels.",
+                            Objective::minimize_size, 2,
+                            {{"lzma2", "preset", 9}, {"bsc", "", 0}, {"ppmd", "order", 8}}, true, false, 64,
+                            true));
+    // 7-Zip's encoder alone: liblzma's made no block smaller (D-0113).
+    v.back().codecs["lzma2"].params["extreme"] = 1;
+    v.back().codecs["lzma2"].params["encoder"] = 1;
+    // Similar streams in earlier blocks are delta-coded, by zstd, which is off
+    // for everything else like Brotli: both take longer than the rest together
+    // and make only mail 6% smaller (D-0113). Within a block the long codec
+    // histories cover the full 64 MiB solid block (D-0036, D-0086).
+    v.back().codecs["zstd"] = {false, {{"level", 19}, {"window_log", 26}}};
+    v.back().codecs["brotli"] = {false, {{"quality", 11}, {"lgwin", 26}}};
     v.back().codecs["ppmd"].params["memory_mib"] = 64;
     v.back().deduplication.similarity_detection = true;
+    v.back().transforms["xz-rebuild"] = false; // as at Balanced: 60 KB for each second of extraction
     v.push_back(materialize(
         "Extreme",
         "Permits much higher processing cost: specialized high-ratio codecs within resource budgets.",
@@ -847,9 +854,10 @@ std::vector<Profile> builtin_profiles() {
         Objective::balanced, 1,
         {{"zstd", "level", 15}, {"lzma2", "preset", 6}, {"deflate", "level", 9}, {"brotli", "quality", 9}},
         false, true, 16, true));
-    v.push_back(materialize(
-        "Fast Extraction", "Rapid decompression, short dependency chains, and efficient random access.",
-        Objective::fast_extraction, 1, {{"lz4", "level", 9}, {"zstd", "level", 12}}, false, false, 4, true));
+    v.push_back(materialize("Fast Extraction",
+                            "Rapid decompression, short dependency chains, and efficient random access.",
+                            Objective::fast_extraction, 1, {{"zstd", "level", 12}}, false, false, 4, true));
+    v.back().codecs["lz4"] = {false, {{"level", 9}}};
     v.back().deduplication.chunking = "whole-file";
     Profile custom = v[1];
     custom.name = "Custom";

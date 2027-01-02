@@ -48,6 +48,17 @@ TEST(Profiles, BuiltinsExistAndValidateInThisBuild) {
     EXPECT_TRUE(find_builtin("archive-preservation").has_value());
     EXPECT_TRUE(find_builtin("fast extraction").has_value());
     EXPECT_FALSE(find_builtin("nope").has_value());
+    // Minutes of search and of extraction for 5% of an xz file (D-0111).
+    EXPECT_FALSE(method_enabled(*find_builtin("Balanced"), "xz-rebuild"));
+    EXPECT_FALSE(method_enabled(*find_builtin("Maximum"), "xz-rebuild"));
+    EXPECT_TRUE(method_enabled(*find_builtin("Extreme"), "xz-rebuild"));
+    // LZ4 is a setting of the fast profiles, with the level they had it at (D-0115).
+    for (const auto& [name, level] : {std::pair{"Quick", 1}, {"Fast Extraction", 9}}) {
+        const Profile p = *find_builtin(name);
+        EXPECT_FALSE(method_enabled(p, "lz4")) << name;
+        EXPECT_EQ(p.codecs.at("lz4").params.at("level"), level) << name;
+        EXPECT_TRUE(method_enabled(p, "zstd")) << name;
+    }
 }
 
 TEST(Profiles, SameAsBuiltinComparesWhatIsCompressedAndNotTheName) {

@@ -36,7 +36,7 @@ Every method that format 1.0 defines is decoded by 0.1.0 and by every later
 1.x release. Method versions are permanent: a changed bitstream gets a new
 version or identifier, never a reinterpretation of an old one.
 
-| Method | Identifier, version | Kind | Decoder in 0.9.x |
+| Method | Identifier, version | Kind | Decoder in 0.10.x |
 |---|---|---|---|
 | store | 0x0000 v1 | codec | built in |
 | zstd | 0x0001 v1 | codec | Zstandard 1.6.0 |
@@ -52,7 +52,7 @@ version or identifier, never a reinterpretation of an old one.
 | ppmd | 0x0009 v1 | codec | PPMd var. H (LZMA SDK 25.01) |
 | zpaq | 0x000A v1 | codec | libzpaq 7.15 (programs 1 to 5 of methods.md only) |
 | lzfse | 0x000E v1 | codec | lzfse 1.0 |
-| kanzi | 0x000F v1 | codec | Kanzi 2.6.0 (bitstream version 7) |
+| kanzi | 0x000F v1, v2 | codec | Kanzi 2.6.0 (bitstream version 7) |
 | lzma | 0x0010 v1 | codec | liblzma (XZ Utils 5.8.4; raw LZMA1) |
 | delta, byte-shuffle, bit-shuffle, bcj-x86, bcj-arm, bcj-armthumb, bcj-arm64, bcj-riscv, rle, delta-of-delta, xor-delta, int-delta, bcj-ppc, bcj-sparc, bcj-ia64, endian-swap | 0x0040 to 0x004F v1 | block filters | built in (BCJ converters from LZMA SDK 25.01) |
 | deflate-rebuild | 0x0080 v1, v2 | stream transform | zlib 1.3.1, libdeflate 1.24, Zopfli 1.0.3 (pinned encoders rebuild original stream) |
@@ -105,8 +105,9 @@ every application version from the one that wrote it on;
 | `format-1.1b` | all 49 methods of 0.2.2 (16 codecs incl. `lzma`, 16 block filters incl. `xor-delta`/`int-delta`/`bcj-ppc`/`bcj-sparc`/`bcj-ia64`/`endian-swap`, 17 stream transforms incl. `jpeg-jxl`/`brotli-rebuild`/`snappy-rebuild`/`lzma-rebuild`/`image-filter` v2/`webp-rebuild`/`jxl-rebuild` plus `deflate-rebuild` v2, `png-unfilter` v2, `wav-flac` v2, `xz-rebuild` v2, and `zstd-rebuild` v3), `dictionary-brotli`/`lz4`/`zstd`, `delta`, `content-origin`, `encrypted-multisegment.pkra` (2 XChaCha20-Poly1305 AEAD segments), structure variants, and all 7 built-in profiles | refuses cleanly (`min_reader` 1.1) | refuses `zstd-rebuild` v3 (`derived-zstd-rebuild.pkra`) | restores 69 of 69 archives, 251 files and links bit-exactly |
 | `format-1.2` | archives with a recovery record of 1, 10, and 50 percent, and one of 10 percent in an encrypted archive (D-0096). The test also damages and repairs them | refuses cleanly (`min_reader` 1.1) | not tried | 0.2.5 (and 0.4.0) verifies the three that are not encrypted and ignores their records (CI job `linux-recovery`) |
 | `format-1.1c` | `gif-rebuild` on a GIF file with two images (D-0100), `base64-split` on a text with two runs (D-0101), `column-split` on JSON lines of two kinds (D-0103), `wav-takx` on an AIFF file (D-0110) | refuses cleanly (`min_reader` 1.1) | not tried | not tried |
+| `format-1.1d` | `kanzi` version 2: every chain of transforms that differs from its level's, at each level that has one (D-0117) | refuses cleanly (`min_reader` 1.1) | not tried | not tried; 0.9.0 says that it cannot decode `kanzi` |
 
-All six sets together: 174 archives, 755 files and links.
+All seven sets together: 201 archives, 836 files and links.
 
 Every compiled method in Packer (all 16 codecs, 16 block filters, and 21 stream transforms = 53 methods) is covered by committed reference archives under `tests/reference-archives/`.
 

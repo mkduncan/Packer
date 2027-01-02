@@ -939,6 +939,124 @@
         }
       ],
       "expected_tree_sha256": "34156a89e06fc5a89edf55961735d0f93db802310f963f1e1c4e081178306cd2"
+    },
+    "office": {
+      "optional": true,
+      "since": "0.10.0",
+      "description": "501 Word, Excel and PowerPoint documents, old and new formats, from the test data of Apache POI",
+      "license": "Apache-2.0",
+      "source": "https://archive.apache.org/dist/poi/release/src/ (poi-src-5.2.5-20231118.tgz, test-data)",
+      "kind": "selection",
+      "url": "https://archive.apache.org/dist/poi/release/src/poi-src-5.2.5-20231118.tgz",
+      "sha256": "7e85dc8b90260db05033f51c617e4e25e55ef5d6adc6c02bc7126951b71148c6",
+      "prefix": "poi-src-5.2.5-20231118/test-data/",
+      "suffixes": [".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt", ".xlsm", ".vsdx"],
+      "zip_suffixes": [".docx", ".xlsx", ".pptx", ".xlsm", ".vsdx"],
+      "max_inflated": 31457280,
+      "max_bytes": 62914560,
+      "expected_tree_sha256": "d5fee76fcb15456c4700c45800f4d0f910c2337fc9b9dbe0778b33f2c652e06a"
+    },
+    "pdf": {
+      "optional": true,
+      "since": "0.10.0",
+      "description": "572 PDF documents of many programs from the test files of pdf.js",
+      "license": "Apache-2.0 (mozilla/pdf.js; the documents have terms of their own and are only measured)",
+      "source": "https://github.com/mozilla/pdf.js (v4.10.38, test/pdfs)",
+      "kind": "selection",
+      "url": "https://github.com/mozilla/pdf.js/archive/refs/tags/v4.10.38.tar.gz",
+      "sha256": "77ce6a7c6f8d6370efc9767efc252bb1876175581ded7d314cff61fdd090e794",
+      "prefix": "pdf.js-4.10.38/test/pdfs/",
+      "suffixes": [".pdf"],
+      "max_bytes": 62914560,
+      "expected_tree_sha256": "f52d8fd34f8df95077b9a3b9ae742b9b917b4e9a07dbc2ae41348711dcad4eee"
+    },
+    "jar": {
+      "optional": true,
+      "since": "0.10.0",
+      "description": "7 Java libraries: Spring, Guava, Commons Lang, Jackson, Hibernate, Netty, Scala",
+      "license": "Apache-2.0, LGPL-2.1-or-later (Hibernate)",
+      "source": "https://repo1.maven.org/maven2/",
+      "kind": "files",
+      "files": [
+        {"name": "spring-core-6.1.6.jar", "url": "https://repo1.maven.org/maven2/org/springframework/spring-core/6.1.6/spring-core-6.1.6.jar", "sha256": "caf51f3d51c5d95e931f411027688f1dde3986d5f2aad67ff1096ddddac36ac5"},
+        {"name": "guava-33.1.0-jre.jar", "url": "https://repo1.maven.org/maven2/com/google/guava/guava/33.1.0-jre/guava-33.1.0-jre.jar", "sha256": "346aec0eb8c8987360c8a264e70ff10c2fba760446eb27e8ab07e78e787a75fe"},
+        {"name": "commons-lang3-3.14.0.jar", "url": "https://repo1.maven.org/maven2/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar", "sha256": "7b96bf3ee68949abb5bc465559ac270e0551596fa34523fddf890ec418dde13c"},
+        {"name": "jackson-databind-2.17.0.jar", "url": "https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-databind/2.17.0/jackson-databind-2.17.0.jar", "sha256": "d0ed5b54cb1b0bbb0828e24ce752a43a006dc188b34e3a4ae3238acc7b637418"},
+        {"name": "hibernate-core-6.4.4.Final.jar", "url": "https://repo1.maven.org/maven2/org/hibernate/orm/hibernate-core/6.4.4.Final/hibernate-core-6.4.4.Final.jar", "sha256": "a1324b7c80c800826c9a5d74b61b0de768141f967c2b082650cb7bf4675570a7"},
+        {"name": "netty-common-4.1.109.Final.jar", "url": "https://repo1.maven.org/maven2/io/netty/netty-common/4.1.109.Final/netty-common-4.1.109.Final.jar", "sha256": "33bf51077021de2b9d80b9ec64a4fae68f22e6ec56f52431441eaf6dd79cce71"},
+        {"name": "scala-library-2.13.13.jar", "url": "https://repo1.maven.org/maven2/org/scala-lang/scala-library/2.13.13/scala-library-2.13.13.jar", "sha256": "b58b223f9b59f88d04c9dc9ec26f4b463e93e6f296de5663dbd710a7dfce2743"}
+      ],
+      "expected_tree_sha256": "ac8461c0f0fe9da5feaa3e502295aaf57a491f7eda3cf44a1d820f858bd84b17"
+    },
+    "game-data": {
+      "optional": true,
+      "since": "0.10.0",
+      "description": "464 files of the game SuperTuxKart: pictures, models, sounds and tracks",
+      "license": "GPL-3.0-or-later, CC-BY-SA-3.0, CC-BY-SA-4.0, CC-BY-3.0, CC0-1.0 and others (SuperTuxKart data)",
+      "source": "https://deb.debian.org/debian/pool/main/s/supertuxkart/ (supertuxkart-data 1.4+dfsg-5)",
+      "kind": "selection",
+      "url": "https://deb.debian.org/debian/pool/main/s/supertuxkart/supertuxkart-data_1.4+dfsg-5_all.deb",
+      "sha256": "141acdd25cd184d67a7f4c85a833f0944784c5385e4c51a6b95f21ec93512d79",
+      "prefix": "usr/",
+      "order_prefix": "x/usr/",
+      "max_bytes": 62914560,
+      "expected_tree_sha256": "9807f622392bb4128f28b4609be9db752e009978925e4aa21de79a1a2c2e7ef2"
+    },
+    "tar-xz": {
+      "optional": true,
+      "since": "0.10.0",
+      "description": "3 source releases as .tar.xz: git, coreutils, Python",
+      "license": "GPL-2.0-only (git), GPL-3.0-or-later (coreutils), PSF-2.0 (Python)",
+      "source": "https://www.kernel.org, https://ftp.gnu.org, https://www.python.org",
+      "kind": "files",
+      "files": [
+        {"name": "git-2.45.0.tar.xz", "url": "https://www.kernel.org/pub/software/scm/git/git-2.45.0.tar.xz", "sha256": "0aac200bd06476e7df1ff026eb123c6827bc10fe69d2823b4bf2ebebe5953429"},
+        {"name": "coreutils-9.5.tar.xz", "url": "https://ftp.gnu.org/gnu/coreutils/coreutils-9.5.tar.xz", "sha256": "cd328edeac92f6a665de9f323c93b712af1858bc2e0d88f3f7100469470a1b8a"},
+        {"name": "Python-3.12.3.tar.xz", "url": "https://www.python.org/ftp/python/3.12.3/Python-3.12.3.tar.xz", "sha256": "56bfef1fdfc1221ce6720e43a661e3eb41785dd914ce99698d8c7896af4bdaa1"}
+      ],
+      "expected_tree_sha256": "e287cfb09ed770a79f87962b791278eb3a83aae523b4e68ad2fdb4939f0a37ec"
+    },
+    "sqlite": {
+      "optional": true,
+      "since": "0.10.0",
+      "description": "2 SQLite databases: the Northwind and Chinook examples",
+      "license": "MIT",
+      "source": "https://github.com/jpwhite3/northwind-SQLite3 (commit 4f56e7f5906dfd23b25244c5bfe8fb5da6402efd), https://github.com/lerocha/chinook-database (commit 7f67772503d71ba90f19283c38e93923addb43fa)",
+      "kind": "files",
+      "files": [
+        {"name": "northwind.db", "url": "https://raw.githubusercontent.com/jpwhite3/northwind-SQLite3/4f56e7f5906dfd23b25244c5bfe8fb5da6402efd/dist/northwind.db", "sha256": "2f4f5c68dfcd33ba27373eae48c7a4869800c68095ee0f9f0da494f83382a877"},
+        {"name": "chinook.sqlite", "url": "https://raw.githubusercontent.com/lerocha/chinook-database/7f67772503d71ba90f19283c38e93923addb43fa/ChinookDatabase/DataSources/Chinook_Sqlite.sqlite", "sha256": "7651ba378ac2fcd0dfc3c66fb101f7a7eed3ba39a612ec642b96e20702061f15"}
+      ],
+      "expected_tree_sha256": "44ac3566c21c6c5936f9d7c495e4d00c61d4bf1d0f75e0cf6dd6758e40fe52f6"
+    },
+    "mail": {
+      "optional": true,
+      "since": "0.10.0",
+      "description": "6 months of the public mailing list R-help as mailboxes",
+      "license": "Public list archive (the messages belong to their authors and are only measured)",
+      "source": "https://stat.ethz.ch/pipermail/r-help/",
+      "kind": "files",
+      "files": [
+        {"name": "2010-January.txt", "url": "https://stat.ethz.ch/pipermail/r-help/2010-January.txt.gz", "sha256": "0df83cde4515e1b27d79c5f7a1b74deb477e0c838b32ac7c2fae904ddf6998fb", "gunzip": true},
+        {"name": "2010-February.txt", "url": "https://stat.ethz.ch/pipermail/r-help/2010-February.txt.gz", "sha256": "2dbff5da161d90f2601a01a8d920593b9698d78e63d254124cda5df9d08b39b7", "gunzip": true},
+        {"name": "2010-March.txt", "url": "https://stat.ethz.ch/pipermail/r-help/2010-March.txt.gz", "sha256": "624e0f92911db4258a8d14622fe37e207fb1645ed99497540c1cb09dfd4f3eda", "gunzip": true},
+        {"name": "2010-April.txt", "url": "https://stat.ethz.ch/pipermail/r-help/2010-April.txt.gz", "sha256": "b6b53d6177d570428b6e15c6e0080c819aee9c65018863cb9adc94cee68e4a46", "gunzip": true},
+        {"name": "2012-May.txt", "url": "https://stat.ethz.ch/pipermail/r-help/2012-May.txt.gz", "sha256": "f365c1e9c974439e3846da386f9ca514fc2f51e9e607be7e69c0c50d831d5773", "gunzip": true},
+        {"name": "2012-June.txt", "url": "https://stat.ethz.ch/pipermail/r-help/2012-June.txt.gz", "sha256": "8de8c67d661e072f7aee079793172c1bc5ae6adafd8a8be3cad8524c000a3f9a", "gunzip": true}
+      ],
+      "expected_tree_sha256": "cdb264d67d8ed4525955770c87de130cc1ede81dd269cfab27f978fa83fc3f76"
+    },
+    "iso": {
+      "optional": true,
+      "since": "0.10.0",
+      "description": "Installation image of Alpine Linux 3.20.3 for virtual machines",
+      "license": "GPL-2.0-only (Linux) and the licences of the packages",
+      "source": "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/x86_64/",
+      "kind": "files",
+      "files": [
+        {"name": "alpine-virt-3.20.3-x86_64.iso", "url": "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/x86_64/alpine-virt-3.20.3-x86_64.iso", "sha256": "81df854fbd7327d293c726b1eeeb82061d3bc8f5a86a6f77eea720f6be372261"}
+      ],
+      "expected_tree_sha256": "c40da6c07fe0cc2e6840ee6dd38df037f5ab134ed32f0f649e3393b194acb010"
     }
   }
 }

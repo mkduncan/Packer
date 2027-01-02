@@ -17,6 +17,7 @@
 #include "archive/pipeline.hpp"
 #include "config/profile.hpp"
 #include "core/work_meter.hpp"
+#include "engine/content_settings.hpp"
 #include "registry/registry.hpp"
 
 #include <chrono>
@@ -65,6 +66,7 @@ struct BlockDecision {
     std::string content; // most common formats in the block
     double entropy = 0;  // order-0 bits per byte of the sample
     std::string chosen;
+    std::string setting; // what the content decided of the codec's parameters: "text: lc 4, pb 0" (D-0117)
     std::uint64_t stored_cost = 0;
     std::string reason;
     std::vector<CandidateResult> candidates;
@@ -84,6 +86,7 @@ struct BlockHint {
     std::string lane = "all";
     std::map<std::string, std::uint64_t> formats; // format key -> bytes in this block
     std::map<std::string, std::uint64_t> filters; // block filter identification recommends -> bytes
+    std::map<Content, std::uint64_t> contents;    // kind of content, for the codecs' settings -> bytes
     bool force_store = false;                     // format rule action "store"
     std::string force_codec;                      // format rule action "codec:<key>"
     std::string rule;                             // the rule's pattern
@@ -91,6 +94,9 @@ struct BlockHint {
     // at most that much dictionary and four times that much decoder memory.
     std::uint64_t max_block = 0;
     bool allow_split = false; // optimizer may split a large solid block for slow-decode codecs
+    // Raw bytes of a block that is larger than the profile's because its content
+    // repeats over a long distance (D-0116), or 0. A sample does not show that.
+    std::uint64_t grown = 0;
     // The lane's shared dictionary (D-0035): a stream held in an earlier
     // block that dictionary-capable codecs may read as raw content.
     // A delta base (D-0036) is read the same way: an earlier stream the
@@ -214,12 +220,14 @@ struct OptimizerConfig {
     };
     std::vector<Candidate> candidates;              // enabled codecs
     std::vector<Candidate> filters;                 // enabled block filters (stage 6)
+    std::vector<Candidate> delta_readers;           // for delta blocks, when no enabled codec reads a base
     std::map<std::string, ParamValues> rule_codecs; // codecs named by format rules
     config::Objective objective = config::Objective::balanced;
     config::Profile::Optimization::Weights weights;
     std::uint32_t depth = 1;
     std::uint32_t max_candidates = 4;
-    std::uint32_t max_full = 1; // candidates compressed in full
+    std::uint32_t max_full = 1;  // candidates compressed in full
+    bool check_settings = false; // those with a setting for their content only when a sample confirms it
     std::uint32_t concurrency = 1;
     std::uint32_t min_savings_percent = 0;
     std::uint32_t candidate_deadline_ms = 0;
@@ -236,6 +244,7 @@ struct OptimizerConfig {
     std::uint32_t dictionary_effort = 2;
     bool redundant_index = true;
     bool deterministic = false;
+    bool second_thread = false; // BlockContext::second_thread
     std::uint64_t min_recorded =
         kMinRecorded; // smaller blocks do not try the method of their old block first
     std::optional<std::chrono::steady_clock::time_point> soft_deadline;
@@ -309,5 +318,8 @@ std::uint64_t block_overhead(const std::vector<archive::Stage>& stages, std::uin
                              std::span<const std::uint64_t> dependencies = {}, bool redundant_index = true);
 
 std::string describe_stages(const std::vector<archive::Stage>& stages);
+
+// What packed a block: `chosen`, with the setting its content decided in brackets.
+std::string chosen_text(const BlockDecision& d);
 
 } // namespace packer::engine

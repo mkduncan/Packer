@@ -2201,12 +2201,12 @@ TEST(Update, TheProfileOptionOverridesTheArchivesProfile) {
         const auto rd = archive::ArchiveReader::open(arc);
         return rd ? profile_in_writer(rd->index().writer) : rd.error().message;
     };
-    EXPECT_EQ(run("create", {"--profile", "Quick"}), "Quick");
+    EXPECT_EQ(run("create", {"--profile", "Fast Extraction"}), "Fast Extraction");
     write_bytes(src / "b.txt", compressible_bytes(30'000, g));
-    EXPECT_EQ(run("update", {}), "Quick");
-    // This limit fits the 16 MiB blocks of Quick, and not the larger ones of Balanced and Maximum.
+    EXPECT_EQ(run("update", {}), "Fast Extraction");
+    // This limit fits the 4 MiB blocks of Fast Extraction, and not the larger ones of Balanced and Maximum.
     write_bytes(src / "limit.txt", compressible_bytes(30'000, g));
-    EXPECT_EQ(run("update", {"--dry-run", "--set", "resources.max_decode_memory_mib=16"}), "Quick");
+    EXPECT_EQ(run("update", {"--dry-run", "--set", "resources.max_decode_memory_mib=16"}), "Fast Extraction");
     write_bytes(src / "c.txt", compressible_bytes(30'000, g));
     EXPECT_EQ(run("update", {"--profile", "Maximum"}), "Maximum");
     EXPECT_EQ(run("update", {"--set", "resources.max_decode_memory_mib=16"}, cli::exit_usage), "Maximum");

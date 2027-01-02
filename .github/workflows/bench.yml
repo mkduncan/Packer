@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'sizes (full matrix vs external tools), compare (interleaved ratio vs baseline release), or update (silesia Maximum update speed)'
+        description: 'sizes (full matrix vs external tools), compare (interleaved ratio vs baseline release), update (silesia Maximum update speed), or kinds (settings for kinds of content)'
         required: false
         default: 'sizes'
         type: choice
-        options: [sizes, compare, update]
+        options: [sizes, compare, update, kinds]
       baseline_tag:
         description: 'Release tag for compare mode (e.g. v0.2.4)'
         required: false
@@ -193,7 +193,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        corpus: [public-text, logs, binaries, mixed, sources, wav-cc0, docs-office, gif-docs, base64-text, tables, enwik8, silesia]
+        corpus: [public-text, logs, binaries, mixed, sources, wav-cc0, docs-office, gif-docs, base64-text, tables, office, pdf, jar, game-data, tar-xz, sqlite, mail, iso, enwik8, silesia]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -201,12 +201,15 @@ jobs:
           path: .deps/dl
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
       # Every file is compared with its hash before it is used, and what is missing
-      # is downloaded and saved below, also when the run fails.
+      # is downloaded and saved below, also when the run fails. So the files of an
+      # older list of corpora serve too.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .bench-cache
           key: bench-ext-${{ matrix.corpus }}-${{ hashFiles('scripts/bench-corpora.json') }}-${{ github.run_id }}
-          restore-keys: bench-ext-${{ matrix.corpus }}-${{ hashFiles('scripts/bench-corpora.json') }}
+          restore-keys: |
+            bench-ext-${{ matrix.corpus }}-${{ hashFiles('scripts/bench-corpora.json') }}
+            bench-ext-${{ matrix.corpus }}-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bench-tools-linux
@@ -305,7 +308,10 @@ jobs:
         with:
           path: .bench-cache
           key: bench-ext-all-${{ hashFiles('scripts/bench-corpora.json') }}-${{ github.run_id }}
-          restore-keys: bench-ext-all-${{ hashFiles('scripts/bench-corpora.json') }}
+          restore-keys: |
+            bench-ext-all-${{ hashFiles('scripts/bench-corpora.json') }}
+            bench-ext-all-
+            bench-ext-enwik8-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bench-tools-linux
@@ -432,6 +438,56 @@ jobs:
             compare-windows.txt
           retention-days: 14
 
+  kinds-linux:
+    needs: build-tools
+    if: inputs.mode == 'kinds'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .bench-cache
+          key: bench-ext-kinds-${{ hashFiles('scripts/bench-corpora.json', 'scripts/bench-kinds.py') }}
+          restore-keys: |
+            bench-ext-kinds-
+            bench-ext-all-
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bench-tools-linux
+          path: stage-bin
+      - name: Build the corpora that hold the kinds
+        id: corpora
+        run: |
+          set -euo pipefail
+          chmod +x stage-bin/packer
+          mkdir -p .bench-cache
+          sudo apt-get update && sudo apt-get install -y flac 7zip
+          python3 scripts/bench-corpus.py --out /tmp/corpora \
+            --external-manifest scripts/bench-corpora.json --cache .bench-cache \
+            --deps-cache .deps/dl --only silesia sources tables wav-cc0 game-data
+      - name: Measure each kind with each method
+        run: |
+          set -euo pipefail
+          python3 scripts/bench-kinds.py --packer stage-bin/packer --corpora /tmp/corpora \
+            --cache .bench-cache --markdown bench-kinds.md
+          cat bench-kinds.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.corpora.outcome == 'success'
+        with:
+          path: .bench-cache
+          key: bench-ext-kinds-${{ hashFiles('scripts/bench-corpora.json', 'scripts/bench-kinds.py') }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bench-kinds
+          path: bench-kinds.md
+          retention-days: 14
+
   update-linux:
     needs: build-tools
     if: inputs.mode == 'update'
@@ -450,6 +506,7 @@ jobs:
           restore-keys: |
             bench-ext-silesia-${{ hashFiles('scripts/bench-corpora.json') }}
             bench-ext-all-${{ hashFiles('scripts/bench-corpora.json') }}
+            bench-ext-silesia-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bench-tools-linux

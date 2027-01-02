@@ -3,6 +3,7 @@
 #include "archive/pipeline.hpp"
 #include "archive/recovery.hpp"
 #include "core/unicode.hpp"
+#include "engine/content_settings.hpp"
 #include "engine/report_json.hpp"
 #include "engine/verify.hpp"
 #include "registry/registry.hpp"
@@ -103,6 +104,7 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
     s.chunks = x.chunks.size();
     s.streams = x.streams.size();
     std::map<std::pair<std::uint16_t, std::uint16_t>, MethodUse> uses;
+    std::map<std::pair<std::uint16_t, std::uint16_t>, std::map<std::string, std::uint64_t>> settings;
     std::set<std::uint64_t> dep_streams;
     for (const auto& b : x.blocks) {
         if (!b.dependencies.empty())
@@ -123,8 +125,23 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
             const std::uint64_t est = b.raw_size + inter * mult + b.decode_memory;
             s.max_block_decode_memory = std::max(s.max_block_decode_memory, est);
         }
-        for (const auto& st : b.stages)
+        for (const auto& st : b.stages) {
             ++uses[{st.method.id, st.method.version}].blocks;
+            const MethodEntry* e = Registry::instance().find(st.method.id);
+            if (!e || !e->block || std::ranges::none_of(e->info.params, [](const ParamSpec& p) {
+                    return p.general.has_value();
+                }))
+                continue;
+            auto params = parse_params(e->info, st.params, st.method.version);
+            if (!params)
+                continue;
+            if (&st == &b.stages.back()) // it wrote the packed data
+                if (const auto start = r.peek_block_payload(static_cast<std::uint64_t>(&b - x.blocks.data()),
+                                                            BlockMethod::kPeek))
+                    e->block->read_from_data(*start, *params);
+            if (const std::string special = special_values(e->info, *params); !special.empty())
+                ++settings[{st.method.id, st.method.version}][special];
+        }
     }
     s.dependency_streams = dep_streams.size();
     std::vector<std::uint32_t> chunk_refs(x.chunks.size(), 0), stream_refs(x.streams.size(), 0);
@@ -201,6 +218,7 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
     for (auto& [k, u] : uses) {
         u.id = k.first;
         u.version = k.second;
+        u.settings.assign(settings[k].begin(), settings[k].end());
         const MethodEntry* e = reg.find(u.id);
         u.key = e ? std::string(e->info.key) : std::format("unknown-{:#06x}", u.id);
         u.available = reg.can_decode(u.id, u.version);
@@ -280,6 +298,8 @@ std::string summary_to_json(const ArchiveSummary& s) {
                             {"blocks", u.blocks}, {"streams", u.streams}};
         if (!u.available)
             o["reason"] = u.reason;
+        for (const auto& [setting, blocks] : u.settings)
+            o["settings"][setting] = blocks;
         m.push_back(std::move(o));
     }
     j["methods"] = std::move(m);
@@ -343,9 +363,12 @@ std::string summary_to_text(const ArchiveSummary& s) {
     t += std::format("Mandatory:       {}\n", list(s.mandatory_features));
     t += std::format("Optional:        {}\n", list(s.optional_features));
     t += "Methods:\n";
-    for (const auto& u : s.methods)
+    for (const auto& u : s.methods) {
         t += std::format("  {:<16} id {:#06x} v{}  blocks {}  streams {}  {}\n", u.key, u.id, u.version,
                          u.blocks, u.streams, u.available ? "available" : "UNAVAILABLE: " + u.reason);
+        for (const auto& [setting, blocks] : u.settings)
+            t += std::format("  {:<16} {} of these blocks with {}\n", "", blocks, setting);
+    }
     t += std::format("Decodable here:  {}\n", s.decodable ? "yes" : "no");
     if (!s.index_warning.empty())
         t += "Warning:         " + s.index_warning + "\n";

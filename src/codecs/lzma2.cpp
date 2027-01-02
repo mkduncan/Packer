@@ -21,7 +21,7 @@ extern "C" {
 namespace packer::codecs {
 namespace {
 
-enum : std::size_t { p_preset, p_extreme, p_dict_log, p_mf, p_depth, p_nice, p_encoder };
+enum : std::size_t { p_preset, p_extreme, p_dict_log, p_mf, p_depth, p_nice, p_encoder, p_lc, p_lp, p_pb };
 
 // Longest match LZMA can code (liblzma documents nice_len as 2..273).
 constexpr std::int64_t kMaxNiceLen = 273;
@@ -91,6 +91,35 @@ constexpr ParamSpec kParams[] = {
      .def = 0,
      .stored = true,
      .choices = kEncoders},
+    {.key = "lc",
+     .label = "Literal context bits (lc)",
+     .help =
+         "High bits of the previous byte that help to predict the next one (0-4, with lc + lp <= 4). -1 = "
+         "by content; 3 where that says nothing. Text gains from 4.",
+     .min = -1,
+     .max = 4,
+     .def = -1,
+     .stored = false,
+     .general = 3},
+    {.key = "lp",
+     .label = "Literal position bits (lp)",
+     .help = "Bytes are predicted apart for each place within units of 2^lp bytes (0-4, with lc + lp <= 4). "
+             "-1 = by content; 0 where that says nothing. Machine code of 4-byte instructions and tables of "
+             "numbers gain from 2 or 3.",
+     .min = -1,
+     .max = 4,
+     .def = -1,
+     .stored = false,
+     .general = 0},
+    {.key = "pb",
+     .label = "Position bits (pb)",
+     .help = "Matches are coded apart for each place within units of 2^pb bytes (0-4). -1 = by content; 2 "
+             "where that says nothing. Text, which has no such units, gains from 0.",
+     .min = -1,
+     .max = 4,
+     .def = -1,
+     .stored = false,
+     .general = 2},
 };
 
 constexpr std::uint32_t kMinDict = LZMA_DICT_SIZE_MIN;
@@ -110,6 +139,9 @@ lzma_options_lzma options_for(const ParamValues& p) {
         o.depth = static_cast<std::uint32_t>(p[p_depth]);
     if (p[p_nice])
         o.nice_len = static_cast<std::uint32_t>(p[p_nice]);
+    o.lc = static_cast<std::uint32_t>(settled(kParams[p_lc], p[p_lc]));
+    o.lp = static_cast<std::uint32_t>(settled(kParams[p_lp], p[p_lp]));
+    o.pb = static_cast<std::uint32_t>(settled(kParams[p_pb], p[p_pb]));
     return o;
 }
 
@@ -129,10 +161,20 @@ void sdk_free(ISzAllocPtr, void* p) {
 }
 const ISzAlloc kSdkAlloc = {sdk_alloc, sdk_free};
 
+// 7-Zip's encoder asks after each chunk of at most 2 MiB whether to go on.
+struct SdkProgress {
+    ICompressProgress vt;
+    const std::stop_token* stop;
+};
+SRes sdk_progress(ICompressProgressPtr p, UInt64, UInt64) {
+    return reinterpret_cast<const SdkProgress*>(p)->stop->stop_requested() ? SZ_ERROR_PROGRESS : SZ_OK;
+}
+
 // The same settings for 7-Zip's encoder: match length (fb), search depth (mc;
-// 0 = its default), match finder, literal and position bits, and a
-// single-threaded solid stream with the dictionary as given.
-Result<Bytes> sdk_encode(ByteSpan in, const lzma_options_lzma& o) {
+// 0 = its default), match finder, literal and position bits, and one solid
+// stream with the dictionary as given. With two threads the second looks for
+// the matches, which changes no byte of the stream (D-0113).
+Result<Bytes> sdk_encode(ByteSpan in, const lzma_options_lzma& o, int threads, const std::stop_token& stop) {
     CLzma2EncProps p;
     Lzma2EncProps_Init(&p);
     p.lzmaProps.dictSize = o.dict_size;
@@ -144,11 +186,11 @@ Result<Bytes> sdk_encode(ByteSpan in, const lzma_options_lzma& o) {
     p.lzmaProps.btMode = (o.mf & 0x10) ? 1 : 0;
     p.lzmaProps.numHashBytes = static_cast<int>(o.mf & 0x0F);
     p.lzmaProps.mc = o.depth;
-    p.lzmaProps.numThreads = 1;
+    p.lzmaProps.numThreads = threads;
     p.blockSize = LZMA2_ENC_PROPS_BLOCK_SIZE_SOLID;
     p.numBlockThreads_Reduced = 1;
     p.numBlockThreads_Max = 1;
-    p.numTotalThreads = 1;
+    p.numTotalThreads = threads;
     CLzma2EncHandle h = Lzma2Enc_Create(&kSdkAlloc, &kSdkAlloc);
     if (!h)
         return make_error(ErrorCode::out_of_memory, "lzma2: out of memory");
@@ -157,9 +199,14 @@ Result<Bytes> sdk_encode(ByteSpan in, const lzma_options_lzma& o) {
     std::size_t n = out.size() - 1;
     if (r == SZ_OK) {
         out[0] = Lzma2Enc_WriteProperties(h);
-        r = Lzma2Enc_Encode2(h, nullptr, out.data() + 1, &n, nullptr, in.data(), in.size(), nullptr);
+        const SdkProgress progress{{sdk_progress}, &stop};
+        r = Lzma2Enc_Encode2(h, nullptr, out.data() + 1, &n, nullptr, in.data(), in.size(), &progress.vt);
     }
     Lzma2Enc_Destroy(h);
+    if (r == SZ_ERROR_THREAD && threads > 1) // the system starts no more threads
+        return sdk_encode(in, o, 1, stop);
+    if (r == SZ_ERROR_PROGRESS)
+        return make_error(ErrorCode::cancelled, "cancelled");
     if (r == SZ_ERROR_MEM)
         return make_error(ErrorCode::out_of_memory, "lzma2: out of memory");
     if (r != SZ_OK)
@@ -213,6 +260,9 @@ public:
         if (p[p_nice] == 1)
             return make_error(ErrorCode::invalid_argument, "nice_len must be 0 (from the preset) or 2..273");
         const lzma_options_lzma o = options_for(p);
+        if (o.lc + o.lp > LZMA_LCLP_MAX)
+            return make_error(ErrorCode::invalid_argument,
+                              "lc + lp must be at most 4 (liblzma decoder limit)");
         const std::uint32_t need = o.mf == LZMA_MF_HC3 || o.mf == LZMA_MF_BT3 ? 3
                                    : o.mf == LZMA_MF_BT2                      ? 2
                                                                               : 4;
@@ -232,7 +282,7 @@ public:
         lzma_options_lzma o = options_for(p);
         o.dict_size = effective_dict(p, in.size());
         if (p[p_encoder] == 1)
-            return sdk_encode(in, o);
+            return sdk_encode(in, o, ctx.second_thread ? 2 : 1, ctx.stop);
         lzma_filter filters[] = {{LZMA_FILTER_LZMA2, &o}, {LZMA_VLI_UNKNOWN, nullptr}};
         std::uint32_t props_size = 0;
         if (lzma_properties_size(&props_size, filters) != LZMA_OK || props_size != 1)
@@ -268,8 +318,11 @@ public:
         const lzma_allocator alloc{&CappedAllocator::calloc_cb, &CappedAllocator::free_cb, &cap};
         lzma_options_lzma* opts = nullptr;
         lzma_filter filters[] = {{LZMA_FILTER_LZMA2, nullptr}, {LZMA_VLI_UNKNOWN, nullptr}};
-        if (lzma_properties_decode(&filters[0], &alloc, in.data(), 1) != LZMA_OK)
+        if (lzma_properties_decode(&filters[0], &alloc, in.data(), 1) != LZMA_OK) {
+            if (cap.exceeded())
+                return make_error(ErrorCode::out_of_memory, "lzma2: out of memory");
             return make_error(ErrorCode::corrupt, "lzma2: invalid property byte");
+        }
         opts = static_cast<lzma_options_lzma*>(filters[0].options);
         std::size_t in_pos = 1, out_pos = 0;
         std::uint8_t none = 0; // liblzma rejects a null output pointer even for zero bytes
@@ -359,13 +412,25 @@ public:
         return std::nullopt;
     }
 
-    // The other encoder; 7-Zip's with the extreme preset's longest matches
+    void read_from_data(ByteSpan start, ParamValues& p) const override {
+        // The dictionary's byte, then the first chunk. One that is packed and brings lc, lp, and pb (always,
+        // unless stored chunks come before it) has them in its sixth byte.
+        if (start.size() < 7 || start[1] < 0xC0 || start[6] >= 9 * 5 * 5)
+            return;
+        p[p_lc] = start[6] % 9;
+        p[p_lp] = start[6] / 9 % 5;
+        p[p_pb] = start[6] / 45;
+    }
+
+    // Beside liblzma's encoder 7-Zip's, with the extreme preset's longest matches
     // and deeper search, which paid on executables and source code (D-0066).
+    // liblzma's is no alternative to it: it made no block smaller (D-0113).
     std::vector<ParamValues> alternatives(const ParamValues& p) const override {
+        if (p[p_encoder] == 1)
+            return {};
         ParamValues q = p;
-        q[p_encoder] = 1 - p[p_encoder];
-        if (q[p_encoder] == 1)
-            q[p_extreme] = 1;
+        q[p_encoder] = 1;
+        q[p_extreme] = 1;
         return {q};
     }
 };

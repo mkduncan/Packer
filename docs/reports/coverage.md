@@ -1,20 +1,20 @@
 # First-party code coverage (D-0052)
 
-Produced on 2026-12-31 by `scripts/coverage.ps1` on the `win-coverage` preset (`clang-cl 22.1.3` source-based coverage, Debug, GUI included; GitHub Actions `windows-2025` CI run `52972676978` on commit `636949123e62`, whose source files and tests are those of `0.9.0`) over the fast and full test tiers: 964 of 964 tests passed (including all reference archives of `format-1.0`, `format-1.1`, `format-1.1b`, `format-1.1c`, `format-1.2`, and `compat-regressions`). Only `src/` is reported; tests, fuzz targets, and third-party dependencies are excluded. Compared to `v0.8.0` (run `52777144787`, `55,049` lines), `src/` grew to `57,242` lines: lines `88.01%` to `88.27%` (`+0.26%`), functions `94.68%` to `94.81%` (`+0.13%`), regions `86.49%` to `86.69%` (`+0.20%`), and branches `75.42%` to `75.82%` (`+0.40%`). Of the new files, `src/engine/selection.cpp` is covered at `100.00%` of its lines, `src/core/work_meter.cpp` at `98.37%`, `src/engine/old_version.cpp` at `96.86%`, and `src/transforms/wav_takx.cpp` at `93.71%`. The least covered large file is `src/gui/views.cpp` at `65.64%`. Exact `llvm-cov` report below.
+Produced on 2026-12-31 by `scripts/coverage.ps1` on the `win-coverage` preset (`clang-cl 22.1.3` source-based coverage, Debug, GUI included; GitHub Actions `windows-2025` CI run `53003816825` on commit `648faa7`, the release commit of `0.9.0`) over the fast and full test tiers: 964 of 964 tests passed (including all reference archives of `format-1.0`, `format-1.1`, `format-1.1b`, `format-1.1c`, `format-1.2`, and `compat-regressions`). Only `src/` is reported; tests, fuzz targets, and third-party dependencies are excluded. Compared to `v0.8.0` (run `52777144787`, `55,049` lines), `src/` grew to `57,242` lines: lines `88.01%` to `88.29%` (`+0.28%`), functions `94.68%` to `94.81%` (`+0.13%`), regions `86.49%` to `86.72%` (`+0.23%`), and branches `75.42%` to `75.83%` (`+0.41%`). Of the new files, `src/engine/selection.cpp` is covered at `100.00%` of its lines, `src/core/work_meter.cpp` at `98.37%`, `src/engine/old_version.cpp` at `96.86%`, and `src/transforms/wav_takx.cpp` at `93.71%`. The least covered large file is `src/gui/views.cpp` at `65.66%`. Exact `llvm-cov` report below.
 
 ```
 Filename                           Regions    Missed Regions     Cover   Functions  Missed Functions  Executed       Lines      Missed Lines     Cover    Branches   Missed Branches     Cover
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 analysis\identify.cpp                 2178               220    89.90%          56                 0   100.00%        1699               246    85.52%        1952               366    81.25%
-analysis\signatures.cpp                301                15    95.02%          21                 0   100.00%         432                14    96.76%         246                35    85.77%
+analysis\signatures.cpp                301                15    95.02%          21                 0   100.00%         432                14    96.76%         246                34    86.18%
 archive\codec.cpp                     1491               100    93.29%          44                 0   100.00%        1251                48    96.16%         892               113    87.33%
 archive\crypto.cpp                     311                40    87.14%          24                 0   100.00%         249                 8    96.79%         140                48    65.71%
 archive\crypto.hpp                       5                 0   100.00%           5                 0   100.00%           5                 0   100.00%           0                 0         -
 archive\format.hpp                      10                 2    80.00%           2                 0   100.00%           2                 0   100.00%           5                 0   100.00%
 archive\graph.cpp                       51                 1    98.04%           4                 0   100.00%          84                 1    98.81%          36                 1    97.22%
 archive\graph.hpp                        3                 0   100.00%           3                 0   100.00%           9                 0   100.00%           0                 0         -
-archive\pipeline.cpp                   190                17    91.05%           5                 0   100.00%         175                21    88.00%         118                14    88.14%
-archive\reader.cpp                    1555               124    92.03%          96                 2    97.92%        1841               142    92.29%        1091               179    83.59%
+archive\pipeline.cpp                   190                17    91.05%           5                 0   100.00%         175                21    88.00%         118                16    86.44%
+archive\reader.cpp                    1555               123    92.09%          96                 2    97.92%        1841               140    92.40%        1091               177    83.78%
 archive\reader.hpp                      31                 2    93.55%          22                 0   100.00%          26                 0   100.00%           5                 0   100.00%
 archive\recovery.cpp                   363                20    94.49%          43                 0   100.00%         510                 9    98.24%         219                35    84.02%
 archive\recovery.hpp                     9                 1    88.89%           6                 1    83.33%          10                 1    90.00%           2                 0   100.00%
@@ -31,16 +31,16 @@ codecs\deflate.cpp                      49                 5    89.80%          
 codecs\deflate64.cpp                   520                17    96.73%          44                 0   100.00%         710                20    97.18%         360                24    93.33%
 codecs\filters.cpp                     276                 4    98.55%          59                 0   100.00%         472                 4    99.15%         159                 7    95.60%
 codecs\kanzi.cpp                       160                14    91.25%          20                 1    95.00%         223                18    91.93%          93                10    89.25%
-codecs\lz4.cpp                          76                 7    90.79%           9                 0   100.00%         103                 8    92.23%          42                 9    78.57%
+codecs\lz4.cpp                          76                 8    89.47%           9                 0   100.00%         103                 8    92.23%          42                10    76.19%
 codecs\lzfse.cpp                        38                 4    89.47%           5                 0   100.00%          65                 4    93.85%          22                 4    81.82%
 codecs\lzma.cpp                        227                48    78.85%          18                 2    88.89%         265                61    76.98%         131                46    64.89%
 codecs\lzma2.cpp                       209                25    88.04%          18                 0   100.00%         254                30    88.19%         119                28    76.47%
-codecs\ppmd.cpp                         92                14    84.78%          19                 1    94.74%         137                18    86.86%          46                11    76.09%
+codecs\ppmd.cpp                         92                14    84.78%          19                 1    94.74%         137                18    86.86%          46                12    73.91%
 codecs\snappy.cpp                       35                 3    91.43%           5                 0   100.00%          61                 3    95.08%          16                 3    81.25%
 codecs\store.cpp                        10                 0   100.00%           5                 0   100.00%          38                 0   100.00%           4                 0   100.00%
 codecs\zopfli.cpp                       43                 4    90.70%           7                 0   100.00%          79                 4    94.94%          24                 4    83.33%
 codecs\zpaq.cpp                        147                15    89.80%          26                 0   100.00%         226                17    92.48%          92                14    84.78%
-codecs\zstd.cpp                        263                44    83.27%          17                 0   100.00%         251                27    89.24%         164                45    72.56%
+codecs\zstd.cpp                        263                39    85.17%          17                 0   100.00%         251                23    90.84%         164                42    74.39%
 config\layout.cpp                       60                 3    95.00%           4                 0   100.00%          63                 3    95.24%          46                 4    91.30%
 config\profile.cpp                     647                38    94.13%          38                 0   100.00%         848                42    95.05%         565                83    85.31%
 config\profile.hpp                     118                 0   100.00%          10                 0   100.00%          10                 0   100.00%          64                 0   100.00%
@@ -61,22 +61,22 @@ core\serialize.hpp                      99                 3    96.97%          
 core\system_info.cpp                   246                25    89.84%          22                 0   100.00%         298                23    92.28%         188                66    64.89%
 core\unicode.cpp                       139                 6    95.68%          11                 0   100.00%         183                 4    97.81%         100                14    86.00%
 core\version.cpp                         1                 0   100.00%           1                 0   100.00%           8                 0   100.00%           0                 0         -
-core\work_meter.cpp                     64                 3    95.31%          12                 0   100.00%         123                 2    98.37%          40                 3    92.50%
+core\work_meter.cpp                     64                 3    95.31%          12                 0   100.00%         123                 2    98.37%          40                 4    90.00%
 core\work_meter.hpp                     13                 0   100.00%           6                 0   100.00%          10                 0   100.00%           2                 0   100.00%
 engine\analyze.cpp                     735               106    85.58%          24                 1    95.83%        1212               116    90.43%         572               136    76.22%
 engine\bench.cpp                       377                64    83.02%          32                 1    96.88%         623                61    90.21%         292                91    68.84%
 engine\bench.hpp                         3                 0   100.00%           1                 0   100.00%           1                 0   100.00%           4                 1    75.00%
 engine\content_map.cpp                 289                53    81.66%          21                 1    95.24%         444                59    86.71%         260                66    74.62%
 engine\content_map.hpp                   2                 0   100.00%           2                 0   100.00%           4                 0   100.00%           0                 0         -
-engine\create.cpp                     1834               271    85.22%         116                 7    93.97%        2568               221    91.39%        1317               323    75.47%
+engine\create.cpp                     1834               270    85.28%         116                 7    93.97%        2568               221    91.39%        1317               319    75.78%
 engine\create_internal.hpp              60                 0   100.00%          16                 0   100.00%          54                 0   100.00%          38                 3    92.11%
 engine\decode_times.cpp                 26                 3    88.46%           3                 0   100.00%          48                 2    95.83%          18                 3    83.33%
-engine\decompose.cpp                   698                75    89.26%          38                 0   100.00%         802                80    90.02%         494               101    79.55%
+engine\decompose.cpp                   698                75    89.26%          38                 0   100.00%         802                80    90.02%         494               102    79.35%
 engine\decompose.hpp                     7                 2    71.43%           7                 2    71.43%          13                 4    69.23%           0                 0         -
 engine\dedup.cpp                       188                11    94.15%          17                 1    94.12%         262                19    92.75%         162                20    87.65%
 engine\dedup.hpp                         8                 0   100.00%           4                 0   100.00%          11                 0   100.00%           8                 0   100.00%
 engine\dictionary.cpp                  271                59    78.23%          20                 0   100.00%         421                59    85.99%         214                78    63.55%
-engine\extract.cpp                    1453               174    88.02%          70                 0   100.00%        1961               230    88.27%        1230               266    78.37%
+engine\extract.cpp                    1453               172    88.16%          70                 0   100.00%        1961               228    88.37%        1230               262    78.70%
 engine\extract.hpp                       1                 0   100.00%           1                 0   100.00%           1                 0   100.00%           0                 0         -
 engine\inspect.cpp                     195                36    81.54%           8                 1    87.50%         350                48    86.29%         184                40    78.26%
 engine\old_version.cpp                 123                10    91.87%           8                 0   100.00%         191                 6    96.86%          82                14    82.93%
@@ -97,21 +97,21 @@ engine\selftest.hpp                      3                 0   100.00%          
 engine\update.cpp                     2166               311    85.64%          63                 7    88.89%        3424               403    88.23%        1847               458    75.20%
 engine\verify.cpp                      178                15    91.57%           8                 0   100.00%         251                 8    96.81%         120                21    82.50%
 engine\verify.hpp                        3                 0   100.00%           1                 0   100.00%           1                 0   100.00%           4                 1    75.00%
-filesystem\file.cpp                    513               136    73.49%          41                 4    90.24%         625               126    79.84%         296               109    63.18%
+filesystem\file.cpp                    513               135    73.68%          41                 4    90.24%         625               125    80.00%         296               107    63.85%
 filesystem\file.hpp                     12                 1    91.67%           8                 1    87.50%          10                 1    90.00%           6                 2    66.67%
-filesystem\metadata.cpp                381                64    83.20%          16                 2    87.50%         304                55    81.91%         260                87    66.54%
+filesystem\metadata.cpp                381                64    83.20%          16                 2    87.50%         304                55    81.91%         260                86    66.92%
 filesystem\os.cpp                       70                17    75.71%           8                 0   100.00%          76                13    82.89%          54                18    66.67%
 filesystem\scan.cpp                    376                44    88.30%          25                 0   100.00%         440                53    87.95%         235                64    72.77%
 gui\diagnostic_log.cpp                  63                 7    88.89%           7                 0   100.00%          67                 5    92.54%          40                 8    80.00%
 gui\diagnostic_log.hpp                   1                 0   100.00%           1                 0   100.00%           1                 0   100.00%           0                 0         -
 gui\i18n.cpp                           132                17    87.12%           7                 0   100.00%         107                14    86.92%         126                42    66.67%
-gui\main.cpp                           784               139    82.27%          24                 3    87.50%        1050               164    84.38%         642               197    69.31%
-gui\model.cpp                         1621               206    87.29%         203                 7    96.55%        3026               307    89.85%        1260               272    78.41%
+gui\main.cpp                           784               138    82.40%          24                 3    87.50%        1050               163    84.48%         642               196    69.47%
+gui\model.cpp                         1621               203    87.48%         203                 7    96.55%        3026               305    89.92%        1260               269    78.65%
 gui\model.hpp                           55                 4    92.73%          39                 4    89.74%          57                 6    89.47%          10                 0   100.00%
 gui\platform.cpp                        46                30    34.78%          12                 8    33.33%          60                43    28.33%          24                20    16.67%
 gui\platform.hpp                         3                 1    66.67%           2                 1    50.00%           2                 1    50.00%           0                 0         -
-gui\views.cpp                         2306               984    57.33%         117                49    58.12%        4106              1411    65.64%        2060              1060    48.54%
-registry\method.cpp                     98                 6    93.88%          12                 1    91.67%         102                 7    93.14%          63                 6    90.48%
+gui\views.cpp                         2306               983    57.37%         117                49    58.12%        4106              1410    65.66%        2060              1059    48.59%
+registry\method.cpp                     98                 6    93.88%          12                 1    91.67%         102                 7    93.14%          63                 5    92.06%
 registry\method.hpp                     20                 4    80.00%          10                 2    80.00%          22                 4    81.82%          10                 2    80.00%
 registry\registry.cpp                   75                 5    93.33%          13                 0   100.00%         258                 6    97.67%          84                12    85.71%
 registry\registry.hpp                    3                 0   100.00%           3                 0   100.00%           3                 0   100.00%           0                 0         -
@@ -122,10 +122,10 @@ transforms\brotli_rebuild.cpp          365                42    88.49%          
 transforms\bzip2_rebuild.cpp           259                12    95.37%          14                 0   100.00%         279                 7    97.49%         171                31    81.87%
 transforms\column_split.cpp            520                 4    99.23%          28                 0   100.00%         495                 3    99.39%         373                14    96.25%
 transforms\container_split.cpp        1511               134    91.13%          43                 0   100.00%        1210               100    91.74%        1217               317    73.95%
-transforms\deflate_rebuild.cpp        1846               167    90.95%          95                 1    98.95%        2305               186    91.93%        1377               244    82.28%
+transforms\deflate_rebuild.cpp        1846               167    90.95%          95                 1    98.95%        2305               185    91.97%        1377               252    81.70%
 transforms\gif_rebuild.cpp             531                24    95.48%          33                 0   100.00%         592                20    96.62%         377                39    89.66%
 transforms\image_filter.cpp            763                77    89.91%          23                 1    95.65%         647                62    90.42%         583               180    69.13%
-transforms\jpeg_brunsli.cpp            222                24    89.19%          12                 0   100.00%         246                35    85.77%         160                36    77.50%
+transforms\jpeg_brunsli.cpp            222                25    88.74%          12                 0   100.00%         246                38    84.55%         160                43    73.12%
 transforms\jpeg_jxl.cpp                246                39    84.15%          14                 1    92.86%         283                45    84.10%         174                65    62.64%
 transforms\jxl_rebuild.cpp             349                40    88.54%          15                 1    93.33%         336                41    87.80%         243                82    66.26%
 transforms\lz4_rebuild.cpp             408                51    87.50%          24                 0   100.00%         475                52    89.05%         277                65    76.53%
@@ -141,7 +141,7 @@ transforms\wav_flac.cpp                175                14    92.00%          
 transforms\wav_takx.cpp                126                10    92.06%          11                 0   100.00%         175                11    93.71%          84                17    79.76%
 transforms\webp_rebuild.cpp            280                23    91.79%          10                 0   100.00%         279                21    92.47%         191                48    74.87%
 transforms\xz_rebuild.cpp              777                89    88.55%          27                 0   100.00%         659                74    88.77%         473               154    67.44%
-transforms\zstd_rebuild.cpp            503                44    91.25%          31                 0   100.00%         491                40    91.85%         349                77    77.94%
+transforms\zstd_rebuild.cpp            503                44    91.25%          31                 0   100.00%         491                40    91.85%         349                75    78.51%
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-TOTAL                                46110              6135    86.69%        2929               152    94.81%       57242              6714    88.27%       34245              8282    75.82%
+TOTAL                                46110              6122    86.72%        2929               152    94.81%       57242              6703    88.29%       34245              8278    75.83%
 ```

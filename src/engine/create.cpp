@@ -12,6 +12,7 @@
 #include "engine/dedup.hpp"
 #include "engine/dictionary.hpp"
 #include "engine/policy.hpp"
+#include "engine/search_ahead.hpp"
 #include "engine/verify.hpp"
 #include "filesystem/file.hpp"
 #include "filesystem/os.hpp"
@@ -264,6 +265,49 @@ BuilderBudgets compute_builder_budgets(const config::Profile& profile, Optimizer
     return bb;
 }
 
+bool repeats_far(ByteSpan block, unsigned threads) {
+    constexpr std::size_t kWindow = 32;
+    const auto load = [&](std::size_t i) {
+        std::uint64_t v = 0;
+        std::memcpy(&v, block.data() + i, 8);
+        return v;
+    };
+    // 0 for the windows that are not chosen, and for a byte or a pattern that repeats.
+    const auto chosen = [&](std::size_t i) -> std::uint64_t {
+        const std::uint64_t a = load(i);
+        if ((a * 0x9E3779B97F4A7C15u) >> 56 != 0 || a == load(i + 8))
+            return 0;
+        std::uint64_t h = a;
+        for (const std::size_t k : {8u, 16u, 24u})
+            h = (h ^ load(i + k)) * 0xC2B2AE3D27D4EB4Fu + (h >> 29);
+        return h;
+    };
+    const auto windows = [&](std::size_t from, std::size_t to) {
+        std::vector<std::uint64_t> out;
+        out.reserve((to - from) / 200);
+        for (std::size_t i = from; i + kWindow <= to; ++i)
+            if (const auto h = chosen(i))
+                out.push_back(h);
+        std::ranges::sort(out);
+        return out;
+    };
+    const std::size_t half = block.size() / 2;
+    std::vector<std::uint64_t> first, second;
+    if (threads > 1) {
+        auto other = spawn_task([&] { return windows(0, half); });
+        second = windows(half, block.size());
+        first = other.get();
+    } else {
+        first = windows(0, half);
+        second = windows(half, block.size());
+    }
+    const std::size_t all = second.size();
+    // What comes again within the second half needs no larger block.
+    const auto seen = static_cast<std::size_t>(
+        std::ranges::count_if(second, [&](std::uint64_t h) { return std::ranges::binary_search(first, h); }));
+    return all >= 64 && seen * 8 >= all;
+}
+
 Builder::Builder(ArchiveWriter& w, const OptimizerConfig& cfg, std::size_t block_size, unsigned threads,
                  std::uint64_t inflight_budget, std::uint64_t open_budget, std::uint64_t temp_limit,
                  const DedupSettings& dedup, std::size_t max_dedup_entries, Progress& pr,
@@ -418,6 +462,7 @@ Result<std::optional<std::vector<ChunkRange>>> Builder::try_delta(const std::sha
     hint.lane = "delta (" + route.lane + ")";
     hint.formats.clear();
     hint.filters.clear();
+    hint.contents.clear();
     hint.add(c, data->size());
     hint.dictionary = BlockHint::Dictionary{base_stream, std::move(base), true};
     ++delta_blocks;
@@ -482,7 +527,7 @@ bool Builder::codec_sees(std::uint64_t stream, const BlockHint& route, std::uint
     if (it == lanes_.end() || !dedup_.longest_reach || !codec_lane(route))
         return false;
     const Lane& L = it->second;
-    if (L.buf.size() + size > route.block_size(block_size_))
+    if (L.buf.size() + size > std::max(L.grown, route.block_size(block_size_)))
         return false;
     std::uint64_t first = std::numeric_limits<std::uint64_t>::max();
     for (const auto& r : w_.index().streams[static_cast<std::size_t>(stream)].chunks)
@@ -622,7 +667,7 @@ Result<std::optional<Builder::Where>> Builder::append_new(ByteSpan data) {
         Lane& L = *cur_;
         const std::uint64_t id = L.open ? *L.open : open_chunk(L);
         ChunkDesc& c = all_chunks_[static_cast<std::size_t>(id)];
-        const auto block_size = static_cast<std::size_t>(L.hint.block_size(block_size_));
+        const auto block_size = static_cast<std::size_t>(L.grown ? L.grown : L.hint.block_size(block_size_));
         std::size_t take = std::min(block_size - L.buf.size(), data.size());
         if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size) {
             const std::size_t cap = static_cast<std::size_t>(cfg_.slow_decode_block_cap);
@@ -638,7 +683,10 @@ Result<std::optional<Builder::Where>> Builder::append_new(ByteSpan data) {
         open_bytes_ += take;
         pr_.memory_in_use += take;
         data = data.subspan(take);
-        if (L.buf.size() == block_size) {
+        if (L.buf.size() == block_size && may_grow(L)) {
+            L.grown = std::uint64_t{block_size} * 2;
+            L.buf.reserve(static_cast<std::size_t>(L.grown));
+        } else if (L.buf.size() == block_size) {
             PACKER_TRY_STATUS(seal(L));
         } else {
             if (cfg_.slow_decode_block_cap != 0 && cfg_.slow_decode_block_cap < block_size &&
@@ -880,6 +928,20 @@ Status Builder::seal_dictionary(Lane& L) {
     return {};
 }
 
+// Whether a full block becomes twice as large: its content repeats over a
+// distance that the next block would cut, a codec sees that, and the limits of
+// the profile hold for a block of that size (D-0116).
+bool Builder::may_grow(const Lane& L) const {
+    constexpr std::uint64_t kSmallest = 32ull << 20, kLargest = 128ull << 20;
+    const std::uint64_t size = std::uint64_t{L.buf.size()} * 2;
+    if (cfg_.depth == 0 || block_size_ < kSmallest || size > kLargest || size > open_budget_ ||
+        L.hint.max_block || !codec_lane(L.hint) ||
+        (cfg_.max_decode_memory && size * 2 > cfg_.max_decode_memory) ||
+        (cfg_.codec_memory_budget && block_need(L.hint, size) > cfg_.codec_memory_budget))
+        return false;
+    return repeats_far(L.buf, threads_);
+}
+
 Status Builder::seal(Lane& L) {
     close_chunk(L);
     PACKER_TRY_STATUS(dictionary_step(L));
@@ -892,6 +954,8 @@ Status Builder::seal(Lane& L) {
     auto raw = std::make_shared<Bytes>(std::move(L.buf));
     L.buf = Bytes();
     BlockHint hint = L.hint;
+    hint.grown = L.grown && raw->size() > hint.block_size(block_size_) ? raw->size() : 0;
+    L.grown = 0;
     // A large block is hardly made of small changes, and a dictionary would keep it from being cut.
     if (!hint.dictionary && raw->size() <= 2 * kMaxVersionDictionary)
         hint.dictionary = old_dictionary(L.versions);
@@ -899,6 +963,7 @@ Status Builder::seal(Lane& L) {
     hint.allow_split = (cfg_.slow_decode_block_cap != 0 && !hint.dictionary);
     L.hint.formats.clear();
     L.hint.filters.clear();
+    L.hint.contents.clear();
     L.hint.origins.clear();
     open_bytes_ -= raw->size();
     pr_.memory_in_use -= raw->size();
@@ -1207,7 +1272,7 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
                                      const config::Profile& profile, bool deterministic, bool reencode,
                                      const std::optional<fs::FileStamp>& expected_identity,
                                      fs::FileStamp* stamp_out, Progress& pr, const std::stop_token& stop,
-                                     unsigned threads) {
+                                     unsigned threads, Findings* found) {
     for (int attempt = 0; attempt < 3; ++attempt) {
         const auto item_start = std::chrono::steady_clock::now();
         const auto item_paused0 = pr.paused_duration();
@@ -1348,6 +1413,7 @@ Result<ReadOutcome> read_stream_into(Builder& b, SharedStreams& shared, SimilarS
             BuilderSink sink(b, shared, index, profile, name);
             Decomposer d(sink, b.transforms, profile, name, deadline, stop, before.size, threads,
                          profile.optimization.transform_guard ? &b.cfg() : nullptr, &b.skipped_candidates);
+            d.use(found);
             std::uint64_t origin_kind = 0;
             if (reencode) {
                 if (cls.format == "png") {
@@ -1792,6 +1858,9 @@ void apply_deterministic_stripping(fs::ScanResult& scan, const CreateOptions& o,
     wo.uuid = derive_uuid(scan, o.profile);
 }
 
+// Bytes that the search of the next files may hold.
+constexpr std::uint64_t kSearchedAhead = 96ull << 20;
+
 // Phase 2: read, classify, transform, deduplicate, and ingest every scanned
 // entry and its alternate streams into the block builder and index.
 Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, ArchiveWriter& w, Builder& b,
@@ -1882,7 +1951,7 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
             std::uint64_t alt_bytes = 0;
         };
         std::vector<FileIngest> ingested(scan.entries.size());
-        auto ingest_one_file = [&](std::size_t idx) -> Status {
+        auto ingest_one_file = [&](std::size_t idx, Findings* found) -> Status {
             fs::ScanEntry& se = scan.entries[idx];
             const std::string shown = fs::os::display(se.source);
             pr.set_item(shown);
@@ -1891,7 +1960,7 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
             auto r =
                 read_stream_into(b, shared, similar, x, se.source, paths[idx], o.profile, o.deterministic,
                                  o.profile.optimization.fidelity == config::Fidelity::content, se.stamp,
-                                 &fi.stamp, pr, stop, threads);
+                                 &fi.stamp, pr, stop, threads, found);
             if (!r)
                 return make_item_error(shown, r.error());
             fi.outcome = *r;
@@ -1918,7 +1987,16 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
             fi.ok = !fi.alt_failed;
             return {};
         };
-        for (const std::size_t i : ingest_indices) {
+        std::vector<SearchAhead::File> files;
+        files.reserve(ingest_indices.size());
+        for (const std::size_t i : ingest_indices)
+            files.push_back({&scan.entries[i].source, paths[i], scan.entries[i].entry.size});
+        // Under a memory limit one file after another is searched: how much is left
+        // for a transform must not depend on the files beside it.
+        SearchAhead ahead(std::move(files), o.profile, b.cfg(), shared.active(),
+                          o.deterministic ? 0 : o.profile.resources.item_deadline_seconds,
+                          b.cfg().codec_memory_budget ? 1 : threads, kSearchedAhead, stop);
+        for (std::size_t at = 0; at < ingest_indices.size(); ++at) {
             read_time();
             pr.pause_point(stop);
             (void)check_hard_limit();
@@ -1926,7 +2004,8 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
                 w.abandon();
                 return std::unexpected(failed(Error{ErrorCode::cancelled, "cancelled"}));
             }
-            PACKER_TRY_STATUS(ingest_one_file(i));
+            const auto found = ahead.take(at);
+            PACKER_TRY_STATUS(ingest_one_file(ingest_indices[at], found.get()));
         }
 
         for (std::size_t i = 0; i < scan.entries.size(); ++i) {
@@ -1985,7 +2064,7 @@ Status ingest_scan_entries(fs::ScanResult& scan, const CreateOptions& o, Archive
                         continue;
                     }
                     // Canonical target was skipped; read this link directly as a fallback.
-                    PACKER_TRY_STATUS(ingest_one_file(i));
+                    PACKER_TRY_STATUS(ingest_one_file(i, nullptr));
                 }
                 FileIngest& fi = ingested[i];
                 if (!fi.ok)
@@ -2342,6 +2421,7 @@ Result<CreateReport> create_archive(const CreateOptions& o, Progress& pr,
     PACKER_TRY_ASSIGN(ArchiveWriter w, ArchiveWriter::create(o.output, wo));
 
     const unsigned threads = effective_threads(o.profile, o.threads);
+    cfg.second_thread = threads > 1;
     const detail::BuilderBudgets bb = detail::compute_builder_budgets(o.profile, cfg);
     const std::uint64_t capped_budget = bb.capped_budget;
     const std::size_t block_size = bb.block_size;
