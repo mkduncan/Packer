@@ -173,9 +173,14 @@ run).
 |---|---|---|---|---|
 | 0 | `quality` | 0..11 | 9 | yes |
 | 1 | `lgwin` | 10..30 | 22 | yes |
-| 2 | `mode` | 0..2 (0 = generic, 1 = text, 2 = font) | 0 | yes |
+| 2 | `mode` | 0..2 (0 = generic, 1 = text, 2 = font) | 3 = by content, never stored | yes |
+| 3 | `npostfix` | 0..3 (RFC 7932's NPOSTFIX) | -1 = by content | no |
+| 4 | `ndirect` | 0..120, a multiple of `2^npostfix`, at most `15 x 2^npostfix` (NDIRECT) | -1 = by content | no |
 
-`quality` and `mode` are diagnostic apart from their effect on `w`.
+`quality` is diagnostic apart from its effect on `w`, and `mode` is
+diagnostic: a decoder reads NPOSTFIX and NDIRECT from the stream. An encoder may
+leave the last three to the content of the block (docs/optimizer.md "Settings that
+fit the content"); the archive holds the mode that was used.
 `decode_memory = raw + 1.5 x 2^w + 4 MiB` (covering `BrotliEnsureRingBuffer`'s peak when growing from `2^(w-1)` to `2^w` across meta-blocks).
 Limits: `raw <= 2 GiB`, dependency `< 2^30` bytes.
 
@@ -198,7 +203,14 @@ decoder rejects a property outside `[d, 1.5 d + 1]`.
 | 4 | `depth` | 0..1000 (0 = automatic) | 0 | no |
 | 5 | `nice_len` | 0..273 (0 = from the preset; otherwise at least the match finder's minimum: 2 for bt2, 3 for hc3/bt3, 4 for hc4/bt4; at least 5 with `encoder` 1) | 0 | no |
 | 6 | `encoder` | 0..1 (0 = liblzma, 1 = 7-Zip's encoder from the LZMA SDK) | 0 | yes (format 1.1) |
+| 7 | `lc` | 0..4 (`lc + lp <= 4`) | -1 = by content | no |
+| 8 | `lp` | 0..4 (`lc + lp <= 4`) | -1 = by content | no |
+| 9 | `pb` | 0..4 | -1 = by content | no |
 
+An LZMA2 stream says its own `lc`, `lp`, and `pb` in the property byte
+`(pb * 5 + lp) * 9 + lc` of a chunk; a decoder accepts every value in these ranges,
+which an encoder may leave to the content of the block (docs/optimizer.md
+"Settings that fit the content").
 `preset`, `extreme`, and `dict_log` determine `d`. `encoder` records which
 encoder wrote the stream; both write the format above and a decoder ignores
 it (D-0066).
@@ -404,9 +416,9 @@ is outside `[max(d, 4096), floor(1.5 * d) + 1]`.
 | 0 | `preset` | 0..9 | 6 | yes |
 | 1 | `extreme` | 0..1 | 0 | yes |
 | 2 | `dict_log` | 0..30 (0 = from preset; otherwise 12..30) | 0 | yes |
-| 3 | `lc` | 0..4 (`lc + lp <= 4`) | 3 | yes |
-| 4 | `lp` | 0..4 (`lc + lp <= 4`) | 0 | yes |
-| 5 | `pb` | 0..4 | 2 | yes |
+| 3 | `lc` | 0..4 (`lc + lp <= 4`) | -1 = by content, never stored | yes |
+| 4 | `lp` | 0..4 (`lc + lp <= 4`) | -1 = by content, never stored | yes |
+| 5 | `pb` | 0..4 | -1 = by content, never stored | yes |
 | 6 | `match_finder` | 0..5 | 0 | no |
 | 7 | `depth` | 0..1000 | 0 | no |
 | 8 | `nice_len` | 0..273 | 0 | no |
