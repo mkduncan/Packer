@@ -319,7 +319,7 @@ public:
         lzma_options_lzma* opts = nullptr;
         lzma_filter filters[] = {{LZMA_FILTER_LZMA2, nullptr}, {LZMA_VLI_UNKNOWN, nullptr}};
         if (lzma_properties_decode(&filters[0], &alloc, in.data(), 1) != LZMA_OK) {
-            if (cap.out_of_memory())
+            if (cap.exceeded())
                 return make_error(ErrorCode::out_of_memory, "lzma2: out of memory");
             return make_error(ErrorCode::corrupt, "lzma2: invalid property byte");
         }

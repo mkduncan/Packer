@@ -291,7 +291,7 @@ public:
         const lzma_allocator alloc{&CappedAllocator::calloc_cb, &CappedAllocator::free_cb, &cap};
         lzma_filter filters[] = {{LZMA_FILTER_LZMA1, nullptr}, {LZMA_VLI_UNKNOWN, nullptr}};
         if (lzma_properties_decode(&filters[0], &alloc, in.data(), 5) != LZMA_OK) {
-            if (cap.out_of_memory())
+            if (cap.exceeded())
                 return make_error(ErrorCode::out_of_memory, "lzma: out of memory");
             return make_error(ErrorCode::corrupt, "lzma: invalid property header");
         }

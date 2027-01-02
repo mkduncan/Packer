@@ -159,7 +159,7 @@ public:
             const std::size_t r =
                 ZSTD_DCtx_refPrefix(d.get(), ctx.dependencies[0].data(), ctx.dependencies[0].size());
             if (ZSTD_isError(r))
-                return make_error(cap.out_of_memory() ? ErrorCode::out_of_memory : ErrorCode::corrupt,
+                return make_error(cap.exceeded() ? ErrorCode::out_of_memory : ErrorCode::corrupt,
                                   "zstd: " + zerr(r));
         }
         ZSTD_inBuffer ib{in.data(), in.size(), 0};
