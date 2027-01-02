@@ -801,6 +801,8 @@ std::vector<Profile> builtin_profiles() {
     // 3% smaller than wav-flac, but creation takes twice as long and extraction
     // 1.9 times (D-0099).
     v.back().transforms["wav-takx"] = false;
+    // Minutes for the search and for extraction, and 5% of an xz file at best (D-0111).
+    v.back().transforms["xz-rebuild"] = false;
     // A window as large as the block: level 9 alone picks 4 MiB for a 32 MiB
     // block. 2^27 is the largest window a zstd decoder accepts by default
     // (D-0076).
@@ -820,6 +822,7 @@ std::vector<Profile> builtin_profiles() {
     v.back().codecs["brotli"].params["lgwin"] = 26;
     v.back().codecs["ppmd"].params["memory_mib"] = 64;
     v.back().deduplication.similarity_detection = true;
+    v.back().transforms["xz-rebuild"] = false; // as at Balanced: 60 KB for each second of extraction
     v.push_back(materialize(
         "Extreme",
         "Permits much higher processing cost: specialized high-ratio codecs within resource budgets.",

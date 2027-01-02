@@ -474,6 +474,7 @@ TEST(StreamRebuilders, ArchivesRepackNestedContainersAndPakBlobsBitExactly) {
     co.output = dir / "repacked.pkra";
     co.profile = *config::find_builtin("Maximum");
     co.profile.optimization.transform_guard = false;
+    co.profile.transforms["xz-rebuild"] = true; // off in the profile (D-0111)
     co.deterministic = true;
     co.overwrite = true;
     engine::Progress pr;

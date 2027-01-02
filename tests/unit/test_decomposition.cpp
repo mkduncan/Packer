@@ -1176,6 +1176,7 @@ TEST(ContainerSplit, Zip64PaxTarCpioIsoPakWadAndPckSplitAndRestoreBitExactly) {
 
         put(t / "in/assets.rpm", rpm);
         config::Profile p = builtin("Maximum");
+        p.transforms["xz-rebuild"] = true; // off in the profile (D-0111)
         auto cr = create(p, t / "in", t / "rpm.pkra");
         ASSERT_TRUE(cr) << cr.error().message;
         bool saw_xz = false, saw_split = false, saw_brunsli = false;

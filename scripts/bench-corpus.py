@@ -6,6 +6,9 @@ All corpora are pinned by SHA-256 and never include the current commit's build o
     public-text, sources, binaries, logs, mixed
   External (SHA-256 verified downloads):
     silesia, enwik8, wav-cc0, docs-office
+  External, built only when named:
+    gif-docs, base64-text, tables, and since 0.10.0 office, pdf, jar, game-data,
+    tar-xz, sqlite, mail, iso
 
 Each corpus is <out>/<name>/data/ with <out>/<name>/manifest.json beside it.
 """
@@ -23,6 +26,7 @@ import posixpath
 import random
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -76,7 +80,11 @@ def gzip_deterministic(data: bytes, level: int = 6) -> bytes:
     return bytes(buf)
 
 
-def fetch_verified(url: str, expected_sha256: str, cache_path: Path) -> Path:
+class Damaged(OSError):
+    pass
+
+
+def fetch_verified(url: str, expected_sha256: str, cache_path: Path, pause: float = 10) -> Path:
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     if cache_path.is_file():
         got = sha256_file(cache_path)
@@ -92,17 +100,19 @@ def fetch_verified(url: str, expected_sha256: str, cache_path: Path) -> Path:
                 size = int(r.headers.get("Content-Length") or f.tell())
                 if f.tell() != size:  # the connection ended early, and urllib does not say so
                     raise http.client.IncompleteRead(b"", size - f.tell())
+            got = sha256_file(tmp)
+            if got != expected_sha256:  # damaged on the way, or another file: the last try tells
+                tmp.unlink(missing_ok=True)
+                raise Damaged(f"SHA-256 mismatch: expected {expected_sha256}, got {got}")
             break
         except (OSError, http.client.HTTPException) as e:
             # A busy server; a 4xx answer will not change.
+            if attempt == 3 and isinstance(e, Damaged):
+                sys.exit(f"{url}: {e}")
             if attempt == 3 or (isinstance(e, urllib.error.HTTPError) and e.code < 500):
                 raise
             print(f"{url}: {e}; trying again", file=sys.stderr)
-            time.sleep(10 * 3**attempt)
-    got = sha256_file(tmp)
-    if got != expected_sha256:
-        tmp.unlink(missing_ok=True)
-        sys.exit(f"SHA-256 mismatch for {url}: expected {expected_sha256}, got {got}")
+            time.sleep(pause * 3**attempt)
     tmp.replace(cache_path)
     return cache_path
 
@@ -393,6 +403,80 @@ def build_mixed(out: Path, archives: dict[str, Path], repo_files: dict[str, str]
         extract_tar_leaves(archives["packer-0.2.4-linux-x64"], out, {"packer"})
 
 
+def open_source_archive(path: Path) -> tarfile.TarFile:
+    """A tar archive, or the data.tar of a Debian package."""
+    f = path.open("rb")
+    if f.read(8) != b"!<arch>\n":
+        f.seek(0)
+        return tarfile.open(fileobj=f, mode="r:*")
+    while head := f.read(60):
+        size = int(head[48:58])
+        if head.startswith(b"data.tar"):
+            return tarfile.open(fileobj=f, mode="r|*")
+        f.seek(size + size % 2, os.SEEK_CUR)
+    sys.exit(f"{path}: a Debian package without data.tar")
+
+
+def keep_in_selection(name: str, data: bytes, spec: dict) -> bool:
+    if not name.lower().endswith(tuple(spec.get("suffixes", [""]))):
+        return False
+    if not name.lower().endswith(tuple(spec.get("zip_suffixes", []))):
+        return True
+    # Made to inflate without end, or damaged on purpose: no example of what people keep.
+    try:
+        return sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(data)).infolist()) <= spec["max_inflated"]
+    except (zipfile.BadZipFile, NotImplementedError, ValueError, struct.error):
+        return False
+
+
+def select_files(archive: Path, spec: dict, out: Path) -> None:
+    """Files of `prefix` in the order of a hash of their names, so that no size is
+    preferred, until they make up `max_bytes`; none of more than a third of that."""
+    prefix, order, cap = spec["prefix"], spec.get("order_prefix", ""), spec["max_bytes"]
+    with tempfile.TemporaryDirectory(prefix="packer-selection-") as td:
+        tmp, found = Path(td), []
+        with open_source_archive(archive) as tf:
+            for m in tf:
+                name = "/".join(_norm_tar_parts(m.name))
+                if not m.isfile() or not name.startswith(prefix):
+                    continue
+                rel = name[len(prefix):]
+                src = tf.extractfile(m)
+                if m.size > cap // 3 or src is None:
+                    continue
+                data = src.read()
+                if keep_in_selection(rel, data, spec):
+                    (tmp / str(len(found))).write_bytes(data)
+                    key = hashlib.sha1((order + rel).encode()).digest()
+                    found.append((key, rel, m.size, tmp / str(len(found))))
+        total = 0
+        for _, rel, size, path in sorted(found):
+            if total + size <= cap:
+                total += size
+                (out / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(path, out / rel)
+
+
+def materialize_selection(name: str, spec: dict, cache: Path, out: Path) -> None:
+    """A part of a large archive. The cache keeps the part: its files are compared with
+    the corpus's hash, like all others."""
+    kept = cache / name / "selection.zip"
+    if kept.is_file():
+        with zipfile.ZipFile(kept) as z:
+            for info in z.infolist():
+                rel = Path(*_norm_tar_parts(info.filename))
+                (out / rel).parent.mkdir(parents=True, exist_ok=True)
+                (out / rel).write_bytes(z.read(info))
+        return
+    whole = fetch_verified(spec["url"], spec["sha256"], cache / name / "whole")
+    select_files(whole, spec, out)
+    with zipfile.ZipFile(kept.with_suffix(".tmp"), "w", zipfile.ZIP_STORED) as z:
+        for f in sorted(p for p in out.rglob("*") if p.is_file()):
+            z.write(f, f.relative_to(out).as_posix())
+    kept.with_suffix(".tmp").replace(kept)
+    whole.unlink()
+
+
 def materialize_external(name: str, spec: dict, cache: Path, out: Path, flac_exe: str | None) -> None:
     out.mkdir(parents=True)
     kind = spec["kind"]
@@ -419,6 +503,8 @@ def materialize_external(name: str, spec: dict, cache: Path, out: Path, flac_exe
                     shutil.copyfileobj(src, dst, length=1 << 20)
             else:
                 shutil.copyfile(fp, out / entry["name"])
+    elif kind == "selection":
+        materialize_selection(name, spec, cache, out)
     elif kind == "flac-to-wav":
         exe = flac_exe or shutil.which("flac")
         if not exe:
@@ -458,6 +544,7 @@ def write_manifest(corpus: Path, meta: dict, verify_tree: bool = True) -> tuple[
         "description": meta.get("description", ""),
         "license": meta.get("license", ""),
         "source": meta.get("source", ""),
+        "since": meta.get("since", ""),
         "pinned_sha256": tree_sha256,
         "tree_sha256": tree_sha256,
         "files": files,
@@ -491,6 +578,10 @@ def validate_manifest_hashes(manifest: dict) -> list[str]:
 
     walk(manifest, "")
     return errors
+
+
+class FakeAnswer(io.BytesIO):
+    headers = {"Content-Length": None}
 
 
 def self_test(manifest_path: Path) -> int:
@@ -579,6 +670,39 @@ def self_test(manifest_path: Path) -> int:
             failed_as_expected = True
         if not failed_as_expected:
             print("SELF-TEST FAIL: write_manifest did not reject mismatched expected_tree_sha256", file=sys.stderr)
+            return 1
+        # A download that arrives damaged is tried again; another file never passes.
+        served = [b"dama", b"whole", b"other", b"other", b"other", b"other"]
+        real_open = urllib.request.urlopen
+        try:
+            urllib.request.urlopen = lambda *_, **__: FakeAnswer(served.pop(0))
+            want = hashlib.sha256(b"whole").hexdigest()
+            if fetch_verified("https://example.test/a", want, Path(td) / "dl", 0).read_bytes() != b"whole":
+                print("SELF-TEST FAIL: a damaged download was not tried again", file=sys.stderr)
+                return 1
+            try:
+                fetch_verified("https://example.test/b", want, Path(td) / "dl2", 0)
+                print("SELF-TEST FAIL: a file with another hash was accepted", file=sys.stderr)
+                return 1
+            except SystemExit:
+                pass
+        finally:
+            urllib.request.urlopen = real_open
+        # A selection: the kinds asked for, up to the size, the same from the archive and from the cache.
+        tree = Path(td) / "tree.tar"
+        with tarfile.open(tree, "w") as t:
+            for k in range(40):
+                info = tarfile.TarInfo(f"./top/docs/{k}.{'docx' if k % 4 else 'txt'}")
+                info.size = 1000
+                t.addfile(info, io.BytesIO(bytes([k]) * 1000))
+        pick = {"url": tree.as_uri(), "sha256": sha256_file(tree), "prefix": "top/docs/", "suffixes": [".docx"],
+                "max_bytes": 10_500}
+        trees = []
+        for folder in ("first", "again"):
+            materialize_external("pick", {"kind": "selection", **pick}, Path(td) / "cache", Path(td) / folder, None)
+            trees.append({p.name: p.read_bytes() for p in (Path(td) / folder).iterdir()})
+        if trees[0] != trees[1] or len(trees[0]) != 10 or any(not n.endswith(".docx") for n in trees[0]):
+            print(f"SELF-TEST FAIL: selection gave {sorted(trees[0])}, {sorted(trees[1])}", file=sys.stderr)
             return 1
         fake_7z = Path(td) / "archive.tar"
         fake_7z.write_bytes(b"7z\xbc\xaf\x27\x1c\x00\x04")

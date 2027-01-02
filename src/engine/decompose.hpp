@@ -7,6 +7,7 @@
 #include "core/hash.hpp"
 #include "engine/optimizer.hpp"
 #include "registry/method.hpp"
+#include "transforms/transforms.hpp"
 
 #include <chrono>
 #include <functional>
@@ -128,8 +129,15 @@ private:
                                                           const std::vector<const PartHint*>& hints,
                                                           const Digest256* digest, std::uint32_t depth,
                                                           const std::string& part);
-    Result<std::optional<TransformOutput>> run(const StreamTransform& tf, ByteSpan data, ByteSpan context,
-                                               TransformRecord& rec) const;
+    // With `sections`, deflate-rebuild may cut the data into sections instead
+    // (transforms::deflate_rebuild_sections).
+    Result<std::optional<TransformOutput>>
+    run(const StreamTransform& tf, ByteSpan data, ByteSpan context, TransformRecord& rec,
+        std::vector<transforms::DeflateSection>* sections = nullptr) const;
+    Result<std::optional<std::uint64_t>> apply_sections(const Bytes& data,
+                                                        std::vector<transforms::DeflateSection> sections,
+                                                        const Digest256* digest, std::uint32_t depth,
+                                                        const std::string& part);
     Result<std::optional<std::uint64_t>> attempt(const StreamTransform& tf, const Bytes& data,
                                                  const Digest256* digest, std::uint32_t depth,
                                                  const std::string& part, ByteSpan context,
@@ -161,6 +169,7 @@ private:
     bool pixels_ = false;   // most bytes of the parts being measured are pixels
     bool pictures_ = false; // they have more pixels than a sample holds
     bool document_ = false; // the item is a PDF or an old Office file
+    bool zip_ = false;      // the item is a ZIP file or made as one
     std::uint64_t item_size_;
     std::function<std::optional<Bytes>(std::uint64_t)> reencode_;
     std::optional<Reencoded> reencoded_;

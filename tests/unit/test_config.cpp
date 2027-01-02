@@ -48,6 +48,10 @@ TEST(Profiles, BuiltinsExistAndValidateInThisBuild) {
     EXPECT_TRUE(find_builtin("archive-preservation").has_value());
     EXPECT_TRUE(find_builtin("fast extraction").has_value());
     EXPECT_FALSE(find_builtin("nope").has_value());
+    // Minutes of search and of extraction for 5% of an xz file (D-0111).
+    EXPECT_FALSE(method_enabled(*find_builtin("Balanced"), "xz-rebuild"));
+    EXPECT_FALSE(method_enabled(*find_builtin("Maximum"), "xz-rebuild"));
+    EXPECT_TRUE(method_enabled(*find_builtin("Extreme"), "xz-rebuild"));
 }
 
 TEST(Profiles, SameAsBuiltinComparesWhatIsCompressedAndNotTheName) {

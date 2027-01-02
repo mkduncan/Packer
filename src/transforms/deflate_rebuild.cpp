@@ -42,12 +42,15 @@ constexpr std::size_t kMinBody = 64; // smaller streams do not repay their table
 constexpr std::size_t kMaxStreams = 4096;
 constexpr std::size_t kMaxSegments = 1u << 16;        // per stream (PNG image data chunks)
 constexpr std::size_t kMaxParams = 65536;             // derived-stream parameter limit (format-v1)
+constexpr std::size_t kTableHead = 2;                 // the number of streams, at most kMaxStreams
+constexpr std::size_t kMaxStreamsOfInput = 1u << 20;  // in several tables (deflate_rebuild_sections)
 constexpr std::size_t kChunk = 16384;                 // deflate output granularity, forward and inverse
 constexpr std::size_t kFeed = 1u << 30;               // input bytes handed to zlib per call
 constexpr std::uint64_t kPiece = 32u << 10;           // inverse: input pieces are multiples of this
 constexpr std::uint64_t kParallelInflated = 1u << 20; // inverse: less is encoded on one thread
 constexpr std::size_t kMaxZopfli = 64u << 10;         // upper bound per Zopfli stream (forward and inverse)
 constexpr std::size_t kMaxZopfliTotal = 64u << 10;    // upper bound on matched Zopfli bytes per record
+constexpr unsigned kMaxZopfliMisses = 8; // without a hit before them: no more tries in this input
 
 // strategy >> 4 selects the pinned encoder family in method version 2:
 //   0x00..0x04  zlib 1.3.1 (level 1-9, mem_level 1-9, window_bits 9-15, strategy 0-4)
@@ -1059,6 +1062,19 @@ std::vector<ZParams> search_order(int level_class, int window_bits, bool filtere
     return v;
 }
 
+// Zopfli's output is among the smallest there is. A stream clearly larger than
+// that of libdeflate's strongest level is not Zopfli's, whose settings take a
+// hundred times as long to try (D-0111).
+bool can_be_zopfli(ByteSpan inflated, ByteSpan body, LibdeflateCache& cache) {
+    libdeflate_compressor* c = cache.get(12);
+    if (!c)
+        return true;
+    Bytes out(body.size());
+    const std::size_t n =
+        libdeflate_deflate_compress(c, inflated.data(), inflated.size(), out.data(), out.size());
+    return n == 0 || n + n / 100 + 4 >= body.size();
+}
+
 bool zlib_header(std::uint8_t cmf, std::uint8_t flg) {
     return (cmf & 0x0F) == 8 && (cmf >> 4) >= 1 && (cmf >> 4) <= 7 && (flg & 0x20) == 0 &&
            ((static_cast<unsigned>(cmf) << 8) | flg) % 31 == 0;
@@ -1079,6 +1095,25 @@ struct Site {
     bool filtered_first = false;
 };
 
+std::size_t varint_size(std::uint64_t v) {
+    std::size_t n = 1;
+    while (v >>= 7)
+        ++n;
+    return n;
+}
+
+// Bytes of a stream's entry in the table when `gap` bytes lie between the stream
+// before it and its own first segment.
+std::size_t entry_size(std::uint64_t gap, const std::vector<Segment>& segs, std::uint64_t inflated) {
+    std::size_t n = 4 + varint_size(inflated) + varint_size(segs.size());
+    std::uint64_t at = segs.front().offset - gap;
+    for (const auto& g : segs) {
+        n += varint_size(g.offset - at) + varint_size(g.length);
+        at = g.offset + g.length;
+    }
+    return n;
+}
+
 std::uint32_t be32(ByteSpan b, std::size_t at) {
     return (std::uint32_t{b[at]} << 24) | (std::uint32_t{b[at + 1]} << 16) | (std::uint32_t{b[at + 2]} << 8) |
            b[at + 3];
@@ -1092,8 +1127,11 @@ std::uint32_t le32(ByteSpan b, std::size_t at) {
 
 class Finder {
 public:
-    Finder(ByteSpan in, const TransformContext& ctx)
-        : in_(in), ctx_(ctx), threads_(std::max(1u, ctx.threads)), pool_(threads_) {
+    // `one_table`: no more streams than one stream table of the format holds.
+    Finder(ByteSpan in, const TransformContext& ctx, bool one_table)
+        : in_(in), ctx_(ctx), threads_(std::max(1u, ctx.threads)), pool_(threads_),
+          max_streams_(one_table ? kMaxStreams : kMaxStreamsOfInput),
+          max_table_(one_table ? kMaxParams : ~std::size_t{0}) {
         budget_ =
             ctx.max_expansion > in.size() ? ctx.max_expansion - in.size() : (ctx.max_expansion ? 0 : ~0ull);
         if (inflateInit2(&inf_z_, -15) == Z_OK)
@@ -1120,6 +1158,18 @@ public:
         zip();
         merge();
         zlib_anywhere();
+    }
+
+    // What the note of a rebuilt input says about the streams it keeps as they are.
+    std::string left_alone() const {
+        std::string note;
+        if (unmatched)
+            note += std::format("; {} stream{} not reproducible by the pinned DEFLATE encoders kept as is",
+                                unmatched, unmatched == 1 ? "" : "s");
+        if (over_limit)
+            note += std::format("; {} stream{} inflating {} times or more kept as is", over_limit,
+                                over_limit == 1 ? "" : "s", ctx_.max_stream_inflation);
+        return note;
     }
 
     std::vector<Stream> streams;
@@ -1211,7 +1261,7 @@ private:
         ps.segs = std::move(segs);
         ps.range = r;
         ps.inflated = std::move(inf->data);
-        ps.table = 24 + 20 * ps.segs.size();
+        ps.table = entry_size(ps.segs.front().offset, ps.segs, ps.inflated.size());
         return ps;
     }
 
@@ -1222,8 +1272,10 @@ private:
         return true;
     }
 
+    bool zopfli_given_up() const { return zopfli_matched_bytes_ == 0 && zopfli_misses_ >= kMaxZopfliMisses; }
+
     bool try_zopfli(const ZParams& p, ByteSpan inflated, ByteSpan body) {
-        if (inflated.size() > kMaxZopfliTotal - zopfli_matched_bytes_)
+        if (zopfli_given_up() || inflated.size() > kMaxZopfliTotal - zopfli_matched_bytes_)
             return false;
         // Block-splitting Zopfli (0x21) runs ZopfliBlockSplit (O(N^2) below
         // 1,024 LZ77 symbols; D-0059) before the encode pass and therefore
@@ -1238,7 +1290,13 @@ private:
         const bool ok = reproduces(inflated, body, p, [&] { return ctx_.expired(); }, &local_oom);
         if (local_oom)
             oom.store(true, std::memory_order_relaxed);
+        if (!ok)
+            ++zopfli_misses_;
         return ok;
+    }
+
+    bool fits_table(const PreparedSite& ps) const {
+        return ps.table <= kMaxParams - kTableHead && ps.table <= max_table_ - table_bytes_;
     }
 
     void commit_match(PreparedSite& ps, const ZParams& p) {
@@ -1298,7 +1356,7 @@ private:
                     break;
                 share.deflate_bytes_total += ps.body.size();
                 ++share.deflate_streams_total;
-                if (table_bytes_ + ps.table > kMaxParams)
+                if (!fits_table(ps))
                     continue;
                 match_one_site(ps);
             }
@@ -1390,6 +1448,9 @@ private:
                 }
                 if (!aborted && !skipped_deadline)
                     ps.searched_all_non_zopfli = true;
+                if (!ps.zopfli_candidates.empty() &&
+                    (zopfli_given_up() || !can_be_zopfli(ps.inflated, ps.body, *ldc)))
+                    ps.zopfli_candidates.clear();
             }
         });
 
@@ -1398,7 +1459,7 @@ private:
                 break;
             share.deflate_bytes_total += ps.body.size();
             ++share.deflate_streams_total;
-            if (table_bytes_ + ps.table > kMaxParams)
+            if (!fits_table(ps))
                 continue;
             // Case A: fast *batch_last hit with unchanged last_.
             if (ps.matched_batch_last && ps.non_zopfli_match && last_ == batch_last) {
@@ -1458,7 +1519,7 @@ private:
             return r;
         share.deflate_bytes_total += ps->body.size();
         ++share.deflate_streams_total;
-        if (table_bytes_ + ps->table > kMaxParams)
+        if (!fits_table(*ps))
             return r;
         match_one_site(*ps);
         return r;
@@ -1473,8 +1534,15 @@ private:
     std::optional<ZParams> first_match(const std::vector<ZParams>& order, ByteSpan inflated, ByteSpan body) {
         if (order.empty() || ctx_.expired() || oom.load(std::memory_order_relaxed))
             return std::nullopt;
+        // Whether the stream can be Zopfli's: asked when its first setting is due.
+        std::optional<bool> possible;
+        const auto try_if_possible = [&](const ZParams& p) {
+            if (!possible)
+                possible = !zopfli_given_up() && can_be_zopfli(inflated, body, *ld_caches_[0]);
+            return *possible && try_zopfli(p, inflated, body);
+        };
         if (order[0].strategy >= 0x20) {
-            if (try_zopfli(order[0], inflated, body))
+            if (try_if_possible(order[0]))
                 return order[0];
             if (oom.load(std::memory_order_relaxed))
                 return std::nullopt;
@@ -1493,7 +1561,7 @@ private:
             if (ctx_.expired() || oom.load(std::memory_order_relaxed))
                 return std::nullopt;
             if (order[idx].strategy >= 0x20) {
-                if (try_zopfli(order[idx], inflated, body))
+                if (try_if_possible(order[idx]))
                     return order[idx];
                 if (oom.load(std::memory_order_relaxed))
                     return std::nullopt;
@@ -1540,7 +1608,7 @@ private:
         return std::nullopt;
     }
 
-    bool full() const { return streams.size() >= kMaxStreams; }
+    bool full() const { return streams.size() >= max_streams_; }
 
     // PNG: the zlib stream in the first run of IDAT chunks.
     void png() {
@@ -1698,7 +1766,7 @@ private:
                 const std::size_t target_batch =
                     (!last_ && streams.empty() && unmatched == 0) ? 1 : max_batch;
                 if (batch.size() >= target_batch || batch_bytes >= kMaxBatchBytes ||
-                    streams.size() + batch.size() >= kMaxStreams) {
+                    streams.size() + batch.size() >= max_streams_) {
                     flush_batch(batch);
                     batch_bytes = 0;
                 }
@@ -1748,7 +1816,7 @@ private:
                 const std::size_t target_batch =
                     (!last_ && streams.empty() && unmatched == 0) ? 1 : max_batch;
                 if (batch.size() >= target_batch || batch_bytes >= kMaxBatchBytes ||
-                    streams.size() + batch.size() >= kMaxStreams) {
+                    streams.size() + batch.size() >= max_streams_) {
                     flush_batch(batch);
                     batch_bytes = 0;
                 }
@@ -1775,7 +1843,9 @@ private:
     std::uint64_t budget_ = 0;
     std::uint64_t zopfli_matched_bytes_ = 0;
     std::uint64_t zopfli_budget_ = 256u << 10;
-    std::size_t table_bytes_ = 8;
+    unsigned zopfli_misses_ = 0;
+    std::size_t max_streams_, max_table_;
+    std::size_t table_bytes_ = kTableHead; // at most, since the gaps are not known before the end
     std::optional<ZParams> last_;
     std::vector<Range> covered_, pending_;
 };
@@ -1968,26 +2038,39 @@ public:
 
     Result<std::optional<TransformOutput>> forward(ByteSpan input,
                                                    const TransformContext& ctx) const override {
-        if (input.size() > info().max_input)
+        Finder f(input, ctx, true);
+        PACKER_TRY_ASSIGN(const bool found, search(f, input, ctx));
+        if (!found)
             return std::optional<TransformOutput>{};
-        Finder f(input, ctx);
+        PACKER_TRY_ASSIGN(TransformOutput out, rebuild(f, f.streams, input, 0, input.size()));
+        out.note += f.left_alone();
+        return std::optional<TransformOutput>(std::move(out));
+    }
+
+    // Whether the input has streams to rebuild; they are in order of position then.
+    Result<bool> search(Finder& f, ByteSpan input, const TransformContext& ctx) const {
+        if (input.size() > info().max_input)
+            return false;
         f.run();
         if (ctx.stop.stop_requested())
             return make_error(ErrorCode::cancelled, "cancelled");
         if (f.oom.load(std::memory_order_relaxed))
             return make_error(ErrorCode::out_of_memory, "deflate-rebuild: out of memory");
-        if (f.streams.empty())
-            return std::optional<TransformOutput>{};
-        auto& streams = f.streams;
-        std::sort(streams.begin(), streams.end(), [](const Stream& a, const Stream& b) {
+        std::sort(f.streams.begin(), f.streams.end(), [](const Stream& a, const Stream& b) {
             return a.segments.front().offset < b.segments.front().offset;
         });
+        return !f.streams.empty();
+    }
+
+    // The bytes from `begin` to `end` of the input with `streams`, which lie there.
+    static Result<TransformOutput> rebuild(const Finder& f, std::span<const Stream> streams, ByteSpan input,
+                                           std::uint64_t begin, std::uint64_t end) {
         TransformOutput out;
         Writer w;
         w.varint(streams.size());
         Bytes residual, inflated;
         std::vector<std::uint64_t> starts; // of each stream's inflated data
-        std::uint64_t at = 0, body = 0;
+        std::uint64_t at = begin, body = 0;
         for (const auto& s : streams) {
             starts.push_back(inflated.size());
             w.u8(static_cast<std::uint8_t>(s.p.level));
@@ -2008,7 +2091,8 @@ public:
             }
             inflated.insert(inflated.end(), s.inflated.begin(), s.inflated.end());
         }
-        residual.insert(residual.end(), input.begin() + static_cast<std::ptrdiff_t>(at), input.end());
+        residual.insert(residual.end(), input.begin() + static_cast<std::ptrdiff_t>(at),
+                        input.begin() + static_cast<std::ptrdiff_t>(end));
         if (w.size() > kMaxParams)
             return make_error(ErrorCode::internal, "deflate-rebuild: stream table too large");
         for (std::size_t k = 0; k < streams.size(); ++k)
@@ -2039,19 +2123,12 @@ public:
         out.note =
             std::format("{} DEFLATE stream{} rebuilt with {}: {} compressed bytes, {} inflated",
                         streams.size(), streams.size() == 1 ? "" : "s", encoders, body, inflated.size());
-        if (f.unmatched)
-            out.note +=
-                std::format("; {} stream{} not reproducible by the pinned DEFLATE encoders kept as is",
-                            f.unmatched, f.unmatched == 1 ? "" : "s");
-        if (f.over_limit)
-            out.note += std::format("; {} stream{} inflating {} times or more kept as is", f.over_limit,
-                                    f.over_limit == 1 ? "" : "s", ctx.max_stream_inflation);
         out.params = w.take();
         out.parts.push_back(std::move(residual));
         out.parts.push_back(std::move(inflated));
         if (starts.size() > 1)
             out.part_boundaries = {{}, std::move(starts)};
-        return std::optional<TransformOutput>(std::move(out));
+        return out;
     }
 
     Result<Bytes> inverse(std::span<const ByteSpan> parts, ByteSpan params, std::uint64_t expected_size,
@@ -2335,14 +2412,61 @@ public:
     }
 };
 
-} // namespace
-
-const StreamTransform& deflate_rebuild() {
+const DeflateRebuild& instance() {
     static const DeflateRebuild t = [] {
         codecs::init_libdeflate_dispatch();
         return DeflateRebuild{};
     }();
     return t;
+}
+
+} // namespace
+
+const StreamTransform& deflate_rebuild() {
+    return instance();
+}
+
+Result<std::optional<TransformOutput>> deflate_rebuild_sections(ByteSpan input, const TransformContext& ctx,
+                                                                std::vector<DeflateSection>& sections) {
+    Finder f(input, ctx, false);
+    PACKER_TRY_ASSIGN(const bool found, instance().search(f, input, ctx));
+    if (!found)
+        return std::optional<TransformOutput>{};
+    // A section ends with the last stream that its table has room for.
+    struct Cut {
+        std::size_t streams = 0; // up to here
+        std::uint64_t end = 0;
+    };
+    std::vector<Cut> cuts;
+    std::size_t first = 0, table = kTableHead;
+    std::uint64_t end = 0;
+    for (std::size_t k = 0; k < f.streams.size(); ++k) {
+        const auto& s = f.streams[k];
+        const std::size_t n = entry_size(s.segments.front().offset - end, s.segments, s.inflated.size());
+        if (k - first == kMaxStreams || table + n > kMaxParams) {
+            cuts.push_back({k, end});
+            first = k;
+            table = kTableHead;
+        }
+        table += n;
+        end = s.segments.back().offset + s.segments.back().length;
+    }
+    if (cuts.empty()) {
+        PACKER_TRY_ASSIGN(TransformOutput out, instance().rebuild(f, f.streams, input, 0, input.size()));
+        out.note += f.left_alone();
+        return std::optional<TransformOutput>(std::move(out));
+    }
+    cuts.push_back({f.streams.size(), input.size()});
+    Cut from;
+    for (const Cut& to : cuts) {
+        const auto streams =
+            std::span<const Stream>(f.streams).subspan(from.streams, to.streams - from.streams);
+        PACKER_TRY_ASSIGN(TransformOutput out, instance().rebuild(f, streams, input, from.end, to.end));
+        sections.push_back({from.end, to.end - from.end, std::move(out)});
+        from = to;
+    }
+    sections.front().out.note += f.left_alone();
+    return std::optional<TransformOutput>{};
 }
 
 Result<Bytes> pinned_deflate(ByteSpan data, int level, int mem_level, int window_bits, int strategy) {
@@ -2365,7 +2489,7 @@ Result<Bytes> pinned_deflate(ByteSpan data, int level, int mem_level, int window
 
 DeflateShare deflate_share(ByteSpan input, const TransformContext& ctx) {
     codecs::init_libdeflate_dispatch();
-    Finder f(input, ctx);
+    Finder f(input, ctx, false);
     f.run();
     return f.share;
 }

@@ -590,6 +590,155 @@ TEST(DeflateRebuild, StopsWithinAZopfliEncoding) {
     EXPECT_TRUE(early);
 }
 
+namespace {
+
+// `data` as raw DEFLATE that no single pass of an encoder gives: flushed in the middle.
+Bytes flushed_deflate(const Bytes& data, int level) {
+    z_stream z{};
+    EXPECT_EQ(deflateInit2(&z, level, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY), Z_OK);
+    Bytes out(data.size() + 1024);
+    z.next_in = const_cast<Bytef*>(data.data());
+    z.avail_in = static_cast<uInt>(data.size() / 2);
+    z.next_out = out.data();
+    z.avail_out = static_cast<uInt>(out.size());
+    EXPECT_EQ(deflate(&z, Z_SYNC_FLUSH), Z_OK);
+    z.avail_in = static_cast<uInt>(data.size() - data.size() / 2);
+    EXPECT_EQ(deflate(&z, Z_FINISH), Z_STREAM_END);
+    out.resize(out.size() - z.avail_out);
+    deflateEnd(&z);
+    return out;
+}
+
+Bytes as_gzip(const Bytes& raw, const Bytes& data) {
+    Bytes g{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3};
+    g.insert(g.end(), raw.begin(), raw.end());
+    le32(g, crc(data));
+    le32(g, static_cast<std::uint32_t>(data.size()));
+    return g;
+}
+
+Bytes zopfli(const Bytes& data, std::int64_t iterations) {
+    auto z = Registry::instance().find("zopfli")->block->encode(data, {iterations}, {});
+    EXPECT_TRUE(z);
+    return z ? *z : Bytes{};
+}
+
+// A ZIP file with `n` members of 300 bytes each.
+Bytes zip_of_small_members(std::size_t n) {
+    const Bytes text = kat_input();
+    std::vector<ZipEntry> members;
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto from = text.begin() + static_cast<std::ptrdiff_t>(i * 37 % (text.size() - 300));
+        members.push_back({std::format("m{:05}.txt", i), Bytes(from, from + 300)});
+    }
+    return zip_file(members);
+}
+
+} // namespace
+
+// Office files hold many small streams of other encoders. Zopfli's settings take
+// a hundred times as long as all others together, and a stream that is larger than
+// Zopfli would make it is none of its own. Only the time shows that it was not asked.
+TEST(DeflateRebuild, AStreamTooLargeForZopfliDoesNotWaitForItsSettings) {
+    using clock = std::chrono::steady_clock;
+    const Bytes full = kat_input();
+    const Bytes in(full.begin(), full.begin() + 48000);
+    const Bytes other = as_gzip(flushed_deflate(in, 1), in);
+    bool quick = false;
+    for (int attempt = 0; attempt < 5 && !quick; ++attempt) {
+        auto start = clock::now();
+        ASSERT_FALSE(zopfli(in, 15).empty());
+        const auto encoding = clock::now() - start;
+        start = clock::now();
+        auto r = tf().forward(other, {});
+        ASSERT_TRUE(r);
+        EXPECT_FALSE(*r);
+        quick = clock::now() - start < encoding / 2;
+    }
+    EXPECT_TRUE(quick);
+}
+
+// Two settings are tried on each stream that could be Zopfli's. After eight
+// misses without a hit, the rest of the file is not asked.
+TEST(DeflateRebuild, EightZopfliMissesEndItsSearchInAFile) {
+    const Bytes full = kat_input();
+    std::vector<Bytes> near; // gzip members that Zopfli made with a setting that is not searched
+    for (std::size_t at = 16000; near.size() < 4 && at + 16000 <= full.size(); at += 16000) {
+        const Bytes in(full.begin() + static_cast<std::ptrdiff_t>(at),
+                       full.begin() + static_cast<std::ptrdiff_t>(at + 16000));
+        const Bytes one = zopfli(in, 1);
+        if (one != zopfli(in, 5) && one != zopfli(in, 15))
+            near.push_back(as_gzip(one, in));
+    }
+    ASSERT_EQ(near.size(), 4u);
+    const Bytes in(full.begin(), full.begin() + 16000);
+    const Bytes last = as_gzip(zopfli(in, 15), in);
+    for (const std::size_t before : {std::size_t{3}, std::size_t{4}}) {
+        SCOPED_TRACE(before);
+        Bytes file;
+        for (std::size_t i = 0; i < before; ++i)
+            file.insert(file.end(), near[i].begin(), near[i].end());
+        file.insert(file.end(), last.begin(), last.end());
+        for (const unsigned threads : {1u, 4u}) {
+            TransformContext ctx;
+            ctx.threads = threads;
+            auto r = tf().forward(file, ctx);
+            ASSERT_TRUE(r);
+            EXPECT_EQ(r->has_value(), before == 3);
+        }
+    }
+}
+
+// A stream's entry takes about 11 bytes of the 64 KiB that a stream table may
+// have, so the limit of the format is its number of streams.
+TEST(DeflateRebuild, AStreamTableHoldsAsManyStreamsAsTheFormatAllows) {
+    const auto r = round_trip(zip_of_small_members(4000));
+    ASSERT_TRUE(r);
+    EXPECT_EQ(rebuilt(r->out), 4000u);
+    EXPECT_LE(r->out.params.size(), 65536u);
+    const auto more = round_trip(zip_of_small_members(4200));
+    ASSERT_TRUE(more);
+    EXPECT_EQ(rebuilt(more->out), 4096u);
+}
+
+TEST(DeflateRebuild, MoreStreamsThanATableHoldsAreCutIntoSections) {
+    std::vector<transforms::DeflateSection> sections;
+    const Bytes few = zip_of_small_members(4096);
+    auto one = transforms::deflate_rebuild_sections(few, {}, sections);
+    auto plain = tf().forward(few, {});
+    ASSERT_TRUE(one && *one && plain && *plain);
+    EXPECT_TRUE(sections.empty());
+    EXPECT_EQ((*one)->params, (*plain)->params);
+    EXPECT_EQ((*one)->parts, (*plain)->parts);
+    EXPECT_EQ((*one)->note, (*plain)->note);
+
+    const Bytes many = zip_of_small_members(9000);
+    for (const unsigned threads : {1u, 4u}) {
+        sections.clear();
+        TransformContext ctx;
+        ctx.threads = threads;
+        auto none = transforms::deflate_rebuild_sections(many, ctx, sections);
+        ASSERT_TRUE(none);
+        EXPECT_FALSE(*none);
+        ASSERT_EQ(sections.size(), 3u);
+        std::uint64_t at = 0;
+        std::vector<std::size_t> streams;
+        for (const auto& s : sections) {
+            EXPECT_EQ(s.offset, at);
+            const std::vector<ByteSpan> parts(s.out.parts.begin(), s.out.parts.end());
+            auto back = tf().inverse(parts, s.out.params, s.length, {});
+            ASSERT_TRUE(back) << back.error().message;
+            EXPECT_TRUE(
+                std::ranges::equal(*back, ByteSpan(many).subspan(static_cast<std::size_t>(at),
+                                                                 static_cast<std::size_t>(s.length))));
+            at += s.length;
+            streams.push_back(rebuilt(s.out));
+        }
+        EXPECT_EQ(at, many.size());
+        EXPECT_EQ(streams, (std::vector<std::size_t>{4096, 4096, 808}));
+    }
+}
+
 TEST(DeflateRebuild, StreamsFromOtherEncodersAreLeftAlone) {
     // A mid-stream Z_SYNC_FLUSH DEFLATE stream (as written by chunk-flushing
     // parallel encoders) is valid DEFLATE but not produced by single-pass
@@ -930,6 +1079,46 @@ TEST(DeflateRebuildArchive, TransformedArchivesAreDeterministic) {
     ASSERT_TRUE(many) << many.error().message;
     EXPECT_EQ(applied(*one).size(), 3u);
     EXPECT_EQ(read_file(t / "one.pkra"), read_file(t / "many.pkra"));
+}
+
+// Every member of a ZIP file with more of them than one stream table holds is
+// opened, and the archive reads back with the methods that there are (D-0112).
+TEST(DeflateRebuildArchive, AZipFileWithManyMembersIsOpenedInSections) {
+    TempDir t;
+    const Bytes zip = zip_of_small_members(5000);
+    put(t / "in/many.zip", zip);
+    auto one = create(builtin("Balanced"), t / "in", t / "one.pkra", 1);
+    auto many = create(builtin("Balanced"), t / "in", t / "many.pkra", 4);
+    ASSERT_TRUE(one) << one.error().message;
+    ASSERT_TRUE(many) << many.error().message;
+    EXPECT_EQ(read_file(t / "one.pkra"), read_file(t / "many.pkra"));
+    std::vector<std::string> steps;
+    std::size_t streams = 0;
+    for (const auto& r : many->transforms) {
+        if (!r.applied)
+            continue;
+        steps.push_back(r.method);
+        if (r.method == "deflate-rebuild")
+            streams += static_cast<std::size_t>(std::stoul(r.note));
+    }
+    EXPECT_EQ(steps, (std::vector<std::string>{"container-split", "deflate-rebuild", "deflate-rebuild"}));
+    EXPECT_EQ(streams, 5000u);
+    engine::ExtractOptions eo;
+    eo.archive = t / "many.pkra";
+    eo.destination = t / "out";
+    engine::Progress pr;
+    auto x = engine::extract_archive(eo, pr);
+    ASSERT_TRUE(x) << x.error().message;
+    EXPECT_EQ(read_file(t / "out/in/many.zip"), zip);
+
+    // Without container-split, one table holds what it can.
+    config::Profile p = builtin("Balanced");
+    p.transforms["container-split"] = false;
+    auto single = create(p, t / "in", t / "single.pkra");
+    ASSERT_TRUE(single) << single.error().message;
+    ASSERT_EQ(single->transforms.size(), 1u);
+    EXPECT_TRUE(single->transforms[0].applied);
+    EXPECT_TRUE(single->transforms[0].note.starts_with("4096 ")) << single->transforms[0].note;
 }
 
 TEST(DeflateRebuildArchive, DeflateShareCountsRebuiltAndPlain) {

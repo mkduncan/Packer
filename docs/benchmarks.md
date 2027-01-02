@@ -68,6 +68,14 @@ and `mixed` build output.)
 | gif-docs | 115 GIF images and animations (23 MiB) from the documentation of open-source projects. Runs only when named | GitHub repositories, each file pinned by commit and SHA-256 |
 | base64-text | 19 texts with Base64 (46 MiB): notebooks with pictures, HTML reports with pictures and fonts, e-mails with attachments. Runs only when named | GitHub repositories, each file pinned by commit and SHA-256 |
 | tables | 7 files (66 MiB): 6 CSV files with 8 to 66 columns, and JSON lines. Runs only when named | GitHub repositories, each file pinned by commit and SHA-256 |
+| office (since `0.10.0`) | 501 documents (60 MiB): `.docx`, `.xlsx`, `.pptx`, `.xlsm`, `.vsdx`, `.doc`, `.xls`, `.ppt`. Runs only when named | `test-data` of the source release of Apache POI 5.2.5, taken in the order of a hash of their names up to 60 MiB; no file above 20 MiB, and no ZIP file that is damaged or inflates to more than 30 MiB |
+| pdf (since `0.10.0`) | 572 PDF documents (60 MiB) of many programs. Runs only when named | `test/pdfs` of pdf.js 4.10.38, taken in the same way |
+| jar (since `0.10.0`) | 7 Java libraries (24 MiB). Runs only when named | Maven Central, each file pinned by SHA-256 |
+| game-data (since `0.10.0`) | 464 files (60 MiB) of SuperTuxKart: textures, models, tracks, sounds. Runs only when named | Debian's `supertuxkart-data` 1.4+dfsg-5, taken in the same way |
+| tar-xz (since `0.10.0`) | 3 source releases as `.tar.xz` (33 MiB): git 2.45.0, coreutils 9.5, Python 3.12.3. Runs only when named | kernel.org, gnu.org, python.org, each file pinned by SHA-256 |
+| sqlite (since `0.10.0`) | 2 SQLite databases (25 MiB): Northwind and Chinook. Runs only when named | GitHub repositories, each file pinned by commit and SHA-256 |
+| mail (since `0.10.0`) | 6 months of the mailing list R-help (38 MiB) as mailboxes. Runs only when named | stat.ethz.ch, each file pinned by SHA-256 |
+| iso (since `0.10.0`) | The installation image of Alpine Linux 3.20.3 for virtual machines (61 MiB). Runs only when named | dl-cdn.alpinelinux.org, pinned by SHA-256 |
 | two-releases-large | Two Go source releases side by side, 1.23.0 and 1.25.0 (27,698 files, 244 MiB; larger than two solid blocks at Maximum). Runs only when named | `go1.23.0.src.tar.gz` and `go1.25.0.src.tar.gz` from go.dev, pinned by SHA-256 |
 
 ## Method

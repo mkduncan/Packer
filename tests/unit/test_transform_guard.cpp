@@ -138,3 +138,34 @@ TEST(TransformGuard, KeepsATransformOnlyWhenItsPartsAreSmaller) {
         EXPECT_EQ(read_file(t / "out/in/service.log.gz"), gz) << name;
     }
 }
+
+// Most of this ZIP file is as small as it gets, and LZ4 alone would store it
+// inflated. What repeats lies where the four windows of the small sample look,
+// which took the whole for it and made the archive larger (D-0112).
+TEST(TransformGuard, ALargeZipFileIsMeasuredOnEightMiB) {
+    TempDir t;
+    constexpr std::size_t kSize = std::size_t{16} << 20, kNear = std::size_t{400} << 10;
+    Bytes raw(kSize);
+    std::mt19937 g(3);
+    for (auto& b : raw)
+        b = static_cast<std::uint8_t>(g() & 0x7F);
+    for (std::size_t k = 0; k < 4; ++k) {
+        const std::size_t window = std::size_t{256} << 10, at = k * (kSize - window) / 3;
+        const std::size_t lo = at < kNear ? 0 : at - kNear, hi = std::min(kSize, at + window + kNear);
+        std::fill(raw.begin() + static_cast<std::ptrdiff_t>(lo),
+                  raw.begin() + static_cast<std::ptrdiff_t>(hi), std::uint8_t{'x'});
+    }
+    const Bytes zip = zip_file({{"data.bin", raw}});
+    write_file(t / "in/data.zip", zip);
+    config::Profile p = *config::find_builtin("Balanced");
+    p.codecs["zstd"].enabled = false;
+    p.codecs["lzma2"].enabled = false;
+    p.deduplication.enabled = false;
+    auto made = create(p, t / "in", t / "made.pkra");
+    ASSERT_TRUE(made) << made.error().message;
+    const engine::TransformRecord* r = top_record(*made, "deflate-rebuild");
+    ASSERT_TRUE(r);
+    EXPECT_FALSE(r->applied) << r->note;
+    EXPECT_NE(r->note.find("not kept: its parts would take about"), std::string::npos) << r->note;
+    EXPECT_LE(made->archive_bytes, zip.size() + 4096);
+}
