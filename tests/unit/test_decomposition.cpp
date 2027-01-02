@@ -2018,6 +2018,27 @@ TEST(SearchAhead, WhatIsFoundServesAFileThatSharesAPart) {
     EXPECT_LT(found.bytes(), 2 * 60000u);
 }
 
+// What the DEFLATE streams of a WOFF file hold are the tables of a font, which say nothing of that.
+TEST(Decomposition, TheTablesOfAWebFontAreAFont) {
+    Bytes font{'w', 'O', 'F', 'F'};
+    font.resize(44 + 2 * 20, 0);
+    for (const std::uint8_t seed : {std::uint8_t{3}, std::uint8_t{4}}) {
+        Bytes table = pattern(60000, seed);
+        for (auto& c : table)
+            c &= 15;
+        const Bytes z = zlib_stream(table);
+        font.insert(font.end(), z.begin(), z.end());
+    }
+    config::Profile p = builtin("Balanced");
+    for (auto& [key, setting] : p.codecs)
+        setting.enabled = key == "lzma2" || key == "store";
+    const auto made = run("a.woff", font, p);
+    ASSERT_TRUE(made);
+    EXPECT_TRUE(std::ranges::any_of(made->report.decisions, [](const auto& d) {
+        return d.setting == "fonts: pb 1";
+    })) << notes(made->report);
+}
+
 // SearchAhead holds the files within its budget by what they say here.
 TEST(SearchAhead, WhatFillingTakesIsTold) {
     const Bytes file = zip_file({{"0.gz", gzip_member(page_mask(60000, 1), 9), false},

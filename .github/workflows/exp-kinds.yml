@@ -5,14 +5,11 @@ on:
     branches: ['exp/0.10.0-kinds']
 permissions:
   contents: read
+  actions: read
 jobs:
-  grid:
+  kinds:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [kanzi3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -21,40 +18,66 @@ jobs:
           key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          path: ~/.cache/ccache
+          key: exp-kinds-ccache-${{ github.run_id }}
+          restore-keys: |
+            exp-kinds-ccache-
+            exp-diag-ccache-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
           path: .bench-cache
           key: exp-corpora-kinds-${{ github.run_id }}
           restore-keys: |
             exp-corpora-rest-
             exp-corpora-old-
             bench-ext-all-
-      - name: Programs
+      - name: Build
         run: |
           set -euo pipefail
-          sudo apt-get update -qq && sudo apt-get install -y -qq flac gcc-14 g++-14 cmake >/dev/null
-          mkdir -p /tmp/s .bench-cache && for a in xz-5.8.4 brotli-1.2.1 kanzi-2.6.0; do tar -xzf .deps/dl/$a.tar.gz -C /tmp/s; done; ls /tmp/s
-          (cd /tmp/s/xz-5.8.4 && cmake -B b -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_C_COMPILER=gcc-14 >/dev/null && cmake --build b -j4 --target liblzma >/dev/null)
-          (cd /tmp/s/brotli-1.2.1 && cmake -B b -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_C_COMPILER=gcc-14 >/dev/null && cmake --build b -j4 --target brotlienc >/dev/null)
-          gcc-14 -O2 -o /tmp/grid exp/grid2.c -I/tmp/s/xz-5.8.4/src/liblzma/api -I/tmp/s/brotli-1.2.1/c/include $(find /tmp/s/xz-5.8.4/b -name 'liblzma.a') $(find /tmp/s/brotli-1.2.1/b -name 'libbrotlienc*.a') $(find /tmp/s/brotli-1.2.1/b -name 'libbrotlicommon*.a') -lm -lpthread
-          KZ=$(find /tmp/s -maxdepth 1 -name 'kanzi*'); (cd $KZ && cmake -B b -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14 >/tmp/kz.txt 2>&1 && cmake --build b -j4 >>/tmp/kz.txt 2>&1) || (cd $KZ/src && make -j4 kanzi CXX=g++-14 >>/tmp/kz.txt 2>&1) || tail -30 /tmp/kz.txt
-          find $KZ -type f -name 'kanzi*' -perm -u+x | head; cp "$(find $KZ -type f -name kanzi_static -perm -u+x | head -1)" /tmp/kanzi
-      - name: Files
+          sudo apt-get update -qq && sudo apt-get install -y -qq flac time 7zip ninja-build cmake gcc-14 g++-14 ccache >/dev/null
+          cmake --preset linux-static-core -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_EXE_LINKER_FLAGS= \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > cfg.txt 2>&1 || { tail -40 cfg.txt; exit 1; }
+          cmake --build --preset linux-static-core --target packer_cli packer_unit_tests packer_testtool packer_fuzz_seedgen > build.txt 2>&1 || { grep -E 'error|Error|undefined' build.txt | head -40; exit 1; }
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: exp-kinds-ccache-${{ github.run_id }}
+      - name: Known answer
+        run: |
+          B=build/linux-static-core; T=$(find $B -name packer_testtool -type f | head -1); $T kat /tmp/kat.inc || true
+          grep -n -A12 '"kanzi", 15, 2' /tmp/kat.inc || true
+          diff <(grep -v '^//' src/engine/selftest_vectors.inc) <(grep -v '^//' /tmp/kat.inc) | head -40 || true
+      - name: Tests
+        run: |
+          B=build/linux-static-core; T=$(find $B -name packer_unit_tests -type f | head -1)
+          $T --gtest_filter='GrownBlocks*:Archive*:Compat*:Kanzi*:ContentSettings*:SelfTest*:Selftest*:Method*:Params*:SearchAhead*:Brotli*:Lzma*:Registry*:Inspect*' > /tmp/t.txt 2>&1 || true
+          grep -E '^\[  (FAILED|PASSED)|Failure|^  |Which|Expected' /tmp/t.txt | head -120; tail -5 /tmp/t.txt
+      - name: Reference set, and what 0.9.0 says to it
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/make-reference-archives.ps1 -BuildDir build/linux-static-core -Name format-1.1d -Seeds "codec-kanzi-content-*.pkra"
+          Get-ChildItem tests/reference-archives/format-1.1d | Format-Table Name, Length | Out-String -Width 200
+          gh release download v0.9.0 -R mkduncan/Packer -p packer-0.9.0-linux-x64.tar.gz -D /tmp/old
+          tar -xzf /tmp/old/packer-0.9.0-linux-x64.tar.gz -C /tmp/old
+          $old = (Get-ChildItem /tmp/old -Recurse -File -Filter packer | Select-Object -First 1).FullName
+          foreach ($f in Get-ChildItem tests/reference-archives/format-1.1d -Filter *.pkra) {
+            $said = & $old verify $f.FullName 2>&1 | Out-String
+            "{0} exit {1}: {2}" -f $f.Name, $LASTEXITCODE, ($said.Trim() -replace "\s+", " ")
+          }
+          exit 0
+      - name: Kinds
         run: |
           python3 scripts/bench-corpus.py --out /tmp/corpora --external-manifest scripts/bench-corpora.json --cache .bench-cache --deps-cache .deps/dl --only silesia sources tables wav-cc0 game-data
-          python3 exp/mk.py /tmp/corpora /tmp/k; python3 exp/mk2.py /tmp/k /tmp/k2 /tmp/corpora
-      - name: Measure
-        run: |
-          touch /tmp/rows.txt; F=$(ls /tmp/k)
-          lz() { for f in $F; do case $f in x86|x64|elf-i386) s="none x86";; arm64*|elf-arm64) s="none arm64";; elf-arm) s="none arm";; elf-thumb) s="none armthumb";; elf-ppc) s="none powerpc";; elf-sparc) s="none sparc";; elf-ia64) s="none ia64";; elf-riscv64) s="none riscv";; i32*|f32*) s="none delta4";; f64*) s="none delta8";; wav16) s="none delta2 delta4";; wav24) s="none delta3 delta6";; bmp*) s="none delta3";; sil-x-ray|sil-mr) s="none delta2";; *) s=none;; esac; for x in $s; do echo "lzma /tmp/k/$f $x $1"; done; done; }
-          case ${{ matrix.part }} in
-            kanzi3) ls /tmp/k/{text,source,utf16,dna,i32,f32,f64,wav,bmp,sil-mr,sil-x}* /tmp/k2/{tab,bmp32,i64}* | sed 's#^#exp/kz3.sh /tmp/kanzi #' | xargs -P4 -L1 bash >> /tmp/rows.txt;;
-            lzma6) lz 6 | xargs -P4 -L1 /tmp/grid >> /tmp/rows.txt;;
-            lzma9) lz 9e | xargs -P4 -L1 /tmp/grid >> /tmp/rows.txt;;
-            more*) for f in $(ls /tmp/k2); do case $f in elf-ia64) s="none ia64";; i64*) s="none delta8";; bmp32*) s="none delta4";; *) s=none;; esac; for x in $s; do p=6; [ ${{ matrix.part }} = more9 ] && p=9e; echo "lzma /tmp/k2/$f $x $p"; done; done | xargs -P4 -L1 /tmp/grid >> /tmp/rows.txt;;
-          esac
-          python3 exp/sum.py /tmp/rows.txt
+          python3 scripts/bench-kinds.py --packer build/linux-static-core/src/packer --corpora /tmp/corpora --cache .bench-cache --markdown /tmp/kinds.md || true
+          echo ==TABLE; cat /tmp/kinds.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
         with:
-          name: rows-${{ matrix.part }}
-          path: /tmp/rows.txt
+          name: kinds
+          path: |
+            /tmp/kinds.md
+            /tmp/t.txt
+            /tmp/kat.inc
+            tests/reference-archives/format-1.1d
           retention-days: 10

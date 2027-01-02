@@ -19,6 +19,9 @@ struct Content {
     enum class Kind : std::uint8_t {
         general,
         text, // one byte or more for a character, as in UTF-8
+        source,
+        markup,
+        table, // as text
         utf16,
         dna,
         font,
@@ -44,7 +47,8 @@ struct Content {
 
 Content content_of(const analysis::Classification& c);
 
-// The content that makes up more than three quarters of the bytes, or the general one.
+// The content that makes up more than three quarters of the bytes: text when several kinds of it do so
+// together, and otherwise the general one.
 Content most_of(const std::map<Content, std::uint64_t>& bytes);
 
 // What `content` is behind a block filter with these parameters.

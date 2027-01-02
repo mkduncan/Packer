@@ -5434,6 +5434,10 @@ decision gets a new entry that supersedes the old one.
   `binaries` is 23,926,280 bytes instead of 29,972,060, and the other corpora differ by
   less than 0.5%; but fewer blocks are read at once, and `silesia` takes 0.32 seconds to
   extract instead of 0.23, and 496 MiB to make instead of 265.
+- **Reading:** a shared dictionary (D-0035) stood in the way of several threads: blocks
+  that read one were decoded one after another by the thread that writes, which LZ4 was
+  fast enough to hide. They are now decoded ahead like others when the dictionary has at
+  most 1 MiB.
 - **Compatibility:** nothing changes in the format.
 
 <a id="d-0116"></a>
@@ -5442,8 +5446,10 @@ decision gets a new entry that supersedes the old one.
 - **Problem:** `binaries` holds versions of the same programs, and a block that ends at
   32 MiB cuts the second version from the first.
 - **Decision:** when a block is full, one window of 32 bytes in 256, chosen by its
-  content, is compared between its halves. When an eighth or more of the second half was
-  in the first, the block may become twice as large, up to 128 MiB. A window that occurs
+  content, is compared between its halves. When 16% or more of the second half was
+  in the first, the block may become twice as large, up to 128 MiB. An eighth was too
+  little: one block of `base64-text` with 15.6% grew and made the archive 0.25% larger (run
+  [`53269360188`](https://github.com/mkduncan/Packer/actions/runs/53269360188)). A window that occurs
   in the second half several times counts once: the pictures of an animation repeat
   nearby, and a larger block made `gif-docs` 0.6% and `base64-text` 1.2% larger. It does so only where
   a codec looks for repeats, in profiles with blocks of 32 or 64 MiB and an analysis depth

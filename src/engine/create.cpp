@@ -306,7 +306,7 @@ bool repeats_far(ByteSpan block, unsigned threads) {
     second.erase(std::ranges::unique(second).begin(), second.end());
     const auto seen = static_cast<std::size_t>(
         std::ranges::count_if(second, [&](std::uint64_t h) { return std::ranges::binary_search(first, h); }));
-    return all >= 64 && seen * 8 >= all;
+    return all >= 64 && seen * 25 >= all * 4;
 }
 
 Builder::Builder(ArchiveWriter& w, const OptimizerConfig& cfg, std::size_t block_size, unsigned threads,

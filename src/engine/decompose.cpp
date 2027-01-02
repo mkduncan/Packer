@@ -1139,6 +1139,8 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
             out.pixels == i ? analysis::pixel_classification() : classify_part(out.parts[i]);
         if (out.columns == i)
             c.format = c.base_format = "columns";
+        else if (i > 0 && c.format == "unknown" && as_string_view(data).starts_with("wOFF"))
+            c.format = c.base_format = "font"; // the tables of a web font
         PACKER_TRY_ASSIGN(const std::uint64_t id, put(out.parts[i], c, nullptr, depth + 1, sub, h));
         inputs.push_back(id);
     }

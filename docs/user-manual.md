@@ -245,6 +245,13 @@ each file takes in the archive; files that share a block share its bytes.
 | Fast Extraction | archives read often: fast decoding, short dependency chains |
 | Custom | a starting point where every feature can be configured |
 
+LZMA, Brotli, and Kanzi have settings for kinds of content, such as text,
+programs, tables of numbers, and fonts. Packer sets them for each part of an
+archive by what it holds, and `--explain` and `inspect` name what it set. A value
+of your own is used for everything: `--set codecs.lzma2.pb=0`. Brotli has a mode for
+text as well, which changes nothing in this version of it: it finds text by
+itself.
+
 Change any setting for one job with `--set key=value` (CLI) or in the
 Algorithms, Transformations, Resources, and Strategy planner panels (GUI),
 then save it as your own profile. `packer profiles show Balanced` prints a

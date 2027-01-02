@@ -136,10 +136,17 @@ Result<std::shared_ptr<const Bytes>> decode_one(const fs::InputFile& f, std::uin
 // ahead is left to the caller, which decodes it itself.
 class BlockPrefetcher {
 public:
+    // The stream that blocks read as their dictionary: a piece of a block that reads none.
+    struct Dictionary {
+        std::uint64_t chunk = 0;
+        ChunkDesc piece;
+        BlockDesc desc; // of the block that holds it
+    };
     struct Planned {
         std::uint64_t id = 0;
         BlockDesc desc;
         std::uint64_t cost = 0; // decode memory plus payload
+        std::shared_ptr<const Dictionary> dictionary;
     };
 
     BlockPrefetcher(fs::InputFile file, std::uint64_t seed, std::shared_ptr<const ArchiveKeys> keys,
@@ -270,8 +277,7 @@ public:
         std::optional<Error> decoded_err;
         bool threw = false;
         try {
-            auto r = decode_one(file_, seed_, keys_.get(), s.plan.id, s.plan.desc, 0, max_block_memory_, {},
-                                watch_, stop_.get_token());
+            auto r = decode(s.plan);
             if (r)
                 decoded_data = std::move(*r);
             else
@@ -328,6 +334,31 @@ private:
         }
     };
 
+    Result<std::shared_ptr<const Bytes>> decode(const Planned& p) {
+        const Dictionary* d = p.dictionary.get();
+        return decode_one(
+            file_, seed_, keys_.get(), p.id, p.desc, d ? d->piece.length : 0, max_block_memory_,
+            [&](std::uint64_t) { return bytes_of(*d); }, watch_, stop_.get_token());
+    }
+
+    // The last dictionary is kept: blocks that follow each other read the same one.
+    Result<Bytes> bytes_of(const Dictionary& d) {
+        std::lock_guard lock(dictionary_m_);
+        if (!dictionary_ || dictionary_chunk_ != d.chunk) {
+            dictionary_.reset();
+            PACKER_TRY_ASSIGN(const auto block, decode_one(file_, seed_, keys_.get(), d.piece.block, d.desc,
+                                                           0, max_block_memory_, {}, {}, stop_.get_token()));
+            const ByteSpan bytes = ByteSpan(*block).subspan(static_cast<std::size_t>(d.piece.offset),
+                                                            static_cast<std::size_t>(d.piece.length));
+            if (Blake3::hash(bytes) != d.piece.digest)
+                return make_error(ErrorCode::verification_failed,
+                                  "chunk " + std::to_string(d.chunk) + " digest mismatch");
+            dictionary_.emplace(bytes.begin(), bytes.end());
+            dictionary_chunk_ = d.chunk;
+        }
+        return *dictionary_;
+    }
+
     void work() {
         std::unique_lock lock(m_);
         for (;;) {
@@ -351,8 +382,7 @@ private:
             std::optional<Error> decoded_err;
             bool threw = false;
             try {
-                auto r = decode_one(file_, seed_, keys_.get(), s.plan.id, s.plan.desc, 0, max_block_memory_,
-                                    {}, watch_, stop_.get_token());
+                auto r = decode(s.plan);
                 if (r)
                     decoded_data = std::move(*r);
                 else
@@ -397,6 +427,9 @@ private:
     std::size_t passed_ = 0; // slots below this were taken or passed over
     std::uint64_t held_ = 0; // cost of slots decoding or ready
     bool off_ = false;       // a decode threw or a thread did not start: no more decoding ahead
+    std::mutex dictionary_m_;
+    std::optional<Bytes> dictionary_;
+    std::uint64_t dictionary_chunk_ = 0;
     std::stop_source stop_;
     std::vector<std::thread> threads_;
     std::optional<std::stop_callback<Wake>> on_stop_; // destroyed first: no wake-up after the members go
@@ -1449,8 +1482,7 @@ std::vector<std::pair<std::uint64_t, std::uint64_t>> stream_positions(const Inde
     return pos;
 }
 
-std::vector<std::uint64_t> ArchiveReader::blocks_read(std::span<const std::uint64_t> streams,
-                                                      bool dependent) const {
+std::vector<std::uint64_t> ArchiveReader::read_order(std::span<const std::uint64_t> streams) const {
     std::vector<std::uint64_t> out;
     std::vector<bool> block_seen(index_->blocks.size()), stream_seen(index_->streams.size());
     // Validation bounds derived-stream nesting and dependency chains, so the
@@ -1474,8 +1506,7 @@ std::vector<std::uint64_t> ArchiveReader::blocks_read(std::span<const std::uint6
                 const BlockDesc& d = index_->blocks[static_cast<std::size_t>(b)];
                 for (auto dep : d.dependencies)
                     self(self, dep);
-                if (dependent || d.dependencies.empty())
-                    out.push_back(b);
+                out.push_back(b);
             }
     };
     for (const auto id : streams)
@@ -1491,21 +1522,41 @@ void ArchiveReader::decode_ahead(const std::vector<std::uint64_t>& blocks, unsig
     rebuild_budget_ = std::min<std::uint64_t>(budget, 64ull << 20);
     if (threads == 0 || blocks.empty())
         return;
+    // Of a stream that Packer stored as a dictionary, which is a small block of its own. A delta base may be
+    // larger and is left to the caller, like every block that reads one.
+    constexpr std::uint64_t kLargestDictionary = 1ull << 20;
+    std::unordered_map<std::uint64_t, std::shared_ptr<const BlockPrefetcher::Dictionary>> dictionaries;
+    auto dictionary_of = [&](const BlockDesc& d) -> std::shared_ptr<const BlockPrefetcher::Dictionary> {
+        if (d.dependencies.size() != 1)
+            return nullptr;
+        const auto [it, fresh] = dictionaries.try_emplace(d.dependencies[0]);
+        const StreamDesc& s = index_->streams[static_cast<std::size_t>(d.dependencies[0])];
+        if (!fresh || s.kind != StreamKind::stored || s.chunks.size() != 1 || s.chunks[0].count != 1)
+            return it->second;
+        const ChunkDesc& piece = index_->chunks[static_cast<std::size_t>(s.chunks[0].first)];
+        const BlockDesc& held = index_->blocks[static_cast<std::size_t>(piece.block)];
+        if (held.dependencies.empty() && held.raw_size <= kLargestDictionary)
+            it->second = std::make_shared<BlockPrefetcher::Dictionary>(
+                BlockPrefetcher::Dictionary{s.chunks[0].first, piece, held});
+        return it->second;
+    };
     std::vector<BlockPrefetcher::Planned> plan;
     plan.reserve(blocks.size());
     for (const auto id : blocks) {
         if (id >= index_->blocks.size())
             continue;
         const BlockDesc& d = index_->blocks[static_cast<std::size_t>(id)];
+        const auto dictionary = dictionary_of(d);
         const auto decode = block_decode_memory(d);
-        const auto need =
-            decode ? checked_add(*decode, keys_ ? d.stored_size : 0) : std::nullopt; // + opened payload
+        const auto need = decode ? checked_add(*decode, (keys_ ? d.stored_size : 0) + // the opened payload
+                                                            (dictionary ? dictionary->piece.length : 0))
+                                 : std::nullopt;
         if (id < on_demand_.size() && on_demand_[static_cast<std::size_t>(id)] && !slow_to_decode(d))
             continue;
-        // Anything the caller would refuse or that reads dependencies is left to it.
-        if (!d.dependencies.empty() || !need || *need > limits_.max_block_memory)
+        // Anything the caller would refuse or that reads other dependencies is left to it.
+        if ((!dictionary && !d.dependencies.empty()) || !need || *need > limits_.max_block_memory)
             continue;
-        plan.push_back({id, d, checked_add(*need, d.stored_size).value_or(UINT64_MAX)});
+        plan.push_back({id, d, checked_add(*need, d.stored_size).value_or(UINT64_MAX), dictionary});
     }
     if (plan.empty())
         return;
