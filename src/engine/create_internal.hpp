@@ -55,6 +55,10 @@ struct BuilderBudgets {
 
 BuilderBudgets compute_builder_budgets(const config::Profile& profile, OptimizerConfig& cfg);
 
+// Whether an eighth or more of the second half of `block` occurs in its first
+// half, by one 32-byte window in 256, chosen by its content.
+bool repeats_far(ByteSpan block);
+
 class Builder {
 public:
     Builder(archive::ArchiveWriter& w, const OptimizerConfig& cfg, std::size_t block_size, unsigned threads,
@@ -133,6 +137,7 @@ private:
         std::uint64_t dict_cost = 0, dict_gain = 0;
         std::uint32_t dict_tests = 0;
         std::uint64_t sealed = 0;
+        std::uint64_t grown = 0;           // raw bytes of the open block, when more than the profile's
         std::vector<std::size_t> versions; // of the files in `buf`
     };
     static constexpr std::uint32_t kMaxDictionaryTests = 8;
@@ -167,6 +172,7 @@ private:
     Status start_training(Lane& L);
     Status dictionary_step(Lane& L);
     Status seal_dictionary(Lane& L);
+    bool may_grow(const Lane& L) const;
     Status seal(Lane& L);
     std::optional<BlockHint::Dictionary> old_dictionary(const std::vector<std::size_t>& versions);
     std::uint64_t block_need(const BlockHint& hint, std::uint64_t raw_bytes) const;

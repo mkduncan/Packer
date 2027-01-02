@@ -91,6 +91,9 @@ struct BlockHint {
     // at most that much dictionary and four times that much decoder memory.
     std::uint64_t max_block = 0;
     bool allow_split = false; // optimizer may split a large solid block for slow-decode codecs
+    // Raw bytes of a block that is larger than the profile's because its content
+    // repeats over a long distance (D-0116), or 0. A sample does not show that.
+    std::uint64_t grown = 0;
     // The lane's shared dictionary (D-0035): a stream held in an earlier
     // block that dictionary-capable codecs may read as raw content.
     // A delta base (D-0036) is read the same way: an earlier stream the
