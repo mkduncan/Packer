@@ -784,9 +784,9 @@ Profile materialize(std::string name, std::string description, Objective obj, st
 
 std::vector<Profile> builtin_profiles() {
     std::vector<Profile> v;
-    v.push_back(materialize(
-        "Quick", "Prioritizes speed: light analysis, fast codecs, no expensive transformations.",
-        Objective::maximize_speed, 0, {{"zstd", "level", 3}}, false, false, 64, true));
+    v.push_back(materialize("Quick",
+                            "Prioritizes speed: light analysis, fast codecs, no expensive transformations.",
+                            Objective::maximize_speed, 0, {{"zstd", "level", 3}}, false, false, 64, true));
     // A third smaller and more than with LZ4, which stays a setting here and in
     // Fast Extraction (D-0115).
     v.back().codecs["zstd"].params["long"] = 1;
@@ -854,9 +854,9 @@ std::vector<Profile> builtin_profiles() {
         Objective::balanced, 1,
         {{"zstd", "level", 15}, {"lzma2", "preset", 6}, {"deflate", "level", 9}, {"brotli", "quality", 9}},
         false, true, 16, true));
-    v.push_back(materialize(
-        "Fast Extraction", "Rapid decompression, short dependency chains, and efficient random access.",
-        Objective::fast_extraction, 1, {{"zstd", "level", 12}}, false, false, 4, true));
+    v.push_back(materialize("Fast Extraction",
+                            "Rapid decompression, short dependency chains, and efficient random access.",
+                            Objective::fast_extraction, 1, {{"zstd", "level", 12}}, false, false, 4, true));
     v.back().codecs["lz4"] = {false, {{"level", 9}}};
     v.back().deduplication.chunking = "whole-file";
     Profile custom = v[1];
