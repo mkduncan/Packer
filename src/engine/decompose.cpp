@@ -537,8 +537,7 @@ Result<std::optional<std::uint64_t>> Decomposer::recorded(const Bytes& data,
     // small sample lie too far apart to show it (D-0112).
     const bool wide_mem_ok =
         guard_->codec_memory_budget == 0 || guard_->codec_memory_budget >= kWideGuardSample * 4;
-    const std::uint64_t sample =
-        zip_ && wide_mem_ok && raw == 0 ? kWideGuardSample : kGuardSample;
+    const std::uint64_t sample = zip_ && wide_mem_ok && raw == 0 ? kWideGuardSample : kGuardSample;
     // When the parts are larger than the item, all of them have to be measured:
     // side by side then, with the item itself.
     std::map<std::string, TaskHandle<Measured>> ahead;
