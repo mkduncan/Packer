@@ -1,0 +1,7 @@
+{"variants": [], "jobs": [
+ {"name": "slow", "corpora": "office tar-xz iso", "run": "python3 exp/duel.py 3 office,tar-xz,iso 'base=packer-0.9.0|Balanced||r1' 'new=packer-new|Balanced'"},
+ {"name": "jar", "corpora": "jar", "run": "bash exp/srczip.sh; python3 exp/duel.py 3 jar,srczip 'base=packer-0.9.0|Balanced' 'new=packer-new|Balanced'; python3 exp/duel.py 3 jar 'base=packer-0.9.0|Maximum||r1' 'new=packer-new|Maximum||r1'; python3 exp/duel.py 1 srczip 'base=packer-0.9.0|Maximum' 'new=packer-new|Maximum'"},
+ {"name": "old", "corpora": "public-text logs binaries mixed sources wav-cc0 docs-office gif-docs base64-text tables enwik8 silesia", "run": "python3 exp/duel.py 5 public-text,logs,binaries,mixed,sources,wav-cc0,docs-office,gif-docs,base64-text,tables,enwik8,silesia 'base=packer-0.9.0|Balanced' 'new=packer-new|Balanced'"},
+ {"name": "rest", "corpora": "pdf game-data sqlite mail", "run": "python3 exp/duel.py 3 pdf,game-data,sqlite,mail 'base=packer-0.9.0|Balanced' 'new=packer-new|Balanced'"},
+ {"name": "zopfli", "corpora": "game-data sources public-text docs-office", "run": "python3 exp/zopf.py .deps/dl && python3 exp/duel.py 1 zopfli 'base=packer-0.9.0|Balanced' 'new=packer-new|Balanced'"}
+]}
