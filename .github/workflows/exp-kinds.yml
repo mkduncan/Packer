@@ -81,3 +81,38 @@ jobs:
             /tmp/kat.inc
             tests/reference-archives/format-1.1d
           retention-days: 10
+  san:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        san: [{preset: linux-tsan, test: linux-tsan-full, filter: 'SearchAhead|Decompos|Engine|Codec|Optimizer|Rebuild|Similar|Extract|Update|Memory|Grown|Png|Wav|Jxl|Old|Lzma|Archive|Kanzi|Content'}, {preset: linux-asan-ubsan, test: linux-asan-ubsan-full, filter: '.'}]
+    name: san ${{ matrix.san.preset }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/${{ matrix.san.preset }}
+          key: ccache-${{ matrix.san.preset }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ matrix.san.preset }}-
+      - run: bash scripts/apt-install.sh ninja-build cmake clang-19 libclang-rt-19-dev libstdc++-14-dev ccache pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libgl-dev libdbus-1-dev
+      - name: Build and test
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/${{ matrix.san.preset }}
+          CCACHE_MAXSIZE: 300M
+          CCACHE_COMPILERCHECK: content
+        run: |
+          set -euo pipefail
+          cmake --preset ${{ matrix.san.preset }} -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > cfg.txt 2>&1 || { tail -40 cfg.txt; exit 1; }
+          cmake --build --preset ${{ matrix.san.preset }} > build.txt 2>&1 || { grep -E 'error|undefined' build.txt | head -40; exit 1; }
+          ctest --preset ${{ matrix.san.test }} --output-on-failure -R '${{ matrix.san.filter }}'

@@ -14,6 +14,7 @@
 #include "registry/registry.hpp"
 #include "test_support.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <format>
