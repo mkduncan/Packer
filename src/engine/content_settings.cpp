@@ -170,6 +170,51 @@ std::span<const Value> brotli_settings(const Content& c, std::int64_t quality) {
     return {};
 }
 
+// The transforms that Kanzi puts first at a level, where they make such content smaller than the level's own.
+// Behind a block filter there is nothing left for them.
+std::span<const Value> kanzi_settings(const Content& c, std::int64_t level) {
+    static constexpr Value text[] = {{"content", 2}};
+    static constexpr Value programs[] = {{"content", 3}};
+    static constexpr Value samples[] = {{"content", 4}};
+    static constexpr Value dna[] = {{"content", 5}};
+    static constexpr Value fonts[] = {{"content", 6}};
+    std::span<const Value> special;
+    std::string_view levels;
+    switch (c.kind) {
+    case Kind::text:
+    case Kind::utf16:
+        special = text, levels = "12";
+        break;
+    case Kind::x86:
+    case Kind::arm64:
+        special = programs, levels = "123567";
+        break;
+    case Kind::samples:
+        if (c.unit == 2)
+            special = samples, levels = "1234567";
+        break;
+    case Kind::integers:
+    case Kind::reals:
+        if (c.unit == 4)
+            special = samples, levels = "1234567";
+        break;
+    case Kind::pixels:
+        if (c.unit == 3)
+            special = samples, levels = "1234";
+        break;
+    case Kind::dna:
+        special = dna, levels = "1567";
+        break;
+    case Kind::font:
+        special = fonts, levels = "3456";
+        break;
+    default:
+        break;
+    }
+    return !c.filtered && levels.contains(static_cast<char>('0' + level)) ? special
+                                                                          : std::span<const Value>();
+}
+
 // "font (WOFF 2.0)" -> "font"
 std::string value_text(const ParamSpec& spec, std::int64_t v) {
     if (v < 0 || static_cast<std::size_t>(v) >= spec.choices.size())
@@ -241,6 +286,7 @@ std::string settle_by_content(const BlockMethod& codec, ParamValues& params, con
     const MethodInfo& info = codec.info();
     const auto settings = info.key == "lzma2" || info.key == "lzma" ? lzma_settings(content)
                           : info.key == "brotli"                    ? brotli_settings(content, params[0])
+                          : info.key == "kanzi"                     ? kanzi_settings(content, params[0])
                                                                     : std::span<const Value>();
     ParamValues special = params;
     for (const Value& v : settings)

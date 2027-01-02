@@ -3,8 +3,10 @@
 #include "engine/selftest.hpp"
 #include "registry/registry.hpp"
 
+#include <format>
 #include <gtest/gtest.h>
 #include <set>
+#include <string>
 
 using namespace packer;
 using namespace packer::engine;
@@ -30,8 +32,11 @@ TEST(Selftest, EveryCompiledCodecHasAPassingKnownAnswerAndRoundTrip) {
         if (!c.passed)
             continue;
         const std::string key = c.name.substr(0, c.name.find(':'));
-        if (c.group == "known-answer")
+        if (c.group == "known-answer") {
             kat.insert(key);
+            if (const auto at = c.detail.find("(method version "); at != std::string::npos)
+                kat.insert(key + " " + c.detail.substr(at + 1, c.detail.find(')', at) - at - 1));
+        }
         if (c.group == "round-trip" && c.name.find("default parameters") != std::string::npos)
             rt.insert(key);
     }
@@ -41,7 +46,8 @@ TEST(Selftest, EveryCompiledCodecHasAPassingKnownAnswerAndRoundTrip) {
         EXPECT_TRUE(rt.contains(std::string(e.info.key))) << e.info.key;
         if ((e.info.kind == MethodKind::codec || e.info.kind == MethodKind::filter) &&
             e.info.key != "store") {
-            EXPECT_TRUE(kat.contains(std::string(e.info.key))) << e.info.key;
+            for (int v = 1; v <= e.info.version; ++v)
+                EXPECT_TRUE(kat.contains(std::format("{} method version {}", e.info.key, v))) << e.info.key;
         }
     }
     for (const auto& e : Registry::instance().methods())
