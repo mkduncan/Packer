@@ -154,7 +154,8 @@ public:
     Status check_params(const ParamValues& p) const override {
         const auto postfix = settled(kParams[p_npostfix], p[p_npostfix]);
         const auto direct = settled(kParams[p_ndirect], p[p_ndirect]);
-        if (direct > (15 << postfix) || direct % (1 << postfix) != 0)
+        const auto step = std::int64_t{1} << postfix;
+        if (direct > 15 * step || direct % step != 0)
             return make_error(ErrorCode::invalid_argument,
                               "ndirect must be a multiple of 2^npostfix and at most 15 x 2^npostfix");
         return {};

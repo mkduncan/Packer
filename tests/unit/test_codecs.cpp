@@ -4,6 +4,7 @@
 // rejected without crashing.
 #include "archive/pipeline.hpp"
 #include "codecs/codecs.hpp"
+#include "core/oom_inject.hpp"
 #include "registry/registry.hpp"
 
 #include <algorithm>
@@ -411,6 +412,49 @@ TEST_P(EveryCodec, ThroughThePipeline) {
     auto mem = archive::block_decode_memory(d);
     ASSERT_TRUE(mem);
     EXPECT_GE(*mem, raw.size());
+}
+
+// Each allocation that a decoder's library makes is refused once. The block is
+// whole, so the error has to say that memory ran out: what is called corrupt
+// makes `create` throw away a good archive, and `verify` call it damaged.
+TEST_P(EveryCodec, ARefusedAllocationIsNotDamage) {
+    using packer::testing::OomPoint;
+    struct NoHook {
+        ~NoHook() { packer::testing::set_oom_inject_hook({}); }
+    } no_hook;
+    const Bytes raw = mixed_bytes(40000, 4000, 27);
+    const Bytes base = text_bytes(20000, 27);
+    const ByteSpan deps[] = {ByteSpan(base)};
+    const ParamValues p = default_params(m().info());
+    for (const bool with_dictionary : {false, true}) {
+        if (with_dictionary && !m().info().raw_dictionary)
+            continue;
+        BlockContext ctx;
+        if (with_dictionary)
+            ctx.dependencies = deps;
+        const auto enc = m().encode(raw, p, ctx);
+        ASSERT_TRUE(enc) << enc.error().message;
+        for (std::size_t refused = 0;; ++refused) {
+            ASSERT_LT(refused, 10000u);
+            std::size_t n = 0;
+            packer::testing::set_oom_inject_hook([&](OomPoint at, std::string_view, std::size_t) {
+                return at == OomPoint::library_allocation && n++ == refused;
+            });
+            Bytes out(raw.size());
+            const Status s = m().decode(*enc, out, p, ctx);
+            packer::testing::set_oom_inject_hook({});
+            if (s)
+                EXPECT_EQ(out, raw) << "allocation " << refused;
+            else
+                EXPECT_EQ(s.error().code, ErrorCode::out_of_memory)
+                    << "allocation " << refused << ", dictionary " << with_dictionary << ": "
+                    << s.error().message;
+            if (n <= refused) { // there are no more
+                EXPECT_TRUE(s);
+                break;
+            }
+        }
+    }
 }
 
 INSTANTIATE_TEST_SUITE_P(Codecs, EveryCodec, ::testing::ValuesIn(codec_keys()),

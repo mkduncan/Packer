@@ -202,7 +202,7 @@ def one(name: str, make):
 # They are the best that a grid of settings found for these files and others of the kind.
 KINDS = {
     "English text": (one("a.txt", lambda s: s.read("silesia", "dickens")), TEXT, "mode=1", "mode=1", "2222222"),
-    "Dictionary, HTML": (one("a.html", lambda s: s.read("silesia", "webster")), TAGS, "mode=1", "mode=1", "2222666"),
+    "Dictionary, HTML": (one("a.html", lambda s: b"<html>" + s.read("silesia", "webster")), TAGS, "mode=1", "mode=1", "2222666"),
     "XML": (one("a.xml", lambda s: s.xml()), TAGS, "mode=1", "mode=1", "2222222"),
     "C source code": (one("a.c", lambda s: s.code()), TEXT, "mode=1", "mode=1", "2222666"),
     "CSV tables": (lambda s: [(t, s.read("tables", t)) for t in TABLES], "lc=4,lp=0,pb=1", "mode=1", "mode=1", "2222222"),

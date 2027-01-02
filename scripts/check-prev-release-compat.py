@@ -852,7 +852,7 @@ def check_kinds(
         for file in sorted(corpus.iterdir()):
             arc = work / f"kinds-{name.replace(' ', '-')}.pkra"
             cr = run_cmd([str(new_packer), "create", str(arc), str(file), *args, "--deterministic", "--json"])
-            if cr.returncode != 0:
+            if cr.returncode != (1 if name == "Extreme" else 0):  # Extreme warns of the time that it takes
                 detail = ((cr.stdout or "") + "\n" + (cr.stderr or "")).strip()[-500:]
                 return False, f"{name}, {file.name}: new create exited {cr.returncode}: {detail}"
             own = {d["setting"] for d in json.loads(cr.stdout).get("decisions", []) if d.get("setting")}
@@ -1055,7 +1055,8 @@ def self_test() -> int:
                     forced = "codecs.kanzi.content=1" in cmd
                     setting = "" if general_only or forced else f"{pathlib.Path(cmd[3]).name}: lc 4"
                     out = json.dumps({"transforms": tables * (1 if not_cut else 3), "decisions": [{"setting": setting}]})
-                    return subprocess.CompletedProcess(cmd, create_rc, out, "create fail" if create_rc else "")
+                    rc = create_rc or int("Extreme" in cmd)
+                    return subprocess.CompletedProcess(cmd, rc, out, "create fail" if create_rc else "")
                 if op == "inspect":
                     if inspect_rc != 0:
                         return subprocess.CompletedProcess(cmd, inspect_rc, "", "inspect fail")
