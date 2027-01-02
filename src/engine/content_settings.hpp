@@ -20,7 +20,8 @@ struct Content {
         general,
         text, // one byte or more for a character, as in UTF-8
         source,
-        markup,
+        markup, // XML
+        html,
         table, // as text
         utf16,
         dna,
