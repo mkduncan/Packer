@@ -815,7 +815,7 @@ jobs:
         with:
           path: .deps/prev-release
           key: prev-release-v0.2.5-5d0710da-v0.9.0-ab7d04f9
-      - name: Verify that released v0.2.5 and v0.9.0 extract split, reordered, and grown archives
+      - name: Verify that released v0.2.5 and v0.9.0 extract archives of every profile
         run: |
           set -euo pipefail
           pkg="$(find stage-pkg -name 'packer-*-linux-x64-static.tar.gz' -print -quit)"

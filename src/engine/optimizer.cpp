@@ -661,6 +661,7 @@ OptimizerConfig make_optimizer_config(const config::Profile& p, bool determinist
     c.depth = o.analysis_depth;
     c.max_candidates = std::max(1u, o.max_candidates);
     c.max_full = c.depth >= 3 ? 3 : c.depth == 2 ? 2 : 1;
+    c.check_settings = c.depth >= 2;
     c.concurrency = std::max(1u, o.max_concurrent_candidates);
     c.min_savings_percent = o.min_savings_percent;
     c.candidate_deadline_ms = o.candidate_deadline_ms;
@@ -1343,13 +1344,8 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
         teller->run(hint.task, step, after + hint.after_slice.value_or(WorkTime()));
     };
     double sample_share = 1; // of the block
-    // From Maximum on the sample shows whether the setting for its content suits a block.
-    const bool check_settings = cfg.depth >= 2;
     auto sample_time = [&](const Trial& t) {
         return meter->expect("pack " + kind_of(t), t.r.encode_seconds * sample_share);
-    };
-    auto sampling_time = [&](const Trial& t) {
-        return sample_time(t) * (check_settings && !t.setting.empty() ? 2 : 1);
     };
     // Of the whole block, going by the sample. The match finders of LZMA get slower as the dictionary fills.
     auto time_by_sample = [&](const Trial& t) {
@@ -1369,7 +1365,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
     auto time_of_samples = [&]() -> WorkTime {
         double sum = 0;
         for (const std::size_t i : to_sample)
-            sum += sampling_time(trials[i]);
+            sum += sample_time(trials[i]);
         const Trial* best = nullptr;
         for (const Trial& t : trials)
             if (t.r.stage != "failed" && (!best || rank(t) < rank(*best)))
@@ -1382,7 +1378,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
                 if (!info.params.empty() && is_level_key(info.params[0].key))
                     n += explored_levels(cfg, info.params[0], best->params[0]).size();
             }
-            sum += static_cast<double>(n) * sampling_time(*best);
+            sum += static_cast<double>(n) * sample_time(*best);
         }
         return {sum / static_cast<double>(std::max(1u, cfg.concurrency)), sum};
     };
@@ -1748,7 +1744,7 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
 
     // Runs trials, `concurrency` at a time; once a deadline passes no new
     // ones start (stage 4 and 5 are low-priority experiments).
-    auto run = [&](std::vector<std::size_t> todo, auto&& fn) {
+    auto run = [&](std::vector<std::size_t> todo, auto&& fn, std::string_view left_out = "not sampled") {
         std::size_t conc = std::max<std::uint32_t>(1u, cfg.concurrency);
         if (effective_mem && conc > 1 && !todo.empty()) {
             std::uint64_t worst = sample.size() * 2;
@@ -1768,14 +1764,14 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
             if (i > 0 && deadline_passed()) {
                 for (; i < todo.size(); ++i)
                     trials[todo[i]].r.note +=
-                        (trials[todo[i]].r.note.empty() ? "" : "; ") + std::string("not sampled: deadline");
+                        std::format("{}{}: deadline", trials[todo[i]].r.note.empty() ? "" : "; ", left_out);
                 return;
             }
             const std::size_t n = std::min(conc, todo.size() - i);
             if (teller) {
                 WorkTime now, then;
                 for (std::size_t k = i; k < todo.size(); ++k) {
-                    const double s = sampling_time(trials[todo[k]]);
+                    const double s = sample_time(trials[todo[k]]);
                     if (k < i + n)
                         now = {std::max(now.clock, s), now.threads + s};
                     else
@@ -1798,25 +1794,18 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
             i += n;
         }
     };
+    auto take_sample = [&](Trial& t, EncodedBlock enc) {
+        t.r.sample_out = enc.payload.size();
+        t.estimated_payload = static_cast<double>(t.r.sample_out) / static_cast<double>(sample.size()) *
+                              static_cast<double>(raw.size());
+        if (whole)
+            t.full = std::move(enc); // the sample is the block: reuse it
+        estimate(t);
+    };
     auto sample_one = [&](Trial& t) {
         const double began = sysinfo::thread_cpu_seconds();
         auto enc = encode_block(sample, stage_specs(t), ctx_for(t));
         t.sample_took = sysinfo::thread_cpu_seconds() - began;
-        if (enc && check_settings && !t.setting.empty()) {
-            const ParamValues special = std::exchange(t.params, t.asked);
-            auto general = encode_block(sample, stage_specs(t), ctx_for(t));
-            if (general && general->payload.size() <= enc->payload.size()) {
-                t.r.note += std::format("; its sample is {} bytes, {} without that setting",
-                                        enc->payload.size(), general->payload.size());
-                t.r.method = (t.filter ? describe_method(t.filter->info, t.filter_params) + " + " : "") +
-                             describe_method(t.method->info, t.params) +
-                             (t.dict ? delta ? " + delta base" : " + dictionary" : "");
-                t.setting.clear();
-                enc = std::move(general);
-            } else {
-                t.params = special;
-            }
-        }
         if (meter && enc)
             meter->measured(hint.task, "pack " + kind_of(t), t.r.encode_seconds * sample_share,
                             t.sample_took);
@@ -1833,13 +1822,24 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
             return;
         }
         t.r.sample_in = sample.size();
-        t.r.sample_out = enc->payload.size();
         t.r.stage = "sampled";
-        t.estimated_payload = static_cast<double>(enc->payload.size()) / static_cast<double>(sample.size()) *
-                              static_cast<double>(raw.size());
-        if (whole)
-            t.full = std::move(*enc); // the sample is the block: reuse it
-        estimate(t);
+        take_sample(t, std::move(*enc));
+    };
+    // The general setting is used when it makes the sample no larger than the one for the content.
+    auto check_setting = [&](Trial& t) {
+        const ParamValues special = std::exchange(t.params, t.asked);
+        auto general = encode_block(sample, stage_specs(t), ctx_for(t));
+        if (!general || general->payload.size() > t.r.sample_out) {
+            t.params = special;
+            return;
+        }
+        t.r.note += std::format("; its sample is {} bytes, {} without that setting", t.r.sample_out,
+                                general->payload.size());
+        t.r.method = (t.filter ? describe_method(t.filter->info, t.filter_params) + " + " : "") +
+                     describe_method(t.method->info, t.params) +
+                     (t.dict ? delta ? " + delta base" : " + dictionary" : "");
+        t.setting.clear();
+        take_sample(t, std::move(*general));
     };
 
     // Stage 4: representative sampling.
@@ -2066,9 +2066,18 @@ Result<OptimizedBlock> search_block(const Bytes& raw, const BlockHint& hint, con
             order.push_back(i);
     std::stable_sort(order.begin(), order.end(),
                      [&](std::size_t a, std::size_t b) { return rank(trials[a]) < rank(trials[b]); });
-    // The top candidates, plus any whose sample was the whole block (already measured).
     std::vector<std::size_t> contenders(order.begin(),
                                         order.begin() + std::min<std::size_t>(order.size(), max_full));
+    if (cfg.check_settings) {
+        std::vector<std::size_t> check;
+        for (const std::size_t i : contenders)
+            if (trials[i].r.stage == "sampled" && !trials[i].setting.empty())
+                check.push_back(i);
+        run(check, check_setting, "the general setting was not tried");
+        if (stop.stop_requested())
+            return make_error(ErrorCode::cancelled, "cancelled");
+    }
+    // The top candidates, plus any whose sample was the whole block (already measured).
     for (std::size_t i = 0; i < trials.size(); ++i)
         if (trials[i].full && std::find(contenders.begin(), contenders.end(), i) == contenders.end())
             contenders.push_back(i);

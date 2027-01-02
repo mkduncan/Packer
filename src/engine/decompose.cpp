@@ -712,6 +712,7 @@ Result<std::uint64_t> Decomposer::measure_now(const std::vector<ByteSpan>& piece
         return make_error(ErrorCode::out_of_memory, "transform guard sample: out of memory");
     }
     OptimizerConfig cfg = *guard_;
+    cfg.check_settings = false; // a few tenths of a percent decide nothing here
     if (sample_cap > kGuardSample || pixels_) {
         std::erase_if(cfg.candidates, [](const OptimizerConfig::Candidate& c) {
             return modeled_speed(c.method->info.key, c.params).encode_mbps < 2.0;
@@ -1139,6 +1140,8 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
             out.pixels == i ? analysis::pixel_classification() : classify_part(out.parts[i]);
         if (out.columns == i)
             c.format = c.base_format = "columns";
+        else if (i > 0 && c.format == "unknown" && as_string_view(data).starts_with("wOFF"))
+            c.format = c.base_format = "font"; // the tables of a web font
         PACKER_TRY_ASSIGN(const std::uint64_t id, put(out.parts[i], c, nullptr, depth + 1, sub, h));
         inputs.push_back(id);
     }

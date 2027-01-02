@@ -409,9 +409,6 @@ public:
         return std::nullopt;
     }
 
-    // Beside liblzma's encoder 7-Zip's, with the extreme preset's longest matches
-    // and deeper search, which paid on executables and source code (D-0066).
-    // liblzma's is no alternative to it: it made no block smaller (D-0113).
     void read_from_data(ByteSpan start, ParamValues& p) const override {
         // The dictionary's byte, then the first chunk. One that is packed and brings lc, lp, and pb (always,
         // unless stored chunks come before it) has them in its sixth byte.
@@ -422,6 +419,9 @@ public:
         p[p_pb] = start[6] / 45;
     }
 
+    // Beside liblzma's encoder 7-Zip's, with the extreme preset's longest matches
+    // and deeper search, which paid on executables and source code (D-0066).
+    // liblzma's is no alternative to it: it made no block smaller (D-0113).
     std::vector<ParamValues> alternatives(const ParamValues& p) const override {
         if (p[p_encoder] == 1)
             return {};

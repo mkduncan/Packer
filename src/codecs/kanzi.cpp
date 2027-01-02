@@ -43,33 +43,42 @@ struct Chain {
     std::int64_t content, level;
     const char* transforms;
 };
-constexpr std::int64_t kGeneral = 1, kText = 2, kProgram = 3, kSamples = 4, kDna = 5, kFonts = 6;
-constexpr std::string_view kContents[] = {
-    "by content", "general", "text", "programs", "samples (numbers, sound, pictures)", "DNA", "fonts"};
+constexpr std::int64_t kGeneral = 1, kText = 2, kProgram = 3, kSamples = 4, kDna = 5, kBinary = 6;
+constexpr std::string_view kContents[] = {"by content",
+                                          "general",
+                                          "text",
+                                          "programs",
+                                          "samples (numbers, sound, pictures)",
+                                          "DNA",
+                                          "binary (fonts, filtered programs, 64-bit numbers)"};
 constexpr Chain kChains[] = {
     {kText, 1, "TEXT+UTF+PACK+LZX"},
     {kText, 2, "TEXT+UTF+PACK+LZ"},
+    {kText, 5, "LZP+TEXT+UTF+BWT+RANK+ZRLT"},
+    {kText, 6, "LZP+TEXT+UTF+BWT+SRT+ZRLT"},
+    {kText, 7, "LZP+TEXT+UTF+BWT"},
     {kProgram, 1, "EXE+LZX"},
     {kProgram, 2, "EXE+LZ"},
     {kProgram, 3, "EXE+LZX"},
-    {kProgram, 5, "EXE+BWT+RANK+ZRLT"},
-    {kProgram, 6, "EXE+BWT+SRT+ZRLT"},
-    {kProgram, 7, "EXE+BWT"},
+    {kProgram, 5, "EXE+LZP+BWT+RANK+ZRLT"},
+    {kProgram, 6, "EXE+LZP+BWT+SRT+ZRLT"},
+    {kProgram, 7, "EXE+LZP+BWT"},
     {kSamples, 1, "MM+RLT+LZX"},
-    {kSamples, 2, "MM+LZ"},
+    {kSamples, 2, "MM+LZP+LZ"},
     {kSamples, 3, "MM+LZX"},
     {kSamples, 4, "MM+ROLZ"},
-    {kSamples, 5, "MM+BWT+RANK+ZRLT"},
-    {kSamples, 6, "MM+BWT+SRT+ZRLT"},
-    {kSamples, 7, "MM+BWT"},
+    {kSamples, 5, "MM+LZP+BWT+RANK+ZRLT"},
+    {kSamples, 6, "MM+LZP+BWT+SRT+ZRLT"},
+    {kSamples, 7, "MM+LZP+BWT"},
     {kDna, 1, "DNA+PACK+LZX"},
     {kDna, 5, "DNA+BWT+RANK+ZRLT"},
-    {kDna, 6, "DNA+BWT+SRT+ZRLT"},
-    {kDna, 7, "DNA+BWT+LZP"},
-    {kFonts, 3, "LZX"},
-    {kFonts, 4, "ROLZ"},
-    {kFonts, 5, "LZP+BWT+RANK+ZRLT"},
-    {kFonts, 6, "LZP+BWT+SRT+ZRLT"},
+    {kDna, 6, "DNA+PACK+BWT+SRT+ZRLT"},
+    {kDna, 7, "DNA+BWT"},
+    {kBinary, 3, "LZX"},
+    {kBinary, 4, "ROLZ"},
+    {kBinary, 5, "LZP+BWT+RANK+ZRLT"},
+    {kBinary, 6, "LZP+BWT+SRT+ZRLT"},
+    {kBinary, 7, "LZP+BWT"},
 };
 
 constexpr std::array<const char*, 10> kEntropy = {"NONE", "NONE", "HUFFMAN", "HUFFMAN", "NONE",
@@ -108,9 +117,9 @@ constexpr ParamSpec kParams[] = {
      .max = 6,
      .def = 0,
      .stored = true,
+     .since = 2,
      .choices = kContents,
-     .general = kGeneral,
-     .since = 2},
+     .general = kGeneral},
 };
 
 const char* transforms_of(const ParamValues& p) {

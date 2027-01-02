@@ -1,0 +1,181 @@
+# Temporary: jobs of the full set before it runs. Never merged.
+name: exp-cov
+on:
+  push:
+    branches: ['exp/0.10.0-diag']
+permissions:
+  contents: read
+jobs:
+  win-coverage:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/win-coverage
+          key: thirdparty-win-coverage-fa4460a87b81308388aad214
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/tools/sccache
+          key: sccache-tool-v0.23.0-win
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/sccache/win-coverage
+          key: sccache-win-coverage-${{ github.run_id }}
+          restore-keys: |
+            sccache-win-coverage-
+      - name: Install pinned sccache
+        shell: pwsh
+        run: ./scripts/install-sccache.ps1
+      - name: Build clang-cl Debug coverage preset
+        shell: pwsh
+        env:
+          SCCACHE_DIR: ${{ github.workspace }}/.deps/sccache/win-coverage
+          SCCACHE_CACHE_SIZE: 400M
+          SCCACHE_IDLE_TIMEOUT: 1800
+        run: |
+          $prebuilt = (Join-Path $PWD ".deps/prebuilt/win-coverage").Replace('\', '/')
+          if ("${{ steps.tp-cache.outputs.cache-hit }}" -eq "true" -and (Test-Path "$prebuilt/PrebuiltDeps.cmake")) {
+            ./scripts/build.ps1 -Preset win-coverage -Tier none -PrebuiltDepsDir $prebuilt -CompilerLauncher sccache
+          } else {
+            ./scripts/build.ps1 -Preset win-coverage -Tier none -CompilerLauncher sccache
+            python scripts/thirdparty-cache.py export --build-dir build/win-coverage --out .deps/prebuilt/win-coverage
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          sccache --show-stats
+          sccache --stop-server 2>&1 | Out-Null
+          $global:LASTEXITCODE = 0
+      - name: Run full test tier and generate llvm-cov report
+        shell: pwsh
+        run: |
+          & cmd /c "scripts\msvc-env.cmd pwsh -NoProfile -File scripts/coverage.ps1 -Report build/coverage.txt -Jobs 4"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Emit coverage metrics JSON
+        if: success()
+        shell: pwsh
+        run: >
+          python scripts/check-docs-counts.py
+          --build-dir build/win-coverage
+          --write-metrics build/metrics-win-coverage.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: win-coverage-report
+          retention-days: 14
+          path: |
+            build/coverage.txt
+            build/metrics-win-coverage.json
+          if-no-files-found: ignore
+
+  win-msvc-release:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/win-msvc-release
+          key: thirdparty-win-msvc-release-fa4460a87b81308388aad214
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/tools/ccache
+          key: ccache-tool-v4.14.4-win
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/win-msvc-release
+          key: ccache-win-msvc-release-${{ github.run_id }}
+          restore-keys: |
+            ccache-win-msvc-release-
+      - name: Install pinned ccache
+        shell: pwsh
+        run: ./scripts/install-ccache.ps1
+      - name: Build, test, and verify win-msvc-release
+        shell: pwsh
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/win-msvc-release
+          CCACHE_MAXSIZE: 400M
+          CCACHE_COMPILERCHECK: content
+        run: |
+          $prebuilt = (Join-Path $PWD ".deps/prebuilt/win-msvc-release").Replace('\', '/')
+          if ("${{ steps.tp-cache.outputs.cache-hit }}" -eq "true" -and (Test-Path "$prebuilt/PrebuiltDeps.cmake")) {
+            ./scripts/build.ps1 -Preset win-msvc-release -Tier full -Verify -PrebuiltDepsDir $prebuilt -CompilerLauncher ccache
+          } else {
+            ./scripts/build.ps1 -Preset win-msvc-release -Tier full -Verify -CompilerLauncher ccache
+            python scripts/thirdparty-cache.py export --build-dir build/win-msvc-release --out .deps/prebuilt/win-msvc-release
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          ccache -s
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bin-win-msvc-release
+          path: build/win-msvc-release/src/packer.exe
+          retention-days: 3
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/dl
+          key: deps-${{ hashFiles('dependencies/manifest.cmake') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tp-cache
+        with:
+          path: .deps/prebuilt/macos-release
+          key: thirdparty-macos-release-fa4460a87b81308388aad214
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/ccache/macos-release
+          key: ccache-macos-release-${{ github.run_id }}
+          restore-keys: |
+            ccache-macos-release-
+      - name: Install ninja and ccache (bounded)
+        run: perl -e 'alarm 600; exec @ARGV' brew install ninja ccache
+      - name: Build and test macos-release
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.deps/ccache/macos-release
+          CCACHE_MAXSIZE: 300M
+          CCACHE_COMPILERCHECK: content
+        run: |
+          set -euo pipefail
+          prebuilt="$PWD/.deps/prebuilt/macos-release"
+          if [ "${{ steps.tp-cache.outputs.cache-hit }}" = "true" ] && [ -f "$prebuilt/PrebuiltDeps.cmake" ]; then
+            cmake --preset macos-release -DPACKER_BUILD_GUI=OFF \
+              -DPACKER_PREBUILT_DEPS_DIR="$prebuilt" \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset macos-release -- -k 0  # list every error, not the first one
+          else
+            cmake --preset macos-release -DPACKER_BUILD_GUI=OFF \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --build --preset macos-release -- -k 0  # list every error, not the first one
+            python3 scripts/thirdparty-cache.py export --build-dir build/macos-release --out "$prebuilt"
+          fi
+          ctest --preset macos-release-full
+          ccache -s
+      - run: bash scripts/verify-static.sh build/macos-release
+      - name: Package the macOS CLI and smoke-test the unpacked package
+        run: |
+          set -euo pipefail
+          cmake -DBUILD_DIR=build/macos-release -DSOURCE_DIR=. -P scripts/package.cmake
+          ver="$(sed -n 's/^project(Packer VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt)"
+          python3 scripts/smoke-package.py --archive "dist/packer-${ver}-macos-arm64.tar.gz" --version "${ver}" \
+            --timeout 120 --work "${RUNNER_TEMP}/pkg-smoke-macos"

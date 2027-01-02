@@ -41,13 +41,13 @@ struct ParamSpec {
     std::int64_t max = 0;
     std::int64_t def = 0;
     bool stored = false; // serialized into the archive (decoder-relevant or diagnostic)
+    // The version of the method that brought this parameter. A block for which it has its general value is
+    // written as the version before, without it.
+    std::uint16_t since = 1;
     std::span<const std::string_view> choices{}; // enum labels; value = index
     // With it, `def` leaves the value to the content of a block (D-0117), and this is the value for content
     // that has none of its own. Archives hold this one, never `def`.
     std::optional<std::int64_t> general{};
-    // The version of the method that brought this parameter. A block for which it has its general value is
-    // written as the version before, without it.
-    std::uint16_t since = 1;
 };
 
 struct MethodInfo {

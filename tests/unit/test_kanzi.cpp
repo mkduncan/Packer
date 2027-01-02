@@ -88,8 +88,9 @@ TEST(Kanzi, EveryContentRoundTripsAndNeedsItsOwnParameters) {
     const MethodInfo& info = codec().info();
     ASSERT_EQ(info.params.size(), 3u);
     const std::set<std::pair<std::int64_t, std::int64_t>> own{
-        {2, 1}, {2, 2}, {3, 1}, {3, 2}, {3, 3}, {3, 5}, {3, 6}, {3, 7}, {4, 1}, {4, 2}, {4, 3}, {4, 4},
-        {4, 5}, {4, 6}, {4, 7}, {5, 1}, {5, 5}, {5, 6}, {5, 7}, {6, 3}, {6, 4}, {6, 5}, {6, 6}};
+        {2, 1}, {2, 2}, {2, 5}, {2, 6}, {2, 7}, {3, 1}, {3, 2}, {3, 3}, {3, 5},
+        {3, 6}, {3, 7}, {4, 1}, {4, 2}, {4, 3}, {4, 4}, {4, 5}, {4, 6}, {4, 7},
+        {5, 1}, {5, 5}, {5, 6}, {5, 7}, {6, 3}, {6, 4}, {6, 5}, {6, 6}, {6, 7}};
     const Bytes in = mixed(200000, 4);
     for (std::int64_t level = 0; level <= 9; ++level) {
         const auto general = codec().encode(in, params(level), {});

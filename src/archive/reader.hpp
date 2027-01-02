@@ -115,20 +115,15 @@ public:
 
     // The blocks that reading these streams in order decodes, each at its
     // first use. A block that reads streams as dependencies follows the
-    // blocks those streams come from and is itself left out: it is decoded
-    // on demand.
-    [[nodiscard]] std::vector<std::uint64_t> read_order(std::span<const std::uint64_t> streams) const {
-        return blocks_read(streams, false);
-    }
-    // The same with the blocks that read streams as dependencies.
-    [[nodiscard]] std::vector<std::uint64_t> blocks_read(std::span<const std::uint64_t> streams,
-                                                         bool dependent = true) const;
+    // blocks those streams come from.
+    [[nodiscard]] std::vector<std::uint64_t> read_order(std::span<const std::uint64_t> streams) const;
     // Decodes `blocks` (as read_order lists them) ahead of use on `threads`
     // worker threads while the decode memory of the blocks decoded ahead
     // and not yet used stays within `budget` bytes (one block at a time when
     // a block alone needs more). block() then takes a block decoded ahead
     // instead of decoding it; a block not decoded ahead, or passed over by a
-    // later one, is decoded on the caller's thread. Checks, results, and
+    // later one, or read with a dependency other than a dictionary of at most
+    // 1 MiB, is decoded on the caller's thread. Checks, results, and
     // errors are the same either way (D-0046).
     void decode_ahead(const std::vector<std::uint64_t>& blocks, unsigned threads, std::uint64_t budget,
                       const std::stop_token& stop = {});
