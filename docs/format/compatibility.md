@@ -36,7 +36,7 @@ Every method that format 1.0 defines is decoded by 0.1.0 and by every later
 1.x release. Method versions are permanent: a changed bitstream gets a new
 version or identifier, never a reinterpretation of an old one.
 
-| Method | Identifier, version | Kind | Decoder in 0.9.x |
+| Method | Identifier, version | Kind | Decoder in 0.10.x |
 |---|---|---|---|
 | store | 0x0000 v1 | codec | built in |
 | zstd | 0x0001 v1 | codec | Zstandard 1.6.0 |
@@ -52,7 +52,7 @@ version or identifier, never a reinterpretation of an old one.
 | ppmd | 0x0009 v1 | codec | PPMd var. H (LZMA SDK 25.01) |
 | zpaq | 0x000A v1 | codec | libzpaq 7.15 (programs 1 to 5 of methods.md only) |
 | lzfse | 0x000E v1 | codec | lzfse 1.0 |
-| kanzi | 0x000F v1 | codec | Kanzi 2.6.0 (bitstream version 7) |
+| kanzi | 0x000F v1, v2 | codec | Kanzi 2.6.0 (bitstream version 7) |
 | lzma | 0x0010 v1 | codec | liblzma (XZ Utils 5.8.4; raw LZMA1) |
 | delta, byte-shuffle, bit-shuffle, bcj-x86, bcj-arm, bcj-armthumb, bcj-arm64, bcj-riscv, rle, delta-of-delta, xor-delta, int-delta, bcj-ppc, bcj-sparc, bcj-ia64, endian-swap | 0x0040 to 0x004F v1 | block filters | built in (BCJ converters from LZMA SDK 25.01) |
 | deflate-rebuild | 0x0080 v1, v2 | stream transform | zlib 1.3.1, libdeflate 1.24, Zopfli 1.0.3 (pinned encoders rebuild original stream) |

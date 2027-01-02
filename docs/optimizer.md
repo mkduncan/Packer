@@ -61,7 +61,7 @@ a worker thread.
 
 A block that is full may become twice as large, up to 128 MiB, when its second
 half repeats its first (`repeats_far`, src/engine/create.cpp): of the windows of
-32 bytes one in 256 is chosen by its content, and an eighth or more of those in
+32 bytes one in 256 is chosen by its content, and 16% or more of those in
 the second half must occur in the first. One that occurs in the second half
 several times counts once, because what repeats nearby, as in the pictures of an
 animation, needs no larger block. Several versions of a program then share
@@ -346,6 +346,53 @@ Every block gets a decision record (`BlockDecision`) with:
 `packer create --explain` prints these records. `packer analyze --explain`
 prints them for the sample blocks. The GUI planner shows them under
 "Candidate strategies per sample".
+
+## Settings that fit the content (D-0117)
+
+LZMA, Brotli, and Kanzi have settings for kinds of content. `settle_by_content`
+(src/engine/content_settings.cpp) sets them for a candidate before it is sampled, by what
+identification says of the streams in the block. More than three quarters of the block
+have to be of one kind (the first four rows together make text), and the setting is
+for what the codec is given: behind a block
+filter that is its output, so `bcj-x86 + lzma2` gets the setting for x86 code, and
+behind `byte-shuffle` and `bit-shuffle` nothing is set.
+
+| Content | `lzma`, `lzma2` (`lc`/`lp`/`pb`) | `brotli` at quality 4-9 | `brotli` at 10 and 11 | `kanzi` (`content`) at levels |
+|---|---|---|---|---|
+| General, and what no row names | 3/0/2 | generic, NPOSTFIX 0, NDIRECT 0 | the same | `general` |
+| Text, HTML | 4/0/0 | - | - | `text` at 1, 2, 7 |
+| Source code | 4/0/0 | - | - | `text` at 1, 2, 5-7 |
+| XML, SVG | 4/0/0 | - | - | `text` at 1, 2, 5, 7 |
+| Tables in text (CSV, TSV, JSON) | 4/0/0 | - | - | `text` at 1, 2 |
+| UTF-16 text | - | NPOSTFIX 1 | - | `text` at 1, 2, 5 |
+| DNA (FASTA) | - | - | - | `DNA` at 1, 5-7 |
+| Fonts (TrueType, OpenType, and the tables inside WOFF) | 3/0/1 | mode `font` | - | `binary` at 3-6 |
+| x86 code | 4/0/2 | NPOSTFIX 3, NDIRECT 16 | - | `programs` at 1-3, 5-7; behind a filter `binary` at 4-7 |
+| ARM64 code | 2/2/2 | NPOSTFIX 2 | mode `font` | `programs` at 1-3, 5-7; behind a filter `binary` at 5-7 |
+| ARM code | 2/2/2 | NPOSTFIX 2 | mode `font` | `binary` at 5-7 |
+| PowerPC and SPARC code | 2/2/2 | NPOSTFIX 2 | mode `font` | `binary` at 4-7 |
+| ARM Thumb code | 3/1/1 | NPOSTFIX 2 | mode `font` | `binary` at 5-7 |
+| RISC-V code | 3/1/1 | NPOSTFIX 3 | - | `binary` at 4-7 |
+| IA-64 code | 0/4/4 | NPOSTFIX 3 | mode `font` | `binary` at 4-7 |
+| Integers of 2, 4, 8 bytes | 1/1/1, 2/2/2, - | NPOSTFIX 1, 2, 3 | - | 4 bytes: `samples` at 1-7; 8 bytes: at 1-6 |
+| Floating-point numbers of 4 and 8 bytes | 1/3/3 | NPOSTFIX 2, 3 | - | 4 bytes: `samples` at 1, 2, 5-7; 8 bytes: `binary` at 3, 4, 7 |
+| Sound of 16 and 24 bits | 0/1/1, - | - | - | `samples` at 1, 2, 5-7; at 2, 5 |
+| Pixels of 3 and 4 bytes | 4/0/0, 4/0/2 | - | - | `samples` at 1, 2, 5-7; `samples` at 1, 2 and `binary` at 5-7 |
+
+"-" is the general setting: no other made such content at least 0.1% smaller in the
+measurements ([benchmarks.md](benchmarks.md#kinds)), or not reliably. Brotli's qualities
+10 and 11 search NPOSTFIX and NDIRECT themselves, and its mode `text` is never chosen
+because it changes nothing in this version of the library.
+
+- At an analysis depth of 0 or 1 (Quick, Fast Extraction, Balanced, and Custom) one
+  setting is tried for each block and method, which takes no time of its own.
+- From depth 2 on (Maximum, Extreme) the sample is packed with the general setting too,
+  and the smaller one is used. The note of the candidate has both sizes.
+- A value that the profile gives (`--set codecs.lzma2.pb=0`) is used as it is. Values
+  that the content decides and that do not go with it (`lc` + `lp` above 4) leave the
+  general setting.
+- The decision record names the setting and why: `text: lc 4, pb 0`. `packer create
+  --explain`, `packer analyze`, `packer inspect`, and the desktop program show it.
 
 ## Splitting blocks won by a slow decoder
 

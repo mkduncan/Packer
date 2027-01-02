@@ -903,6 +903,43 @@ int main(int argc, char** argv) {
             ++failures;
         }
     }
+    // Kanzi's transforms for each kind of content at each level that has some (version 2), which the default
+    // parameters do not have.
+    const auto kanzi = std::ranges::find(codec_list, std::string_view("kanzi"),
+                                         [](const MethodEntry* e) { return e->info.key; });
+    if (kanzi != codec_list.end()) {
+        const MethodInfo& info = (*kanzi)->info;
+        const BlockMethod& codec = *(*kanzi)->block;
+        const auto index = static_cast<std::size_t>(kanzi - codec_list.begin());
+        const std::size_t content = *param_index(info, "content");
+        const std::int64_t general = *info.params[content].general;
+        for (std::int64_t level = 1; level <= 7; ++level) {
+            ParamValues p = default_params(info);
+            p[*param_index(info, "level")] = level;
+            p[content] = general;
+            const auto plain = codec.encode(sample_bytes, p, {});
+            for (std::int64_t v = general + 1; v <= info.params[content].max; ++v) {
+                p[content] = v;
+                const auto enc = codec.encode(sample_bytes, p, {});
+                if (plain && enc && *enc == *plain)
+                    continue;
+                const std::string name =
+                    "kanzi-content-" + std::to_string(v) + "-level-" + std::to_string(level);
+                const auto st = make_archive(out / "archive" / ("codec-" + name + ".pkra"), {"alpha", sample},
+                                             false, false, true, {{&codec, p}});
+                if (!enc || !st) {
+                    std::fprintf(stderr, "seed codec %s: %s\n", name.c_str(),
+                                 (enc ? st.error() : enc.error()).message.c_str());
+                    ++failures;
+                    continue;
+                }
+                put(out / "codec" / (name + ".decode"),
+                    fuzz::make_codec_input(index, false, static_cast<std::uint32_t>(sample.size()), p, *enc));
+                put(out / "codec" / (name + ".roundtrip"),
+                    fuzz::make_codec_input(index, true, 0, p, sample_bytes));
+            }
+        }
+    }
     // Methods that an update of the archive with Maximum would keep (see fuzz_repack.cpp).
     const auto maximum = engine::make_optimizer_config(*config::find_builtin("Maximum"), true,
                                                        std::chrono::steady_clock::now());

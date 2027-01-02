@@ -15,6 +15,12 @@ std::string name_of(const Content& c) {
     switch (c.kind) {
     case Kind::text:
         return "text";
+    case Kind::source:
+        return "source code";
+    case Kind::markup:
+        return "XML";
+    case Kind::table:
+        return "tables in text";
     case Kind::utf16:
         return "UTF-16 text";
     case Kind::dna:
@@ -49,6 +55,10 @@ std::string name_of(const Content& c) {
         break;
     }
     return "general";
+}
+
+bool is_text(Kind k) {
+    return k == Kind::text || k == Kind::source || k == Kind::markup || k == Kind::table;
 }
 
 struct CodeFilter {
@@ -86,6 +96,9 @@ std::span<const Value> lzma_settings(const Content& c) {
     static constexpr Value reals[] = {{"lc", 1}, {"lp", 3}, {"pb", 3}};
     switch (c.kind) {
     case Kind::text:
+    case Kind::source:
+    case Kind::markup:
+    case Kind::table:
         return text;
     case Kind::font:
         return font;
@@ -158,6 +171,9 @@ std::span<const Value> brotli_settings(const Content& c, std::int64_t quality) {
             return doubles;
         break;
     case Kind::text:
+    case Kind::source:
+    case Kind::markup:
+    case Kind::table:
     case Kind::dna:
     case Kind::samples:
     case Kind::pixels:
@@ -167,49 +183,64 @@ std::span<const Value> brotli_settings(const Content& c, std::int64_t quality) {
     return {};
 }
 
-// The transforms that Kanzi puts first at a level, where they make such content smaller than the level's own.
-// Behind a block filter there is nothing left for them.
-std::span<const Value> kanzi_settings(const Content& c, std::int64_t level) {
-    static constexpr Value text[] = {{"content", 2}};
-    static constexpr Value programs[] = {{"content", 3}};
-    static constexpr Value samples[] = {{"content", 4}};
-    static constexpr Value dna[] = {{"content", 5}};
-    static constexpr Value fonts[] = {{"content", 6}};
-    std::span<const Value> special;
-    std::string_view levels;
+// The chain of transforms that made such content smaller than the level's own, for levels 1 to 7 (D-0117).
+std::string_view kanzi_contents(const Content& c) {
+    constexpr std::string_view general = "1111111";
     switch (c.kind) {
     case Kind::text:
+        return "2211112";
+    case Kind::source:
+        return "2211222";
+    case Kind::markup:
+        return "2211212";
+    case Kind::table:
+        return "2211111";
     case Kind::utf16:
-        special = text, levels = "12";
-        break;
-    case Kind::x86:
-    case Kind::arm64:
-        special = programs, levels = "123567";
-        break;
-    case Kind::samples:
-        if (c.unit == 2)
-            special = samples, levels = "1234567";
-        break;
-    case Kind::integers:
-    case Kind::reals:
-        if (c.unit == 4)
-            special = samples, levels = "1234567";
-        break;
-    case Kind::pixels:
-        if (c.unit == 3)
-            special = samples, levels = "1234";
-        break;
+        return "2211211";
     case Kind::dna:
-        special = dna, levels = "1567";
-        break;
+        return "5111555";
     case Kind::font:
-        special = fonts, levels = "3456";
-        break;
+        return "1166661";
+    case Kind::x86:
+        return c.filtered ? "1116666" : "3331333";
+    case Kind::arm64:
+        return c.filtered ? "1111666" : "3331333";
+    case Kind::powerpc:
+    case Kind::sparc:
+    case Kind::ia64:
+    case Kind::riscv:
+        return "1116666";
+    case Kind::arm:
+    case Kind::thumb:
+        return "1111666";
     default:
         break;
     }
-    return !c.filtered && levels.contains(static_cast<char>('0' + level)) ? special
-                                                                          : std::span<const Value>();
+    // Behind a filter Kanzi's transforms find nothing in numbers, sound, and pictures.
+    if (c.filtered)
+        return general;
+    switch (c.kind) {
+    case Kind::integers:
+        return c.unit == 4 ? "4444444" : c.unit == 8 ? "4444441" : general;
+    case Kind::reals:
+        return c.unit == 4 ? "4411444" : c.unit == 8 ? "1166116" : general;
+    case Kind::samples:
+        return c.unit == 2 ? "4411444" : c.unit == 3 ? "1411411" : general;
+    case Kind::pixels:
+        return c.unit == 3 ? "4411444" : c.unit == 4 ? "4411666" : general;
+    default:
+        return general;
+    }
+}
+
+std::span<const Value> kanzi_settings(const Content& c, std::int64_t level) {
+    static constexpr Value contents[] = {{"content", 1}, {"content", 2}, {"content", 3},
+                                         {"content", 4}, {"content", 5}, {"content", 6}};
+    if (level < 1 || level > 7)
+        return {};
+    const auto content =
+        static_cast<std::size_t>(kanzi_contents(c)[static_cast<std::size_t>(level - 1)] - '0');
+    return content == 1 ? std::span<const Value>() : std::span(contents).subspan(content - 1, 1);
 }
 
 // "font (WOFF 2.0)" -> "font"
@@ -225,8 +256,15 @@ std::string value_text(const ParamSpec& spec, std::int64_t v) {
 Content content_of(const analysis::Classification& c) {
     if (c.format == "fasta")
         return {Kind::dna, 0};
-    if (analysis::holds_text(analysis::content_group(c)))
-        return {c.unit == analysis::Classification::Unit::utf16 ? Kind::utf16 : Kind::text, 0};
+    if (analysis::holds_text(analysis::content_group(c))) {
+        const std::string_view f = c.base_format;
+        return {c.unit == analysis::Classification::Unit::utf16             ? Kind::utf16
+                : c.category == analysis::Category::source_code             ? Kind::source
+                : f == "xml" || f == "svg"                                  ? Kind::markup
+                : f == "csv" || f == "tsv" || f == "json" || f == "columns" ? Kind::table
+                                                                            : Kind::text,
+                0};
+    }
     if (c.format == "font" || c.format == "ttc")
         return {Kind::font, 0};
     for (const std::string& t : c.recommended_transforms)
@@ -251,13 +289,15 @@ Content content_of(const analysis::Classification& c) {
 }
 
 Content most_of(const std::map<Content, std::uint64_t>& bytes) {
-    std::uint64_t all = 0;
-    for (const auto& [content, n] : bytes)
+    std::uint64_t all = 0, text = 0;
+    for (const auto& [content, n] : bytes) {
         all += n;
+        text += is_text(content.kind) ? n : 0;
+    }
     for (const auto& [content, n] : bytes)
         if (n > all / 4 * 3)
             return content;
-    return {};
+    return text > all / 4 * 3 ? Content{Kind::text} : Content{};
 }
 
 Content behind(const Content& content, const MethodInfo& filter, const ParamValues& params) {

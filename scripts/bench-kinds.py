@@ -98,7 +98,7 @@ class Source:
             return b"".join(t.extractfile(m).read() for m in sorted((m for m in t if m.isfile()), key=lambda m: m.name))
 
     def table(self, name: str, type_code: str, by_column: bool) -> bytes:
-        """The columns of a CSV table that hold numbers of this type, as a NumPy file."""
+        """The columns of a CSV table that hold numbers of this type, as a NumPy file; nothing if none do."""
         rows = list(csv.reader(io.StringIO(self.read("tables", name).decode("utf-8", "replace"))))
         columns = []
         for i in range(len(rows[0])):
@@ -115,6 +115,8 @@ class Source:
                     columns.append([float(x) for x in cells])
                 except ValueError:
                     pass
+        if not columns:
+            return b""
         values = [v for c in columns for v in c] if by_column else [v for r in zip(*columns) for v in r]
         kind = {"i": "<i4", "q": "<i8", "f": "<f4", "d": "<f8"}[type_code]
         head = f"{{'descr': '{kind}', 'fortran_order': {by_column}, 'shape': ({len(columns[0])}, {len(columns)}), }}"
@@ -165,14 +167,14 @@ def unpng(data: bytes) -> tuple[int, int, list[bytearray]]:
     return width, height, rows
 
 
-TABLES = ("nbaallelo.csv", "quasi_winshares.csv", "raw_polls.csv")
+TABLES = ("nbaallelo.csv", "quasi_winshares.csv", "raw_polls.csv", "surnames.csv", "urbanization-census-tract.csv")
 PICTURES = ("stk_generic_oldbricks_a.png", "stktex_generic_WoodB.png", "stktex_treeBark_a.png")
 TEXT, WORDS, REALS = "lc=4,lp=0,pb=0", "lc=2,lp=2,pb=2", "lc=1,lp=3,pb=3"
 
 
 def numbers(type_code: str):
-    return lambda s: [(f"{i}{t}.npy", s.table(t, type_code, by_column))
-                      for t in TABLES for i, by_column in enumerate((False, True))]
+    return lambda s: [(f"{i}{t}.npy", data) for t in TABLES for i, by_column in enumerate((False, True))
+                      if (data := s.table(t, type_code, by_column))]
 
 
 def one(name: str, make):
@@ -180,41 +182,41 @@ def one(name: str, make):
 
 
 # For each kind its files, of which the first 8 MiB are packed, and the special setting for LZMA, for Brotli
-# up to quality 9, for Brotli from 10 on, and for Kanzi.
+# up to quality 9, for Brotli from 10 on, and for Kanzi: the value of `content` for each of the levels 1 to 7.
 KINDS = {
-    "English text": (one("a.txt", lambda s: s.read("silesia", "dickens")), TEXT, "mode=1", "mode=1", "2"),
-    "Dictionary, HTML": (one("a.html", lambda s: s.read("silesia", "webster")), TEXT, "mode=1", "mode=1", "2"),
-    "XML": (one("a.xml", lambda s: s.read("silesia", "xml")), TEXT, "mode=1", "mode=1", "2"),
-    "C source code": (one("a.c", lambda s: s.code()), TEXT, "mode=1", "mode=1", "2"),
-    "CSV tables": (lambda s: [(t, s.read("tables", t)) for t in TABLES], TEXT, "mode=1", "mode=1", "2"),
+    "English text": (one("a.txt", lambda s: s.read("silesia", "dickens")), TEXT, "mode=1", "mode=1", "2222222"),
+    "Dictionary, HTML": (one("a.html", lambda s: s.read("silesia", "webster")), TEXT, "mode=1", "mode=1", "2222222"),
+    "XML": (one("a.xml", lambda s: s.read("silesia", "xml")), TEXT, "mode=1", "mode=1", "2222222"),
+    "C source code": (one("a.c", lambda s: s.code()), TEXT, "mode=1", "mode=1", "2222222"),
+    "CSV tables": (lambda s: [(t, s.read("tables", t)) for t in TABLES], TEXT, "mode=1", "mode=1", "2222222"),
     "UTF-16 text": (one("a.txt", lambda s: b"\xff\xfe" + s.read("silesia", "dickens").decode("latin-1").encode("utf-16-le")),
-                    "lc=3,lp=1,pb=1", "npostfix=1", "mode=1", "2"),
-    "DNA, FASTA": (one("a.fa", lambda s: s.dna()), TEXT, "mode=1", "mode=1", "5"),
+                    "lc=3,lp=1,pb=1", "npostfix=1", "mode=1", "2222222"),
+    "DNA, FASTA": (one("a.fa", lambda s: s.dna()), TEXT, "mode=1", "mode=1", "5555555"),
     "TrueType fonts": (lambda s: [("a.ttf", s.fonts("dejavu", ".ttf")), ("b.ttf", s.fonts("serif", ".ttf"))],
-                       "lc=3,lp=0,pb=1", "mode=2", "mode=2", "6"),
-    "OpenType fonts": (one("a.otf", lambda s: s.fonts("serif", ".otf")), "lc=3,lp=0,pb=1", "mode=2", "mode=2", "6"),
+                       "lc=3,lp=0,pb=1", "mode=2", "mode=2", "6666666"),
+    "OpenType fonts": (one("a.otf", lambda s: s.fonts("serif", ".otf")), "lc=3,lp=0,pb=1", "mode=2", "mode=2", "6666666"),
     "x86 code, 32 bits": (one("a.dll", lambda s: s.read("silesia", "ooffice")), "lc=4,lp=0,pb=2",
-                          "npostfix=3,ndirect=16", "mode=2", "3"),
+                          "npostfix=3,ndirect=16", "mode=2", "3333333"),
     "x86 code, 64 bits": (lambda s: [("a", s.largest("x64")), ("b.exe", s.largest("x64-windows"))], "lc=4,lp=0,pb=2",
-                          "npostfix=3,ndirect=16", "mode=2", "3"),
-    "ARM64 code": (one("a", lambda s: s.largest("arm64")), WORDS, "npostfix=2", "mode=2", "3"),
-    "ARM code": (one("a", lambda s: s.largest("arm")), WORDS, "npostfix=2", "mode=2", "3"),
-    "ARM Thumb code": (one("a", lambda s: s.largest("thumb")), "lc=3,lp=1,pb=1", "npostfix=2", "mode=2", "3"),
-    "PowerPC code": (one("a", lambda s: s.largest("powerpc")), WORDS, "npostfix=2", "mode=2", "3"),
-    "SPARC code": (one("a", lambda s: s.largest("sparc")), WORDS, "npostfix=2", "mode=2", "3"),
-    "IA-64 code": (one("a", lambda s: s.largest("ia64")), "lc=0,lp=4,pb=4", "npostfix=3", "mode=2", "3"),
-    "RISC-V code": (one("a", lambda s: s.largest("riscv")), "lc=3,lp=1,pb=1", "npostfix=3", "mode=2", "3"),
-    "32-bit integers": (numbers("i"), WORDS, "npostfix=2", "mode=2", "4"),
-    "64-bit integers": (numbers("q"), REALS, "npostfix=3", "mode=2", "4"),
-    "32-bit floating-point": (numbers("f"), REALS, "npostfix=2", "mode=2", "4"),
-    "64-bit floating-point": (numbers("d"), REALS, "npostfix=3", "mode=2", "4"),
+                          "npostfix=3,ndirect=16", "mode=2", "3333333"),
+    "ARM64 code": (one("a", lambda s: s.largest("arm64")), WORDS, "npostfix=2", "mode=2", "3333333"),
+    "ARM code": (one("a", lambda s: s.largest("arm")), WORDS, "npostfix=2", "mode=2", "6666666"),
+    "ARM Thumb code": (one("a", lambda s: s.largest("thumb")), "lc=3,lp=1,pb=1", "npostfix=2", "mode=2", "6666666"),
+    "PowerPC code": (one("a", lambda s: s.largest("powerpc")), WORDS, "npostfix=2", "mode=2", "6666666"),
+    "SPARC code": (one("a", lambda s: s.largest("sparc")), WORDS, "npostfix=2", "mode=2", "6666666"),
+    "IA-64 code": (one("a", lambda s: s.largest("ia64")), "lc=0,lp=4,pb=4", "npostfix=3", "mode=2", "6666666"),
+    "RISC-V code": (one("a", lambda s: s.largest("riscv")), "lc=3,lp=1,pb=1", "npostfix=3", "mode=2", "6666666"),
+    "32-bit integers": (numbers("i"), WORDS, "npostfix=2", "mode=2", "4444444"),
+    "64-bit integers": (numbers("q"), REALS, "npostfix=3", "mode=2", "4444444"),
+    "32-bit floating-point": (numbers("f"), REALS, "npostfix=2", "mode=2", "4444444"),
+    "64-bit floating-point": (numbers("d"), REALS, "npostfix=3", "mode=2", "6666666"),
     "Sound, 16 bits": (one("a.wav", lambda s: s.read("wav-cc0", "*02-44k1*.wav")), "lc=0,lp=1,pb=1", "npostfix=1",
-                       "mode=2", "4"),
-    "Sound, 24 bits": (one("a.wav", lambda s: s.read("wav-cc0", "*24b*.wav")), TEXT, "npostfix=1", "mode=2", "4"),
+                       "mode=2", "4444444"),
+    "Sound, 24 bits": (one("a.wav", lambda s: s.read("wav-cc0", "*24b*.wav")), TEXT, "npostfix=1", "mode=2", "4444444"),
     "Bitmaps, 24 bits": (lambda s: [(f"{i}.bmp", s.bitmap(n, 24)) for i, n in enumerate(PICTURES)], TEXT, "npostfix=1",
-                         "mode=2", "4"),
+                         "mode=2", "4444444"),
     "Bitmaps, 32 bits": (lambda s: [(f"{i}.bmp", s.bitmap(n, 32)) for i, n in enumerate(PICTURES)], "lc=4,lp=0,pb=2", "npostfix=2",
-                         "mode=2", "4"),
+                         "mode=2", "4446666"),
 }
 GENERAL = {"lzma2": "lc=3,lp=0,pb=2", "brotli": "mode=0,npostfix=0,ndirect=0", "kanzi": "content=1"}
 METHODS = {
@@ -225,6 +227,7 @@ METHODS = {
     "Brotli 11": ("brotli", "quality=11", 3),
     **{f"Kanzi {n}": ("kanzi", f"level={n}", 4) for n in range(1, 8)},
 }
+CONTENTS = {"2": "text", "3": "programs", "4": "samples", "5": "DNA", "6": "binary"}
 # Kinds and methods where a special setting saves more than 0.1% and is not used, and why.
 EXCEPT: dict[tuple[str, str], str] = {}
 
@@ -266,7 +269,8 @@ def main() -> int:
                 files[-1].write_bytes(data[:8 * MIB])
             for m, (method, (codec, level, column)) in enumerate(METHODS.items()):
                 named = special[column - 1]
-                named = f"content={named}" if codec == "kanzi" else named
+                if codec == "kanzi":
+                    named = "content=" + named[int(level[-1]) - 1]
                 runs = []
                 for i, setting in enumerate((GENERAL[codec], named, "")):
                     work = folder / f"{m}-{i}"
@@ -278,12 +282,15 @@ def main() -> int:
             rows.append((kind, method, named, general, best, chosen, used))
             print(f"{kind} | {method} | {named} | {general} {best} {chosen} | {used}", flush=True)
     bad = []
-    lines = ["| Content | Method | General setting | Special setting | | Used |", "|---|---|---:|---:|---:|---|"]
+    lines = ["| Content | Method | General setting | Special setting | Size with it | | Used |",
+             "|---|---|---:|---|---:|---:|---|"]
     for kind, method, named, general, best, chosen, used in rows:
         saved = (best - general) / general
         reason = EXCEPT.get((kind, method), "")
-        lines.append(f"| {kind} | {method} | {general:,} | {best:,} | {100 * saved:+.2f}% | "
-                     f"{used.partition(': ')[2] if used else 'no' + (': ' + reason if reason else '')} |")
+        setting = named.replace("=", " ").replace(",", ", ")
+        setting = setting[:-1] + CONTENTS[setting[-1]] if method.startswith("Kanzi") else setting
+        lines.append(f"| {kind} | {method} | {general:,} | {setting} | {best:,} | {100 * saved:+.2f}% | "
+                     f"{'yes' if used else 'no' + (': ' + reason if reason else '')} |")
         if saved <= -0.001 and not used and not reason:
             bad.append(f"{kind}, {method}: {named} saves {-100 * saved:.2f}% and is not used")
         if chosen > general * 1.0002:
