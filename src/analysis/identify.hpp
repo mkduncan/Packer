@@ -82,6 +82,10 @@ struct Classification {
     bool extension_mismatch = false; // content contradicts the extension's usual format
     bool text_content = false;       // the format was found in text (its content group is "text")
     bool bulk = false;               // inflated to many times its document's size (set by Decomposer)
+    // What plain data is made of, where the format says so, and the bytes of one of them; else none and 0.
+    enum class Unit : std::uint8_t { none, utf16, integer, real, sample, pixel };
+    Unit unit = Unit::none;
+    std::uint8_t unit_bytes = 0;
 };
 
 // Classifies a file from its first bytes (at most kHeadBytes are used, and in a

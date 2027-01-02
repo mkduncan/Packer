@@ -44,6 +44,7 @@ add_library(packer_engine STATIC
   core/version.cpp
   core/work_meter.cpp
   engine/content_map.cpp
+  engine/content_settings.cpp
   engine/create.cpp
   engine/decompose.cpp
   engine/dedup.cpp

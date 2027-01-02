@@ -55,10 +55,11 @@ struct BuilderBudgets {
 
 BuilderBudgets compute_builder_budgets(const config::Profile& profile, OptimizerConfig& cfg);
 
-// Whether an eighth or more of the second half of `block` occurs in its first
+// Whether 16% or more of the second half of `block` occurs in its first
 // half, by one 32-byte window in 256, chosen by its content. What occurs in the
-// second half several times counts once.
-bool repeats_far(ByteSpan block);
+// second half several times counts once. Two threads, if there are, look at a
+// half each.
+bool repeats_far(ByteSpan block, unsigned threads = 1);
 
 class Builder {
 public:

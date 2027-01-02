@@ -36,6 +36,51 @@ constexpr std::array<const char*, 10> kTransforms = {"NONE",
                                                      "LZP+TEXT+UTF+BWT+LZP",
                                                      "EXE+RLT+TEXT+UTF+DNA",
                                                      "EXE+RLT+TEXT+UTF+DNA"};
+
+// The transforms for kinds of content (D-0117), in the order of kContents, where they differ from those of
+// the level. A new chain is a new method version: readers compare it with the stream's.
+struct Chain {
+    std::int64_t content, level;
+    const char* transforms;
+};
+constexpr std::int64_t kGeneral = 1, kText = 2, kProgram = 3, kSamples = 4, kDna = 5, kBinary = 6;
+constexpr std::string_view kContents[] = {"by content",
+                                          "general",
+                                          "text",
+                                          "programs",
+                                          "samples (numbers, sound, pictures)",
+                                          "DNA",
+                                          "binary (fonts, filtered programs, 64-bit numbers)"};
+constexpr Chain kChains[] = {
+    {kText, 1, "TEXT+UTF+PACK+LZX"},
+    {kText, 2, "TEXT+UTF+PACK+LZ"},
+    {kText, 5, "LZP+TEXT+UTF+BWT+RANK+ZRLT"},
+    {kText, 6, "LZP+TEXT+UTF+BWT+SRT+ZRLT"},
+    {kText, 7, "LZP+TEXT+UTF+BWT"},
+    {kProgram, 1, "EXE+LZX"},
+    {kProgram, 2, "EXE+LZ"},
+    {kProgram, 3, "EXE+LZX"},
+    {kProgram, 5, "EXE+LZP+BWT+RANK+ZRLT"},
+    {kProgram, 6, "EXE+LZP+BWT+SRT+ZRLT"},
+    {kProgram, 7, "EXE+LZP+BWT"},
+    {kSamples, 1, "MM+RLT+LZX"},
+    {kSamples, 2, "MM+LZP+LZ"},
+    {kSamples, 3, "MM+LZX"},
+    {kSamples, 4, "MM+ROLZ"},
+    {kSamples, 5, "MM+LZP+BWT+RANK+ZRLT"},
+    {kSamples, 6, "MM+LZP+BWT+SRT+ZRLT"},
+    {kSamples, 7, "MM+LZP+BWT"},
+    {kDna, 1, "DNA+PACK+LZX"},
+    {kDna, 5, "DNA+BWT+RANK+ZRLT"},
+    {kDna, 6, "DNA+PACK+BWT+SRT+ZRLT"},
+    {kDna, 7, "DNA+BWT"},
+    {kBinary, 3, "LZX"},
+    {kBinary, 4, "ROLZ"},
+    {kBinary, 5, "LZP+BWT+RANK+ZRLT"},
+    {kBinary, 6, "LZP+BWT+SRT+ZRLT"},
+    {kBinary, 7, "LZP+BWT"},
+};
+
 constexpr std::array<const char*, 10> kEntropy = {"NONE", "NONE", "HUFFMAN", "HUFFMAN", "NONE",
                                                   "ANS0", "FPAQ", "CM",      "TPAQ",    "TPAQX"};
 constexpr std::array<std::uint32_t, 10> kDefaultBlockMiB = {4, 4, 4, 4, 4, 4, 8, 16, 16, 32};
@@ -62,7 +107,28 @@ constexpr ParamSpec kParams[] = {
      .max = 256,
      .def = 0,
      .stored = true},
+    {.key = "content",
+     .label = "Transforms for",
+     .help =
+         "What the data is, which decides what Kanzi does with it before it compresses. By content: what a "
+         "block holds, where that makes it smaller. Levels 0, 8, and 9 have one chain for everything. An "
+         "archive with another value than 'general' needs Packer 0.10.0.",
+     .min = 0,
+     .max = 6,
+     .def = 0,
+     .stored = true,
+     .choices = kContents,
+     .general = kGeneral,
+     .since = 2},
 };
+
+const char* transforms_of(const ParamValues& p) {
+    const std::int64_t content = settled(kParams[2], p[2]);
+    for (const Chain& c : kChains)
+        if (c.content == content && c.level == p[0])
+            return c.transforms;
+    return kTransforms[static_cast<std::size_t>(p[0])];
+}
 
 // The Kanzi block size: the parameter (or the level's default), at most the
 // data rounded up to Kanzi's granularity of 16 bytes and at least its
@@ -156,8 +222,8 @@ Status check_header(ByteSpan in, const ParamValues& p, std::uint64_t raw) {
     const auto level = static_cast<std::size_t>(p[0]);
     if (*entropy != static_cast<std::uint64_t>(kanzi::EntropyEncoderFactory::getType(kEntropy[level])))
         return bad("entropy coder differs from the stored level");
-    if (*transform != kanzi::TransformFactory<kanzi::byte>::getType(kTransforms[level]))
-        return bad("transforms differ from the stored level");
+    if (*transform != kanzi::TransformFactory<kanzi::byte>::getType(transforms_of(p)))
+        return bad("transforms differ from the stored parameters");
     if ((*block << 4) != block_size(p, raw))
         return bad("block size differs from the stored parameters");
     std::uint64_t size = 0;
@@ -182,7 +248,7 @@ public:
     const MethodInfo& info() const override {
         static const MethodInfo i{
             .id = method_id::kanzi,
-            .version = 1,
+            .version = 2,
             .kind = MethodKind::codec,
             .key = "kanzi",
             .display_name = "Kanzi",
@@ -213,8 +279,8 @@ public:
         std::ostream os(&buf);
         try {
             kanzi::CompressedOutputStream cos(os, std::clamp(ctx.threads, 1, 64), kEntropy[level],
-                                              kTransforms[level], static_cast<int>(block_size(p, in.size())),
-                                              0, in.size());
+                                              transforms_of(p), static_cast<int>(block_size(p, in.size())), 0,
+                                              in.size());
             for (std::size_t done = 0; done < in.size();) {
                 const std::size_t n = std::min<std::size_t>(in.size() - done, 1u << 30);
                 cos.write(reinterpret_cast<const char*>(in.data() + done), static_cast<std::streamsize>(n));

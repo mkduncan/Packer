@@ -7,9 +7,12 @@
 #include "registry/method_ids.hpp"
 #include "registry/registry.hpp"
 
+#include <format>
 #include <gtest/gtest.h>
 #include <random>
+#include <set>
 #include <string>
+#include <utility>
 
 using namespace packer;
 
@@ -37,8 +40,9 @@ Bytes mixed(std::size_t n, std::uint32_t seed) {
     return b;
 }
 
-ParamValues params(std::int64_t level, std::int64_t block_mib = 0) {
-    return {level, block_mib};
+// The parameters as a reader has them: "general" is 1.
+ParamValues params(std::int64_t level, std::int64_t block_mib = 0, std::int64_t content = 1) {
+    return {level, block_mib, content};
 }
 
 bool rejected(ByteSpan enc, const ParamValues& p, std::size_t size) {
@@ -76,6 +80,41 @@ TEST(Kanzi, EveryLevelRoundTripsAndNeedsItsOwnParameters) {
         // share their transforms, not their entropy coder).
         EXPECT_TRUE(rejected(*enc, params((level + 1) % 10), in.size()));
     }
+}
+
+// A chain of its own makes another stream, which needs the parameter (D-0117): method version 2, which
+// Packer 0.9.0 refuses. Without one the block is what version 1 wrote.
+TEST(Kanzi, EveryContentRoundTripsAndNeedsItsOwnParameters) {
+    const MethodInfo& info = codec().info();
+    ASSERT_EQ(info.params.size(), 3u);
+    const std::set<std::pair<std::int64_t, std::int64_t>> own{
+        {2, 1}, {2, 2}, {2, 5}, {2, 6}, {2, 7}, {3, 1}, {3, 2}, {3, 3}, {3, 5},
+        {3, 6}, {3, 7}, {4, 1}, {4, 2}, {4, 3}, {4, 4}, {4, 5}, {4, 6}, {4, 7},
+        {5, 1}, {5, 5}, {5, 6}, {5, 7}, {6, 3}, {6, 4}, {6, 5}, {6, 6}, {6, 7}};
+    const Bytes in = mixed(200000, 4);
+    for (std::int64_t level = 0; level <= 9; ++level) {
+        const auto general = codec().encode(in, params(level), {});
+        ASSERT_TRUE(general);
+        EXPECT_EQ(version_for(info, params(level)), 1);
+        EXPECT_EQ(serialize_params(info, params(level)), serialize_params(info, params(level, 0, 0)));
+        // Levels 8 and 9 take their time, and have one chain.
+        for (std::int64_t content = 2; content <= (level < 8 ? info.params[2].max : 2); ++content) {
+            SCOPED_TRACE(std::format("level {} content {}", level, content));
+            const ParamValues p = params(level, 0, content);
+            EXPECT_EQ(version_for(info, p), 2);
+            const auto enc = codec().encode(in, p, {});
+            ASSERT_TRUE(enc) << enc.error().message;
+            Bytes out(in.size());
+            ASSERT_TRUE(codec().decode(*enc, out, p, {}));
+            EXPECT_EQ(out, in);
+            const bool differs = own.contains({content, level});
+            EXPECT_EQ(rejected(*enc, params(level), in.size()), differs);
+            EXPECT_EQ(rejected(*general, p, in.size()), differs);
+        }
+    }
+    const Bytes stored = serialize_params(info, params(1, 0, 4));
+    EXPECT_EQ(parse_params(info, stored, 2).value_or(ParamValues{}), params(1, 0, 4));
+    EXPECT_FALSE(parse_params(info, stored, 1));
 }
 
 TEST(Kanzi, SeveralBlocksGiveTheSameStreamWithOneOrFourThreads) {

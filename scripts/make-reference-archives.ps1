@@ -14,8 +14,9 @@
   (fast.Compat.ReferenceArchivesRestoreBitExactly). Security descriptors and
   owners are not captured, so the archives hold no account identifiers.
   -Recovery writes archives with a recovery record instead (format 1.2); the
-  test also damages and repairs those. -Transform writes only the archive of one
-  stream transform, for a release that adds it and changes nothing else.
+  test also damages and repairs those. -Seeds writes only the seed archives of
+  this name, such as derived-wav-takx.pkra or codec-kanzi-content-*.pkra, for a
+  release that adds them and changes nothing else.
 
 .EXAMPLE
   scripts\msvc-env.cmd pwsh -NoProfile -File scripts/make-reference-archives.ps1 -BuildDir build/win-release -Name format-1.0
@@ -24,15 +25,16 @@ param(
     [string]$BuildDir = "build/win-release",
     [Parameter(Mandatory = $true)][string]$Name,
     [switch]$Recovery,
-    [string]$Transform
+    [string]$Seeds
 )
 $ErrorActionPreference = "Stop"
 
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $out = Join-Path $root "tests/reference-archives/$Name"
 if (Test-Path $out) { Write-Error "$out exists; a reference set is never regenerated"; exit 2 }
-$packer = (Resolve-Path (Join-Path $BuildDir "src/packer.exe")).Path
-$seedgen = (Resolve-Path (Join-Path $BuildDir "fuzz/packer_fuzz_seedgen.exe")).Path
+$exe = $IsWindows ? ".exe" : ""
+$packer = (Resolve-Path (Join-Path $BuildDir "src/packer$exe")).Path
+$seedgen = (Resolve-Path (Join-Path $BuildDir "fuzz/packer_fuzz_seedgen$exe")).Path
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("packer-reference-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force $out, $tmp | Out-Null
 
@@ -60,8 +62,8 @@ function Invoke-Checked([string]$exe, [string[]]$arguments, [string]$stdinText =
 # Seed archives: one per method and structure variant.
 if (-not $Recovery) {
     Invoke-Checked $seedgen @("$tmp/seeds")
-    $seeds = if ($Transform) { "derived-$Transform.pkra" } else { "*.pkra" }
-    Get-ChildItem "$tmp/seeds/archive" -Filter $seeds | ForEach-Object { Copy-Item $_.FullName $out }
+    $wanted = if ($Seeds) { $Seeds } else { "*.pkra" }
+    Get-ChildItem "$tmp/seeds/archive" -Filter $wanted | ForEach-Object { Copy-Item $_.FullName $out }
 }
 
 # A small tree with text, a table, numeric samples, duplicates, JPEGs, an
@@ -98,7 +100,7 @@ Write-Text "deep/a/b/c/d/leaf.txt" "leaf`n"
 Write-Text "names/$([char]0x00FC)n$([char]0x00EF)c$([char]0x00F6)d$([char]0x00E9) $([char]0x2713).txt" "non-ASCII name`n"
 
 $profiles = @("Quick", "Balanced", "Maximum", "Extreme", "Archive Preservation", "Fast Extraction", "Custom")
-if ($Transform) { $profiles = @() }
+if ($Seeds) { $profiles = @() }
 if ($Recovery) {
     $profiles = @()
     # The smallest record, the largest share, a usual one, and one in an encrypted archive.
@@ -115,7 +117,7 @@ foreach ($p in $profiles) {
 }
 
 # Multi-segment encrypted archive (> 1 MiB stored payload -> 2 XChaCha20-Poly1305 AEAD segments).
-if (-not $Recovery -and -not $Transform) {
+if (-not $Recovery -and -not $Seeds) {
     $multi = Join-Path $tmp "multi.bin"
     $multiBytes = [byte[]]::new(1048576 + 4096)
     [System.Random]::new(24681357).NextBytes($multiBytes)

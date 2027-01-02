@@ -281,14 +281,14 @@ SampleResult summarize(Timed& t, std::uint64_t real_block) {
         const MethodEntry* e = reg.find(st.method.id);
         if (!e || !e->block)
             continue;
-        auto params = parse_params(e->info, st.params);
+        auto params = parse_params(e->info, st.params, st.method.version);
         if (!params)
             continue;
         const SpeedModel sp = modeled_speed(e->info.key, *params);
         r.decode_seconds += static_cast<double>(d.raw_size) / 1e6 / sp.decode_mbps;
         r.decode_memory = std::max(r.decode_memory, e->block->decode_memory(*params, real_block));
     }
-    r.method = d.chosen;
+    r.method = chosen_text(d);
     r.decision = d;
     return r;
 }

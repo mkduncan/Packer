@@ -16,6 +16,8 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <tuple>
+#include <utility>
 
 namespace packer::analysis {
 
@@ -1549,6 +1551,47 @@ bool compression_varies(const Classification& c) noexcept {
     return c.existing_compression.starts_with("varies");
 }
 
+// The width in bytes of `bits`, when a compressor can make something of it.
+std::uint8_t unit_of_bits(std::uint64_t bits) {
+    return bits % 8 == 0 && bits >= 8 && bits <= 128 ? static_cast<std::uint8_t>(bits / 8) : std::uint8_t{0};
+}
+
+// Classification::unit and unit_bytes of plain data in `format`.
+std::pair<Classification::Unit, std::uint8_t> unit_of(std::string_view format, ByteSpan h) {
+    using Unit = Classification::Unit;
+    constexpr std::pair<Unit, std::uint8_t> none{Unit::none, std::uint8_t{0}};
+    if (format == "wav")
+        return {Unit::sample,
+                has(h, 12, "fmt ") && h.size() >= 36 ? unit_of_bits(le16(h, 34)) : std::uint8_t{0}};
+    if (format == "aiff") {
+        for (std::size_t i = 12; i + 16 <= std::min<std::size_t>(h.size(), 4096); i += 2)
+            if (has(h, i, "COMM"))
+                return {Unit::sample, unit_of_bits(be16(h, i + 14))};
+        return none;
+    }
+    if (format == "bmp")
+        return {Unit::pixel, le32(h, 14) >= 40 ? unit_of_bits(le16(h, 28)) : std::uint8_t{0}};
+    if (format == "tga")
+        return {Unit::pixel, unit_of_bits(u8(h, 16))};
+    if (format == "ppm-binary")
+        return {Unit::pixel, has(h, 0, "P6") ? std::uint8_t{3} : std::uint8_t{0}};
+    if (format == "npy") {
+        // The header names the type like 'descr': '<f8'; a record of several fields has a list there.
+        const std::size_t n = std::min<std::size_t>(h.size(), 256);
+        const std::string_view s(reinterpret_cast<const char*>(h.data()), n);
+        const std::size_t at = s.find("'descr': '");
+        if (at == std::string_view::npos || at + 13 > n ||
+            std::string_view("iufc").find(s[at + 11]) == s.npos)
+            return none;
+        const std::string_view digits = s.substr(at + 12, 2);
+        const unsigned tens = static_cast<unsigned>(digits[0]) - '0';
+        const unsigned ones = digits.size() > 1 ? static_cast<unsigned>(digits[1]) - '0' : 10;
+        return {s[at + 11] == 'i' || s[at + 11] == 'u' ? Unit::integer : Unit::real,
+                tens > 9 ? std::uint8_t{0} : unit_of_bits(8ull * (ones > 9 ? tens : tens * 10 + ones))};
+    }
+    return none;
+}
+
 } // namespace
 
 Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view name) {
@@ -1560,7 +1603,7 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
 
     std::optional<Match> m;
     std::string base_key;
-    bool text_content = false;
+    bool text_content = false, utf16_text = false;
     if (h.empty()) {
         m = make("empty", "Empty file", "application/x-empty", Category::binary, Confidence::high,
                  "zero length");
@@ -1612,6 +1655,7 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
         if (!m)
             m = detect_text(h, file_size, ext);
         text_content = text_content || (by_text && m);
+        utf16_text = by_text && m && ti.encoding.starts_with("UTF-16");
         // Text that no structure-specific branch claimed: plain text,
         // delimited text, and the text formats chosen by extension.
         static constexpr std::string_view kTextStructures[] = {"json", "xml",        "html", "svg",  "script",
@@ -1693,6 +1737,12 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
         c.existing_compression = m->compression;
         c.recommended_transforms = m->transforms;
         c.text_content = text_content;
+        if (!m->damaged && !m->encrypted && m->compression.starts_with("none"))
+            std::tie(c.unit, c.unit_bytes) = unit_of(base_key.empty() ? m->key : base_key, h);
+        if (utf16_text)
+            std::tie(c.unit, c.unit_bytes) = std::pair{Classification::Unit::utf16, std::uint8_t{2}};
+        if (c.unit_bytes == 0)
+            c.unit = Classification::Unit::none;
     } else {
         c.evidence = "no signature, structure, or text pattern matched";
         c.existing_compression = "unknown";

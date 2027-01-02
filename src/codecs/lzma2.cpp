@@ -21,7 +21,7 @@ extern "C" {
 namespace packer::codecs {
 namespace {
 
-enum : std::size_t { p_preset, p_extreme, p_dict_log, p_mf, p_depth, p_nice, p_encoder };
+enum : std::size_t { p_preset, p_extreme, p_dict_log, p_mf, p_depth, p_nice, p_encoder, p_lc, p_lp, p_pb };
 
 // Longest match LZMA can code (liblzma documents nice_len as 2..273).
 constexpr std::int64_t kMaxNiceLen = 273;
@@ -91,6 +91,35 @@ constexpr ParamSpec kParams[] = {
      .def = 0,
      .stored = true,
      .choices = kEncoders},
+    {.key = "lc",
+     .label = "Literal context bits (lc)",
+     .help =
+         "High bits of the previous byte that help to predict the next one (0-4, with lc + lp <= 4). -1 = "
+         "by content; 3 where that says nothing. Text gains from 4.",
+     .min = -1,
+     .max = 4,
+     .def = -1,
+     .stored = false,
+     .general = 3},
+    {.key = "lp",
+     .label = "Literal position bits (lp)",
+     .help = "Bytes are predicted apart for each place within units of 2^lp bytes (0-4, with lc + lp <= 4). "
+             "-1 = by content; 0 where that says nothing. Machine code of 4-byte instructions and tables of "
+             "numbers gain from 2 or 3.",
+     .min = -1,
+     .max = 4,
+     .def = -1,
+     .stored = false,
+     .general = 0},
+    {.key = "pb",
+     .label = "Position bits (pb)",
+     .help = "Matches are coded apart for each place within units of 2^pb bytes (0-4). -1 = by content; 2 "
+             "where that says nothing. Text, which has no such units, gains from 0.",
+     .min = -1,
+     .max = 4,
+     .def = -1,
+     .stored = false,
+     .general = 2},
 };
 
 constexpr std::uint32_t kMinDict = LZMA_DICT_SIZE_MIN;
@@ -110,6 +139,9 @@ lzma_options_lzma options_for(const ParamValues& p) {
         o.depth = static_cast<std::uint32_t>(p[p_depth]);
     if (p[p_nice])
         o.nice_len = static_cast<std::uint32_t>(p[p_nice]);
+    o.lc = static_cast<std::uint32_t>(settled(kParams[p_lc], p[p_lc]));
+    o.lp = static_cast<std::uint32_t>(settled(kParams[p_lp], p[p_lp]));
+    o.pb = static_cast<std::uint32_t>(settled(kParams[p_pb], p[p_pb]));
     return o;
 }
 
@@ -228,6 +260,9 @@ public:
         if (p[p_nice] == 1)
             return make_error(ErrorCode::invalid_argument, "nice_len must be 0 (from the preset) or 2..273");
         const lzma_options_lzma o = options_for(p);
+        if (o.lc + o.lp > LZMA_LCLP_MAX)
+            return make_error(ErrorCode::invalid_argument,
+                              "lc + lp must be at most 4 (liblzma decoder limit)");
         const std::uint32_t need = o.mf == LZMA_MF_HC3 || o.mf == LZMA_MF_BT3 ? 3
                                    : o.mf == LZMA_MF_BT2                      ? 2
                                                                               : 4;
@@ -372,6 +407,16 @@ public:
                 return r;
         }
         return std::nullopt;
+    }
+
+    void read_from_data(ByteSpan start, ParamValues& p) const override {
+        // The dictionary's byte, then the first chunk. One that is packed and brings lc, lp, and pb (always,
+        // unless stored chunks come before it) has them in its sixth byte.
+        if (start.size() < 7 || start[1] < 0xC0 || start[6] >= 9 * 5 * 5)
+            return;
+        p[p_lc] = start[6] % 9;
+        p[p_lp] = start[6] / 9 % 5;
+        p[p_pb] = start[6] / 45;
     }
 
     // Beside liblzma's encoder 7-Zip's, with the extreme preset's longest matches

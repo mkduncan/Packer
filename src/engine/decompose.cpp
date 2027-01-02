@@ -426,6 +426,8 @@ Result<std::uint64_t> Decomposer::place(const Bytes& data, const analysis::Class
             }
         }
     }
+    if (filled_)
+        filled_->tell(static_cast<std::int64_t>(data.size()));
     return sink_->store(data, c);
 }
 
@@ -717,6 +719,16 @@ Result<std::uint64_t> Decomposer::measure_now(const std::vector<ByteSpan>& piece
         if (cfg.candidates.empty())
             cfg.candidates = guard_->candidates;
     }
+    struct Encoders {
+        const Findings* told;
+        std::int64_t bytes;
+        ~Encoders() {
+            if (told)
+                told->tell(-bytes);
+        }
+    } encoders{filled_, static_cast<std::int64_t>(estimate_block_encode_memory(cfg, hint, sample.size()))};
+    if (filled_)
+        filled_->tell(encoders.bytes);
     PACKER_TRY_ASSIGN(OptimizedBlock b, optimize_block(sample, hint, cfg, stop_));
     for (auto& s : b.skipped_candidates) {
         if (s.kind == "candidate" || s.kind == "codec")
@@ -840,7 +852,7 @@ Decomposer::split_substreams(const Bytes& data, const std::vector<std::uint64_t>
     auto id = apply(tf, data, made, digest, depth, part, {}, &ready);
     for (auto& r : ready)
         if (r && r->key)
-            filled_->keep(*r->key, {{std::move(*r)}, {}});
+            keep(std::move(*r));
     return id;
 }
 
@@ -992,8 +1004,15 @@ Result<std::optional<std::uint64_t>> Decomposer::attempt(const StreamTransform& 
     if (ready && ready->key) // the caller keeps it
         *ready = std::move(*out);
     else if (out->key)
-        filled_->keep(*out->key, {{std::move(*out)}, {}});
+        keep(std::move(*out));
     return id;
+}
+
+void Decomposer::keep(Findings::Made made) {
+    const Digest256 key = *made.key;
+    Findings::Outputs o;
+    o.made.push_back(std::move(made)); // a list of initializers would copy it
+    filled_->keep(key, std::move(o));
 }
 
 // Separates sections of more DEFLATE streams than one stream table holds: the
@@ -1044,6 +1063,8 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
         records_.push_back(std::move(rec));
         return std::optional<std::uint64_t>{};
     }
+    if (filled_)
+        filled_->tell(static_cast<std::int64_t>(total));
     Result<bool> back = true;
     if (!made.proven) {
         TransformContext tc;
@@ -1118,6 +1139,8 @@ Result<std::optional<std::uint64_t>> Decomposer::apply(const StreamTransform& tf
             out.pixels == i ? analysis::pixel_classification() : classify_part(out.parts[i]);
         if (out.columns == i)
             c.format = c.base_format = "columns";
+        else if (i > 0 && c.format == "unknown" && as_string_view(data).starts_with("wOFF"))
+            c.format = c.base_format = "font"; // the tables of a web font
         PACKER_TRY_ASSIGN(const std::uint64_t id, put(out.parts[i], c, nullptr, depth + 1, sub, h));
         inputs.push_back(id);
     }

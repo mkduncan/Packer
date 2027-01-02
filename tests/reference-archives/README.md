@@ -22,7 +22,7 @@ Rules:
 - A set is never regenerated, and its files are never edited. A format,
   codec, or transform version that changes what is written gets a new set,
   made with `scripts/make-reference-archives.ps1 -Name <set>` (`-Recovery` for archives
-  with a recovery record, `-Transform <key>` for one of a single stream transform) by the build
+  with a recovery record, `-Seeds <name>` for those of a single method) by the build
   that introduces it.
 - A failing reference test is a compatibility defect in the build under
   test, never a reason to change the set. This includes a third-party

@@ -5372,7 +5372,9 @@ decision gets a new entry that supersedes the old one.
   [`53242497096`](https://github.com/mkduncan/Packer/actions/runs/53242497096)).
 - **A flag of the SDK's threads** (`stopWriting`) is set by one thread while another reads
   it, and is a plain `int` there. `cmake/deps/lzfindmt_atomic.c` compiles the file with the
-  flag as an atomic one; ThreadSanitizer found it.
+  flag as an atomic one; ThreadSanitizer found it. `LzFindOpt.c` doubles a negative offset
+  with a shift, which C leaves undefined; `cmake/deps/lzmasdk.cmake` makes that a
+  multiplication, and UndefinedBehaviorSanitizer found it.
 - **Delta blocks** of similar files ([D-0036](#d-0036)) need a codec that reads a base.
   zstd still writes those, and nothing else, when similarity detection is on and no
   codec of the profile can do it. With a single codec chosen (`--codec`) it does not.
@@ -5405,12 +5407,15 @@ decision gets a new entry that supersedes the old one.
   everything that it was made from, and the thread that walks through the files takes it
   from there instead of computing it again. A file gets as many of the threads as it is
   of the bytes that are left. Nothing is decided by the threads, and the
-  archive is the same with any number of them. What is found and not yet used takes
-  96 MiB at most, with eight times its size counted for a file that a thread is at work
-  on, and 48 times for a JPEG image, whose search needs about that. Beside this one file
-  may need more, as before. A file of more than 12 MiB is left to the walk with all
-  threads inside it: two APK files had taken 1.45 times as long when each had one thread. The files in work may
-  expand together to what the profile allows for one file.
+  archive is the same with any number of them.
+- **Memory:** the file that the walk comes to next takes what it needs, as before. What
+  the other threads take beside it, and what is found and not yet used, stays within
+  96 MiB: a thread says what it is about to take, for outputs, for their copies, and for
+  the encoders of a measurement, and waits until there is room. At least eight times its
+  size is counted for a file in work, and 48 times for a JPEG image, whose search needs
+  about that. The files in work may expand together to what the profile allows for one
+  file. A file of more than 12 MiB is left to the walk with all threads inside it: two
+  APK files had taken 1.45 times as long when each had one thread.
 - **With a memory limit** files are searched one after another as before, because a
   transform that finds no memory would otherwise depend on the file beside it.
 - **Compatibility:** nothing changes in the format, and archives are the same bytes as
@@ -5421,9 +5426,18 @@ decision gets a new entry that supersedes the old one.
 
 - **Problem:** both profiles chose LZ4 for nearly every block. `zstd -3 --long` made
   smaller files than Quick in the same time, and `zstd -9 --long` than Fast Extraction.
-- **Decision:** Quick has zstd at level 3 with its long matcher, in blocks of 64 MiB
-  instead of 16. Fast Extraction has zstd at level 12 in blocks of 4 MiB as before. `--set
+- **Decision:** Quick has zstd at level 3 with its long matcher, in blocks of 16 MiB as
+  before. Fast Extraction has zstd at level 12 in blocks of 4 MiB as before. `--set
   codecs.lz4.enabled=true` brings LZ4 back in both, with the level it had.
+- **Larger blocks for Quick** were measured and left out (run
+  [`53254825828`](https://github.com/mkduncan/Packer/actions/runs/53254825828)): with 64 MiB
+  `binaries` is 23,926,280 bytes instead of 29,972,060, and the other corpora differ by
+  less than 0.5%; but fewer blocks are read at once, and `silesia` takes 0.32 seconds to
+  extract instead of 0.23, and 496 MiB to make instead of 265.
+- **Reading:** a shared dictionary (D-0035) stood in the way of several threads: blocks
+  that read one were decoded one after another by the thread that writes, which LZ4 was
+  fast enough to hide. They are now decoded ahead like others when the dictionary has at
+  most 1 MiB.
 - **Compatibility:** nothing changes in the format.
 
 <a id="d-0116"></a>
@@ -5432,8 +5446,10 @@ decision gets a new entry that supersedes the old one.
 - **Problem:** `binaries` holds versions of the same programs, and a block that ends at
   32 MiB cuts the second version from the first.
 - **Decision:** when a block is full, one window of 32 bytes in 256, chosen by its
-  content, is compared between its halves. When an eighth or more of the second half was
-  in the first, the block may become twice as large, up to 128 MiB. A window that occurs
+  content, is compared between its halves. When 16% or more of the second half was
+  in the first, the block may become twice as large, up to 128 MiB. An eighth was too
+  little: one block of `base64-text` with 15.6% grew and made the archive 0.25% larger (run
+  [`53269360188`](https://github.com/mkduncan/Packer/actions/runs/53269360188)). A window that occurs
   in the second half several times counts once: the pictures of an animation repeat
   nearby, and a larger block made `gif-docs` 0.6% and `base64-text` 1.2% larger. It does so only where
   a codec looks for repeats, in profiles with blocks of 32 or 64 MiB and an analysis depth

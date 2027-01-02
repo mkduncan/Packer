@@ -30,6 +30,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <map>
+#include <mutex>
 #include <random>
 #include <stop_token>
 #include <string>
@@ -2015,6 +2016,52 @@ TEST(SearchAhead, WhatIsFoundServesAFileThatSharesAPart) {
     search(parts[1], false);
     EXPECT_GE(found.bytes(), 60000u); // what was found for the part that is held
     EXPECT_LT(found.bytes(), 2 * 60000u);
+}
+
+// What the DEFLATE streams of a WOFF file hold are the tables of a font, which say nothing of that.
+TEST(Decomposition, TheTablesOfAWebFontAreAFont) {
+    Bytes font{'w', 'O', 'F', 'F'};
+    font.resize(44 + 2 * 20, 0);
+    for (const std::uint8_t seed : {std::uint8_t{3}, std::uint8_t{4}}) {
+        Bytes table = pattern(60000, seed);
+        for (auto& c : table)
+            c &= 15;
+        const Bytes z = zlib_stream(table);
+        font.insert(font.end(), z.begin(), z.end());
+    }
+    config::Profile p = builtin("Balanced");
+    for (auto& [key, setting] : p.codecs)
+        setting.enabled = key == "lzma2" || key == "store";
+    const auto made = run("a.woff", font, p);
+    ASSERT_TRUE(made);
+    EXPECT_TRUE(std::ranges::any_of(made->report.decisions, [](const auto& d) {
+        return d.setting == "fonts: pb 1";
+    })) << notes(made->report);
+}
+
+// SearchAhead holds the files within its budget by what they say here.
+TEST(SearchAhead, WhatFillingTakesIsTold) {
+    const Bytes file = zip_file({{"0.gz", gzip_member(page_mask(60000, 1), 9), false},
+                                 {"1.gz", gzip_member(page_mask(70000, 2), 9), false}});
+    const config::Profile p = builtin("Balanced");
+    const auto guard = engine::make_optimizer_config(p, true, std::chrono::steady_clock::now());
+    SinkThatCounts sink;
+    std::vector<engine::TransformRecord> records;
+    std::vector<engine::SkippedCandidate> skipped;
+    engine::Findings found;
+    std::mutex m;
+    std::int64_t taken = 0, most = 0;
+    found.watch([&](std::int64_t more) {
+        const std::lock_guard lock(m);
+        taken += more;
+        most = std::max(most, taken);
+    });
+    engine::Decomposer d(sink, records, p, "x.zip", std::nullopt, {}, file.size(), 2, &guard, &skipped);
+    d.fill(found);
+    ASSERT_TRUE(d.put(file, analysis::classify(file, file.size(), "x.zip"), nullptr, 0, {}));
+    EXPECT_GE(found.bytes(), 130000u);
+    EXPECT_GE(taken, static_cast<std::int64_t>(found.bytes()));
+    EXPECT_GT(most, taken + (1 << 20)); // the encoders of the measurements
 }
 
 // Nothing is waited for when the caller skips files or the job ends.

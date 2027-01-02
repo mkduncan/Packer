@@ -42,6 +42,12 @@ struct ParamSpec {
     std::int64_t def = 0;
     bool stored = false; // serialized into the archive (decoder-relevant or diagnostic)
     std::span<const std::string_view> choices{}; // enum labels; value = index
+    // With it, `def` leaves the value to the content of a block (D-0117), and this is the value for content
+    // that has none of its own. Archives hold this one, never `def`.
+    std::optional<std::int64_t> general{};
+    // The version of the method that brought this parameter. A block for which it has its general value is
+    // written as the version before, without it.
+    std::uint16_t since = 1;
 };
 
 struct MethodInfo {
@@ -73,11 +79,15 @@ struct MethodInfo {
 using ParamValues = std::vector<std::int64_t>; // index-aligned with MethodInfo::params
 
 ParamValues default_params(const MethodInfo& info);
+// `v`, or the general value where `v` leaves it to the content.
+std::int64_t settled(const ParamSpec& spec, std::int64_t v) noexcept;
+// The oldest version of the method that has all the parameters which `values` needs.
+std::uint16_t version_for(const MethodInfo& info, const ParamValues& values) noexcept;
 // Serializes the `stored` parameters (varint count, then index/zigzag value pairs).
 Bytes serialize_params(const MethodInfo& info, const ParamValues& values);
-// Parses and range-checks stored parameters read from an archive; parameters
-// that are not stored take their defaults.
-Result<ParamValues> parse_params(const MethodInfo& info, ByteSpan stored);
+// Parses and range-checks the stored parameters that an archive holds for a
+// version of the method; parameters that are not stored take their defaults.
+Result<ParamValues> parse_params(const MethodInfo& info, ByteSpan stored, std::uint16_t version = UINT16_MAX);
 std::optional<std::size_t> param_index(const MethodInfo& info, std::string_view key);
 
 struct BlockContext {
@@ -135,6 +145,10 @@ public:
                                                        std::uint64_t) const {
         return p;
     }
+    // Adds to `p`, as read from an archive, the parameters that only the start
+    // of the packed data tells (kPeek bytes of it), for what the program shows.
+    static constexpr std::uint64_t kPeek = 16;
+    virtual void read_from_data(ByteSpan, ParamValues&) const {}
     // Parameters that write the same stream format another way (another
     // encoder) and may come out smaller; the optimizer tries them on the
     // sample when it explores parameters (depth >= 2, D-0066).

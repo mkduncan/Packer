@@ -103,6 +103,58 @@ TEST(Params, StoredParametersRoundTrip) {
     EXPECT_FALSE(param_index(info, "nope").has_value());
 }
 
+// D-0117: a parameter that leaves its value to the content, and one that came with a later version.
+TEST(Params, TheGeneralValueIsStoredAndALaterVersionOnlyWhereItIsNeeded) {
+    static constexpr ParamSpec specs[] = {
+        {.key = "bits",
+         .label = "Bits",
+         .help = "",
+         .min = -1,
+         .max = 4,
+         .def = -1,
+         .stored = true,
+         .general = 2},
+        {.key = "chain",
+         .label = "Chain",
+         .help = "",
+         .min = 0,
+         .max = 3,
+         .def = 0,
+         .stored = true,
+         .general = 1,
+         .since = 2},
+    };
+    MethodInfo info;
+    info.key = "test";
+    info.version = 2;
+    info.params = specs;
+    ParamValues v = default_params(info);
+    EXPECT_EQ(settled(specs[0], v[0]), 2);
+    EXPECT_EQ(settled(specs[0], 4), 4);
+    EXPECT_EQ(version_for(info, v), 1);
+    const std::uint8_t as_version_1[] = {0x01, 0x00, 0x04}; // one value: bits = 2
+    EXPECT_EQ(serialize_params(info, v), Bytes(std::begin(as_version_1), std::end(as_version_1)));
+    auto parsed = parse_params(info, as_version_1, 1);
+    ASSERT_TRUE(parsed) << parsed.error().message;
+    EXPECT_EQ((*parsed)[0], 2);
+    EXPECT_EQ(version_for(info, *parsed), 1);
+    v[1] = 1; // the general value, given by hand
+    EXPECT_EQ(version_for(info, v), 1);
+    v[1] = 3;
+    EXPECT_EQ(version_for(info, v), 2);
+    const Bytes stored = serialize_params(info, v);
+    parsed = parse_params(info, stored, 2);
+    ASSERT_TRUE(parsed) << parsed.error().message;
+    EXPECT_EQ((*parsed)[1], 3);
+    EXPECT_FALSE(parse_params(info, stored, 1)) << "version 1 has no such parameter";
+    const std::uint8_t left_open[] = {0x01, 0x00, 0x01}; // bits = -1
+    EXPECT_FALSE(parse_params(info, left_open));
+    // A method without such parameters has one version for everything.
+    MethodInfo plain = test_info();
+    plain.version = 3;
+    EXPECT_EQ(version_for(plain, default_params(plain)), 3);
+}
+
 TEST(Params, RejectsOutOfRangeAndMalformedStoredParameters) {
     const MethodInfo info = test_info();
     ParamValues v = default_params(info);
