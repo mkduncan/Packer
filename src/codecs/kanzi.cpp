@@ -117,9 +117,9 @@ constexpr ParamSpec kParams[] = {
      .max = 6,
      .def = 0,
      .stored = true,
+     .since = 2,
      .choices = kContents,
-     .general = kGeneral,
-     .since = 2},
+     .general = kGeneral},
 };
 
 const char* transforms_of(const ParamValues& p) {

@@ -5,8 +5,8 @@
 
 #include "archive/reader.hpp"
 
-#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace packer::engine {
@@ -19,7 +19,7 @@ struct MethodUse {
     std::string reason; // why it is unavailable
     std::uint64_t blocks = 0;
     std::uint64_t streams = 0;
-    std::map<std::string, std::uint64_t> settings; // that the content got ("lc 4, pb 0") -> blocks (D-0117)
+    std::vector<std::pair<std::string, std::uint64_t>> settings; // for the content, "lc 4, pb 0", and blocks
 };
 
 // One stream of a file's decomposition tree (D-0033).

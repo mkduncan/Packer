@@ -257,7 +257,7 @@ std::map<std::string, std::uint64_t> settings_in(const stdfs::path& archive, std
     const ArchiveSummary s = summarize(*r);
     for (const auto& m : s.methods)
         if (m.key == codec)
-            return m.settings;
+            return {m.settings.begin(), m.settings.end()};
     ADD_FAILURE() << codec << " packed no block";
     return {};
 }
