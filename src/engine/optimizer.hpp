@@ -17,6 +17,7 @@
 #include "archive/pipeline.hpp"
 #include "config/profile.hpp"
 #include "core/work_meter.hpp"
+#include "engine/content_settings.hpp"
 #include "registry/registry.hpp"
 
 #include <chrono>
@@ -65,6 +66,7 @@ struct BlockDecision {
     std::string content; // most common formats in the block
     double entropy = 0;  // order-0 bits per byte of the sample
     std::string chosen;
+    std::string setting; // what the content decided of the codec's parameters: "text: lc 4, pb 0" (D-0117)
     std::uint64_t stored_cost = 0;
     std::string reason;
     std::vector<CandidateResult> candidates;
@@ -84,6 +86,7 @@ struct BlockHint {
     std::string lane = "all";
     std::map<std::string, std::uint64_t> formats; // format key -> bytes in this block
     std::map<std::string, std::uint64_t> filters; // block filter identification recommends -> bytes
+    std::map<Content, std::uint64_t> contents;    // kind of content, for the codecs' settings -> bytes
     bool force_store = false;                     // format rule action "store"
     std::string force_codec;                      // format rule action "codec:<key>"
     std::string rule;                             // the rule's pattern
@@ -314,5 +317,8 @@ std::uint64_t block_overhead(const std::vector<archive::Stage>& stages, std::uin
                              std::span<const std::uint64_t> dependencies = {}, bool redundant_index = true);
 
 std::string describe_stages(const std::vector<archive::Stage>& stages);
+
+// What packed a block: `chosen`, with the setting its content decided in brackets.
+std::string chosen_text(const BlockDecision& d);
 
 } // namespace packer::engine

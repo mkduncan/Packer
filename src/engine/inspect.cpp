@@ -3,6 +3,7 @@
 #include "archive/pipeline.hpp"
 #include "archive/recovery.hpp"
 #include "core/unicode.hpp"
+#include "engine/content_settings.hpp"
 #include "engine/report_json.hpp"
 #include "engine/verify.hpp"
 #include "registry/registry.hpp"
@@ -123,8 +124,24 @@ ArchiveSummary summarize(const archive::ArchiveReader& r, bool trees) {
             const std::uint64_t est = b.raw_size + inter * mult + b.decode_memory;
             s.max_block_decode_memory = std::max(s.max_block_decode_memory, est);
         }
-        for (const auto& st : b.stages)
-            ++uses[{st.method.id, st.method.version}].blocks;
+        for (const auto& st : b.stages) {
+            MethodUse& use = uses[{st.method.id, st.method.version}];
+            ++use.blocks;
+            const MethodEntry* e = Registry::instance().find(st.method.id);
+            if (!e || !e->block || std::ranges::none_of(e->info.params, [](const ParamSpec& p) {
+                    return p.general.has_value();
+                }))
+                continue;
+            auto params = parse_params(e->info, st.params, st.method.version);
+            if (!params)
+                continue;
+            if (&st == &b.stages.back()) // it wrote the packed data
+                if (const auto start = r.peek_block_payload(static_cast<std::uint64_t>(&b - x.blocks.data()),
+                                                            BlockMethod::kPeek))
+                    e->block->read_from_data(*start, *params);
+            if (const std::string special = special_values(e->info, *params); !special.empty())
+                ++use.settings[special];
+        }
     }
     s.dependency_streams = dep_streams.size();
     std::vector<std::uint32_t> chunk_refs(x.chunks.size(), 0), stream_refs(x.streams.size(), 0);
@@ -280,6 +297,8 @@ std::string summary_to_json(const ArchiveSummary& s) {
                             {"blocks", u.blocks}, {"streams", u.streams}};
         if (!u.available)
             o["reason"] = u.reason;
+        if (!u.settings.empty())
+            o["settings"] = u.settings;
         m.push_back(std::move(o));
     }
     j["methods"] = std::move(m);
@@ -343,9 +362,12 @@ std::string summary_to_text(const ArchiveSummary& s) {
     t += std::format("Mandatory:       {}\n", list(s.mandatory_features));
     t += std::format("Optional:        {}\n", list(s.optional_features));
     t += "Methods:\n";
-    for (const auto& u : s.methods)
+    for (const auto& u : s.methods) {
         t += std::format("  {:<16} id {:#06x} v{}  blocks {}  streams {}  {}\n", u.key, u.id, u.version,
                          u.blocks, u.streams, u.available ? "available" : "UNAVAILABLE: " + u.reason);
+        for (const auto& [setting, blocks] : u.settings)
+            t += std::format("  {:<16} {} of these blocks with {}\n", "", blocks, setting);
+    }
     t += std::format("Decodable here:  {}\n", s.decodable ? "yes" : "no");
     if (!s.index_warning.empty())
         t += "Warning:         " + s.index_warning + "\n";

@@ -463,6 +463,7 @@ Result<std::optional<std::vector<ChunkRange>>> Builder::try_delta(const std::sha
     hint.lane = "delta (" + route.lane + ")";
     hint.formats.clear();
     hint.filters.clear();
+    hint.contents.clear();
     hint.add(c, data->size());
     hint.dictionary = BlockHint::Dictionary{base_stream, std::move(base), true};
     ++delta_blocks;
@@ -963,6 +964,7 @@ Status Builder::seal(Lane& L) {
     hint.allow_split = (cfg_.slow_decode_block_cap != 0 && !hint.dictionary);
     L.hint.formats.clear();
     L.hint.filters.clear();
+    L.hint.contents.clear();
     L.hint.origins.clear();
     open_bytes_ -= raw->size();
     pr_.memory_in_use -= raw->size();
