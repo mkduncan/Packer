@@ -93,6 +93,11 @@ class Source:
     def code(self) -> bytes:
         return b"".join(p.read_bytes() for p in sorted((self.corpora / "sources").rglob("*.[ch]")))
 
+    def xml(self) -> bytes:
+        """The documents of a tar file of XML."""
+        with tarfile.open(fileobj=io.BytesIO(self.read("silesia", "xml"))) as t:
+            return b"".join(t.extractfile(m).read() for m in t if m.isfile() and m.name.endswith(".xml"))
+
     def dna(self) -> bytes:
         with tarfile.open(fileobj=io.BytesIO(self.fetch("yeast"))) as t:
             return b"".join(t.extractfile(m).read() for m in sorted((m for m in t if m.isfile()), key=lambda m: m.name))
@@ -186,7 +191,7 @@ def one(name: str, make):
 KINDS = {
     "English text": (one("a.txt", lambda s: s.read("silesia", "dickens")), TEXT, "mode=1", "mode=1", "2222222"),
     "Dictionary, HTML": (one("a.html", lambda s: s.read("silesia", "webster")), TEXT, "mode=1", "mode=1", "2222222"),
-    "XML": (one("a.xml", lambda s: s.read("silesia", "xml")), TEXT, "mode=1", "mode=1", "2222222"),
+    "XML": (one("a.xml", lambda s: s.xml()), TEXT, "mode=1", "mode=1", "2222222"),
     "C source code": (one("a.c", lambda s: s.code()), TEXT, "mode=1", "mode=1", "2222222"),
     "CSV tables": (lambda s: [(t, s.read("tables", t)) for t in TABLES], TEXT, "mode=1", "mode=1", "2222222"),
     "UTF-16 text": (one("a.txt", lambda s: b"\xff\xfe" + s.read("silesia", "dickens").decode("latin-1").encode("utf-16-le")),
@@ -290,8 +295,8 @@ def main() -> int:
         setting = named.replace("=", " ").replace(",", ", ")
         setting = setting[:-1] + CONTENTS[setting[-1]] if method.startswith("Kanzi") else setting
         lines.append(f"| {kind} | {method} | {general:,} | {setting} | {best:,} | {100 * saved:+.2f}% | "
-                     f"{'yes' if used else 'no' + (': ' + reason if reason else '')} |")
-        if saved <= -0.001 and not used and not reason:
+                     f"{'yes' if used and chosen == best else 'no' + (': ' + reason if reason else '')} |")
+        if saved <= -0.001 and chosen > best and not reason:
             bad.append(f"{kind}, {method}: {named} saves {-100 * saved:.2f}% and is not used")
         if chosen > general * 1.0002:
             bad.append(f"{kind}, {method}: {100 * (chosen - general) / general:.2f}% larger with {used}")

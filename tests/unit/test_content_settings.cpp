@@ -76,7 +76,8 @@ void append(Bytes& b, const Bytes& more) {
     b.insert(b.end(), more.begin(), more.end());
 }
 
-Bytes elf(std::uint16_t machine, bool big_endian, bool is_64) {
+// A shared object, or with an entry point an executable.
+Bytes elf(std::uint16_t machine, bool big_endian, bool is_64, std::uint8_t entry = 0) {
     Bytes b(64, 0);
     const std::uint8_t start[] = {0x7f,
                                   'E',
@@ -90,8 +91,9 @@ Bytes elf(std::uint16_t machine, bool big_endian, bool is_64) {
         fuzz::put_be16(b, 16, 3);
         fuzz::put_be16(b, 18, machine);
     } else {
-        fuzz::put_le16(b, 16, 3);
+        fuzz::put_le16(b, 16, entry ? 2 : 3);
         fuzz::put_le16(b, 18, machine);
+        b[24] = entry;
     }
     append(b, numbers(40000, 4));
     return b;
@@ -213,6 +215,8 @@ std::vector<Sample> samples() {
          programs},
         {"arm64.so", elf(0xb7, false, true), {Kind::arm64}, "lc 2, lp 2", "npostfix 2", programs},
         {"arm.so", elf(0x28, false, false), {Kind::thumb}, "lp 1, pb 1", "npostfix 2", binary},
+        {"arm", elf(0x28, false, false, 0x84), {Kind::arm}, "lc 2, lp 2", "npostfix 2", binary},
+        {"thumb", elf(0x28, false, false, 0x85), {Kind::thumb}, "lp 1, pb 1", "npostfix 2", binary},
         {"ppc.so", elf(0x14, true, false), {Kind::powerpc}, "lc 2, lp 2", "npostfix 2", binary},
         {"sparc.so", elf(0x02, true, false), {Kind::sparc}, "lc 2, lp 2", "npostfix 2", binary},
         {"ia64.so", elf(0x32, false, true), {Kind::ia64}, "lc 0, lp 4, pb 4", "npostfix 3", binary},
@@ -275,6 +279,9 @@ TEST(ContentSettings, IdentificationSaysWhatABlockHolds) {
         EXPECT_EQ(content.kind, s.content.kind) << s.name << " is " << c.format;
         EXPECT_EQ(content.unit, s.content.unit) << s.name << " is " << c.format;
     }
+    const Bytes uneven = fuzz::bytes_of("name,says\na,\"b, c\"\nd,e\n");
+    EXPECT_EQ(content_of(analysis::classify(uneven, uneven.size(), "a.csv")).kind, Kind::table);
+    EXPECT_EQ(content_of(analysis::classify(uneven, uneven.size(), "a.txt")).kind, Kind::text);
     // Headers that end early or name no width.
     for (const auto& s : fuzz::identify_samples()) {
         const auto c = analysis::classify(s.bytes, s.bytes.size(), s.name);

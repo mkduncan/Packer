@@ -424,7 +424,7 @@ block sample before stage 4, at most three:
 1. **Branch converters** that identification recommends for machine code
    making up at least a quarter of the block (x86/x86-64 PE and ELF:
    `bcj-x86`; AArch64: `bcj-arm64`; 32-bit ARM: `bcj-armthumb` and
-   `bcj-arm`; RISC-V: `bcj-riscv`; PowerPC: `bcj-ppc`; SPARC: `bcj-sparc`;
+   `bcj-arm`, in the other order when the entry point is in ARM code; RISC-V: `bcj-riscv`; PowerPC: `bcj-ppc`; SPARC: `bcj-sparc`;
    IA-64: `bcj-ia64`). At most two.
 2. **Numeric filters** (skipped when `analysis_depth == 0` or the block sample
    is smaller than 4096 bytes) for lanes that are neither `text` nor

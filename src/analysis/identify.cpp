@@ -454,6 +454,9 @@ std::optional<Match> detect_executable(ByteSpan h, bool head_is_text) {
                                        : "file";
         m.description = std::string("ELF ") + (cls == 2 ? "64-bit " : "32-bit ") + kind + " (" + mach + ")";
         m.transforms = branch_filter_for(mach, !le);
+        // An executable with an even entry point starts in ARM code; that of Thumb code is odd.
+        if (mach == "ARM" && type == 2 && h.size() >= 28 && (le ? u8(h, 24) : u8(h, 27)) % 2 == 0)
+            std::ranges::reverse(m.transforms);
         return m;
     }
     const std::uint32_t magic_be = be32(h, 0);
@@ -1743,6 +1746,8 @@ Classification classify(ByteSpan head, std::uint64_t file_size, std::string_view
             std::tie(c.unit, c.unit_bytes) = std::pair{Classification::Unit::utf16, std::uint8_t{2}};
         if (c.unit_bytes == 0)
             c.unit = Classification::Unit::none;
+        if (c.text_content && c.unit == Classification::Unit::none && (ext == "csv" || ext == "tsv"))
+            c.unit = Classification::Unit::cell;
     } else {
         c.evidence = "no signature, structure, or text pattern matched";
         c.existing_compression = "unknown";

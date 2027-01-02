@@ -258,11 +258,13 @@ Content content_of(const analysis::Classification& c) {
         return {Kind::dna, 0};
     if (analysis::holds_text(analysis::content_group(c))) {
         const std::string_view f = c.base_format;
-        return {c.unit == analysis::Classification::Unit::utf16             ? Kind::utf16
-                : c.category == analysis::Category::source_code             ? Kind::source
-                : f == "xml" || f == "svg"                                  ? Kind::markup
-                : f == "csv" || f == "tsv" || f == "json" || f == "columns" ? Kind::table
-                                                                            : Kind::text,
+        return {c.unit == analysis::Classification::Unit::utf16 ? Kind::utf16
+                : c.category == analysis::Category::source_code ? Kind::source
+                : f == "xml" || f == "svg"                      ? Kind::markup
+                : f == "csv" || f == "tsv" || f == "json" || f == "columns" ||
+                        c.unit == analysis::Classification::Unit::cell
+                    ? Kind::table
+                    : Kind::text,
                 0};
     }
     if (c.format == "font" || c.format == "ttc")
@@ -282,6 +284,7 @@ Content content_of(const analysis::Classification& c) {
     case analysis::Classification::Unit::pixel:
         return {Kind::pixels, c.unit_bytes};
     case analysis::Classification::Unit::utf16:
+    case analysis::Classification::Unit::cell:
     case analysis::Classification::Unit::none:
         break;
     }
