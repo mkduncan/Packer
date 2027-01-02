@@ -248,7 +248,8 @@ public:
         if (!ctx.dependencies.empty() && !ctx.dependencies[0].empty()) {
             const ByteSpan dep = ctx.dependencies[0];
             if (!BrotliDecoderAttachDictionary(s.get(), BROTLI_SHARED_DICTIONARY_RAW, dep.size(), dep.data()))
-                return make_error(ErrorCode::corrupt, "brotli: cannot attach dictionary");
+                return make_error(cap.out_of_memory() ? ErrorCode::out_of_memory : ErrorCode::corrupt,
+                                  "brotli: cannot attach dictionary");
         }
         std::size_t avail_in = in.size(), avail_out = out.size();
         const std::uint8_t* next_in = in.data();
