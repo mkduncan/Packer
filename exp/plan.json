@@ -6,15 +6,21 @@
  "jobs": [
   {
    "name": "max",
-   "corpora": "enwik8 silesia public-text binaries logs mixed sources wav-cc0",
+   "corpora": "mixed sources mail binaries silesia public-text logs wav-cc0 enwik8",
    "kinds": "",
-   "run": "python3 exp/duel.py 3 enwik8,silesia,public-text,binaries,logs,mixed,sources,wav-cc0 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'"
+   "run": "python3 exp/duel.py 9 mixed,sources,mail,public-text 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'; python3 exp/duel.py 7 binaries 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'; python3 exp/duel.py 5 silesia,logs,wav-cc0,enwik8 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'"
   },
   {
    "name": "max2",
-   "corpora": "tables gif-docs base64-text docs-office jar pdf mail sqlite tar-xz iso game-data office",
+   "corpora": "tables docs-office jar pdf sqlite tar-xz iso gif-docs office game-data base64-text",
    "kinds": "",
-   "run": "python3 exp/duel.py 3 tables,docs-office,jar,pdf,mail,sqlite,tar-xz,iso,gif-docs 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'; python3 exp/duel.py 2 base64-text,office,game-data 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'"
+   "run": "python3 exp/duel.py 5 tables,docs-office,jar,sqlite,tar-xz 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'; python3 exp/duel.py 3 pdf,iso,gif-docs,office,game-data 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'; python3 exp/duel.py 2 base64-text 'pre=packer-pre|Maximum' 'new=packer-new|Maximum'"
+  },
+  {
+   "name": "extreme",
+   "corpora": "public-text mixed wav-cc0",
+   "kinds": "",
+   "run": "python3 exp/duel.py 1 public-text,mixed,wav-cc0 'pre=packer-pre|Extreme' 'new=packer-new|Extreme'"
   }
  ]
 }

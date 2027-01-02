@@ -482,9 +482,9 @@ TEST(Pipeline, RejectsMalformedPipelines) {
 TEST(Archive, BlocksThatReadADictionaryAreDecodedAhead) {
     constexpr std::size_t kBlocks = 12;
     TempDir dir;
-    const auto path = dir.path() / "a.pkra";
     const Bytes dictionary = pattern(4096, 1);
     for (const bool damaged : {false, true}) {
+        const auto path = dir.path() / (damaged ? "damaged.pkra" : "a.pkra");
         WriterOptions opts;
         opts.uuid = fixed_uuid();
         auto w = ArchiveWriter::create(path, opts);

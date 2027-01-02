@@ -161,6 +161,7 @@ public:
     }
 
     Result<Bytes> encode(ByteSpan in, const ParamValues& p, const BlockContext& ctx) const override {
+        PACKER_TRY_STATUS(check_params(p));
         if (ctx.dependencies.size() > 1)
             return make_error(ErrorCode::invalid_argument,
                               "brotli: at most one raw dictionary dependency is supported");

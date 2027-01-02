@@ -500,7 +500,8 @@ decision gets a new entry that supersedes the old one.
   three per block) so that blocks without structure pay no sampling cost.
 - **Identification:** 32-bit ARM now recommends `bcj-armthumb` before
   `bcj-arm` (PE `0x01c4` is Thumb-2, and most ELF ARM code is Thumb-2), and
-  RISC-V ELF recommends `bcj-riscv`.
+  RISC-V ELF recommends `bcj-riscv`. Since 0.10.0 `bcj-arm` comes first for an ELF
+  executable whose entry point is even, which is in ARM code ([D-0117](#d-0117)).
 - **Known answers:** self-test vectors for the filters are appended to
   `selftest_vectors.inc` (filter output stored behind `store`).
   Regenerating the table reproduced every existing codec entry byte for byte

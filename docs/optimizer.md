@@ -352,7 +352,7 @@ prints them for the sample blocks. The GUI planner shows them under
 LZMA, Brotli, and Kanzi have settings for kinds of content. `settle_by_content`
 (src/engine/content_settings.cpp) sets them for a candidate before it is sampled, by what
 identification says of the streams in the block. More than three quarters of the block
-have to be of one kind (the first four rows together make text), and the setting is
+have to be of one kind (the first five rows together make text), and the setting is
 for what the codec is given: behind a block
 filter that is its output, so `bcj-x86 + lzma2` gets the setting for x86 code, and
 behind `byte-shuffle` and `bit-shuffle` nothing is set.
@@ -360,24 +360,31 @@ behind `byte-shuffle` and `bit-shuffle` nothing is set.
 | Content | `lzma`, `lzma2` (`lc`/`lp`/`pb`) | `brotli` at quality 4-9 | `brotli` at 10 and 11 | `kanzi` (`content`) at levels |
 |---|---|---|---|---|
 | General, and what no row names | 3/0/2 | generic, NPOSTFIX 0, NDIRECT 0 | the same | `general` |
-| Text, HTML | 4/0/0 | - | - | `text` at 1, 2, 7 |
-| Source code | 4/0/0 | - | - | `text` at 1, 2, 5-7 |
-| XML, SVG | 4/0/0 | - | - | `text` at 1, 2, 5, 7 |
-| Tables in text (CSV, TSV, JSON) | 4/0/0 | - | - | `text` at 1, 2 |
+| Text | 4/0/0 | - | - | `text` at 1, 2, 7 |
+| Source code | 4/0/0 | - | - | `text` at 1, 2; `binary` at 5-7 |
+| HTML | 3/0/0 | - | - | `text` at 1, 2; `binary` at 5-7 |
+| XML, SVG | 3/0/0 | - | - | `text` at 1, 2, 5, 7 |
+| Tables in text (CSV, TSV, JSON) | 4/0/1 | - | - | `text` at 1, 2 |
 | UTF-16 text | - | NPOSTFIX 1 | - | `text` at 1, 2, 5 |
-| DNA (FASTA) | - | - | - | `DNA` at 1, 5-7 |
-| Fonts (TrueType, OpenType, and the tables inside WOFF) | 3/0/1 | mode `font` | - | `binary` at 3-6 |
-| x86 code | 4/0/2 | NPOSTFIX 3, NDIRECT 16 | - | `programs` at 1-3, 5-7; behind a filter `binary` at 4-7 |
-| ARM64 code | 2/2/2 | NPOSTFIX 2 | mode `font` | `programs` at 1-3, 5-7; behind a filter `binary` at 5-7 |
-| ARM code | 2/2/2 | NPOSTFIX 2 | mode `font` | `binary` at 5-7 |
-| PowerPC and SPARC code | 2/2/2 | NPOSTFIX 2 | mode `font` | `binary` at 4-7 |
-| ARM Thumb code | 3/1/1 | NPOSTFIX 2 | mode `font` | `binary` at 5-7 |
-| RISC-V code | 3/1/1 | NPOSTFIX 3 | - | `binary` at 4-7 |
+| DNA (FASTA) | - | - | - | `DNA` at 1, 5-7; `binary` at 4 |
+| Fonts (TrueType, OpenType, and the tables inside WOFF) | 3/0/1 | mode `font` | - | `binary` at 3-7 |
+| x86 code | 4/0/2 | - | mode `font` at 10 | `programs` at 1-3, 5-7; behind a filter `binary` at 4-7 |
+| ARM64 code | 2/2/2 | NPOSTFIX 3 | mode `font` | `programs` at 1-3, 5-7; behind a filter `binary` at 5-7 |
+| ARM code | 2/2/2 | NPOSTFIX 2 | mode `font` | `binary` at 4, 5, 7; behind a filter at 6, 7 |
+| PowerPC code | 2/2/2 | NPOSTFIX 2 | mode `font` | `binary` at 4, 5, 7; behind a filter at 4-7 |
+| SPARC code | 2/2/2 | NPOSTFIX 2 | mode `font` | `binary` at 4, 7; behind a filter at 4-7 |
+| ARM Thumb code | 3/1/1 | NPOSTFIX 2 | mode `font` at 11 | `binary` at 7 |
+| RISC-V code | 3/1/1 | NPOSTFIX 3 | mode `font` at 10 | `binary` at 4, 7 |
 | IA-64 code | 0/4/4 | NPOSTFIX 3 | mode `font` | `binary` at 4-7 |
-| Integers of 2, 4, 8 bytes | 1/1/1, 2/2/2, - | NPOSTFIX 1, 2, 3 | - | 4 bytes: `samples` at 1-7; 8 bytes: at 1-6 |
-| Floating-point numbers of 4 and 8 bytes | 1/3/3 | NPOSTFIX 2, 3 | - | 4 bytes: `samples` at 1, 2, 5-7; 8 bytes: `binary` at 3, 4, 7 |
-| Sound of 16 and 24 bits | 0/1/1, - | - | - | `samples` at 1, 2, 5-7; at 2, 5 |
-| Pixels of 3 and 4 bytes | 4/0/0, 4/0/2 | - | - | `samples` at 1, 2, 5-7; `samples` at 1, 2 and `binary` at 5-7 |
+| Integers of 2 bytes | 1/1/1 | NPOSTFIX 1 | - | `samples` at 1, 2; `binary` at 7 |
+| Integers of 4 bytes | 1/2/1; behind a filter 2/1/2 | NPOSTFIX 3, NDIRECT 120 | mode `font` | `samples` at 1; `binary` at 3-7 |
+| Integers of 8 bytes | 1/2/1; behind a filter 2/1/2 | NPOSTFIX 3, NDIRECT 120 | - | `samples` at 1; `binary` at 3-6 |
+| Floating-point numbers of 4 bytes | 0/4/3 | NPOSTFIX 3, NDIRECT 120 | mode `font` | `samples` at 1, 2, 5-7 |
+| Floating-point numbers of 8 bytes | 0/4/3 | NPOSTFIX 3, NDIRECT 120 | mode `font` at 11 | `binary` at 3-6 |
+| Sound of 16 bits | 0/1/1 | - | - | `samples` at 1, 2, 5-7 |
+| Sound of 24 bits | - | - | - | `samples` at 2, 5 |
+| Pixels of 3 bytes | 4/0/0 | - | - | `samples` at 1, 2, 5-7 |
+| Pixels of 4 bytes | 4/0/2 | NPOSTFIX 3, NDIRECT 120 | mode `font` | `samples` at 1-4; `binary` at 5-7 |
 
 "-" is the general setting: no other made such content at least 0.1% smaller in the
 measurements ([benchmarks.md](benchmarks.md#kinds)), or not reliably. Brotli's qualities
@@ -424,7 +431,7 @@ block sample before stage 4, at most three:
 1. **Branch converters** that identification recommends for machine code
    making up at least a quarter of the block (x86/x86-64 PE and ELF:
    `bcj-x86`; AArch64: `bcj-arm64`; 32-bit ARM: `bcj-armthumb` and
-   `bcj-arm`; RISC-V: `bcj-riscv`; PowerPC: `bcj-ppc`; SPARC: `bcj-sparc`;
+   `bcj-arm`, in the other order when the entry point is in ARM code; RISC-V: `bcj-riscv`; PowerPC: `bcj-ppc`; SPARC: `bcj-sparc`;
    IA-64: `bcj-ia64`). At most two.
 2. **Numeric filters** (skipped when `analysis_depth == 0` or the block sample
    is smaller than 4096 bytes) for lanes that are neither `text` nor

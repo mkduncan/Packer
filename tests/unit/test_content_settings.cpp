@@ -55,16 +55,19 @@ Bytes words(std::size_t n) {
     return Bytes(s.begin(), s.begin() + static_cast<std::ptrdiff_t>(n));
 }
 
-// `bytes`-wide little-endian numbers that grow slowly, so that the low bytes are noise and the high ones are
-// not.
+// `bytes`-wide little-endian numbers whose low bytes are noise and whose high ones are not. Those of 4 bytes
+// and more grow slowly.
 Bytes numbers(std::size_t count, std::size_t bytes) {
     std::mt19937 g(4);
     Bytes b;
     std::uint64_t v = std::uint64_t{1} << (8 * bytes - 2);
     for (std::size_t i = 0; i < count; ++i) {
-        v += g() % 700;
+        const std::uint64_t step = g() % 700;
+        const std::uint64_t n = v + step;
+        if (bytes >= 4)
+            v = n;
         for (std::size_t k = 0; k < bytes; ++k)
-            b.push_back(static_cast<std::uint8_t>(v >> (8 * k)));
+            b.push_back(static_cast<std::uint8_t>(n >> (8 * k)));
     }
     return b;
 }
@@ -73,7 +76,8 @@ void append(Bytes& b, const Bytes& more) {
     b.insert(b.end(), more.begin(), more.end());
 }
 
-Bytes elf(std::uint16_t machine, bool big_endian, bool is_64) {
+// A shared object, or with an entry point an executable.
+Bytes elf(std::uint16_t machine, bool big_endian, bool is_64, std::uint8_t entry = 0) {
     Bytes b(64, 0);
     const std::uint8_t start[] = {0x7f,
                                   'E',
@@ -87,8 +91,9 @@ Bytes elf(std::uint16_t machine, bool big_endian, bool is_64) {
         fuzz::put_be16(b, 16, 3);
         fuzz::put_be16(b, 18, machine);
     } else {
-        fuzz::put_le16(b, 16, 3);
+        fuzz::put_le16(b, 16, entry ? 2 : 3);
         fuzz::put_le16(b, 18, machine);
+        b[24] = entry;
     }
     append(b, numbers(40000, 4));
     return b;
@@ -175,6 +180,13 @@ Bytes markup(std::size_t bytes) {
     return fuzz::bytes_of(s + "</all>\n");
 }
 
+Bytes html(std::size_t bytes) {
+    std::string s = "<!DOCTYPE html>\n<html><head><title>a</title></head><body>\n";
+    for (std::size_t i = 0; s.size() < bytes; ++i)
+        s += std::format("<p id=\"{}\">n{}</p>\n", i, i * i % 977);
+    return fuzz::bytes_of(s + "</body></html>\n");
+}
+
 Bytes csv(std::size_t rows) {
     std::string s = "id,name,value\n";
     for (std::size_t i = 0; i < rows; ++i)
@@ -188,39 +200,39 @@ struct Sample {
     Content content;
     std::string lzma;   // what LZMA and LZMA2 are set to; "" = nothing
     std::string brotli; // Brotli at quality 9
-    std::string kanzi;  // Kanzi at level 1
+    std::string kanzi;  // Kanzi at level 5
 };
 
 std::vector<Sample> samples() {
-    const std::string text = "content text", programs = "content programs", numbers = "content samples";
+    const std::string text = "content text", programs = "content programs", numbers = "content samples",
+                      binary = "content binary", rows = "npostfix 3, ndirect 120";
     return {
-        {"a.txt", words(200000), {Kind::text}, "lc 4, pb 0", "", text},
-        {"a.c", words(200000), {Kind::source}, "lc 4, pb 0", "", text},
-        {"a.xml", markup(200000), {Kind::markup}, "lc 4, pb 0", "", text},
-        {"a.csv", csv(20000), {Kind::table}, "lc 4, pb 0", "", text},
+        {"a.txt", words(200000), {Kind::text}, "lc 4, pb 0", "", ""},
+        {"a.c", words(200000), {Kind::source}, "lc 4, pb 0", "", binary},
+        {"a.xml", markup(200000), {Kind::markup}, "pb 0", "", text},
+        {"a.html", html(200000), {Kind::html}, "pb 0", "", binary},
+        {"a.csv", csv(20000), {Kind::table}, "lc 4, pb 1", "", ""},
         {"b.txt", utf16(words(100000)), {Kind::utf16}, "", "npostfix 1", text},
         {"a.fa", dna(), {Kind::dna}, "", "", "content DNA"},
-        {"a.ttf", ttf(), {Kind::font}, "pb 1", "mode font", ""},
-        {"a.exe",
-         testsupport::synthetic_x86_pe(200000),
-         {Kind::x86},
-         "lc 4",
-         "npostfix 3, ndirect 16",
-         programs},
-        {"arm64.so", elf(0xb7, false, true), {Kind::arm64}, "lc 2, lp 2", "npostfix 2", programs},
+        {"a.ttf", ttf(), {Kind::font}, "pb 1", "mode font", binary},
+        {"a.exe", testsupport::synthetic_x86_pe(200000), {Kind::x86}, "lc 4", "", programs},
+        {"arm64.so", elf(0xb7, false, true), {Kind::arm64}, "lc 2, lp 2", "npostfix 3", programs},
         {"arm.so", elf(0x28, false, false), {Kind::thumb}, "lp 1, pb 1", "npostfix 2", ""},
-        {"ppc.so", elf(0x14, true, false), {Kind::powerpc}, "lc 2, lp 2", "npostfix 2", ""},
+        {"arm", elf(0x28, false, false, 0x84), {Kind::arm}, "lc 2, lp 2", "npostfix 2", binary},
+        {"thumb", elf(0x28, false, false, 0x85), {Kind::thumb}, "lp 1, pb 1", "npostfix 2", ""},
+        {"ppc.so", elf(0x14, true, false), {Kind::powerpc}, "lc 2, lp 2", "npostfix 2", binary},
         {"sparc.so", elf(0x02, true, false), {Kind::sparc}, "lc 2, lp 2", "npostfix 2", ""},
-        {"ia64.so", elf(0x32, false, true), {Kind::ia64}, "lc 0, lp 4, pb 4", "npostfix 3", ""},
+        {"ia64.so", elf(0x32, false, true), {Kind::ia64}, "lc 0, lp 4, pb 4", "npostfix 3", binary},
         {"riscv.so", elf(0xf3, false, true), {Kind::riscv}, "lp 1, pb 1", "npostfix 3", ""},
-        {"i4.npy", npy("<i4", 4), {Kind::integers, 4}, "lc 2, lp 2", "npostfix 2", numbers},
-        {"u8.npy", npy("<u8", 8), {Kind::integers, 8}, "", "npostfix 3", numbers},
-        {"f4.npy", npy("<f4", 4), {Kind::reals, 4}, "lc 1, lp 3, pb 3", "npostfix 2", numbers},
-        {"f8.npy", npy("<f8", 8), {Kind::reals, 8}, "lc 1, lp 3, pb 3", "npostfix 3", ""},
+        {"i2.npy", npy("<i2", 2), {Kind::integers, 2}, "lc 1, lp 1, pb 1", "npostfix 1", ""},
+        {"i4.npy", npy("<i4", 4), {Kind::integers, 4}, "lc 1, lp 2, pb 1", rows, binary},
+        {"u8.npy", npy("<u8", 8), {Kind::integers, 8}, "lc 1, lp 2, pb 1", rows, binary},
+        {"f4.npy", npy("<f4", 4), {Kind::reals, 4}, "lc 0, lp 4, pb 3", rows, numbers},
+        {"f8.npy", npy("<f8", 8), {Kind::reals, 8}, "lc 0, lp 4, pb 3", rows, binary},
         {"16.wav", wav(16), {Kind::samples, 2}, "lc 0, lp 1, pb 1", "", numbers},
-        {"24.wav", wav(24), {Kind::samples, 3}, "", "", ""},
+        {"24.wav", wav(24), {Kind::samples, 3}, "", "", numbers},
         {"24.bmp", bmp(24), {Kind::pixels, 3}, "lc 4, pb 0", "", numbers},
-        {"32.bmp", bmp(32), {Kind::pixels, 4}, "lc 4", "", numbers},
+        {"32.bmp", bmp(32), {Kind::pixels, 4}, "lc 4", rows, binary},
     };
 }
 
@@ -235,7 +247,7 @@ config::Profile only(std::string_view codec, std::uint32_t depth) {
     if (codec == "brotli")
         p.codecs["brotli"].params["quality"] = 9;
     if (codec == "kanzi")
-        p.codecs["kanzi"].params["level"] = 1;
+        p.codecs["kanzi"].params["level"] = 5;
     return p;
 }
 
@@ -271,10 +283,14 @@ TEST(ContentSettings, IdentificationSaysWhatABlockHolds) {
         EXPECT_EQ(content.kind, s.content.kind) << s.name << " is " << c.format;
         EXPECT_EQ(content.unit, s.content.unit) << s.name << " is " << c.format;
     }
+    const Bytes uneven = fuzz::bytes_of("name,says\na,\"b, c\"\nd,e\n");
+    EXPECT_EQ(content_of(analysis::classify(uneven, uneven.size(), "a.csv")).kind, Kind::table);
+    EXPECT_EQ(content_of(analysis::classify(uneven, uneven.size(), "a.txt")).kind, Kind::text);
     // Headers that end early or name no width.
     for (const auto& s : fuzz::identify_samples()) {
         const auto c = analysis::classify(s.bytes, s.bytes.size(), s.name);
-        EXPECT_TRUE(c.unit_bytes == 0 || s.name == "a.tga") << s.name << " " << int{c.unit_bytes};
+        EXPECT_TRUE(c.unit_bytes == 0 || s.name == "a.tga" || s.name == "utf16.txt")
+            << s.name << " " << int{c.unit_bytes};
     }
     for (const char* type : {"<U8", "|b1", "|V12", "<f", ">f99", "<i4x"}) {
         const Bytes b = npy(type, 4);
@@ -317,33 +333,35 @@ TEST(ContentSettings, KanziGetsTheChainMeasuredForEachLevel) {
     };
     EXPECT_EQ(at({Kind::general}), "1111111111");
     EXPECT_EQ(at({Kind::text}), "1221111211");
-    EXPECT_EQ(at({Kind::source}), "1221122211");
+    for (const Kind k : {Kind::source, Kind::html})
+        EXPECT_EQ(at({k}), "1221166611");
     EXPECT_EQ(at({Kind::markup}), "1221121211");
     EXPECT_EQ(at({Kind::table}), "1221111111");
     EXPECT_EQ(at({Kind::utf16}), "1221121111");
-    EXPECT_EQ(at({Kind::dna}), "1511155511");
-    EXPECT_EQ(at({Kind::font}), "1116666111");
+    EXPECT_EQ(at({Kind::dna}), "1511655511");
+    EXPECT_EQ(at({Kind::font}), "1116666611");
     for (const Kind k : {Kind::x86, Kind::arm64})
         EXPECT_EQ(at({k}), "1333133311");
     EXPECT_EQ(at(behind_a_filter({Kind::x86})), "1111666611");
     EXPECT_EQ(at(behind_a_filter({Kind::arm64})), "1111166611");
-    for (const Kind k : {Kind::powerpc, Kind::sparc, Kind::ia64, Kind::riscv}) {
-        EXPECT_EQ(at({k}), "1111666611");
+    for (const Kind k : {Kind::arm, Kind::powerpc})
+        EXPECT_EQ(at({k}), "1111661611");
+    for (const Kind k : {Kind::sparc, Kind::riscv})
+        EXPECT_EQ(at({k}), "1111611611");
+    EXPECT_EQ(at({Kind::ia64}), "1111666611");
+    EXPECT_EQ(at({Kind::thumb}), "1111111611");
+    EXPECT_EQ(at(behind_a_filter({Kind::arm})), "1111116611");
+    for (const Kind k : {Kind::powerpc, Kind::sparc})
         EXPECT_EQ(at(behind_a_filter({k})), "1111666611");
-    }
-    for (const Kind k : {Kind::arm, Kind::thumb}) {
-        EXPECT_EQ(at({k}), "1111166611");
-        EXPECT_EQ(at(behind_a_filter({k})), "1111166611");
-    }
-    EXPECT_EQ(at({Kind::integers, 2}), "1111111111");
-    EXPECT_EQ(at({Kind::integers, 4}), "1444444411");
-    EXPECT_EQ(at({Kind::integers, 8}), "1444444111");
+    EXPECT_EQ(at({Kind::integers, 2}), "1441111611");
+    EXPECT_EQ(at({Kind::integers, 4}), "1416666611");
+    EXPECT_EQ(at({Kind::integers, 8}), "1416666111");
     EXPECT_EQ(at({Kind::reals, 4}), "1441144411");
-    EXPECT_EQ(at({Kind::reals, 8}), "1116611611");
+    EXPECT_EQ(at({Kind::reals, 8}), "1116666111");
     EXPECT_EQ(at({Kind::samples, 2}), "1441144411");
     EXPECT_EQ(at({Kind::samples, 3}), "1141141111");
     EXPECT_EQ(at({Kind::pixels, 3}), "1441144411");
-    EXPECT_EQ(at({Kind::pixels, 4}), "1441166611");
+    EXPECT_EQ(at({Kind::pixels, 4}), "1444466611");
     for (const Kind k : {Kind::integers, Kind::reals, Kind::samples, Kind::pixels})
         EXPECT_EQ(at(behind_a_filter({k, 4})), "1111111111");
 }
@@ -413,7 +431,7 @@ TEST(ContentSettings, FromMaximumOnASampleHasToConfirmIt) {
         const auto right = optimize_block(table, hint_for({Kind::integers, 4}, table.size()),
                                           config_for(only(codec, 2)), {});
         ASSERT_TRUE(right) << right.error().message;
-        EXPECT_EQ(right->decision.setting, "4-byte integers: lc 2, lp 2");
+        EXPECT_EQ(right->decision.setting, "4-byte integers: lc 1, lp 2, pb 1");
         EXPECT_LT(right->block.payload.size(), maximum->block.payload.size());
     }
 }
