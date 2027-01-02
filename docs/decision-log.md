@@ -5299,3 +5299,139 @@ decision gets a new entry that supersedes the old one.
 - **Compatibility:** 0.8.0 and older name the unknown method and refuse the files
   that use it; the rest of the archive extracts. `--set transforms.wav-takx=false`
   makes archives that they read whole.
+
+<a id="d-0111"></a>
+## D-0111 Zopfli is asked only where it can be the encoder, and xz-rebuild is off (0.10.0)
+
+- **Problem:** 475 Office files of 62.9 MB took five to eighteen minutes at Balanced,
+  for which 7-Zip needs four seconds, and three `.tar.xz` files of 34.1 MB two minutes
+  ([L-041](known-limitations.md#l-041) of 0.9.0). Nearly all of that went into tries of
+  `deflate-rebuild` with Zopfli, which needs a hundred times as long as other encoders,
+  on streams that Zopfli had not written, and into the search of `xz-rebuild`, whose
+  result was then dropped at Balanced.
+- **Decision on Zopfli:** libdeflate packs the inflated stream once, at level 12. A
+  stream that is more than 1% and 4 bytes larger than that is not Zopfli's, because
+  Zopfli's output is among the smallest there is. After eight streams in a file that
+  passed this and that no setting of Zopfli explains, the rest of the file is not asked,
+  unless a stream before them was Zopfli's.
+- **The limit was checked** on 120 PNG files of the game data, which `zopflipng` packed
+  anew with 1 to 50 iterations, and on 300 small texts packed with `zopfli` (run
+  [`53228699953`](https://github.com/mkduncan/Packer/actions/runs/53228699953)). From five
+  iterations on, one stream of the 420 is above the limit: 1,316 bytes, for which
+  libdeflate needs 1,248. With three iterations there are two, with two iterations six,
+  and with one twelve. The files that this run made with the programs' own settings take
+  529,248 instead of 529,240 bytes, and 25.0 instead of 68.4 seconds to pack.
+- **Decision on xz:** `xz-rebuild` is off at Balanced and Maximum and on at Extreme. At
+  Maximum it saves 1.9 MB of the three `.tar.xz` files for 32 seconds more at extraction,
+  60 KB for each of them. A method that is slower to read back than what Maximum has must
+  save 100 KB for each second that it adds. `--set
+  transforms.xz-rebuild=true` switches it on.
+- **Measured** at Balanced with four threads against 0.9.0 (same run, on an EPYC 7763):
+  Office files 1,086 to 18.2 seconds, `.tar.xz` 125.9 to 0.15, the ISO image 44.9 to 2.7,
+  PDF files 57.8 to 8.6 (EPYC 9V74). No archive is larger by more than 4 bytes.
+- **Compatibility:** nothing changes in the format.
+
+<a id="d-0112"></a>
+## D-0112 ZIP files with many members are opened in sections (0.10.0)
+
+- **Problem:** seven JAR files stayed 61% larger than with the best other tool. The table
+  of DEFLATE streams in the parameters of `deflate-rebuild` may have 64 KiB, and the
+  encoder counted 44 bytes for each stream, where an entry takes about 11. So the
+  streams behind the first 1,489 stayed packed.
+- **Decision:** the entries are counted as they are written. A file with more streams
+  than one table holds is cut into consecutive sections by `container-split`
+  ([D-0033](#d-0033)), and each section is rebuilt with a table of its
+  own. Up to 1,048,576 streams of a file are taken.
+- **The guard looks at 8 MiB of a ZIP file** instead of 1 MiB for each lane
+  ([D-0061](#d-0061)), when its parts are larger than 4 MiB. Files of a source tree are
+  like each other over distances that the small sample leaves out. Without this, a large
+  ZIP file was kept packed although it gets smaller, or opened although it does not.
+- **Measured** against 0.9.0 with four threads (run
+  [`53228699953`](https://github.com/mkduncan/Packer/actions/runs/53228699953)): the seven JAR
+  files take 12,922,378 instead of 18,073,814 bytes at Balanced (-28.5%) and 10,390,306
+  instead of 16,680,356 at Maximum (-37.7%); the source ZIP files of git, Redis, and Django
+  19,817,785 instead of 25,205,268 (-21.4%) and 16,416,538 instead of 23,230,682 (-29.3%).
+  No other corpus is larger.
+- **The price:** a file that is opened has to be packed again when it is extracted. The
+  JAR files take 0.66 seconds instead of 0.32 and 124 MiB instead of 67 at Balanced.
+- **Compatibility:** 0.9.0 and older releases read the archives.
+
+<a id="d-0113"></a>
+## D-0113 Maximum without zstd and Brotli, and with one LZMA2 encoder (0.10.0)
+
+- **Problem:** Maximum tried zstd 19, Brotli 11, and two LZMA2 encoders beside bsc and
+  PPMd, and kept the smallest result. Without zstd, Brotli, and liblzma's encoder none of
+  the twelve corpora gets more than 0.5% larger.
+- **Decision:** Maximum has 7-Zip's LZMA2 encoder with the settings `extreme`, bsc, and
+  PPMd. 7-Zip's encoder searches for matches on a second thread, when the job has one
+  (`LzFindMt.c`; the output is the same as with one). Extreme keeps every codec and
+  both encoders.
+- **Delta blocks** of similar files ([D-0036](#d-0036)) need a codec that reads a base.
+  zstd still writes those, and nothing else, when similarity detection is on and no
+  codec of the profile can do it. With a single codec chosen (`--codec`) it does not.
+- **Measured** at Maximum with four threads against 0.9.0 (run
+  [`53231754727`](https://github.com/mkduncan/Packer/actions/runs/53231754727)): `docs-office`
+  72.1 to 16.6 seconds, `sources` 72.5 to 17.3, `mixed` 24.3 to 9.4, `tables` 50.0 to 18.6,
+  `silesia` 175.2 to 71.8, `binaries` 59.2 to 29.1, `enwik8` 21.2 to 15.4. Of the twelve
+  corpora none is more than 0.43% larger (`sources`). Archives are the same with 1, 2, and
+  8 threads.
+- **The price is mail:** 5,575,730 instead of 5,258,608 bytes (+6.0%), 1.2% less than
+  7-Zip's 5,642,077. `--set codecs.brotli.enabled=true` brings Brotli back.
+- **Compatibility:** nothing changes in the format.
+
+<a id="d-0114"></a>
+## D-0114 Files side by side, to the end of an archive (0.10.0)
+
+- **Problem:** when an archive was read, files were rebuilt on several threads only
+  within its first 16 MiB, and one after another from there on. When it was made, one
+  thread searched the files for what can be unpacked, and the others helped only inside
+  a file.
+- **Reading:** the files that will be read next are rebuilt ahead of use in a window of
+  32 MiB that moves along the archive. A file that is written makes room for the next.
+  `packer test` uses it too. The blocks under those files take at most 128 MiB and the
+  work on them at most 96 MiB besides, whatever the archive says; a file that needs more
+  is left to the thread that writes, which then has all threads for it. Pictures inside
+  documents keep the limit of [D-0095](#d-0095), and files that are pictures have one of
+  160 MiB together.
+- **Making:** each thread searches a file of its own among the next ones. What it finds
+  (the outputs of transforms and what the guard measured) is kept under a digest of
+  everything that it was made from, and the thread that walks through the files takes it
+  from there instead of computing it again. So nothing is decided by the threads, and the
+  archive is the same with any number of them. What is found and not yet used takes
+  128 MiB at most, with eight times its size counted for a file that a thread is at work
+  on. A file of more than 16 MiB is left to the walk with all threads inside it: two APK
+  files had taken 1.45 times as long when each had one thread. The files in work may
+  expand together to what the profile allows for one file.
+- **With a memory limit** files are searched one after another as before, because a
+  transform that finds no memory would otherwise depend on the file beside it.
+- **Compatibility:** nothing changes in the format, and archives are the same bytes as
+  before this change.
+
+<a id="d-0115"></a>
+## D-0115 Quick and Fast Extraction pack with zstd (0.10.0)
+
+- **Problem:** both profiles chose LZ4 for nearly every block. `zstd -3 --long` made
+  smaller files than Quick in the same time, and `zstd -9 --long` than Fast Extraction.
+- **Decision:** Quick has zstd at level 3 with its long matcher, in blocks of 64 MiB
+  instead of 16. Fast Extraction has zstd at level 12 in blocks of 4 MiB as before. `--set
+  codecs.lz4.enabled=true` brings LZ4 back in both, with the level it had.
+- **Compatibility:** nothing changes in the format.
+
+<a id="d-0116"></a>
+## D-0116 Blocks that grow while their content repeats (0.10.0)
+
+- **Problem:** `binaries` holds versions of the same programs, and a block that ends at
+  32 MiB cuts the second version from the first.
+- **Decision:** when a block is full, one window of 32 bytes in 256, chosen by its
+  content, is compared between its halves. When an eighth or more of the second half was
+  in the first, the block may become twice as large, up to 128 MiB. It does so only where
+  a codec looks for repeats, in profiles with blocks of 32 or 64 MiB and an analysis depth
+  of 1 or more, and when the open blocks, the encoder, and the decoder stay within the
+  limits of the profile.
+- **Which codec:** a sample of 1 MiB does not show why the block was grown. In a prototype
+  LZ4 won the sample of a block of 134 MB that held Office files and made them 11% larger.
+  So a grown block is not offered to LZ4, and above 48 MiB zstd uses its long matcher.
+  [D-0076](#d-0076) left that matcher out for blocks of 32 MiB, where it still is not used.
+- **Idea:** rzip (A. Tridgell, 1999) and the long mode of zstd (2017).
+- **Compatibility:** nothing changes in the format. A grown block is read back by one
+  thread, and its memory is that of a block of Extreme at most.
