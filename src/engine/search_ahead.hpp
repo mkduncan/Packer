@@ -24,11 +24,11 @@ namespace packer::engine {
 // Each thread takes a file of its own. What it finds waits until the caller
 // arrives at that file, and there only saves work: the caller decides as it
 // would without it, so the archive is the same with any number of threads.
-// Two limits hold whatever the files are: what is found and not yet used, with
-// an estimate for the files in work, stays within `budget`, beside one file that
-// may need more; and the files in work may expand together to what the profile
-// allows for one. A file above them is left to the caller, who searches it with
-// all threads.
+// Two limits hold whatever the files are. What is found and not yet used and
+// what the files in work take stay within `budget`, beside the file that the
+// caller comes to next, which takes what it needs: a thread waits before it takes
+// more. And the files in work may expand together to what the profile allows for
+// one. A file above them is left to the caller, who searches it with all threads.
 class SearchAhead {
 public:
     struct File {
@@ -53,6 +53,8 @@ public:
 private:
     struct Work {
         std::uint64_t held = 0;      // counted against the budget
+        std::uint64_t least = 0;     // of it, while a thread is at work
+        std::int64_t taken = 0;      // what the thread says that it takes
         std::uint64_t expansion = 0; // while a thread is at work on it
         bool done = false;
         std::shared_ptr<Findings> found;
@@ -64,7 +66,8 @@ private:
     void work();
     bool worthwhile(const File& f) const;
     bool room_for(const File& f) const;
-    bool claim(std::size_t i, std::uint64_t bytes);
+    std::uint64_t beside(std::size_t i) const;
+    bool claim(std::size_t i, std::int64_t more, std::uint64_t least = 0);
     std::shared_ptr<Findings> search(std::size_t i, unsigned threads);
 
     std::vector<File> files_;
@@ -80,7 +83,6 @@ private:
     std::map<std::size_t, Work> work_; // files in work, and found and not yet used
     std::set<Digest256> searched_;     // the contents of the files that were started
     std::uint64_t left_ = 0;           // bytes of the files in work and of those not started
-    std::uint64_t held_ = 0;
     std::uint64_t expansion_ = 0;
     std::size_t running_ = 0;
     std::stop_source stop_;
