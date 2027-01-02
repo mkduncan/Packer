@@ -786,7 +786,7 @@ std::vector<Profile> builtin_profiles() {
     std::vector<Profile> v;
     v.push_back(materialize("Quick",
                             "Prioritizes speed: light analysis, fast codecs, no expensive transformations.",
-                            Objective::maximize_speed, 0, {{"zstd", "level", 3}}, false, false, 64, true));
+                            Objective::maximize_speed, 0, {{"zstd", "level", 3}}, false, false, 16, true));
     // A third smaller and more than with LZ4, which stays a setting here and in
     // Fast Extraction (D-0115).
     v.back().codecs["zstd"].params["long"] = 1;

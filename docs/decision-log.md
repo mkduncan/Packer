@@ -5423,9 +5423,14 @@ decision gets a new entry that supersedes the old one.
 
 - **Problem:** both profiles chose LZ4 for nearly every block. `zstd -3 --long` made
   smaller files than Quick in the same time, and `zstd -9 --long` than Fast Extraction.
-- **Decision:** Quick has zstd at level 3 with its long matcher, in blocks of 64 MiB
-  instead of 16. Fast Extraction has zstd at level 12 in blocks of 4 MiB as before. `--set
+- **Decision:** Quick has zstd at level 3 with its long matcher, in blocks of 16 MiB as
+  before. Fast Extraction has zstd at level 12 in blocks of 4 MiB as before. `--set
   codecs.lz4.enabled=true` brings LZ4 back in both, with the level it had.
+- **Larger blocks for Quick** were measured and left out (run
+  [`53254825828`](https://github.com/mkduncan/Packer/actions/runs/53254825828)): with 64 MiB
+  `binaries` is 23,926,280 bytes instead of 29,972,060, and the other corpora differ by
+  less than 0.5%; but fewer blocks are read at once, and `silesia` takes 0.32 seconds to
+  extract instead of 0.23, and 496 MiB to make instead of 265.
 - **Compatibility:** nothing changes in the format.
 
 <a id="d-0116"></a>

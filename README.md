@@ -582,7 +582,7 @@ packer-gui ./my-project --software-renderer
 
 | Profile | Objective | Solid Block* | Typical Use Case |
 |---|---|---:|---|
-| **`Quick`** | `maximize_speed` | 64 MiB | Fast staging backups and scratch archives (zstd 3 with long matches) |
+| **`Quick`** | `maximize_speed` | 16 MiB | Fast staging backups and scratch archives (zstd 3 with long matches) |
 | **`Balanced`** *(default)* | `balanced` | 32 MiB | General-purpose archival balancing ratio and throughput |
 | **`Maximum`** | `minimize_archive_size` | 64 MiB | High-density distribution and repacking |
 | **`Extreme`** | `minimize_archive_size` | 256 MiB | Maximum density with 256 MiB LZMA2/LZMA/Zstd/Brotli windows and ZPAQ |
